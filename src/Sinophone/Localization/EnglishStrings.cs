@@ -119,10 +119,8 @@ internal static class EnglishStrings
         BackgroundOpacity = "Background opacity",
 
         SubtitleEnable = "Enable translation in Talk subtitles",
-        SubtitleHint = "Subtitles use the Talk overlay's position and appearance.",
-        SubtitleModeHint =
-            "The Talk tab's Mode setting also decides how subtitles are drawn: in the game's own " +
-            "subtitle band, or on the overlay when the band cannot take the line.",
+        SubtitleHint = "Subtitles use the Talk overlay's appearance.",
+        ResetSubtitleLayout = "Reset subtitle layout",
 
         BubbleEnable = "Translate NPC chat bubbles",
         BubbleHint = "The Chinese is written into the game's own bubble, above the NPC's head.",

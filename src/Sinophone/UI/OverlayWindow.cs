@@ -12,9 +12,11 @@ public sealed class OverlayWindow : Window
     private readonly List<TextBlock> _blocks = new(4);
 
     private bool _hasContent;
+    private bool _isSubtitle;
     private bool _applyPosition;
     private bool _positionInitialized;
     private float _lastHeight;
+    private DateTime? _previewExpiresAtUtc;
 
     public OverlayWindow(Configuration configuration, FontManager fontManager)
         : base("Sinophone Overlay###SinophoneOverlay", ImGuiWindowFlags.NoTitleBar)
@@ -40,6 +42,28 @@ public sealed class OverlayWindow : Window
         string chineseName,
         bool isSubtitle)
     {
+        _previewExpiresAtUtc = null;
+        SetContentCore(chineseText, originalText, chineseName, isSubtitle);
+    }
+
+    /// <summary>Shows a preview line that hides automatically after <paramref name="duration"/>.</summary>
+    public void ShowPreview(
+        string chineseText,
+        string originalText,
+        string chineseName,
+        bool isSubtitle,
+        TimeSpan duration)
+    {
+        SetContentCore(chineseText, originalText, chineseName, isSubtitle);
+        _previewExpiresAtUtc = _hasContent ? DateTime.UtcNow + duration : null;
+    }
+
+    private void SetContentCore(
+        string chineseText,
+        string originalText,
+        string chineseName,
+        bool isSubtitle)
+    {
         _blocks.Clear();
 
         if (_configuration.ShowSpeakerName && !string.IsNullOrWhiteSpace(chineseName))
@@ -57,23 +81,38 @@ public sealed class OverlayWindow : Window
         }
 
         _hasContent = _blocks.Count > 0;
+        if (_isSubtitle != isSubtitle)
+        {
+            _lastHeight = 0f;
+            _isSubtitle = isSubtitle;
+        }
 
         // Only snap to the computed position the first time the overlay appears or while
-        // the user asked to lock it. Otherwise every new line would undo a drag.
-        _applyPosition = _hasContent && (_configuration.LockOverlay || !_positionInitialized);
-
-        _ = isSubtitle;
+        // the user asked to lock it. Subtitles always use their fixed bottom-anchored spot.
+        _applyPosition = _hasContent && (_isSubtitle || _configuration.LockOverlay || !_positionInitialized);
     }
 
     public void Hide()
     {
         _hasContent = false;
         _applyPosition = false;
+        _previewExpiresAtUtc = null;
         _blocks.Clear();
     }
 
     public override bool DrawConditions()
-        => _hasContent && _configuration.Enabled;
+    {
+        if (!_hasContent || !_configuration.Enabled)
+            return false;
+
+        if (_previewExpiresAtUtc is { } expiresAt && DateTime.UtcNow >= expiresAt)
+        {
+            Hide();
+            return false;
+        }
+
+        return true;
+    }
 
     public override void PreDraw()
     {
@@ -89,7 +128,7 @@ public sealed class OverlayWindow : Window
                     | ImGuiWindowFlags.NoNavFocus
                     | ImGuiWindowFlags.NoFocusOnAppearing;
 
-        if (_configuration.LockOverlay)
+        if (_isSubtitle || _configuration.LockOverlay)
             flags |= ImGuiWindowFlags.NoMove;
 
         if (_configuration.Clickthrough)
@@ -101,23 +140,26 @@ public sealed class OverlayWindow : Window
         BgAlpha = _configuration.GetTalkOpacity();
 
         var scale = ImGuiHelpers.GlobalScale;
-        var width = MathF.Max(240f * scale, _configuration.OverlayWidth * scale);
+        var configuredWidth = _isSubtitle ? _configuration.SubtitleOverlayWidth : _configuration.OverlayWidth;
+        var width = MathF.Max(240f * scale, configuredWidth * scale);
         var height = MeasureHeight(width);
 
         Size = new Vector2(width, height);
         SizeCondition = ImGuiCond.Always;
 
-        if (_configuration.LockOverlay || _applyPosition)
+        if (_isSubtitle || _configuration.LockOverlay || _applyPosition)
         {
             var viewport = ImGuiHelpers.MainViewport;
-            var x = viewport.Pos.X + (viewport.Size.X - width) * 0.5f
-                    + _configuration.OverlayOffsetX * scale;
-            var y = viewport.Pos.Y + viewport.Size.Y - _configuration.OffsetFromBottom * scale - height;
+            var offsetX = _isSubtitle ? _configuration.SubtitleOverlayOffsetX : _configuration.OverlayOffsetX;
+            var offsetBottom = _isSubtitle ? _configuration.SubtitleOffsetFromBottom : _configuration.OffsetFromBottom;
+            var x = viewport.Pos.X + (viewport.Size.X - width) * 0.5f + offsetX * scale;
+            var y = viewport.Pos.Y + viewport.Size.Y - offsetBottom * scale - height;
 
             Position = new Vector2(x, y);
             PositionCondition = ImGuiCond.Always;
             _applyPosition = false;
-            _positionInitialized = true;
+            if (!_isSubtitle)
+                _positionInitialized = true;
         }
         else
         {
@@ -153,7 +195,7 @@ public sealed class OverlayWindow : Window
     {
         var height = ImGui.GetWindowSize().Y;
 
-        if (!_configuration.LockOverlay && _configuration.AnchorOverlayBottom && _lastHeight > 0f)
+        if (!_isSubtitle && !_configuration.LockOverlay && _configuration.AnchorOverlayBottom && _lastHeight > 0f)
         {
             var delta = height - _lastHeight;
             if (MathF.Abs(delta) > 0.5f)

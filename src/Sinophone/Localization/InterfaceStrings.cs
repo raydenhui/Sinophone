@@ -99,7 +99,7 @@ public sealed class InterfaceStrings
 
     public required string SubtitleEnable { get; init; }
     public required string SubtitleHint { get; init; }
-    public required string SubtitleModeHint { get; init; }
+    public required string ResetSubtitleLayout { get; init; }
 
     public required string BubbleEnable { get; init; }
     public required string BubbleHint { get; init; }

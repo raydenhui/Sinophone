@@ -221,7 +221,8 @@ callbacks directly. A hook that fails costs one untranslated line, never a throw
 `TalkHandler` handles both `Talk` (standard dialogue box) and `TalkSubtitle` (cutscene subtitles).
 
 #### Hooking & lifecycle
-- Subscribes to `IAddonLifecycle` events for `Talk` and `TalkSubtitle`: `PostSetup`, `PostRefresh`, `PostClose`, `PostHide`, `PreFinalize`, `PostUpdate`, `PreDraw`.
+- Subscribes to `IAddonLifecycle` events for `Talk` and `TalkSubtitle`: `PreSetup`, `PostSetup`, `PostRefresh`, `PostClose`, `PostHide`, `PreFinalize`, `PostUpdate`, `PreDraw`.
+- `PreSetup` installs the vtable hooks before the first `OnSetup` runs, so the first subtitle or Talk line is laid out natively without falling back to the overlay.
 - `PostUpdate` and `PreDraw` reapply the `Talk` native text nodes; on `TalkSubtitle` they only carry the once-per-line layout log.
 - Installs Detour hooks (`IGameInteropProvider.HookFromAddress`) on each addon's own `VirtualTable->OnSetup` and `OnRefresh` (`EnsureValueHook`). The two addons are separate vtable entries, so each needs its own hook pair. The hook puts the Chinese into `AtkValue[0]` (and, for `Talk`, `AtkValue[1]`) before the game lays the window out, then puts the caller's values back.
 - A `Talk` line can appear while `PlayCutSceneTask` is unreadable. The handler remembers the scene of a line that names exactly one (`TryGetCutsceneId`) and passes it to later lines that several scenes share. The remembered scene is cleared on `PostSetup`, `PostClose`, and `PreFinalize`.

@@ -116,6 +116,7 @@ public sealed class TalkHandler : IDisposable
 
     private void Register(string addonName)
     {
+        _addonLifecycle.RegisterListener(AddonEvent.PreSetup, addonName, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
@@ -131,6 +132,7 @@ public sealed class TalkHandler : IDisposable
 
     private void Unregister(string addonName)
     {
+        _addonLifecycle.UnregisterListener(AddonEvent.PreSetup, addonName, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
@@ -318,7 +320,8 @@ public sealed class TalkHandler : IDisposable
 
         var isSubtitle = IsSubtitle(addonName);
         var shown = isSubtitle ? _configuration.ShowInTalkSubtitle : _configuration.ShowInTalk;
-        if (!_configuration.Enabled || !_configuration.NativeTextMode || !shown)
+        var nativeMode = isSubtitle ? _configuration.SubtitleNativeTextMode : _configuration.NativeTextMode;
+        if (!_configuration.Enabled || !nativeMode || !shown)
             return default;
 
         var store = _getStore();
@@ -619,6 +622,14 @@ public sealed class TalkHandler : IDisposable
 
         var addonName = args.AddonName;
 
+        if (eventType == AddonEvent.PreSetup)
+        {
+            // Install before the very first OnSetup runs, so the first subtitle or Talk
+            // line is laid out natively without falling back to the overlay.
+            EnsureValueHook(addonName, args);
+            return;
+        }
+
         if (eventType == AddonEvent.PostSetup
             || eventType is AddonEvent.PostClose or AddonEvent.PreFinalize)
         {
@@ -840,7 +851,8 @@ public sealed class TalkHandler : IDisposable
     /// <c>Talk</c> and <c>TalkSubtitle</c>. A failed write falls back to the overlay.
     /// </summary>
     internal static bool ShouldUseNativeText(Configuration configuration, string addonName)
-        => configuration.NativeTextMode && (IsTalk(addonName) || IsSubtitle(addonName));
+        => (IsTalk(addonName) && configuration.NativeTextMode)
+           || (IsSubtitle(addonName) && configuration.SubtitleNativeTextMode);
 
     /// <summary>
     /// True when the addon's Chinese can be drawn natively. A subtitle is laid out from its

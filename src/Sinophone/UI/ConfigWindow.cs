@@ -20,7 +20,7 @@ public sealed partial class ConfigWindow : Window
     private readonly InterfaceText _text;
     private readonly FontManager _fontManager;
     private readonly Action _applySettings;
-    private readonly Action _showPreview;
+    private readonly Action<bool> _showPreview;
     private readonly Func<string> _statusText;
     private readonly TranslationDataUpdater _dataUpdater;
     private readonly Func<string> _dataSourceText;
@@ -51,7 +51,7 @@ public sealed partial class ConfigWindow : Window
         InterfaceText text,
         FontManager fontManager,
         Action applySettings,
-        Action showPreview,
+        Action<bool> showPreview,
         Func<string> statusText,
         TranslationDataUpdater dataUpdater,
         Func<string> dataSourceText,
@@ -77,7 +77,7 @@ public sealed partial class ConfigWindow : Window
         InterfaceText text,
         FontManager fontManager,
         Action applySettings,
-        Action showPreview,
+        Action<bool> showPreview,
         Func<string> statusText,
         TranslationDataUpdater dataUpdater,
         Func<string> dataSourceText,
@@ -568,6 +568,15 @@ public sealed partial class ConfigWindow : Window
         _applySettings();
     }
 
+    private void ResetSubtitleLayout()
+    {
+        var defaults = new Configuration();
+        _configuration.SubtitleOverlayWidth = defaults.SubtitleOverlayWidth;
+        _configuration.SubtitleOverlayOffsetX = defaults.SubtitleOverlayOffsetX;
+        _configuration.SubtitleOffsetFromBottom = defaults.SubtitleOffsetFromBottom;
+        _applySettings();
+    }
+
     private void ResetAll()
     {
         // The interface language is left alone: it is not a translation setting, and resetting
@@ -583,6 +592,7 @@ public sealed partial class ConfigWindow : Window
         _configuration.ShowInChatBubbles = defaults.ShowInChatBubbles;
         _configuration.ShowInBattleTalk = defaults.ShowInBattleTalk;
         _configuration.NativeTextMode = defaults.NativeTextMode;
+        _configuration.SubtitleNativeTextMode = defaults.SubtitleNativeTextMode;
         _configuration.NativeTextSharesTranslation = defaults.NativeTextSharesTranslation;
         _configuration.ShowSpeakerName = defaults.ShowSpeakerName;
         _configuration.SpeakerNameColor = defaults.SpeakerNameColor;
@@ -626,6 +636,9 @@ public sealed partial class ConfigWindow : Window
         _configuration.OverlayOffsetX = defaults.OverlayOffsetX;
         _configuration.OffsetFromBottom = defaults.OffsetFromBottom;
         _configuration.AnchorOverlayBottom = defaults.AnchorOverlayBottom;
+        _configuration.SubtitleOverlayWidth = defaults.SubtitleOverlayWidth;
+        _configuration.SubtitleOverlayOffsetX = defaults.SubtitleOverlayOffsetX;
+        _configuration.SubtitleOffsetFromBottom = defaults.SubtitleOffsetFromBottom;
         _configuration.CustomFontPath = defaults.CustomFontPath;
         _configuration.BuiltInFontEnabled = defaults.BuiltInFontEnabled;
         _configuration.BuiltInFontPackPath = defaults.BuiltInFontPackPath;

@@ -139,7 +139,7 @@ public sealed partial class ConfigWindow
 
         ImGui.Spacing();
         if (ImGui.Button(text.PreviewOverlay))
-            _showPreview();
+            _showPreview(false);
 
         ImGui.SameLine();
         if (ImGui.Button(text.ResetTalkLayout))
@@ -210,7 +210,51 @@ public sealed partial class ConfigWindow
             v => _configuration.ShowInTalkSubtitle = v);
 
         ImGui.TextDisabled(text.SubtitleHint);
-        ImGui.TextDisabled(text.SubtitleModeHint);
+
+        Section(text.SectionMode);
+        if (ImGui.RadioButton($"{text.ModeOverlay}###subtitleOverlay", !_configuration.SubtitleNativeTextMode))
+        {
+            _configuration.SubtitleNativeTextMode = false;
+            _applySettings();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.RadioButton($"{text.ModeNative}###subtitleNative", _configuration.SubtitleNativeTextMode))
+        {
+            _configuration.SubtitleNativeTextMode = true;
+            _applySettings();
+        }
+
+        if (_configuration.SubtitleNativeTextMode)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
+            ImGui.TextWrapped(text.TalkNativeWarning);
+            ImGui.PopStyleColor();
+
+            if (ImGui.Selectable($"{text.OpenFontGuide}###subtitleFontGuide"))
+                Util.OpenLink(FontSetupUrl);
+
+            ImGui.TextDisabled(FontSetupUrl);
+            ImGui.TextDisabled(text.GameFontInGeneral);
+        }
+
+        Section(text.SectionOverlayPosition);
+        ImGui.BeginDisabled(_configuration.SubtitleNativeTextMode);
+        SliderFloat($"{text.OverlayWidth}###subtitleWidth", _configuration.SubtitleOverlayWidth, 280f, 1200f, "%.0f",
+            v => _configuration.SubtitleOverlayWidth = v);
+        SliderFloat($"{text.OverlayOffsetX}###subtitleOffsetX", _configuration.SubtitleOverlayOffsetX,
+            -1000f, 1000f, "%.0f px", v => _configuration.SubtitleOverlayOffsetX = v);
+        SliderFloat($"{text.OffsetFromBottom}###subtitleOffsetFromBottom", _configuration.SubtitleOffsetFromBottom,
+            20f, 520f, "%.0f", v => _configuration.SubtitleOffsetFromBottom = v);
+        ImGui.EndDisabled();
+
+        ImGui.Spacing();
+        if (ImGui.Button($"{text.PreviewOverlay}###subtitlePreviewOverlay"))
+            _showPreview(true);
+
+        ImGui.SameLine();
+        if (ImGui.Button(text.ResetSubtitleLayout))
+            ResetSubtitleLayout();
     }
 
     private void DrawSelectionComponentTab()

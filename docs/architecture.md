@@ -282,9 +282,11 @@ English and Japanese use the default font, which already covers the game's own s
 
 ### Native text mode
 
-Alpha and off by default. `Configuration.NativeTextMode` switches the Talk dialog and the cutscene
-subtitle band from the overlay to the game's own windows. The Talk component labels this
-**Native (game's own windows)** and warns that a font mod is required.
+Alpha and off by default. `Configuration.NativeTextMode` switches the Talk dialog from the
+overlay to the game's own box, and `Configuration.SubtitleNativeTextMode` switches the cutscene
+subtitle band (`TalkSubtitle`). Both tabs label this **Native (game's own windows)** and warn that
+a font mod is required. Subtitles also have their own overlay width and position settings, always
+anchored to the bottom line when text grows.
 
 The Chinese goes in before the game lays the window out. `TalkHandler` hooks each addon's own
 `OnSetup` and `OnRefresh` (from that addon's `VirtualTable`) and replaces the English strings in the

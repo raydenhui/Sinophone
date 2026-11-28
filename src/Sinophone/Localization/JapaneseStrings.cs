@@ -114,10 +114,8 @@ internal static class JapaneseStrings
         BackgroundOpacity = "背景の不透明度",
 
         SubtitleEnable = "会話の字幕の翻訳を有効にする",
-        SubtitleHint = "字幕は会話オーバーレイの位置と外観を使います。",
-        SubtitleModeHint =
-            "「会話」タブの「モード」設定は字幕の描画方法も決めます。ゲーム自身の字幕帯か、" +
-            "字幕帯に収まらないときはオーバーレイです。",
+        SubtitleHint = "字幕は会話オーバーレイの外観を使います。",
+        ResetSubtitleLayout = "字幕のレイアウトをリセット",
 
         BubbleEnable = "NPC のチャットバブルを翻訳",
         BubbleHint = "中国語は NPC の頭上のゲーム自身のバブルに書き込まれます。",

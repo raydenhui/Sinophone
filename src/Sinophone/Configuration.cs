@@ -74,6 +74,13 @@ public sealed class Configuration : IPluginConfiguration
     public bool ShowInTalkSubtitle { get; set; } = true;
 
     /// <summary>
+    /// Write Chinese into the game's own subtitle band (<c>TalkSubtitle</c>) instead of the
+    /// overlay. Alpha and off by default, because the game font has no CJK glyphs and needs a
+    /// font mod. Falls back to the overlay if the subtitle band cannot be hooked.
+    /// </summary>
+    public bool SubtitleNativeTextMode { get; set; }
+
+    /// <summary>
     /// Translate the chat bubbles the game draws above an NPC's head. Native text only: the
     /// game's own bubble is changed in place, with no overlay. Off by default because it needs
     /// a CJK font mod, and because the bubble layout is still being checked in game.
@@ -285,6 +292,13 @@ public sealed class Configuration : IPluginConfiguration
     /// so new lines grow upward instead of covering the Talk window.
     /// </summary>
     public bool AnchorOverlayBottom { get; set; } = true;
+
+    public float SubtitleOverlayWidth { get; set; } = 620f;
+
+    public float SubtitleOffsetFromBottom { get; set; } = 180f;
+
+    /// <summary>Horizontal offset from the screen center for the subtitle overlay.</summary>
+    public float SubtitleOverlayOffsetX { get; set; }
 
     /// <summary>
     /// Optional path to a .ttf/.ttc/.otf file. Leave empty to use a Windows CJK system font.
