@@ -160,6 +160,7 @@ public class SettingsSnapshotTests
     [InlineData(nameof(Configuration.SelectionIconString))]
     [InlineData(nameof(Configuration.SelectionOk))]
     [InlineData(nameof(Configuration.SelectionCutScene))]
+    [InlineData(nameof(Configuration.SelectionSharesTranslation))]
     public void Diff_ReportsASelectionDialogChange(string setting)
     {
         var changes = Change(configuration =>
@@ -181,8 +182,11 @@ public class SettingsSnapshotTests
                 case nameof(Configuration.SelectionOk):
                     configuration.SelectionOk = false;
                     break;
-                default:
+                case nameof(Configuration.SelectionCutScene):
                     configuration.SelectionCutScene = false;
+                    break;
+                default:
+                    configuration.SelectionSharesTranslation = true;
                     break;
             }
         });

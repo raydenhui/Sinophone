@@ -90,7 +90,7 @@ internal static class TraditionalChineseStrings
             "覆蓋視窗不會同時顯示兩種語言。",
         SectionOtherReaders = "其他讀取者看到的內容",
         OtherReadersHint =
-            "對話框始終顯示中文。這裡決定遊戲自己的記錄和其他外掛讀到這一行時看到什麼。",
+            "螢幕上始終顯示中文。選擇「英文原文」可讓其他外掛和遊戲記錄繼續讀取英文，選擇「中文翻譯」則會共享翻譯後的文字。",
         ShareOriginal = "英文原文",
         ShareTranslation = "中文翻譯",
         SectionOverlayPosition = "覆蓋視窗位置",

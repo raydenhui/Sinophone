@@ -192,6 +192,13 @@ public sealed class Configuration : IPluginConfiguration
     public bool SelectionCutScene { get; set; } = true;
 
     /// <summary>
+    /// Selection dialogs only. Off by default: the Chinese text is swapped in for drawing and
+    /// restored to English right after, so other plugins reading the prompt or buttons always
+    /// see English. Turn it on to leave Chinese in the text nodes across frames.
+    /// </summary>
+    public bool SelectionSharesTranslation { get; set; }
+
+    /// <summary>
     /// Show the English name with the Chinese name in the item name surface. It follows
     /// the Chinese name in brackets on the same line, like an NPC nameplate. Off shows
     /// Chinese only. The target name has its own switch, <see cref="TargetNameShowEnglish"/>.

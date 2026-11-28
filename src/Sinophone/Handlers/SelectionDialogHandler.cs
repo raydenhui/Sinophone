@@ -42,14 +42,13 @@ public sealed class SelectionDialogHandler : IDisposable
     private readonly PluginLog _log;
     private readonly Configuration _configuration;
     private readonly Func<TranslationStore?> _getStore;
-    private readonly NativeTextWriter _nativeWriter;
     private readonly ISeStringEvaluator _evaluator;
     private readonly TalkEventReader _eventReader;
     private readonly FailureRecorder? _failures;
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
     private readonly List<nint> _nodes = [];
-    private readonly Dictionary<string, List<nint>> _translated = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<nint, NodeTranslation>> _translations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _lateAttempts = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -82,13 +81,6 @@ public sealed class SelectionDialogHandler : IDisposable
     /// </summary>
     private readonly Dictionary<nint, string> _reportedMiss = [];
 
-    /// <summary>
-    /// What this handler last wrote into each node. The writer's saved entry can be dropped while
-    /// the node keeps the translation, and then the node would be looked up as if it were source
-    /// text; this is what tells the two apart.
-    /// </summary>
-    private readonly Dictionary<nint, string> _written = [];
-
     private bool _disposed;
 
     public SelectionDialogHandler(
@@ -98,7 +90,6 @@ public sealed class SelectionDialogHandler : IDisposable
         IPluginLog log,
         Configuration configuration,
         Func<TranslationStore?> getStore,
-        NativeTextWriter nativeWriter,
         ISeStringEvaluator evaluator,
         FailureRecorder? failures = null)
     {
@@ -108,7 +99,6 @@ public sealed class SelectionDialogHandler : IDisposable
         _log = new PluginLog(log, configuration, LogCategory.SelectionDialogs);
         _configuration = configuration;
         _getStore = getStore;
-        _nativeWriter = nativeWriter;
         _evaluator = evaluator;
         _failures = failures;
         _eventReader = new TalkEventReader(log, configuration, LogCategory.SelectionDialogs);
@@ -122,6 +112,7 @@ public sealed class SelectionDialogHandler : IDisposable
             _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
         }
     }
 
@@ -139,6 +130,15 @@ public sealed class SelectionDialogHandler : IDisposable
     {
         var addonName = args.AddonName;
 
+        if (eventType == AddonEvent.PostDraw)
+        {
+            // Put the game's English back right after the draw, so other plugins reading
+            // the addon between frames always see the original text.
+            if (!_configuration.SelectionSharesTranslation)
+                RestoreAfterDraw(addonName);
+            return;
+        }
+
         if (eventType == AddonEvent.PreDraw)
         {
             if (!IsEnabled(addonName))
@@ -148,23 +148,30 @@ public sealed class SelectionDialogHandler : IDisposable
                 return;
             }
 
-            Reapply(addonName);
             TranslateLate(addonName);
+            ApplyForDraw(addonName);
             return;
         }
 
         if (eventType is AddonEvent.PostHide or AddonEvent.PostClose or AddonEvent.PreFinalize)
         {
+            RestoreAfterDraw(addonName);
             _dialogScriptHints.Remove(addonName);
             _dialogContexts.Remove(addonName);
             _loggedAtkValues.Remove(addonName);
 
-            // A delayed hide from an old dialog must not clear text that a newer
-            // dialog has already written into a reused node.
+            // A delayed hide from an old dialog must not drop state for a newer dialog on
+            // a reused addon, so only drop the translation table on finalize.
             if (eventType == AddonEvent.PreFinalize)
-                ClearTracked(addonName);
+            {
+                _lateAttempts.Remove(addonName);
+                _translations.Remove(addonName);
+            }
             return;
         }
+
+        RestoreAfterDraw(addonName);
+        _translations.Remove(addonName);
 
         if (eventType == AddonEvent.PostSetup)
         {
@@ -180,12 +187,8 @@ public sealed class SelectionDialogHandler : IDisposable
         if (!IsEnabled(addonName))
             return;
 
-        if (eventType == AddonEvent.PostSetup)
-            ForgetTracked(addonName);
-
         _lateAttempts[addonName] = 0;
         _reportedMiss.Clear();
-        _written.Clear();
         Translate(addonName);
     }
 
@@ -232,23 +235,27 @@ public sealed class SelectionDialogHandler : IDisposable
         }
 
         var scriptHints = DialogScriptHints(addonName);
+        _translations.TryGetValue(addonName, out var existing);
 
         foreach (var nodeAddress in _nodes)
         {
             var node = (AtkTextNode*)nodeAddress;
             var nodeId = node->NodeId;
-            if (nodeId == 0 || _nativeWriter.IsStillOursAt(addonName, nodeAddress))
+            if (nodeId == 0)
                 continue;
 
-            var source = TalkHandler.ExtractPlainText(node->NodeText.AsSpan());
-            if (string.IsNullOrWhiteSpace(source))
-                continue;
-
-            if (_written.TryGetValue(nodeAddress, out var written)
-                && string.Equals(written, source, StringComparison.Ordinal))
+            var rawSpan = node->NodeText.AsSpan();
+            if (existing is not null
+                && existing.TryGetValue(nodeAddress, out var currentEntry)
+                && (rawSpan.SequenceEqual(currentEntry.OriginalBytes)
+                    || rawSpan.SequenceEqual(currentEntry.ChineseBytes)))
             {
                 continue;
             }
+
+            var source = TalkHandler.ExtractPlainText(rawSpan);
+            if (string.IsNullOrWhiteSpace(source))
+                continue;
 
             if (traceNodes)
                 _log.Debug("CutSceneSelectString node {NodeId}: {Text}", nodeId, source);
@@ -287,9 +294,8 @@ public sealed class SelectionDialogHandler : IDisposable
             {
                 trace?.Finish(FailureOutcome.Miss, "no-translation");
 
-                // Drop a saved translation if this node has moved on to a line we
-                // cannot translate. English stays on screen.
-                _nativeWriter.ClearIfStillOursAt(addonName, nodeAddress);
+                // Drop a stale translation if this node moved on to an untranslated line.
+                existing?.Remove(nodeAddress);
 
                 // A prompt that stays English is either a miss or the wrong timing; the text and
                 // the addon name are what a report needs to tell those apart. One line per node
@@ -309,18 +315,23 @@ public sealed class SelectionDialogHandler : IDisposable
             }
 
             var fitted = FitPromptLines(node, source, chinese);
-            if (_nativeWriter.WriteAt(addonName, nodeAddress, fitted))
+            var entry = CreateTranslation(node, rawSpan, fitted);
+            if (entry is null)
             {
-                _written[nodeAddress] = fitted;
-                Remember(addonName, nodeAddress);
-                trace?.Finish(FailureOutcome.Hit);
-                _log.Debug("Selection dialog {Addon} node {NodeId}: {Source} -> {Chinese}",
-                    addonName, nodeId, source, fitted);
+                trace?.Finish(FailureOutcome.Miss, "empty-translation");
+                continue;
             }
-            else
+
+            if (existing is null)
             {
-                trace?.Finish(FailureOutcome.Miss, "write-failed");
+                existing = new Dictionary<nint, NodeTranslation>();
+                _translations[addonName] = existing;
             }
+
+            existing[nodeAddress] = entry;
+            trace?.Finish(FailureOutcome.Hit);
+            _log.Debug("Selection dialog {Addon} node {NodeId}: {Source} -> {Chinese}",
+                addonName, nodeId, source, fitted);
         }
     }
 
@@ -597,54 +608,87 @@ public sealed class SelectionDialogHandler : IDisposable
         return flat.Length <= 200 ? flat : flat[..200] + "…";
     }
 
-    private void Reapply(string addonName)
+    private static unsafe NodeTranslation? CreateTranslation(
+        AtkTextNode* node,
+        ReadOnlySpan<byte> originalBytes,
+        string chinese)
     {
-        if (!IsEnabled(addonName))
-            return;
+        if (string.IsNullOrWhiteSpace(chinese))
+            return null;
 
-        if (!_translated.TryGetValue(addonName, out var nodeIds))
-            return;
+        var originalUtf8 = new byte[originalBytes.Length + 1];
+        originalBytes.CopyTo(originalUtf8);
 
-        foreach (var address in nodeIds)
-            _nativeWriter.ReapplyAt(addonName, address);
+        var chineseByteCount = Encoding.UTF8.GetByteCount(chinese);
+        var chineseUtf8 = new byte[chineseByteCount + 1];
+        Encoding.UTF8.GetBytes(chinese, chineseUtf8);
+
+        return new NodeTranslation(originalUtf8, chineseUtf8, node->Width, node->Height);
     }
 
-    private void Remember(string addonName, nint address)
+    private unsafe void ApplyForDraw(string addonName)
     {
-        if (!_translated.TryGetValue(addonName, out var addresses))
+        if (!IsEnabled(addonName) || !_translations.TryGetValue(addonName, out var entries))
+            return;
+
+        var changed = false;
+        foreach (var (address, entry) in entries)
         {
-            addresses = [];
-            _translated[addonName] = addresses;
+            var node = (AtkTextNode*)address;
+            if (node is null)
+                continue;
+
+            var current = node->NodeText.AsSpan();
+            if (current.SequenceEqual(entry.ChineseBytes))
+                continue;
+
+            if (!current.SequenceEqual(entry.OriginalBytes))
+            {
+                changed = true;
+                continue;
+            }
+
+            node->SetText(entry.ChineseUtf8);
+            node->ResizeNodeForCurrentText();
         }
 
-        if (!addresses.Contains(address))
-            addresses.Add(address);
+        if (changed)
+            Translate(addonName);
+    }
+
+    private unsafe void RestoreAfterDraw(string addonName)
+    {
+        if (!_translations.TryGetValue(addonName, out var entries))
+            return;
+
+        foreach (var (address, entry) in entries)
+        {
+            var node = (AtkTextNode*)address;
+            if (node is null || !node->NodeText.AsSpan().SequenceEqual(entry.ChineseBytes))
+                continue;
+
+            node->SetText(entry.OriginalUtf8);
+            node->Width = entry.OriginalWidth;
+            node->Height = entry.OriginalHeight;
+        }
     }
 
     private void ClearTracked(string addonName)
     {
         _lateAttempts.Remove(addonName);
-
-        if (!_translated.Remove(addonName, out var addresses))
-            return;
-
-        foreach (var address in addresses)
-            _nativeWriter.ClearIfStillOursAt(addonName, address);
+        RestoreAfterDraw(addonName);
+        _translations.Remove(addonName);
     }
 
-    /// <summary>
-    /// Drops saved state for a recycled dialog without touching the node text.
-    /// Clearing here can erase a prompt that the new dialog has just written.
-    /// </summary>
-    private void ForgetTracked(string addonName)
+    private sealed record NodeTranslation(
+        byte[] OriginalUtf8,
+        byte[] ChineseUtf8,
+        ushort OriginalWidth,
+        ushort OriginalHeight)
     {
-        _lateAttempts.Remove(addonName);
+        public ReadOnlySpan<byte> OriginalBytes => OriginalUtf8.AsSpan(0, OriginalUtf8.Length - 1);
 
-        if (!_translated.Remove(addonName, out var addresses))
-            return;
-
-        foreach (var address in addresses)
-            _nativeWriter.ForgetAt(addonName, address);
+        public ReadOnlySpan<byte> ChineseBytes => ChineseUtf8.AsSpan(0, ChineseUtf8.Length - 1);
     }
 
     private static unsafe string FitPromptLines(AtkTextNode* node, string source, string chinese)
@@ -684,6 +728,7 @@ public sealed class SelectionDialogHandler : IDisposable
             _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
             ClearTracked(addonName);
         }
     }

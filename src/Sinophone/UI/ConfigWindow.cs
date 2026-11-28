@@ -598,6 +598,7 @@ public sealed partial class ConfigWindow : Window
         _configuration.SelectionIconString = defaults.SelectionIconString;
         _configuration.SelectionOk = defaults.SelectionOk;
         _configuration.SelectionCutScene = defaults.SelectionCutScene;
+        _configuration.SelectionSharesTranslation = defaults.SelectionSharesTranslation;
         _configuration.ShowOriginal = defaults.ShowOriginal;
         _configuration.HideWhenNoTranslation = defaults.HideWhenNoTranslation;
         _configuration.LockOverlay = defaults.LockOverlay;
