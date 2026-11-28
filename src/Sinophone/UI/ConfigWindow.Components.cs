@@ -232,6 +232,26 @@ public sealed partial class ConfigWindow
         ImGui.Spacing();
         ImGui.TextDisabled(text.SelectionHint);
 
+        Section(text.SectionOtherReaders);
+        ImGui.BeginDisabled(!_configuration.ShowInSelectionDialogs);
+        ImGui.TextDisabled(text.OtherReadersHint);
+
+        if (ImGui.RadioButton($"{text.ShareOriginal}###selectionShareEnglish",
+                !_configuration.SelectionSharesTranslation))
+        {
+            _configuration.SelectionSharesTranslation = false;
+            _applySettings();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.RadioButton($"{text.ShareTranslation}###selectionShareChinese",
+                _configuration.SelectionSharesTranslation))
+        {
+            _configuration.SelectionSharesTranslation = true;
+            _applySettings();
+        }
+        ImGui.EndDisabled();
+
         if (ImGui.CollapsingHeader($"{text.SelectionAdvanced}###selectionAdvanced"))
         {
             ImGui.BeginDisabled(!_configuration.ShowInSelectionDialogs);

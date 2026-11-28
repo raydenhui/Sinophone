@@ -93,8 +93,8 @@ internal static class JapaneseStrings
             "オーバーレイは 2 言語を同時に表示しません。",
         SectionOtherReaders = "他の読み取り側が見る内容",
         OtherReadersHint =
-            "会話ボックスには常に中国語が表示されます。ここでは、同じ行をゲームのログや" +
-            "他のプラグインが読むときの内容を決めます。",
+            "画面には常に中国語が表示されます。「英語の原文」を選ぶと他のプラグインやゲームログは" +
+            "英語のまま読み取り、「中国語訳」を選ぶと翻訳後のテキストを共有します。",
         ShareOriginal = "英語の原文",
         ShareTranslation = "中国語の翻訳",
         SectionOverlayPosition = "オーバーレイの位置",

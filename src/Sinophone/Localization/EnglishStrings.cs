@@ -98,8 +98,8 @@ internal static class EnglishStrings
             "The overlay never shows both languages at once.",
         SectionOtherReaders = "What other readers see",
         OtherReadersHint =
-            "The dialogue box always shows Chinese. This decides what the game's own log and " +
-            "other plugins read for the same line.",
+            "The screen always shows Chinese. Choose English original so other plugins and the " +
+            "game log still read English, or Chinese translation to share the translated text.",
         ShareOriginal = "English original",
         ShareTranslation = "Chinese translation",
         SectionOverlayPosition = "Overlay position",

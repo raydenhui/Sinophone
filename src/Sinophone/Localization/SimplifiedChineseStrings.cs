@@ -90,7 +90,7 @@ internal static class SimplifiedChineseStrings
             "覆盖窗口不会同时显示两种语言。",
         SectionOtherReaders = "其他读取者看到的内容",
         OtherReadersHint =
-            "对话框始终显示中文。这里决定游戏自己的日志和其他插件读到这一行时看到什么。",
+            "屏幕上始终显示中文。选择“英文原文”可让其他插件和游戏日志继续读取英文，选择“中文翻译”则会共享翻译后的文本。",
         ShareOriginal = "英文原文",
         ShareTranslation = "中文翻译",
         SectionOverlayPosition = "覆盖窗口位置",

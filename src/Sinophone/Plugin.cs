@@ -219,7 +219,6 @@ public sealed class Plugin : IDalamudPlugin
             Log,
             _configuration,
             () => _store,
-            _nativeTextWriter,
             SeStringEvaluator,
             _failures);
         _chatBubbleHandler = new ChatBubbleHandler(

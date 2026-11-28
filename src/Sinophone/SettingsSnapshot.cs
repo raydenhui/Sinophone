@@ -31,6 +31,7 @@ internal readonly record struct SettingsSnapshot(
     bool SelectionIconString,
     bool SelectionOk,
     bool SelectionCutScene,
+    bool SelectionSharesTranslation,
     float FontSize,
     string CustomFontPath)
 {
@@ -56,6 +57,7 @@ internal readonly record struct SettingsSnapshot(
         configuration.SelectionIconString,
         configuration.SelectionOk,
         configuration.SelectionCutScene,
+        configuration.SelectionSharesTranslation,
         configuration.FontSize,
         configuration.CustomFontPath ?? string.Empty);
 
@@ -105,7 +107,8 @@ internal readonly record struct SettingsSnapshot(
            || SelectionString != previous.SelectionString
            || SelectionIconString != previous.SelectionIconString
            || SelectionOk != previous.SelectionOk
-           || SelectionCutScene != previous.SelectionCutScene;
+           || SelectionCutScene != previous.SelectionCutScene
+           || SelectionSharesTranslation != previous.SelectionSharesTranslation;
 
     private static bool PathChanged(string current, string previous)
         => !string.Equals(current, previous, StringComparison.OrdinalIgnoreCase);
