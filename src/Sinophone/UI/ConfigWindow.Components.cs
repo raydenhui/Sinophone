@@ -119,10 +119,11 @@ public sealed partial class ConfigWindow
                 _configuration.NativeTextSharesTranslation = true;
                 _applySettings();
             }
+
+            return;
         }
 
         Section(text.SectionOverlayPosition);
-        ImGui.BeginDisabled(_configuration.NativeTextMode);
         Checkbox(text.LockOverlay, _configuration.LockOverlay,
             v => _configuration.LockOverlay = v);
         Checkbox(text.Clickthrough, _configuration.Clickthrough,
@@ -135,7 +136,6 @@ public sealed partial class ConfigWindow
             20f, 520f, "%.0f", v => _configuration.OffsetFromBottom = v);
         Checkbox(text.AnchorOverlayBottom, _configuration.AnchorOverlayBottom,
             v => _configuration.AnchorOverlayBottom = v);
-        ImGui.EndDisabled();
 
         ImGui.Spacing();
         if (ImGui.Button(text.PreviewOverlay))
@@ -236,17 +236,16 @@ public sealed partial class ConfigWindow
 
             ImGui.TextDisabled(FontSetupUrl);
             ImGui.TextDisabled(text.GameFontInGeneral);
+            return;
         }
 
         Section(text.SectionOverlayPosition);
-        ImGui.BeginDisabled(_configuration.SubtitleNativeTextMode);
         SliderFloat($"{text.OverlayWidth}###subtitleWidth", _configuration.SubtitleOverlayWidth, 280f, 1200f, "%.0f",
             v => _configuration.SubtitleOverlayWidth = v);
         SliderFloat($"{text.OverlayOffsetX}###subtitleOffsetX", _configuration.SubtitleOverlayOffsetX,
             -1000f, 1000f, "%.0f px", v => _configuration.SubtitleOverlayOffsetX = v);
         SliderFloat($"{text.OffsetFromBottom}###subtitleOffsetFromBottom", _configuration.SubtitleOffsetFromBottom,
             20f, 520f, "%.0f", v => _configuration.SubtitleOffsetFromBottom = v);
-        ImGui.EndDisabled();
 
         ImGui.Spacing();
         if (ImGui.Button($"{text.PreviewOverlay}###subtitlePreviewOverlay"))
