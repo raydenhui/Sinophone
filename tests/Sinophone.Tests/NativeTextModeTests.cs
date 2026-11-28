@@ -19,8 +19,12 @@ public class NativeTextModeTests
 
     [Fact]
     public void ShouldUseNativeText_IsTrue_ForSubtitles_WhenTheSettingIsOn()
-        => Assert.True(TalkHandler.ShouldUseNativeText(
-            new Configuration { NativeTextMode = true }, "TalkSubtitle"));
+    {
+        Assert.True(TalkHandler.ShouldUseNativeText(
+            new Configuration { SubtitleNativeTextMode = true }, "TalkSubtitle"));
+        Assert.False(TalkHandler.ShouldUseNativeText(
+            new Configuration { NativeTextMode = true, SubtitleNativeTextMode = false }, "TalkSubtitle"));
+    }
 
     [Theory]
     [InlineData("Journal")]
@@ -28,7 +32,7 @@ public class NativeTextModeTests
     [InlineData("TalkSubtitles")]
     public void ShouldUseNativeText_IsFalse_ForEveryOtherAddon(string addonName)
         => Assert.False(TalkHandler.ShouldUseNativeText(
-            new Configuration { NativeTextMode = true }, addonName));
+            new Configuration { NativeTextMode = true, SubtitleNativeTextMode = true }, addonName));
 
     [Fact]
     public void ShouldWriteNativeText_IsTrue_ForTalk_WithoutTheValueHook()
@@ -38,12 +42,12 @@ public class NativeTextModeTests
     [Fact]
     public void ShouldWriteNativeText_IsTrue_ForASubtitle_WithTheValueHook()
         => Assert.True(TalkHandler.ShouldWriteNativeText(
-            new Configuration { NativeTextMode = true }, "TalkSubtitle", valuesHooked: true));
+            new Configuration { SubtitleNativeTextMode = true }, "TalkSubtitle", valuesHooked: true));
 
     [Fact]
     public void ShouldWriteNativeText_IsFalse_ForASubtitle_WithoutTheValueHook()
         => Assert.False(TalkHandler.ShouldWriteNativeText(
-            new Configuration { NativeTextMode = true }, "TalkSubtitle", valuesHooked: false));
+            new Configuration { SubtitleNativeTextMode = true }, "TalkSubtitle", valuesHooked: false));
 
     [Fact]
     public void ShouldWriteNativeText_IsFalse_WhenTheSettingIsOff()

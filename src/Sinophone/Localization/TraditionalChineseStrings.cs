@@ -110,10 +110,8 @@ internal static class TraditionalChineseStrings
         BackgroundOpacity = "背景不透明度",
 
         SubtitleEnable = "在對話字幕中啟用翻譯",
-        SubtitleHint = "字幕使用對話覆蓋視窗的位置和外觀。",
-        SubtitleModeHint =
-            "「對話」分頁的「模式」設定也決定字幕的繪製方式：遊戲自己的字幕列，" +
-            "或在字幕列放不下時使用覆蓋視窗。",
+        SubtitleHint = "字幕使用對話覆蓋視窗的外觀。",
+        ResetSubtitleLayout = "重設字幕版面",
 
         BubbleEnable = "翻譯 NPC 聊天氣泡",
         BubbleHint = "中文會寫入 NPC 頭頂遊戲自己的氣泡中。",

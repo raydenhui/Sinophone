@@ -128,10 +128,18 @@ public class SettingsSnapshotTests
         Assert.False(changes.TargetRefresh);
     }
 
-    [Fact]
-    public void Diff_ReportsANativeTextModeChange()
+    [Theory]
+    [InlineData(nameof(Configuration.NativeTextMode))]
+    [InlineData(nameof(Configuration.SubtitleNativeTextMode))]
+    public void Diff_ReportsANativeTextModeChange(string setting)
     {
-        var changes = Change(configuration => configuration.NativeTextMode = true);
+        var changes = Change(configuration =>
+        {
+            if (setting == nameof(Configuration.SubtitleNativeTextMode))
+                configuration.SubtitleNativeTextMode = true;
+            else
+                configuration.NativeTextMode = true;
+        });
 
         Assert.True(changes.NativeTextModeChanged);
         Assert.False(changes.SharesTranslationChanged);

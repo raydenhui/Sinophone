@@ -120,6 +120,14 @@ public sealed class Plugin : IDalamudPlugin
                 _configuration.ShowInSelectionDialogs);
         }
 
+        if (_configuration.Version < 4)
+        {
+            // Subtitles used to share Talk's NativeTextMode switch. Preserve that choice once.
+            _configuration.SubtitleNativeTextMode = _configuration.NativeTextMode;
+            _configuration.Version = 4;
+            PluginInterface.SavePluginConfig(_configuration);
+        }
+
         // Every value compared by ApplySettings must start at the saved value. A field left at its
         // default reads as "changed" on the first settings click and reloads all data, which takes
         // about 15 seconds. The snapshot is captured in one place so a value cannot be compared
@@ -416,16 +424,20 @@ public sealed class Plugin : IDalamudPlugin
     private void OpenConfigUi()
         => _configWindow.IsOpen = true;
 
-    private void ShowPreview()
+    private void ShowPreview(bool isSubtitle)
     {
-        _log.Info("Preview requested. Font handle: {HasFont}, font: {Font}, plugin enabled: {Enabled}.",
-            _fontManager.Handle is not null, _fontManager.ActiveFontPath ?? "(none)", _configuration.Enabled);
+        _log.Info("Preview requested ({Surface}). Font handle: {HasFont}, font: {Font}, plugin enabled: {Enabled}.",
+            isSubtitle ? "subtitle" : "talk",
+            _fontManager.Handle is not null,
+            _fontManager.ActiveFontPath ?? "(none)",
+            _configuration.Enabled);
 
-        _overlay.SetContent(
+        _overlay.ShowPreview(
             "這是 Sinophone 的預覽文字，用於檢查中文字型是否正常顯示。\n这是 Sinophone 的预览文字，用于检查中文字体是否正常显示。",
             "This is a preview of the Sinophone overlay.",
-            "Sinophone",
-            false);
+            isSubtitle ? string.Empty : "Sinophone",
+            isSubtitle,
+            TimeSpan.FromSeconds(5));
     }
 
     private string BuildAboutText()
