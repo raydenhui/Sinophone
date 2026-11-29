@@ -132,6 +132,45 @@ public class DialogueTextIndexTests
     }
 
     [Fact]
+    public void ChocoboBranchNeutral_PicksTheServiceTheSpeakerNames()
+    {
+        const string dumpLine = "Allow me to show you to your bird. Right this way, milady.";
+        const string liveLine = "Allow me to show you to your bird. Right this way, milord.";
+
+        var index = new DialogueTextIndex();
+        index.AddScriptText(dumpLine, "甲", out _);
+        index.AddBranchNeutral(dumpLine, "甲");
+        index.AddBranchNeutral(dumpLine, "乙");
+        index.AddChocoboTaxiStandBranchNeutral(dumpLine, "甲", "TEXT_CHOCOBOTAXISTAND_00000_HELP9");
+        index.AddChocoboTaxiStandBranchNeutral(dumpLine, "乙", "TEXT_CHOCOBOTAXISTAND_00100_HELP9");
+
+        Assert.True(index.TryGetBranchNeutral(liveLine, "Chocobokeep", out var chocobo));
+        Assert.Equal("甲", chocobo);
+        Assert.True(index.TryGetBranchNeutral(liveLine, "Falcon Porter", out var falcon));
+        Assert.Equal("乙", falcon);
+        Assert.False(index.TryGetBranchNeutral(liveLine, "Someone Else", out _));
+    }
+
+    [Fact]
+    public void ChocoboBranchNeutral_SurvivesTheCache()
+    {
+        const string dumpLine = "Allow me to show you to your bird. Right this way, milady.";
+        const string liveLine = "Allow me to show you to your bird. Right this way, milord.";
+
+        var index = new DialogueTextIndex();
+        index.AddChocoboTaxiStandBranchNeutral(dumpLine, "甲", "TEXT_CHOCOBOTAXISTAND_00000_HELP9");
+        index.AddChocoboTaxiStandBranchNeutral(dumpLine, "乙", "TEXT_CHOCOBOTAXISTAND_00100_HELP9");
+
+        var copy = RoundTrip(index);
+
+        Assert.True(copy.TryGetBranchNeutral(liveLine, "Chocobokeep", out var chocobo));
+        Assert.Equal("甲", chocobo);
+        Assert.False(copy.TryGetBranchNeutral(liveLine, "Amarokeep", out _));
+        Assert.True(copy.TryGetBranchNeutral(liveLine, "Falcon Porter", out var falcon));
+        Assert.Equal("乙", falcon);
+    }
+
+    [Fact]
     public void Aliases_AreStoredForTheExactLine()
     {
         var index = new DialogueTextIndex();

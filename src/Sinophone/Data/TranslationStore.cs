@@ -26,7 +26,7 @@ public sealed partial class TranslationStore
     /// threw the cache away after every plugin update and every dev reload, and a full reindex
     /// costs about 20 seconds.
     /// </remarks>
-    public const int IndexFormatVersion = 12;
+    public const int IndexFormatVersion = 13;
 
     private readonly DialogueTextIndex _dialogue = new();
     private readonly NameIndex _names = new();
@@ -172,7 +172,7 @@ public sealed partial class TranslationStore
 
         trace?.Step("text.scriptTemplate", "miss");
 
-        if (!TryLookupBranchNeutral(key, out var match))
+        if (!TryLookupBranchNeutral(key, speakerName, out var match))
         {
             trace?.Step("text.branchNeutral", "miss");
             return false;
@@ -364,7 +364,7 @@ public sealed partial class TranslationStore
             return true;
         }
 
-        if (!TryLookupBranchNeutral(key, out var match))
+        if (!TryLookupBranchNeutral(key, speakerName, out var match))
             return false;
 
         chineseText = ResolveDisplay(match);
@@ -693,9 +693,9 @@ public sealed partial class TranslationStore
     /// Matches a script line that the English dump wrote for another branch of a
     /// gender or time conditional.
     /// </summary>
-    private bool TryLookupBranchNeutral(string key, out string stored)
+    private bool TryLookupBranchNeutral(string key, string? speakerName, out string stored)
     {
-        if (!_dialogue.TryGetBranchNeutral(key, out stored))
+        if (!_dialogue.TryGetBranchNeutral(key, speakerName, out stored))
             return false;
 
         _log.Debug("Line matched after collapsing the branch words.");

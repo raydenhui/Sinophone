@@ -149,7 +149,9 @@ flowchart TD
     NarrowCutscene -- "1 match" --> Ret
     NarrowCutscene -- "No unique match" --> NarrowSound["Sound-only key (IsOnlySoundMarkers)"]
     NarrowSound -- "Yes" --> Ret
-    NarrowSound -- "No" --> NarrowTaxi["Narrow by ChocoboTaxiStandUnlocked (_UNLOCK)"]
+    NarrowSound -- "No" --> NarrowService["Narrow by the chocobo service in the speaker title"]
+    NarrowService -- "1 match" --> Ret
+    NarrowService -- "Still ambiguous" --> NarrowTaxi["Narrow by ChocoboTaxiStandUnlocked (_UNLOCK)"]
     NarrowTaxi -- "1 match" --> Ret
     NarrowTaxi -- "Still ambiguous" --> Fail
 
@@ -173,12 +175,13 @@ flowchart TD
 2. **Ambiguous script disambiguation (`TryLookupAmbiguousScript`)**:
    - Script lines that share identical English text with different Chinese translations (e.g. `"You bastard!"`) are removed from `DialogueTextIndex` and stored as `ScriptIndex` candidates.
    - A sheet row can also share an English line with script lines, such as `NpcYell` and a cutscene line. The sheet text stays in `DialogueTextIndex` as the fallback, and the script candidates are added to `ScriptIndex`, so the speaker, scene, or script hint picks the script line when it can.
-   - Narrowing runs in five steps:
+   - Narrowing runs in six steps:
      1. **Speaker tokens**: Matches normalized speaker words (and full punctuation-free name, e.g. `G'raha Tia` -> `GRAHATIA`) against key tokens (`KeySpeakerTokens`).
      2. **Cutscene ID**: Matches `context.CutsceneId` against `TEXT_VOICEMAN_<id>_...`.
      3. **Event script hints**: Matches `context.ScriptKeyHints` against the script family of each dump key. The family is the key without its line suffix, such as `REGUNI5BASEOMICRON_00760`, so a Lua handler key, a tracked quest id, and a sibling option's `TEXT_...` key all work.
      4. **Sound-only key**: When the key holds nothing but sound markers (`IsOnlySoundMarkers`), answers the first candidate. Every candidate says the same thing, and a balloon that squeals carries no speaker name or id to narrow with.
-     5. **Chocobo taxi stand unlock state**: Matches `_UNLOCK` in keys against `context.ChocoboTaxiStandUnlocked` so newly-unlocked vs already-unlocked greetings resolve cleanly.
+     5. **Chocobo service title**: The four `ChocoboTaxiStand` scripts share generic help lines: chocobo (`00000`), falcon (`00100`), amaro (`00200`), and alpaca (`00300`). When every candidate is a stand key, the speaker title (`Chocobokeep`, `Falcon Porter`, `Amarokeep`, `alpaca handler`) picks the service number, so a chocobo stand does not show the falcon's wording.
+     6. **Chocobo taxi stand unlock state**: Matches `_UNLOCK` in keys against `context.ChocoboTaxiStandUnlocked` so newly-unlocked vs already-unlocked greetings resolve cleanly.
    - If more than one candidate remains, lookup returns `false` rather than showing another scene's translation. One exception: when every remaining candidate is in the one cutscene that is playing, the store uses the first (default) branch. The game can hold two versions of one line for different player progress, and the addon exposes no flag for that choice.
 3. **Player name placeholder fallback (`TryLookupPlayerNamePlaceholder`)**:
    - Script dumps store `"Player Player"` or `"Player"`, whereas the live game inserts the character's name.
@@ -188,7 +191,7 @@ flowchart TD
    - Matches the `ScriptIndex` templates, built from script lines containing runs of 2+ spaces (`ScriptTextTemplate.BuildBlankGapTemplate`) where dynamic values (like item names) are injected at runtime.
 5. **Branch-neutral fallback (`TryLookupBranchNeutral`)**:
    - English script dumps resolve conditionals to a single branch. If a player triggers the opposite branch, exact match misses.
-   - `CollapseBranchWords` replaces `GenderedPronouns` (`he/him/his/himself/she/her/hers/herself`), `GenderedNouns` (`lad/lass/sir/madam/master/mistress/milord/milady/prince/princess/man/woman/men/women`), and `TimeOfDayWords` (`morning/mornin/afternoon/evening/evenin/noon/day/night`) with `\u001F` and searches the branch-collapsed map in `DialogueTextIndex`. Any collapsed key shared by multiple lines with different Chinese is blacklisted there.
+   - `CollapseBranchWords` replaces `GenderedPronouns` (`he/him/his/himself/she/her/hers/herself`), `GenderedNouns` (`lad/lass/sir/madam/master/mistress/milord/milady/prince/princess/man/woman/men/women`), and `TimeOfDayWords` (`morning/mornin/afternoon/evening/evenin/noon/day/night`) with `\u001F` and searches the branch-collapsed map in `DialogueTextIndex`. Any collapsed key shared by multiple lines with different Chinese is blacklisted there. A `ChocoboTaxiStand` line also keeps one display per service number, because the four scripts share some help lines word for word; the speaker title (`Chocobokeep`, `Falcon Porter`, `Amarokeep`, `alpaca handler`) then picks the service even though the generic collapsed key is blacklisted.
 
 ### Name lookup (`TranslationStore.TryGetName`)
 

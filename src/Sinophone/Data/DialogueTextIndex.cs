@@ -14,6 +14,11 @@ internal sealed class DialogueTextIndex
     private readonly Dictionary<string, SpeakerAlias> _aliases = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _branchNeutral = new(StringComparer.Ordinal);
     private readonly HashSet<string> _ambiguousBranchKeys = new(StringComparer.Ordinal);
+
+    // ChocoboTaxiStand services (chocobo, falcon, amaro, alpaca) share some help lines word for
+    // word but not their Chinese. Keep one display per service so the speaker title can pick.
+    private readonly Dictionary<string, Dictionary<uint, string>> _chocoboBranchNeutral =
+        new(StringComparer.Ordinal);
     private int _scriptEntryCount;
 
     public int Count => _text.Count;
@@ -106,6 +111,25 @@ internal sealed class DialogueTextIndex
     }
 
     /// <summary>
+    /// Keeps a ChocoboTaxiStand line under its service number too, so a line two services share
+    /// can still be answered once the speaker title names the service.
+    /// </summary>
+    public void AddChocoboTaxiStandBranchNeutral(string key, string display, string scriptKey)
+    {
+        if (ChocoboTaxiService.FamilyOfScriptKey(scriptKey) is not { } family)
+            return;
+
+        var neutral = CollapseBranchWords(key);
+        if (ReferenceEquals(neutral, key))
+            return;
+
+        if (!_chocoboBranchNeutral.TryGetValue(neutral, out var byFamily))
+            _chocoboBranchNeutral[neutral] = byFamily = new Dictionary<uint, string>();
+
+        byFamily.TryAdd(family, display);
+    }
+
+    /// <summary>
     /// Drops a collapsed key that pointed at a line which has just become ambiguous.
     /// </summary>
     public void DropBranchNeutral(string key, string display)
@@ -120,18 +144,32 @@ internal sealed class DialogueTextIndex
     }
 
     public bool TryGetBranchNeutral(string key, out string stored)
+        => TryGetBranchNeutral(key, null, out stored);
+
+    /// <summary>
+    /// <see cref="TryGetBranchNeutral(string, out string)"/>, with the speaker title able to pick
+    /// one of the ChocoboTaxiStand services when two of them share the collapsed key.
+    /// </summary>
+    public bool TryGetBranchNeutral(string key, string? speakerName, out string stored)
     {
         stored = string.Empty;
-
-        if (_branchNeutral.Count == 0)
-            return false;
 
         var neutral = CollapseBranchWords(key);
         if (ReferenceEquals(neutral, key))
             return false;
 
-        if (_ambiguousBranchKeys.Contains(neutral)
-            || !_branchNeutral.TryGetValue(neutral, out stored!))
+        if (!_ambiguousBranchKeys.Contains(neutral)
+            && _branchNeutral.TryGetValue(neutral, out stored!))
+        {
+            return true;
+        }
+
+        stored = string.Empty;
+
+        if (_chocoboBranchNeutral.Count == 0
+            || ChocoboTaxiService.FamilyOfSpeaker(speakerName) is not { } family
+            || !_chocoboBranchNeutral.TryGetValue(neutral, out var byFamily)
+            || !byFamily.TryGetValue(family, out stored!))
         {
             stored = string.Empty;
             return false;
@@ -157,6 +195,18 @@ internal sealed class DialogueTextIndex
         IndexCacheFormat.WriteStrings(writer, _branchNeutral);
         IndexCacheFormat.WriteStringSet(writer, _ambiguousBranchKeys);
 
+        writer.Write(_chocoboBranchNeutral.Count);
+        foreach (var (neutral, byFamily) in _chocoboBranchNeutral)
+        {
+            writer.Write(neutral);
+            writer.Write(byFamily.Count);
+            foreach (var (family, display) in byFamily)
+            {
+                writer.Write(family);
+                writer.Write(display);
+            }
+        }
+
         writer.Write(_aliases.Count);
         foreach (var (key, alias) in _aliases)
         {
@@ -174,6 +224,18 @@ internal sealed class DialogueTextIndex
         IndexCacheFormat.ReadStringSet(reader, _sheetKeys);
         IndexCacheFormat.ReadStrings(reader, _branchNeutral);
         IndexCacheFormat.ReadStringSet(reader, _ambiguousBranchKeys);
+
+        var chocoboKeys = reader.ReadInt32();
+        for (var i = 0; i < chocoboKeys; i++)
+        {
+            var neutral = reader.ReadString();
+            var byFamily = new Dictionary<uint, string>();
+            var families = reader.ReadInt32();
+            for (var j = 0; j < families; j++)
+                byFamily[reader.ReadUInt32()] = reader.ReadString();
+
+            _chocoboBranchNeutral[neutral] = byFamily;
+        }
 
         var aliases = reader.ReadInt32();
         for (var i = 0; i < aliases; i++)

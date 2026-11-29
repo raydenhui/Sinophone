@@ -209,6 +209,11 @@ public sealed partial class TranslationStore
             if (!string.IsNullOrWhiteSpace(scriptKey))
                 _scripts.AddKey(scriptKey, display, key, entry.Sheet, entry.RowId);
 
+            // Keep a stand line under its service number as well, because two services can
+            // share a help line word for word while their Chinese differs.
+            if (scriptKey.Length > 0)
+                _dialogue.AddChocoboTaxiStandBranchNeutral(key, display, scriptKey);
+
             if (_scripts.HasAmbiguous(key))
             {
                 _scripts.AddCandidate(key, scriptKey, display);

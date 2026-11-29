@@ -354,7 +354,12 @@ premature interface.
   to the playing scene and the addon exposes no branch flag, so the store uses the first (default)
   branch instead of leaving the line English. A chocobokeep's greeting is the same English line
   for a stand that just became usable and for every later visit, so `UIState.IsChocoboTaxiStandUnlocked`
-  on the `ChocoboTaxiStand` handler's row picks the `_UNLOCK` variant only for a locked stand. A
+  on the `ChocoboTaxiStand` handler's row picks the `_UNLOCK` variant only for a locked stand. The
+  four stand scripts (chocobo `00000`, falcon `00100`, amaro `00200`, alpaca `00300`) share generic
+  help lines, so the speaker title (`Chocobokeep`, `Falcon Porter`, `Amarokeep`, `alpaca handler`)
+  picks the service and a chocobo stand does not show the falcon's wording. The branch-collapsed
+  index keeps one display per service for the same reason, so a shared line with a gender branch
+  ("milord" against "milady") still resolves by the title. A
   sheet row and script lines can share one English line; the sheet text stays as the text fallback,
   while the script identity steps pick the script line when they can. An
   unnamed or unclear speaker leaves the line English instead of showing another scene's text.

@@ -79,6 +79,53 @@ public class ScriptIndexTests
     }
 
     [Fact]
+    public void AmbiguousLookup_PicksTheChocoboServiceFromTheSpeakerTitle()
+    {
+        var index = ChocoboServicePair();
+
+        Assert.True(index.TryLookupAmbiguous(
+            ChocoboServiceLine, "Chocobokeep", default, false, Log, null, out var chinese));
+        Assert.Equal("首先，選擇前往的陸行鳥欄必須可以連通「出發地」。", chinese);
+    }
+
+    [Fact]
+    public void AmbiguousLookup_PicksTheFalconServiceFromTheSpeakerTitle()
+    {
+        var index = ChocoboServicePair();
+
+        Assert.True(index.TryLookupAmbiguous(
+            ChocoboServiceLine, "Falcon Porter", default, false, Log, null, out var chinese));
+        Assert.Equal("首先，選擇前往的運輸站必須可以連通「出發地」。", chinese);
+    }
+
+    [Fact]
+    public void AmbiguousLookup_StaysEnglish_WhenTheStandTitleNamesNoService()
+    {
+        var index = ChocoboServicePair();
+
+        Assert.False(index.TryLookupAmbiguous(
+            ChocoboServiceLine, "Someone Else", default, false, Log, null, out _));
+    }
+
+    private const string ChocoboServiceLine =
+        "This is to ensure that, on the off chance that one of our birds becomes disoriented " +
+        "and loses his way, you will be able to guide him back on course.";
+
+    private static ScriptIndex ChocoboServicePair()
+    {
+        var index = new ScriptIndex();
+        index.AddCandidate(
+            ChocoboServiceLine,
+            "TEXT_CHOCOBOTAXISTAND_00000_HELP5",
+            "首先，選擇前往的陸行鳥欄必須可以連通「出發地」。");
+        index.AddCandidate(
+            ChocoboServiceLine,
+            "TEXT_CHOCOBOTAXISTAND_00100_HELP5",
+            "首先，選擇前往的運輸站必須可以連通「出發地」。");
+        return index;
+    }
+
+    [Fact]
     public void AmbiguousLookup_PicksTheCutsceneThatIsPlaying()
     {
         var index = new ScriptIndex();
