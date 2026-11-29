@@ -36,6 +36,51 @@ public class SeStringVariantsTests
         Assert.Equal("Hello.", variants[0]);
     }
 
+    [Fact]
+    public void Extract_KeepsThePlayerNamePlaceholder()
+    {
+        // <PcName>, hello.
+        var bytes = new List<byte>
+        {
+            0x02,                          // payload start
+            (byte)MacroCode.PcName,
+            0x01,                          // payload length
+            0x03,                          // payload end
+        };
+        bytes.AddRange(Encoding.UTF8.GetBytes(", hello."));
+
+        var variants = SeStringVariants.Extract(new ReadOnlySeString(bytes.ToArray()));
+
+        Assert.Single(variants);
+        Assert.Equal("Player, hello.", variants[0]);
+    }
+
+    [Fact]
+    public void Extract_KeepsThePlayerNameInsideAConditionalBranch()
+    {
+        var body = new List<byte> { 0x01 };
+        AppendStringExpression(body, "Sir");
+        AppendStringExpression(body, "Madam");
+
+        var bytes = new List<byte>
+        {
+            0x02,
+            (byte)MacroCode.If,
+            (byte)(body.Count + 1),
+        };
+        bytes.AddRange(body);
+        bytes.Add(0x03);
+        bytes.AddRange(Encoding.UTF8.GetBytes(" "));
+
+        // A PcName macro after the conditional.
+        bytes.AddRange(new byte[] { 0x02, (byte)MacroCode.PcName, 0x01, 0x03 });
+        bytes.AddRange(Encoding.UTF8.GetBytes(", hello."));
+
+        var variants = SeStringVariants.Extract(new ReadOnlySeString(bytes.ToArray()));
+
+        Assert.Equal(new[] { "Sir Player, hello.", "Madam Player, hello." }, variants);
+    }
+
     /// <summary>
     /// Builds <c>&lt;If(day)&gt;Sir&lt;Else/&gt;Madam&lt;/If&gt;, hello.</c> by hand.
     /// SeStringBuilder would be shorter, but it needs Microsoft.Extensions.ObjectPool,

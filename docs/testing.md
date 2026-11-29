@@ -162,7 +162,8 @@ changing, then checks it:
 | Glyphs | Every character has a glyph in the surface's own game font; a bubble reads its text node's font type |
 | No revert | The game did not put the English back after the translation appeared |
 
-The tab also has a **Game font** check. **Check the Chinese font** asks the game's font manager for
+The tab also has a **Game font** check (this is the Testing tab's check, not the settings sub-tab of
+the same name). **Check the Chinese font** asks the game's font manager for
 each character in a fixed sample and names the ones it cannot draw; **Check every font** does the
 same for all six game fonts. Use it before a run when the question is whether the font is loaded,
 not whether the translation is right.

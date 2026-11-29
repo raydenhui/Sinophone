@@ -64,10 +64,13 @@ public sealed unsafe class FontReplacementService : IDisposable
     ];
 
     private readonly IDalamudPluginInterface _pluginInterface;
+    private readonly Configuration _configuration;
     private readonly IGameInteropProvider _interop;
     private readonly ISigScanner _sigScanner;
+    private readonly IClientState _clientState;
     private readonly PluginLog _log;
-    private readonly string _fontDirectory;
+    private readonly FontPackStore _packs;
+    private readonly string _legacyStagingDirectory;
 
     private Hook<GetResourceSyncDelegate>? _getResourceSyncHook;
     private Hook<GetResourceAsyncDelegate>? _getResourceAsyncHook;
@@ -84,7 +87,7 @@ public sealed unsafe class FontReplacementService : IDisposable
     // Set by the CheckFileState detour and read by the texture load detour, on the same thread.
     private readonly ThreadLocal<bool> _textureFailedOnPurpose = new(() => false);
     private bool _requested;
-    private string _packPath = string.Empty;
+    private string _activePackId = string.Empty;
     private bool _disposed;
 
     public FontReplacementService(
@@ -92,45 +95,79 @@ public sealed unsafe class FontReplacementService : IDisposable
         IDalamudPluginInterface pluginInterface,
         IGameInteropProvider interop,
         ISigScanner sigScanner,
+        IClientState clientState,
         IPluginLog log)
     {
+        _configuration = configuration;
         _pluginInterface = pluginInterface;
         _interop = interop;
         _sigScanner = sigScanner;
+        _clientState = clientState;
         _log = new PluginLog(log, configuration, LogCategory.NativeText);
-        _fontDirectory = Path.Combine(pluginInterface.GetPluginConfigDirectory(), FontDirectoryName);
+        _packs = new FontPackStore(pluginInterface.GetPluginConfigDirectory());
+        _legacyStagingDirectory = Path.Combine(pluginInterface.GetPluginConfigDirectory(), FontDirectoryName);
     }
 
-    /// <summary>What the settings show. Kept short so it fits beside the path field.</summary>
+    /// <summary>What the settings show. Kept short so it fits beside the pack list.</summary>
     public string Status { get; private set; } = "The built-in font replacement is off.";
 
     /// <summary>True while the file reader is redirected to a pack.</summary>
     public bool IsActive => _readSqPackHook is not null;
 
+    /// <summary>The packs the user added.</summary>
+    public FontPackStore Packs => _packs;
+
+    /// <summary>The folder id of the pack the game reads, or empty for the original font.</summary>
+    public string ActivePackId => _configuration.ActiveFontPack?.Trim() ?? string.Empty;
+
     /// <summary>
     /// Installs the file redirection at plugin startup when enabled. Running before the player
     /// enters the world avoids the in-world font-rebuild crashes seen during hot-reloads.
     /// </summary>
-    public void ApplyAtStartup(bool enabled, string? packPath)
+    public void ApplyAtStartup(bool enabled)
     {
         _requested = enabled;
-        _packPath = packPath ?? string.Empty;
+
+        // A dev plugin reload happens in the world, after the game has built its fonts. Installing
+        // the redirect then can only swap files under an atlas that is already loaded, so the
+        // selection waits for the next start. On a normal start the player is not in the world yet.
+        if (enabled && IsInWorld())
+        {
+            var id = ActivePackId;
+            var name = id.Length == 0 ? null : _packs.GetName(id);
+            Disable(name is null
+                ? "The game's original font is selected."
+                : $"Ready: {name}. Restart the game to apply it.");
+            return;
+        }
+
         ApplyCurrent();
     }
 
+    /// <summary>Reads the login state without ever failing the plugin load over it.</summary>
+    private bool IsInWorld()
+    {
+        try
+        {
+            return _clientState.IsLoggedIn;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>
-    /// Extracts and validates the pack in-game without touching the live game fonts. The new
-    /// font is loaded on the next game start.
+    /// Updates the status after the settings changed. A pack switch only takes effect on the next
+    /// game start, because reloading the game font mid-session crashes its font builder.
     /// </summary>
-    public void Stage(bool enabled, string? packPath)
+    public void RefreshSelection(bool enabled)
     {
         if (_disposed)
             return;
 
         _requested = enabled;
-        _packPath = packPath ?? string.Empty;
-
-        if (!_requested)
+        if (!enabled)
         {
             SetStatus(IsActive
                 ? "Restart the game to restore the original font."
@@ -138,29 +175,113 @@ public sealed unsafe class FontReplacementService : IDisposable
             return;
         }
 
-        var source = _packPath.Trim().Trim('"');
-        if (source.Length == 0)
+        var id = ActivePackId;
+        if (id.Length == 0)
         {
-            SetStatus("Choose a .ttmp2 font pack or a folder that holds the font files.");
+            SetStatus(IsActive
+                ? "Restart the game to restore the original font."
+                : "The game's original font is selected.");
             return;
         }
 
-        if (PenumbraSuppliesFonts())
+        var name = _packs.GetName(id);
+        if (name is null)
         {
-            SetStatus("Penumbra already replaces the game font. The built-in font is off.");
+            SetStatus("The selected font pack is missing. Add it again.");
             return;
         }
 
-        var result = FontPackExtractor.Extract(source, _fontDirectory);
-        if (!result.Success)
+        if (id == _activePackId)
         {
+            SetStatus($"Active: {name}.");
+            return;
+        }
+
+        SetStatus(IsActive
+            ? $"Restart the game to apply the {name} font."
+            : $"Ready: {name}. Restart the game to apply it.");
+        _log.Info("Font pack selection changed: {Status}", Status);
+    }
+
+    /// <summary>
+    /// Adds a <c>.ttmp2</c> to the pack list. The pack is copied into the plugin config folder,
+    /// so the download can be deleted. Nothing is applied until the next game start.
+    /// </summary>
+    public FontPackImport Import(string sourcePath)
+    {
+        var result = _packs.Import(sourcePath);
+        if (result.Success)
+        {
+            _log.Info("Font pack added: {Message}", result.Message);
             SetStatus(result.Message);
+        }
+        else
+        {
             _log.Warning("Font pack refused: {Reason}", result.Message);
+            SetStatus(result.Message);
+        }
+
+        return result;
+    }
+
+    /// <summary>Removes an added pack. Removing the active one selects the original font.</summary>
+    public void Remove(string id)
+    {
+        if (!_packs.Remove(id))
+        {
+            SetStatus("The selected font pack is already gone.");
             return;
         }
 
-        SetStatus($"Ready: {result.LocalPaths.Count} files from {DescribeSource(source)}. Restart the game to apply the font.");
-        _log.Info("Font pack staged: {Status}", Status);
+        _log.Info("Font pack removed: {Id}", id);
+        if (!string.Equals(ActivePackId, id, StringComparison.Ordinal))
+            return;
+
+        _configuration.ActiveFontPack = string.Empty;
+        RefreshSelection(_requested);
+    }
+
+    /// <summary>
+    /// Moves the old single-path font setting into the pack list once, so an upgrade keeps the
+    /// font the user already chose. Returns true when the configuration changed and should be saved.
+    /// </summary>
+    public bool MigrateLegacySelection()
+    {
+        var legacyPath = _configuration.BuiltInFontPackPath?.Trim() ?? string.Empty;
+        var wasEnabled = _configuration.BuiltInFontEnabled;
+        if (!wasEnabled && legacyPath.Length == 0)
+            return false;
+
+        var imported = false;
+        if (wasEnabled && ActivePackId.Length == 0)
+        {
+            FontPackImport? result = null;
+            if (legacyPath.Length > 0 && File.Exists(legacyPath))
+                result = _packs.Import(legacyPath);
+
+            if (result is not { Success: true } && Directory.Exists(_legacyStagingDirectory))
+            {
+                var name = legacyPath.Length > 0
+                    ? Path.GetFileNameWithoutExtension(legacyPath)
+                    : "Imported font";
+                result = _packs.Adopt(_legacyStagingDirectory, name);
+            }
+
+            _configuration.ActiveFontPack = result is { Success: true, Pack: not null }
+                ? result.Pack.Id
+                : string.Empty;
+            imported = result is { Success: true };
+        }
+
+        _configuration.BuiltInFontEnabled = false;
+        _configuration.BuiltInFontPackPath = string.Empty;
+
+        // The old staging folder is only in the way when its content moved to a pack. A failed
+        // migration leaves it alone: it may be the only copy of the user's font files.
+        if (imported)
+            TryDeleteDirectory(_legacyStagingDirectory);
+
+        return true;
     }
 
     private void ApplyCurrent()
@@ -174,10 +295,10 @@ public sealed unsafe class FontReplacementService : IDisposable
             return;
         }
 
-        var source = _packPath.Trim().Trim('"');
-        if (source.Length == 0)
+        var id = ActivePackId;
+        if (id.Length == 0)
         {
-            Disable("Choose a .ttmp2 font pack or a folder that holds the font files.");
+            Disable("The game's original font is selected.");
             return;
         }
 
@@ -189,12 +310,32 @@ public sealed unsafe class FontReplacementService : IDisposable
             return;
         }
 
-        var result = FontPackExtractor.Extract(source, _fontDirectory);
-        if (!result.Success)
+        var folder = _packs.GetFolder(id);
+        if (folder is null)
         {
-            Disable(result.Message);
-            _log.Warning("Font pack refused: {Reason}", result.Message);
+            Disable("The selected font pack is missing. Add it again.");
             return;
+        }
+
+        var localPaths = FontPackFiles.LocalPathsForFolder(folder);
+        var missing = FontPackFiles.MissingRequired(localPaths);
+        if (missing.Count > 0)
+        {
+            Disable($"The selected font pack is incomplete: {missing.Count} required files are missing.");
+            _log.Warning("Font pack incomplete; missing {Count} of {Required} files.",
+                missing.Count, FontPackFiles.Required.Count);
+            return;
+        }
+
+        foreach (var (gamePath, localPath) in localPaths)
+        {
+            if (!FontPackFiles.FitsDescriptor(localPath))
+            {
+                Disable("The font pack folder path is too long for the game's file name buffer. " +
+                        "Move XIVLauncher's plugin configuration folder to a shorter path.");
+                _log.Warning("Font file path too long for the game: {Path}", localPath);
+                return;
+            }
         }
 
         if (!InstallHooks(out var error))
@@ -204,8 +345,10 @@ public sealed unsafe class FontReplacementService : IDisposable
             return;
         }
 
-        SetEntries(result.LocalPaths);
-        Status = $"Active: {result.LocalPaths.Count} files from {DescribeSource(source)}.";
+        SetEntries(localPaths);
+        _activePackId = id;
+        var name = _packs.GetName(id) ?? id;
+        Status = $"Active: {localPaths.Count} files from {name}.";
         _log.Info("Font pack active at startup: {Status}", Status);
     }
 
@@ -818,8 +961,19 @@ public sealed unsafe class FontReplacementService : IDisposable
         => !string.IsNullOrWhiteSpace(resolved)
            && !string.Equals(resolved, gamePath, StringComparison.OrdinalIgnoreCase);
 
-    private static string DescribeSource(string source)
-        => Directory.Exists(source) ? new DirectoryInfo(source).Name : Path.GetFileName(source);
+    /// <summary>Best effort: a leftover folder is not worth failing the setting over.</summary>
+    private void TryDeleteDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Font: could not remove the old staging folder {Directory}.", directory);
+        }
+    }
 
     public void Dispose()
     {

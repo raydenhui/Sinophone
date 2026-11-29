@@ -1,0 +1,246 @@
+using System.Text;
+using System.Text.Json;
+using Sinophone.Fonts;
+
+namespace Sinophone.Tests;
+
+public class FontPackStoreTests
+{
+    [Fact]
+    public void Import_StoresThePackUnderItsManifestName()
+    {
+        using var fixture = new StoreFixture();
+        var pack = fixture.WritePack("Source Han Sans SC Bold (Global)", ToyFiles());
+
+        var result = fixture.Store.Import(pack);
+
+        Assert.True(result.Success, result.Message);
+        Assert.NotNull(result.Pack);
+        Assert.Equal("Source Han Sans SC Bold (Global)", result.Pack!.Name);
+        Assert.Equal(FontPackFiles.Required.Count, result.Pack.FileCount);
+
+        var listed = Assert.Single(fixture.Store.List());
+        Assert.Equal(result.Pack.Id, listed.Id);
+        Assert.Equal(result.Pack.Name, listed.Name);
+
+        var folder = fixture.Store.GetFolder(result.Pack.Id);
+        Assert.NotNull(folder);
+        Assert.True(File.Exists(Path.Combine(folder!, FontPackFiles.NameOf(FontPackFiles.Required[0]))));
+        Assert.True(File.Exists(Path.Combine(folder!, FontPackStore.InfoFileName)));
+    }
+
+    [Fact]
+    public void Import_KeepsTheFontsAfterTheDownloadedPackIsDeleted()
+    {
+        using var fixture = new StoreFixture();
+        var pack = fixture.WritePack("Portable", ToyFiles());
+
+        var result = fixture.Store.Import(pack);
+        File.Delete(pack);
+
+        Assert.True(result.Success, result.Message);
+        var folder = fixture.Store.GetFolder(result.Pack!.Id);
+        Assert.NotNull(folder);
+        Assert.Empty(FontPackFiles.MissingRequired(FontPackFiles.LocalPathsForFolder(folder!)));
+    }
+
+    [Fact]
+    public void Import_TwiceKeepsBothPacks()
+    {
+        using var fixture = new StoreFixture();
+        var pack = fixture.WritePack("Same name", ToyFiles());
+
+        var first = fixture.Store.Import(pack);
+        var second = fixture.Store.Import(pack);
+
+        Assert.True(first.Success, first.Message);
+        Assert.True(second.Success, second.Message);
+        Assert.NotEqual(first.Pack!.Id, second.Pack!.Id);
+        Assert.Equal(2, fixture.Store.List().Count);
+    }
+
+    [Fact]
+    public void Import_RefusesAFolder()
+    {
+        using var fixture = new StoreFixture();
+        var directory = Path.Combine(fixture.Root, "unpacked");
+        Directory.CreateDirectory(directory);
+
+        var result = fixture.Store.Import(directory);
+
+        Assert.False(result.Success);
+        Assert.Contains(".ttmp2", result.Message);
+        Assert.Empty(fixture.Store.List());
+    }
+
+    [Fact]
+    public void Import_RefusesAMissingFile()
+    {
+        using var fixture = new StoreFixture();
+
+        var result = fixture.Store.Import(Path.Combine(fixture.Root, "missing.ttmp2"));
+
+        Assert.False(result.Success);
+        Assert.Contains("does not exist", result.Message);
+    }
+
+    [Fact]
+    public void Import_LeavesNothingBehindWhenThePackIsRefused()
+    {
+        using var fixture = new StoreFixture();
+        var pack = Path.Combine(fixture.Root, "empty.ttmp2");
+        using (var archive = System.IO.Compression.ZipFile.Open(pack, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using var entry = archive.CreateEntry("readme.txt").Open();
+            entry.Write("no manifest"u8);
+        }
+
+        var result = fixture.Store.Import(pack);
+
+        Assert.False(result.Success);
+        Assert.Contains("manifest", result.Message);
+        Assert.Empty(fixture.Store.List());
+    }
+
+    [Fact]
+    public void Import_LeavesNoHiddenStagingFolderBehind()
+    {
+        using var fixture = new StoreFixture();
+        fixture.Store.Import(fixture.WritePack("Clean", ToyFiles()));
+
+        Assert.True(Directory.Exists(fixture.Store.Root));
+        Assert.Empty(Directory.GetDirectories(fixture.Store.Root, ".import-*"));
+    }
+
+    [Fact]
+    public void Remove_DeletesThePackFolder()
+    {
+        using var fixture = new StoreFixture();
+        var result = fixture.Store.Import(fixture.WritePack("Removable", ToyFiles()));
+        var folder = fixture.Store.GetFolder(result.Pack!.Id)!;
+
+        Assert.True(fixture.Store.Remove(result.Pack.Id));
+        Assert.False(Directory.Exists(folder));
+        Assert.Empty(fixture.Store.List());
+        Assert.False(fixture.Store.Remove(result.Pack.Id));
+    }
+
+    [Fact]
+    public void Adopt_MovesTheOldStagingFolder()
+    {
+        using var fixture = new StoreFixture();
+        var staging = Path.Combine(fixture.Root, "fonts");
+        Directory.CreateDirectory(staging);
+        foreach (var (gamePath, bytes) in ToyFiles())
+            File.WriteAllBytes(Path.Combine(staging, FontPackFiles.NameOf(gamePath)), bytes);
+
+        var result = fixture.Store.Adopt(staging, "Old font");
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(Directory.Exists(staging));
+        var folder = fixture.Store.GetFolder(result.Pack!.Id);
+        Assert.NotNull(folder);
+        Assert.Empty(FontPackFiles.MissingRequired(FontPackFiles.LocalPathsForFolder(folder!)));
+    }
+
+    [Fact]
+    public void Adopt_RefusesAnIncompleteFolder()
+    {
+        using var fixture = new StoreFixture();
+        var staging = Path.Combine(fixture.Root, "fonts");
+        Directory.CreateDirectory(staging);
+        File.WriteAllBytes(Path.Combine(staging, "axis_12.fdt"), [1, 2, 3]);
+
+        var result = fixture.Store.Adopt(staging, "Broken");
+
+        Assert.False(result.Success);
+        Assert.Contains("missing", result.Message);
+        Assert.True(Directory.Exists(staging));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("../outside")]
+    [InlineData("a/b")]
+    [InlineData(@"a\b")]
+    [InlineData(@"C:\Windows")]
+    public void GetFolder_RefusesAnIdThatWouldLeaveTheStore(string id)
+        => Assert.Null(new FontPackStore(Path.GetTempPath()).GetFolder(id));
+
+    [Fact]
+    public void List_IsSortedByName()
+    {
+        using var fixture = new StoreFixture();
+        fixture.Store.Import(fixture.WritePack("Zeta", ToyFiles()));
+        fixture.Store.Import(fixture.WritePack("Alpha", ToyFiles()));
+
+        Assert.Equal(["Alpha", "Zeta"], fixture.Store.List().Select(pack => pack.Name));
+    }
+
+    private static (string Path, byte[] Bytes)[] ToyFiles()
+        => FontPackFiles.Required
+            .Select((path, index) => (path, Encoding.UTF8.GetBytes($"font-{index}-{path}")))
+            .ToArray();
+
+    /// <summary>A temp store plus the ttmp2 writer the pack tests share.</summary>
+    private sealed class StoreFixture : IDisposable
+    {
+        private readonly string _directory =
+            Path.Combine(Path.GetTempPath(), "sinophone-pack-store-" + Guid.NewGuid().ToString("N"));
+
+        public StoreFixture()
+        {
+            Directory.CreateDirectory(_directory);
+            Store = new FontPackStore(_directory);
+        }
+
+        public FontPackStore Store { get; }
+
+        public string Root => _directory;
+
+        public string WritePack(string name, IReadOnlyList<(string Path, byte[] Bytes)> files)
+        {
+            var path = Path.Combine(_directory, name + ".ttmp2");
+            using var data = new MemoryStream();
+            var entries = new List<object>();
+            foreach (var (filePath, bytes) in files)
+            {
+                var (offset, size) = SqPackTestWriter.WriteFile(data, bytes);
+                entries.Add(new
+                {
+                    FullPath = filePath,
+                    ModOffset = offset,
+                    ModSize = size,
+                    DatFile = "000000",
+                });
+            }
+
+            using var archive = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create);
+            using (var manifestStream = archive.CreateEntry("TTMPL.mpl").Open())
+            using (var writer = new StreamWriter(manifestStream, Encoding.UTF8))
+            {
+                writer.Write(JsonSerializer.Serialize(new
+                {
+                    Name = name,
+                    SimpleModsList = entries,
+                }));
+            }
+
+            using (var dataStream = archive.CreateEntry("TTMPD.mpd").Open())
+            {
+                data.Position = 0;
+                data.CopyTo(dataStream);
+            }
+
+            return path;
+        }
+
+        public void Dispose()
+        {
+            if (Directory.Exists(_directory))
+                Directory.Delete(_directory, recursive: true);
+        }
+    }
+}

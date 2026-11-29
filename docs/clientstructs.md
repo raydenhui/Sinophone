@@ -38,9 +38,9 @@ at the right moment.
 | `Talk`, `TalkSubtitle` pre-layout | `AtkUnitBase.VirtualTable->OnSetup` and `->OnRefresh` | Per addon class; the pointer is read from the live addon | `void(AtkUnitBase*, uint count, AtkValue*)`, refresh returns `bool` | `Handlers/TalkHandler.cs:155` |
 | Battle talk | `UIModule` vtable | indices **198** (`ShowBattleTalk`), **199** (`ShowBattleTalkImage`), **201** (`ShowBattleTalkSound`) | see below | `Handlers/BattleTalkHandler.cs:39` |
 | Yell chat bubble | `NpcYellBalloon.MemberFunctionPointers.OpenBalloon` | named function pointer | see below | `Handlers/ChatBubbleHandler.cs:105` |
-| Game font (dev builds only) | `ResourceManager.GetResourceSync` / `GetResourceAsync` | `MemberFunctionPointers` in `FFXIVClientStructs` | swaps path & CRC32 hash before handle creation | `Fonts/FontReplacementService.cs` |
-| Game font (dev builds only) | `ReadSqPack` | signature `40 56 41 56 48 83 EC ?? 0F BE 02` | `byte(nint, SeFileDescriptor*, int, bool)` | `Fonts/FontReplacementService.cs:31` |
-| Game font | `ReadFile` | signature in `FontReplacementService.cs:32` | same shape; called, not hooked | same |
+| Game font | `ResourceManager.GetResourceSync` / `GetResourceAsync` | `MemberFunctionPointers` in `FFXIVClientStructs` | swaps path & CRC32 hash before handle creation | `Fonts/FontReplacementService.cs` |
+| Game font | `ReadSqPack` | signature `40 56 41 56 48 83 EC ?? 0F BE 02` | `byte(nint, SeFileDescriptor*, int, bool)` | `Fonts/FontReplacementService.cs:36` |
+| Game font | `ReadFile` | signature in `FontReplacementService.cs:37` | same shape; called, not hooked | same |
 | Game font | `CheckFileState` | signature `E8 ?? ?? ?? ?? 48 85 C0 74 ?? 4C 8B C8 44 0F B6 C5` | `nint(nint, ulong crc64)`; answers absent for a replaced texture | same |
 | Game font | `TextureResourceHandle.OnLoad` | signature `40 53 55 41 54 41 55 41 56 41 57 48 81 EC ?? ?? ?? ?? 48 8B D9` | `byte(TextureResourceHandle*, SeFileDescriptor*, byte)` | same |
 | Game font | `LoadTexFileLocal` | signature in `FontReplacementService.cs` | `byte(TextureResourceHandle*, int lod, SeFileDescriptor*, byte)`; called, not hooked | same |
@@ -401,13 +401,13 @@ lookup keys, not a promise that a key is reachable at runtime.
   so the pack is detected and refused with a hint to use its `(Global)` version.
 - Redirection (Penumbra `ResourceLoader` / `ResourceService` pattern):
   1. Hook `ResourceManager.MemberFunctionPointers.GetResourceSync` and `GetResourceAsync`. When a
-     requested `common/font/*` path is in the staged pack **and the request has no segment**
+     requested `common/font/*` path is in the selected pack **and the request has no segment**
      (`GetResourceParameters.SegmentLength` at `+0x14` is 0), swap both the UTF-8 `path` pointer (to
      an unmanaged null-terminated path that uses forward slashes) and the `hash` (CRC32 of that
      path, ASCII lower case) **before** calling the original function. The path is the string the
      game hashes and checks, so it must be the forward-slash form. That makes `ResourceManager`
      create a `ResourceHandle` keyed to the local file instead of an SqPack-initialized handle.
-  2. Hook `ReadSqPack`. When `ResourceHandle->FileName` is one of the staged rooted paths, set
+  2. Hook `ReadSqPack`. When `ResourceHandle->FileName` is one of the selected pack's rooted paths, set
      `FileMode = LoadUnpackedResource`, write the Windows path as UTF-16 into `descriptor->FilePath`
      (`+0x70`) and into a caller-frame `stackalloc char[0x11 + 260 + 1]` buffer at `chars + 0x11`,
      set `descriptor->FileInterface = (byte*)chars + 1` (so `+0x21` lands on an even `char`
@@ -429,11 +429,13 @@ lookup keys, not a promise that a key is reachable at runtime.
   plugin loads about ten seconds after boot, and the client has read its fonts by then.
 - Reload: not done. Hot-reloading CJK fonts mid-world crashes in `AtkFontManager.BuildFont` /
   `AtkFontAnalyzerRenderer`, and calling the `AtkModule` font reload while startup fonts are mid-load
-  blanks the UI. A new pack is staged in-game and applied on the next game start, and the hooks are
-  installed once at startup and never re-applied.
+  blanks the UI. Selecting a pack in-game only records the choice; it is applied on the next game
+  start. The hooks are installed at startup, and a dev reload in the world installs none at all,
+  because the atlas there is already loaded.
 - Penumbra coexistence: ask `Penumbra.ResolvePlayerPath`, then `Penumbra.ResolveDefaultPath` over
   IPC. If either resolves a font path to a different file, leave the font to Penumbra. Do not copy
-  Penumbra code.
+  Penumbra code. The early load can run this check before Penumbra registers its IPC, so it can
+  miss; see the note in `docs/architecture.md`.
 - Glyph check: `AtkStage.Instance()->AtkFontManager->FontSets[(int)fontType]`, `PickFont(false)`,
   then `GetGlyph(codepoint, font)`. A null glyph is the missing-glyph character. This is a strong
   hint, not proof; a font can hold a glyph the game still refuses to draw. Dev builds only

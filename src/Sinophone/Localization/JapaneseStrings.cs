@@ -10,6 +10,10 @@ internal static class JapaneseStrings
         TabLogs = "ログ",
         TabStatus = "ステータス",
 
+        TabTranslation = "翻訳",
+        TabAppearance = "外観",
+        TabGameFont = "ゲームのフォント",
+
         SectionInterface = "インターフェース",
         InterfaceLanguageLabel = "言語",
         InterfaceLanguageHint =
@@ -67,22 +71,26 @@ internal static class JapaneseStrings
         ModeNative = "ネイティブ（ゲーム自身のウィンドウ）",
         TalkNativeWarning =
             "ネイティブモードはゲーム自身の会話ボックスと字幕帯に中国語を書き込みます。" +
-            "ゲームのフォントには中国語の字形がないため、先にフォント MOD を導入してください。",
+            "ゲームのフォントには中国語の字形がないため、先に CJK フォント（フォント MOD、" +
+            "または設定で追加したフォントパック）を導入してください。",
         OpenFontGuide = "フォント設定ガイドを開く",
-        GameFontInGeneral = "ゲームのフォント設定は「一般」タブにあります。",
-        SectionGameFont = "ゲームのフォント（ネイティブモード）",
+        GameFontInGeneral = "ゲームのフォント設定は「一般」→「ゲームのフォント」にあります。",
         GameFontHint =
             "ネイティブモードは中国語の字形がないゲーム自身のフォントで描画します。" +
-            "Penumbra か TexTools で中国語の字形を含むフォントを導入してください。" +
+            "Penumbra か TexTools で中国語の字形を含むフォントを導入するか、" +
+            "下からフォントパックを追加することもできます。" +
             "ゲームのフォントはすべてのネイティブ表示とゲーム全体で共有されます。",
-        BuiltInFont = "フォントパックでゲームのフォントを置き換える",
-        BuiltInFontHint =
-            ".ttmp2 フォントパック、またはゲームのフォントファイルを含むフォルダー。" +
+        SectionFontPacks = "追加したフォントパック",
+        FontPackHint =
             "グローバル版ではパックの (Global) 版を使用してください。" +
-            "プラグインはディスクから読むだけで、フォントデータは同梱しません。",
-        ChooseFontFile = ".ttmp2 を選択",
-        ChooseFontFolder = "フォルダーを選択",
-        RestoreFont = "ゲーム本来のフォントに戻す",
+            "追加したパックはプラグインフォルダーにコピーされるため、ダウンロードした .ttmp2 は削除できます。" +
+            "ゲームは次回起動時に選択したパックを読み込みます。" +
+            "プラグインはフォントデータを同梱しません。",
+        UseOriginalFont = "ゲーム本来のフォントを使う",
+        AddFontPack = ".ttmp2 フォントパックを追加",
+        AddingFontPack = "フォントパックを追加しています...",
+        RemoveFontPack = "削除",
+        FontPacksEmpty = "追加したフォントパックはまだありません。",
         SectionDisplay = "表示",
         ShowSpeakerName = "話者名を表示",
         ShowSpeakerNameHint = "中国語名は英語名とともに括弧内に表示されます。",
@@ -107,7 +115,7 @@ internal static class JapaneseStrings
         ResetTalkLayout = "会話のレイアウトをリセット",
         SectionAppearance = "外観",
         UseDefaultAppearance = "既定の色と不透明度を使う",
-        FollowingDefaults = "「一般」タブの既定値に従っています。",
+        FollowingDefaults = "「一般」→「外観」の既定値に従っています。",
         ColorSpeakerName = "話者名",
         ColorUntranslatedFallback = "未翻訳のフォールバック",
         BackgroundOpacity = "背景の不透明度",
@@ -119,7 +127,8 @@ internal static class JapaneseStrings
         BubbleEnable = "NPC のチャットバブルを翻訳",
         BubbleHint = "中国語は NPC の頭上のゲーム自身のバブルに書き込まれます。",
         BubbleWarning =
-            "チャットバブルはゲーム自身のフォントを使い、フォント MOD が必要です。" +
+            "チャットバブルはゲーム自身のフォントを使い、CJK フォント（フォント MOD、" +
+            "または設定で追加したフォントパック）が必要です。" +
             "バブルのレイアウトはまだゲーム内で確認中のため、既定ではオフです。",
 
         BattleTalkEnable = "バトルテキストを翻訳",
@@ -127,14 +136,16 @@ internal static class JapaneseStrings
             "ボスの叫び、ダンジョンのナレーション、任務 NPC のセリフを、画面上部の" +
             "ゲーム自身のボックスに表示します。名前は「会話」タブの話者名設定に従います。",
         BattleTalkWarning =
-            "バトルテキストはゲーム自身のフォントを使い、フォント MOD が必要です。" +
+            "バトルテキストはゲーム自身のフォントを使い、CJK フォント（フォント MOD、" +
+            "または設定で追加したフォントパック）が必要です。" +
             "翻訳のない行は英語のままですが、スイッチを切ったときに画面に出ている行も" +
             "英語のままです。既定ではオフです。",
 
         SelectionEnable = "選択ダイアログの翻訳を有効にする",
         SelectionWarning =
             "選択ダイアログはオーバーレイなしでその場で翻訳されます。" +
-            "CJK フォント MOD が必要で、ないと中国語が欠字記号で表示されます。",
+            "CJK フォント（フォント MOD、または設定で追加したフォントパック）が必要で、" +
+            "ないと中国語が欠字記号で表示されます。",
         SelectionHint = "プロンプトと選択肢のラベルはゲーム自身のダイアログ内で置き換えられます。",
         SelectionAdvanced = "詳細設定：ダイアログの種類を選ぶ",
         SelectionYesNo = "はい / いいえのプロンプト",
@@ -145,7 +156,8 @@ internal static class JapaneseStrings
 
         NameplateWarning =
             "中国語名は、見えているすべての NPC やオブジェクト（召喚ベル、カンパニーチェスト、" +
-            "扉など）の上のゲーム自身のネームプレートに書き込まれます。フォント MOD が必要で、" +
+            "扉など）の上のゲーム自身のネームプレートに書き込まれます。" +
+            "CJK フォント（フォント MOD、または設定で追加したフォントパック）が必要で、" +
             "ないと名前が欠字記号で表示されます。ゲーム設定でネームプレートを表示しておく" +
             "必要があります。",
         NameplateEnable = "ネームプレートに中国語名を表示",
@@ -159,7 +171,8 @@ internal static class JapaneseStrings
         ItemNative = "ネイティブのアイテムツールチップ",
         ItemNativeWarning =
             "ネイティブモードはゲーム自身のアイテムツールチップに名前を書き込みます。" +
-            "ゲームのフォントには中国語の字形がないため、先にフォント MOD を導入してください。",
+            "ゲームのフォントには中国語の字形がないため、先に CJK フォント（フォント MOD、" +
+            "または設定で追加したフォントパック）を導入してください。",
         ItemNativeFallback = "プラグインが書き込めないツールチップはオーバーレイに戻ります。",
         ItemOverlayHint = "名前はマウスに追従し、アイテムツールチップの上に表示されます。",
         SectionLanguage = "言語",
@@ -191,7 +204,7 @@ internal static class JapaneseStrings
         LogDialogue = "会話の照合",
         LogDialogueHint = "会話と字幕の各行と、それを解決した照合。",
         LogNativeText = "ネイティブテキスト",
-        LogNativeTextHint = "ゲーム自身の会話ボックスへの各書き込み。",
+        LogNativeTextHint = "ゲーム自身のウィンドウへの書き込みと、ゲームフォントの置き換え。",
         LogSelection = "選択ダイアログ",
         LogSelectionHint = "プラグインが翻訳する各プロンプトと選択肢。",
         LogNameplates = "ネームプレート",

@@ -23,8 +23,7 @@ internal readonly record struct SettingsSnapshot(
     bool NativeTextMode,
     bool SubtitleNativeTextMode,
     bool NativeTextSharesTranslation,
-    bool BuiltInFontEnabled,
-    string BuiltInFontPackPath,
+    string ActiveFontPack,
     bool ShowInChatBubbles,
     bool ShowInSelectionDialogs,
     bool SelectionYesNo,
@@ -50,8 +49,7 @@ internal readonly record struct SettingsSnapshot(
         configuration.NativeTextMode,
         configuration.SubtitleNativeTextMode,
         configuration.NativeTextSharesTranslation,
-        configuration.BuiltInFontEnabled,
-        configuration.BuiltInFontPackPath ?? string.Empty,
+        configuration.ActiveFontPack ?? string.Empty,
         configuration.ShowInChatBubbles,
         configuration.ShowInSelectionDialogs,
         configuration.SelectionYesNo,
@@ -100,8 +98,7 @@ internal readonly record struct SettingsSnapshot(
             SelectionSettingsChanged: SelectionSettingsChanged(previous),
             PluginDisabled: previous.Enabled && !Enabled,
             PluginPowerChanged: Enabled != previous.Enabled,
-            FontPackChanged: BuiltInFontEnabled != previous.BuiltInFontEnabled
-                             || PathChanged(BuiltInFontPackPath, previous.BuiltInFontPackPath));
+            FontPackChanged: PathChanged(ActiveFontPack, previous.ActiveFontPack));
     }
 
     private bool SelectionSettingsChanged(SettingsSnapshot previous)

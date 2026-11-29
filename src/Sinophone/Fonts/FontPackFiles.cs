@@ -78,6 +78,30 @@ public static class FontPackFiles
     public static string NameOf(string gamePath)
         => gamePath[(gamePath.LastIndexOf('/') + 1)..];
 
+    /// <summary>
+    /// Every supported font file in a folder, by game path. A folder that does not exist gives
+    /// an empty map.
+    /// </summary>
+    public static Dictionary<string, string> LocalPathsForFolder(string folder)
+    {
+        var localPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!Directory.Exists(folder))
+            return localPaths;
+
+        foreach (var file in Directory.EnumerateFiles(folder))
+        {
+            var gamePath = $"common/font/{Path.GetFileName(file).ToLowerInvariant()}";
+            if (IsSupported(gamePath))
+                localPaths[gamePath] = Path.GetFullPath(file);
+        }
+
+        return localPaths;
+    }
+
+    /// <summary>The game paths from <see cref="Required"/> that a set of files does not replace.</summary>
+    public static IReadOnlyList<string> MissingRequired(IReadOnlyDictionary<string, string> localPaths)
+        => Required.Where(gamePath => !localPaths.ContainsKey(gamePath)).ToArray();
+
     /// <summary>True when the local path fits the game's fixed file descriptor buffer.</summary>
     public static bool FitsDescriptor(string localPath) => localPath.Length < MaxLocalPathLength;
 }

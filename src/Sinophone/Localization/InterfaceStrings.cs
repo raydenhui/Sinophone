@@ -13,6 +13,10 @@ public sealed class InterfaceStrings
     public required string TabLogs { get; init; }
     public required string TabStatus { get; init; }
 
+    public required string TabTranslation { get; init; }
+    public required string TabAppearance { get; init; }
+    public required string TabGameFont { get; init; }
+
     public required string SectionInterface { get; init; }
     public required string InterfaceLanguageLabel { get; init; }
     public required string InterfaceLanguageHint { get; init; }
@@ -64,13 +68,14 @@ public sealed class InterfaceStrings
     public required string TalkNativeWarning { get; init; }
     public required string OpenFontGuide { get; init; }
     public required string GameFontInGeneral { get; init; }
-    public required string SectionGameFont { get; init; }
     public required string GameFontHint { get; init; }
-    public required string BuiltInFont { get; init; }
-    public required string BuiltInFontHint { get; init; }
-    public required string ChooseFontFile { get; init; }
-    public required string ChooseFontFolder { get; init; }
-    public required string RestoreFont { get; init; }
+    public required string SectionFontPacks { get; init; }
+    public required string FontPackHint { get; init; }
+    public required string UseOriginalFont { get; init; }
+    public required string AddFontPack { get; init; }
+    public required string AddingFontPack { get; init; }
+    public required string RemoveFontPack { get; init; }
+    public required string FontPacksEmpty { get; init; }
     public required string SectionDisplay { get; init; }
     public required string ShowSpeakerName { get; init; }
     public required string ShowSpeakerNameHint { get; init; }

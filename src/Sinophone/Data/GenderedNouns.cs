@@ -88,6 +88,8 @@ public static class GenderedNouns
                || stem.Equals("mistress", StringComparison.OrdinalIgnoreCase)
                || stem.Equals("milord", StringComparison.OrdinalIgnoreCase)
                || stem.Equals("milady", StringComparison.OrdinalIgnoreCase)
+               || stem.Equals("prince", StringComparison.OrdinalIgnoreCase)
+               || stem.Equals("princess", StringComparison.OrdinalIgnoreCase)
                || stem.Equals("man", StringComparison.OrdinalIgnoreCase)
                || stem.Equals("woman", StringComparison.OrdinalIgnoreCase)
                || stem.Equals("men", StringComparison.OrdinalIgnoreCase)

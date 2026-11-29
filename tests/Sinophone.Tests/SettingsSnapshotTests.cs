@@ -229,20 +229,31 @@ public class SettingsSnapshotTests
     [Fact]
     public void Diff_ReportsAFontPackChange()
     {
-        var changes = Change(configuration => configuration.BuiltInFontEnabled = true);
+        var changes = Change(configuration => configuration.ActiveFontPack = "pack-a");
 
         Assert.True(changes.FontPackChanged);
     }
 
     [Fact]
-    public void Diff_IgnoresTheCaseOfAFontPackPath()
+    public void Diff_SeesAFontPackSelectionChange()
     {
-        var configuration = new Configuration { BuiltInFontPackPath = "C:/Packs/A.ttmp2" };
+        var configuration = new Configuration { ActiveFontPack = "pack-a" };
         var before = SettingsSnapshot.Capture(configuration);
 
-        configuration.BuiltInFontPackPath = "c:/packs/a.ttmp2";
+        configuration.ActiveFontPack = "pack-b";
 
-        Assert.False(SettingsSnapshot.Capture(configuration).Diff(before).FontPackChanged);
+        Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).FontPackChanged);
+    }
+
+    [Fact]
+    public void Diff_SeesTheOriginalFontSelectionChange()
+    {
+        var configuration = new Configuration { ActiveFontPack = "pack-a" };
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.ActiveFontPack = string.Empty;
+
+        Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).FontPackChanged);
     }
 
     [Fact]
@@ -251,13 +262,13 @@ public class SettingsSnapshotTests
         var configuration = new Configuration
         {
             CustomFontPath = null!,
-            BuiltInFontPackPath = null!,
+            ActiveFontPack = null!,
         };
 
         var captured = SettingsSnapshot.Capture(configuration);
 
         Assert.Equal(string.Empty, captured.CustomFontPath);
-        Assert.Equal(string.Empty, captured.BuiltInFontPackPath);
+        Assert.Equal(string.Empty, captured.ActiveFontPack);
         Assert.Equal(default(SettingsChanges), captured.Diff(captured));
     }
 

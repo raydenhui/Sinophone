@@ -32,8 +32,10 @@ src/Sinophone/
                             Skips text that is already mostly in the target script.
   Fonts/
     FontPackFiles.cs      The 25 game font files a pack has to replace.
-    FontPackExtractor.cs  Copies those files out of a .ttmp2 pack or a folder.
-    FontReplacementService.cs Points the game's file reader at the copied files.
+    FontPackExtractor.cs  Copies those files out of a .ttmp2 pack (or an unpacked folder, which the
+                          tests and the legacy migration use).
+    FontPackStore.cs      Keeps the added packs under the plugin folder and lists them.
+    FontReplacementService.cs Points the game's file reader at the selected pack.
   Handlers/
     TalkHandler.cs        Watches the Talk and TalkSubtitle addons. Reads text. Feeds the overlay.
     TalkEventReader.cs    Reads the active event row and Lua text keys for Talk.
@@ -280,12 +282,28 @@ The default ImGui font merges Noto Sans CJK only when Dalamud's own UI language 
 Chinese font chosen by the settings language, and `ConfigWindow.Draw` pushes it while drawing.
 English and Japanese use the default font, which already covers the game's own scripts.
 
+### Configuration and migrations
+
+`Configuration.Version` records the one-time migrations a config has had. Each step runs once and
+saves the config:
+
+| Version | Change |
+| --- | --- |
+| 2 | Selection dialogs stop following `NativeTextMode`; the old value is kept. |
+| 3 | A dev build turns every component on once. |
+| 4 | Subtitles get their own `SubtitleNativeTextMode`, seeded from `NativeTextMode`. |
+
+The font replacement's old single-path fields (`BuiltInFontEnabled`, `BuiltInFontPackPath`) are not
+versioned. `FontReplacementService.MigrateLegacySelection` imports the `.ttmp2` (or adopts the old
+`<plugin config>/fonts` folder) into an added pack and clears them on the first start that sees
+them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the interface language.
+
 ### Native text mode
 
 Alpha and off by default. `Configuration.NativeTextMode` switches the Talk dialog from the
 overlay to the game's own box, and `Configuration.SubtitleNativeTextMode` switches the cutscene
 subtitle band (`TalkSubtitle`). Both tabs label this **Native (game's own windows)** and warn that
-a font mod is required. Subtitles also have their own overlay width and position settings, always
+a CJK game font is required. Subtitles also have their own overlay width and position settings, always
 anchored to the bottom line when text grows.
 
 The Chinese goes in before the game lays the window out. `TalkHandler` hooks each addon's own
@@ -436,21 +454,29 @@ know leaves the English line in place.
 
 #### The game font
 
-The built-in replacement in `FontReplacementService` is a development tool. A release build never
-installs its hooks and hides its controls, so a release leaves the game font to Penumbra or
-TexTools. The rest of this section records how the tool works.
+The built-in replacement in `FontReplacementService` is a normal setting. With the game's original
+font selected it installs no hooks, so it costs nothing until the user adds a pack; the rest of this
+section records how it works when one is selected.
 
-`FontReplacementService` lets a dev build supply the Chinese font itself, so native mode does not
-need a mod manager. Off by default. The setting is on the General tab, because the game font is
-shared by every surface and by the rest of the game.
+`FontReplacementService` can supply the Chinese font itself, so native mode does not need a mod
+manager. The game's original font is selected until a pack is added. The setting is on
+**General → Game font**, because the game font is shared by every surface and by the rest of the
+game. The General tab is split into **Translation**, **Appearance**, and **Game font** sub-tabs so
+one long column does not hold every setting.
 
-- The user points the setting at a `.ttmp2` font mod or a folder, or picks one with the file
-  dialog. `FontPackExtractor` copies the font files into `<plugin config>/fonts`; the pack itself
-  is only read. The plugin ships no font data. A `.ttmp2` keeps its files in `TTMPD.mpd`, which is
-  an SqPack block container: each manifest entry points at a file header and its compressed blocks,
-  so the extractor decompresses it with `Lumina.Data.SqPackStream` instead of copying the span.
-  Copying the span stores a chunk of packed data where the game expects a font, which draws no
+- A pack is added once with **Add a .ttmp2 font pack**, like a mod. `FontPackStore` copies the
+  pack's files into `<plugin config>/fontPacks/<id>` and records the pack's manifest name. The
+  downloaded `.ttmp2` can then be deleted; nothing reads it again. Packs live in that folder and the
+  settings list them; one is selected at a time, or **Use the game's original font**. A new
+  selection takes effect on the next game start. `FontPackExtractor` does the copying; the pack
+  itself is only read. The plugin ships no font data. A `.ttmp2` keeps its files in `TTMPD.mpd`,
+  which is an SqPack block container: each manifest entry points at a file header and its compressed
+  blocks, so the extractor decompresses it with `Lumina.Data.SqPackStream` instead of copying the
+  span. Copying the span stores a chunk of packed data where the game expects a font, which draws no
   glyphs at all.
+- The old single-path setting (`BuiltInFontEnabled` / `BuiltInFontPackPath`) is migrated once at
+  startup into a pack folder, from the `.ttmp2` if it still exists or by moving the old
+  `<plugin config>/fonts` staging folder. The legacy fields are then cleared.
 - A pack must replace all 25 font files the global client loads. An `.fdt` left at its original
   would point into an atlas that was re-laid out, so a partial pack is refused and the missing
   names are listed. A pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` instead;
@@ -474,12 +500,17 @@ shared by every surface and by the rest of the game.
 - The plugin manifest loads the plugin at Dalamud's earliest stage and synchronously
   (`LoadRequiredState: 2`, `LoadSync: true`), like Penumbra and other file replacers. At the default
   stage the game has already read its fonts, so the hooks would arrive too late.
-- Changing the setting in-game only stages the pack and extracts it; the game applies it on the next
-  start. Reloading CJK fonts mid-session crashes in the game's own font builder, and the game reads
-  its startup fonts before the plugin could ask for a reload.
+- Selecting a pack in-game only records the choice and checks that the pack folder is present; the
+  game applies it on the next start. Reloading CJK fonts mid-session crashes in the game's own font
+  builder, and the game reads its startup fonts before the plugin could ask for a reload. A dev
+  reload that happens **in the world** therefore installs no hooks at all; the status asks for a
+  restart instead of swapping files under an atlas that is already loaded.
 - At apply time the service asks Penumbra over IPC (`ResolvePlayerPath`, then
   `ResolveDefaultPath`) whether a font mod already resolves any of the paths. If it does, the
-  built-in font stays off. A descriptor another plugin already redirected is left alone.
+  built-in font stays off. A descriptor another plugin already redirected is left alone. The early
+  load means this check can run before Penumbra has registered its IPC, so it can miss a font that
+  Penumbra supplies; the two would then replace the same files, which is harmless only when both
+  point at the same pack.
 
 ### Chat bubbles
 

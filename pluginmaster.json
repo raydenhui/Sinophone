@@ -17,6 +17,9 @@
     "DownloadLinkUpdate": "https://github.com/raydenhui/Sinophone/releases/latest/download/latest.zip",
     "AssemblyVersion": "0.4.3.0",
     "ApplicableVersion": "any",
-    "DalamudApiLevel": "15"
+    "DalamudApiLevel": "15",
+    "LoadRequiredState": 2,
+    "LoadSync": true,
+    "LoadPriority": 0
   }
 ]

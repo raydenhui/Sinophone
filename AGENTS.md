@@ -20,9 +20,10 @@ Three ideas explain the whole plugin:
    index is cached as `Sinophone.index.bin`, so a later start reads that file instead of indexing
    again.
 3. **The game cannot draw Chinese.** Its fonts have no CJK glyphs, so the plugin draws the
-   translation in its own ImGui window and loads a separate CJK font. A font mod replaces the
-   game's font files and makes the game itself draw Chinese; the alpha native mode uses that to
-   write into the game's own dialogue box. It is off by default.
+   translation in its own ImGui window and loads a separate CJK font. A font mod (or, in a dev
+   build, a pack the plugin adds itself) replaces the game's font files and makes the game itself
+   draw Chinese; the alpha native mode uses that to write into the game's own dialogue box. It is
+   off by default.
 
 The project is in early development. Expect the config format, artifact format, and sheet list
 to change.
@@ -383,7 +384,7 @@ premature interface.
   inside one conditional is a single wildcard, which matches every other line and would show the
   wrong NPC's text, so it is not used. `TranslationStore` also keeps a second script index with the branch words
   collapsed: pronouns (`GenderedPronouns`), player nouns (`GenderedNouns`: lad/lass, sir/madam,
-  man/woman), and the time of day (`TimeOfDayWords`: morning/day/evening/night). A line written
+  prince/princess, man/woman), and the time of day (`TimeOfDayWords`: morning/day/evening/night). A line written
   for the other gender or another time of day still matches without the key. Exact keys win, and
   the collapsed key is only
   tried after a miss. When two lines collapse to the same key with different Chinese, the key is
@@ -391,7 +392,9 @@ premature interface.
   For display, `PlayerParameter(4)` (gender) is resolved from `IPlayerState`; every other condition
   shows the first branch.
 - **Player name.** The dumps write `Player Player` where a line names the player, and the game
-  writes the real name. The lookup puts the name back before the dictionary hit, and the display
+  writes the real name. A sheet row's `PcName` macro is indexed as the single `Player` placeholder,
+  because Lumina's `ExtractText` drops macros and the key would otherwise lose the name. The lookup
+  puts the name back before the dictionary hit, and the display
   fills `<Highlight>ObjectParameter(1)</Highlight>` from `IPlayerState.CharacterName`. The other
   parameter indices (55 is a chocobo, 56 one other object) are dropped, so the sentence can read
   with a gap. Text holding an `ObjectParameter` is resolved on each lookup, not at load, because
@@ -415,23 +418,27 @@ premature interface.
 - **Native text mode needs a Chinese game font.** Alpha and off by default. The game draws Chinese
   once its font files are replaced. The font comes from a mod (TexTools, Penumbra, or the same
   `.ttmp2` from [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts)). The plugin's own
-  replacement (`FontReplacementService`) is a dev-only tool that does not work yet: a release build
-  does not install its hooks or show its controls. When a dev build uses it, the setting is on the
-  **General** tab, because the game font is shared by every surface: it reads a `.ttmp2` or a
-  folder the user picks, copies the 25 required font files (plus any lobby files the pack has)
-  into the plugin config folder, and redirects the game's resource reads to them. A replaced `.tex`
-  also needs the game's own local texture loader (`CheckFileState` + `LoadTexFileLocal`), because
+  replacement (`FontReplacementService`) is a normal setting. The settings are on
+  **General → Game font**, because the game font is shared by every surface. The General tab is
+  split into **Translation**, **Appearance**, and **Game font** sub-tabs. With the game's original
+  font selected it installs no hooks, so it costs nothing until the user adds a pack. The user adds
+  a `.ttmp2` once, like a mod; the plugin copies its 25 required font files (plus any lobby files the
+  pack has) into `<plugin config>/fontPacks/<id>` and keeps that copy, so the downloaded pack can be
+  deleted. The settings list the added packs and select one, or the game's original font, and
+  redirect the game's resource reads to the selected pack. A replaced `.tex` also needs the game's
+  own local texture loader (`CheckFileState` + `LoadTexFileLocal`), because
   since Dawntrail a texture from disk fails the game's resource state check; a missing signature
   refuses the pack. The manifest loads the plugin at Dalamud's earliest stage
   (`LoadRequiredState: 2`, `LoadSync: true`) so the hooks exist before the client reads its fonts.
-  The pack is
-  staged in-game and applied on the next game start; a mid-session font reload crashes in the
-  game's font builder. It ships no font data. A pack missing any
-  of the 25 files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A
+  The selection applies on the next game start; a mid-session font reload crashes in the game's font
+  builder, and a dev reload that happens in the world installs no hooks at all. The old single-path
+  setting is migrated into a pack folder once. It ships no font data. A pack missing any of the 25
+  files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A
   pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` and is refused with a hint to
   use its `(Global)` version;
   the global client loads none of those files. When Penumbra already resolves a font path, the
-  plugin leaves the font to Penumbra. Without a font, native mode shows the missing-glyph
+  plugin leaves the font to Penumbra; the early load can run that IPC check before Penumbra
+  registers, so it can miss. Without a font, native mode shows the missing-glyph
   character. A release build cannot tell, but a dev build's Testing tab reads the game's font
   manager through `GlyphProbe` and names the missing characters; a chat bubble run uses the
   `_MiniTalk` text node's own font type. See [README](README.en.md#font-setup). The redirection follows the MIT VFXEditor code at commit
@@ -471,7 +478,8 @@ premature interface.
   for the English text. Otherwise the extra line can reach over whatever sits below the prompt,
   such as the item icon in an exchange dialog.
 - **Native item names.** `ItemNameNativeMode` writes the Chinese name into the game's own item
-  tooltip (`ItemDetail`, field `ItemNameText`) instead of drawing the overlay. It needs a font mod.
+  tooltip (`ItemDetail`, field `ItemNameText`) instead of drawing the overlay. It needs a CJK game
+  font.
   The name is written on `HoveredItemChanged` and again on the tooltip addon's `PostSetup` and
   `PostRefresh`, because the hover can change before the addon has its new text. A tooltip that
   has no name node falls back to the overlay, so native mode never shows nothing. The tooltip
@@ -487,7 +495,7 @@ premature interface.
   before. The saved English name goes back when the setting is turned off; `PostHide` and
   `PreFinalize` drop it instead, because the node may already belong to another addon.
 - **Chat bubbles.** `ShowInChatBubbles` puts Chinese into the game's own bubbles above NPCs. It needs
-  a font mod and is off by default while the bubble layout is checked in game. A yell bubble
+  a CJK game font and is off by default while the bubble layout is checked in game. A yell bubble
   (`NpcYell` with the balloon flag) is translated before the game measures it, by hooking
   `NpcYellBalloon.OpenBalloon`, so the game sizes the bubble; `RecentBubbleTexts` lets the
   per-frame sync recognise that Chinese and leave the size alone. A default balloon
@@ -512,7 +520,7 @@ premature interface.
   so the bubble and battle talk surfaces never both write one line.
 - **Battle talk.** `ShowInBattleTalk` puts Chinese into the game's own battle talk box: boss shouts
   from `NpcYell` with the battle talk flag, dungeon narration from `InstanceContentTextData`, and duty
-  NPC lines from `ContentTalk`. It needs a font mod and is off by default. The three `UIModule` show
+  NPC lines from `ContentTalk`. It needs a CJK game font and is off by default. The three `UIModule` show
   functions are hooked through the virtual table (indices 198, 199, 201) and the name and text pointers
   are swapped before the game sizes the box, so nothing is written into a node and nothing is restored;
   a line with no translation is passed through untouched. Keep the last few UTF-8 buffers alive: the
@@ -521,7 +529,7 @@ premature interface.
   Turning the switch off mid-line leaves that line Chinese until its box hides.
 - **Native nameplates.** `ShowTargetName` puts Chinese names into the game's own nameplates above
   every visible NPC or object, such as a summoning bell, company chest, or door, not only the
-  target. It needs a font mod and nameplates visible in the game settings. The names change
+  target. It needs a CJK game font and nameplates visible in the game settings. The names change
   through Dalamud's nameplate API
   (`INamePlateGui.OnNamePlateUpdate`), which runs before the game lays the plate out, so the game
   measures and bakes the Chinese text itself. Do not write the text node after the addon update,

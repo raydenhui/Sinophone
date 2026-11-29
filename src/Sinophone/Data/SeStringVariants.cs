@@ -18,25 +18,13 @@ public static class SeStringVariants
     private const int MaxVariants = 16;
 
     /// <summary>Returns one string per possible branch combination.</summary>
+    /// <remarks>
+    /// The plain path is the branch extractor too, so a macro is handled the same whether it sits
+    /// inside a conditional or not. Lumina's <c>ExtractText</c> drops every macro, including
+    /// <c>PcName</c>, which left a sheet line's index key without the player name.
+    /// </remarks>
     public static IReadOnlyList<string> Extract(ReadOnlySeString value)
-    {
-        var span = value.AsSpan();
-
-        return HasConditional(span)
-            ? ExtractBranches(span)
-            : new[] { value.ExtractText() };
-    }
-
-    private static bool HasConditional(ReadOnlySeStringSpan span)
-    {
-        foreach (var payload in span)
-        {
-            if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.If)
-                return true;
-        }
-
-        return false;
-    }
+        => ExtractBranches(value.AsSpan());
 
     private static List<string> ExtractBranches(ReadOnlySeStringSpan span)
     {
@@ -123,6 +111,9 @@ public static class SeStringVariants
             MacroCode.NewLine => "\n",
             MacroCode.NonBreakingSpace => "\u00A0",
             MacroCode.Hyphen => "-",
+            // The dumps write the player's name as "Player"; the live sheet has a PcName
+            // macro. Keep the placeholder so the lookup can put the real name back.
+            MacroCode.PcName => MacroNormalizer.SinglePlayerNamePlaceholder,
             _ => string.Empty,
         };
 }

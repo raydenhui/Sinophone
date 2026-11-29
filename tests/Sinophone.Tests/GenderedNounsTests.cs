@@ -23,6 +23,14 @@ public class GenderedNounsTests
             GenderedNouns.Neutralize("The very woman who saved the child."));
 
     [Fact]
+    public void Neutralize_GivesSameKey_ForPrinceAndPrincess()
+        => Assert.Equal(
+            GenderedNouns.Neutralize(
+                "Naturally, I could not help but wonder whom this prince among men might be..."),
+            GenderedNouns.Neutralize(
+                "Naturally, I could not help but wonder whom this princess among women might be..."));
+
+    [Fact]
     public void Neutralize_GivesSameKey_ForMenAndWomen()
         => Assert.Equal(
             GenderedNouns.Neutralize("You men are all the same."),

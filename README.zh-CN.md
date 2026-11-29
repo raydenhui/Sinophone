@@ -46,7 +46,7 @@ Sinophone 不在 Dalamud 官方插件列表中。请把它加入自定义插件�
 
 覆盖窗口不需要这一步：它会从 Windows 加载中文字体（或使用插件设置中的字体路径）。以下设置只给原生模式使用：原生模式会把翻译写入游戏本身的窗口，需要游戏自己画出中文。
 
-游戏的字体文件没有中文字形，因此要用含中文字形的字体文件替换。从 [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts) 挑一个：该仓库有多种字体，每个文件夹内包含一个 `.ttmp2` 模组包。请用 TexTools 或 Penumbra 安装。
+游戏的字体文件没有中文字形，因此要用含中文字形的字体文件替换。从 [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts) 挑一个：该仓库有多种字体，每个文件夹内包含一个 `.ttmp2` 模组包。请用 TexTools 或 Penumbra 安装，或在插件设置中添加字体包（见下文）。
 
 部分文件夹内有两个模组包。国际服请使用名称结尾为 `(Global)` 的版本。另一个版本替换的是中国服的 `chnaxis_*` 和 `font_chn_*`，国际服不会加载这些文件，因此游戏字体不会改变。
 
@@ -65,6 +65,10 @@ Penumbra 的集合（collection）是按角色分开的。如果模组已启用�
 ### 装好之后
 
 原生模式默认关闭。在 `/sinophone` 中打开你要用的原生模式。如果没有字体包或模组，原生模式的每一行都会显示缺字符号，而不是中文。
+
+### 内置字体替换
+
+插件可以自己提供字体，不需要模组管理器。运行 `/sinophone`，打开 **“常规”→“游戏字体”**，点击 **“添加 .ttmp2 字体包”**，选择 `.ttmp2`。字体包会复制到插件文件夹，之后可以删除下载的文件。在列表中选中该字体包（或 **“使用游戏原字体”**），重新启动游戏即可应用。插件不附带字体数据。默认关闭：在没有添加字体包时使用游戏原字体。
 
 ## 状态
 
@@ -85,7 +89,7 @@ Sinophone 建立在他人的成果之上。感谢：
 - [OpenCC](https://github.com/BYVoid/OpenCC)：简繁转换表。见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 - [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts)：让游戏能画出中文字体的模组包。
 - [TexTools](https://github.com/TexTools/FFXIV_TexTools_UI) 和
-  [Penumbra](https://github.com/xivdev/Penumbra)：安装该字体模组包的两种方式。
+  [Penumbra](https://github.com/xivdev/Penumbra)：安装该字体模组包的方式。
 - [FFXIVChnTextPatch-GP](https://github.com/GpointChen/FFXIVChnTextPatch-GP)：工作表列表，以及哪些游戏文字值得翻译的参考。
 - [Echoglossian](https://github.com/lokinmodar/Echoglossian)：这个插件的想法来源。
 - [fftrans](https://github.com/raydocs/fftrans)：另一个独立的 Talk 处理器，确认了相同的重新写入方式。
