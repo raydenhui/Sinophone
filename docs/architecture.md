@@ -454,11 +454,22 @@ shared by every surface and by the rest of the game.
   loads none of those files and the game font would stay unchanged.
 - `FontReplacementService` hooks `ResourceManager.GetResourceSync` / `GetResourceAsync` and swaps
   the UTF-8 path and its CRC32 hash to the copied file before the resource handle is created, so the
-  handle is keyed to the local file rather than to the SqPack. It also hooks `ReadSqPack` and reads
-  the game's `ReadFile` by signature: when a resource handle asks for a replaced path, it switches
-  the file descriptor to `LoadUnpackedResource`, writes the wide path, and lets the game read the
-  file. Every other path goes to the original. The approach comes from the MIT VFXEditor code and
-  Penumbra's resource loader; see `THIRD-PARTY-NOTICES.md`.
+  handle is keyed to the local file rather than to the SqPack. The path it hands the game uses
+  forward slashes, because the game hashes and checks that same string. It also hooks `ReadSqPack`
+  and reads the game's `ReadFile` by signature: when a resource handle asks for a replaced path, it
+  switches the file descriptor to `LoadUnpackedResource`, writes the wide path, calls `ReadFile`, and
+  then puts the caller's descriptor fields back. Every other path goes to the original. The file
+  redirection comes from the MIT VFXEditor code and Penumbra's resource loader; see
+  `THIRD-PARTY-NOTICES.md`.
+- A replaced `.tex` cannot load through that path alone. Since Dawntrail, the game checks a
+  texture's key in its resource state file before reading it, and a file on disk has no entry, so
+  the normal load fails. The service reports its textures as absent (which fails the normal load on
+  purpose), then loads the file with the game's own `LoadTexFileLocal` after the failed
+  `TextureResourceHandle.OnLoad`. This is Penumbra's `RsfService` path. If any of those signatures is
+  missing, the pack is refused instead of loading half of it.
+- The plugin manifest loads the plugin at Dalamud's earliest stage and synchronously
+  (`LoadRequiredState: 2`, `LoadSync: true`), like Penumbra and other file replacers. At the default
+  stage the game has already read its fonts, so the hooks would arrive too late.
 - Changing the setting in-game only stages the pack and extracts it; the game applies it on the next
   start. Reloading CJK fonts mid-session crashes in the game's own font builder, and the game reads
   its startup fonts before the plugin could ask for a reload.

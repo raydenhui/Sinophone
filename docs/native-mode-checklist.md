@@ -26,6 +26,7 @@ and write down which build was running when a row failed.
 | Check | Expected |
 | --- | --- |
 | Font pack on, no font mod installed | Chinese in the dialogue box, nameplates, chat bubbles, and battle talk |
+| Restart the game with the font pack on | The title screen and the in-game UI draw Chinese; the game reaches the title screen normally |
 | Font pack on, then enter a new zone | The loading screen clears; the font stays |
 | Font pack off while Penumbra replaces the font | Penumbra's font draws; the plugin does not touch the file reader |
 | Change the font pack path | The status names the new pack and asks for a restart; the font changes on the next game start |

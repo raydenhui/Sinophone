@@ -419,7 +419,12 @@ premature interface.
   does not install its hooks or show its controls. When a dev build uses it, the setting is on the
   **General** tab, because the game font is shared by every surface: it reads a `.ttmp2` or a
   folder the user picks, copies the 25 required font files (plus any lobby files the pack has)
-  into the plugin config folder, and redirects the game's resource reads to them. The pack is
+  into the plugin config folder, and redirects the game's resource reads to them. A replaced `.tex`
+  also needs the game's own local texture loader (`CheckFileState` + `LoadTexFileLocal`), because
+  since Dawntrail a texture from disk fails the game's resource state check; a missing signature
+  refuses the pack. The manifest loads the plugin at Dalamud's earliest stage
+  (`LoadRequiredState: 2`, `LoadSync: true`) so the hooks exist before the client reads its fonts.
+  The pack is
   staged in-game and applied on the next game start; a mid-session font reload crashes in the
   game's font builder. It ships no font data. A pack missing any
   of the 25 files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A

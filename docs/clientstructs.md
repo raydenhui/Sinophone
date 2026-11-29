@@ -41,6 +41,10 @@ at the right moment.
 | Game font (dev builds only) | `ResourceManager.GetResourceSync` / `GetResourceAsync` | `MemberFunctionPointers` in `FFXIVClientStructs` | swaps path & CRC32 hash before handle creation | `Fonts/FontReplacementService.cs` |
 | Game font (dev builds only) | `ReadSqPack` | signature `40 56 41 56 48 83 EC ?? 0F BE 02` | `byte(nint, SeFileDescriptor*, int, bool)` | `Fonts/FontReplacementService.cs:31` |
 | Game font | `ReadFile` | signature in `FontReplacementService.cs:32` | same shape; called, not hooked | same |
+| Game font | `CheckFileState` | signature `E8 ?? ?? ?? ?? 48 85 C0 74 ?? 4C 8B C8 44 0F B6 C5` | `nint(nint, ulong crc64)`; answers absent for a replaced texture | same |
+| Game font | `TextureResourceHandle.OnLoad` | signature `40 53 55 41 54 41 55 41 56 41 57 48 81 EC ?? ?? ?? ?? 48 8B D9` | `byte(TextureResourceHandle*, SeFileDescriptor*, byte)` | same |
+| Game font | `LoadTexFileLocal` | signature in `FontReplacementService.cs` | `byte(TextureResourceHandle*, int lod, SeFileDescriptor*, byte)`; called, not hooked | same |
+| Game font | `TextureResourceHandle.UpdateCategory` | signature `0F B7 41 ?? FF C8` | `void(TextureResourceHandle*)`; called, not hooked | same |
 
 Battle talk delegate signatures, copied from the code:
 
@@ -397,22 +401,36 @@ lookup keys, not a promise that a key is reachable at runtime.
   so the pack is detected and refused with a hint to use its `(Global)` version.
 - Redirection (Penumbra `ResourceLoader` / `ResourceService` pattern):
   1. Hook `ResourceManager.MemberFunctionPointers.GetResourceSync` and `GetResourceAsync`. When a
-     requested `common/font/*` path is in the staged pack, swap both the
-     UTF-8 `path` pointer (to an unmanaged null-terminated local path) and `*hash` (CRC32 of the
-     lowercased local path via `Lumina.Misc.Crc32.Get`) **before** calling the original function.
-     That makes `ResourceManager` create a `ResourceHandle` keyed to the local file instead of an
-     SqPack-initialized handle (hooking `ReadSqPack` alone leaves an SqPack handle that freezes the
-     loading screen after `ZoneInit`).
-  2. Hook `ReadSqPack`. When `ResourceHandle->FileName` is one of the staged local font paths, set
-     `FileMode = LoadUnpackedResource`, write the UTF-16 path into `descriptor->FilePath` (`+0x70`)
-     and into a caller-frame `stackalloc char[0x11 + 260 + 1]` buffer at `chars + 0x11`, set
-     `descriptor->FileInterface = (byte*)chars + 1` (so `+0x21` lands on an even `char` boundary),
-     and call `ReadFile`.
-  The descriptor is `0x278` bytes; `ResourceHandle` is at `0x50`.
+     requested `common/font/*` path is in the staged pack **and the request has no segment**
+     (`GetResourceParameters.SegmentLength` at `+0x14` is 0), swap both the UTF-8 `path` pointer (to
+     an unmanaged null-terminated path that uses forward slashes) and the `hash` (CRC32 of that
+     path, ASCII lower case) **before** calling the original function. The path is the string the
+     game hashes and checks, so it must be the forward-slash form. That makes `ResourceManager`
+     create a `ResourceHandle` keyed to the local file instead of an SqPack-initialized handle.
+  2. Hook `ReadSqPack`. When `ResourceHandle->FileName` is one of the staged rooted paths, set
+     `FileMode = LoadUnpackedResource`, write the Windows path as UTF-16 into `descriptor->FilePath`
+     (`+0x70`) and into a caller-frame `stackalloc char[0x11 + 260 + 1]` buffer at `chars + 0x11`,
+     set `descriptor->FileInterface = (byte*)chars + 1` (so `+0x21` lands on an even `char`
+     boundary), call `ReadFile`, and put the descriptor's mode, interface pointer and path back.
+     The descriptor is `0x278` bytes; `ResourceHandle` is at `0x50`.
+  3. Hook `CheckFileState` and `TextureResourceHandle.OnLoad` for the `.tex` files (Penumbra's
+     `RsfService`). See below.
+- A local `.tex` does not load through `ReadFile` alone since Dawntrail. `TextureResourceHandle.OnLoad`
+  first checks the file's key in the game's resource state file (CRC64: folder CRC32 in the high
+  word, file CRC32 in the low word, ASCII lower case, split at the last `/`). A file on disk has no
+  entry, so the normal load fails with `LoadState = 0x0D` (`FailureD`, not success: `Success` is
+  `0x07`). Answer "absent" for our textures from the `CheckFileState` hook, remember it on the
+  thread, and after the failed original `OnLoad` call `LoadTexFileLocal(handle, lod, descriptor,
+  unk)` and then `UpdateCategory(handle)`. The LOD is `0` unless `handle->ChangeLod` is set and
+  `*(byte*)LodConfig + 0x0E` is `0xFF`, which asks for `2`. If any of these signatures is missing,
+  refuse the pack: half a font set draws wrong glyphs.
+- Load the plugin before the game reads its fonts. The manifest sets `LoadRequiredState: 2` and
+  `LoadSync: true`, the same values Penumbra uses. At the default stage (`0`, draw available) the
+  plugin loads about ten seconds after boot, and the client has read its fonts by then.
 - Reload: not done. Hot-reloading CJK fonts mid-world crashes in `AtkFontManager.BuildFont` /
-  `AtkFontAnalyzerRenderer` (including in Penumbra), and calling the `AtkModule` font reload while
-  startup fonts are mid-load blanks the UI. A new pack is staged in-game and applied on the next
-  game start, and the hooks are installed once at startup and never re-applied.
+  `AtkFontAnalyzerRenderer`, and calling the `AtkModule` font reload while startup fonts are mid-load
+  blanks the UI. A new pack is staged in-game and applied on the next game start, and the hooks are
+  installed once at startup and never re-applied.
 - Penumbra coexistence: ask `Penumbra.ResolvePlayerPath`, then `Penumbra.ResolveDefaultPath` over
   IPC. If either resolves a font path to a different file, leave the font to Penumbra. Do not copy
   Penumbra code.
@@ -512,8 +530,16 @@ These cost time or caused bugs. Do not retry them.
 - **Do not treat `AtkValue` text as plain text.** It is a SeString; use
   `ReadSeStringAsString` / `ExtractText`.
 - **Do not redirect a font only in `ReadSqPack`.** The handle stays keyed to the SqPack path and
-  hash, so every read succeeds but the loading screen never clears after `ZoneInit`. Swap the path
-  and CRC32 hash in `GetResourceSync` / `GetResourceAsync` before the handle is created.
+  hash, so the resource has two identities and the loading screen never clears after `ZoneInit`.
+  Swap the path and CRC32 hash in `GetResourceSync` / `GetResourceAsync` before the handle exists.
+- **Do not expect a `.tex` from disk to load through `ReadFile` alone.** Since Dawntrail the game
+  checks the texture's key in its resource state file first; a disk file has no entry, so the load
+  ends in `LoadState = 0x0D` (a failure, although the read itself returned 1 and the byte size was
+  right). Use `CheckFileState` plus `LoadTexFileLocal` as Penumbra does. Read `LoadState` with
+  Penumbra's enum: `0x07` is success, anything above it is a failure.
+- **Do not install these hooks at Dalamud's default load stage.** The client reads its fonts in the
+  first seconds of boot; the draw-available stage is about ten seconds later. Use
+  `LoadRequiredState: 2` and `LoadSync: true`.
 - **Do not use a Chinese-client font pack on the global client.** It replaces files the global
   client never loads; use the `(Global)` pack.
 - **Do not add a prompt-specific rule.** Prefer a rule that applies to all text. If only a
