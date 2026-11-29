@@ -337,14 +337,14 @@ public class FontReplacementTests
                 foreach (var gamePath in gamePaths)
                 {
                     var payload = Encoding.UTF8.GetBytes("payload:" + gamePath);
+                    var (offset, size) = SqPackTestWriter.WriteFile(data, payload);
                     manifestEntries.Add(new
                     {
                         FullPath = gamePath,
-                        ModOffset = data.Position,
-                        ModSize = (long)payload.Length,
+                        ModOffset = offset,
+                        ModSize = size,
                         DatFile = "000000",
                     });
-                    data.Write(payload);
                 }
 
                 using var archive = ZipFile.Open(pack, ZipArchiveMode.Create);

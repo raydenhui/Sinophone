@@ -546,6 +546,11 @@ These cost time or caused bugs. Do not retry them.
   the game down (`E0434352` in `FileThread.Run`). Keep the saved path exactly
   `FontPackFiles.MaxLocalPathLength` and use `path[..260]` on the way back. Every detour around the
   game's file and resource calls must catch its own exceptions.
+- **Do not copy the `ModOffset`/`ModSize` span out of `TTMPD.mpd`.** A `.ttmp2` keeps its files in
+  an SqPack block container; the manifest points at a file header and its compressed blocks. The
+  copy is a chunk of packed data, and the game then has no glyphs: every text draws nothing. Read
+  the entry with `Lumina.Data.SqPackStream.ReadFile<FileResource>` and write its `Data`. Verified
+  against Penumbra's import of the same pack, 50 of 50 files byte-identical.
 - **Do not use a Chinese-client font pack on the global client.** It replaces files the global
   client never loads; use the `(Global)` pack.
 - **Do not add a prompt-specific rule.** Prefer a rule that applies to all text. If only a

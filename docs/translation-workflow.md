@@ -514,8 +514,13 @@ Chinese font as a `.ttmp2` mod or a folder, with no mod manager. The overlay is 
 setting is on the **General** tab, because the replacement changes the font of the whole game.
 
 1. **Read the pack.** `FontPackExtractor` reads the TexTools manifest (`TTMPL.mpl`, a JSON object
-   with a `SimpleModsList` array of byte ranges into `TTMPD.mpd`), or walks a folder for the same
-   file names. It copies the 25 required font files (plus any optional `*_lobby.fdt` / `font_lobby*.tex`
+   with a `SimpleModsList` array of entries into `TTMPD.mpd`), or walks a folder for the same file
+   names. `TTMPD.mpd` is an **SqPack block container**, not a flat blob: an entry's `ModOffset`
+   points at an `SqPackFileInfo` header followed by compressed blocks, and `ModSize` is that
+   compressed span. The extractor reads each entry with `Lumina.Data.SqPackStream` and writes the
+   decompressed bytes. Copying the `ModOffset`/`ModSize` span instead stores SqPack data where the
+   game expects a `.fdt` or `.tex`, and every glyph disappears in game. It copies the 25 required
+   font files (plus any optional `*_lobby.fdt` / `font_lobby*.tex`
    files) into `<plugin config>/fonts` and refuses a pack that lacks any of the 25 required files. A
    Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused with a message that names the pack's
    `(Global)` version, because the global client would keep its original font.

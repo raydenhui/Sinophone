@@ -451,13 +451,16 @@ public sealed unsafe class FontReplacementService : IDisposable
         if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var localPath))
         {
             var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, unkDebugPtr, unkDebugInt);
-            _log.Debug(
-                "Font: GetResourceSync -> {LocalPath} (handle={Handle:X}, loadState={LoadState}, refCount={RefCount}, fileSize={FileSize}).",
-                localPath,
-                (nint)handle,
-                handle is not null ? (int)handle->LoadState : -1,
-                handle is not null ? handle->RefCount : 0u,
-                handle is not null ? handle->FileSize : 0u);
+            if (_loggedRedirects.TryAdd("res:" + localPath, 0))
+            {
+                _log.Info(
+                    "Font: GetResourceSync {LocalPath} -> handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}.",
+                    localPath,
+                    (nint)handle,
+                    handle is not null ? (int)handle->LoadState : -1,
+                    handle is not null ? handle->FileSize : 0u);
+            }
+
             return handle;
         }
 
@@ -482,14 +485,17 @@ public sealed unsafe class FontReplacementService : IDisposable
         if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var localPath))
         {
             var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
-            _log.Debug(
-                "Font: GetResourceAsync -> {LocalPath} (lock={HasLock}, handle={Handle:X}, loadState={LoadState}, refCount={RefCount}, fileSize={FileSize}).",
-                localPath,
-                hasHandleLock,
-                (nint)handle,
-                handle is not null ? (int)handle->LoadState : -1,
-                handle is not null ? handle->RefCount : 0u,
-                handle is not null ? handle->FileSize : 0u);
+            if (_loggedRedirects.TryAdd("res:" + localPath, 0))
+            {
+                _log.Info(
+                    "Font: GetResourceAsync {LocalPath} -> handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}, lock {Lock}.",
+                    localPath,
+                    (nint)handle,
+                    handle is not null ? (int)handle->LoadState : -1,
+                    handle is not null ? handle->FileSize : 0u,
+                    hasHandleLock);
+            }
+
             return handle;
         }
 
@@ -596,10 +602,10 @@ public sealed unsafe class FontReplacementService : IDisposable
             return hook.Original(fileHandler, descriptor, priority, isSync);
         }
 
-        if (_loggedRedirects.TryAdd(localPath, 0))
+        if (_loggedRedirects.TryAdd("read:" + localPath, 0))
         {
-            _log.Debug(
-                "Font: read {LocalPath} from disk (sync={IsSync}, result={Result}, fileSize={FileSize}).",
+            _log.Info(
+                "Font: read {LocalPath} from disk (sync {IsSync}, result {Result}, fileSize {FileSize}).",
                 localPath,
                 isSync,
                 result,
@@ -685,9 +691,13 @@ public sealed unsafe class FontReplacementService : IDisposable
 
         try
         {
-            if (Volatile.Read(ref _redirectMap).ContainsTexture(crc64))
+            var map = Volatile.Read(ref _redirectMap);
+            if (map.ContainsTexture(crc64))
             {
                 _textureFailedOnPurpose.Value = true;
+                if (_loggedRedirects.TryAdd($"crc:{crc64:X16}", 0))
+                    _log.Info("Font: texture state asked for {Crc64:X16}; answering absent.", crc64);
+
                 return 0;
             }
 
@@ -719,13 +729,36 @@ public sealed unsafe class FontReplacementService : IDisposable
         _textureFailedOnPurpose.Value = false;
 
         // A flag left over from another texture must never send a game texture to the local loader.
-        if (!Volatile.Read(ref _redirectMap).TryResolveLocalPath((ResourceHandle*)handle, out _))
-            return result;
+        var map = Volatile.Read(ref _redirectMap);
+        if (!map.TryResolveLocalPath((ResourceHandle*)handle, out var entry))
+        {
+            if (_loggedRedirects.TryAdd("texmiss:" + (nint)handle, 0))
+            {
+                _log.Info(
+                    "Font: texture load {Path} failed but it is not one of our files; the game keeps its result.",
+                    ReadGamePath((ResourceHandle*)handle) ?? "(no path)");
+            }
 
+            return result;
+        }
+
+        var localPath = entry!.Value.WindowsPath;
+        var lod = LevelOfDetail(handle);
         try
         {
-            result = loadLocal(handle, LevelOfDetail(handle), descriptor, unknown);
+            result = loadLocal(handle, lod, descriptor, unknown);
             updateCategory(handle);
+            if (_loggedRedirects.TryAdd("tex:" + localPath, 0))
+            {
+                _log.Info(
+                    "Font: texture {LocalPath} loaded locally (result {Result}, lod {Lod}, mode {Mode}, loadState {LoadState}, texture {HasTexture}).",
+                    localPath,
+                    result,
+                    lod,
+                    (int)descriptor->FileMode,
+                    (int)handle->LoadState,
+                    handle->Texture is not null);
+            }
         }
         catch (Exception ex)
         {

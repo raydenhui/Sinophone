@@ -446,7 +446,11 @@ shared by every surface and by the rest of the game.
 
 - The user points the setting at a `.ttmp2` font mod or a folder, or picks one with the file
   dialog. `FontPackExtractor` copies the font files into `<plugin config>/fonts`; the pack itself
-  is only read. The plugin ships no font data.
+  is only read. The plugin ships no font data. A `.ttmp2` keeps its files in `TTMPD.mpd`, which is
+  an SqPack block container: each manifest entry points at a file header and its compressed blocks,
+  so the extractor decompresses it with `Lumina.Data.SqPackStream` instead of copying the span.
+  Copying the span stores a chunk of packed data where the game expects a font, which draws no
+  glyphs at all.
 - A pack must replace all 25 font files the global client loads. An `.fdt` left at its original
   would point into an atlas that was re-laid out, so a partial pack is refused and the missing
   names are listed. A pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` instead;
