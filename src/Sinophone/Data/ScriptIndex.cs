@@ -184,6 +184,26 @@ internal sealed class ScriptIndex
             return true;
         }
 
+        // The four ChocoboTaxiStand scripts share generic help lines between the chocobo,
+        // falcon, amaro, and alpaca services. The speaker's title names the service, so a
+        // "Chocobokeep" does not take the falcon's wording.
+        if (speakerName is not null
+            && ChocoboTaxiService.FamilyOfSpeaker(speakerName) is { } service
+            && narrowed.TrueForAll(static candidate => IsChocoboTaxiStandKey(candidate)))
+        {
+            var match = OnlyMatch(narrowed, candidate => HoldsChocoboTaxiStandFamily(candidate, service));
+            if (match is not null)
+            {
+                trace?.Step("text.ambiguous", "hit", $"chocobo service {service:00000}");
+                stored = match.Value.Display;
+                log.Debug(
+                    "Dialogue picked the {Service:00000} chocobo service line out of {Count} script " +
+                    "lines that share a key, from the speaker {Speaker}.",
+                    service, narrowed.Count, speakerName);
+                return true;
+            }
+        }
+
         if (context.ChocoboTaxiStandUnlocked is { } standUnlocked)
         {
             var match = OnlyMatch(narrowed, candidate => HoldsUnlockLine(candidate) != standUnlocked);
@@ -497,6 +517,13 @@ internal sealed class ScriptIndex
 
     private static string Describe(ScriptCandidate candidate)
         => candidate.Keys.Length == 0 ? "(no key)" : string.Join(" / ", candidate.Keys);
+
+    private static bool IsChocoboTaxiStandKey(ScriptCandidate candidate)
+        => candidate.Keys.Length > 0
+           && Array.TrueForAll(candidate.Keys, static key => ChocoboTaxiService.IsScriptKey(key));
+
+    private static bool HoldsChocoboTaxiStandFamily(ScriptCandidate candidate, uint family)
+        => ChocoboTaxiService.HoldsFamily(candidate.Keys, family);
 
     private static bool HoldsUnlockLine(ScriptCandidate candidate)
         => Array.Exists(candidate.Keys, key => key.Contains("_UNLOCK", StringComparison.OrdinalIgnoreCase));
