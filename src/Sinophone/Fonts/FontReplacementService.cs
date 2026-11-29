@@ -19,12 +19,15 @@ namespace Sinophone.Fonts;
 /// font file the pack replaces, this service first rewrites the request path and hash in
 /// <c>GetResourceSync</c> / <c>GetResourceAsync</c>, so the handle is keyed to the extracted file,
 /// and then points the descriptor at that file and lets the game's own <c>ReadFile</c> read it.
-/// Every other file is left alone.
+/// A replaced <c>.tex</c> also needs the game's own local texture loader: like Penumbra, this
+/// service reports the texture as absent from the game's resource state file, which makes the
+/// normal texture load fail, and then loads the file with the game's <c>LoadTexFileLocal</c>.
+/// Every other game file is left alone.
 /// <para/>
-/// The file redirection follows the approach of the MIT-licensed VFXEditor code at commit
-/// <c>8be61a5</c> (<c>VFXEditor/Interop/ResourceLoader.Replace.cs</c>) and Penumbra's resource
-/// loader, which several Dalamud plugins also use. The signatures, the descriptor layout and the
-/// stack file interface are theirs. See THIRD-PARTY-NOTICES.md.
+/// The file redirection follows Penumbra's resource loader and the MIT-licensed VFXEditor code at
+/// commit <c>8be61a5</c> (<c>VFXEditor/Interop/ResourceLoader.Replace.cs</c>). The texture path
+/// follows Penumbra's <c>RsfService</c>. The signatures, the descriptor layout and the stack file
+/// interface are theirs. See THIRD-PARTY-NOTICES.md.
 /// </remarks>
 public sealed unsafe class FontReplacementService : IDisposable
 {
@@ -34,6 +37,17 @@ public sealed unsafe class FontReplacementService : IDisposable
     private const string ReadFileSignature =
         "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 41 54 41 55 41 56 41 57 48 81 EC ?? ?? ?? ?? " +
         "48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 ?? ?? ?? ?? 48 63 42";
+
+    // Penumbra's texture signatures. The game cannot load a local .tex on its own since Dawntrail:
+    // TextureResourceHandle.OnLoad checks the file's state in the game's resource state file first,
+    // so a file from disk has no state and the load fails unless it is served by LoadTexFileLocal.
+    private const string CheckFileStateSignature = "E8 ?? ?? ?? ?? 48 85 C0 74 ?? 4C 8B C8 44 0F B6 C5";
+    private const string TextureOnLoadSignature =
+        "40 53 55 41 54 41 55 41 56 41 57 48 81 EC ?? ?? ?? ?? 48 8B D9";
+    private const string LoadTexFileLocalSignature =
+        "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 48 89 7C 24 ?? 41 56 48 83 EC ?? 49 8B E8 44 88 4C 24";
+    private const string UpdateTexCategorySignature = "0F B7 41 ?? FF C8";
+    private const string LodConfigSignature = "48 8B 05 ?? ?? ?? ?? B3";
 
     private const int FileInterfaceOffset = 0x30;
     private const int ResourceHandleOffset = 0x50;
@@ -58,9 +72,17 @@ public sealed unsafe class FontReplacementService : IDisposable
     private Hook<GetResourceSyncDelegate>? _getResourceSyncHook;
     private Hook<GetResourceAsyncDelegate>? _getResourceAsyncHook;
     private Hook<ReadSqPackDelegate>? _readSqPackHook;
+    private Hook<CheckFileStateDelegate>? _checkFileStateHook;
+    private Hook<TextureOnLoadDelegate>? _textureOnLoadHook;
     private ReadFileDelegate? _readFile;
+    private LoadTexFileLocalDelegate? _loadTexFileLocal;
+    private UpdateTexCategoryDelegate? _updateTexCategory;
+    private nint _lodConfig;
     private FontRedirectMap _redirectMap = FontRedirectMap.Empty;
     private readonly ConcurrentDictionary<string, byte> _loggedRedirects = new(StringComparer.OrdinalIgnoreCase);
+
+    // Set by the CheckFileState detour and read by the texture load detour, on the same thread.
+    private readonly ThreadLocal<bool> _textureFailedOnPurpose = new(() => false);
     private bool _requested;
     private string _packPath = string.Empty;
     private bool _disposed;
@@ -188,7 +210,38 @@ public sealed unsafe class FontReplacementService : IDisposable
     }
 
     internal static uint ComputePathHash(string path)
-        => LuminaCrc32.Get(Encoding.UTF8.GetBytes(path.ToLowerInvariant()), 0);
+        => LuminaCrc32.Get(Encoding.UTF8.GetBytes(AsciiLower(path)), 0);
+
+    /// <summary>
+    /// The game's file key for a rooted path: the CRC32 of the folder in the high word and the
+    /// CRC32 of the file name in the low word, both lower case. The game checks a texture's state
+    /// by this key, so a replaced texture must be known by the key of the file it now points at.
+    /// </summary>
+    internal static ulong ComputeFileCrc64(string rootedPath)
+    {
+        var lower = AsciiLower(rootedPath);
+        var slash = lower.LastIndexOf('/');
+        if (slash < 0)
+            return LuminaCrc32.Get(Encoding.UTF8.GetBytes(lower), 0);
+
+        var folder = LuminaCrc32.Get(Encoding.UTF8.GetBytes(lower[..slash]), 0);
+        var file = LuminaCrc32.Get(Encoding.UTF8.GetBytes(lower[(slash + 1)..]), 0);
+        return ((ulong)folder << 32) | file;
+    }
+
+    /// <summary>
+    /// Lower-cases ASCII letters only. A Windows path can hold other scripts, and the game's own
+    /// case fold does not touch them.
+    /// </summary>
+    internal static string AsciiLower(string path)
+        => string.Create(path.Length, path, static (result, source) =>
+        {
+            for (var i = 0; i < source.Length; ++i)
+            {
+                var value = source[i];
+                result[i] = value is >= 'A' and <= 'Z' ? (char)(value + ('a' - 'A')) : value;
+            }
+        });
 
     private void SetEntries(IReadOnlyDictionary<string, string> localPaths)
     {
@@ -200,7 +253,13 @@ public sealed unsafe class FontReplacementService : IDisposable
     private void Disable(string status)
     {
         var previous = Interlocked.Exchange(ref _redirectMap, FontRedirectMap.Empty);
+        DisposeHooks();
+        previous.Dispose();
+        SetStatus(status);
+    }
 
+    private void DisposeHooks()
+    {
         _getResourceSyncHook?.Disable();
         _getResourceSyncHook?.Dispose();
         _getResourceSyncHook = null;
@@ -212,10 +271,19 @@ public sealed unsafe class FontReplacementService : IDisposable
         _readSqPackHook?.Disable();
         _readSqPackHook?.Dispose();
         _readSqPackHook = null;
-        _readFile = null;
 
-        previous.Dispose();
-        SetStatus(status);
+        _checkFileStateHook?.Disable();
+        _checkFileStateHook?.Dispose();
+        _checkFileStateHook = null;
+
+        _textureOnLoadHook?.Disable();
+        _textureOnLoadHook?.Dispose();
+        _textureOnLoadHook = null;
+
+        _readFile = null;
+        _loadTexFileLocal = null;
+        _updateTexCategory = null;
+        _lodConfig = 0;
     }
 
     private void SetStatus(string status)
@@ -255,19 +323,23 @@ public sealed unsafe class FontReplacementService : IDisposable
             _getResourceAsyncHook = _interop.HookFromAddress<GetResourceAsyncDelegate>(getAsyncAddress, OnGetResourceAsync);
             _readSqPackHook = _interop.HookFromAddress<ReadSqPackDelegate>(readSqPackAddress, OnReadSqPack);
 
+            // A local .tex loads only through the game's own local texture loader, so the pack is
+            // refused when that path cannot be installed. A partial font set draws wrong glyphs.
+            if (!InstallTextureHooks(out error))
+            {
+                DisposeHooks();
+                return false;
+            }
+
             _getResourceSyncHook.Enable();
             _getResourceAsyncHook.Enable();
             _readSqPackHook.Enable();
+            _checkFileStateHook!.Enable();
+            _textureOnLoadHook!.Enable();
         }
         catch (Exception ex)
         {
-            _getResourceSyncHook?.Dispose();
-            _getResourceAsyncHook?.Dispose();
-            _readSqPackHook?.Dispose();
-            _getResourceSyncHook = null;
-            _getResourceAsyncHook = null;
-            _readSqPackHook = null;
-            _readFile = null;
+            DisposeHooks();
             error = $"The game's file reader could not be hooked: {ex.Message}";
             return false;
         }
@@ -276,6 +348,76 @@ public sealed unsafe class FontReplacementService : IDisposable
             "Font: hooked GetResourceSync at {Sync:X}, GetResourceAsync at {Async:X}, ReadSqPack at {ReadSqPack:X}, ReadFile at {ReadFile:X}.",
             getSyncAddress, getAsyncAddress, readSqPackAddress, readFileAddress);
         return true;
+    }
+
+    /// <summary>
+    /// Installs the texture path a local <c>.tex</c> needs. A game texture from the SqPack is
+    /// looked up in the resource state file before it is read. A file from disk has no entry there,
+    /// so the normal load fails. This reports our textures as absent from that file, which fails
+    /// the normal load on purpose, and then loads the file with the game's own local texture
+    /// loader. Penumbra does the same since Dawntrail.
+    /// </summary>
+    private bool InstallTextureHooks(out string error)
+    {
+        var checkFileStateAddress = FindTextureSignature("CheckFileState", CheckFileStateSignature, out error);
+        if (checkFileStateAddress == 0)
+            return false;
+
+        var textureOnLoadAddress = FindTextureSignature("the texture loader", TextureOnLoadSignature, out error);
+        if (textureOnLoadAddress == 0)
+            return false;
+
+        var loadTexFileLocalAddress = FindTextureSignature("the local texture loader", LoadTexFileLocalSignature, out error);
+        if (loadTexFileLocalAddress == 0)
+            return false;
+
+        var updateCategoryAddress = FindTextureSignature("the texture category update", UpdateTexCategorySignature, out error);
+        if (updateCategoryAddress == 0)
+            return false;
+
+        try
+        {
+            _lodConfig = _sigScanner.GetStaticAddressFromSig(LodConfigSignature);
+        }
+        catch (Exception ex)
+        {
+            error = $"This game version's level of detail setting was not found ({ex.Message}). The font pack is off.";
+            return false;
+        }
+
+        if (_lodConfig == 0)
+        {
+            error = "This game version's level of detail setting was not found. The font pack is off.";
+            return false;
+        }
+
+        _loadTexFileLocal = Marshal.GetDelegateForFunctionPointer<LoadTexFileLocalDelegate>(loadTexFileLocalAddress);
+        _updateTexCategory = Marshal.GetDelegateForFunctionPointer<UpdateTexCategoryDelegate>(updateCategoryAddress);
+        _checkFileStateHook = _interop.HookFromAddress<CheckFileStateDelegate>(checkFileStateAddress, OnCheckFileState);
+        _textureOnLoadHook = _interop.HookFromAddress<TextureOnLoadDelegate>(textureOnLoadAddress, OnTextureOnLoad);
+
+        _log.Debug(
+            "Font: hooked CheckFileState at {CheckFileState:X} and the texture loader at {OnLoad:X} (LoadTexFileLocal {LoadLocal:X}).",
+            checkFileStateAddress, textureOnLoadAddress, loadTexFileLocalAddress);
+        return true;
+    }
+
+    private nint FindTextureSignature(string what, string signature, out string error)
+    {
+        try
+        {
+            error = string.Empty;
+            var address = _sigScanner.ScanText(signature);
+            if (address == 0)
+                error = $"This game version's {what} was not found. The font pack is off.";
+
+            return address;
+        }
+        catch (Exception ex)
+        {
+            error = $"This game version's {what} was not found ({ex.Message}). The font pack is off.";
+            return 0;
+        }
     }
 
     private nint FindSignature(string signature, out string error)
@@ -298,7 +440,7 @@ public sealed unsafe class FontReplacementService : IDisposable
         uint* type,
         uint* hash,
         byte* path,
-        void* unknown,
+        GetResourceParameters* parameters,
         void* unkDebugPtr,
         uint unkDebugInt)
     {
@@ -306,20 +448,23 @@ public sealed unsafe class FontReplacementService : IDisposable
         if (hook is null)
             return null;
 
-        if (TryRedirectResourcePath(ref path, out var redirectedHash, out var localPath))
+        if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var localPath))
         {
-            var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, unknown, unkDebugPtr, unkDebugInt);
-            _log.Debug(
-                "Font: GetResourceSync -> {LocalPath} (handle={Handle:X}, loadState={LoadState}, refCount={RefCount}, fileSize={FileSize}).",
-                localPath,
-                (nint)handle,
-                handle is not null ? (int)handle->LoadState : -1,
-                handle is not null ? handle->RefCount : 0u,
-                handle is not null ? handle->FileSize : 0u);
+            var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, unkDebugPtr, unkDebugInt);
+            if (_loggedRedirects.TryAdd("res:" + localPath, 0))
+            {
+                _log.Debug(
+                    "Font: GetResourceSync {LocalPath} -> handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}.",
+                    localPath,
+                    (nint)handle,
+                    handle is not null ? (int)handle->LoadState : -1,
+                    handle is not null ? handle->FileSize : 0u);
+            }
+
             return handle;
         }
 
-        return hook.Original(resourceManager, category, type, hash, path, unknown, unkDebugPtr, unkDebugInt);
+        return hook.Original(resourceManager, category, type, hash, path, parameters, unkDebugPtr, unkDebugInt);
     }
 
     private ResourceHandle* OnGetResourceAsync(
@@ -328,7 +473,7 @@ public sealed unsafe class FontReplacementService : IDisposable
         uint* type,
         uint* hash,
         byte* path,
-        void* unknown,
+        GetResourceParameters* parameters,
         [MarshalAs(UnmanagedType.U1)] bool hasHandleLock,
         void* unkDebugPtr,
         uint unkDebugInt)
@@ -337,30 +482,40 @@ public sealed unsafe class FontReplacementService : IDisposable
         if (hook is null)
             return null;
 
-        if (TryRedirectResourcePath(ref path, out var redirectedHash, out var localPath))
+        if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var localPath))
         {
-            var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, unknown, hasHandleLock, unkDebugPtr, unkDebugInt);
-            _log.Debug(
-                "Font: GetResourceAsync -> {LocalPath} (lock={HasLock}, handle={Handle:X}, loadState={LoadState}, refCount={RefCount}, fileSize={FileSize}).",
-                localPath,
-                hasHandleLock,
-                (nint)handle,
-                handle is not null ? (int)handle->LoadState : -1,
-                handle is not null ? handle->RefCount : 0u,
-                handle is not null ? handle->FileSize : 0u);
+            var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
+            if (_loggedRedirects.TryAdd("res:" + localPath, 0))
+            {
+                _log.Debug(
+                    "Font: GetResourceAsync {LocalPath} -> handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}, lock {Lock}.",
+                    localPath,
+                    (nint)handle,
+                    handle is not null ? (int)handle->LoadState : -1,
+                    handle is not null ? handle->FileSize : 0u,
+                    hasHandleLock);
+            }
+
             return handle;
         }
 
-        return hook.Original(resourceManager, category, type, hash, path, unknown, hasHandleLock, unkDebugPtr, unkDebugInt);
+        return hook.Original(resourceManager, category, type, hash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
     }
 
-    private bool TryRedirectResourcePath(ref byte* path, out uint redirectedHash, out string localPath)
+    private bool TryRedirectResourcePath(
+        ref byte* path,
+        GetResourceParameters* parameters,
+        out uint redirectedHash,
+        out string localPath)
     {
         redirectedHash = 0;
         localPath = string.Empty;
         try
         {
-            if (!Volatile.Read(ref _redirectMap).TryRedirect(ref path, out redirectedHash))
+            // A partial read keys the resource by segment as well as path. A font is never read in
+            // parts, so a partial font request keeps the game's file instead of a wrong key.
+            var isPartialRead = parameters is not null && parameters->SegmentLength != 0;
+            if (!Volatile.Read(ref _redirectMap).TryRedirect(ref path, isPartialRead, out redirectedHash))
                 return false;
 
             localPath = Marshal.PtrToStringUTF8((nint)path) ?? string.Empty;
@@ -390,35 +545,67 @@ public sealed unsafe class FontReplacementService : IDisposable
             return 0;
 
         var readFile = _readFile;
-        string? localPath = null;
+        FontEntry? entry = null;
         if (descriptor is not null
             && descriptor->ResourceHandle is not null
             && readFile is not null)
         {
             try
             {
-                Volatile.Read(ref _redirectMap).TryResolveLocalPath(descriptor->ResourceHandle, out localPath);
+                if (!Volatile.Read(ref _redirectMap).TryResolveLocalPath(descriptor->ResourceHandle, out entry))
+                    entry = null;
             }
             catch (Exception ex)
             {
                 _log.Warning(ex, "Font: could not read a game path; using the game's file.");
+                entry = null;
             }
         }
 
-        if (localPath is null || readFile is null || !FontPackFiles.FitsDescriptor(localPath) || !File.Exists(localPath))
+        if (entry is null || readFile is null)
+            return hook.Original(fileHandler, descriptor, priority, isSync);
+
+        var localPath = entry.Value.WindowsPath;
+        if (!FontPackFiles.FitsDescriptor(entry.Value.RootedPath) || !File.Exists(localPath))
             return hook.Original(fileHandler, descriptor, priority, isSync);
 
         // Keep the stack interface buffer in this frame so it stays valid until ReadFile returns.
         // Shift FileInterface by +1 byte so +0x21 lands on an even char boundary (Penumbra's layout).
         var bufferCharLength = FileInterfaceCharOffset + FilePathLength + 1;
         var interfaceChars = stackalloc char[bufferCharLength];
-        WriteUnpackedPath(descriptor, localPath, interfaceChars, bufferCharLength);
-        var result = readFile(fileHandler, descriptor, priority, isSync);
 
-        if (_loggedRedirects.TryAdd(localPath, 0))
+        // The descriptor must not keep a pointer to this frame or the local path, so put the
+        // caller's values back before returning, the same way the text writers do.
+        Span<char> originalPath = stackalloc char[FilePathLength];
+        CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
+
+        byte result = 0;
+        Exception? failure = null;
+        try
+        {
+            WriteUnpackedPath(descriptor, localPath, interfaceChars, bufferCharLength);
+            result = readFile(fileHandler, descriptor, priority, isSync);
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+        finally
+        {
+            RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
+        }
+
+        if (failure is not null)
+        {
+            // Never throw through the file thread: a managed exception here crashes the game.
+            _log.Warning(failure, "Font: could not read a font from disk; using the game's file.");
+            return hook.Original(fileHandler, descriptor, priority, isSync);
+        }
+
+        if (_loggedRedirects.TryAdd("read:" + localPath, 0))
         {
             _log.Debug(
-                "Font: read {LocalPath} from disk (sync={IsSync}, result={Result}, fileSize={FileSize}).",
+                "Font: read {LocalPath} from disk (sync {IsSync}, result {Result}, fileSize {FileSize}).",
                 localPath,
                 isSync,
                 result,
@@ -454,15 +641,142 @@ public sealed unsafe class FontReplacementService : IDisposable
     {
         descriptor->FileMode = FileMode.LoadUnpackedResource;
 
+        // Never let a path that slipped through the length checks throw on the file thread.
+        var path = localPath.AsSpan();
         var pathBuffer = new Span<char>(descriptor->FilePath, FilePathLength);
         pathBuffer.Clear();
-        localPath.AsSpan().CopyTo(pathBuffer);
+        path[..Math.Min(path.Length, FilePathLength - 1)].CopyTo(pathBuffer);
 
         var interfaceSpan = new Span<char>(interfaceChars, interfaceCharLength);
         interfaceSpan.Clear();
-        localPath.AsSpan().CopyTo(interfaceSpan[FileInterfaceCharOffset..]);
+        var interfacePath = interfaceSpan[FileInterfaceCharOffset..];
+        path[..Math.Min(path.Length, interfacePath.Length - 1)].CopyTo(interfacePath);
         descriptor->FileInterface = (byte*)interfaceChars + 1;
     }
+
+    /// <summary>Remembers the descriptor fields <see cref="WriteUnpackedPath"/> changes.</summary>
+    internal static void CaptureDescriptor(
+        SeFileDescriptor* descriptor,
+        out FileMode fileMode,
+        out void* fileInterface,
+        Span<char> path)
+    {
+        fileMode = descriptor->FileMode;
+        fileInterface = descriptor->FileInterface;
+        new ReadOnlySpan<char>(descriptor->FilePath, FilePathLength).CopyTo(path);
+    }
+
+    /// <summary>Puts back what <see cref="CaptureDescriptor"/> saved.</summary>
+    internal static void RestoreDescriptor(
+        SeFileDescriptor* descriptor,
+        FileMode fileMode,
+        void* fileInterface,
+        ReadOnlySpan<char> path)
+    {
+        descriptor->FileMode = fileMode;
+        descriptor->FileInterface = fileInterface;
+        path[..FilePathLength].CopyTo(new Span<char>(descriptor->FilePath, FilePathLength));
+    }
+
+    /// <summary>
+    /// The game asks whether a texture's file has a state in its resource state file. A file on
+    /// disk has none, so this answers "no" for our textures and remembers it on this thread. The
+    /// normal load then fails on purpose, and <see cref="OnTextureOnLoad"/> loads the file locally.
+    /// </summary>
+    private nint OnCheckFileState(nint service, ulong crc64)
+    {
+        var hook = _checkFileStateHook;
+        if (hook is null)
+            return 0;
+
+        try
+        {
+            var map = Volatile.Read(ref _redirectMap);
+            if (map.ContainsTexture(crc64))
+            {
+                _textureFailedOnPurpose.Value = true;
+                if (_loggedRedirects.TryAdd($"crc:{crc64:X16}", 0))
+                    _log.Debug("Font: texture state asked for {Crc64:X16}; answering absent.", crc64);
+
+                return 0;
+            }
+
+            return hook.Original(service, crc64);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Font: could not check a texture state; using the game's answer.");
+            return hook.Original(service, crc64);
+        }
+    }
+
+    /// <summary>
+    /// After a texture load that failed on purpose, loads the replaced file with the game's own
+    /// local texture loader, so the handle ends up with a real texture instead of a failed state.
+    /// </summary>
+    private byte OnTextureOnLoad(TextureResourceHandle* handle, SeFileDescriptor* descriptor, byte unknown)
+    {
+        var hook = _textureOnLoadHook;
+        var loadLocal = _loadTexFileLocal;
+        var updateCategory = _updateTexCategory;
+        if (hook is null || loadLocal is null || updateCategory is null)
+            return 0;
+
+        var result = hook.Original(handle, descriptor, unknown);
+        if (!_textureFailedOnPurpose.Value)
+            return result;
+
+        _textureFailedOnPurpose.Value = false;
+
+        // A flag left over from another texture must never send a game texture to the local loader.
+        var map = Volatile.Read(ref _redirectMap);
+        if (!map.TryResolveLocalPath((ResourceHandle*)handle, out var entry))
+        {
+            if (_loggedRedirects.TryAdd("texmiss:" + (nint)handle, 0))
+            {
+                _log.Debug(
+                    "Font: texture load {Path} failed but it is not one of our files; the game keeps its result.",
+                    ReadGamePath((ResourceHandle*)handle) ?? "(no path)");
+            }
+
+            return result;
+        }
+
+        var localPath = entry!.Value.WindowsPath;
+        var lod = LevelOfDetail(handle);
+        try
+        {
+            result = loadLocal(handle, lod, descriptor, unknown);
+            updateCategory(handle);
+            if (_loggedRedirects.TryAdd("tex:" + localPath, 0))
+            {
+                _log.Debug(
+                    "Font: texture {LocalPath} loaded locally (result {Result}, lod {Lod}, mode {Mode}, loadState {LoadState}, texture {HasTexture}).",
+                    localPath,
+                    result,
+                    lod,
+                    (int)descriptor->FileMode,
+                    (int)handle->LoadState,
+                    handle->Texture is not null);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Font: the local texture load failed; the game keeps its result.");
+        }
+
+        return result;
+    }
+
+    private int LevelOfDetail(TextureResourceHandle* handle)
+        => LodFor(handle->ChangeLod, _lodConfig == 0 ? (byte)0 : *(byte*)_lodConfig);
+
+    /// <summary>
+    /// The level of detail the game's own texture load would pick. Copied from Penumbra: the
+    /// setting byte plus the game's own offset, and only a value of <c>0xFF</c> asks for level 2.
+    /// </summary>
+    internal static int LodFor(bool changeLod, byte lodConfig)
+        => changeLod && (byte)(lodConfig + 0x0E) == byte.MaxValue ? 2 : 0;
 
     /// <summary>
     /// True when Penumbra resolves one of the font files to a file of its own. The result is
@@ -514,29 +828,44 @@ public sealed unsafe class FontReplacementService : IDisposable
 
         _disposed = true;
         Disable("The built-in font replacement is off.");
+        _textureFailedOnPurpose.Dispose();
     }
 
-    internal readonly record struct FontEntry(string LocalPath, nint LocalPathUtf8, uint LocalPathHash);
+    /// <summary>
+    /// One replaced font file. The game is given the rooted path with forward slashes, because
+    /// that is the path it hashes and checks a texture's state by. The same file is read from disk
+    /// through <see cref="WindowsPath"/>.
+    /// </summary>
+    internal readonly record struct FontEntry(
+        string WindowsPath,
+        string RootedPath,
+        nint RootedPathUtf8,
+        uint RootedPathHash,
+        ulong TextureCrc64);
 
     internal sealed class FontRedirectMap : IDisposable
     {
         public static readonly FontRedirectMap Empty = new(
             new Dictionary<string, FontEntry>(StringComparer.OrdinalIgnoreCase),
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, FontEntry>(StringComparer.OrdinalIgnoreCase),
+            new HashSet<ulong>(),
             []);
 
         private readonly Dictionary<string, FontEntry> _entriesByGamePath;
-        private readonly HashSet<string> _localFileSet;
+        private readonly Dictionary<string, FontEntry> _entriesByRootedPath;
+        private readonly HashSet<ulong> _textureCrc64s;
         private readonly List<nint> _allocatedPaths;
         private int _disposed;
 
         private FontRedirectMap(
             Dictionary<string, FontEntry> entriesByGamePath,
-            HashSet<string> localFileSet,
+            Dictionary<string, FontEntry> entriesByRootedPath,
+            HashSet<ulong> textureCrc64s,
             List<nint> allocatedPaths)
         {
             _entriesByGamePath = entriesByGamePath;
-            _localFileSet = localFileSet;
+            _entriesByRootedPath = entriesByRootedPath;
+            _textureCrc64s = textureCrc64s;
             _allocatedPaths = allocatedPaths;
         }
 
@@ -545,31 +874,44 @@ public sealed unsafe class FontReplacementService : IDisposable
         public static FontRedirectMap Create(IReadOnlyDictionary<string, string> localPaths)
         {
             var entries = new Dictionary<string, FontEntry>(localPaths.Count, StringComparer.OrdinalIgnoreCase);
-            var localSet = new HashSet<string>(localPaths.Count, StringComparer.OrdinalIgnoreCase);
+            var byRootedPath = new Dictionary<string, FontEntry>(localPaths.Count, StringComparer.OrdinalIgnoreCase);
+            var textureCrc64s = new HashSet<ulong>();
             var allocated = new List<nint>(localPaths.Count);
 
-            foreach (var (gamePath, localPath) in localPaths)
+            foreach (var (gamePath, windowsPath) in localPaths)
             {
-                if (!FontPackFiles.FitsDescriptor(localPath))
+                // Windows wants backslashes and the game's file key wants forward slashes.
+                var rootedPath = windowsPath.Replace('\\', '/');
+                if (!FontPackFiles.FitsDescriptor(rootedPath))
                     continue;
 
-                var utf8 = Encoding.UTF8.GetBytes(localPath);
+                var utf8 = Encoding.UTF8.GetBytes(rootedPath);
                 var pointer = Marshal.AllocHGlobal(utf8.Length + 1);
                 Marshal.Copy(utf8, 0, pointer, utf8.Length);
                 Marshal.WriteByte(pointer, utf8.Length, 0);
                 allocated.Add(pointer);
 
-                entries[gamePath] = new FontEntry(localPath, pointer, ComputePathHash(localPath));
-                localSet.Add(localPath);
+                var isTexture = gamePath.EndsWith(".tex", StringComparison.OrdinalIgnoreCase);
+                var entry = new FontEntry(
+                    windowsPath,
+                    rootedPath,
+                    pointer,
+                    ComputePathHash(rootedPath),
+                    isTexture ? ComputeFileCrc64(rootedPath) : 0);
+
+                entries[gamePath] = entry;
+                byRootedPath[rootedPath] = entry;
+                if (isTexture)
+                    textureCrc64s.Add(entry.TextureCrc64);
             }
 
-            return new FontRedirectMap(entries, localSet, allocated);
+            return new FontRedirectMap(entries, byRootedPath, textureCrc64s, allocated);
         }
 
-        public bool TryRedirect(ref byte* path, out uint redirectedHash)
+        public bool TryRedirect(ref byte* path, bool isPartialRead, out uint redirectedHash)
         {
             redirectedHash = 0;
-            if (path is null)
+            if (path is null || isPartialRead)
                 return false;
 
             var span = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(path);
@@ -580,21 +922,23 @@ public sealed unsafe class FontReplacementService : IDisposable
             if (!_entriesByGamePath.TryGetValue(gamePath, out var entry))
                 return false;
 
-            path = (byte*)entry.LocalPathUtf8;
-            redirectedHash = entry.LocalPathHash;
+            path = (byte*)entry.RootedPathUtf8;
+            redirectedHash = entry.RootedPathHash;
             return true;
         }
 
-        public bool TryResolveLocalPath(ResourceHandle* handle, out string? localPath)
+        public bool TryResolveLocalPath(ResourceHandle* handle, out FontEntry? entry)
         {
-            localPath = null;
+            entry = null;
             var handlePath = ReadGamePath(handle);
-            if (handlePath is null || !_localFileSet.Contains(handlePath))
+            if (handlePath is null || !_entriesByRootedPath.TryGetValue(handlePath, out var found))
                 return false;
 
-            localPath = handlePath;
+            entry = found;
             return true;
         }
+
+        public bool ContainsTexture(ulong crc64) => _textureCrc64s.Contains(crc64);
 
         public void Dispose()
         {
@@ -614,7 +958,7 @@ public sealed unsafe class FontReplacementService : IDisposable
         uint* type,
         uint* hash,
         byte* path,
-        void* unknown,
+        GetResourceParameters* parameters,
         void* unkDebugPtr,
         uint unkDebugInt);
 
@@ -624,7 +968,7 @@ public sealed unsafe class FontReplacementService : IDisposable
         uint* type,
         uint* hash,
         byte* path,
-        void* unknown,
+        GetResourceParameters* parameters,
         [MarshalAs(UnmanagedType.U1)] bool hasHandleLock,
         void* unkDebugPtr,
         uint unkDebugInt);
@@ -640,6 +984,31 @@ public sealed unsafe class FontReplacementService : IDisposable
         SeFileDescriptor* descriptor,
         int priority,
         [MarshalAs(UnmanagedType.U1)] bool isSync);
+
+    private delegate nint CheckFileStateDelegate(nint service, ulong crc64);
+
+    private delegate byte TextureOnLoadDelegate(
+        TextureResourceHandle* handle,
+        SeFileDescriptor* descriptor,
+        byte unknown);
+
+    private delegate byte LoadTexFileLocalDelegate(
+        TextureResourceHandle* handle,
+        int levelOfDetail,
+        SeFileDescriptor* descriptor,
+        byte unknown);
+
+    private delegate void UpdateTexCategoryDelegate(TextureResourceHandle* handle);
+
+    /// <summary>
+    /// The parameters a resource request may carry. A read of one segment of a file keys the
+    /// resource by that segment as well as its path, so such a request is not redirected.
+    /// </summary>
+    [StructLayout(LayoutKind.Explicit)]
+    internal struct GetResourceParameters
+    {
+        [FieldOffset(0x14)] public uint SegmentLength;
+    }
 
     /// <summary>
     /// The file descriptor the game's file thread reads. Only the fields this service touches are

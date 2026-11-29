@@ -8,5 +8,7 @@
   "RepoUrl": "https://github.com/raydenhui/Sinophone",
   "IconUrl": "https://raw.githubusercontent.com/raydenhui/Sinophone/main/images/icon.png",
   "Tags": [ "ffxiv", "Dalamud", "plugin", "translation", "Chinese", "UI", "Utility" ],
+  "LoadRequiredState": 2,
+  "LoadSync": true,
   "LoadPriority": 0
 }

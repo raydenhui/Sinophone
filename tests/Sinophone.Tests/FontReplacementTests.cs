@@ -55,6 +55,34 @@ public class FontReplacementTests
     }
 
     [Fact]
+    public void ComputeFileCrc64_PutsTheFolderInTheHighWordAndTheNameInTheLowWord()
+    {
+        const string rooted = "C:/Users/Test/Sinophone/fonts/AXIS_12.FDT";
+        var folder = FontReplacementService.ComputePathHash("c:/users/test/sinophone/fonts");
+        var file = FontReplacementService.ComputePathHash("axis_12.fdt");
+
+        Assert.Equal(((ulong)folder << 32) | file, FontReplacementService.ComputeFileCrc64(rooted));
+        Assert.Equal(
+            FontReplacementService.ComputeFileCrc64(rooted),
+            FontReplacementService.ComputeFileCrc64("C:/Users/Test/Sinophone/fonts/axis_12.fdt"));
+    }
+
+    [Fact]
+    public void AsciiLower_LeavesNonAsciiCharactersAlone()
+    {
+        Assert.Equal("c:/users/rayde/字型/a.fdt", FontReplacementService.AsciiLower("C:/Users/Rayde/字型/A.FDT"));
+        Assert.Equal(@"c:\fonts\a.fdt", FontReplacementService.AsciiLower(@"C:\Fonts\A.fdt"));
+    }
+
+    [Fact]
+    public void LodFor_MatchesPenumbra()
+    {
+        Assert.Equal(0, FontReplacementService.LodFor(changeLod: false, lodConfig: 241));
+        Assert.Equal(2, FontReplacementService.LodFor(changeLod: true, lodConfig: 241));
+        Assert.Equal(0, FontReplacementService.LodFor(changeLod: true, lodConfig: 0));
+    }
+
+    [Fact]
     public unsafe void FontRedirectMap_RedirectsAllSupportedFontPaths()
     {
         var entries = FontPackFiles.Required
@@ -67,27 +95,28 @@ public class FontReplacementTests
         using var map = FontReplacementService.FontRedirectMap.Create(entries);
         Assert.Equal(entries.Count, map.Count);
 
-        foreach (var (gamePath, expectedLocalPath) in entries)
+        foreach (var (gamePath, windowsPath) in entries)
         {
+            var rootedPath = windowsPath.Replace('\\', '/');
             foreach (var probePath in new[] { gamePath, gamePath.ToUpperInvariant() })
             {
                 var probeBytes = Encoding.UTF8.GetBytes(probePath + "\0");
                 fixed (byte* probePtr = probeBytes)
                 {
                     var pathPtr = probePtr;
-                    var redirected = map.TryRedirect(ref pathPtr, out var hash);
+                    var redirected = map.TryRedirect(ref pathPtr, isPartialRead: false, out var hash);
 
                     Assert.True(redirected, $"Expected redirect for {probePath}");
                     Assert.NotEqual((nint)probePtr, (nint)pathPtr);
-                    Assert.Equal(expectedLocalPath, Marshal.PtrToStringUTF8((nint)pathPtr));
-                    Assert.Equal(FontReplacementService.ComputePathHash(expectedLocalPath), hash);
+                    Assert.Equal(rootedPath, Marshal.PtrToStringUTF8((nint)pathPtr));
+                    Assert.Equal(FontReplacementService.ComputePathHash(rootedPath), hash);
                 }
             }
         }
     }
 
     [Fact]
-    public unsafe void FontRedirectMap_LeavesUnknownNullAndEmptyPathsUntouched()
+    public unsafe void FontRedirectMap_LeavesUnknownNullEmptyAndPartialPathsUntouched()
     {
         using var map = FontReplacementService.FontRedirectMap.Create(new Dictionary<string, string>
         {
@@ -95,14 +124,14 @@ public class FontReplacementTests
         });
 
         byte* nullPtr = null;
-        Assert.False(map.TryRedirect(ref nullPtr, out var nullHash));
+        Assert.False(map.TryRedirect(ref nullPtr, isPartialRead: false, out var nullHash));
         Assert.Equal(0u, nullHash);
 
         var emptyBytes = new byte[] { 0 };
         fixed (byte* emptyPtr = emptyBytes)
         {
             var ptr = emptyPtr;
-            Assert.False(map.TryRedirect(ref ptr, out var emptyHash));
+            Assert.False(map.TryRedirect(ref ptr, isPartialRead: false, out var emptyHash));
             Assert.Equal((nint)emptyPtr, (nint)ptr);
             Assert.Equal(0u, emptyHash);
         }
@@ -111,10 +140,34 @@ public class FontReplacementTests
         fixed (byte* otherPtr = otherBytes)
         {
             var ptr = otherPtr;
-            Assert.False(map.TryRedirect(ref ptr, out var otherHash));
+            Assert.False(map.TryRedirect(ref ptr, isPartialRead: false, out var otherHash));
             Assert.Equal((nint)otherPtr, (nint)ptr);
             Assert.Equal(0u, otherHash);
         }
+
+        // A partial read keys the resource by its segment too, so the font is not replaced.
+        var fontBytes = Encoding.UTF8.GetBytes("common/font/font1.tex\0");
+        fixed (byte* fontPtr = fontBytes)
+        {
+            var ptr = fontPtr;
+            Assert.False(map.TryRedirect(ref ptr, isPartialRead: true, out var partialHash));
+            Assert.Equal((nint)fontPtr, (nint)ptr);
+            Assert.Equal(0u, partialHash);
+        }
+    }
+
+    [Fact]
+    public void FontRedirectMap_KnowsOnlyTexFilesAsTextures()
+    {
+        using var map = FontReplacementService.FontRedirectMap.Create(new Dictionary<string, string>
+        {
+            ["common/font/font1.tex"] = @"C:\fonts\font1.tex",
+            ["common/font/axis_12.fdt"] = @"C:\fonts\axis_12.fdt",
+        });
+
+        Assert.True(map.ContainsTexture(FontReplacementService.ComputeFileCrc64("C:/fonts/font1.tex")));
+        Assert.False(map.ContainsTexture(FontReplacementService.ComputeFileCrc64("C:/fonts/axis_12.fdt")));
+        Assert.False(map.ContainsTexture(0));
     }
 
     [Fact]
@@ -174,13 +227,14 @@ public class FontReplacementTests
         });
 
         ResourceHandle redirectedHandle = default;
-        var heapA = SetStdString(&redirectedHandle.FileName, localPath.ToUpperInvariant());
+        var heapA = SetStdString(&redirectedHandle.FileName, "C:/FONTS/AXIS_12.FDT");
         ResourceHandle unrelatedHandle = default;
         var heapB = SetStdString(&unrelatedHandle.FileName, "common/font/axis_12.fdt");
         try
         {
             Assert.True(map.TryResolveLocalPath(&redirectedHandle, out var resolved));
-            Assert.Equal(localPath.ToUpperInvariant(), resolved);
+            Assert.Equal(localPath, resolved!.Value.WindowsPath);
+            Assert.Equal("C:/fonts/axis_12.fdt", resolved.Value.RootedPath);
 
             Assert.False(map.TryResolveLocalPath(&unrelatedHandle, out var missing));
             Assert.Null(missing);
@@ -213,6 +267,35 @@ public class FontReplacementTests
         var writtenInterfacePath = new string((char*)((byte*)descriptor.FileInterface + 0x21), 0, localPath.Length);
         Assert.Equal(localPath, writtenInterfacePath);
         Assert.Equal('\0', *((char*)((byte*)descriptor.FileInterface + 0x21) + localPath.Length));
+    }
+
+    [Fact]
+    public unsafe void CaptureAndRestoreDescriptor_PutsEveryFieldBackWithoutThrowing()
+    {
+        const string original = "common/font/axis_12.fdt";
+        var descriptor = new FontReplacementService.SeFileDescriptor
+        {
+            FileMode = FileMode.LoadSqPackResource,
+            FileInterface = (void*)0x1234,
+        };
+        original.AsSpan().CopyTo(new Span<char>(descriptor.FilePath, FontPackFiles.MaxLocalPathLength));
+
+        // One char more than the buffer, like the bug that crashed the file thread: the restore
+        // must copy only the buffer's length and never throw.
+        Span<char> saved = stackalloc char[FontPackFiles.MaxLocalPathLength + 1];
+        FontReplacementService.CaptureDescriptor(&descriptor, out var mode, out var iface, saved);
+
+        var interfaceCharLength = 0x11 + FontPackFiles.MaxLocalPathLength + 1;
+        var interfaceChars = stackalloc char[interfaceCharLength];
+        FontReplacementService.WriteUnpackedPath(&descriptor, @"C:\fonts\axis_12.fdt", interfaceChars, interfaceCharLength);
+        Assert.Equal(@"C:\fonts\axis_12.fdt", new string(descriptor.FilePath));
+
+        FontReplacementService.RestoreDescriptor(&descriptor, mode, iface, saved);
+
+        Assert.Equal(FileMode.LoadSqPackResource, descriptor.FileMode);
+        Assert.Equal((nint)0x1234, (nint)descriptor.FileInterface);
+        Assert.Equal(original, new string(descriptor.FilePath));
+        Assert.Equal('\0', descriptor.FilePath[original.Length]);
     }
 
     [Fact]
@@ -254,14 +337,14 @@ public class FontReplacementTests
                 foreach (var gamePath in gamePaths)
                 {
                     var payload = Encoding.UTF8.GetBytes("payload:" + gamePath);
+                    var (offset, size) = SqPackTestWriter.WriteFile(data, payload);
                     manifestEntries.Add(new
                     {
                         FullPath = gamePath,
-                        ModOffset = data.Position,
-                        ModSize = (long)payload.Length,
+                        ModOffset = offset,
+                        ModSize = size,
                         DatFile = "000000",
                     });
-                    data.Write(payload);
                 }
 
                 using var archive = ZipFile.Open(pack, ZipArchiveMode.Create);
@@ -288,10 +371,11 @@ public class FontReplacementTests
                 fixed (byte* inputPtr = inputBytes)
                 {
                     var pathPtr = inputPtr;
-                    Assert.True(map.TryRedirect(ref pathPtr, out var hash));
+                    Assert.True(map.TryRedirect(ref pathPtr, isPartialRead: false, out var hash));
                     redirectedLocal = Marshal.PtrToStringUTF8((nint)pathPtr)!;
                     Assert.Equal(FontReplacementService.ComputePathHash(redirectedLocal), hash);
                     Assert.True(File.Exists(redirectedLocal));
+                    Assert.DoesNotContain('\\', redirectedLocal);
                 }
 
                 ResourceHandle handle = default;
@@ -299,18 +383,18 @@ public class FontReplacementTests
                 try
                 {
                     Assert.True(map.TryResolveLocalPath(&handle, out var resolvedLocal));
-                    Assert.Equal(redirectedLocal, resolvedLocal);
+                    Assert.Equal(redirectedLocal, resolvedLocal!.Value.RootedPath);
 
                     var descriptor = new FontReplacementService.SeFileDescriptor
                     {
                         FileMode = FileMode.LoadSqPackResource,
                         ResourceHandle = &handle,
                     };
-                    FontReplacementService.WriteUnpackedPath(&descriptor, resolvedLocal!, interfaceChars, interfaceCharLength);
+                    FontReplacementService.WriteUnpackedPath(&descriptor, resolvedLocal.Value.WindowsPath, interfaceChars, interfaceCharLength);
 
                     Assert.Equal(FileMode.LoadUnpackedResource, descriptor.FileMode);
-                    Assert.Equal(redirectedLocal, new string(descriptor.FilePath));
-                    Assert.Equal(redirectedLocal, new string((char*)((byte*)descriptor.FileInterface + 0x21)));
+                    Assert.Equal(resolvedLocal.Value.WindowsPath, new string(descriptor.FilePath));
+                    Assert.Equal(resolvedLocal.Value.WindowsPath, new string((char*)((byte*)descriptor.FileInterface + 0x21)));
                 }
                 finally
                 {

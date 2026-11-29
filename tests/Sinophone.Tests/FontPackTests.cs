@@ -395,6 +395,46 @@ public class FontPackTests
         }
     }
 
+    [Fact]
+    public void Extract_FailsWhenTheDataBlobIsNotSqPackBlocks()
+    {
+        var source = TempDirectory();
+        var destination = TempDirectory();
+        try
+        {
+            // A flat blob is what the extractor used to copy out: the entries then hold a chunk of
+            // packed data instead of a font file, and every glyph disappears in game.
+            var data = new MemoryStream();
+            var entries = new List<(string Path, long Offset, long Size)>();
+            foreach (var (gamePath, bytes) in ToyFiles())
+            {
+                entries.Add((gamePath, data.Position, bytes.Length));
+                data.Write(bytes);
+            }
+
+            var pack = Path.Combine(source, "flat.ttmp2");
+            using (var archive = ZipFile.Open(pack, ZipArchiveMode.Create))
+            {
+                using (var manifestStream = archive.CreateEntry("TTMPL.mpl").Open())
+                using (var writer = new StreamWriter(manifestStream, Encoding.UTF8))
+                    writer.Write(Manifest(entries));
+                using var dataStream = archive.CreateEntry("TTMPD.mpd").Open();
+                data.Position = 0;
+                data.CopyTo(dataStream);
+            }
+
+            var result = FontPackExtractor.Extract(pack, destination);
+
+            Assert.False(result.Success);
+            Assert.Contains("is not a readable SqPack block", result.Message);
+        }
+        finally
+        {
+            Delete(source);
+            Delete(destination);
+        }
+    }
+
     private static string Manifest(IEnumerable<(string Path, long Offset, long Size)> entries)
         => JsonSerializer.Serialize(new
         {
@@ -418,8 +458,8 @@ public class FontPackTests
         var entries = new List<(string Path, long Offset, long Size)>();
         foreach (var (filePath, bytes) in files)
         {
-            entries.Add((filePath, data.Position, bytes.Length));
-            data.Write(bytes);
+            var (offset, size) = SqPackTestWriter.WriteFile(data, bytes);
+            entries.Add((filePath, offset, size));
         }
 
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);

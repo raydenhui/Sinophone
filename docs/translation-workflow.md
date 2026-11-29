@@ -514,8 +514,13 @@ Chinese font as a `.ttmp2` mod or a folder, with no mod manager. The overlay is 
 setting is on the **General** tab, because the replacement changes the font of the whole game.
 
 1. **Read the pack.** `FontPackExtractor` reads the TexTools manifest (`TTMPL.mpl`, a JSON object
-   with a `SimpleModsList` array of byte ranges into `TTMPD.mpd`), or walks a folder for the same
-   file names. It copies the 25 required font files (plus any optional `*_lobby.fdt` / `font_lobby*.tex`
+   with a `SimpleModsList` array of entries into `TTMPD.mpd`), or walks a folder for the same file
+   names. `TTMPD.mpd` is an **SqPack block container**, not a flat blob: an entry's `ModOffset`
+   points at an `SqPackFileInfo` header followed by compressed blocks, and `ModSize` is that
+   compressed span. The extractor reads each entry with `Lumina.Data.SqPackStream` and writes the
+   decompressed bytes. Copying the `ModOffset`/`ModSize` span instead stores SqPack data where the
+   game expects a `.fdt` or `.tex`, and every glyph disappears in game. It copies the 25 required
+   font files (plus any optional `*_lobby.fdt` / `font_lobby*.tex`
    files) into `<plugin config>/fonts` and refuses a pack that lacks any of the 25 required files. A
    Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused with a message that names the pack's
    `(Global)` version, because the global client would keep its original font.
@@ -525,15 +530,27 @@ setting is on the **General** tab, because the replacement changes the font of t
 3. **Ask Penumbra first.** Over IPC, `Penumbra.ResolvePlayerPath` and then
    `Penumbra.ResolveDefaultPath`. If any font path resolves to another file, Penumbra owns the font
    and the built-in path stays off.
-4. **Redirect at startup.** Hook `ResourceManager.GetResourceSync` / `GetResourceAsync` to swap the
-   UTF-8 path and CRC32 hash to the staged local file before `ResourceHandle` creation, and hook
-   `ReadSqPack` to switch those local-path descriptors to `FileMode.LoadUnpackedResource` with a
-   2-byte-aligned `(byte*)chars + 1` `FileInterface` before calling `ReadFile`. Other paths go to
+4. **Redirect before the handle exists.** Hook `ResourceManager.GetResourceSync` / `GetResourceAsync`
+   and, for a font path with no segment in the request, swap the UTF-8 path to the staged file and
+   the hash to the CRC32 of that path. The path uses forward slashes, which is the form the game
+   hashes and checks. Then hook `ReadSqPack` to switch the local-path descriptors to
+   `FileMode.LoadUnpackedResource`, write the Windows path into `FilePath` and into a caller-frame
+   `FileInterface` at `+0x21`, call `ReadFile`, and put the caller's fields back. Other paths go to
    the original.
-5. **Check in a dev build.** `GlyphProbe` asks the game's font manager whether it has a glyph for
+5. **Load replaced textures with the game's local loader.** Since Dawntrail a texture is checked
+   against the game's resource state file first, and a file on disk has no entry, so the normal load
+   fails. Hook `CheckFileState` to answer "absent" for the CRC64 of each replaced `.tex` (folder CRC
+   in the high word, file CRC in the low word, ASCII lower case), remember it on the thread, and
+   after the failed `TextureResourceHandle.OnLoad` call `LoadTexFileLocal` with the same descriptor
+   and the game's level of detail, then `UpdateCategory`. A missing signature refuses the whole pack.
+6. **Be loaded before the game reads its fonts.** The manifest sets `LoadRequiredState: 2` and
+   `LoadSync: true`. At the default stage the plugin loads about ten seconds after boot, long after
+   the client has read its fonts.
+7. **Check in a dev build.** `GlyphProbe` asks the game's font manager whether it has a glyph for
    each character. The Testing tab has a button that names the missing characters for the loaded
    font. A chat bubble case reads the `_MiniTalk` text node's font type, so it reports the bubble's
    own missing glyphs instead of skipping the check.
 
-The plugin ships no font data: the pack stays the user's file. The redirection follows the MIT
-VFXEditor code at commit `8be61a5`; see `THIRD-PARTY-NOTICES.md`.
+The plugin ships no font data: the pack stays the user's file. The file redirection follows the MIT
+VFXEditor code at commit `8be61a5` and Penumbra's resource loader; the texture path follows
+Penumbra's `RsfService`. See `THIRD-PARTY-NOTICES.md`.

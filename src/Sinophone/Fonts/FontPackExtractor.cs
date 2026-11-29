@@ -1,9 +1,14 @@
-using System.Globalization;
 using System.Text.Json;
+
+using Lumina.Data;
+using Lumina.Data.Structs;
 
 namespace Sinophone.Fonts;
 
-/// <summary>One file inside a <c>.ttmp2</c> pack: a byte range in its data blob.</summary>
+/// <summary>
+/// One file inside a <c>.ttmp2</c> pack. <c>Offset</c> points at its SqPack file header inside
+/// <c>TTMPD.mpd</c>, and <c>Size</c> is the compressed span from that header to the last block.
+/// </summary>
 public readonly record struct Ttmp2Entry(long Offset, long Size);
 
 /// <summary>
@@ -75,6 +80,7 @@ public static class FontPackExtractor
         // order. A stored entry of a real pack is about 25 MB.
         using var buffer = dataStream.CanSeek ? null : CopyToMemory(dataStream);
         Stream dataSource = buffer ?? dataStream;
+        using var sqPack = new SqPackStream(dataSource, PlatformId.Win32);
 
         foreach (var (gamePath, entry) in entries)
         {
@@ -84,12 +90,49 @@ public static class FontPackExtractor
                     $"The font pack entry for {gamePath} points outside its data file.");
             }
 
+            // TTMPD.mpd is an SqPack block container, not a flat blob: the entry is a file header
+            // followed by compressed blocks. Copying the span would write a chunk of packed data
+            // where the game expects a font file. The header is checked first so a pack that is
+            // not an SqPack blob, or is truncated, is refused instead of allocating its claim.
+            FileResource file;
+            try
+            {
+                var info = sqPack.GetFileMetadata(entry.Offset);
+                if (!IsSaneFileHeader(info, entry.Offset, dataSource.Length))
+                {
+                    return FontPackResult.Failure(
+                        $"The font pack entry for {gamePath} is not a readable SqPack block.");
+                }
+
+                file = sqPack.ReadFile<FileResource>(entry.Offset);
+            }
+            catch (Exception ex)
+            {
+                return FontPackResult.Failure(
+                    $"The font pack entry for {gamePath} could not be unpacked ({ex.Message}).");
+            }
+
             var target = Path.Combine(destinationDirectory, FontPackFiles.NameOf(gamePath));
-            CopyRange(dataSource, entry.Offset, entry.Size, target);
+            File.WriteAllBytes(target, file.Data);
             localPaths[gamePath] = Path.GetFullPath(target);
         }
 
         return Validate(localPaths);
+    }
+
+    private static bool IsSaneFileHeader(SqPackFileInfo info, long offset, long dataLength)
+    {
+        // A font atlas is about 67 MB. The caps keep a corrupt header from claiming gigabytes.
+        const uint maxRawSize = 512u * 1024 * 1024;
+        const uint maxBlocks = 1_000_000;
+
+        if (info.Type is not (FileType.Standard or FileType.Model or FileType.Texture))
+            return false;
+
+        if (info.RawFileSize is 0 or > maxRawSize || info.NumberOfBlocks is 0 or > maxBlocks)
+            return false;
+
+        return info.Size >= 0x18 && offset + info.Size <= dataLength;
     }
 
     private static FontPackResult ExtractFolder(string folder, string destinationDirectory)
@@ -267,37 +310,6 @@ public static class FontPackExtractor
         stream.CopyTo(memory);
         memory.Position = 0;
         return memory;
-    }
-
-    private static void CopyRange(Stream data, long offset, long size, string target)
-    {
-        data.Seek(offset, SeekOrigin.Begin);
-        var temporary = target + ".tmp";
-        try
-        {
-            using (var output = File.Create(temporary))
-            {
-                var buffer = new byte[81920];
-                var remaining = size;
-                while (remaining > 0)
-                {
-                    var read = data.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
-                    if (read <= 0)
-                        throw new EndOfStreamException(
-                            $"The font pack ended before the file at {offset.ToString(CultureInfo.InvariantCulture)}.");
-
-                    output.Write(buffer, 0, read);
-                    remaining -= read;
-                }
-            }
-
-            File.Move(temporary, target, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary))
-                File.Delete(temporary);
-        }
     }
 
     private static void CopyFile(string source, string target)
