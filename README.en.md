@@ -63,7 +63,8 @@ own windows and need the game to draw Chinese itself.
 
 The game's font files have no Chinese glyphs, so replace them with a font that has them. Pick one
 from [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts): the repository has several
-fonts and each folder holds one as a `.ttmp2` modpack. Install it with TexTools or Penumbra.
+fonts and each folder holds one as a `.ttmp2` modpack. Install it with TexTools or Penumbra, or
+add the pack in the plugin settings (see below).
 
 Some folders hold two packs. Use the one ending in `(Global)` on the global client. The other pack
 replaces the Chinese client's `chnaxis_*` and `font_chn_*` files, which the global client never
@@ -87,6 +88,14 @@ check the collection the current character uses.
 
 Native modes are off by default. Turn on the ones you want in `/sinophone`. Without a font pack or
 a mod, every native-mode line shows the missing-glyph character instead of Chinese.
+
+### Built-in replacement
+
+The plugin can supply the font itself, with no mod manager. Run `/sinophone`, open
+**General → Game font**, click **Add a .ttmp2 font pack**, and pick the `.ttmp2`. The pack is copied
+into the plugin folder, so the download can be deleted afterwards. Select the pack in the list (or
+**Use the game's original font**) and restart the game to apply it. The plugin ships no font data.
+It is off by default: the game's original font is selected until a pack is added.
 
 ## Status
 
@@ -116,7 +125,7 @@ Sinophone is built on other people's work. Thank you to:
 - [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts) for the font modpack that lets the
   game draw Chinese.
 - [TexTools](https://github.com/TexTools/FFXIV_TexTools_UI) and
-  [Penumbra](https://github.com/xivdev/Penumbra) for the two ways to install that font modpack.
+  [Penumbra](https://github.com/xivdev/Penumbra) for the ways to install that font modpack.
 - [FFXIVChnTextPatch-GP](https://github.com/GpointChen/FFXIVChnTextPatch-GP) for the sheet list and
   the reference for which game text is worth translating.
 - [Echoglossian](https://github.com/lokinmodar/Echoglossian), where the idea for this plugin came

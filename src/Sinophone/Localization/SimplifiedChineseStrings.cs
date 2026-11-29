@@ -10,6 +10,10 @@ internal static class SimplifiedChineseStrings
         TabLogs = "日志",
         TabStatus = "状态",
 
+        TabTranslation = "翻译",
+        TabAppearance = "外观",
+        TabGameFont = "游戏字体",
+
         SectionInterface = "界面",
         InterfaceLanguageLabel = "语言",
         InterfaceLanguageHint = "只改变设置窗口。翻译仍由下方的中文文本来源决定。",
@@ -64,22 +68,24 @@ internal static class SimplifiedChineseStrings
         ModeNative = "原生（游戏自己的窗口）",
         TalkNativeWarning =
             "原生模式会把中文写入游戏自己的对话框和字幕栏。" +
-            "游戏字体没有中文字形，请先安装字体模组。",
+            "游戏字体没有中文字形，请先安装 CJK 字体（字体模组，或设置中添加的字体包）。",
         OpenFontGuide = "打开字体设置指南",
-        GameFontInGeneral = "游戏字体设置位于“常规”标签页。",
-        SectionGameFont = "游戏字体（原生模式）",
+        GameFontInGeneral = "游戏字体设置位于“常规”→“游戏字体”。",
         GameFontHint =
             "原生模式用游戏自己的字体显示中文，而游戏字体没有中文字形。" +
-            "请用 Penumbra 或 TexTools 安装含中文字形的字体。" +
+            "请用 Penumbra 或 TexTools 安装含中文字形的字体，" +
+            "也可以在下面添加字体包。" +
             "游戏字体由所有原生界面与游戏其他部分共用。",
-        BuiltInFont = "用字体包替换游戏字体",
-        BuiltInFontHint =
-            ".ttmp2 字体包，或包含游戏字体文件的文件夹。" +
+        SectionFontPacks = "已添加的字体包",
+        FontPackHint =
             "国际服请使用字体包的 (Global) 版本。" +
-            "插件只从你的磁盘读取，不附带字体数据。",
-        ChooseFontFile = "选择 .ttmp2",
-        ChooseFontFolder = "选择文件夹",
-        RestoreFont = "恢复游戏原字体",
+            "添加的字体包会复制到插件文件夹，下载的 .ttmp2 可以删除。" +
+            "游戏会在下次启动时读取选中的字体包。插件不附带字体数据。",
+        UseOriginalFont = "使用游戏原字体",
+        AddFontPack = "添加 .ttmp2 字体包",
+        AddingFontPack = "正在添加字体包...",
+        RemoveFontPack = "移除",
+        FontPacksEmpty = "还没有添加字体包。",
         SectionDisplay = "显示",
         ShowSpeakerName = "显示说话者名称",
         ShowSpeakerNameHint = "中文名称会和英文名称一起显示在括号中。",
@@ -103,7 +109,7 @@ internal static class SimplifiedChineseStrings
         ResetTalkLayout = "重置对话布局",
         SectionAppearance = "外观",
         UseDefaultAppearance = "使用默认颜色和不透明度",
-        FollowingDefaults = "跟随“常规”标签页中的默认值。",
+        FollowingDefaults = "跟随“常规”→“外观”中的默认值。",
         ColorSpeakerName = "说话者名称",
         ColorUntranslatedFallback = "未翻译回退",
         BackgroundOpacity = "背景不透明度",
@@ -115,7 +121,7 @@ internal static class SimplifiedChineseStrings
         BubbleEnable = "翻译 NPC 聊天气泡",
         BubbleHint = "中文会写入 NPC 头顶游戏自己的气泡中。",
         BubbleWarning =
-            "聊天气泡使用游戏自己的字体，需要字体模组。" +
+            "聊天气泡使用游戏自己的字体，需要 CJK 字体（字体模组，或设置中添加的字体包）。" +
             "气泡布局仍在游戏内检查，因此默认关闭。",
 
         BattleTalkEnable = "翻译战斗台词",
@@ -123,13 +129,13 @@ internal static class SimplifiedChineseStrings
             "首领喊话、副本旁白和任务 NPC 台词，显示在屏幕上方的游戏自己的框中。" +
             "名称跟随“对话”标签页的说话者名称设置。",
         BattleTalkWarning =
-            "战斗台词使用游戏自己的字体，需要字体模组。没有翻译的行保持英文，" +
-            "关闭开关时已经在屏幕上的行也保持英文。默认关闭。",
+            "战斗台词使用游戏自己的字体，需要 CJK 字体（字体模组，或设置中添加的字体包）。" +
+            "没有翻译的行保持英文，关闭开关时已经在屏幕上的行也保持英文。默认关闭。",
 
         SelectionEnable = "在选择对话框中启用翻译",
         SelectionWarning =
             "选择对话框原地翻译，没有覆盖窗口。" +
-            "这需要中日韩字体模组，否则中文会显示缺字符号。",
+            "这需要 CJK 字体（字体模组，或设置中添加的字体包），否则中文会显示缺字符号。",
         SelectionHint = "提示和选项文字会在游戏自己的对话框中替换。",
         SelectionAdvanced = "高级：选择对话框类型",
         SelectionYesNo = "是 / 否提示",
@@ -140,8 +146,8 @@ internal static class SimplifiedChineseStrings
 
         NameplateWarning =
             "中文名称会写入每个可见 NPC 和物件（例如召唤铃、部队储物柜或门）上方" +
-            "游戏自己的姓名板。需要字体模组，否则名称会显示缺字符号。" +
-            "游戏设置中必须显示姓名板。",
+            "游戏自己的姓名板。需要 CJK 字体（字体模组，或设置中添加的字体包），" +
+            "否则名称会显示缺字符号。游戏设置中必须显示姓名板。",
         NameplateEnable = "在姓名板上显示中文名称",
         NameplateHint = "每个可见的姓名板都会翻译，不只是目标。玩家名称不翻译。",
         NameplateShowEnglish = "同时显示英文名称",
@@ -151,7 +157,7 @@ internal static class SimplifiedChineseStrings
         ItemNative = "原生道具提示",
         ItemNativeWarning =
             "原生模式会把名称写入游戏自己的道具提示。" +
-            "游戏字体没有中文字形，请先安装字体模组。",
+            "游戏字体没有中文字形，请先安装 CJK 字体（字体模组，或设置中添加的字体包）。",
         ItemNativeFallback = "插件无法写入的提示会回退到覆盖窗口。",
         ItemOverlayHint = "名称跟随鼠标，显示在道具提示上方。",
         SectionLanguage = "语言",
@@ -181,7 +187,7 @@ internal static class SimplifiedChineseStrings
         LogDialogue = "对话查找",
         LogDialogueHint = "每一行对话和字幕，以及回答它的查找。",
         LogNativeText = "原生文字",
-        LogNativeTextHint = "每次写入游戏自己的对话框。",
+        LogNativeTextHint = "写入游戏自己的窗口，以及游戏字体替换。",
         LogSelection = "选择对话框",
         LogSelectionHint = "插件翻译的每个提示和选项。",
         LogNameplates = "姓名板",

@@ -19,6 +19,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] public static IGameGui GameGui { get; private set; } = null!;
     [PluginService] public static INamePlateGui NamePlateGui { get; private set; } = null!;
     [PluginService] public static IPlayerState PlayerState { get; private set; } = null!;
+    [PluginService] public static IClientState ClientState { get; private set; } = null!;
     [PluginService] public static ISeStringEvaluator SeStringEvaluator { get; private set; } = null!;
 
     [PluginService] public static IObjectTable ObjectTable { get; private set; } = null!;
@@ -97,6 +98,7 @@ public sealed class Plugin : IDalamudPlugin
         _interfaceText = new InterfaceText(_configuration, () => PluginInterface.UiLanguage);
         _configuration.CustomFontPath ??= string.Empty;
         _configuration.BuiltInFontPackPath ??= string.Empty;
+        _configuration.ActiveFontPack ??= string.Empty;
         _log = new PluginLog(Log, _configuration, LogCategory.Plugin);
 
         if (PluginInterface.IsDev && _configuration.Version < 3)
@@ -145,6 +147,7 @@ public sealed class Plugin : IDalamudPlugin
             PluginInterface,
             GameInteropProvider,
             SigScanner,
+            ClientState,
             Log);
 
         _fontManager = new FontManager(PluginInterface.UiBuilder, _configuration, _interfaceText, _log);
@@ -185,8 +188,7 @@ public sealed class Plugin : IDalamudPlugin
             _nativeProbe,
             _talkContextProbe,
             _harnessHost,
-            ObjectTable,
-            PluginInterface.IsDev);
+            ObjectTable);
 #else
         _configWindow = new ConfigWindow(
             _configuration,
@@ -198,8 +200,7 @@ public sealed class Plugin : IDalamudPlugin
             _dataUpdater,
             BuildDataSourceText,
             BuildAboutText,
-            _fontReplacement,
-            PluginInterface.IsDev);
+            _fontReplacement);
 #endif
 
         _windowSystem.AddWindow(_overlay);
@@ -255,14 +256,15 @@ public sealed class Plugin : IDalamudPlugin
             Log,
             _failures);
 
-        // The built-in font replacement is a development tool. A release build leaves the game
-        // font to Penumbra or TexTools, so the file hooks never load and the setting does nothing.
-        if (PluginInterface.IsDev)
-        {
-            _fontReplacement.ApplyAtStartup(
-                _configuration.Enabled && _configuration.BuiltInFontEnabled,
-                _configuration.BuiltInFontPackPath);
-        }
+        // The built-in font replacement is a normal setting now. With the game's original font
+        // selected it installs nothing, so a release install pays nothing until the user adds a
+        // pack.
+        // The old single-path setting is moved into the pack list once, so an upgrade keeps
+        // the chosen font and no longer depends on the downloaded pack staying where it was.
+        if (_fontReplacement.MigrateLegacySelection())
+            SaveConfiguration();
+
+        _fontReplacement.ApplyAtStartup(_configuration.Enabled);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.
@@ -961,12 +963,10 @@ public sealed class Plugin : IDalamudPlugin
             _log.Debug("Selection dialog settings changed; restored the game's text.");
         }
 
-        if ((changes.FontPackChanged || changes.PluginPowerChanged) && PluginInterface.IsDev)
+        if (changes.FontPackChanged || changes.PluginPowerChanged)
         {
-            // Stage the pack or update the status without hot-reloading fonts mid-session.
-            _fontReplacement.Stage(
-                _configuration.Enabled && _configuration.BuiltInFontEnabled,
-                _configuration.BuiltInFontPackPath);
+            // A new pack loads on the next game start; the status says so.
+            _fontReplacement.RefreshSelection(_configuration.Enabled);
         }
 
         if (changes.StoreReload)

@@ -10,6 +10,10 @@ internal static class EnglishStrings
         TabLogs = "Logs",
         TabStatus = "Status",
 
+        TabTranslation = "Translation",
+        TabAppearance = "Appearance",
+        TabGameFont = "Game font",
+
         SectionInterface = "Interface",
         InterfaceLanguageLabel = "Language",
         InterfaceLanguageHint =
@@ -72,22 +76,25 @@ internal static class EnglishStrings
         ModeNative = "Native (game's own windows)",
         TalkNativeWarning =
             "Native mode writes Chinese into the game's own dialogue box and subtitle band. " +
-            "The game's font has no Chinese glyphs, so install a font mod first.",
+            "The game's font has no Chinese glyphs, so install a CJK game font first: a font mod, " +
+            "or an added pack in the settings.",
         OpenFontGuide = "Open the font setup guide",
-        GameFontInGeneral = "The game font setting is on the General tab.",
-        SectionGameFont = "Game font (native modes)",
+        GameFontInGeneral = "The game font setting is on General → Game font.",
         GameFontHint =
             "Native modes draw Chinese with the game's own font, which has no Chinese glyphs. " +
-            "Install a font that has them with Penumbra or TexTools. The game font is shared by " +
+            "Install a font that has them with Penumbra or TexTools, or add a pack below. " +
+            "The game font is shared by " +
             "every native surface and by the rest of the game.",
-        BuiltInFont = "Replace the game font with a font pack",
-        BuiltInFontHint =
-            "A .ttmp2 font pack or a folder that holds the game's font files. On the global " +
-            "client, use the pack's (Global) version. The plugin reads the pack from your disk " +
-            "and ships no font data.",
-        ChooseFontFile = "Choose a .ttmp2",
-        ChooseFontFolder = "Choose a folder",
-        RestoreFont = "Restore the game's original font",
+        SectionFontPacks = "Added font packs",
+        FontPackHint =
+            "On the global client, use the pack's (Global) version. An added pack is copied into " +
+            "the plugin folder, so the downloaded .ttmp2 can be deleted. The game reads the " +
+            "selected pack on its next start. The plugin ships no font data.",
+        UseOriginalFont = "Use the game's original font",
+        AddFontPack = "Add a .ttmp2 font pack",
+        AddingFontPack = "Adding the font pack...",
+        RemoveFontPack = "Remove",
+        FontPacksEmpty = "No font packs added yet.",
         SectionDisplay = "Display",
         ShowSpeakerName = "Show speaker name",
         ShowSpeakerNameHint = "The Chinese name is shown with the English name in parentheses.",
@@ -112,7 +119,7 @@ internal static class EnglishStrings
         ResetTalkLayout = "Reset Talk layout",
         SectionAppearance = "Appearance",
         UseDefaultAppearance = "Use the default colors and opacity",
-        FollowingDefaults = "Following the defaults on the General tab.",
+        FollowingDefaults = "Following the defaults on General → Appearance.",
         ColorSpeakerName = "Speaker name",
         ColorUntranslatedFallback = "Untranslated fallback",
         BackgroundOpacity = "Background opacity",
@@ -124,7 +131,8 @@ internal static class EnglishStrings
         BubbleEnable = "Translate NPC chat bubbles",
         BubbleHint = "The Chinese is written into the game's own bubble, above the NPC's head.",
         BubbleWarning =
-            "Chat bubbles use the game's own font and need the font mod. " +
+            "Chat bubbles use the game's own font and need a CJK game font (a font mod, or an " +
+            "added pack in the settings). " +
             "The bubble layout is still being checked in game, so this is off by default.",
 
         BattleTalkEnable = "Translate battle talk",
@@ -132,14 +140,16 @@ internal static class EnglishStrings
             "Boss shouts, dungeon narration, and duty NPC lines, in the game's own box at the top " +
             "of the screen. The name follows the speaker name setting on the Talk tab.",
         BattleTalkWarning =
-            "Battle talk uses the game's own font and needs the font mod. A line with no " +
+            "Battle talk uses the game's own font and needs a CJK game font (a font mod, or an " +
+            "added pack in the settings). A line with no " +
             "translation stays English, and so does the line already on screen when the switch is " +
             "turned off. This is off by default.",
 
         SelectionEnable = "Enable translation in selection dialogs",
         SelectionWarning =
             "Selection dialogs are translated in place, with no overlay. " +
-            "This needs a CJK font mod, or the Chinese text shows the missing-glyph character.",
+            "This needs a CJK game font (a font mod, or an added pack in the settings), " +
+            "or the Chinese text shows the missing-glyph character.",
         SelectionHint = "Prompts and option labels are replaced in the game's own dialog.",
         SelectionAdvanced = "Advanced: choose dialog types",
         SelectionYesNo = "Yes / No prompt",
@@ -151,7 +161,8 @@ internal static class EnglishStrings
         NameplateWarning =
             "The Chinese name is written into the game's own nameplate above every visible NPC " +
             "and object, such as a summoning bell, company chest, or door. " +
-            "It needs a font mod, or the name shows the missing-glyph character. " +
+            "It needs a CJK game font (a font mod, or an added pack in the settings), " +
+            "or the name shows the missing-glyph character. " +
             "Nameplates must be visible in the game settings.",
         NameplateEnable = "Show Chinese names on nameplates",
         NameplateHint =
@@ -164,7 +175,8 @@ internal static class EnglishStrings
         ItemNative = "Native item tooltip",
         ItemNativeWarning =
             "Native mode writes the name into the game's own item tooltip. " +
-            "The game's font has no Chinese glyphs, so install a font mod first.",
+            "The game's font has no Chinese glyphs, so install a CJK game font first: a font mod, " +
+            "or an added pack in the settings.",
         ItemNativeFallback = "A tooltip the plugin cannot write falls back to the overlay.",
         ItemOverlayHint = "The name follows the mouse, above the item tooltip.",
         SectionLanguage = "Language",
@@ -195,7 +207,7 @@ internal static class EnglishStrings
         LogDialogue = "Dialogue lookups",
         LogDialogueHint = "Every Talk and subtitle line, with the lookup that answered it.",
         LogNativeText = "Native text",
-        LogNativeTextHint = "Each write into the game's own dialogue box.",
+        LogNativeTextHint = "Writes into the game's own windows, and the game font replacement.",
         LogSelection = "Selection dialogs",
         LogSelectionHint = "Each prompt and option the plugin translates.",
         LogNameplates = "Nameplates",

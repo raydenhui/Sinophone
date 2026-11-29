@@ -26,7 +26,6 @@ public sealed partial class ConfigWindow : Window
     private readonly Func<string> _dataSourceText;
     private readonly Func<string> _aboutText;
     private readonly FontReplacementService _fontReplacement;
-    private readonly bool _showFontPack;
     private readonly FileDialogManager _fileDialog = new();
 
     private InterfaceStrings Text => _text.Strings;
@@ -60,10 +59,9 @@ public sealed partial class ConfigWindow : Window
         NativeTextProbe nativeProbe,
         TalkContextProbe talkContextProbe,
         HarnessHost? harnessHost,
-        IObjectTable objectTable,
-        bool showFontPack)
+        IObjectTable objectTable)
         : this(configuration, text, fontManager, applySettings, showPreview, statusText, dataUpdater,
-            dataSourceText, aboutText, fontReplacement, showFontPack)
+            dataSourceText, aboutText, fontReplacement)
     {
         _nativeProbe = nativeProbe;
         _talkContextProbe = talkContextProbe;
@@ -82,8 +80,7 @@ public sealed partial class ConfigWindow : Window
         TranslationDataUpdater dataUpdater,
         Func<string> dataSourceText,
         Func<string> aboutText,
-        FontReplacementService fontReplacement,
-        bool showFontPack)
+        FontReplacementService fontReplacement)
         : base("Sinophone###SinophoneConfig", ImGuiWindowFlags.NoCollapse)
     {
         _configuration = configuration;
@@ -96,7 +93,6 @@ public sealed partial class ConfigWindow : Window
         _dataSourceText = dataSourceText;
         _aboutText = aboutText;
         _fontReplacement = fontReplacement;
-        _showFontPack = showFontPack;
 
         Size = new Vector2(540f, 680f);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -161,6 +157,43 @@ public sealed partial class ConfigWindow : Window
     }
 
     private void DrawGeneralTab()
+    {
+        if (!ImGui.BeginTabBar("SinophoneGeneralTabs"))
+            return;
+
+        var text = Text;
+
+        if (ImGui.BeginTabItem($"{text.TabTranslation}###GeneralTranslation"))
+        {
+            DrawScrolled("###generalTranslationScroll", DrawTranslationSettings);
+            ImGui.EndTabItem();
+        }
+
+        if (ImGui.BeginTabItem($"{text.TabAppearance}###GeneralAppearance"))
+        {
+            DrawScrolled("###generalAppearanceScroll", DrawAppearanceSettings);
+            ImGui.EndTabItem();
+        }
+
+        if (ImGui.BeginTabItem($"{text.TabGameFont}###GeneralGameFont"))
+        {
+            DrawScrolled("###generalGameFontScroll", DrawGameFontSettings);
+            ImGui.EndTabItem();
+        }
+
+        ImGui.EndTabBar();
+    }
+
+    /// <summary>A sub-tab's content, scrolling when the window is too short for it.</summary>
+    private static void DrawScrolled(string id, Action draw)
+    {
+        if (ImGui.BeginChild(id))
+            draw();
+
+        ImGui.EndChild();
+    }
+
+    private void DrawTranslationSettings()
     {
         var text = Text;
 
@@ -240,8 +273,11 @@ public sealed partial class ConfigWindow : Window
             _configuration.Conversion = ChineseConversion.TraditionalToSimplified;
             _applySettings();
         }
+    }
 
-        DrawGameFontSettings();
+    private void DrawAppearanceSettings()
+    {
+        var text = Text;
 
         Section(text.SectionFontOverlay);
         SliderFloat(text.FontSize, _configuration.FontSize, 12f, 42f, "%.0f px",
@@ -306,74 +342,105 @@ public sealed partial class ConfigWindow : Window
     {
         var text = Text;
 
-        Section(text.SectionGameFont);
         ImGui.TextWrapped(text.GameFontHint);
 
         if (ImGui.Selectable($"{text.OpenFontGuide}###generalFontGuide"))
             Util.OpenLink(FontSetupUrl);
 
-        // The built-in replacement is a development tool. A release build leaves the font to
-        // Penumbra or TexTools, so its controls stay hidden.
-        if (!_showFontPack)
-            return;
+        ImGui.TextDisabled(FontSetupUrl);
 
-        Checkbox(text.BuiltInFont, _configuration.BuiltInFontEnabled,
-            v => _configuration.BuiltInFontEnabled = v);
+        Section(text.SectionFontPacks);
+        ImGui.TextWrapped(text.FontPackHint);
 
-        if (_configuration.BuiltInFontEnabled)
+        EnsureFontPackList();
+        var active = _fontReplacement.ActivePackId;
+        // A pack that was deleted outside the settings leaves its id in the config. The game then
+        // uses the original font, so the list shows that as the selection.
+        var shown = _fontPacks!.Any(pack => string.Equals(pack.Id, active, StringComparison.Ordinal))
+            ? active
+            : string.Empty;
+
+        if (ImGui.RadioButton($"{text.UseOriginalFont}###fontPackOriginal", shown.Length == 0))
+            SelectFontPack(string.Empty);
+
+        foreach (var pack in _fontPacks!)
         {
-            ImGui.Indent();
-            ImGui.TextDisabled(text.BuiltInFontHint);
-            ImGui.Unindent();
-
-            var packPath = _configuration.BuiltInFontPackPath ?? string.Empty;
-            ImGui.SetNextItemWidth(-1f);
-            if (ImGui.InputText("##builtInFontPackPath", ref packPath, 1024))
-                _configuration.BuiltInFontPackPath = packPath;
-
-            if (ImGui.IsItemDeactivatedAfterEdit())
-                _applySettings();
-
-            if (ImGui.Button(text.ChooseFontFile))
-                ChooseFontFile();
+            if (ImGui.RadioButton($"{pack.Name}###fontPack{pack.Id}", shown == pack.Id))
+                SelectFontPack(pack.Id);
 
             ImGui.SameLine();
-            if (ImGui.Button(text.ChooseFontFolder))
-                ChooseFontFolder();
+            if (ImGui.SmallButton($"{text.RemoveFontPack}###fontPackRemove{pack.Id}"))
+                RemoveFontPack(pack);
+        }
+
+        if (_fontPacks!.Count == 0)
+            ImGui.TextDisabled(text.FontPacksEmpty);
+
+        ConsumeImport();
+        ImGui.BeginDisabled(_importTask is not null);
+        if (ImGui.Button(text.AddFontPack))
+            ChooseFontPack();
+        ImGui.EndDisabled();
+
+        if (_importTask is not null)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled(text.AddingFontPack);
         }
 
         ImGui.TextWrapped(_fontReplacement.Status);
+    }
 
-        if (_configuration.BuiltInFontEnabled && ImGui.Button(text.RestoreFont))
+    private List<FontPackInfo>? _fontPacks;
+    private Task<FontPackImport>? _importTask;
+
+    private void EnsureFontPackList() => _fontPacks ??= _fontReplacement.Packs.List().ToList();
+
+    private void ChooseFontPack()
+    {
+        _fileDialog.OpenFileDialog(Text.AddFontPack, ".ttmp2", (ok, path) =>
         {
-            // Keep the path, so turning the replacement back on needs no second choice.
-            _configuration.BuiltInFontEnabled = false;
+            if (!ok || string.IsNullOrWhiteSpace(path) || _importTask is not null)
+                return;
+
+            // Unpacking a pack is about half a gigabyte of disk work. Keep it off the draw
+            // thread so the window and the game do not hitch for a second.
+            _importTask = Task.Run(() => _fontReplacement.Import(path));
+        });
+    }
+
+    private void ConsumeImport()
+    {
+        if (_importTask is not { IsCompleted: true } task)
+            return;
+
+        _importTask = null;
+        var result = task.Result;
+        _fontPacks = null;
+        EnsureFontPackList();
+
+        // The first pack becomes the active one; a later one waits for the user to pick it.
+        if (result is { Success: true, Pack: not null } && _fontReplacement.ActivePackId.Length == 0)
+        {
+            _configuration.ActiveFontPack = result.Pack.Id;
             _applySettings();
         }
     }
 
-    private void ChooseFontFile()
+    private void SelectFontPack(string id)
     {
-        _fileDialog.OpenFileDialog(Text.ChooseFontFile, ".ttmp2", (ok, path) =>
-        {
-            if (ok && !string.IsNullOrWhiteSpace(path))
-                SetFontPack(path);
-        });
+        if (string.Equals(_configuration.ActiveFontPack, id, StringComparison.Ordinal))
+            return;
+
+        _configuration.ActiveFontPack = id;
+        _applySettings();
     }
 
-    private void ChooseFontFolder()
+    private void RemoveFontPack(FontPackInfo pack)
     {
-        _fileDialog.OpenFolderDialog(Text.ChooseFontFolder, (ok, path) =>
-        {
-            if (ok && !string.IsNullOrWhiteSpace(path))
-                SetFontPack(path);
-        });
-    }
-
-    private void SetFontPack(string path)
-    {
-        _configuration.BuiltInFontPackPath = path;
-        _configuration.BuiltInFontEnabled = true;
+        _fontReplacement.Remove(pack.Id);
+        _fontPacks = null;
+        EnsureFontPackList();
         _applySettings();
     }
 
@@ -636,8 +703,7 @@ public sealed partial class ConfigWindow : Window
         _configuration.SubtitleOverlayOffsetX = defaults.SubtitleOverlayOffsetX;
         _configuration.SubtitleOffsetFromBottom = defaults.SubtitleOffsetFromBottom;
         _configuration.CustomFontPath = defaults.CustomFontPath;
-        _configuration.BuiltInFontEnabled = defaults.BuiltInFontEnabled;
-        _configuration.BuiltInFontPackPath = defaults.BuiltInFontPackPath;
+        _configuration.ActiveFontPack = defaults.ActiveFontPack;
         _configuration.CheckForDataUpdates = defaults.CheckForDataUpdates;
         _applySettings();
     }

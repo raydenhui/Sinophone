@@ -111,18 +111,24 @@ public sealed class Configuration : IPluginConfiguration
     public bool NativeTextSharesTranslation { get; set; }
 
     /// <summary>
-    /// Replace the game's own font files with a pack the user supplies, so native mode can draw
+    /// Replace the game's own font files with an added font pack, so native mode can draw
     /// Chinese without Penumbra or TexTools. The replacement is game-wide, so the setting is on
-    /// the General tab. The pack is read from the user's disk; the plugin ships no font data.
-    /// Off by default.
+    /// the General tab. The plugin ships no font data.
     /// </summary>
     public bool BuiltInFontEnabled { get; set; }
 
     /// <summary>
-    /// A <c>.ttmp2</c> font mod or a folder that holds the game's font files. Empty while the
-    /// setting is off.
+    /// A <c>.ttmp2</c> font mod or a folder that holds the game's font files. This is the old
+    /// single-path setting: it is imported into <see cref="ActiveFontPack"/> once and then cleared.
     /// </summary>
     public string BuiltInFontPackPath { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Folder id of the added font pack the built-in replacement uses. Empty selects the game's
+    /// original font. The pack lives under the plugin config folder, so the downloaded
+    /// <c>.ttmp2</c> can be deleted after it is added.
+    /// </summary>
+    public string ActiveFontPack { get; set; } = string.Empty;
 
     public bool ShowSpeakerName { get; set; } = true;
 

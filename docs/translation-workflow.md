@@ -505,48 +505,58 @@ flowchart TD
 - **Per-frame reapply**: `ItemDetail` overwrites its own name while open, so `PreDraw` calls `ReapplyAt` + `FitTooltipName` (zero-allocation byte compare when unchanged).
 - **Restore safety**: `RestoreTooltip` checks `CurrentNameNode() == _tooltipNode` before writing back; `PostHide` and `PreFinalize` call `ForgetTooltip` without writing to avoid touching recycled addon nodes.
 
-### 8. Game font (`FontReplacementService`, dev builds only)
+### 8. Game font (`FontReplacementService`)
 
 The native surfaces write Chinese into the game's own windows, which draw with the game's font.
-A release build leaves that font to Penumbra or TexTools: it does not install the file hooks and
-does not show the font-pack controls. A dev build can use `FontReplacementService` to supply a
-Chinese font as a `.ttmp2` mod or a folder, with no mod manager. The overlay is unaffected. The
-setting is on the **General** tab, because the replacement changes the font of the whole game.
+`FontReplacementService` can supply the font itself as an added `.ttmp2` pack, with no mod
+manager. With the game's original font selected it installs no hooks, so it costs nothing until the
+user adds a pack. The overlay is unaffected. The setting
+is on **General → Game font**, because the replacement changes the font of the whole game. The
+General tab is split into **Translation**, **Appearance**, and **Game font** sub-tabs.
 
-1. **Read the pack.** `FontPackExtractor` reads the TexTools manifest (`TTMPL.mpl`, a JSON object
-   with a `SimpleModsList` array of entries into `TTMPD.mpd`), or walks a folder for the same file
-   names. `TTMPD.mpd` is an **SqPack block container**, not a flat blob: an entry's `ModOffset`
+1. **Add the pack once.** **Add a .ttmp2 font pack** copies the pack's files into
+   `<plugin config>/fontPacks/<id>` (`FontPackStore`) and records the manifest name. After that the
+   downloaded `.ttmp2` can be deleted; nothing reads it again. The pack list shows every added pack,
+   and exactly one is selected at a time, or **Use the game's original font**. Importing the first
+   pack selects it; a later one waits for the user to pick it.
+2. **Read the pack.** `FontPackExtractor` reads the TexTools manifest (`TTMPL.mpl`, a JSON object
+   with a `SimpleModsList` array of entries into `TTMPD.mpd`), or walks an already extracted folder
+   (the tests and the legacy migration use that path; the settings only add `.ttmp2` files).
+   `TTMPD.mpd` is an **SqPack block container**, not a flat blob: an entry's `ModOffset`
    points at an `SqPackFileInfo` header followed by compressed blocks, and `ModSize` is that
    compressed span. The extractor reads each entry with `Lumina.Data.SqPackStream` and writes the
    decompressed bytes. Copying the `ModOffset`/`ModSize` span instead stores SqPack data where the
-   game expects a `.fdt` or `.tex`, and every glyph disappears in game. It copies the 25 required
-   font files (plus any optional `*_lobby.fdt` / `font_lobby*.tex`
-   files) into `<plugin config>/fonts` and refuses a pack that lacks any of the 25 required files. A
-   Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused with a message that names the pack's
-   `(Global)` version, because the global client would keep its original font.
-2. **Stage in-game, apply on restart.** Changing the setting or choosing a pack in-game extracts and
-   validates the files (`Stage`) and asks the user to restart the game rather than hot-reloading fonts
-   mid-world.
-3. **Ask Penumbra first.** Over IPC, `Penumbra.ResolvePlayerPath` and then
+   game expects a `.fdt` or `.tex`, and every glyph disappears in game. It writes the 25 required
+   font files (plus any optional `*_lobby.fdt` / `font_lobby*.tex` files) and refuses a pack that
+   lacks any of the 25 required files. A Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused
+   with a message that names the pack's `(Global)` version, because the global client would keep its
+   original font.
+3. **Apply on restart.** Selecting a pack in-game only checks that it is present and asks the user
+   to restart; it does not hot-reload fonts mid-world. At startup the service reads the selected
+   pack's folder, refuses an incomplete one, and installs the redirection. A dev reload that happens
+   in the world installs no hooks at all, because the atlas there is already loaded; the status asks
+   for a restart. The old single-path setting is migrated once into a pack folder at startup.
+4. **Ask Penumbra first.** Over IPC, `Penumbra.ResolvePlayerPath` and then
    `Penumbra.ResolveDefaultPath`. If any font path resolves to another file, Penumbra owns the font
-   and the built-in path stays off.
-4. **Redirect before the handle exists.** Hook `ResourceManager.GetResourceSync` / `GetResourceAsync`
-   and, for a font path with no segment in the request, swap the UTF-8 path to the staged file and
+   and the built-in path stays off. The early load can run this check before Penumbra registers its
+   IPC, so it can miss; see the note in `docs/architecture.md`.
+5. **Redirect before the handle exists.** Hook `ResourceManager.GetResourceSync` / `GetResourceAsync`
+   and, for a font path with no segment in the request, swap the UTF-8 path to the selected pack's file and
    the hash to the CRC32 of that path. The path uses forward slashes, which is the form the game
    hashes and checks. Then hook `ReadSqPack` to switch the local-path descriptors to
    `FileMode.LoadUnpackedResource`, write the Windows path into `FilePath` and into a caller-frame
    `FileInterface` at `+0x21`, call `ReadFile`, and put the caller's fields back. Other paths go to
    the original.
-5. **Load replaced textures with the game's local loader.** Since Dawntrail a texture is checked
+6. **Load replaced textures with the game's local loader.** Since Dawntrail a texture is checked
    against the game's resource state file first, and a file on disk has no entry, so the normal load
    fails. Hook `CheckFileState` to answer "absent" for the CRC64 of each replaced `.tex` (folder CRC
    in the high word, file CRC in the low word, ASCII lower case), remember it on the thread, and
    after the failed `TextureResourceHandle.OnLoad` call `LoadTexFileLocal` with the same descriptor
    and the game's level of detail, then `UpdateCategory`. A missing signature refuses the whole pack.
-6. **Be loaded before the game reads its fonts.** The manifest sets `LoadRequiredState: 2` and
+7. **Be loaded before the game reads its fonts.** The manifest sets `LoadRequiredState: 2` and
    `LoadSync: true`. At the default stage the plugin loads about ten seconds after boot, long after
    the client has read its fonts.
-7. **Check in a dev build.** `GlyphProbe` asks the game's font manager whether it has a glyph for
+8. **Check in a dev build.** `GlyphProbe` asks the game's font manager whether it has a glyph for
    each character. The Testing tab has a button that names the missing characters for the loaded
    font. A chat bubble case reads the `_MiniTalk` text node's font type, so it reports the bubble's
    own missing glyphs instead of skipping the check.

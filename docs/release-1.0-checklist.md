@@ -59,7 +59,8 @@ lines 97.2 % with every miss classified. Runtime text is below the 99 % gate: th
 
 - [ ] Every row in [native-mode-checklist.md](native-mode-checklist.md) ticked.
 - [ ] Two font configurations cover the resource sets: a font mod and no font. One Penumbra
-      spot-check confirms a TexTools font or no font does not fight it.
+      spot-check confirms a TexTools font or no font does not fight it. The built-in replacement
+      can serve the same font in either run.
 - [ ] No line draws outside its box, wraps into a fragment, or shows a macro (`<Sheet(`,
       `<StringParameter(`, `<Unknown60>`).
 - [ ] Selection dialogs: a two-line Chinese prompt in a one-line dialog, a long option list, and an
@@ -78,14 +79,15 @@ lines 97.2 % with every miss classified. Runtime text is below the 99 % gate: th
       size control where it makes sense.
 - [ ] Overlay: position, lock, click-through, width, font size, custom font path, per-component
       appearance overrides.
-- [ ] Game font (dev build only): on/off, pack file or folder, reload, and restore the stock font.
-      A release build shows none of these controls and installs none of the hooks.
+- [ ] Game font: add a `.ttmp2`, list/select/remove packs, select the game's original font, and
+      restart to apply. With the original font selected the plugin installs no hooks.
 - [ ] Data: variant, fallback, conversion, auto-update, manual update, and a status readout.
 - [ ] Logs: one group per component, plus diagnostics; hidden groups cost nothing.
 - [ ] Fresh-install audit: what a new player sees with no Chinese font, and with one. The defaults
       are part of the product, not an afterthought.
 - [ ] Config version and migrations documented: selection dialogs, the dev build's all-on switch,
-      and every field that **Reset All** resets or preserves. Reset leaves a working install.
+      the font pack list and selection plus the old single-path migration, and every field that
+      **Reset All** resets or preserves. Reset leaves a working install.
 
 ## 4. Stability and performance
 
@@ -116,9 +118,10 @@ Stated here so they do not creep back into the gates:
 - **Runtime-built text** beyond the classes the coverage tool measures (player name, blank gap,
   client labels). Text with no source row stays English by design.
 - **Native menus, lists, and shops.** Whole-UI replacement is not this plugin's goal.
-- **Shipping font data.** A dev build can replace the game font from a pack the user already has,
-  but the plugin ships no font files. A pack built for the Chinese client is refused, because the
-  global client never loads those files.
+- **Shipping font data.** The plugin can replace the game font from a pack the user already has;
+  the pack is copied into the plugin config folder when it is added, and the plugin ships no font
+  files. A pack built for the Chinese client is refused, because the global client never loads
+  those files.
 - **Windows that draw no story text.** `Warp`, `CSBonusTextData`, `GoldSaucerTextData`, and
   `MKDLore.Name` stay English unless the Phase 3 review finds one of them carries story text.
 - **Script dialogue on a non-English client.** Sheet surfaces are keyed by row id and work in any

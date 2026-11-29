@@ -135,6 +135,43 @@ public static class FontPackExtractor
         return info.Size >= 0x18 && offset + info.Size <= dataLength;
     }
 
+    /// <summary>
+    /// The name the pack gives itself in its manifest, for the settings list. Null when the pack
+    /// cannot be read or has no name.
+    /// </summary>
+    public static string? TryReadPackName(string packPath)
+    {
+        try
+        {
+            using var archive = ZipFile.OpenRead(packPath);
+            var manifest = FindEntry(archive, ManifestEntryName);
+            if (manifest is null)
+                return null;
+
+            using var stream = manifest.Open();
+            using var memory = new MemoryStream();
+            stream.CopyTo(memory);
+            var bytes = memory.ToArray().AsSpan();
+            if (bytes.StartsWith(Utf8Bom))
+                bytes = bytes[Utf8Bom.Length..];
+
+            using var document = JsonDocument.Parse(bytes.ToArray());
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !TryGetProperty(document.RootElement, "Name", out var name)
+                || name.ValueKind != JsonValueKind.String)
+            {
+                return null;
+            }
+
+            var value = name.GetString()?.Trim();
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static FontPackResult ExtractFolder(string folder, string destinationDirectory)
     {
         var filesByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

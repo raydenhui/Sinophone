@@ -7,12 +7,14 @@ Run this list for every change that touches native mode, and put the result in t
 
 ## Setup
 
-Two runs are needed:
+Three runs are useful:
 
 - **Without a Chinese font.** No font pack and no font mod: every line shows the missing-glyph
   character. The plugin cannot detect the font, so this is the only warning the user gets.
 - **With a Chinese font installed.** The in-game Chinese is readable. See the README font setup
   section.
+- **With an added font pack.** Add a `.ttmp2` in **General → Game font**, select it, and
+  restart; the result should match the font-mod run.
 
 ## Before a bubble run
 
@@ -29,15 +31,19 @@ and write down which build was running when a row failed.
 | Restart the game with the font pack on | The title screen and the in-game UI draw Chinese; the game reaches the title screen normally |
 | Font pack on, then enter a new zone | The loading screen clears; the font stays |
 | Font pack off while Penumbra replaces the font | Penumbra's font draws; the plugin does not touch the file reader |
-| Change the font pack path | The status names the new pack and asks for a restart; the font changes on the next game start |
-| Choose a `.ttmp2` with **Choose a .ttmp2** | The path fills in, the pack is staged, and the status says a restart applies it |
-| Choose a folder with **Choose a folder** | The path fills in, the pack is staged, and the status says a restart applies it |
+| The General tab | It has **Translation**, **Appearance**, and **Game font** sub-tabs, and none is a long empty column |
+| Add a `.ttmp2` with **Add a .ttmp2 font pack** | The pack joins the list, the first add is selected, and the status says a restart applies it |
+| Add a second pack | Both are listed; the active one does not change |
+| Select the other pack | The selection moves and the status names it, with a restart needed |
+| Delete the downloaded `.ttmp2`, then restart the game | The font still applies: the plugin keeps its own copy under the plugin folder |
+| Select **Use the game's original font**, then restart | The stock font comes back; the added packs stay in the list |
+| Remove a pack | It leaves the list; removing the active one selects the original font |
 | A pack missing one file | The pack is refused; the status names the missing file; the stock font does not change |
 | A pack for the Chinese client (`chnaxis_*`, `font_chn_*`) | The pack is refused; the status names the `(Global)` version |
 | A plugin config folder whose path is too long for the game | The pack is refused with the path-length message |
-| Penumbra with a font mod active, font pack on | The status says Penumbra owns the font; the font does not change |
-| Turn the font pack off while a line is open | The status asks for a restart; the stock font comes back after the next game start |
-| Click **Restore the game's original font** while a line is open | The setting turns off and the status asks for a restart; the stock font comes back after the next game start |
+| Penumbra with a font mod active, font pack on | Penumbra's font wins once it loads. The early load can miss Penumbra's IPC, so the built-in status may still say Active (known limit) |
+| Turn the plugin off while a line is open | The status asks for a restart; the stock font comes back after the next game start |
+| Reload the dev plugin while in the world | The status asks for a restart and the game font does not change mid-session |
 | Unload the plugin with the font pack on | The game keeps the font it already loaded until the next start |
 | Talk to an NPC with a short line | Chinese in the dialogue box, no overlay above it |
 | Talk to an NPC with a long line | Text wraps inside the box, nothing clipped |
