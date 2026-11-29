@@ -453,7 +453,7 @@ public sealed unsafe class FontReplacementService : IDisposable
             var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, unkDebugPtr, unkDebugInt);
             if (_loggedRedirects.TryAdd("res:" + localPath, 0))
             {
-                _log.Info(
+                _log.Debug(
                     "Font: GetResourceSync {LocalPath} -> handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}.",
                     localPath,
                     (nint)handle,
@@ -487,7 +487,7 @@ public sealed unsafe class FontReplacementService : IDisposable
             var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
             if (_loggedRedirects.TryAdd("res:" + localPath, 0))
             {
-                _log.Info(
+                _log.Debug(
                     "Font: GetResourceAsync {LocalPath} -> handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}, lock {Lock}.",
                     localPath,
                     (nint)handle,
@@ -604,7 +604,7 @@ public sealed unsafe class FontReplacementService : IDisposable
 
         if (_loggedRedirects.TryAdd("read:" + localPath, 0))
         {
-            _log.Info(
+            _log.Debug(
                 "Font: read {LocalPath} from disk (sync {IsSync}, result {Result}, fileSize {FileSize}).",
                 localPath,
                 isSync,
@@ -696,7 +696,7 @@ public sealed unsafe class FontReplacementService : IDisposable
             {
                 _textureFailedOnPurpose.Value = true;
                 if (_loggedRedirects.TryAdd($"crc:{crc64:X16}", 0))
-                    _log.Info("Font: texture state asked for {Crc64:X16}; answering absent.", crc64);
+                    _log.Debug("Font: texture state asked for {Crc64:X16}; answering absent.", crc64);
 
                 return 0;
             }
@@ -734,7 +734,7 @@ public sealed unsafe class FontReplacementService : IDisposable
         {
             if (_loggedRedirects.TryAdd("texmiss:" + (nint)handle, 0))
             {
-                _log.Info(
+                _log.Debug(
                     "Font: texture load {Path} failed but it is not one of our files; the game keeps its result.",
                     ReadGamePath((ResourceHandle*)handle) ?? "(no path)");
             }
@@ -750,7 +750,7 @@ public sealed unsafe class FontReplacementService : IDisposable
             updateCategory(handle);
             if (_loggedRedirects.TryAdd("tex:" + localPath, 0))
             {
-                _log.Info(
+                _log.Debug(
                     "Font: texture {LocalPath} loaded locally (result {Result}, lod {Lod}, mode {Mode}, loadState {LoadState}, texture {HasTexture}).",
                     localPath,
                     result,
