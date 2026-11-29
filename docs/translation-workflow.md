@@ -515,25 +515,22 @@ setting is on the **General** tab, because the replacement changes the font of t
 
 1. **Read the pack.** `FontPackExtractor` reads the TexTools manifest (`TTMPL.mpl`, a JSON object
    with a `SimpleModsList` array of byte ranges into `TTMPD.mpd`), or walks a folder for the same
-   file names. It copies the 25 font files the global client loads into `<plugin config>/fonts`
-   and refuses a pack that lacks any of them. A Chinese-client pack (`chnaxis_*`, `font_chn_*`)
-   is refused with a message that names the pack's `(Global)` version, because the global client
-   would keep its original font.
-2. **Ask Penumbra first.** Over IPC, `Penumbra.ResolvePlayerPath` and then
+   file names. It copies the 25 required font files (plus any optional `*_lobby.fdt` / `font_lobby*.tex`
+   files) into `<plugin config>/fonts` and refuses a pack that lacks any of the 25 required files. A
+   Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused with a message that names the pack's
+   `(Global)` version, because the global client would keep its original font.
+2. **Stage in-game, apply on restart.** Changing the setting or choosing a pack in-game extracts and
+   validates the files (`Stage`) and asks the user to restart the game rather than hot-reloading fonts
+   mid-world.
+3. **Ask Penumbra first.** Over IPC, `Penumbra.ResolvePlayerPath` and then
    `Penumbra.ResolveDefaultPath`. If any font path resolves to another file, Penumbra owns the font
    and the built-in path stays off.
-3. **Redirect.** Hook `ReadSqPack` (signature) and read the game's `ReadFile` (signature). For a
-   replaced path, set `FileMode = LoadUnpackedResource`, write the UTF-16 path into the descriptor
-   at `0x70`, put a file interface with the path at offset `0x21` on the stack, point the
-   descriptor's interface field at `0x30` to it, then call the game's `ReadFile`. Other paths, and
-   any descriptor another plugin already changed, go to the original.
-4. **Reload.** Call `AtkModule` virtual slot 43 with `(atkModule, false, true)` after installing
-   and after removing the hooks, so the game rebuilds its fonts from the new files, or from the
-   SqPack again.
-5. **Toggle off / unload.** Dispose the hooks, clear the map, and reload, so the stock font comes
-   back. The settings also have an explicit **Restore the game's original font** button, which
-   turns the setting off and runs the same reload.
-6. **Check in a dev build.** `GlyphProbe` asks the game's font manager whether it has a glyph for
+4. **Redirect at startup.** Hook `ResourceManager.GetResourceSync` / `GetResourceAsync` to swap the
+   UTF-8 path and CRC32 hash to the staged local file before `ResourceHandle` creation, and hook
+   `ReadSqPack` to switch those local-path descriptors to `FileMode.LoadUnpackedResource` with a
+   2-byte-aligned `(byte*)chars + 1` `FileInterface` before calling `ReadFile`. Other paths go to
+   the original.
+5. **Check in a dev build.** `GlyphProbe` asks the game's font manager whether it has a glyph for
    each character. The Testing tab has a button that names the missing characters for the loaded
    font. A chat bubble case reads the `_MiniTalk` text node's font type, so it reports the bubble's
    own missing glyphs instead of skipping the check.

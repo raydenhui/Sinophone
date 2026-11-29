@@ -418,8 +418,10 @@ premature interface.
   replacement (`FontReplacementService`) is a dev-only tool that does not work yet: a release build
   does not install its hooks or show its controls. When a dev build uses it, the setting is on the
   **General** tab, because the game font is shared by every surface: it reads a `.ttmp2` or a
-  folder the user picks, copies the 25 font files into the plugin config folder, redirects the
-  game's file reader, and calls the game's font reload. It ships no font data. A pack missing any
+  folder the user picks, copies the 25 required font files (plus any lobby files the pack has)
+  into the plugin config folder, and redirects the game's resource reads to them. The pack is
+  staged in-game and applied on the next game start; a mid-session font reload crashes in the
+  game's font builder. It ships no font data. A pack missing any
   of the 25 files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A
   pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` and is refused with a hint to
   use its `(Global)` version;

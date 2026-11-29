@@ -340,10 +340,6 @@ public sealed partial class ConfigWindow : Window
             ImGui.SameLine();
             if (ImGui.Button(text.ChooseFontFolder))
                 ChooseFontFolder();
-
-            ImGui.SameLine();
-            if (ImGui.Button(text.ReloadFont))
-                _fontReplacement.Reapply();
         }
 
         ImGui.TextWrapped(_fontReplacement.Status);

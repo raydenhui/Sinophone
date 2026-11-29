@@ -82,7 +82,6 @@ internal static class JapaneseStrings
             "プラグインはディスクから読むだけで、フォントデータは同梱しません。",
         ChooseFontFile = ".ttmp2 を選択",
         ChooseFontFolder = "フォルダーを選択",
-        ReloadFont = "ゲームのフォントを再読み込み",
         RestoreFont = "ゲーム本来のフォントに戻す",
         SectionDisplay = "表示",
         ShowSpeakerName = "話者名を表示",

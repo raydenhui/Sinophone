@@ -51,12 +51,17 @@ public class FontPackTests
     [Fact]
     public void TryParseManifest_KeepsTheFontEntries()
     {
-        var json = Manifest([("common/font/axis_12.fdt", 10, 20), ("common/font/font_lobby1.tex", 30, 40)]);
+        var json = Manifest([
+            ("common/font/axis_12.fdt", 10, 20),
+            ("common/font/font_lobby1.tex", 30, 40),
+            ("common/font/unrelated.tex", 50, 60),
+        ]);
 
         Assert.True(FontPackExtractor.TryParseManifest(ToStream(json), out var entries, out var error));
         Assert.Empty(error);
-        Assert.Single(entries);
+        Assert.Equal(2, entries.Count);
         Assert.Equal(new Ttmp2Entry(10, 20), entries["common/font/axis_12.fdt"]);
+        Assert.Equal(new Ttmp2Entry(30, 40), entries["common/font/font_lobby1.tex"]);
     }
 
     [Fact]
@@ -314,6 +319,80 @@ public class FontPackTests
         }
 
         return files;
+    }
+
+    [Fact]
+    public void Extract_ReadsAll50FilesFromGlobalPackAndIsIdempotent()
+    {
+        var source = TempDirectory();
+        var destination = TempDirectory();
+        try
+        {
+            var lobbyPaths = new[]
+            {
+                "common/font/font_lobby1.tex",
+                "common/font/font_lobby2.tex",
+                "common/font/font_lobby3.tex",
+            }.Concat(FontPackFiles.Required
+                .Where(static path => path.EndsWith(".fdt", StringComparison.Ordinal)
+                    && !path.EndsWith("axis_96.fdt", StringComparison.Ordinal))
+                .Select(static path => path.Replace(".fdt", "_lobby.fdt", StringComparison.Ordinal)));
+
+            var files = FontPackFiles.Required
+                .Concat(lobbyPaths)
+                .Select((path, index) => (path, Encoding.UTF8.GetBytes($"data-{index}-{path}")))
+                .ToArray();
+
+            var pack = Path.Combine(source, "global.ttmp2");
+            WritePack(pack, files);
+
+            var first = FontPackExtractor.Extract(pack, destination);
+            var second = FontPackExtractor.Extract(pack, destination);
+
+            Assert.True(first.Success, first.Message);
+            Assert.True(second.Success, second.Message);
+            Assert.Equal(files.Length, first.LocalPaths.Count);
+            Assert.Equal(files.Length, second.LocalPaths.Count);
+            foreach (var (gamePath, bytes) in files)
+            {
+                Assert.True(FontPackFiles.IsSupported(gamePath));
+                Assert.True(FontPackFiles.FitsDescriptor(second.LocalPaths[gamePath]));
+                Assert.Equal(bytes, File.ReadAllBytes(second.LocalPaths[gamePath]));
+            }
+        }
+        finally
+        {
+            Delete(source);
+            Delete(destination);
+        }
+    }
+
+    [Fact]
+    public void Extract_FolderIncludesOptionalLobbyFilesAndIgnoresUnrelated()
+    {
+        var source = TempDirectory();
+        var destination = TempDirectory();
+        try
+        {
+            foreach (var gamePath in FontPackFiles.Required)
+                File.WriteAllBytes(Path.Combine(source, FontPackFiles.NameOf(gamePath).ToUpperInvariant()), [1, 2]);
+            File.WriteAllBytes(Path.Combine(source, "font_lobby1.tex"), [3, 4]);
+            File.WriteAllBytes(Path.Combine(source, "axis_12_lobby.fdt"), [5, 6]);
+            File.WriteAllBytes(Path.Combine(source, "unrelated.tex"), [7, 8]);
+
+            var result = FontPackExtractor.Extract(source, destination);
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(FontPackFiles.Required.Count + 2, result.LocalPaths.Count);
+            Assert.True(result.LocalPaths.ContainsKey("common/font/font_lobby1.tex"));
+            Assert.True(result.LocalPaths.ContainsKey("common/font/axis_12_lobby.fdt"));
+            Assert.False(result.LocalPaths.ContainsKey("common/font/unrelated.tex"));
+        }
+        finally
+        {
+            Delete(source);
+            Delete(destination);
+        }
     }
 
     private static string Manifest(IEnumerable<(string Path, long Offset, long Size)> entries)

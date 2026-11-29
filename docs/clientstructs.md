@@ -38,9 +38,9 @@ at the right moment.
 | `Talk`, `TalkSubtitle` pre-layout | `AtkUnitBase.VirtualTable->OnSetup` and `->OnRefresh` | Per addon class; the pointer is read from the live addon | `void(AtkUnitBase*, uint count, AtkValue*)`, refresh returns `bool` | `Handlers/TalkHandler.cs:155` |
 | Battle talk | `UIModule` vtable | indices **198** (`ShowBattleTalk`), **199** (`ShowBattleTalkImage`), **201** (`ShowBattleTalkSound`) | see below | `Handlers/BattleTalkHandler.cs:39` |
 | Yell chat bubble | `NpcYellBalloon.MemberFunctionPointers.OpenBalloon` | named function pointer | see below | `Handlers/ChatBubbleHandler.cs:105` |
+| Game font (dev builds only) | `ResourceManager.GetResourceSync` / `GetResourceAsync` | `MemberFunctionPointers` in `FFXIVClientStructs` | swaps path & CRC32 hash before handle creation | `Fonts/FontReplacementService.cs` |
 | Game font (dev builds only) | `ReadSqPack` | signature `40 56 41 56 48 83 EC ?? 0F BE 02` | `byte(nint, SeFileDescriptor*, int, bool)` | `Fonts/FontReplacementService.cs:31` |
 | Game font | `ReadFile` | signature in `FontReplacementService.cs:32` | same shape; called, not hooked | same |
-| Font reload | `AtkModule` vtable | index **43**, called as `(atkModule, false, true)` | `void(AtkModule*, bool, bool)` | `Fonts/FontReplacementService.cs:308` |
 
 Battle talk delegate signatures, copied from the code:
 
@@ -62,7 +62,7 @@ void OpenBalloon(NpcYellBalloon* balloon, CStringPointer text, float playTime, b
 
 Notes:
 
-- The vtable indices for battle talk and the font reload are game-version dependent. They are kept
+- The vtable indices for battle talk are game-version dependent. They are kept
   as named constants with a comment; if a patch breaks them, re-find the function, do not add a
   retry loop.
 - `Talk` and `TalkSubtitle` have **separate** vtable entries. A hook placed for one does not serve
@@ -395,17 +395,24 @@ lookup keys, not a promise that a key is reachable at runtime.
   is refused, because a left-out `.fdt` points into a re-laid-out atlas.
 - A Chinese-client pack replaces `chnaxis_*` and `font_chn_*`. The global client never loads those,
   so the pack is detected and refused with a hint to use its `(Global)` version.
-- Redirection: hook `ReadSqPack`, and only when the descriptor asks for a font path this service
-  supplies:
-  1. set `FileMode = LoadUnpackedResource`;
-  2. write the UTF-16 path into `descriptor->FilePath` at offset `0x70` and into the file interface
-     at offset `0x30`, path at `0x21`;
-  3. call the game's own `ReadFile` with the same descriptor.
-  The descriptor is 0x278 bytes; `ResourceHandle` is at `0x50`. Every other path calls
-  `hook.Original`. The offsets and signatures follow the MIT VFXEditor code at commit `8be61a5`;
-  see `THIRD-PARTY-NOTICES.md`.
-- Reload: `AtkModule` vtable slot **43** as `(atkModule, false, true)`. Without it the old font
-  stays until the client restarts.
+- Redirection (Penumbra `ResourceLoader` / `ResourceService` pattern):
+  1. Hook `ResourceManager.MemberFunctionPointers.GetResourceSync` and `GetResourceAsync`. When a
+     requested `common/font/*` path is in the staged pack, swap both the
+     UTF-8 `path` pointer (to an unmanaged null-terminated local path) and `*hash` (CRC32 of the
+     lowercased local path via `Lumina.Misc.Crc32.Get`) **before** calling the original function.
+     That makes `ResourceManager` create a `ResourceHandle` keyed to the local file instead of an
+     SqPack-initialized handle (hooking `ReadSqPack` alone leaves an SqPack handle that freezes the
+     loading screen after `ZoneInit`).
+  2. Hook `ReadSqPack`. When `ResourceHandle->FileName` is one of the staged local font paths, set
+     `FileMode = LoadUnpackedResource`, write the UTF-16 path into `descriptor->FilePath` (`+0x70`)
+     and into a caller-frame `stackalloc char[0x11 + 260 + 1]` buffer at `chars + 0x11`, set
+     `descriptor->FileInterface = (byte*)chars + 1` (so `+0x21` lands on an even `char` boundary),
+     and call `ReadFile`.
+  The descriptor is `0x278` bytes; `ResourceHandle` is at `0x50`.
+- Reload: not done. Hot-reloading CJK fonts mid-world crashes in `AtkFontManager.BuildFont` /
+  `AtkFontAnalyzerRenderer` (including in Penumbra), and calling the `AtkModule` font reload while
+  startup fonts are mid-load blanks the UI. A new pack is staged in-game and applied on the next
+  game start, and the hooks are installed once at startup and never re-applied.
 - Penumbra coexistence: ask `Penumbra.ResolvePlayerPath`, then `Penumbra.ResolveDefaultPath` over
   IPC. If either resolves a font path to a different file, leave the font to Penumbra. Do not copy
   Penumbra code.
@@ -504,6 +511,9 @@ These cost time or caused bugs. Do not retry them.
   types on setup before reading `AtkValue[0]`.
 - **Do not treat `AtkValue` text as plain text.** It is a SeString; use
   `ReadSeStringAsString` / `ExtractText`.
+- **Do not redirect a font only in `ReadSqPack`.** The handle stays keyed to the SqPack path and
+  hash, so every read succeeds but the loading screen never clears after `ZoneInit`. Swap the path
+  and CRC32 hash in `GetResourceSync` / `GetResourceAsync` before the handle is created.
 - **Do not use a Chinese-client font pack on the global client.** It replaces files the global
   client never loads; use the `(Global)` pack.
 - **Do not add a prompt-specific rule.** Prefer a rule that applies to all text. If only a

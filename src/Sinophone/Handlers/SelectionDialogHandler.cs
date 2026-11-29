@@ -626,7 +626,7 @@ public sealed class SelectionDialogHandler : IDisposable
         return new NodeTranslation(originalUtf8, chineseUtf8, node->Width, node->Height);
     }
 
-    private unsafe void ApplyForDraw(string addonName)
+    private unsafe void ApplyForDraw(string addonName, bool allowRetranslate = true)
     {
         if (!IsEnabled(addonName) || !_translations.TryGetValue(addonName, out var entries))
             return;
@@ -652,8 +652,11 @@ public sealed class SelectionDialogHandler : IDisposable
             node->ResizeNodeForCurrentText();
         }
 
-        if (changed)
+        if (changed && allowRetranslate)
+        {
             Translate(addonName);
+            ApplyForDraw(addonName, allowRetranslate: false);
+        }
     }
 
     private unsafe void RestoreAfterDraw(string addonName)
@@ -667,9 +670,11 @@ public sealed class SelectionDialogHandler : IDisposable
             if (node is null || !node->NodeText.AsSpan().SequenceEqual(entry.ChineseBytes))
                 continue;
 
-            node->SetText(entry.OriginalUtf8);
+            // Restore the original box size before SetText so the game does not re-wrap
+            // the English text against the narrower Chinese node width.
             node->Width = entry.OriginalWidth;
             node->Height = entry.OriginalHeight;
+            node->SetText(entry.OriginalUtf8);
         }
     }
 

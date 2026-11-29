@@ -58,6 +58,22 @@ public static class FontPackFiles
     public static bool IsRequired(string gamePath)
         => RequiredSet.Contains(Normalize(gamePath));
 
+    /// <summary>
+    /// True when a game path is a required font file or an optional lobby font file from a
+    /// global pack.
+    /// </summary>
+    public static bool IsSupported(string gamePath)
+    {
+        var normalized = Normalize(gamePath);
+        if (RequiredSet.Contains(normalized))
+            return true;
+
+        return normalized.StartsWith("common/font/", StringComparison.Ordinal)
+               && (normalized.EndsWith("_lobby.fdt", StringComparison.Ordinal)
+                   || (normalized.StartsWith("common/font/font_lobby", StringComparison.Ordinal)
+                       && normalized.EndsWith(".tex", StringComparison.Ordinal)));
+    }
+
     /// <summary>The file name of a game path, without its folders.</summary>
     public static string NameOf(string gamePath)
         => gamePath[(gamePath.LastIndexOf('/') + 1)..];

@@ -79,7 +79,6 @@ internal static class SimplifiedChineseStrings
             "插件只从你的磁盘读取，不附带字体数据。",
         ChooseFontFile = "选择 .ttmp2",
         ChooseFontFolder = "选择文件夹",
-        ReloadFont = "重新加载游戏字体",
         RestoreFont = "恢复游戏原字体",
         SectionDisplay = "显示",
         ShowSpeakerName = "显示说话者名称",
