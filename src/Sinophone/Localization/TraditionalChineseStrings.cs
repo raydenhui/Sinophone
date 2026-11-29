@@ -79,7 +79,6 @@ internal static class TraditionalChineseStrings
             "外掛只從你的磁碟讀取，不附帶字型資料。",
         ChooseFontFile = "選擇 .ttmp2",
         ChooseFontFolder = "選擇資料夾",
-        ReloadFont = "重新載入遊戲字型",
         RestoreFont = "恢復遊戲原字型",
         SectionDisplay = "顯示",
         ShowSpeakerName = "顯示說話者名稱",

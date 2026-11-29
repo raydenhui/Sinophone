@@ -145,7 +145,6 @@ public sealed class Plugin : IDalamudPlugin
             PluginInterface,
             GameInteropProvider,
             SigScanner,
-            Framework,
             Log);
 
         _fontManager = new FontManager(PluginInterface.UiBuilder, _configuration, _interfaceText, _log);
@@ -260,9 +259,7 @@ public sealed class Plugin : IDalamudPlugin
         // font to Penumbra or TexTools, so the file hooks never load and the setting does nothing.
         if (PluginInterface.IsDev)
         {
-            // The font pack is game-wide, so it is applied as soon as the setting is on.
-            // Disabling the plugin takes it off with the other game changes.
-            _fontReplacement.Apply(
+            _fontReplacement.ApplyAtStartup(
                 _configuration.Enabled && _configuration.BuiltInFontEnabled,
                 _configuration.BuiltInFontPackPath);
         }
@@ -966,8 +963,8 @@ public sealed class Plugin : IDalamudPlugin
 
         if ((changes.FontPackChanged || changes.PluginPowerChanged) && PluginInterface.IsDev)
         {
-            // The game font is shared by every window, so it follows the plugin's own switch.
-            _fontReplacement.Apply(
+            // Stage the pack or update the status without hot-reloading fonts mid-session.
+            _fontReplacement.Stage(
                 _configuration.Enabled && _configuration.BuiltInFontEnabled,
                 _configuration.BuiltInFontPackPath);
         }

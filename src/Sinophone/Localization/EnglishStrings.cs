@@ -87,7 +87,6 @@ internal static class EnglishStrings
             "and ships no font data.",
         ChooseFontFile = "Choose a .ttmp2",
         ChooseFontFolder = "Choose a folder",
-        ReloadFont = "Reload the game font",
         RestoreFont = "Restore the game's original font",
         SectionDisplay = "Display",
         ShowSpeakerName = "Show speaker name",

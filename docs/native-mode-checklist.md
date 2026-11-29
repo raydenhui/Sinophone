@@ -26,16 +26,18 @@ and write down which build was running when a row failed.
 | Check | Expected |
 | --- | --- |
 | Font pack on, no font mod installed | Chinese in the dialogue box, nameplates, chat bubbles, and battle talk |
-| Change the font pack path, then click **Reload the game font** | The new font appears without restarting the game |
-| Choose a `.ttmp2` with **Choose a .ttmp2** | The path fills in, the pack applies, and the status names the pack |
-| Choose a folder with **Choose a folder** | The path fills in, the pack applies, and the status names the folder |
+| Font pack on, then enter a new zone | The loading screen clears; the font stays |
+| Font pack off while Penumbra replaces the font | Penumbra's font draws; the plugin does not touch the file reader |
+| Change the font pack path | The status names the new pack and asks for a restart; the font changes on the next game start |
+| Choose a `.ttmp2` with **Choose a .ttmp2** | The path fills in, the pack is staged, and the status says a restart applies it |
+| Choose a folder with **Choose a folder** | The path fills in, the pack is staged, and the status says a restart applies it |
 | A pack missing one file | The pack is refused; the status names the missing file; the stock font does not change |
 | A pack for the Chinese client (`chnaxis_*`, `font_chn_*`) | The pack is refused; the status names the `(Global)` version |
 | A plugin config folder whose path is too long for the game | The pack is refused with the path-length message |
 | Penumbra with a font mod active, font pack on | The status says Penumbra owns the font; the font does not change |
-| Turn the font pack off while a line is open | The stock font comes back after the reload |
-| Click **Restore the game's original font** while a line is open | The setting turns off, the reload runs, and the stock font comes back |
-| Unload the plugin with the font pack on | The stock font comes back |
+| Turn the font pack off while a line is open | The status asks for a restart; the stock font comes back after the next game start |
+| Click **Restore the game's original font** while a line is open | The setting turns off and the status asks for a restart; the stock font comes back after the next game start |
+| Unload the plugin with the font pack on | The game keeps the font it already loaded until the next start |
 | Talk to an NPC with a short line | Chinese in the dialogue box, no overlay above it |
 | Talk to an NPC with a long line | Text wraps inside the box, nothing clipped |
 | A long native Talk line that takes more than one line | The lines are spaced apart, not drawn on top of each other |

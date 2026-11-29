@@ -70,7 +70,6 @@ public sealed class InterfaceStrings
     public required string BuiltInFontHint { get; init; }
     public required string ChooseFontFile { get; init; }
     public required string ChooseFontFolder { get; init; }
-    public required string ReloadFont { get; init; }
     public required string RestoreFont { get; init; }
     public required string SectionDisplay { get; init; }
     public required string ShowSpeakerName { get; init; }

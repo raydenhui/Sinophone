@@ -452,14 +452,16 @@ shared by every surface and by the rest of the game.
   names are listed. A pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` instead;
   that pack is refused with a message naming the `(Global)` version, because the global client
   loads none of those files and the game font would stay unchanged.
-- `FontReplacementService` hooks `ReadSqPack` and reads the game's `ReadFile` by signature. When a
-  resource handle asks for a replaced path, it switches the file descriptor to
-  `LoadUnpackedResource`, writes the wide path, and lets the game read the file. Every other path
-  goes to the original. The approach comes from the MIT VFXEditor code; see
-  `THIRD-PARTY-NOTICES.md`.
-- Installing and removing the replacement asks the game to unload and rebuild its fonts through
-  `AtkModule` virtual slot 43, the same call Penumbra's "Reload Fonts" button makes. ClientStructs
-  does not name the slot, so it has to be re-checked after a game patch.
+- `FontReplacementService` hooks `ResourceManager.GetResourceSync` / `GetResourceAsync` and swaps
+  the UTF-8 path and its CRC32 hash to the copied file before the resource handle is created, so the
+  handle is keyed to the local file rather than to the SqPack. It also hooks `ReadSqPack` and reads
+  the game's `ReadFile` by signature: when a resource handle asks for a replaced path, it switches
+  the file descriptor to `LoadUnpackedResource`, writes the wide path, and lets the game read the
+  file. Every other path goes to the original. The approach comes from the MIT VFXEditor code and
+  Penumbra's resource loader; see `THIRD-PARTY-NOTICES.md`.
+- Changing the setting in-game only stages the pack and extracts it; the game applies it on the next
+  start. Reloading CJK fonts mid-session crashes in the game's own font builder, and the game reads
+  its startup fonts before the plugin could ask for a reload.
 - At apply time the service asks Penumbra over IPC (`ResolvePlayerPath`, then
   `ResolveDefaultPath`) whether a font mod already resolves any of the paths. If it does, the
   built-in font stays off. A descriptor another plugin already redirected is left alone.

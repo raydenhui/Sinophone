@@ -1,5 +1,10 @@
+using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 using Sinophone.Fonts;
+using ClientFileDescriptor = FFXIVClientStructs.FFXIV.Client.System.File.FileDescriptor;
 using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 
 namespace Sinophone.Tests;
@@ -16,6 +21,178 @@ public class FontReplacementTests
         => Assert.Equal(expected, FontReplacementService.IsReplacedPath(gamePath, resolved));
 
     [Fact]
+    public unsafe void SeFileDescriptor_LayoutMatchesClientStructsFileDescriptor()
+    {
+        Assert.Equal(sizeof(ClientFileDescriptor), sizeof(FontReplacementService.SeFileDescriptor));
+
+        FontReplacementService.SeFileDescriptor descriptor = default;
+        var baseAddress = (byte*)&descriptor;
+
+        Assert.Equal(
+            Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.FileMode)).ToInt32(),
+            (int)((byte*)&descriptor.FileMode - baseAddress));
+        Assert.Equal(
+            Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.FileInterface)).ToInt32(),
+            (int)((byte*)&descriptor.FileInterface - baseAddress));
+        Assert.Equal(
+            Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.ResourceHandle)).ToInt32(),
+            (int)((byte*)&descriptor.ResourceHandle - baseAddress));
+        Assert.Equal(
+            Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.Next)).ToInt32() + IntPtr.Size,
+            (int)((byte*)descriptor.FilePath - baseAddress));
+    }
+
+    [Fact]
+    public void ComputePathHash_MatchesGameCaseInsensitiveCrc32()
+    {
+        Assert.Equal(0x05A36F0Du, FontReplacementService.ComputePathHash("common/font/font1.tex"));
+        Assert.Equal(
+            FontReplacementService.ComputePathHash("common/font/font1.tex"),
+            FontReplacementService.ComputePathHash("COMMON/FONT/FONT1.TEX"));
+        Assert.Equal(
+            FontReplacementService.ComputePathHash(@"c:\users\test\fonts\axis_12.fdt"),
+            FontReplacementService.ComputePathHash(@"C:\Users\Test\Fonts\Axis_12.fdt"));
+    }
+
+    [Fact]
+    public unsafe void FontRedirectMap_RedirectsAllSupportedFontPaths()
+    {
+        var entries = FontPackFiles.Required
+            .Concat(["common/font/font_lobby1.tex", "common/font/axis_12_lobby.fdt"])
+            .ToDictionary(
+                static gamePath => gamePath,
+                static gamePath => Path.Combine(@"C:\Users\Test\Sinophone\fonts", FontPackFiles.NameOf(gamePath)),
+                StringComparer.OrdinalIgnoreCase);
+
+        using var map = FontReplacementService.FontRedirectMap.Create(entries);
+        Assert.Equal(entries.Count, map.Count);
+
+        foreach (var (gamePath, expectedLocalPath) in entries)
+        {
+            foreach (var probePath in new[] { gamePath, gamePath.ToUpperInvariant() })
+            {
+                var probeBytes = Encoding.UTF8.GetBytes(probePath + "\0");
+                fixed (byte* probePtr = probeBytes)
+                {
+                    var pathPtr = probePtr;
+                    var redirected = map.TryRedirect(ref pathPtr, out var hash);
+
+                    Assert.True(redirected, $"Expected redirect for {probePath}");
+                    Assert.NotEqual((nint)probePtr, (nint)pathPtr);
+                    Assert.Equal(expectedLocalPath, Marshal.PtrToStringUTF8((nint)pathPtr));
+                    Assert.Equal(FontReplacementService.ComputePathHash(expectedLocalPath), hash);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public unsafe void FontRedirectMap_LeavesUnknownNullAndEmptyPathsUntouched()
+    {
+        using var map = FontReplacementService.FontRedirectMap.Create(new Dictionary<string, string>
+        {
+            ["common/font/font1.tex"] = @"C:\fonts\font1.tex",
+        });
+
+        byte* nullPtr = null;
+        Assert.False(map.TryRedirect(ref nullPtr, out var nullHash));
+        Assert.Equal(0u, nullHash);
+
+        var emptyBytes = new byte[] { 0 };
+        fixed (byte* emptyPtr = emptyBytes)
+        {
+            var ptr = emptyPtr;
+            Assert.False(map.TryRedirect(ref ptr, out var emptyHash));
+            Assert.Equal((nint)emptyPtr, (nint)ptr);
+            Assert.Equal(0u, emptyHash);
+        }
+
+        var otherBytes = Encoding.UTF8.GetBytes("chara/human/c0101/obj/body/b0001/model/c0101b0001_top.mdl\0");
+        fixed (byte* otherPtr = otherBytes)
+        {
+            var ptr = otherPtr;
+            Assert.False(map.TryRedirect(ref ptr, out var otherHash));
+            Assert.Equal((nint)otherPtr, (nint)ptr);
+            Assert.Equal(0u, otherHash);
+        }
+    }
+
+    [Fact]
+    public void FontRedirectMap_SkipsPathsThatExceedDescriptorBuffer()
+    {
+        var tooLong = @"C:\" + new string('a', FontPackFiles.MaxLocalPathLength - 3);
+        Assert.False(FontPackFiles.FitsDescriptor(tooLong));
+
+        using var map = FontReplacementService.FontRedirectMap.Create(new Dictionary<string, string>
+        {
+            ["common/font/font1.tex"] = tooLong,
+            ["common/font/font2.tex"] = @"C:\fonts\font2.tex",
+        });
+
+        Assert.Equal(1, map.Count);
+    }
+
+    [Fact]
+    public unsafe void ReadGamePath_ReadsShortAndLongStdStringsAndTrimsNulls()
+    {
+        Assert.Null(FontReplacementService.ReadGamePath(null));
+
+        ResourceHandle handle = default;
+        Assert.Null(FontReplacementService.ReadGamePath(&handle));
+
+        var heapToFree = SetStdString(&handle.FileName, "a.fdt\0");
+        try
+        {
+            Assert.Equal("a.fdt", FontReplacementService.ReadGamePath(&handle));
+        }
+        finally
+        {
+            if (heapToFree != 0)
+                Marshal.FreeHGlobal(heapToFree);
+        }
+
+        const string longPath = @"C:\Users\rayde\AppData\Roaming\XIVLauncher\pluginConfigs\Sinophone\fonts\trumpgothic_184.fdt";
+        heapToFree = SetStdString(&handle.FileName, longPath);
+        try
+        {
+            Assert.Equal(longPath, FontReplacementService.ReadGamePath(&handle));
+        }
+        finally
+        {
+            if (heapToFree != 0)
+                Marshal.FreeHGlobal(heapToFree);
+        }
+    }
+
+    [Fact]
+    public unsafe void FontRedirectMap_TryResolveLocalPath_MatchesRedirectedHandleCaseInsensitively()
+    {
+        const string localPath = @"C:\fonts\axis_12.fdt";
+        using var map = FontReplacementService.FontRedirectMap.Create(new Dictionary<string, string>
+        {
+            ["common/font/axis_12.fdt"] = localPath,
+        });
+
+        ResourceHandle redirectedHandle = default;
+        var heapA = SetStdString(&redirectedHandle.FileName, localPath.ToUpperInvariant());
+        ResourceHandle unrelatedHandle = default;
+        var heapB = SetStdString(&unrelatedHandle.FileName, "common/font/axis_12.fdt");
+        try
+        {
+            Assert.True(map.TryResolveLocalPath(&redirectedHandle, out var resolved));
+            Assert.Equal(localPath.ToUpperInvariant(), resolved);
+
+            Assert.False(map.TryResolveLocalPath(&unrelatedHandle, out var missing));
+            Assert.Null(missing);
+        }
+        finally
+        {
+            if (heapA != 0) Marshal.FreeHGlobal(heapA);
+            if (heapB != 0) Marshal.FreeHGlobal(heapB);
+        }
+    }
+
+    [Fact]
     public unsafe void WriteUnpackedPath_WritesDescriptorAndCallerInterfaceBuffer()
     {
         const string localPath = @"C:\fonts\axis_12.fdt";
@@ -23,21 +200,150 @@ public class FontReplacementTests
         {
             FileMode = FileMode.LoadSqPackResource,
         };
-        var utf16 = Encoding.Unicode.GetBytes(localPath);
-        var interfaceSize = 0x20 + utf16.Length + 0x16;
-        var interfaceBuffer = stackalloc byte[interfaceSize];
+        var interfaceCharLength = 0x11 + FontPackFiles.MaxLocalPathLength + 1;
+        var interfaceChars = stackalloc char[interfaceCharLength];
 
-        FontReplacementService.WriteUnpackedPath(&descriptor, localPath, utf16, interfaceBuffer, interfaceSize);
+        FontReplacementService.WriteUnpackedPath(&descriptor, localPath, interfaceChars, interfaceCharLength);
 
         Assert.Equal(FileMode.LoadUnpackedResource, descriptor.FileMode);
-        Assert.Equal((nint)interfaceBuffer, (nint)descriptor.FileInterface);
+        Assert.Equal((nint)((byte*)interfaceChars + 1), (nint)descriptor.FileInterface);
         Assert.Equal(localPath, new string(descriptor.FilePath, 0, localPath.Length));
         Assert.Equal('\0', descriptor.FilePath[localPath.Length]);
 
-        var writtenInterfacePath = Encoding.Unicode.GetString(
-            new ReadOnlySpan<byte>(interfaceBuffer + 0x21, utf16.Length));
+        var writtenInterfacePath = new string((char*)((byte*)descriptor.FileInterface + 0x21), 0, localPath.Length);
         Assert.Equal(localPath, writtenInterfacePath);
-        Assert.Equal(0, interfaceBuffer[0x21 + utf16.Length]);
-        Assert.Equal(0, interfaceBuffer[0x21 + utf16.Length + 1]);
+        Assert.Equal('\0', *((char*)((byte*)descriptor.FileInterface + 0x21) + localPath.Length));
+    }
+
+    [Fact]
+    public unsafe void WriteUnpackedPath_ClearsTrailingCharactersFromPreviousPath()
+    {
+        const string longPath = @"C:\fonts\very_long_previous_font_path_name_trumpgothic_184.fdt";
+        const string shortPath = @"C:\f\a.fdt";
+        FontReplacementService.SeFileDescriptor descriptor = default;
+        var interfaceCharLength = 0x11 + FontPackFiles.MaxLocalPathLength + 1;
+        var interfaceChars = stackalloc char[interfaceCharLength];
+
+        FontReplacementService.WriteUnpackedPath(&descriptor, longPath, interfaceChars, interfaceCharLength);
+        FontReplacementService.WriteUnpackedPath(&descriptor, shortPath, interfaceChars, interfaceCharLength);
+
+        Assert.Equal(shortPath, new string(descriptor.FilePath));
+        for (var i = shortPath.Length; i < FontPackFiles.MaxLocalPathLength; i++)
+            Assert.Equal('\0', descriptor.FilePath[i]);
+
+        var interfacePathPtr = (char*)((byte*)descriptor.FileInterface + 0x21);
+        Assert.Equal(shortPath, new string(interfacePathPtr));
+        for (var i = shortPath.Length; i < FontPackFiles.MaxLocalPathLength; i++)
+            Assert.Equal('\0', interfacePathPtr[i]);
+    }
+
+    [Fact]
+    public unsafe void EndToEnd_ExtractRedirectAndWriteDescriptor_WorksForRequiredAndLobbyFiles()
+    {
+        var source = Path.Combine(Path.GetTempPath(), "sinophone-e2e-src-" + Guid.NewGuid().ToString("N"));
+        var destination = Path.Combine(Path.GetTempPath(), "sinophone-e2e-dst-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(destination);
+        try
+        {
+            var pack = Path.Combine(source, "pack.ttmp2");
+            var gamePaths = FontPackFiles.Required.Concat(["common/font/font_lobby1.tex"]).ToArray();
+            using (var data = new MemoryStream())
+            {
+                var manifestEntries = new List<object>();
+                foreach (var gamePath in gamePaths)
+                {
+                    var payload = Encoding.UTF8.GetBytes("payload:" + gamePath);
+                    manifestEntries.Add(new
+                    {
+                        FullPath = gamePath,
+                        ModOffset = data.Position,
+                        ModSize = (long)payload.Length,
+                        DatFile = "000000",
+                    });
+                    data.Write(payload);
+                }
+
+                using var archive = ZipFile.Open(pack, ZipArchiveMode.Create);
+                using (var manifestStream = archive.CreateEntry("TTMPL.mpl").Open())
+                using (var writer = new StreamWriter(manifestStream, Encoding.UTF8))
+                    writer.Write(JsonSerializer.Serialize(new { SimpleModsList = manifestEntries }));
+                using (var dataStream = archive.CreateEntry("TTMPD.mpd").Open())
+                {
+                    data.Position = 0;
+                    data.CopyTo(dataStream);
+                }
+            }
+
+            var extracted = FontPackExtractor.Extract(pack, destination);
+            Assert.True(extracted.Success, extracted.Message);
+
+            var interfaceCharLength = 0x11 + FontPackFiles.MaxLocalPathLength + 1;
+            var interfaceChars = stackalloc char[interfaceCharLength];
+            using var map = FontReplacementService.FontRedirectMap.Create(extracted.LocalPaths);
+            foreach (var targetGamePath in new[] { "common/font/axis_12.fdt", "common/font/font1.tex", "common/font/font_lobby1.tex" })
+            {
+                var inputBytes = Encoding.UTF8.GetBytes(targetGamePath + "\0");
+                string redirectedLocal;
+                fixed (byte* inputPtr = inputBytes)
+                {
+                    var pathPtr = inputPtr;
+                    Assert.True(map.TryRedirect(ref pathPtr, out var hash));
+                    redirectedLocal = Marshal.PtrToStringUTF8((nint)pathPtr)!;
+                    Assert.Equal(FontReplacementService.ComputePathHash(redirectedLocal), hash);
+                    Assert.True(File.Exists(redirectedLocal));
+                }
+
+                ResourceHandle handle = default;
+                var heapToFree = SetStdString(&handle.FileName, redirectedLocal);
+                try
+                {
+                    Assert.True(map.TryResolveLocalPath(&handle, out var resolvedLocal));
+                    Assert.Equal(redirectedLocal, resolvedLocal);
+
+                    var descriptor = new FontReplacementService.SeFileDescriptor
+                    {
+                        FileMode = FileMode.LoadSqPackResource,
+                        ResourceHandle = &handle,
+                    };
+                    FontReplacementService.WriteUnpackedPath(&descriptor, resolvedLocal!, interfaceChars, interfaceCharLength);
+
+                    Assert.Equal(FileMode.LoadUnpackedResource, descriptor.FileMode);
+                    Assert.Equal(redirectedLocal, new string(descriptor.FilePath));
+                    Assert.Equal(redirectedLocal, new string((char*)((byte*)descriptor.FileInterface + 0x21)));
+                }
+                finally
+                {
+                    if (heapToFree != 0)
+                        Marshal.FreeHGlobal(heapToFree);
+                }
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(source)) Directory.Delete(source, recursive: true);
+            if (Directory.Exists(destination)) Directory.Delete(destination, recursive: true);
+        }
+    }
+
+    private static unsafe nint SetStdString(FFXIVClientStructs.STD.StdString* stdString, string value)
+    {
+        var bytes = Encoding.UTF8.GetBytes(value);
+        stdString->Length = (ulong)bytes.Length;
+        if (bytes.Length < 16)
+        {
+            stdString->Capacity = 15;
+            for (var i = 0; i < bytes.Length; i++)
+                stdString->Buffer[i] = bytes[i];
+            stdString->Buffer[bytes.Length] = 0;
+            return 0;
+        }
+
+        var ptr = Marshal.AllocHGlobal(bytes.Length + 1);
+        Marshal.Copy(bytes, 0, ptr, bytes.Length);
+        Marshal.WriteByte(ptr, bytes.Length, 0);
+        stdString->BufferPtr = (byte*)ptr;
+        stdString->Capacity = (ulong)bytes.Length;
+        return ptr;
     }
 }

@@ -76,9 +76,8 @@ public static class FontPackExtractor
         using var buffer = dataStream.CanSeek ? null : CopyToMemory(dataStream);
         Stream dataSource = buffer ?? dataStream;
 
-        foreach (var gamePath in FontPackFiles.Required)
+        foreach (var (gamePath, entry) in entries)
         {
-            var entry = entries[gamePath];
             if (entry.Offset < 0 || entry.Size <= 0 || entry.Offset + entry.Size > dataSource.Length)
             {
                 return FontPackResult.Failure(
@@ -110,10 +109,14 @@ public static class FontPackExtractor
 
         Directory.CreateDirectory(destinationDirectory);
         var localPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var gamePath in FontPackFiles.Required)
+        foreach (var (fileName, sourceFile) in filesByName)
         {
-            var target = Path.Combine(destinationDirectory, FontPackFiles.NameOf(gamePath));
-            CopyFile(filesByName[FontPackFiles.NameOf(gamePath)], target);
+            var gamePath = $"common/font/{fileName.ToLowerInvariant()}";
+            if (!FontPackFiles.IsSupported(gamePath))
+                continue;
+
+            var target = Path.Combine(destinationDirectory, fileName);
+            CopyFile(sourceFile, target);
             localPaths[gamePath] = Path.GetFullPath(target);
         }
 
@@ -173,7 +176,7 @@ public static class FontPackExtractor
 
                 var gamePath = FontPackFiles.Normalize(pathElement.GetString() ?? string.Empty);
                 seenPaths?.Add(gamePath);
-                if (!FontPackFiles.IsRequired(gamePath))
+                if (!FontPackFiles.IsSupported(gamePath))
                     continue;
 
                 entries[gamePath] = new Ttmp2Entry(offsetElement.GetInt64(), sizeElement.GetInt64());
