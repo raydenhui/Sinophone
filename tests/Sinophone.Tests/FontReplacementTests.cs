@@ -270,6 +270,35 @@ public class FontReplacementTests
     }
 
     [Fact]
+    public unsafe void CaptureAndRestoreDescriptor_PutsEveryFieldBackWithoutThrowing()
+    {
+        const string original = "common/font/axis_12.fdt";
+        var descriptor = new FontReplacementService.SeFileDescriptor
+        {
+            FileMode = FileMode.LoadSqPackResource,
+            FileInterface = (void*)0x1234,
+        };
+        original.AsSpan().CopyTo(new Span<char>(descriptor.FilePath, FontPackFiles.MaxLocalPathLength));
+
+        // One char more than the buffer, like the bug that crashed the file thread: the restore
+        // must copy only the buffer's length and never throw.
+        Span<char> saved = stackalloc char[FontPackFiles.MaxLocalPathLength + 1];
+        FontReplacementService.CaptureDescriptor(&descriptor, out var mode, out var iface, saved);
+
+        var interfaceCharLength = 0x11 + FontPackFiles.MaxLocalPathLength + 1;
+        var interfaceChars = stackalloc char[interfaceCharLength];
+        FontReplacementService.WriteUnpackedPath(&descriptor, @"C:\fonts\axis_12.fdt", interfaceChars, interfaceCharLength);
+        Assert.Equal(@"C:\fonts\axis_12.fdt", new string(descriptor.FilePath));
+
+        FontReplacementService.RestoreDescriptor(&descriptor, mode, iface, saved);
+
+        Assert.Equal(FileMode.LoadSqPackResource, descriptor.FileMode);
+        Assert.Equal((nint)0x1234, (nint)descriptor.FileInterface);
+        Assert.Equal(original, new string(descriptor.FilePath));
+        Assert.Equal('\0', descriptor.FilePath[original.Length]);
+    }
+
+    [Fact]
     public unsafe void WriteUnpackedPath_ClearsTrailingCharactersFromPreviousPath()
     {
         const string longPath = @"C:\fonts\very_long_previous_font_path_name_trumpgothic_184.fdt";

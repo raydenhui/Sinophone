@@ -570,22 +570,30 @@ public sealed unsafe class FontReplacementService : IDisposable
 
         // The descriptor must not keep a pointer to this frame or the local path, so put the
         // caller's values back before returning, the same way the text writers do.
-        var originalMode = descriptor->FileMode;
-        var originalInterface = descriptor->FileInterface;
-        Span<char> originalPath = stackalloc char[FilePathLength + 1];
-        new ReadOnlySpan<char>(descriptor->FilePath, FilePathLength).CopyTo(originalPath);
+        Span<char> originalPath = stackalloc char[FilePathLength];
+        CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
 
-        byte result;
+        byte result = 0;
+        Exception? failure = null;
         try
         {
             WriteUnpackedPath(descriptor, localPath, interfaceChars, bufferCharLength);
             result = readFile(fileHandler, descriptor, priority, isSync);
         }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
         finally
         {
-            descriptor->FileMode = originalMode;
-            descriptor->FileInterface = originalInterface;
-            originalPath.CopyTo(new Span<char>(descriptor->FilePath, FilePathLength));
+            RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
+        }
+
+        if (failure is not null)
+        {
+            // Never throw through the file thread: a managed exception here crashes the game.
+            _log.Warning(failure, "Font: could not read a font from disk; using the game's file.");
+            return hook.Original(fileHandler, descriptor, priority, isSync);
         }
 
         if (_loggedRedirects.TryAdd(localPath, 0))
@@ -627,14 +635,41 @@ public sealed unsafe class FontReplacementService : IDisposable
     {
         descriptor->FileMode = FileMode.LoadUnpackedResource;
 
+        // Never let a path that slipped through the length checks throw on the file thread.
+        var path = localPath.AsSpan();
         var pathBuffer = new Span<char>(descriptor->FilePath, FilePathLength);
         pathBuffer.Clear();
-        localPath.AsSpan().CopyTo(pathBuffer);
+        path[..Math.Min(path.Length, FilePathLength - 1)].CopyTo(pathBuffer);
 
         var interfaceSpan = new Span<char>(interfaceChars, interfaceCharLength);
         interfaceSpan.Clear();
-        localPath.AsSpan().CopyTo(interfaceSpan[FileInterfaceCharOffset..]);
+        var interfacePath = interfaceSpan[FileInterfaceCharOffset..];
+        path[..Math.Min(path.Length, interfacePath.Length - 1)].CopyTo(interfacePath);
         descriptor->FileInterface = (byte*)interfaceChars + 1;
+    }
+
+    /// <summary>Remembers the descriptor fields <see cref="WriteUnpackedPath"/> changes.</summary>
+    internal static void CaptureDescriptor(
+        SeFileDescriptor* descriptor,
+        out FileMode fileMode,
+        out void* fileInterface,
+        Span<char> path)
+    {
+        fileMode = descriptor->FileMode;
+        fileInterface = descriptor->FileInterface;
+        new ReadOnlySpan<char>(descriptor->FilePath, FilePathLength).CopyTo(path);
+    }
+
+    /// <summary>Puts back what <see cref="CaptureDescriptor"/> saved.</summary>
+    internal static void RestoreDescriptor(
+        SeFileDescriptor* descriptor,
+        FileMode fileMode,
+        void* fileInterface,
+        ReadOnlySpan<char> path)
+    {
+        descriptor->FileMode = fileMode;
+        descriptor->FileInterface = fileInterface;
+        path[..FilePathLength].CopyTo(new Span<char>(descriptor->FilePath, FilePathLength));
     }
 
     /// <summary>

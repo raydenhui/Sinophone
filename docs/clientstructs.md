@@ -539,7 +539,13 @@ These cost time or caused bugs. Do not retry them.
   Penumbra's enum: `0x07` is success, anything above it is a failure.
 - **Do not install these hooks at Dalamud's default load stage.** The client reads its fonts in the
   first seconds of boot; the draw-available stage is about ten seconds later. Use
-  `LoadRequiredState: 2` and `LoadSync: true`.
+  `LoadRequiredState: 2` and `LoadSync: true`. The UI module does not exist yet at that stage, so
+  `BattleTalkHandler` keeps its hook retry on the framework tick.
+- **Do not copy a stack span into the 260-char `FilePath` without slicing it.** `Span.CopyTo`
+  throws `DestinationTooShort` when the source is longer, and an exception on the file thread takes
+  the game down (`E0434352` in `FileThread.Run`). Keep the saved path exactly
+  `FontPackFiles.MaxLocalPathLength` and use `path[..260]` on the way back. Every detour around the
+  game's file and resource calls must catch its own exceptions.
 - **Do not use a Chinese-client font pack on the global client.** It replaces files the global
   client never loads; use the `(Global)` pack.
 - **Do not add a prompt-specific rule.** Prefer a rule that applies to all text. If only a
