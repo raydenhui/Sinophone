@@ -384,7 +384,7 @@ premature interface.
   inside one conditional is a single wildcard, which matches every other line and would show the
   wrong NPC's text, so it is not used. `TranslationStore` also keeps a second script index with the branch words
   collapsed: pronouns (`GenderedPronouns`), player nouns (`GenderedNouns`: lad/lass, sir/madam,
-  man/woman), and the time of day (`TimeOfDayWords`: morning/day/evening/night). A line written
+  prince/princess, man/woman), and the time of day (`TimeOfDayWords`: morning/day/evening/night). A line written
   for the other gender or another time of day still matches without the key. Exact keys win, and
   the collapsed key is only
   tried after a miss. When two lines collapse to the same key with different Chinese, the key is
@@ -392,7 +392,9 @@ premature interface.
   For display, `PlayerParameter(4)` (gender) is resolved from `IPlayerState`; every other condition
   shows the first branch.
 - **Player name.** The dumps write `Player Player` where a line names the player, and the game
-  writes the real name. The lookup puts the name back before the dictionary hit, and the display
+  writes the real name. A sheet row's `PcName` macro is indexed as the single `Player` placeholder,
+  because Lumina's `ExtractText` drops macros and the key would otherwise lose the name. The lookup
+  puts the name back before the dictionary hit, and the display
   fills `<Highlight>ObjectParameter(1)</Highlight>` from `IPlayerState.CharacterName`. The other
   parameter indices (55 is a chocobo, 56 one other object) are dropped, so the sentence can read
   with a gap. Text holding an `ObjectParameter` is resolved on each lookup, not at load, because

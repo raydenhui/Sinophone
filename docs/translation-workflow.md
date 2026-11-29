@@ -182,12 +182,13 @@ flowchart TD
    - If more than one candidate remains, lookup returns `false` rather than showing another scene's translation. One exception: when every remaining candidate is in the one cutscene that is playing, the store uses the first (default) branch. The game can hold two versions of one line for different player progress, and the addon exposes no flag for that choice.
 3. **Player name placeholder fallback (`TryLookupPlayerNamePlaceholder`)**:
    - Script dumps store `"Player Player"` or `"Player"`, whereas the live game inserts the character's name.
+   - A sheet row's `PcName` macro is indexed as the single `"Player"` placeholder (`SeStringVariants.Extract`), so a sheet line without a row id (for example `InstanceContentTextData` battle talk) still matches.
    - Replaces the live `CharacterName` (and, if multi-word, the first name alone) back with `"Player Player"` and then `"Player"`, checking both the exact and branch-collapsed maps in `DialogueTextIndex`.
 4. **Script blank-gap templates (`TryLookupScriptTemplate`)**:
    - Matches the `ScriptIndex` templates, built from script lines containing runs of 2+ spaces (`ScriptTextTemplate.BuildBlankGapTemplate`) where dynamic values (like item names) are injected at runtime.
 5. **Branch-neutral fallback (`TryLookupBranchNeutral`)**:
    - English script dumps resolve conditionals to a single branch. If a player triggers the opposite branch, exact match misses.
-   - `CollapseBranchWords` replaces `GenderedPronouns` (`he/him/his/himself/she/her/hers/herself`), `GenderedNouns` (`lad/lass/sir/madam/master/mistress/milord/milady/man/woman/men/women`), and `TimeOfDayWords` (`morning/mornin/afternoon/evening/evenin/noon/day/night`) with `\u001F` and searches the branch-collapsed map in `DialogueTextIndex`. Any collapsed key shared by multiple lines with different Chinese is blacklisted there.
+   - `CollapseBranchWords` replaces `GenderedPronouns` (`he/him/his/himself/she/her/hers/herself`), `GenderedNouns` (`lad/lass/sir/madam/master/mistress/milord/milady/prince/princess/man/woman/men/women`), and `TimeOfDayWords` (`morning/mornin/afternoon/evening/evenin/noon/day/night`) with `\u001F` and searches the branch-collapsed map in `DialogueTextIndex`. Any collapsed key shared by multiple lines with different Chinese is blacklisted there.
 
 ### Name lookup (`TranslationStore.TryGetName`)
 
