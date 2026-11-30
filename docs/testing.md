@@ -164,7 +164,7 @@ measures the release is judged against.
 The settings window has a **Testing** tab, shown only when the build defines `SINOPHONE_TESTING`
 and Dalamud loaded the plugin as a dev plugin. It replaces the two debug probes with one tab of
 sub-tabs: **Runs**, **Talk**, **Chat bubbles**, **Native text**, **Talk probe**, **Identity probe**,
-and **Results**.
+**Native page**, and **Results**.
 
 The **Identity probe** logs a selection prompt or a battle talk line with the raw
 `TextId`/`SheetType` offsets, the addon's `AtkValues`, the Addon rows whose English template
@@ -175,6 +175,11 @@ The **Talk probe** logs the event ids, scene data, Lua text keys, and the last e
 Talk addon is open. For each yield it marks whether `LuaTexts[yieldId]` is the line on screen. That
 is the Phase 0 check for #249: it proves the yield id names the displayed script line before the
 lookup uses it.
+
+The **Native page** probe builds one sheet's pages from the live target EXH/EXD and the native pack
+under `native/` in the plugin config folder. It writes them under `native/probe`, can log the
+game's `.exd` reads, and can serve the built pages while the toggle is on. It is a development
+path for the alpha; see [native-ui-alpha.md](native-ui-alpha.md).
 
 A run sends a list of English lines through one surface and records what the game drew. A run is
 frame-driven, so the game keeps drawing between cases. Each case waits for the text to stop
