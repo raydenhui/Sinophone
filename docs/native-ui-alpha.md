@@ -117,10 +117,10 @@ gives the name used in logs and in the coverage report. A column is protected wh
 the protection list; protected columns are not written.
 
 A cell is the CSV text as it stands. `0` and an empty field mean "no translation here", so the
-page keeps the original text. A cell with `<hex:...>` is decoded to bytes at build time. Phase A
-does not encode textual macros such as `<If(...)>`; it skips those cells and counts them. Most
-dialogue is plain text. The macro encoder is a Phase B item, because a wrong encoding is worse
-than English.
+page keeps the original text. A cell with `<hex:...>` is decoded to bytes at build time. Textual
+macros such as `<If(...)>` are converted to Lumina macro strings by `NativeMacroText` and encoded
+with Lumina's `SeStringBuilder` at page-build time. A macro the converter does not know leaves the
+cell English and is counted, because a wrong payload is worse than English.
 
 Subrows (`123.1`) are skipped in Phase A and counted. They need a different row model.
 
@@ -138,7 +138,7 @@ Rules:
 
 - Only string columns named in the pack are touched.
 - A protected column is never touched.
-- A macro or malformed row is left original and counted.
+- A macro the converter cannot encode, or a malformed row, is left original and counted.
 - If the source EXH and target EXH disagree on a string offset, the sheet is skipped.
 - A page that does not parse is served original.
 - A page with no changed cell is served as it was.
@@ -154,8 +154,8 @@ game is running, then asks for a restart. Startup only reads prepared files.
 The cache key covers the game data version, variant, pack hash, pack format, and the enabled
 component set. A changed key is a rebuild, not a trusted cache.
 
-Phase A does not wire the product cache into the plugin. The development probe uses a separate
-directory under `native/probe`, so a test never changes a user's display.
+The product cache is in `NativePageService` under `native/pages`. The development probe uses a
+separate directory under `native/probe`, so a probe never changes a user's display.
 
 ## Phase A scope
 
@@ -165,8 +165,8 @@ Deliverables:
 
 - `Sinophone.Native` library with the pack model, pack reader, row-id index, EXH/EXD reader and
   builder, text encoder, page builder, and page cache.
-- `Sinophone.DataPrep --native` and `--native-sheets <list>` to build a pack from the CN/TC CSV
-  folders. Both variants use the same code.
+- `Sinophone.DataPrep --native` with `--native-sheets <list>` or `--native-preset alpha` to build a
+  pack from the CN/TC CSV folders. Both variants use the same code.
 - Tests for every parser, builder, encoder, cache rule, and fail-open path.
 - A development probe in the Testing tab. It builds pages for one chosen sheet from the live
   target data and pack, can log `.exd` reads, and can serve the built pages from the probe folder
@@ -174,11 +174,10 @@ Deliverables:
 - One real sheet built and checked in game, starting with `DefaultTalk`.
 - This document.
 
-Not in Phase A:
+Not in Phase A (some of this was added in the later phases below):
 
-- Product settings, component modes, and the native pack download.
+- The native pack download.
 - Handlers reading the row-id index.
-- Textual macro encoding.
 - ULD or layout changes.
 - Merging any of this to `main`.
 
@@ -205,6 +204,48 @@ The probe is a development path. It does not touch the product settings, and it 
 files under its own folder. Turning the plugin off drops the hook; the probe cache stays until
 **Clear probe pages** is pressed.
 
+## Product alpha: phases B to E
+
+The probe path grew into the product path on the same branch:
+
+- `NativePageService` prepares the enabled sheets from the pack and the live target EXH/EXD, writes
+  a cache keyed by game version, variant, pack hash, conversion, client language, and the enabled
+  rules, then serves the pages through the game file reader.
+- `NativeSheetPolicy` maps each settings group to sheets. Talk, selection, battle talk, chat
+  bubbles, names, items, actions, place names, and menus can be enabled separately.
+- Short names use `NativePageTextMode.Bilingual`, which writes `中文 (English)` with the game's own
+  original bytes. A masked name stays masked.
+- Existing handlers check `NativeUiPolicy.Claims`. When the native page is serving, the handler
+  stops, so one line is never written twice. A missing pack or a failed preparation leaves
+  `NativeUiRuntime.Serving` false and the old handler keeps working.
+- The **Native UI** settings tab has the master switch, per-group switches, one bilingual switch,
+  the pack path, the prepare and clear buttons, and the restart note.
+- Textual macros are converted through `NativeMacroText` and Lumina. The checked-in CN samples and
+  real `DefaultTalk` macro rows encode and validate.
+- Gubal is detected and native pages stay off, so two `.exd` redirects do not fight.
+
+The alpha still has deliberate gaps:
+
+- Quest journal and objective text has no sheet page; it is left to the dialogue surfaces.
+- The data workflow builds and publishes `Sinophone.native.cn.json.gz` and
+  `Sinophone.native.tc.json.gz` next to the dialogue artifacts. The updater downloads them into
+  `native/` when the master switch is on; the Native UI tab also has a download button. A local
+  pack built with `--native-preset alpha` can be copied in by hand.
+- The page cache is prepared ahead of time; a page the game already read needs a restart.
+- ULD/layout work is not done. A long Chinese line can overflow a window laid out for English.
+- A sheet absent from the CN/TC dump or a macro the converter does not know stays English.
+
+The exact pack command:
+
+```sh
+dotnet run --project tools/Sinophone.DataPrep -- \
+  --native --source <cn-csv-dir> --language CN \
+  --native-preset alpha --game-version <patch> \
+  --output <plugin-config>/native/Sinophone.native.cn.json.gz
+```
+
+Run it again with the TC source and `Sinophone.native.tc.json.gz`. The PowerShell script wraps both.
+
 ## Phase A gate
 
 - Every test passes.
@@ -215,15 +256,21 @@ files under its own folder. Turning the plugin off drops the hook; the probe cac
 - In game, the probe builds the `DefaultTalk` pages from the live target EXH/EXD, the read log
   shows the game reading `.exd` files, and the served page draws Chinese after a restart. If the
   file hook cannot serve a page, the result is recorded and Phase B stops at the probe; the
-  row-id handler path is still useful.
+  row-id handler path is still useful. The complete in-game checklist is on issue #261.
 
 ## Phase B outline
 
-- Add the row-id index to the translation store and let Talk, selection, battle talk, and short
-  names read it by id.
-- Add the textual macro encoder.
-- Add the product cache, the prepare-and-restart flow, and the component settings.
-- Build story sheets and measure coverage per component.
+The product path above implements the native page part of Phase B:
+
+- Row-id lookup is in `NativeSheetIndex`; the native page path uses it through the pack.
+- The textual macro encoder is `NativeMacroText` plus `LuminaMacroEncoder`.
+- The product cache, prepare-and-restart flow, and component settings are in `NativePageService`
+  and the Native UI tab.
+- Story sheets are in the alpha preset. Journal and objective text stay out because they have no
+  sheet page.
+
+The remaining handler-by-id work is for the overlay mode. It can reuse `NativeSheetIndex` without
+touching the native page path.
 
 ## File map
 
@@ -241,6 +288,15 @@ src/Sinophone.Native/
   ExdPageBuilder.cs          patch one page
   NativePageSetBuilder.cs    every page of one sheet, named for the game
   NativePageCache.cs         cache key, read, write, clear
+  NativeMacroText.cs         datamining macro notation -> Lumina macro string
+src/Sinophone/NativeUi/
+  NativeUiPolicy.cs          component groups, sheet rules, runtime claim
+  NativeSheetFilter.cs       keep only the name columns a rule owns
+  NativePackStore.cs         load the pack for the selected variant
+  NativePageService.cs       prepare, cache, serve, status
+  GameFileRedirectHook.cs    the game file reader redirect
+src/Sinophone/Data/LuminaMacroEncoder.cs       macro string -> SeString bytes
+src/Sinophone/UI/ConfigWindow.NativeUi.cs      Native UI settings tab
 src/Sinophone/Diagnostics/NativePageProbe.cs   dev-only build and serve probe
 tools/Sinophone.DataPrep/NativePackCommand.cs  --native command
 tests/Sinophone.Tests/Native*.cs               tests

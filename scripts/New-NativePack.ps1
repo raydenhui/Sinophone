@@ -20,7 +20,10 @@
     Folder holding the Traditional Chinese CSVs.
 
 .PARAMETER Sheets
-    Sheet names to include, for example DefaultTalk.
+    Sheet names to include, for example DefaultTalk. Use -Preset alpha for the full list.
+
+.PARAMETER Preset
+    Sheet preset. "alpha" builds the sheets the native UI groups can use.
 
 .PARAMETER OutputDirectory
     Folder that receives the two pack files.
@@ -29,7 +32,7 @@
     Optional patch label recorded in the packs. Defaults to "unknown".
 
 .EXAMPLE
-    pwsh -File scripts/New-NativePack.ps1 -CnSource C:\ffxiv-datamining-cn -TcSource C:\ffxiv-datamining-tc -Sheets DefaultTalk -OutputDirectory C:\SinophoneNative -GameVersion 7.5
+    pwsh -File scripts/New-NativePack.ps1 -CnSource C:\ffxiv-datamining-cn -TcSource C:\ffxiv-datamining-tc -Preset alpha -OutputDirectory C:\SinophoneNative -GameVersion 7.5
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -39,8 +42,9 @@ param(
     [Parameter(Mandatory)]
     [string]$TcSource,
 
-    [Parameter(Mandatory)]
-    [string[]]$Sheets,
+    [string[]]$Sheets = @(),
+
+    [string]$Preset = '',
 
     [Parameter(Mandatory)]
     [string]$OutputDirectory,
@@ -59,12 +63,22 @@ foreach ($source in @($CnSource, $TcSource)) {
         throw "Source folder not found: $source"
     }
 
-    foreach ($sheet in $Sheets) {
-        $csv = Join-Path $source "$sheet.csv"
-        if (-not (Test-Path -LiteralPath $csv)) {
-            throw "CSV not found: $csv"
+    if ($Preset.Length -eq 0) {
+        foreach ($sheet in $Sheets) {
+            $csv = Join-Path $source "$sheet.csv"
+            if (-not (Test-Path -LiteralPath $csv)) {
+                throw "CSV not found: $csv"
+            }
         }
     }
+}
+
+if ($Sheets.Count -eq 0 -and $Preset.Length -eq 0) {
+    throw "Pass -Sheets or -Preset."
+}
+
+if ($Preset.Length -gt 0 -and $Preset -ne 'alpha') {
+    throw "Unknown preset: $Preset"
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $toolProject 'Sinophone.DataPrep.csproj'))) {
@@ -88,9 +102,16 @@ foreach ($target in $targets) {
     Write-Host ""
     Write-Host "Building $($target.Language) native pack -> $outputPath"
 
+    $selection = if ($Preset.Length -gt 0) {
+        @('--native-preset', $Preset)
+    }
+    else {
+        @('--native-sheets', $sheetList)
+    }
+
     & dotnet run --project $toolProject --configuration Release -- `
         --native --source $target.Source --language $target.Language `
-        --native-sheets $sheetList --game-version $GameVersion --output $outputPath
+        @selection --game-version $GameVersion --output $outputPath
     if ($LASTEXITCODE -ne 0) {
         throw "DataPrep failed for $($target.Language) with exit code $LASTEXITCODE."
     }

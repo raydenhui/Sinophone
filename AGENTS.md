@@ -46,9 +46,11 @@ Read [docs/architecture.md](docs/architecture.md) for the file map, data flow, i
 dialogue lookup, overlay behavior, native text mode, and runtime data updates.
 
 The native UI alpha is separate from the current product path. Its library is
-`src/Sinophone.Native`; its design and Phase A gate are in
-[docs/native-ui-alpha.md](docs/native-ui-alpha.md). It stays on the `probe/native-ui` branch
-until the gate passes. Do not wire it into the release settings without that check.
+`src/Sinophone.Native`; its product layer is `src/Sinophone/NativeUi`; its design and in-game
+checklist are in [docs/native-ui-alpha.md](docs/native-ui-alpha.md). It stays on the
+`probe/native-ui` branch until the gate passes. The Native UI settings tab owns the groups, and
+each surface has one owner: when `NativeUiRuntime.Serving` is true, the matching handler must
+check `NativeUiPolicy.Claims` and stop. Do not wire it into `main` without the in-game check.
 
 Before researching a new game surface, read [docs/clientstructs.md](docs/clientstructs.md). It
 records the hooks already in use, the addon fields and node ids, the Lua text map, the dead ends,
@@ -104,7 +106,7 @@ pwsh -File scripts/Get-DalamudLib.ps1
 pwsh -File scripts/New-TranslationData.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv> -GameVersion <patch>
 
 # Build the native page packs for one sheet (alpha)
-pwsh -File scripts/New-NativePack.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -Sheets DefaultTalk -OutputDirectory <dir> -GameVersion <patch>
+pwsh -File scripts/New-NativePack.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -Preset alpha -OutputDirectory <dir> -GameVersion <patch>
 
 # Regenerate the test fixture (rarely needed)
 pwsh -File scripts/Update-TestFixture.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv>
@@ -126,12 +128,13 @@ dotnet run --project tools/Sinophone.DataPrep -- \
 
 dotnet run --project tools/Sinophone.DataPrep -- \
   --native --source <csv-dir> --language CN \
-  --native-sheets DefaultTalk \
+  --native-preset alpha \
   --output <dir>/Sinophone.native.cn.json.gz --game-version <patch>
 
 # Print the sheet and script folder names the tool expects (the data workflow uses these)
 dotnet run --project tools/Sinophone.DataPrep -- --list-sheets
 dotnet run --project tools/Sinophone.DataPrep -- --list-scripts
+dotnet run --project tools/Sinophone.DataPrep -- --list-native-sheets
 ```
 
 The plugin finds artifacts by filename suffix (`Sinophone.cn.json.gz`, `Sinophone.tc.json.gz`).
