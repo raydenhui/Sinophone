@@ -38,7 +38,7 @@ public class NativeArtifactPropertyTests
                 if (values[0].Length == 0)
                     continue;
 
-                Assert.True(NativeTextEncoder.TryEncode(values[0], out _, out _));
+                Assert.True(NativeTextEncoder.CanEncodeAtRuntime(values[0], out _));
             }
 
             Assert.Equal(

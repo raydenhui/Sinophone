@@ -52,6 +52,26 @@ public class NativePackCommandTests : IDisposable
     }
 
     [Fact]
+    public void RunCanSkipASheetMissingFromTheDump()
+    {
+        File.WriteAllText(
+            Path.Combine(_directory, "DefaultTalk.csv"),
+            """
+            key,0
+            #,Text
+            int32,str
+            10,你好
+            """);
+
+        var output = Path.Combine(_directory, "Sinophone.native.cn.json.gz");
+        var code = NativePackCommand.Run(
+            _directory, output, "CN", "test", ["DefaultTalk", "Missing"], allowMissing: true);
+
+        Assert.Equal(0, code);
+        Assert.True(File.Exists(output));
+    }
+
+    [Fact]
     public void RunSkipsAProtectedSheet()
     {
         File.WriteAllText(

@@ -18,7 +18,8 @@ internal static class NativePackCommand
         string outputPath,
         string language,
         string gameVersion,
-        IReadOnlyList<string> sheetNames)
+        IReadOnlyList<string> sheetNames,
+        bool allowMissing = false)
     {
         if (!Directory.Exists(sourceDirectory))
         {
@@ -79,12 +80,18 @@ internal static class NativePackCommand
                 $"{stats.SkippedInvalidCells,4:N0} invalid  {stats.ProtectedColumns,3:N0} protected");
         }
 
-        if (missing.Count > 0)
+        if (missing.Count > 0 && !allowMissing)
         {
             Console.Error.WriteLine();
             Console.Error.WriteLine($"CSV not found for: {string.Join(", ", missing)}");
             Console.Error.WriteLine($"Sheets in {sourceDirectory}: {string.Join(", ", files.Keys.Order(StringComparer.Ordinal).Take(20))}");
             return 2;
+        }
+
+        if (missing.Count > 0)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"Skipped sheets not in this dump: {string.Join(", ", missing)}");
         }
 
         if (artifact.Sheets.Count == 0)

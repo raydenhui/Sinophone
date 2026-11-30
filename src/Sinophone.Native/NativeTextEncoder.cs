@@ -3,6 +3,8 @@ using System.Text;
 namespace Sinophone.Native;
 
 /// <summary>Why a CSV cell was not turned into page bytes.</summary>
+public delegate bool NativeTextEncodeDelegate(string text, out byte[] bytes, out NativeTextEncodeError error);
+
 public enum NativeTextEncodeError
 {
     None,
@@ -96,6 +98,26 @@ public static class NativeTextEncoder
 
         bytes = data;
         return true;
+    }
+
+    /// <summary>
+    /// True when this phase can validate the cell, even if the bytes are made at page-build
+    /// time. A textual macro is accepted when the converter can turn it into a Lumina macro
+    /// string; the page encoder then builds the payload.
+    /// </summary>
+    public static bool CanEncodeAtRuntime(string? text, out NativeTextEncodeError error)
+    {
+        if (TryEncode(text, out _, out error))
+            return true;
+
+        if (error == NativeTextEncodeError.UnsupportedMacro
+            && NativeMacroText.TryConvertToLumina(text ?? string.Empty, out _))
+        {
+            error = NativeTextEncodeError.None;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool IsHex(ReadOnlySpan<char> value)

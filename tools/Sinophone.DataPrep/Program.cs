@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Sinophone.Native;
 
 namespace Sinophone.DataPrep;
 
@@ -183,6 +184,14 @@ internal static class Program
             return 0;
         }
 
+        if (options.ListNativeSheets)
+        {
+            foreach (var sheet in NativeSheetCatalog.Alpha)
+                Console.WriteLine($"native-sheet:{sheet}");
+
+            return 0;
+        }
+
         if (options.FixtureOutputDirectory is not null)
         {
             return FixtureBuilder.Run(
@@ -206,7 +215,8 @@ internal static class Program
                 options.OutputPath,
                 options.Language,
                 options.GameVersion,
-                options.NativeSheets);
+                options.NativeSheets,
+                options.NativeAllowMissing);
         }
 
         var artifact = new Artifact
@@ -462,15 +472,16 @@ internal static class Program
         Console.WriteLine("Usage:");
         Console.WriteLine("  Sinophone.DataPrep --source <csv-directory> --language <CN|TC> --output <file.json.gz> [--game-version <version>]");
         Console.WriteLine("      [--script-source <dump-root> --en-source <en-dump-root>]");
-        Console.WriteLine("  Sinophone.DataPrep --native --source <csv-dir> --language <CN|TC> --output <file.json.gz> --native-sheets <Sheet,Sheet> [--game-version <version>]");
+        Console.WriteLine("  Sinophone.DataPrep --native --source <csv-dir> --language <CN|TC> --output <file.json.gz> (--native-sheets <Sheet,Sheet> | --native-preset alpha) [--game-version <version>]");
         Console.WriteLine("  Sinophone.DataPrep --fixture --source <cn-csv> --tc-source <tc-csv> --en-source <en-csv> --fixture-output <dir> [--rows <n>]");
         Console.WriteLine("  Sinophone.DataPrep --list-sheets");
         Console.WriteLine("  Sinophone.DataPrep --list-scripts");
+        Console.WriteLine("  Sinophone.DataPrep --list-native-sheets");
         Console.WriteLine();
         Console.WriteLine("Example:");
         Console.WriteLine(@"  Sinophone.DataPrep --source C:\ffxiv-datamining-cn --language CN --output ..\src\Sinophone\Resources\Sinophone.cn.json.gz --game-version 7.4 --script-source C:\ffxiv-datamining-cn --en-source C:\ffxiv-datamining\csv\en");
         Console.WriteLine(@"  Sinophone.DataPrep --fixture --source C:\ffxiv-datamining-cn --tc-source C:\ffxiv-datamining-tc --en-source C:\ffxiv-datamining\csv\en --fixture-output ..\tests\fixtures");
-        Console.WriteLine(@"  Sinophone.DataPrep --native --source C:\ffxiv-datamining-cn --language CN --native-sheets DefaultTalk --output ..\src\Sinophone\Resources\Sinophone.native.cn.json.gz");
+        Console.WriteLine(@"  Sinophone.DataPrep --native --source C:\ffxiv-datamining-cn --language CN --native-preset alpha --output ..\src\Sinophone\Resources\Sinophone.native.cn.json.gz");
     }
 
     internal sealed record SheetSpec(string Sheet, string Field, string[] Columns)
@@ -511,11 +522,17 @@ internal static class Program
         /// <summary>Sheets to include in the native pack.</summary>
         public IReadOnlyList<string> NativeSheets { get; private init; } = [];
 
+        /// <summary>A preset skips a sheet the dump does not have instead of failing the build.</summary>
+        public bool NativeAllowMissing { get; private init; }
+
         /// <summary>Print the sheet names the tool expects and exit.</summary>
         public bool ListSheets { get; private init; }
 
         /// <summary>Print the script folder names the tool expects and exit.</summary>
         public bool ListScripts { get; private init; }
+
+        /// <summary>Print the native preset sheet names and exit.</summary>
+        public bool ListNativeSheets { get; private init; }
 
         /// <summary>Root of the localized script dumps, for example the CN repo checkout.</summary>
         public string? ScriptSourceDirectory { get; private init; }
@@ -542,8 +559,10 @@ internal static class Program
             var fixture = false;
             var native = false;
             IReadOnlyList<string>? nativeSheets = null;
+            var nativePreset = string.Empty;
             var listSheets = false;
             var listScripts = false;
+            var listNativeSheets = false;
 
             for (var i = 0; i < args.Length; i++)
             {
@@ -581,11 +600,18 @@ internal static class Program
                             .ToArray();
                         i++;
                         break;
+                    case "--native-preset":
+                        nativePreset = (value ?? throw new ArgumentException("--native-preset requires a name.")).Trim();
+                        i++;
+                        break;
                     case "--list-sheets":
                         listSheets = true;
                         break;
                     case "--list-scripts":
                         listScripts = true;
+                        break;
+                    case "--list-native-sheets":
+                        listNativeSheets = true;
                         break;
                     case "--script-source":
                         scriptSource = value ?? throw new ArgumentException("--script-source requires a directory.");
@@ -621,6 +647,9 @@ internal static class Program
 
             if (listScripts)
                 return new Options { ListScripts = true };
+
+            if (listNativeSheets)
+                return new Options { ListNativeSheets = true };
 
             if (string.IsNullOrWhiteSpace(source))
                 throw new ArgumentException("--source is required.");
@@ -661,8 +690,19 @@ internal static class Program
 
             if (native)
             {
+                if (nativePreset.Length > 0)
+                {
+                    if (!string.Equals(nativePreset, "alpha", StringComparison.OrdinalIgnoreCase))
+                        throw new ArgumentException($"Unknown native preset: {nativePreset}.");
+
+                    nativeSheets = NativeSheetCatalog.Alpha
+                        .Concat(nativeSheets ?? [])
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                }
+
                 if (nativeSheets is null || nativeSheets.Count == 0)
-                    throw new ArgumentException("--native-sheets is required with --native.");
+                    throw new ArgumentException("--native-sheets or --native-preset is required with --native.");
 
                 return new Options
                 {
@@ -672,6 +712,7 @@ internal static class Program
                     GameVersion = gameVersion,
                     Native = true,
                     NativeSheets = nativeSheets,
+                    NativeAllowMissing = nativePreset.Length > 0,
                 };
             }
 

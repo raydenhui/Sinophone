@@ -32,7 +32,9 @@ public static class NativePageSetBuilder
         string language,
         ExhSchema schema,
         NativeSheet sheet,
-        Func<uint, byte[]?> readPage)
+        Func<uint, byte[]?> readPage,
+        NativePageTextMode mode = NativePageTextMode.Chinese,
+        NativeTextEncodeDelegate? encode = null)
     {
         var pages = new List<NativePreparedPage>();
         var missing = 0;
@@ -48,7 +50,7 @@ public static class NativePageSetBuilder
                 continue;
             }
 
-            var result = ExdPageBuilder.Patch(original, schema, sheet);
+            var result = ExdPageBuilder.Patch(original, schema, sheet, mode, encode);
             if (result.Changed)
                 changed++;
 

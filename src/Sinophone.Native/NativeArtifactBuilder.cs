@@ -112,7 +112,7 @@ public static class NativeArtifactBuilder
                     continue;
                 }
 
-                if (!NativeTextEncoder.TryEncode(raw, out _, out var error))
+                if (!NativeTextEncoder.CanEncodeAtRuntime(raw, out var error))
                 {
                     if (error == NativeTextEncodeError.UnsupportedMacro)
                         stats.SkippedMacroCells++;

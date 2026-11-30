@@ -48,6 +48,18 @@ public class NativeSeStringTests
         Assert.True(NativeSeString.TryValidate(data, out _));
     }
 
+    [Theory]
+    [InlineData("嗯……是<Highlight>ObjectParameter(1)</Highlight>啊。\r\n你请回吧。")]
+    [InlineData("<If(PlayerParameter(4))>大姐<Else/>小哥</If>，你好。")]
+    [InlineData("<Switch(PlayerParameter(70))><Case(1)>甲</Case><Case(2)>乙</Case></Switch>你好。")]
+    [InlineData("<Emphasis>本大爷</Emphasis>")]
+    public void RealDefaultTalkMacrosEncode(string raw)
+    {
+        Assert.True(Sinophone.Data.LuminaMacroEncoder.TryEncode(raw, out var bytes, out var error));
+        Assert.Equal(NativeTextEncodeError.None, error);
+        Assert.True(NativeSeString.TryValidate(bytes, out _));
+    }
+
     [Fact]
     public void ALuminaMacroPayloadPassesTheCheck()
     {
@@ -55,6 +67,17 @@ public class NativeSeStringTests
         builder.AppendMacroString("<if(1)>a"u8, default(MacroStringParseOptions));
 
         Assert.True(NativeSeString.TryValidate(builder.ToArray(), out var count));
+        Assert.True(count >= 1);
+    }
+
+    [Fact]
+    public void TheMacroEncoderWritesAValidPayload()
+    {
+        const string raw = "嗯……是<Highlight>ObjectParameter(1)</Highlight>啊。";
+
+        Assert.True(Sinophone.Data.LuminaMacroEncoder.TryEncode(raw, out var bytes, out var error));
+        Assert.Equal(NativeTextEncodeError.None, error);
+        Assert.True(NativeSeString.TryValidate(bytes, out var count));
         Assert.True(count >= 1);
     }
 
