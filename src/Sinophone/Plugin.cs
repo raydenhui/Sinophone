@@ -297,6 +297,11 @@ public sealed class Plugin : IDalamudPlugin
 
         _fontReplacement.ApplyAtStartup(_configuration.Enabled);
 
+        // The game reads some sheets during startup, before the first tick. Install the page
+        // hook now so those reads are served from the prepared cache instead of the English
+        // files. The pack still loads on a worker; the hook only needs the cache.
+        _nativePageService.InstallEarly();
+
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.
         StartStoreLoad();

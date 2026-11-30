@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -48,6 +49,27 @@ public sealed class NativePackStore : IDisposable
         => variant == ChineseVariant.Traditional
             ? "Sinophone.native.tc.json.gz"
             : "Sinophone.native.cn.json.gz";
+
+    /// <summary>
+    /// The pack file's SHA-256, or an empty string when the file is missing. Reads the file in
+    /// a stream so a plugin load can find the prepared cache before the pack finishes loading.
+    /// </summary>
+    public string HashOfFile()
+    {
+        var path = PackPath;
+        try
+        {
+            if (!File.Exists(path))
+                return string.Empty;
+
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
 
     /// <summary>Starts loading the pack when the variant changed or the first load failed.</summary>
     public void EnsureLoaded()

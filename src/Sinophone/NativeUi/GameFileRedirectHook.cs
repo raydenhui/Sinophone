@@ -33,6 +33,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
     private readonly PluginLog _log;
     private readonly Func<string, string?> _resolve;
     private readonly Action<string>? _onRead;
+    private readonly HashSet<string> _loggedMisses = new(StringComparer.OrdinalIgnoreCase);
 
     private Hook<ReadSqPackDelegate>? _hook;
     private ReadFileDelegate? _readFile;
@@ -115,9 +116,13 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
                 var localPath = _resolve(gamePath);
                 if (localPath is not null && localPath.Length < FilePathLength)
                 {
+                    _log.Debug("Native pages: served {Path}", gamePath);
                     WriteUnpackedPath(descriptor, localPath);
                     return _readFile(fileHandler, descriptor, priority, isSync);
                 }
+
+                if (_loggedMisses.Add(gamePath))
+                    _log.Debug("Native pages: no page for {Path}", gamePath);
             }
         }
 

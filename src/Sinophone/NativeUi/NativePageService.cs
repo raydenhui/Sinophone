@@ -123,7 +123,10 @@ public sealed class NativePageService : IDisposable
         _packStore.EnsureLoaded();
         if (!_packStore.IsLoaded)
         {
-            if (Status.PackLoaded || !string.Equals(Status.Message, _packStore.Status, StringComparison.Ordinal))
+            // An early hook serves the prepared cache while the pack finishes loading. Keep the
+            // serving status instead of replacing it with the pack's loading message.
+            if (_hook is null
+                && (Status.PackLoaded || !string.Equals(Status.Message, _packStore.Status, StringComparison.Ordinal)))
             {
                 SetStatus(new NativePageStatus(
                     true,
@@ -200,6 +203,47 @@ public sealed class NativePageService : IDisposable
                 CacheDirectory(key),
                 null));
         }
+    }
+
+    /// <summary>
+    /// Installs the file hook during plugin load, before the game reads its sheets. The game reads
+    /// some sheets at startup, so a hook installed on the first tick arrives too late for them.
+    /// This only needs the pack file's hash to find the prepared cache; the pack still loads on a
+    /// worker as usual.
+    /// </summary>
+    public void InstallEarly()
+    {
+        if (_disposed || !_configuration.Enabled || !_configuration.NativeUiEnabled)
+            return;
+
+        if (_packStore.Artifact is not null)
+            return;
+
+        var rules = NativeUiPolicy.EnabledRules(_configuration);
+        if (rules.Count == 0)
+            return;
+
+        var hash = _packStore.HashOfFile();
+        if (hash.Length == 0)
+            return;
+
+        _lastPackHash = hash;
+        _keyDirty = false;
+        _lastKey = string.Empty;
+
+        var key = BuildKey(rules, hash);
+        _lastKey = key;
+
+        var cache = new NativePageCache(CacheDirectory(key));
+        if (!File.Exists(ManifestPath(cache)))
+        {
+            _log.Debug("Native pages: no prepared cache at load; the first tick will prepare one.");
+            return;
+        }
+
+        _attemptedKey = key;
+        Enable(key, cache, rules);
+        _log.Debug("Native pages: installed the early hook at plugin load from the prepared cache.");
     }
 
     /// <summary>Marks the current key stale after a settings change.</summary>
@@ -622,7 +666,7 @@ public sealed class NativePageService : IDisposable
         => _pluginInterface.InstalledPlugins.Any(plugin =>
             plugin.IsLoaded && string.Equals(plugin.InternalName, "Gubal", StringComparison.OrdinalIgnoreCase));
 
-    private string BuildKey(IReadOnlyList<NativeSheetRule> rules)
+    private string BuildKey(IReadOnlyList<NativeSheetRule> rules, string? hash = null)
     {
         var parts = rules
             .Select(rule => NativeSheetFilter.CachePart(rule, rule.Mode(_configuration)))
@@ -631,7 +675,7 @@ public sealed class NativePageService : IDisposable
         var baseKey = NativePageCacheKey.Build(
             GameVersion(),
             _configuration.Variant.ToString(),
-            _packStore.Hash,
+            hash ?? _packStore.Hash,
             FormatVersion,
             parts);
 
