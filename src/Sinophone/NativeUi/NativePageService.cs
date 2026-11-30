@@ -588,6 +588,7 @@ public sealed class NativePageService : IDisposable
 
         NativeUiRuntime.SetServed(served);
         NativeUiRuntime.Serving = true;
+        _log.Info("Native pages: serving components {Components}.", string.Join(", ", served));
         PublishStatus(rules, cache, serving: true);
     }
 

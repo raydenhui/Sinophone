@@ -160,6 +160,12 @@ Rules:
 The pack is built against a game version. A game patch changes the EXH signature; the builder
 detects the mismatch and skips the sheet until the pack is rebuilt.
 
+The redirect points the game's file descriptor at the prepared page for one read and puts the
+descriptor's mode, interface pointer, and path back before returning. The descriptor belongs to
+the game's file thread and outlives the call, so a pointer to the caller's stack frame must not
+stay in it. A dirty descriptor makes later reads use the wrong path, which shows as English text
+and a long zone load.
+
 ## Cache and restart
 
 Native pages must be ready before the game asks for them. The plugin prepares the cache while the

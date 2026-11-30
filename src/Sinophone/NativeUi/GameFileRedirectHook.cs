@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
+using Sinophone.Fonts;
 
 using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 
@@ -22,11 +23,9 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
         "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 41 54 41 55 41 56 41 57 48 81 EC ?? ?? ?? ?? " +
         "48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 ?? ?? ?? ?? 48 63 42";
 
-    private const int FileInterfaceOffset = 0x30;
-    private const int ResourceHandleOffset = 0x50;
-    private const int FilePathOffset = 0x70;
-    private const int FilePathLength = 260;
-    private const int FileInterfacePathOffset = 0x21;
+    // The path lives at FileInterface + 0x21. The buffer is shifted by one byte so that offset
+    // lands on an even char boundary, the same layout Penumbra uses.
+    private const int FileInterfaceCharOffset = 0x11;
 
     private readonly IGameInteropProvider _interop;
     private readonly ISigScanner _sigScanner;
@@ -86,7 +85,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
         }
     }
 
-    private byte OnReadSqPack(nint fileHandler, SeFileDescriptor* descriptor, int priority, bool isSync)
+    private byte OnReadSqPack(nint fileHandler, FontReplacementService.SeFileDescriptor* descriptor, int priority, bool isSync)
     {
         var hook = _hook;
         if (hook is null)
@@ -97,7 +96,8 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
         {
             if (descriptor is not null
                 && descriptor->ResourceHandle is not null
-                && descriptor->FileMode == FileMode.LoadSqPackResource)
+                && descriptor->FileMode == FileMode.LoadSqPackResource
+                && LooksLikeExd(descriptor->ResourceHandle))
             {
                 gamePath = ReadGamePath(descriptor->ResourceHandle);
             }
@@ -107,26 +107,78 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             _log.Debug(ex, "Native pages: could not read a game path.");
         }
 
-        if (gamePath is not null && gamePath.EndsWith(".exd", StringComparison.OrdinalIgnoreCase))
+        if (gamePath is null || !gamePath.EndsWith(".exd", StringComparison.OrdinalIgnoreCase))
+            return hook.Original(fileHandler, descriptor, priority, isSync);
+
+        _onRead?.Invoke(gamePath);
+
+        var readFile = _readFile;
+        if (readFile is null)
+            return hook.Original(fileHandler, descriptor, priority, isSync);
+
+        string? localPath = null;
+        try
         {
-            _onRead?.Invoke(gamePath);
-
-            if (_readFile is not null)
-            {
-                var localPath = _resolve(gamePath);
-                if (localPath is not null && localPath.Length < FilePathLength)
-                {
-                    _log.Debug("Native pages: served {Path}", gamePath);
-                    WriteUnpackedPath(descriptor, localPath);
-                    return _readFile(fileHandler, descriptor, priority, isSync);
-                }
-
-                if (_loggedMisses.Add(gamePath))
-                    _log.Debug("Native pages: no page for {Path}", gamePath);
-            }
+            localPath = _resolve(gamePath);
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Native pages: could not resolve {Path}.", gamePath);
         }
 
-        return hook.Original(fileHandler, descriptor, priority, isSync);
+        if (localPath is null || localPath.Length >= FontPackFiles.MaxLocalPathLength)
+        {
+            if (_loggedMisses.Add(gamePath))
+                _log.Debug("Native pages: no page for {Path}", gamePath);
+            return hook.Original(fileHandler, descriptor, priority, isSync);
+        }
+
+        // Keep the interface buffer alive until ReadFile returns, and put the caller's descriptor
+        // back before returning. A pointer to this frame must not survive the read.
+        var interfaceCharLength = FileInterfaceCharOffset + FontPackFiles.MaxLocalPathLength + 1;
+        var interfaceChars = stackalloc char[interfaceCharLength];
+        Span<char> originalPath = stackalloc char[FontPackFiles.MaxLocalPathLength];
+        FontReplacementService.CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
+
+        byte result;
+        try
+        {
+            FontReplacementService.WriteUnpackedPath(descriptor, localPath, interfaceChars, interfaceCharLength);
+            result = readFile(fileHandler, descriptor, priority, isSync);
+            _log.Debug(
+                "Native pages: served {Path} (result {Result}, size {Size}).",
+                gamePath,
+                result,
+                descriptor->ResourceHandle->FileSize);
+        }
+        catch (Exception ex)
+        {
+            // Never throw through the file thread: a managed exception here crashes the game.
+            _log.Warning(ex, "Native pages: could not read {Path} from disk; using the game's file.", gamePath);
+            FontReplacementService.RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
+            return hook.Original(fileHandler, descriptor, priority, isSync);
+        }
+
+        FontReplacementService.RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
+        return result;
+    }
+
+    /// <summary>
+    /// A cheap suffix check so a texture or model read does not pay for a UTF-8 string. The name
+    /// is a null-terminated UTF-8 path.
+    /// </summary>
+    private static bool LooksLikeExd(ResourceHandle* handle)
+    {
+        var bytes = handle->FileName.AsSpan();
+        var end = bytes.Length;
+        while (end > 0 && bytes[end - 1] == 0)
+            end--;
+
+        return end >= 4
+            && bytes[end - 4] == (byte)'.'
+            && (bytes[end - 3] | 0x20) == (byte)'e'
+            && (bytes[end - 2] | 0x20) == (byte)'x'
+            && (bytes[end - 1] | 0x20) == (byte)'d';
     }
 
     private static string? ReadGamePath(ResourceHandle* handle)
@@ -137,23 +189,6 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
 
         var path = Encoding.UTF8.GetString(bytes).TrimEnd('\0');
         return path.Length == 0 ? null : path;
-    }
-
-    private static void WriteUnpackedPath(SeFileDescriptor* descriptor, string localPath)
-    {
-        descriptor->FileMode = FileMode.LoadUnpackedResource;
-
-        var pathBuffer = new Span<char>(descriptor->FilePath, FilePathLength);
-        pathBuffer.Clear();
-        localPath.AsSpan().CopyTo(pathBuffer);
-
-        var utf16 = Encoding.Unicode.GetBytes(localPath);
-        var interfaceSize = 0x20 + utf16.Length + 0x16;
-        var interfaceBuffer = stackalloc byte[interfaceSize];
-        var interfaceSpan = new Span<byte>(interfaceBuffer, interfaceSize);
-        interfaceSpan.Clear();
-        utf16.AsSpan().CopyTo(interfaceSpan[FileInterfacePathOffset..]);
-        descriptor->FileInterface = interfaceBuffer;
     }
 
     private void DisposeHook()
@@ -174,25 +209,13 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
 
     private delegate byte ReadSqPackDelegate(
         nint fileHandler,
-        SeFileDescriptor* descriptor,
+        FontReplacementService.SeFileDescriptor* descriptor,
         int priority,
-        bool isSync);
+        [MarshalAs(UnmanagedType.U1)] bool isSync);
 
     private delegate byte ReadFileDelegate(
         nint fileHandler,
-        SeFileDescriptor* descriptor,
+        FontReplacementService.SeFileDescriptor* descriptor,
         int priority,
-        bool isSync);
-
-    [StructLayout(LayoutKind.Explicit, Size = 0x278)]
-    private struct SeFileDescriptor
-    {
-        [FieldOffset(0x00)] public FileMode FileMode;
-
-        [FieldOffset(FileInterfaceOffset)] public void* FileInterface;
-
-        [FieldOffset(ResourceHandleOffset)] public ResourceHandle* ResourceHandle;
-
-        [FieldOffset(FilePathOffset)] public fixed char FilePath[FilePathLength];
-    }
+        [MarshalAs(UnmanagedType.U1)] bool isSync);
 }

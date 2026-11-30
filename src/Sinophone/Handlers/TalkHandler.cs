@@ -680,6 +680,11 @@ public sealed class TalkHandler : IDisposable
 
         _log.Debug("{Event} fired for {Addon} ({ArgType}).",
             eventType, addonName, args.GetType().Name);
+        _log.Debug(
+            "Talk surface: native pages serving={Serving}, claims Talk={Claims}, native text={NativeText}.",
+            NativeUiRuntime.Serving,
+            NativeUiPolicy.Claims(_configuration, NativeComponent.Talk),
+            _configuration.NativeTextMode);
 
         if (!_configuration.Enabled)
         {
