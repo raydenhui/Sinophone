@@ -115,6 +115,19 @@ Console.WriteLine($"artifact {Path.GetFileName(artifactPath)}, game version {art
 Console.WriteLine();
 
 var results = runner.Run();
+
+if (options.GapsOnly)
+{
+    Report.WriteGaps(
+        outputDirectory,
+        options.Variant.ToUpperInvariant(),
+        artifact.GameVersion,
+        options.Language,
+        results);
+    Console.WriteLine($"gap report written to {outputDirectory}");
+    return 0;
+}
+
 Report.Write(
     outputDirectory,
     options.Variant.ToUpperInvariant(),
@@ -123,13 +136,15 @@ Report.Write(
     results,
     runner.Runtime);
 
-Console.WriteLine($"{"component",-16} {"cases",10} {"text",10} {"text %",8} {"id",10} {"id %",8}");
+Console.WriteLine($"{"component",-16} {"cases",9} {"noZh",6} {"text",9} {"text %",8} {"id %",8} {"exact",9} {"exact %",8} {"exactId",9}");
 foreach (var (name, tally) in results.OrderBy(entry => entry.Key, StringComparer.Ordinal))
 {
-    var text = tally.Total == 0 ? 0 : (double)tally.Resolved / tally.Total;
-    var byId = tally.Total == 0 ? 0 : (double)tally.ResolvedById / tally.Total;
+    var text = tally.Translatable == 0 ? "-" : $"{(double)tally.Resolved / tally.Translatable:P1}";
+    var byId = tally.Translatable == 0 ? "-" : $"{(double)tally.ResolvedById / tally.Translatable:P1}";
+    var exact = tally.ExactTotal == 0 ? "-" : $"{(double)tally.Exact / tally.ExactTotal:P1}";
     Console.WriteLine(
-        $"{name,-16} {tally.Total,10:N0} {tally.Resolved,10:N0} {text,8:P1} {tally.ResolvedById,10:N0} {byId,8:P1}");
+        $"{name,-16} {tally.Total,9:N0} {tally.NoChinese,6:N0} {tally.Resolved,9:N0} {text,8} {byId,8} " +
+        $"{tally.Exact,9:N0} {exact,8} {tally.ExactById,9:N0}");
 }
 
 Console.WriteLine();
@@ -166,6 +181,9 @@ internal sealed class Options
     public string DumpBaseUrl { get; private set; } = "https://raw.githubusercontent.com/xivapi/ffxiv-datamining/master";
 
     public bool ListSheets { get; private set; }
+
+    /// <summary>Writes the data-gap report instead of the full coverage report.</summary>
+    public bool GapsOnly { get; private set; }
 
     public bool DryRun { get; private set; }
 
@@ -213,6 +231,9 @@ internal sealed class Options
                 case "--list-sheets":
                     options.ListSheets = true;
                     break;
+                case "--gaps":
+                    options.GapsOnly = true;
+                    break;
                 case "--dry-run":
                     options.DryRun = true;
                     break;
@@ -247,6 +268,9 @@ internal sealed class Options
             Enumerates every string each component can show in one client language, runs it through
             that component's own resolve, and reports how many come back Chinese.
 
+            Text % divides by translatable cases (cases - no Chinese). Exact % is the subset that
+            matches the row's own Chinese; exact by id repeats it on the id path.
+
             Script lines and runtime labels are measured with the English dump only.
 
             --data <dir>       folder with Sinophone.cn.json.gz / Sinophone.tc.json.gz
@@ -259,6 +283,7 @@ internal sealed class Options
             --baseline <file>  write per-component totals only, for a later --gate
             --dump <url>       base URL of the datamining dump (default: xivapi master)
             --list-sheets      print the sheets the map uses, one per line
+            --gaps             write gaps.md and gaps.json for English with no CN/TC text, then exit
             --dry-run          print the downloads that are missing, then stop
             --help             this text
             """);

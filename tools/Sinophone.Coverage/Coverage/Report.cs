@@ -6,6 +6,8 @@ namespace Sinophone.Coverage;
 /// <summary>Writes the per-component coverage report and the JSON the gate compares.</summary>
 internal static class Report
 {
+    private const int DifferenceLimit = 200;
+
     public static void Write(
         string outputDirectory,
         string variant,
@@ -18,7 +20,15 @@ internal static class Report
 
         var components = results.Keys.OrderBy(name => name, StringComparer.Ordinal).ToList();
         var total = results.Values.Sum(tally => tally.Total);
+        var noChinese = results.Values.Sum(tally => tally.NoChinese);
+        var translatable = total - noChinese;
         var resolved = results.Values.Sum(tally => tally.Resolved);
+        var resolvedById = results.Values.Sum(tally => tally.ResolvedById);
+        var exact = results.Values.Sum(tally => tally.Exact);
+        var exactCases = results.Values.Sum(tally => tally.ExactTotal);
+        var exactById = results.Values.Sum(tally => tally.ExactById);
+        var exactByIdCases = results.Values.Sum(tally => tally.ExactByIdTotal);
+        var skipped = results.Values.Sum(tally => tally.Skipped);
 
         var markdown = new StringBuilder();
         markdown.AppendLine("# Translation coverage");
@@ -31,44 +41,276 @@ internal static class Report
         markdown.AppendLine("`Resolve`. Rows with a value the game fills at runtime are counted as cases with game values");
         markdown.AppendLine("substituted. The display half (nodes, overlay, fonts) is not measured.");
         markdown.AppendLine();
-        markdown.AppendLine("`Text` is the lookup as a miss sees it, with the line only. `Id` adds the row id the game");
-        markdown.AppendLine("sometimes passes, which is what separates two lines that share one English string.");
-        markdown.AppendLine();
-        markdown.AppendLine("Labels the game builds itself (`8:00 a.m.`, `Lv. UNKNOWN`) are counted apart as");
-        markdown.AppendLine("**Skipped**, because no dictionary can key them.");
+        markdown.AppendLine("**Text %** divides by translatable cases (`cases - no Chinese`), so a row the CN/TC data");
+        markdown.AppendLine("never localised is a data gap, not a matcher miss. `Text` is the line-only path. `Id %` adds");
+        markdown.AppendLine("the row id or cutscene scene the game sometimes passes.");
         markdown.AppendLine();
         markdown.AppendLine("**Exact** is the subset that also matches the Chinese the data holds once runtime values");
         markdown.AppendLine("are ignored, so a wrong line or a dropped clause shows up even when a translation came back.");
+        markdown.AppendLine("**Exact by id** repeats that check on the id path.");
+        markdown.AppendLine();
+        markdown.AppendLine("**Skipped** counts labels the game builds itself (`8:00 a.m.`, `Lv. UNKNOWN`), because no");
+        markdown.AppendLine("dictionary can key them.");
         markdown.AppendLine();
         markdown.AppendLine(
-            "| Component | Cases | Text | Text coverage | Exact | Exact coverage | Id coverage | Skipped | Top reason for a miss |");
-        markdown.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
+            "| Component | Cases | No Chinese | Skipped | Text | Text % | Exact | Exact % | Id % | Exact by id | Exact-by-id % | Top reason for a miss |");
+        markdown.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
 
         foreach (var name in components)
         {
             var tally = results[name];
-            var coverage = tally.Total == 0 ? 0 : (double)tally.Resolved / tally.Total;
             var topReason = tally.Reasons.OrderByDescending(entry => entry.Value).FirstOrDefault();
             var reason = topReason.Value > 0
                 ? $"{topReason.Key} {topReason.Value:N0}"
                 : tally.NoChinese > 0 ? $"no Chinese {tally.NoChinese:N0}" : "-";
 
-            var byId = tally.Total == 0 ? 0 : (double)tally.ResolvedById / tally.Total;
-            var exact = tally.ExactTotal == 0 ? "-" : $"{(double)tally.Exact / tally.ExactTotal:P1}";
             markdown.AppendLine(
-                $"| {name} | {tally.Total:N0} | {tally.Resolved:N0} | {coverage:P1} | {tally.Exact:N0} | {exact} | " +
-                $"{byId:P1} | {tally.Skipped:N0} | {reason} |");
+                $"| {name} | {tally.Total:N0} | {tally.NoChinese:N0} | {tally.Skipped:N0} | " +
+                $"{tally.Resolved:N0} | {Percent(tally.Resolved, tally.Translatable)} | " +
+                $"{tally.Exact:N0} | {Percent(tally.Exact, tally.ExactTotal)} | " +
+                $"{Percent(tally.ResolvedById, tally.Translatable)} | " +
+                $"{tally.ExactById:N0} | {Percent(tally.ExactById, tally.ExactByIdTotal)} | {reason} |");
         }
 
-        var byIdTotal = results.Values.Sum(tally => tally.ResolvedById);
-        var exactTotal = results.Values.Sum(tally => tally.Exact);
-        var exactCases = results.Values.Sum(tally => tally.ExactTotal);
         markdown.AppendLine(
-            $"| **all** | **{total:N0}** | **{resolved:N0}** | **{(total == 0 ? 0 : (double)resolved / total):P1}** | " +
-            $"**{exactTotal:N0}** | **{(exactCases == 0 ? "-" : $"{(double)exactTotal / exactCases:P1}")}** | " +
-            $"**{(total == 0 ? 0 : (double)byIdTotal / total):P1}** | " +
-            $"**{results.Values.Sum(tally => tally.Skipped):N0}** | |");
+            $"| **all** | **{total:N0}** | **{noChinese:N0}** | **{skipped:N0}** | " +
+            $"**{resolved:N0}** | **{Percent(resolved, translatable)}** | " +
+            $"**{exact:N0}** | **{Percent(exact, exactCases)}** | **{Percent(resolvedById, translatable)}** | " +
+            $"**{exactById:N0}** | **{Percent(exactById, exactByIdCases)}** | |");
         markdown.AppendLine();
+
+        WriteDataGaps(markdown, components, results);
+        WriteDifferences(markdown, components, results);
+        WriteMisses(markdown, components, results);
+        WriteSources(markdown, components, results);
+        WriteReasons(markdown, components, results);
+        WriteDynamicValues(markdown, components, results);
+        WriteNotMeasured(markdown);
+        WriteRuntime(markdown, runtimeOutcomes);
+
+        File.WriteAllText(Path.Combine(outputDirectory, "coverage.md"), markdown.ToString());
+
+        var json = JsonSerializer.Serialize(
+            new
+            {
+                Variant = variant,
+                Language = language,
+                GameVersion = gameVersion,
+                GeneratedAt = DateTimeOffset.Now,
+                Components = results.ToDictionary(
+                    entry => entry.Key,
+                    entry => new
+                    {
+                        entry.Value.Total,
+                        entry.Value.NoChinese,
+                        entry.Value.Skipped,
+                        entry.Value.Translatable,
+                        entry.Value.Resolved,
+                        entry.Value.ResolvedById,
+                        entry.Value.Unresolved,
+                        entry.Value.Exact,
+                        entry.Value.ExactTotal,
+                        entry.Value.ExactById,
+                        entry.Value.ExactByIdTotal,
+                        ByTag = entry.Value.ByTag,
+                        ResolvedByTag = entry.Value.ResolvedByTag,
+                        BySource = entry.Value.BySource.ToDictionary(
+                            source => source.Key,
+                            source => new
+                            {
+                                source.Value.Total,
+                                source.Value.NoChinese,
+                                source.Value.Unresolved,
+                                source.Value.Resolved,
+                                source.Value.Exact,
+                                source.Value.ExactTotal,
+                                source.Value.ExactById,
+                                source.Value.ExactByIdTotal,
+                            }),
+                        Misses = entry.Value.Misses.Select(miss => new
+                        {
+                            Miss = miss.Outcome.ToString(),
+                            miss.Source,
+                            miss.Tags,
+                            miss.Reason,
+                            miss.English,
+                        }),
+                        Differences = entry.Value.Differences.Select(diff => new
+                        {
+                            diff.Expected,
+                            diff.Actual,
+                            Class = DifferenceClass(diff.Expected, diff.Actual),
+                        }),
+                        IdDifferences = entry.Value.IdDifferences.Select(diff => new
+                        {
+                            diff.Expected,
+                            diff.Actual,
+                            Class = DifferenceClass(diff.Expected, diff.Actual),
+                        }),
+                    }),
+                NotMeasured = Sources.All
+                    .Where(source => source.Component.Length == 0)
+                    .Select(source => new
+                    {
+                        Source = source.ToString(),
+                        Reason = source.Reason ?? "(no reason recorded)",
+                    })
+                    .ToArray(),
+            },
+            new JsonSerializerOptions { WriteIndented = true });
+
+        File.WriteAllText(Path.Combine(outputDirectory, "coverage.json"), json);
+    }
+
+    private static void WriteDataGaps(
+        StringBuilder markdown,
+        IReadOnlyList<string> components,
+        Dictionary<string, Tally> results)
+    {
+        markdown.AppendLine("## Data gaps (English with no CN/TC text)");
+        markdown.AppendLine();
+        markdown.AppendLine("These rows are not matcher misses. The official CN/TC data has no text for them.");
+        markdown.AppendLine();
+
+        var any = false;
+        foreach (var name in components)
+        {
+            var misses = results[name].Misses
+                .Where(miss => miss.Outcome == Outcome.NoEnglish)
+                .ToList();
+            if (misses.Count == 0)
+                continue;
+
+            any = true;
+            markdown.AppendLine($"### {name}: {results[name].NoChinese:N0} case(s)");
+            markdown.AppendLine();
+            foreach (var miss in misses.Take(10))
+                markdown.AppendLine($"- {miss.Source}: {OneLine(miss.English)}");
+
+            if (results[name].NoChinese > 10)
+                markdown.AppendLine($"- … and {results[name].NoChinese - 10} more (the JSON holds up to 200 per component)");
+
+            markdown.AppendLine();
+        }
+
+        if (!any)
+        {
+            markdown.AppendLine("None.");
+            markdown.AppendLine();
+        }
+    }
+
+    private static void WriteDifferences(
+        StringBuilder markdown,
+        IReadOnlyList<string> components,
+        Dictionary<string, Tally> results)
+    {
+        foreach (var name in components)
+        {
+            var tally = results[name];
+            WriteDifferenceList(markdown, name, "text path", tally.Differences, tally.ExactTotal - tally.Exact);
+            WriteDifferenceList(markdown, name, "id path", tally.IdDifferences, tally.ExactByIdTotal - tally.ExactById);
+        }
+    }
+
+    private static void WriteDifferenceList(
+        StringBuilder markdown,
+        string name,
+        string path,
+        IReadOnlyList<(string Expected, string Actual)> differences,
+        int total)
+    {
+        if (total <= 0)
+            return;
+
+        markdown.AppendLine($"## {name}: translated but different ({path})");
+        markdown.AppendLine();
+        markdown.AppendLine($"{total:N0} resolved case(s) differ from the row's own Chinese.");
+
+        if (differences.Count == 0)
+        {
+            markdown.AppendLine();
+            return;
+        }
+
+        foreach (var group in differences
+                     .GroupBy(diff => DifferenceClass(diff.Expected, diff.Actual))
+                     .OrderByDescending(group => group.Count()))
+        {
+            markdown.AppendLine();
+            markdown.AppendLine($"**{group.Key}** ({group.Count():N0} sampled):");
+            markdown.AppendLine();
+            foreach (var (expected, actual) in group.Take(10))
+            {
+                markdown.AppendLine($"- data: {OneLine(expected)}");
+                markdown.AppendLine($"  got:  {OneLine(actual)}");
+            }
+        }
+
+        if (total > differences.Count)
+            markdown.AppendLine($"\n… and {total - differences.Count:N0} more (the JSON holds up to {DifferenceLimit} per path).");
+
+        markdown.AppendLine();
+    }
+
+    private static void WriteMisses(
+        StringBuilder markdown,
+        IReadOnlyList<string> components,
+        Dictionary<string, Tally> results)
+    {
+        foreach (var name in components)
+        {
+            var misses = results[name].Misses
+                .Where(miss => miss.Outcome == Outcome.Unresolved)
+                .ToList();
+            if (misses.Count == 0)
+                continue;
+
+            markdown.AppendLine($"## {name}: unresolved misses");
+            markdown.AppendLine();
+
+            foreach (var miss in misses.Take(20))
+                markdown.AppendLine($"- `{miss.Tags}` {miss.Source}: {OneLine(miss.English)}");
+
+            if (results[name].Unresolved > 20)
+                markdown.AppendLine($"- … and {results[name].Unresolved - 20} more (the JSON holds up to 200 per component)");
+
+            markdown.AppendLine();
+        }
+    }
+
+    private static void WriteSources(
+        StringBuilder markdown,
+        IReadOnlyList<string> components,
+        Dictionary<string, Tally> results)
+    {
+        markdown.AppendLine("## By source");
+        markdown.AppendLine();
+        markdown.AppendLine("| Component | Source | Cases | No Chinese | Resolved | Exact | Exact by id |");
+        markdown.AppendLine("| --- | --- | ---: | ---: | ---: | ---: | ---: |");
+
+        foreach (var name in components)
+        {
+            foreach (var (source, tally) in results[name].BySource
+                         .OrderByDescending(entry => entry.Value.Total)
+                         .ThenBy(entry => entry.Key, StringComparer.Ordinal))
+            {
+                markdown.AppendLine(
+                    $"| {name} | {source} | {tally.Total:N0} | {tally.NoChinese:N0} | " +
+                    $"{tally.Resolved:N0} | {tally.Exact:N0} | {tally.ExactById:N0} |");
+            }
+        }
+
+        markdown.AppendLine();
+    }
+
+    private static void WriteReasons(
+        StringBuilder markdown,
+        IReadOnlyList<string> components,
+        Dictionary<string, Tally> results)
+    {
+        if (!results.Values.Any(tally => tally.Reasons.Count > 0))
+            return;
 
         markdown.AppendLine("## Why a shared line was not answered");
         markdown.AppendLine();
@@ -85,6 +327,16 @@ internal static class Report
         }
 
         markdown.AppendLine();
+    }
+
+    private static void WriteDynamicValues(
+        StringBuilder markdown,
+        IReadOnlyList<string> components,
+        Dictionary<string, Tally> results)
+    {
+        if (!results.Values.Any(tally => tally.ByTag.Count > 0))
+            return;
+
         markdown.AppendLine("## By dynamic value");
         markdown.AppendLine();
         markdown.AppendLine("| Component | Value | Cases | Translated | Coverage |");
@@ -96,47 +348,43 @@ internal static class Report
             foreach (var (tag, count) in tally.ByTag.OrderBy(entry => entry.Key, StringComparer.Ordinal))
             {
                 var hit = tally.ResolvedByTag.GetValueOrDefault(tag);
-                markdown.AppendLine($"| {name} | {tag} | {count:N0} | {hit:N0} | {(count == 0 ? 0 : (double)hit / count):P1} |");
+                markdown.AppendLine($"| {name} | {tag} | {count:N0} | {hit:N0} | {Percent(hit, count)} |");
             }
         }
 
         markdown.AppendLine();
+    }
 
-        foreach (var name in components)
-        {
-            var tally = results[name];
-            if (tally.Misses.Count == 0)
-                continue;
+    private static void WriteNotMeasured(StringBuilder markdown)
+    {
+        var sources = Sources.All
+            .Where(source => source.Component.Length == 0)
+            .GroupBy(source => source.ToString())
+            .Select(group => group.First())
+            .OrderBy(source => source.ToString(), StringComparer.Ordinal)
+            .ToList();
 
-            if (tally.Differences.Count > 0)
-            {
-                markdown.AppendLine($"## {name}: translated but different");
-                markdown.AppendLine();
+        if (sources.Count == 0)
+            return;
 
-                foreach (var (expected, actual) in tally.Differences.Take(10))
-                {
-                    markdown.AppendLine($"- data: {OneLine(expected)}");
-                    markdown.AppendLine($"  got:  {OneLine(actual)}");
-                }
+        markdown.AppendLine("## Indexed but not measured");
+        markdown.AppendLine();
+        markdown.AppendLine("Each entry gives the reason it stays English. A surface without a reason is a gap, not a");
+        markdown.AppendLine("decision.");
+        markdown.AppendLine();
+        markdown.AppendLine("| Source | Reason |");
+        markdown.AppendLine("| --- | --- |");
 
-                markdown.AppendLine();
-            }
+        foreach (var source in sources)
+            markdown.AppendLine($"| {source} | {source.Reason ?? "(no reason recorded)"} |");
 
-            markdown.AppendLine($"## {name}: misses");
-            markdown.AppendLine();
+        markdown.AppendLine();
+    }
 
-            foreach (var miss in tally.Misses.Take(20))
-            {
-                var english = OneLine(miss.English);
-                markdown.AppendLine($"- `{miss.Outcome}` `{miss.Tags}` {miss.Source}: {english}");
-            }
-
-            if (tally.Misses.Count > 20)
-                markdown.AppendLine($"- … and {tally.Misses.Count - 20} more (the JSON holds up to 200 per component)");
-
-            markdown.AppendLine();
-        }
-
+    private static void WriteRuntime(
+        StringBuilder markdown,
+        IReadOnlyList<Runner.RuntimeOutcome> runtimeOutcomes)
+    {
         markdown.AppendLine("## Runtime-built text");
         markdown.AppendLine();
         markdown.AppendLine("Text the game assembles, with values chosen in `RuntimeCases.cs`. A line marked `must`");
@@ -149,7 +397,7 @@ internal static class Report
 
         markdown.AppendLine(
             $"{translated:N0} of {must.Count:N0} runtime-built lines translate " +
-            $"({(must.Count == 0 ? 0 : (double)translated / must.Count):P1}). " +
+            $"({Percent(translated, must.Count)}). " +
             $"{labels.Count:N0} client labels checked, expected to stay English.");
 
         markdown.AppendLine();
@@ -183,39 +431,80 @@ internal static class Report
         }
 
         markdown.AppendLine();
+    }
 
-        File.WriteAllText(Path.Combine(outputDirectory, "coverage.md"), markdown.ToString());
+    /// <summary>
+    /// Writes the English rows that have no CN/TC text. This is the report for issue #253: it names
+    /// the sheet, row, and slot so a data gap can be triaged without the game.
+    /// </summary>
+    public static void WriteGaps(
+        string outputDirectory,
+        string variant,
+        string gameVersion,
+        string language,
+        Dictionary<string, Tally> results)
+    {
+        Directory.CreateDirectory(outputDirectory);
+
+        var gaps = results.Values
+            .SelectMany(tally => tally.Gaps)
+            .OrderBy(gap => gap.Sheet, StringComparer.Ordinal)
+            .ThenBy(gap => gap.RowId)
+            .ThenBy(gap => gap.Slot)
+            .ToList();
+
+        var markdown = new StringBuilder();
+        markdown.AppendLine("# Dialogue data gaps");
+        markdown.AppendLine();
+        markdown.AppendLine(
+            $"Variant **{variant}**, client language **{language}**, artifact game version " +
+            $"**{gameVersion}**, generated {DateTime.Now:yyyy-MM-dd HH:mm}.");
+        markdown.AppendLine();
+        markdown.AppendLine("Each row has English text but no CN/TC text. These are not matcher misses.");
+        markdown.AppendLine();
+        markdown.AppendLine("| Component | Sheet | Field | Row | Slot | English |");
+        markdown.AppendLine("| --- | --- | --- | ---: | ---: | --- |");
+
+        foreach (var gap in gaps)
+        {
+            markdown.AppendLine(
+                $"| {gap.Component} | {gap.Sheet} | {gap.Field} | {gap.RowId} | {gap.Slot} | " +
+                $"{OneLine(gap.English)} |");
+        }
+
+        if (gaps.Count == 0)
+            markdown.AppendLine("| — | — | — | — | — | None. |");
+
+        File.WriteAllText(Path.Combine(outputDirectory, "gaps.md"), markdown.ToString());
 
         var json = JsonSerializer.Serialize(
             new
             {
                 Variant = variant,
+                Language = language,
                 GameVersion = gameVersion,
                 GeneratedAt = DateTimeOffset.Now,
-                Components = results.ToDictionary(
-                    entry => entry.Key,
-                    entry => new
-                    {
-                        entry.Value.Total,
-                        entry.Value.Resolved,
-                        entry.Value.ResolvedById,
-                        entry.Value.NoChinese,
-                        ByTag = entry.Value.ByTag,
-                        ResolvedByTag = entry.Value.ResolvedByTag,
-                        Misses = entry.Value.Misses.Select(miss => new
-                        {
-                            Miss = miss.Outcome.ToString(),
-                            miss.Source,
-                            miss.Tags,
-                            miss.Reason,
-                            miss.English,
-                        }),
-                    }),
+                Gaps = gaps,
             },
             new JsonSerializerOptions { WriteIndented = true });
 
-        File.WriteAllText(Path.Combine(outputDirectory, "coverage.json"), json);
+        File.WriteAllText(Path.Combine(outputDirectory, "gaps.json"), json);
     }
+
+    /// <summary>
+    /// How a resolved line differs from the row's own Chinese. A macro in the expected text and a
+    /// filled value in the result is the harness, not a wrong line.
+    /// </summary>
+    internal static string DifferenceClass(string expected, string actual)
+    {
+        if (expected.Contains('<') != actual.Contains('<'))
+            return "runtime value or macro";
+
+        return "different line";
+    }
+
+    private static string Percent(int value, int total)
+        => total <= 0 ? "-" : $"{(double)value / total:P1}";
 
     /// <summary>
     /// Writes the totals only, which is small enough to keep in the repository and is what the gate
@@ -233,9 +522,15 @@ internal static class Report
                     entry => new
                     {
                         entry.Value.Total,
+                        entry.Value.NoChinese,
+                        entry.Value.Skipped,
+                        entry.Value.Translatable,
                         entry.Value.Resolved,
                         entry.Value.ResolvedById,
-                        entry.Value.Skipped,
+                        entry.Value.Exact,
+                        entry.Value.ExactTotal,
+                        entry.Value.ExactById,
+                        entry.Value.ExactByIdTotal,
                     }),
             },
             new JsonSerializerOptions { WriteIndented = true });
@@ -243,7 +538,10 @@ internal static class Report
         File.WriteAllText(path, json);
     }
 
-    /// <summary>Fails when a component translates fewer cases than the baseline did.</summary>
+    /// <summary>
+    /// Fails when a component translates fewer cases, or picks more wrong lines, than the baseline.
+    /// The exact counters are optional so an older baseline still gates the text and id counts.
+    /// </summary>
     public static int Gate(string baselinePath, Dictionary<string, Tally> results)
     {
         using var baseline = JsonDocument.Parse(File.ReadAllText(baselinePath));
@@ -273,6 +571,19 @@ internal static class Report
             if (tally.ResolvedById < beforeById)
             {
                 Console.Error.WriteLine($"GATE {entry.Name}: id {tally.ResolvedById:N0}, baseline {beforeById:N0}.");
+                failures++;
+            }
+
+            if (entry.Value.TryGetProperty("Exact", out var exact) && tally.Exact < exact.GetInt32())
+            {
+                Console.Error.WriteLine($"GATE {entry.Name}: exact {tally.Exact:N0}, baseline {exact.GetInt32():N0}.");
+                failures++;
+            }
+
+            if (entry.Value.TryGetProperty("ExactById", out var exactById) && tally.ExactById < exactById.GetInt32())
+            {
+                Console.Error.WriteLine(
+                    $"GATE {entry.Name}: exact by id {tally.ExactById:N0}, baseline {exactById.GetInt32():N0}.");
                 failures++;
             }
         }
