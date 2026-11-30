@@ -60,7 +60,7 @@ Sinophone.DataPrep --native
         v
 Sinophone.native.<variant>.json.gz
         |
-        +--> NativeSheetIndex (sheet, row, offset -> Chinese)
+        +--> NativeSheetIndex (sheet, row, column index -> Chinese)
         |
         +--> NativePageBuilder (target EXH + original EXD page + pack)
                     |
@@ -82,7 +82,7 @@ The pack is one gzipped JSON file per variant.
 
 ```json
 {
-  "FormatVersion": 1,
+  "FormatVersion": 2,
   "Language": "CN",
   "GeneratedAt": "2026-11-30T00:00:00Z",
   "GameVersion": "7.5",
@@ -90,9 +90,9 @@ The pack is one gzipped JSON file per variant.
   "Sheets": {
     "DefaultTalk": {
       "Columns": [
-        { "Offset": 20, "Name": "Text[0]" },
-        { "Offset": 21, "Name": "Text[1]" },
-        { "Offset": 22, "Name": "Text[2]" }
+        { "Index": 20, "Name": "Text[0]" },
+        { "Index": 21, "Name": "Text[1]" },
+        { "Index": 22, "Name": "Text[2]" }
       ],
       "Rows": {
         "589840": ["……喂，你知道吗？", "", ""]
@@ -111,10 +111,15 @@ The pack is one gzipped JSON file per variant.
 }
 ```
 
-The column offsets come from the first row of the datamining CSV, the `key,offset,...` row. The
-fourth row gives each column type, so the tool takes only `str` and `string` columns. The `#` row
-gives the name used in logs and in the coverage report. A column is protected when the sheet is on
-the protection list; protected columns are not written.
+The column indices come from the first row of the datamining CSV, the `key,0,1,...` row. That
+number is the column's position in the sheet, not its byte offset; only the live EXH knows the
+byte offset, which is a different number as soon as a column before it is wider than one byte.
+The page builder matches each pack column to the live EXH string column by index and writes at the
+EXH offset.
+
+The fourth row gives each column type, so the tool takes only `str` and `string` columns. The `#`
+row gives the name used in logs and in the coverage report. A column is protected when the sheet
+is on the protection list; protected columns are not written.
 
 A cell is the CSV text as it stands. `0` and an empty field mean "no translation here", so the
 page keeps the original text. A cell with `<hex:...>` is decoded to bytes at build time. Textual
@@ -130,6 +135,14 @@ An EXH file describes a sheet: fixed row size, string-column offsets, page table
 table. An EXD file holds the rows. A row is a fixed part plus a string pool. Each string column has
 a pointer into the pool.
 
+A page table entry holds the page's first row id and its row count. The game names the page file
+after the first row id, `exd/<sheet>_<start id>_<language>.exd`, so that id is also the number the
+reader asks for. The second field is only the row count and never a file number.
+
+A sheet whose language table holds only `none` (for example `Map` and `TerritoryType`) has no
+language variants. Its page file drops the language part: `exd/<sheet>_<start id>.exd`. The cache
+must use the same name the game asks for, or the redirect never matches.
+
 The builder copies the fixed part byte for byte. For each string column it finds the original
 string, and if the pack has a translation, it encodes the translation and writes a new pointer and
 pool entry. Every other byte stays. It then rebuilds the EXD row table and body.
@@ -139,12 +152,19 @@ Rules:
 - Only string columns named in the pack are touched.
 - A protected column is never touched.
 - A macro the converter cannot encode, or a malformed row, is left original and counted.
-- If the source EXH and target EXH disagree on a string offset, the sheet is skipped.
+- A pack column that is not a string column in the target EXH is refused, and the sheet is skipped.
+  A game patch that adds a column therefore drops the sheet instead of writing the wrong cell.
 - A page that does not parse is served original.
 - A page with no changed cell is served as it was.
 
 The pack is built against a game version. A game patch changes the EXH signature; the builder
 detects the mismatch and skips the sheet until the pack is rebuilt.
+
+The redirect points the game's file descriptor at the prepared page for one read and puts the
+descriptor's mode, interface pointer, and path back before returning. The descriptor belongs to
+the game's file thread and outlives the call, so a pointer to the caller's stack frame must not
+stay in it. A dirty descriptor makes later reads use the wrong path, which shows as English text
+and a long zone load.
 
 ## Cache and restart
 
@@ -281,7 +301,7 @@ src/Sinophone.Native/
   NativeProtection.cs        sheets and columns the builder never writes
   NativeTextEncoder.cs       CSV text -> SeString bytes
   NativeSeString.cs          payload length validation
-  NativeSheetIndex.cs        (sheet, row, offset) -> text
+  NativeSheetIndex.cs        (sheet, row, column index) -> text
   NativePack.cs              load/save/hash
   ExhSchema.cs               EXH reader
   ExdFile.cs                 EXD reader/builder

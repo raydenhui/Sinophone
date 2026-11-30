@@ -30,7 +30,8 @@ public sealed record NativePageStatus(
 /// </remarks>
 public sealed class NativePageService : IDisposable
 {
-    private const int FormatVersion = 2;
+    // Bump when the page bytes or the page file names change, so a stale cache is rebuilt.
+    private const int FormatVersion = 3;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -122,7 +123,10 @@ public sealed class NativePageService : IDisposable
         _packStore.EnsureLoaded();
         if (!_packStore.IsLoaded)
         {
-            if (Status.PackLoaded || !string.Equals(Status.Message, _packStore.Status, StringComparison.Ordinal))
+            // An early hook serves the prepared cache while the pack finishes loading. Keep the
+            // serving status instead of replacing it with the pack's loading message.
+            if (_hook is null
+                && (Status.PackLoaded || !string.Equals(Status.Message, _packStore.Status, StringComparison.Ordinal)))
             {
                 SetStatus(new NativePageStatus(
                     true,
@@ -199,6 +203,47 @@ public sealed class NativePageService : IDisposable
                 CacheDirectory(key),
                 null));
         }
+    }
+
+    /// <summary>
+    /// Installs the file hook during plugin load, before the game reads its sheets. The game reads
+    /// some sheets at startup, so a hook installed on the first tick arrives too late for them.
+    /// This only needs the pack file's hash to find the prepared cache; the pack still loads on a
+    /// worker as usual.
+    /// </summary>
+    public void InstallEarly()
+    {
+        if (_disposed || !_configuration.Enabled || !_configuration.NativeUiEnabled)
+            return;
+
+        if (_packStore.Artifact is not null)
+            return;
+
+        var rules = NativeUiPolicy.EnabledRules(_configuration);
+        if (rules.Count == 0)
+            return;
+
+        var hash = _packStore.HashOfFile();
+        if (hash.Length == 0)
+            return;
+
+        _lastPackHash = hash;
+        _keyDirty = false;
+        _lastKey = string.Empty;
+
+        var key = BuildKey(rules, hash);
+        _lastKey = key;
+
+        var cache = new NativePageCache(CacheDirectory(key));
+        if (!File.Exists(ManifestPath(cache)))
+        {
+            _log.Debug("Native pages: no prepared cache at load; the first tick will prepare one.");
+            return;
+        }
+
+        _attemptedKey = key;
+        Enable(key, cache, rules);
+        _log.Debug("Native pages: installed the early hook at plugin load from the prepared cache.");
     }
 
     /// <summary>Marks the current key stale after a settings change.</summary>
@@ -349,12 +394,13 @@ public sealed class NativePageService : IDisposable
             }
 
             var mode = rule.Mode(_configuration);
+            var suffix = schema.PageSuffix(language);
             var set = NativePageSetBuilder.Build(
                 rule.Sheet,
                 language,
                 schema,
                 sheet,
-                page => _dataManager.GameData.GetFile($"exd/{rule.Sheet}_{page}_{language}.exd")?.Data,
+                page => _dataManager.GameData.GetFile($"exd/{rule.Sheet}_{page}{suffix}.exd")?.Data,
                 mode,
                 (string text, out byte[] bytes, out NativeTextEncodeError error) =>
                     LuminaMacroEncoder.TryEncode(
@@ -461,6 +507,9 @@ public sealed class NativePageService : IDisposable
             result = new PrepareResult(string.Empty, 0, 0, ex.Message, [], []);
         }
 
+        if (result.Skipped.Count > 0)
+            _log.Info("Native pages: skipped {Count}: {Skipped}", result.Skipped.Count, string.Join("; ", result.Skipped.Take(12)));
+
         if (result.Pages == 0)
         {
             _log.Warning("Native pages: {Error}", result.Error);
@@ -479,8 +528,6 @@ public sealed class NativePageService : IDisposable
         Enable(key, new NativePageCache(CacheDirectory(key)), rules);
 
         _log.Info("Native pages: prepared {Sheets} sheet(s), {Pages} page(s).", result.Sheets, result.Pages);
-        if (result.Skipped.Count > 0)
-            _log.Info("Native pages: skipped {Count}: {Skipped}", result.Skipped.Count, string.Join("; ", result.Skipped.Take(12)));
 
         SetStatus(Status with
         {
@@ -541,6 +588,7 @@ public sealed class NativePageService : IDisposable
 
         NativeUiRuntime.SetServed(served);
         NativeUiRuntime.Serving = true;
+        _log.Info("Native pages: serving components {Components}.", string.Join(", ", served));
         PublishStatus(rules, cache, serving: true);
     }
 
@@ -619,7 +667,7 @@ public sealed class NativePageService : IDisposable
         => _pluginInterface.InstalledPlugins.Any(plugin =>
             plugin.IsLoaded && string.Equals(plugin.InternalName, "Gubal", StringComparison.OrdinalIgnoreCase));
 
-    private string BuildKey(IReadOnlyList<NativeSheetRule> rules)
+    private string BuildKey(IReadOnlyList<NativeSheetRule> rules, string? hash = null)
     {
         var parts = rules
             .Select(rule => NativeSheetFilter.CachePart(rule, rule.Mode(_configuration)))
@@ -628,7 +676,7 @@ public sealed class NativePageService : IDisposable
         var baseKey = NativePageCacheKey.Build(
             GameVersion(),
             _configuration.Variant.ToString(),
-            _packStore.Hash,
+            hash ?? _packStore.Hash,
             FormatVersion,
             parts);
 

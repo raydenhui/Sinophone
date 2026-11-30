@@ -22,9 +22,9 @@ public sealed class NativeSheetIndex
         foreach (var (name, sheet) in artifact.Sheets)
         {
             var columns = sheet.Columns ?? [];
-            var byOffset = new Dictionary<int, int>(columns.Length);
+            var byColumn = new Dictionary<int, int>(columns.Length);
             for (var i = 0; i < columns.Length; i++)
-                byOffset.TryAdd(columns[i].Offset, i);
+                byColumn.TryAdd(columns[i].Index, i);
 
             var byName = new Dictionary<string, int>(StringComparer.Ordinal);
             for (var i = 0; i < columns.Length; i++)
@@ -37,7 +37,7 @@ public sealed class NativeSheetIndex
                     rows[rowId] = values;
             }
 
-            sheets[name] = new SheetEntry(columns, byOffset, byName, rows);
+            sheets[name] = new SheetEntry(columns, byColumn, byName, rows);
         }
 
         return new NativeSheetIndex(sheets);
@@ -53,11 +53,11 @@ public sealed class NativeSheetIndex
     public IReadOnlyList<NativeColumn> Columns(string sheet)
         => _sheets.TryGetValue(sheet, out var entry) ? entry.Columns : [];
 
-    public bool TryGet(string sheet, uint rowId, int offset, out string text)
+    public bool TryGet(string sheet, uint rowId, int columnIndex, out string text)
     {
         text = string.Empty;
         if (!_sheets.TryGetValue(sheet, out var entry)
-            || !entry.ByOffset.TryGetValue(offset, out var index)
+            || !entry.ByColumn.TryGetValue(columnIndex, out var index)
             || !entry.Rows.TryGetValue(rowId, out var values)
             || index < 0
             || index >= values.Length)
@@ -97,7 +97,7 @@ public sealed class NativeSheetIndex
 
     private sealed record SheetEntry(
         NativeColumn[] Columns,
-        Dictionary<int, int> ByOffset,
+        Dictionary<int, int> ByColumn,
         Dictionary<string, int> ByName,
         Dictionary<uint, string[]> Rows);
 }

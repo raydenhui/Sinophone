@@ -53,10 +53,10 @@ public static class ExdPageBuilder
         {
             foreach (var column in sheet.Columns)
             {
-                if (!schema.HasOffset(column.Offset))
+                if (!schema.HasColumnIndex(column.Index))
                 {
                     throw new NativeFormatException(
-                        $"Pack column offset {column.Offset} is not a string column in the target sheet.");
+                        $"Pack column index {column.Index} is not a string column in the target sheet.");
                 }
             }
 
@@ -67,9 +67,9 @@ public static class ExdPageBuilder
             var kept = 0;
             var skipped = 0;
 
-            var columnIndexByOffset = new Dictionary<int, int>(sheet.Columns.Length);
+            var columnIndexByExhIndex = new Dictionary<int, int>(sheet.Columns.Length);
             for (var i = 0; i < sheet.Columns.Length; i++)
-                columnIndexByOffset[sheet.Columns[i].Offset] = i;
+                columnIndexByExhIndex[sheet.Columns[i].Index] = i;
 
             foreach (var row in page.Rows)
             {
@@ -102,7 +102,7 @@ public static class ExdPageBuilder
                     var originalText = sourcePool.Slice((int)pointer, terminator).ToArray();
                     var replacement = originalText;
 
-                    if (columnIndexByOffset.TryGetValue(column.Offset, out var columnIndex)
+                    if (columnIndexByExhIndex.TryGetValue(column.Index, out var columnIndex)
                         && values is not null
                         && columnIndex < values.Length
                         && !string.IsNullOrEmpty(values[columnIndex]))

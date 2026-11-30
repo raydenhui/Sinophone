@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -20,6 +21,7 @@ public sealed class NativePackStore : IDisposable
     private string _hash = string.Empty;
     private string _status = "Native pack not loaded.";
     private DateTime _nextAttempt = DateTime.MinValue;
+    private string _lastError = string.Empty;
     private bool _disposed;
 
     public NativePackStore(Configuration configuration, string pluginConfigDirectory, IPluginLog log)
@@ -47,6 +49,27 @@ public sealed class NativePackStore : IDisposable
         => variant == ChineseVariant.Traditional
             ? "Sinophone.native.tc.json.gz"
             : "Sinophone.native.cn.json.gz";
+
+    /// <summary>
+    /// The pack file's SHA-256, or an empty string when the file is missing. Reads the file in
+    /// a stream so a plugin load can find the prepared cache before the pack finishes loading.
+    /// </summary>
+    public string HashOfFile()
+    {
+        var path = PackPath;
+        try
+        {
+            if (!File.Exists(path))
+                return string.Empty;
+
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
 
     /// <summary>Starts loading the pack when the variant changed or the first load failed.</summary>
     public void EnsureLoaded()
@@ -83,6 +106,7 @@ public sealed class NativePackStore : IDisposable
             _index = null;
             _hash = string.Empty;
             _nextAttempt = DateTime.MinValue;
+            _lastError = string.Empty;
             _status = "Native pack will be reloaded.";
         }
     }
@@ -112,9 +136,19 @@ public sealed class NativePackStore : IDisposable
             Volatile.Write(ref _index, null);
             Volatile.Write(ref _hash, string.Empty);
             Volatile.Write(ref _status, load.Error);
-            _log.Warning("Native pack: {Error}", load.Error);
+
+            // The pack is retried every few seconds, so a missing or bad file must not warn
+            // on every attempt. Only a new reason is worth a line.
+            if (!string.Equals(_lastError, load.Error, StringComparison.Ordinal))
+            {
+                _lastError = load.Error;
+                _log.Warning("Native pack: {Error}", load.Error);
+            }
+
             return;
         }
+
+        _lastError = string.Empty;
 
         Volatile.Write(ref _artifact, load.Artifact);
         Volatile.Write(ref _index, load.Index);

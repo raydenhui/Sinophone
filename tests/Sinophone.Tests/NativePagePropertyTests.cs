@@ -10,6 +10,7 @@ namespace Sinophone.Tests;
 public class NativePagePropertyTests
 {
     private static readonly int[] Offsets = [0, 4];
+    private static readonly int[] Columns = [0, 1];
 
     [Fact]
     public void PatchedPagesRoundTripEveryCell()
@@ -42,7 +43,7 @@ public class NativePagePropertyTests
 
             var page = NativeTestData.BuildExd(rows);
             var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, Offsets, [(100, 0)], 1));
-            var pack = NativeTestData.BuildPack("Sheet", Offsets, values);
+            var pack = NativeTestData.BuildPack("Sheet", Columns, values);
 
             var result = ExdPageBuilder.Patch(page, schema, pack.Sheets["Sheet"]);
 

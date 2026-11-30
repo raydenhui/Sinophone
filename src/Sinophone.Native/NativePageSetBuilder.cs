@@ -19,7 +19,9 @@ public sealed class NativePageSetResult
 }
 
 /// <summary>
-/// Builds every page of one sheet and gives each one the game path it replaces.
+/// Builds every page of one sheet and gives each one the game path it replaces. An EXD file is
+/// named after the page's first row id, <c>exd/&lt;sheet&gt;_&lt;start id&gt;_&lt;lang&gt;.exd</c>.
+/// A sheet with no language variants drops the language part, <c>exd/&lt;sheet&gt;_&lt;start id&gt;.exd</c>.
 /// </summary>
 /// <remarks>
 /// The caller supplies the original page bytes. This keeps the file reader out of the rule:
@@ -40,10 +42,11 @@ public static class NativePageSetBuilder
         var missing = 0;
         var changed = 0;
         var skipped = 0;
+        var suffix = schema.PageSuffix(language);
 
         foreach (var page in schema.Pages)
         {
-            var original = readPage(page.Index);
+            var original = readPage(page.StartId);
             if (original is null)
             {
                 missing++;
@@ -57,7 +60,7 @@ public static class NativePageSetBuilder
             skipped += result.SkippedCells;
 
             pages.Add(new NativePreparedPage(
-                $"exd/{sheetName}_{page.Index}_{language}.exd",
+                $"exd/{sheetName}_{page.StartId}{suffix}.exd",
                 result.Data,
                 result));
         }
