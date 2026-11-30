@@ -11,14 +11,16 @@ The 1.0.0 definition, in the project's own words:
 - The major text that carries quest and game-story content has a translation component.
 
 Status: in progress. Scope reviewed 2026-11-27 against the code. Coverage numbers below come from
-the TC artifact and the coverage run of 2026-11-27 against the current `data` release.
+the TC artifact and the coverage run of 2026-11-30 against the current `data` release.
 
 ## 1. Story coverage
 
 The matcher is close to done; the surfaces are not. Measured coverage: battle talk, chat bubbles,
-item name, and nameplates 100 %, talk 99.3 %, selection 99.1 %, runtime-built text 98.8 %, script
-lines 97.2 % with every miss classified. Runtime text is below the 99 % gate: the 12 misses are
-7 player-name lines and 5 Addon prompts that splice a value into a gap.
+item name, and nameplates 100 %; talk 100 % of translatable lines (195 CN/TC data gaps); selection
+99.2 %; runtime-built text 98.8 %; script lines 97.2 % with every miss classified. Exact coverage
+is lower where the English repeats: battle talk 90.9 % on the text path (98.6 % by id), talk 97.5 %
+(99.9 % by id), selection 83.7 %. Runtime text is below the 99 % gate: the 12 misses are 7
+player-name lines and 5 Addon prompts that splice a value into a gap.
 
 ### Required for 1.0
 
@@ -36,19 +38,20 @@ lines 97.2 % with every miss classified. Runtime text is below the 99 % gate: th
 - [ ] **Duty story text.** `ContentTalk`, `InstanceContentTextData`, and battle talk in all three
       styles (plain, image, sound) are implemented. The remaining check is a queued line and a line
       that arrives while another is on screen.
-- [ ] **Every sheet in `Sources.cs` that is shown by nobody** gets a written reason to stay English:
-      `Warp`, `CSBonusTextData`, `GoldSaucerTextData`, `MKDLore.Name`. `GimmickBill` is already a
-      Talk source through `TalkEventReader`.
-- [ ] **`EventItem` names in the item tooltip.** The rows are indexed, measured, and served by the
-      store; the tooltip handler returns 0 for an event id, so event and key items stay English in
-      native mode. Resolve `Item` first, then `EventItem`, and use `EventItem` for the English
-      bracket.
+- [x] **Every sheet in `Sources.cs` that is shown by nobody** has a written reason to stay English:
+      `CSBonusTextData`, `GoldSaucerTextData`, and `MKDLore.Name`. `Warp` is now measured as a
+      selection source, and `GimmickBill` as a Talk source.
+- [ ] **`EventItem` names in the item tooltip.** The rows are indexed and served by the store; the
+      tooltip handler returns 0 for an event id, so event and key items stay English in native
+      mode. The coverage tool no longer counts them as an `Item` surface, because the handler skips
+      them. Resolve `Item` first, then `EventItem`, and use `EventItem` for the English bracket.
 - [ ] **One representative story and duty sample** played with Debug logs, and every miss in that
       log triaged into fixed, `ambiguous: no speaker`, or `client label`. Two to three hours of
       story and duty content replaces a full expansion run.
 - [ ] **Coverage gate.** Script lines at least 97 %, talk and selection at least 99 %, and `-Gate`
-      clean against the committed baseline. Runtime-built text is 98.8 %: triage its 12 misses
-      before the gate can pass.
+      clean against the committed baseline. The gate now also checks exact coverage, so a
+      wrong-line regression fails even when the resolved count is flat. Runtime-built text is
+      98.8 %: triage its 12 misses before the gate can pass.
 
 ### Gate
 

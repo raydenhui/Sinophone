@@ -15,13 +15,16 @@ internal enum SourceKind
 
 /// <summary>One sheet field that some surface reads, and the component that shows it.</summary>
 /// <param name="Component">Empty when the sheet is indexed but no handler shows it.</param>
+/// <param name="Reason">Why an indexed sheet with no component stays English. Required when
+/// <paramref name="Component"/> is empty, so the report cannot hide a forgotten surface.</param>
 internal sealed record Source(
     string Component,
     string Sheet,
     string Field,
     bool IsName,
     SourceKind Kind,
-    string? EnColumnName = null)
+    string? EnColumnName = null,
+    string? Reason = null)
 {
     /// <summary>
     /// Column in the English dump. It differs from <see cref="Field"/> where the datamining dump
@@ -40,10 +43,11 @@ internal static class Sources
 {
     public static readonly Source[] All =
     [
-        // Talk window, overlay or native.
+        // Talk window, overlay or native. Addon is a selection prompt, not a Talk line; counting
+        // it here made Talk 42% Addon rows and hid the real dialogue number.
         new("Talk", "DefaultTalk", "Text", false, SourceKind.TalkRow),
         new("Talk", "GimmickTalk", "Message", false, SourceKind.TalkRow),
-        new("Talk", "Addon", "Text", false, SourceKind.TalkRow),
+        new("Talk", "GimmickBill", "Text", false, SourceKind.TalkRow),
         new("Talk", "GuildleveAssignmentTalk", "Talk", false, SourceKind.TalkRow),
         new("Talk", "CraftLeveTalk", "Talk", false, SourceKind.TalkRow),
         new("Talk", "GimmickYesNo", "Message", false, SourceKind.TalkRow),
@@ -73,6 +77,7 @@ internal static class Sources
 
         // Selection dialogs.
         new("Selection", "Addon", "Text", false, SourceKind.SelectionAddon),
+        new("Selection", "Warp", "Question", false, SourceKind.SelectionAddon),
         new("Selection", "GimmickYesNo", "YesButton", false, SourceKind.SelectionAddon),
         new("Selection", "GimmickYesNo", "NoButton", false, SourceKind.SelectionAddon),
         new("Selection", "GoldSaucerTalk", "ChoicesText", false, SourceKind.SelectionAddon),
@@ -83,16 +88,20 @@ internal static class Sources
         new("Nameplates", "EObjName", "Singular", true, SourceKind.Name),
         new("Nameplates", "SnipeTalkName", "Name", true, SourceKind.Name),
 
-        // Item name.
+        // Item name. EventItem ids are skipped by ItemNameHandler (>= 2,000,000), so measuring them
+        // here only inflated the surface.
         new("Item name", "Item", "Name", true, SourceKind.Item),
-        new("Item name", "EventItem", "Singular", true, SourceKind.Item),
 
-        // Indexed, but no handler shows these yet. The report lists them so the map stays honest.
-        new("", "Warp", "Question", false, SourceKind.TalkRow),
-        new("", "CSBonusTextData", "Text", false, SourceKind.TalkRow),
-        new("", "GoldSaucerTextData", "Text", false, SourceKind.TalkRow),
-        new("", "GimmickBill", "Text", false, SourceKind.TalkRow),
-        new("", "MKDLore", "Name", true, SourceKind.Name),
+        // Indexed, but no handler shows these. Each needs a written reason so the report cannot
+        // quietly count a forgotten surface as covered.
+        new("", "EventItem", "Singular", true, SourceKind.Item,
+            Reason: "Indexed for the name lookup; the item tooltip skips event ids (>= 2,000,000)."),
+        new("", "CSBonusTextData", "Text", false, SourceKind.TalkRow,
+            Reason: "Content bonus banner text; no covered surface watches it for 1.0."),
+        new("", "GoldSaucerTextData", "Text", false, SourceKind.TalkRow,
+            Reason: "Gold Saucer course names; the surface is not covered for 1.0."),
+        new("", "MKDLore", "Name", true, SourceKind.Name,
+            Reason: "Occult Crescent lore names; no surface shows them."),
     ];
 
     /// <summary>Distinct sheet and field pairs, one descriptor each.</summary>

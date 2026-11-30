@@ -90,14 +90,16 @@ pwsh -File scripts/Test-Coverage.ps1 -Variant cn      # simplified data
 pwsh -File scripts/Test-Coverage.ps1 -Language ja     # measure the sheet text a JP client shows
 pwsh -File scripts/Test-Coverage.ps1 -Gate tools/Sinophone.Coverage/coverage-baseline.json
 pwsh -File scripts/Test-Coverage.ps1 -Baseline tools/Sinophone.Coverage/coverage-baseline.json
+pwsh -File scripts/Test-Coverage.ps1 -Gaps -Variant tc
 ```
 
 It writes `coverage.md` and `coverage.json` next to the artifacts. What it does:
 
 - Loads the text side of each sheet from the xivapi/ffxiv-datamining CSVs, downloaded once and
   cached, so the store can be built without the game. `tools/Sinophone.Coverage/Coverage/Sources.cs`
-  says which sheet feeds which component; a sheet that gains a handler has to gain a line there or
-  the report counts it under "shown by nobody".
+  says which sheet feeds which component; a sheet that gains a handler has to gain a line there.
+  A sheet with no component is listed under "indexed but not measured" and must give a reason, or
+  the report treats it as a forgotten surface.
 - Measures one client language at a time. `-Language` defaults to `en`; `ja`, `de`, and `fr` measure
   the sheet text that client shows. Script lines stay keyed on the English dump, so a run in
   another language covers the sheet surfaces only, and the report names the language it measured.
@@ -105,10 +107,21 @@ It writes `coverage.md` and `coverage.json` next to the artifacts. What it does:
   plus every script-dump key.
 - Runs each one through that component's own `Resolve`, not a copy of it. The display half is not
   measured: no node, overlay, or font is involved.
-- Reports two numbers per component. **Text** is the lookup as a miss sees it, with the line alone.
+- Reports four numbers per component. **Text** is the lookup as a miss sees it, with the line alone.
   **Id** adds the row id the game sometimes passes, which is what separates two lines that share one
-  English string. For a `VOICEMAN` key the id column also carries the scene number from the key,
-  because that is what the game reads out of the cutscene path when the line plays in one.
+  English string. **Exact** checks the returned Chinese against the row's own Chinese; **Exact by
+  id** repeats it on the id path. For a `VOICEMAN` key the id column also carries the scene number
+  from the key, because that is what the game reads out of the cutscene path when the line plays in
+  one.
+- Divides `Text %` and `Id %` by translatable cases (`cases - no Chinese`). A row the CN/TC data
+  never localised is a data gap, not a matcher miss. The report lists those rows apart.
+- Lists every indexed sheet with no component, with the reason it stays English. A missing reason
+  is a gap, not a decision.
+- Writes `gaps.md` and `gaps.json` with `-Gaps`: every English row with no CN/TC text, named by
+  sheet, row, and slot. This is the data-gap report for #253, and it runs offline.
+- Writes a per-source table, so a miss can be traced to a sheet rather than to a component total.
+  The JSON carries the differences for both paths, classified as `runtime value or macro` or
+  `different line`.
 - Counts labels the game builds itself (`8:00 a.m.`, `Lv. UNKNOWN`) as **Skipped**, not as misses:
   no dictionary can key them, so counting them would understate the number.
 - Builds the Addon match template from the dump text, both shapes the game fills a value into: the
@@ -124,9 +137,12 @@ It writes `coverage.md` and `coverage.json` next to the artifacts. What it does:
   result is looked up exactly as the game does. The labels the client formats itself (clock, date,
   level) are listed as expected to stay English instead of being counted as misses.
 - Reads the speaker alias out of the dump line (`(-Retainer-)`, `(-???-)`) and uses it as the
-  speaker, because the game draws that name in the name node and not in the text.
-- Writes a small baseline with `-Baseline`, which `-Gate` compares. A data update changes the
-  totals, so refresh the baseline in the same pull request as the data.
+  speaker, because the game draws that name in the name node and not in the text. A key suffix with
+  a digit (`HELP5`, `TYPE5`) is not a speaker and is not used to narrow a line.
+- Writes a small baseline with `-Baseline`, which `-Gate` compares. The gate checks text, id,
+  exact, and exact-by-id; a wrong-line regression fails even when the resolved count is flat. A
+  data update or a source-map change changes the totals, so refresh the baseline in the same pull
+  request.
 - Feeds dynamic values with game data: `IntegerParameter` gets several vectors, `Player` gets a
   real name, a conditional is measured once per branch, and an empty or letterless label is skipped
   because it carries no text to translate. The report breaks the numbers down by those categories,
