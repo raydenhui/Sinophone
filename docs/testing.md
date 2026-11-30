@@ -147,7 +147,13 @@ measures the release is judged against.
 
 The settings window has a **Testing** tab, shown only when the build defines `SINOPHONE_TESTING`
 and Dalamud loaded the plugin as a dev plugin. It replaces the two debug probes with one tab of
-sub-tabs: **Runs**, **Talk**, **Chat bubbles**, **Native text**, **Talk probe**, and **Results**.
+sub-tabs: **Runs**, **Talk**, **Chat bubbles**, **Native text**, **Talk probe**, **Identity probe**,
+and **Results**.
+
+The **Identity probe** logs a selection prompt or a battle talk line with the raw
+`TextId`/`SheetType` offsets, the addon's `AtkValues`, the Addon rows whose English template
+matches, and the active content director's text rows. The raw director read is behind its own
+checkbox because the field is not exposed by the installed ClientStructs. See #250 and #251.
 
 A run sends a list of English lines through one surface and records what the game drew. A run is
 frame-driven, so the game keeps drawing between cases. Each case waits for the text to stop

@@ -78,6 +78,9 @@ public sealed partial class ConfigWindow
                 case "Talk probe":
                     DrawTalkProbeTab();
                     break;
+                case "Identity probe":
+                    DrawIdentityProbeTab();
+                    break;
                 case "Results":
                     DrawHarnessResultsTab();
                     break;
@@ -568,6 +571,44 @@ public sealed partial class ConfigWindow
         ImGui.Spacing();
         ImGui.TextColored(SectionColor, "Last result");
         ImGui.TextWrapped(_talkContextProbe.LastResult);
+    }
+
+    /// <summary>
+    /// Logs a selection prompt or a battle talk line with the raw node ids, the addon's
+    /// <c>AtkValues</c>, the Addon rows whose English template matches, and the content director's
+    /// text rows.
+    /// </summary>
+    private void DrawIdentityProbeTab()
+    {
+        ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
+        ImGui.TextWrapped(
+            "Test code. Logs selection prompts and battle talk with their raw TextId/SheetType, " +
+            "AtkValues, Addon row candidates, and the content director's text rows.");
+        ImGui.PopStyleColor();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+
+        var enabled = _identityProbe.Enabled;
+        if (ImGui.Checkbox("Log selection and battle talk identity", ref enabled))
+            _identityProbe.Enabled = enabled;
+
+        ImGui.TextDisabled("Turn on, open a dialog or a battle talk line, then read the plugin log.");
+
+        ImGui.Spacing();
+        if (ImGui.Button("Log current addon"))
+            _identityProbe.LogCurrent();
+
+        ImGui.SameLine();
+        var readDirector = _identityProbe.ReadDirectorText;
+        if (ImGui.Checkbox("Read the raw director text block", ref readDirector))
+            _identityProbe.ReadDirectorText = readDirector;
+
+        ImGui.TextDisabled($"Last scan: {_identityProbe.LastNodeCount} text node(s)");
+
+        ImGui.Spacing();
+        ImGui.TextColored(SectionColor, "Last result");
+        ImGui.TextWrapped(_identityProbe.LastResult);
     }
 #endif
 
