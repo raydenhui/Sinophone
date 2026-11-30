@@ -321,8 +321,8 @@ public class MacroNormalizerTests
     }
 
     [Theory]
-    [InlineData("Nedyar...and Jullus.", "Nedyar", "Player...and Jullus.")]
-    [InlineData("  Nedyar  ", " Nedyar ", "  Player  ")]
+    [InlineData("Alice...and Jullus.", "Alice", "Player...and Jullus.")]
+    [InlineData("  Alice  ", " Alice ", "  Player  ")]
     public void RestoreSinglePlayerNamePlaceholder_ReplacesName_WhenKeyHasIt(
         string key, string playerName, string expected)
         => Assert.Equal(expected, MacroNormalizer.RestoreSinglePlayerNamePlaceholder(key, playerName));

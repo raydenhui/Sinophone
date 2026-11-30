@@ -709,7 +709,7 @@ public class TranslationStoreTests
     public void Lookup_AnswersTheRealStudiumLine_WithTheLivePlayerName()
     {
         const string sheet = "Ah, Player! I have come to this Studium in order to study pudding.";
-        const string live = "Ah, Nedyar! I have come to this Studium in order to study pudding.";
+        const string live = "Ah, Alice! I have come to this Studium in order to study pudding.";
 
         var descriptor = new FakeSheetDescriptor("DefaultTalk", "Text", false,
             new Dictionary<uint, string[]>
@@ -723,7 +723,7 @@ public class TranslationStoreTests
             false,
             _ => ToGzipStream(Artifact("TC", ("DefaultTalk", "Text", 598522, "PUDDING-CHINESE"))),
             new FakePluginLog(),
-            playerName: () => "Nedyar");
+            playerName: () => "Alice");
 
         Assert.NotNull(store);
 
@@ -755,11 +755,11 @@ public class TranslationStoreTests
             false,
             artifacts,
             new FakePluginLog(),
-            playerName: () => "Nedyar Sol");
+            playerName: () => "Alice Rivers");
 
         Assert.NotNull(store);
         var context = new DialogueContext(CutsceneId: 6006);
-        Assert.True(store.TryGetDialogue("Are you ready, Nedyar?", in context, "Alphinaud", out var chinese));
+        Assert.True(store.TryGetDialogue("Are you ready, Alice?", in context, "Alphinaud", out var chinese));
         Assert.Equal("……你準備好了嗎？", chinese);
     }
 
@@ -767,9 +767,9 @@ public class TranslationStoreTests
     public void Lookup_AnswersASheetRow_WhoseEnglishNamesTheOtherGender()
     {
         // DefaultTalk 598565: the dump holds "Ah, Mistress Player" and the game shows
-        // "Ah, Master Nedyar" to a male character, so only one branch's wording is indexed.
+        // "Ah, Master Alice" to a male character, so only one branch's wording is indexed.
         const string sheet = "Ah, Mistress Player. I have been made aware of your coming.";
-        const string live = "Ah, Master Nedyar. I have been made aware of your coming.";
+        const string live = "Ah, Master Alice. I have been made aware of your coming.";
 
         var descriptor = new FakeSheetDescriptor("DefaultTalk", "Text", false,
             new Dictionary<uint, string[]>
@@ -784,7 +784,7 @@ public class TranslationStoreTests
             _ => ToGzipStream(Artifact("TC", ("DefaultTalk", "Text", 598565,
                 "<Highlight>ObjectParameter(1)</Highlight>大人。事情我都聽說了。"))),
             new FakePluginLog(),
-            playerName: () => "Nedyar");
+            playerName: () => "Alice");
 
         Assert.NotNull(store);
         Assert.True(store.TryGetDialogue(live, out var chinese));
@@ -1916,13 +1916,13 @@ public class TranslationStoreTests
             false,
             artifacts,
             new FakePluginLog(),
-            playerName: () => "Nedyar");
+            playerName: () => "Alice");
 
         Assert.NotNull(store);
         Assert.True(store.TryGetDialogue(
             "Wait, you're him! The very man who saved Mehvan's child. Player, was it?", out _));
         Assert.True(store.TryGetDialogue(
-            "Wait, you're him! The very man who saved Mehvan's child. Nedyar, was it?",
+            "Wait, you're him! The very man who saved Mehvan's child. Alice, was it?",
             out var chinese));
         Assert.Equal("咦，你是不是那个救了麦梵孩子的？", chinese);
     }
@@ -2245,7 +2245,7 @@ public class TranslationStoreTests
     public void TryGetDialogue_RestoresSinglePlayerPlaceholder_WhenGameHasTheName()
     {
         var descriptor = TalkSheet((1, "Player...and Jullus."));
-        var artifacts = Artifacts(Artifact("CN", (SheetName, FieldName, 1, "啊……Nedyar、尤卢斯……")), null);
+        var artifacts = Artifacts(Artifact("CN", (SheetName, FieldName, 1, "啊……Alice、尤卢斯……")), null);
 
         var store = TranslationStore.Load(
             [descriptor],
@@ -2253,11 +2253,11 @@ public class TranslationStoreTests
             false,
             artifacts,
             new FakePluginLog(),
-            playerName: () => "Nedyar");
+            playerName: () => "Alice");
 
         Assert.NotNull(store);
-        Assert.True(store.TryGetDialogue("Nedyar...and Jullus.", out var chinese));
-        Assert.Equal("啊……Nedyar、尤卢斯……", chinese);
+        Assert.True(store.TryGetDialogue("Alice...and Jullus.", out var chinese));
+        Assert.Equal("啊……Alice、尤卢斯……", chinese);
     }
 
     [Fact]
@@ -2272,11 +2272,11 @@ public class TranslationStoreTests
             false,
             artifacts,
             new FakePluginLog(),
-            playerName: () => "Nedyar Testname");
+            playerName: () => "Alice Rivers");
 
         Assert.NotNull(store);
         Assert.True(store.TryGetDialogue(
-            "Ah, Nedyar. I was informed of Quintus's suicide.", out var chinese));
+            "Ah, Alice. I was informed of Quintus's suicide.", out var chinese));
         Assert.Equal("您回来了！", chinese);
     }
 
