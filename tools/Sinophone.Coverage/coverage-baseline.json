@@ -1,54 +1,102 @@
 {
   "Variant": "TC",
-  "GeneratedAt": "2026-11-27T17:06:03.3043819+08:00",
+  "GeneratedAt": "2026-11-30T10:55:37.2763548+08:00",
   "Components": {
     "Talk": {
-      "Total": 28380,
-      "Resolved": 28182,
-      "ResolvedById": 28182,
-      "Skipped": 1381
+      "Total": 16567,
+      "NoChinese": 195,
+      "Skipped": 7,
+      "Translatable": 16372,
+      "Resolved": 16372,
+      "ResolvedById": 16372,
+      "Exact": 15959,
+      "ExactTotal": 16372,
+      "ExactById": 16359,
+      "ExactByIdTotal": 16372
     },
     "Chat bubbles": {
       "Total": 27185,
+      "NoChinese": 0,
+      "Skipped": 12,
+      "Translatable": 27185,
       "Resolved": 27185,
       "ResolvedById": 27185,
-      "Skipped": 12
+      "Exact": 24718,
+      "ExactTotal": 27185,
+      "ExactById": 26842,
+      "ExactByIdTotal": 27185
     },
     "Battle talk": {
       "Total": 27610,
+      "NoChinese": 0,
+      "Skipped": 22,
+      "Translatable": 27610,
       "Resolved": 27610,
       "ResolvedById": 27610,
-      "Skipped": 22
+      "Exact": 25087,
+      "ExactTotal": 27610,
+      "ExactById": 27216,
+      "ExactByIdTotal": 27610
     },
     "Selection": {
-      "Total": 12347,
-      "Resolved": 12239,
-      "ResolvedById": 12239,
-      "Skipped": 1374
+      "Total": 12854,
+      "NoChinese": 0,
+      "Skipped": 1374,
+      "Translatable": 12854,
+      "Resolved": 12746,
+      "ResolvedById": 12746,
+      "Exact": 10668,
+      "ExactTotal": 12746,
+      "ExactById": 10668,
+      "ExactByIdTotal": 12746
     },
     "Nameplates": {
       "Total": 51325,
+      "NoChinese": 0,
+      "Skipped": 0,
+      "Translatable": 51325,
       "Resolved": 51325,
       "ResolvedById": 51325,
-      "Skipped": 0
+      "Exact": 49655,
+      "ExactTotal": 51325,
+      "ExactById": 49655,
+      "ExactByIdTotal": 51325
     },
     "Item name": {
-      "Total": 50569,
-      "Resolved": 50569,
-      "ResolvedById": 50569,
-      "Skipped": 0
+      "Total": 47070,
+      "NoChinese": 0,
+      "Skipped": 0,
+      "Translatable": 47070,
+      "Resolved": 47070,
+      "ResolvedById": 47070,
+      "Exact": 47070,
+      "ExactTotal": 47070,
+      "ExactById": 47070,
+      "ExactByIdTotal": 47070
     },
     "Talk (scripts)": {
       "Total": 267115,
-      "Resolved": 259661,
-      "ResolvedById": 259661,
-      "Skipped": 247
+      "NoChinese": 0,
+      "Skipped": 247,
+      "Translatable": 267115,
+      "Resolved": 259636,
+      "ResolvedById": 259878,
+      "Exact": 247499,
+      "ExactTotal": 259636,
+      "ExactById": 247942,
+      "ExactByIdTotal": 259878
     },
     "Runtime text": {
       "Total": 934,
+      "NoChinese": 0,
+      "Skipped": 5,
+      "Translatable": 934,
       "Resolved": 923,
       "ResolvedById": 0,
-      "Skipped": 5
+      "Exact": 0,
+      "ExactTotal": 0,
+      "ExactById": 0,
+      "ExactByIdTotal": 0
     }
   }
 }

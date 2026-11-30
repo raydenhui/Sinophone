@@ -104,6 +104,13 @@
           "DalamudPackager": "[15.0.0, )"
         }
       },
+      "sinophone.coverage": {
+        "type": "Project",
+        "dependencies": {
+          "DalamudPackager": "[15.0.0, )",
+          "Sinophone": "[0.5.0, )"
+        }
+      },
       "sinophone.dataprep": {
         "type": "Project"
       }

@@ -32,12 +32,32 @@ internal sealed class Tally
     public int NoChinese;
     public int Exact;
     public int ExactTotal;
+    public int ExactById;
+    public int ExactByIdTotal;
     public readonly List<(string Expected, string Actual)> Differences = [];
+    public readonly List<(string Expected, string Actual)> IdDifferences = [];
     public int Skipped;
     public readonly Dictionary<string, int> Reasons = new(StringComparer.Ordinal);
     public readonly Dictionary<string, int> ByTag = new(StringComparer.Ordinal);
     public readonly Dictionary<string, int> ResolvedByTag = new(StringComparer.Ordinal);
     public readonly List<Miss> Misses = [];
+    public readonly Dictionary<string, SourceTally> BySource = new(StringComparer.Ordinal);
+
+    /// <summary>Cases with English text and a Chinese source. Data gaps are counted apart.</summary>
+    public int Translatable => Total - NoChinese;
+}
+
+/// <summary>Per-sheet counters, so the report can show where a component's misses live.</summary>
+internal sealed class SourceTally
+{
+    public int Total;
+    public int Resolved;
+    public int NoChinese;
+    public int Unresolved;
+    public int Exact;
+    public int ExactTotal;
+    public int ExactById;
+    public int ExactByIdTotal;
 }
 
 /// <summary>
@@ -79,10 +99,6 @@ internal sealed class Runner
         {
             RunScripts(result);
             RunRuntime(result);
-
-            // Script lines have no row id, so the id column equals the text column for them.
-            var scripts = result["Talk (scripts)"];
-            scripts.ResolvedById = scripts.Resolved;
         }
 
         return result;
@@ -167,6 +183,9 @@ internal sealed class Runner
         }
 
         tally.Total++;
+        var sourceKey = source.ToString();
+        var sourceTally = SourceTallyOf(tally, sourceKey);
+        sourceTally.Total++;
 
         var tags = Dynamic.Tags(english);
         var tagKey = tags.Length == 0 ? "plain" : string.Join("+", tags);
@@ -176,6 +195,7 @@ internal sealed class Runner
         {
             // The artifact has no Chinese for this row: data lag, not a matcher miss.
             tally.NoChinese++;
+            sourceTally.NoChinese++;
             AddMiss(tally, new Miss(source.Component, source.ToString(), Outcome.NoEnglish, tagKey, english));
             return;
         }
@@ -185,18 +205,34 @@ internal sealed class Runner
         var chineseById = HasId(source) ? SafeResolve(source, rowId, slot, english, useId: true) : chinese;
 
         if (!string.IsNullOrWhiteSpace(chineseById))
+        {
             tally.ResolvedById++;
+            CheckExact(tally, sourceKey, source, rowId, slot, english, chineseById, byId: true);
+        }
 
         if (!string.IsNullOrWhiteSpace(chinese))
         {
             tally.Resolved++;
+            sourceTally.Resolved++;
             tally.ResolvedByTag[tagKey] = tally.ResolvedByTag.GetValueOrDefault(tagKey) + 1;
-            CheckExact(tally, source, rowId, slot, english, chinese);
+            CheckExact(tally, sourceKey, source, rowId, slot, english, chinese, byId: false);
             return;
         }
 
         tally.Unresolved++;
+        sourceTally.Unresolved++;
         AddMiss(tally, new Miss(source.Component, source.ToString(), Outcome.Unresolved, tagKey, english));
+    }
+
+    private static SourceTally SourceTallyOf(Tally tally, string sourceKey)
+    {
+        if (!tally.BySource.TryGetValue(sourceKey, out var sourceTally))
+        {
+            sourceTally = new SourceTally();
+            tally.BySource[sourceKey] = sourceTally;
+        }
+
+        return sourceTally;
     }
 
     /// <summary>True for a kind the game can reach with a row id, not only with the text.</summary>
@@ -224,26 +260,50 @@ internal sealed class Runner
     /// </summary>
     private void CheckExact(
         Tally tally,
+        string sourceKey,
         Source source,
         uint rowId,
         int slot,
         string english,
-        string actual)
+        string actual,
+        bool byId)
     {
         var expected = Expected(source, rowId, slot);
         if (expected.Length == 0)
             return;
 
-        tally.ExactTotal++;
+        var sourceTally = SourceTallyOf(tally, sourceKey);
+
+        if (byId)
+        {
+            tally.ExactByIdTotal++;
+            sourceTally.ExactByIdTotal++;
+        }
+        else
+        {
+            tally.ExactTotal++;
+            sourceTally.ExactTotal++;
+        }
 
         if (string.Equals(TextOnly(expected), TextOnly(actual), StringComparison.Ordinal))
         {
-            tally.Exact++;
+            if (byId)
+            {
+                tally.ExactById++;
+                sourceTally.ExactById++;
+            }
+            else
+            {
+                tally.Exact++;
+                sourceTally.Exact++;
+            }
+
             return;
         }
 
-        if (tally.Differences.Count < 40)
-            tally.Differences.Add((expected, actual));
+        var differences = byId ? tally.IdDifferences : tally.Differences;
+        if (differences.Count < 200)
+            differences.Add((expected, actual));
     }
 
     /// <summary>The Chinese the data holds for a case, before any runtime value is filled in.</summary>
@@ -321,6 +381,11 @@ internal sealed class Runner
                 }
 
                 component.Total++;
+                var scriptKey = "Talk (scripts)";
+                var scriptTally = SourceTallyOf(component, scriptKey);
+                scriptTally.Total++;
+                var scriptSource = new Source("Talk (scripts)", key, "Text", false, SourceKind.TalkRow);
+
                 var tags = Dynamic.Tags(variant);
                 var tagKey = tags.Length == 0 ? "plain" : string.Join("+", tags);
                 component.ByTag[tagKey] = component.ByTag.GetValueOrDefault(tagKey) + 1;
@@ -342,23 +407,22 @@ internal sealed class Runner
                         new DialogueContext(null, null, cutsceneId))?.ChineseText;
 
                 if (!string.IsNullOrWhiteSpace(chineseById))
+                {
                     component.ResolvedById++;
+                    CheckExact(component, scriptKey, scriptSource, 0, 0, variant, chineseById, byId: true);
+                }
 
                 if (!string.IsNullOrWhiteSpace(chinese))
                 {
                     component.Resolved++;
+                    scriptTally.Resolved++;
                     component.ResolvedByTag[tagKey] = component.ResolvedByTag.GetValueOrDefault(tagKey) + 1;
-                    CheckExact(
-                        component,
-                        new Source("Talk (scripts)", key, "Text", false, SourceKind.TalkRow),
-                        0,
-                        0,
-                        variant,
-                        chinese);
+                    CheckExact(component, scriptKey, scriptSource, 0, 0, variant, chinese, byId: false);
                     continue;
                 }
 
                 component.Unresolved++;
+                scriptTally.Unresolved++;
                 var reason = Classify(groups, variant);
                 component.Reasons[reason] = component.Reasons.GetValueOrDefault(reason) + 1;
                 AddMiss(component, new Miss("Talk (scripts)", key, Outcome.Unresolved, tagKey, variant, reason));
@@ -384,7 +448,7 @@ internal sealed class Runner
 
         var speakers = candidates
             .Select(candidate => LastToken(candidate.Key))
-            .Where(token => token.Length >= 4 && !token.All(char.IsDigit))
+            .Where(token => token.Length >= 4 && !token.Any(char.IsDigit))
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
@@ -571,7 +635,10 @@ internal sealed class Runner
             return null;
 
         var last = parts[^1];
-        if (last.Length < 4 || last.All(char.IsDigit) || last is "SYSTEM" or "VOICE" or "NONE")
+        // A key suffix such as HELP5 or TYPE5 is a row/voice type, not a speaker. A real speaker
+        // token is letters, an apostrophe, or a hyphen; a digit means the tool should not invent
+        // a name and pretend it can narrow the line.
+        if (last.Length < 4 || last.Any(char.IsDigit) || last is "SYSTEM" or "VOICE" or "NONE")
             return null;
 
         var words = last.Split(['-'], StringSplitOptions.RemoveEmptyEntries);

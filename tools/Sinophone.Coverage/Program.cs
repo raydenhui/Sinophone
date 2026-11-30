@@ -123,13 +123,15 @@ Report.Write(
     results,
     runner.Runtime);
 
-Console.WriteLine($"{"component",-16} {"cases",10} {"text",10} {"text %",8} {"id",10} {"id %",8}");
+Console.WriteLine($"{"component",-16} {"cases",9} {"noZh",6} {"text",9} {"text %",8} {"id %",8} {"exact",9} {"exact %",8} {"exactId",9}");
 foreach (var (name, tally) in results.OrderBy(entry => entry.Key, StringComparer.Ordinal))
 {
-    var text = tally.Total == 0 ? 0 : (double)tally.Resolved / tally.Total;
-    var byId = tally.Total == 0 ? 0 : (double)tally.ResolvedById / tally.Total;
+    var text = tally.Translatable == 0 ? "-" : $"{(double)tally.Resolved / tally.Translatable:P1}";
+    var byId = tally.Translatable == 0 ? "-" : $"{(double)tally.ResolvedById / tally.Translatable:P1}";
+    var exact = tally.ExactTotal == 0 ? "-" : $"{(double)tally.Exact / tally.ExactTotal:P1}";
     Console.WriteLine(
-        $"{name,-16} {tally.Total,10:N0} {tally.Resolved,10:N0} {text,8:P1} {tally.ResolvedById,10:N0} {byId,8:P1}");
+        $"{name,-16} {tally.Total,9:N0} {tally.NoChinese,6:N0} {tally.Resolved,9:N0} {text,8} {byId,8} " +
+        $"{tally.Exact,9:N0} {exact,8} {tally.ExactById,9:N0}");
 }
 
 Console.WriteLine();
@@ -246,6 +248,9 @@ internal sealed class Options
 
             Enumerates every string each component can show in one client language, runs it through
             that component's own resolve, and reports how many come back Chinese.
+
+            Text % divides by translatable cases (cases - no Chinese). Exact % is the subset that
+            matches the row's own Chinese; exact by id repeats it on the id path.
 
             Script lines and runtime labels are measured with the English dump only.
 
