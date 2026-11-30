@@ -15,6 +15,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sinophone.IntegrationTests"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sinophone.Coverage", "tools\Sinophone.Coverage\Sinophone.Coverage.csproj", "{3D949FBA-5C5F-4A39-BED5-9C4F60BBF1B3}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sinophone.Native", "src\Sinophone.Native\Sinophone.Native.csproj", "{578E22E8-3C4A-42CC-B7D3-C40B520274D1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -85,6 +89,18 @@ Global
 		{3D949FBA-5C5F-4A39-BED5-9C4F60BBF1B3}.Release|x64.Build.0 = Release|x64
 		{3D949FBA-5C5F-4A39-BED5-9C4F60BBF1B3}.Release|x86.ActiveCfg = Release|x64
 		{3D949FBA-5C5F-4A39-BED5-9C4F60BBF1B3}.Release|x86.Build.0 = Release|x64
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Debug|x64.Build.0 = Debug|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Debug|x86.Build.0 = Debug|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Release|x64.ActiveCfg = Release|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Release|x64.Build.0 = Release|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Release|x86.ActiveCfg = Release|Any CPU
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -92,5 +108,6 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{0CCA75E9-120B-4FA0-835A-176FB2AD9057} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{043A7504-FAF6-4F0A-97E4-AF4CB126BFDE} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{578E22E8-3C4A-42CC-B7D3-C40B520274D1} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

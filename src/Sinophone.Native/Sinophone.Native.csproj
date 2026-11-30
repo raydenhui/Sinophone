@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Kept free of Dalamud types so the pack, parsers, and builders run in the
+         normal test project. The plugin and DataPrep both reference it. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Sinophone.Native</RootNamespace>
+    <AssemblyName>Sinophone.Native</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sinophone.Tests" />
+  </ItemGroup>
+
+</Project>

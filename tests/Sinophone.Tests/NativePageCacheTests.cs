@@ -1,0 +1,66 @@
+using Sinophone.Native;
+
+namespace Sinophone.Tests;
+
+public class NativePageCacheTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"sinophone-cache-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+            Directory.Delete(_root, recursive: true);
+    }
+
+    [Fact]
+    public void WriteAndReadAPage()
+    {
+        var cache = new NativePageCache(_root);
+
+        Assert.True(cache.Write("exd/DefaultTalk_0_en.exd", [1, 2, 3]));
+        Assert.True(cache.TryRead("exd/DefaultTalk_0_en.exd", out var data));
+        Assert.Equal([1, 2, 3], data);
+        Assert.True(cache.TryGetPath("exd/DefaultTalk_0_en.exd", out var path));
+        Assert.True(File.Exists(path));
+    }
+
+    [Fact]
+    public void RejectsATraversalPath()
+    {
+        var cache = new NativePageCache(_root);
+
+        Assert.False(cache.Write("../outside.exd", [1]));
+        Assert.False(cache.TryRead("..\\outside.exd", out _));
+    }
+
+    [Fact]
+    public void ClearRemovesPreparedPages()
+    {
+        var cache = new NativePageCache(_root);
+        cache.Write("exd/Sheet_0_en.exd", [1]);
+        Assert.Equal(1, cache.CountFiles());
+
+        Assert.True(cache.Clear());
+        Assert.Equal(0, cache.CountFiles());
+    }
+
+    [Fact]
+    public void CacheKeyChangesWithEveryInput()
+    {
+        var baseline = NativePageCacheKey.Build("7.5", "CN", "hash", 1, ["DefaultTalk"]);
+
+        Assert.NotEqual(baseline, NativePageCacheKey.Build("7.6", "CN", "hash", 1, ["DefaultTalk"]));
+        Assert.NotEqual(baseline, NativePageCacheKey.Build("7.5", "TC", "hash", 1, ["DefaultTalk"]));
+        Assert.NotEqual(baseline, NativePageCacheKey.Build("7.5", "CN", "other", 1, ["DefaultTalk"]));
+        Assert.NotEqual(baseline, NativePageCacheKey.Build("7.5", "CN", "hash", 2, ["DefaultTalk"]));
+        Assert.NotEqual(baseline, NativePageCacheKey.Build("7.5", "CN", "hash", 1, ["Item"]));
+    }
+
+    [Fact]
+    public void CacheKeyDoesNotJoinTwoParts()
+    {
+        Assert.NotEqual(
+            NativePageCacheKey.Build("a|bc", "CN", "hash", 1, []),
+            NativePageCacheKey.Build("ab|c", "CN", "hash", 1, []));
+    }
+}
