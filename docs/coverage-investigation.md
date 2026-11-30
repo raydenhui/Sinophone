@@ -12,9 +12,10 @@ entries), and the English datamining dump. Re-run the numbers after a data updat
 
 Some lines cannot be translated from the official data:
 
-- 195 `DefaultTalk` and `GuildleveAssignmentTalk` slots have English text but no CN/TC text. The
-  CN and TC dumps agree; only one slot differs between them. The localisation either merged the
-  English lines into the first slot or left `0`.
+- 195 `DefaultTalk` and `GuildleveAssignmentTalk` slots in the TC artifact have English text but no
+  Chinese. The CN artifact has 198. They differ by four slots that are empty only in CN and one that
+  is empty only in TC; three CN rows are not in the TC artifact at all. The localisation either
+  merged the English lines into the first slot or left `0`.
 - 3,041 labels are built by the client itself: clocks, dates, levels, and `UNKNOWN`. The Chinese
   client builds those in its own UI. A dictionary cannot key them.
 - Text the game assembles at runtime (`You obtained 3 × …`) has no source row.
@@ -77,7 +78,7 @@ Two corrections when reading this table:
 
 | Kind | Count | Cause |
 | --- | ---: | --- |
-| Empty CN/TC slot | 195 | `DefaultTalk` 194, `GuildleveAssignmentTalk` 1; slot 0 has Chinese, slot 1/2 does not |
+| Empty CN/TC slot | 195 TC / 198 CN | `DefaultTalk` plus one `GuildleveAssignmentTalk` slot; slot 0 has Chinese, slot 1/2 does not |
 | Partial Addon node | 3 | `"\n <Standing: >"`, `"The "`; not a dialogue line |
 
 Talk text coverage is 98.8% excluding the double-counted Addon sheet.
@@ -334,9 +335,9 @@ map, stop and update this plan before writing product code.
    `InstanceContentTextData` and research `ContentTalk`. Use the cutscene row for `TalkSubtitle`.
 4. **Coverage tool.** Measure the identity paths, count data gaps apart, add per-source tables,
    print exact differences, and gate on exact coverage.
-5. **Data.** Verify which of the 195 empty English slots are reachable in game. Keep the reachable
-   ones as a documented data gap. Resolve `EventItem` for the tooltip: try `Item` first, then
-   `EventItem`, and use `EventItem` for the English bracket.
+5. **Data.** Verify which of the empty English slots are reachable in game (195 in TC, 198 in CN).
+   Keep the reachable ones as a documented data gap. Resolve `EventItem` for the tooltip: try
+   `Item` first, then `EventItem`, and use `EventItem` for the English bracket.
 6. **Keep the heuristics.** Speaker, scene, punctuation, chocobo, and template rules stay as
    fallbacks for lines with no yield. Do not remove them until the identity path covers their
    cases.
@@ -382,8 +383,11 @@ pwsh -File scripts/Test-Coverage.ps1 -Gate tools/Sinophone.Coverage/coverage-bas
 The investigation also ran an instrumented copy of the tool to dump every exact difference and
 per-sheet totals. The numbers in this file come from that run; the shipped report caps the lists.
 
-The TC and CN artifacts were compared slot by slot for `DefaultTalk`. They differ in one slot
-each. Cross-variant fallback does not close the 195 gaps.
+The TC and CN artifacts were compared slot by slot for `DefaultTalk`. They do not agree: TC has
+195 gaps and CN has 198, with four slots empty only in CN and one only in TC; three CN rows are
+absent from the TC artifact. Cross-variant fallback closes neither the CN-only slots nor the rows
+the TC dump lacks. `scripts/Test-Coverage.ps1 -Gaps -Variant tc` (or `cn`) writes the exact list as
+`gaps.md` and `gaps.json`.
 
 ## 10. Tracking
 
