@@ -63,7 +63,7 @@ public class ScriptTextTemplateTests
     }
 
     [Theory]
-    [InlineData("There you are, Player!", "There you are, Nedyar!")]
+    [InlineData("There you are, Player!", "There you are, Alice!")]
     [InlineData("Hello, Player Player.", "Hello, Alice Rivers.")]
     public void Build_TreatsPlayerPlaceholderAsOneWildcard(string dump, string live)
     {
