@@ -17,8 +17,12 @@
       "sinophone": {
         "type": "Project",
         "dependencies": {
-          "DalamudPackager": "[15.0.0, )"
+          "DalamudPackager": "[15.0.0, )",
+          "Sinophone.Native": "[1.0.0, )"
         }
+      },
+      "sinophone.native": {
+        "type": "Project"
       }
     }
   }

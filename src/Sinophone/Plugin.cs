@@ -52,6 +52,7 @@ public sealed class Plugin : IDalamudPlugin
 #if SINOPHONE_TESTING
     private readonly NativeTextProbe _nativeProbe;
     private readonly TalkContextProbe _talkContextProbe;
+    private readonly NativePageProbe _nativePageProbe;
     private readonly IdentityProbe _identityProbe;
 
     /// <summary>The testing tab's run host. Null when the build is not a dev plugin.</summary>
@@ -162,6 +163,13 @@ public sealed class Plugin : IDalamudPlugin
         _talkContextProbe = new TalkContextProbe(AddonLifecycle, TargetManager, GameInteropProvider, _configuration, Log);
         _identityProbe = new IdentityProbe(
             AddonLifecycle, DataManager, GameGui, TargetManager, _configuration, Log);
+        _nativePageProbe = new NativePageProbe(
+            DataManager,
+            PluginInterface,
+            GameInteropProvider,
+            SigScanner,
+            _configuration,
+            Log);
 
         // A dev-batch build compiles the testing tab in, so gate it on the dev flag too:
         // a Debug build copied into a normal plugin folder should not show it.
@@ -191,6 +199,7 @@ public sealed class Plugin : IDalamudPlugin
             _nativeProbe,
             _talkContextProbe,
             _identityProbe,
+            _nativePageProbe,
             _harnessHost,
             ObjectTable);
 #else
@@ -1026,6 +1035,7 @@ public sealed class Plugin : IDalamudPlugin
         _nativeProbe.Dispose();
         _talkContextProbe.Dispose();
         _identityProbe.Dispose();
+        _nativePageProbe.Dispose();
         _harnessHost?.Dispose();
 #endif
         _chatLogRestorer.Dispose();

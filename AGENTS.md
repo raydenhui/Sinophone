@@ -45,6 +45,11 @@ a new lookup collection in the index that owns that kind of text, not in the fac
 Read [docs/architecture.md](docs/architecture.md) for the file map, data flow, id-first
 dialogue lookup, overlay behavior, native text mode, and runtime data updates.
 
+The native UI alpha is separate from the current product path. Its library is
+`src/Sinophone.Native`; its design and Phase A gate are in
+[docs/native-ui-alpha.md](docs/native-ui-alpha.md). It stays on the `probe/native-ui` branch
+until the gate passes. Do not wire it into the release settings without that check.
+
 Before researching a new game surface, read [docs/clientstructs.md](docs/clientstructs.md). It
 records the hooks already in use, the addon fields and node ids, the Lua text map, the dead ends,
 and the protocol for probing an addon in the Testing tab.
@@ -98,6 +103,9 @@ pwsh -File scripts/Get-DalamudLib.ps1
 # Build the CN and TC artifacts from the datamining dumps
 pwsh -File scripts/New-TranslationData.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv> -GameVersion <patch>
 
+# Build the native page packs for one sheet (alpha)
+pwsh -File scripts/New-NativePack.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -Sheets DefaultTalk -OutputDirectory <dir> -GameVersion <patch>
+
 # Regenerate the test fixture (rarely needed)
 pwsh -File scripts/Update-TestFixture.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv>
 
@@ -115,6 +123,11 @@ dotnet run --project tools/Sinophone.DataPrep -- \
   --source <csv-dir> --language CN \
   --script-source <cn-dump-root> --en-source <en-dump-root> \
   --output src/Sinophone/Resources/Sinophone.cn.json.gz --game-version <patch>
+
+dotnet run --project tools/Sinophone.DataPrep -- \
+  --native --source <csv-dir> --language CN \
+  --native-sheets DefaultTalk \
+  --output <dir>/Sinophone.native.cn.json.gz --game-version <patch>
 
 # Print the sheet and script folder names the tool expects (the data workflow uses these)
 dotnet run --project tools/Sinophone.DataPrep -- --list-sheets

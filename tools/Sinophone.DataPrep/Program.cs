@@ -199,6 +199,16 @@ internal static class Program
             return 2;
         }
 
+        if (options.Native)
+        {
+            return NativePackCommand.Run(
+                options.SourceDirectory,
+                options.OutputPath,
+                options.Language,
+                options.GameVersion,
+                options.NativeSheets);
+        }
+
         var artifact = new Artifact
         {
             FormatVersion = 2,
@@ -452,6 +462,7 @@ internal static class Program
         Console.WriteLine("Usage:");
         Console.WriteLine("  Sinophone.DataPrep --source <csv-directory> --language <CN|TC> --output <file.json.gz> [--game-version <version>]");
         Console.WriteLine("      [--script-source <dump-root> --en-source <en-dump-root>]");
+        Console.WriteLine("  Sinophone.DataPrep --native --source <csv-dir> --language <CN|TC> --output <file.json.gz> --native-sheets <Sheet,Sheet> [--game-version <version>]");
         Console.WriteLine("  Sinophone.DataPrep --fixture --source <cn-csv> --tc-source <tc-csv> --en-source <en-csv> --fixture-output <dir> [--rows <n>]");
         Console.WriteLine("  Sinophone.DataPrep --list-sheets");
         Console.WriteLine("  Sinophone.DataPrep --list-scripts");
@@ -459,6 +470,7 @@ internal static class Program
         Console.WriteLine("Example:");
         Console.WriteLine(@"  Sinophone.DataPrep --source C:\ffxiv-datamining-cn --language CN --output ..\src\Sinophone\Resources\Sinophone.cn.json.gz --game-version 7.4 --script-source C:\ffxiv-datamining-cn --en-source C:\ffxiv-datamining\csv\en");
         Console.WriteLine(@"  Sinophone.DataPrep --fixture --source C:\ffxiv-datamining-cn --tc-source C:\ffxiv-datamining-tc --en-source C:\ffxiv-datamining\csv\en --fixture-output ..\tests\fixtures");
+        Console.WriteLine(@"  Sinophone.DataPrep --native --source C:\ffxiv-datamining-cn --language CN --native-sheets DefaultTalk --output ..\src\Sinophone\Resources\Sinophone.native.cn.json.gz");
     }
 
     internal sealed record SheetSpec(string Sheet, string Field, string[] Columns)
@@ -493,6 +505,12 @@ internal static class Program
         public string OutputPath { get; private init; } = string.Empty;
         public string GameVersion { get; private init; } = "unknown";
 
+        /// <summary>Build a native page pack instead of the dialogue artifact.</summary>
+        public bool Native { get; private init; }
+
+        /// <summary>Sheets to include in the native pack.</summary>
+        public IReadOnlyList<string> NativeSheets { get; private init; } = [];
+
         /// <summary>Print the sheet names the tool expects and exit.</summary>
         public bool ListSheets { get; private init; }
 
@@ -522,6 +540,8 @@ internal static class Program
             var gameVersion = "unknown";
             var rowCount = 8;
             var fixture = false;
+            var native = false;
+            IReadOnlyList<string>? nativeSheets = null;
             var listSheets = false;
             var listScripts = false;
 
@@ -550,6 +570,16 @@ internal static class Program
                         break;
                     case "--fixture":
                         fixture = true;
+                        break;
+                    case "--native":
+                        native = true;
+                        break;
+                    case "--native-sheets":
+                        nativeSheets = (value ?? throw new ArgumentException("--native-sheets requires a comma-separated list."))
+                            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToArray();
+                        i++;
                         break;
                     case "--list-sheets":
                         listSheets = true;
@@ -628,6 +658,22 @@ internal static class Program
 
             if (string.IsNullOrWhiteSpace(output))
                 throw new ArgumentException("--output is required.");
+
+            if (native)
+            {
+                if (nativeSheets is null || nativeSheets.Count == 0)
+                    throw new ArgumentException("--native-sheets is required with --native.");
+
+                return new Options
+                {
+                    SourceDirectory = source,
+                    Language = language,
+                    OutputPath = output,
+                    GameVersion = gameVersion,
+                    Native = true,
+                    NativeSheets = nativeSheets,
+                };
+            }
 
             return new Options
             {

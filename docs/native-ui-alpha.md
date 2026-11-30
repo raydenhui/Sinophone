@@ -82,27 +82,29 @@ The pack is one gzipped JSON file per variant.
 
 ```json
 {
-  "formatVersion": 1,
-  "language": "CN",
-  "generatedAt": "2026-11-30T00:00:00Z",
-  "gameVersion": "7.5",
-  "source": "ffxiv-datamining-cn",
-  "sheets": {
+  "FormatVersion": 1,
+  "Language": "CN",
+  "GeneratedAt": "2026-11-30T00:00:00Z",
+  "GameVersion": "7.5",
+  "Source": "ffxiv-datamining-cn",
+  "Sheets": {
     "DefaultTalk": {
-      "columns": [
-        { "offset": 21, "name": "Text[0]" },
-        { "offset": 22, "name": "Text[1]" },
-        { "offset": 23, "name": "Text[2]" }
+      "Columns": [
+        { "Offset": 20, "Name": "Text[0]" },
+        { "Offset": 21, "Name": "Text[1]" },
+        { "Offset": 22, "Name": "Text[2]" }
       ],
-      "rows": {
+      "Rows": {
         "589840": ["……喂，你知道吗？", "", ""]
       },
-      "stats": {
-        "rowsRead": 1,
-        "cellsRead": 1,
-        "emptyCells": 2,
-        "skippedMacroCells": 0,
-        "skippedRows": 0
+      "Stats": {
+        "RowsRead": 1,
+        "CellsRead": 1,
+        "EmptyCells": 2,
+        "ProtectedColumns": 0,
+        "SkippedMacroCells": 0,
+        "SkippedInvalidCells": 0,
+        "SkippedRows": 0
       }
     }
   }
@@ -180,6 +182,29 @@ Not in Phase A:
 - ULD or layout changes.
 - Merging any of this to `main`.
 
+## Phase A implementation
+
+The code for the library, the command, and the probe is on the feature branch. The exact
+commands:
+
+```sh
+# Build one sheet for one variant.
+dotnet run --project tools/Sinophone.DataPrep -- \
+  --native --source <cn-csv-dir> --language CN \
+  --native-sheets DefaultTalk --game-version <patch> \
+  --output <plugin-config>/native/Sinophone.native.cn.json.gz
+```
+
+Put the pack at `<plugin-config>/native/Sinophone.native.<cn|tc>.json.gz`. In the Testing tab,
+open **Native page**, enter `DefaultTalk`, and press **Build pages**. The probe reads the live
+target `exd/DefaultTalk.exh` and each page through Lumina, patches the pages, and writes them
+under `<plugin-config>/native/probe`. Turn on **Serve the built pages** and restart the game.
+The read log shows the `.exd` paths the game asks for.
+
+The probe is a development path. It does not touch the product settings, and it serves only
+files under its own folder. Turning the plugin off drops the hook; the probe cache stays until
+**Clear probe pages** is pressed.
+
 ## Phase A gate
 
 - Every test passes.
@@ -206,13 +231,15 @@ Not in Phase A:
 src/Sinophone.Native/
   NativeArtifact.cs          pack model
   NativeArtifactBuilder.cs   CSV records -> sheet
+  NativeProtection.cs        sheets and columns the builder never writes
   NativeTextEncoder.cs       CSV text -> SeString bytes
   NativeSeString.cs          payload length validation
   NativeSheetIndex.cs        (sheet, row, offset) -> text
-  NativePack.cs              load/save/index
+  NativePack.cs              load/save/hash
   ExhSchema.cs               EXH reader
   ExdFile.cs                 EXD reader/builder
   ExdPageBuilder.cs          patch one page
+  NativePageSetBuilder.cs    every page of one sheet, named for the game
   NativePageCache.cs         cache key, read, write, clear
 src/Sinophone/Diagnostics/NativePageProbe.cs   dev-only build and serve probe
 tools/Sinophone.DataPrep/NativePackCommand.cs  --native command

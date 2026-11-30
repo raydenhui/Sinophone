@@ -34,6 +34,7 @@ public sealed partial class ConfigWindow : Window
     private readonly NativeTextProbe _nativeProbe = null!;
     private readonly TalkContextProbe _talkContextProbe = null!;
     private readonly IdentityProbe _identityProbe = null!;
+    private readonly NativePageProbe _nativePageProbe = null!;
     private readonly HarnessHost? _harnessHost;
     private readonly IObjectTable? _objectTable;
     private readonly HarnessTabState _harness = new();
@@ -60,6 +61,7 @@ public sealed partial class ConfigWindow : Window
         NativeTextProbe nativeProbe,
         TalkContextProbe talkContextProbe,
         IdentityProbe identityProbe,
+        NativePageProbe nativePageProbe,
         HarnessHost? harnessHost,
         IObjectTable objectTable)
         : this(configuration, text, fontManager, applySettings, showPreview, statusText, dataUpdater,
@@ -68,6 +70,7 @@ public sealed partial class ConfigWindow : Window
         _nativeProbe = nativeProbe;
         _talkContextProbe = talkContextProbe;
         _identityProbe = identityProbe;
+        _nativePageProbe = nativePageProbe;
         _harnessHost = harnessHost;
         _objectTable = objectTable;
     }
