@@ -129,7 +129,8 @@ public sealed unsafe class NativePageProbe : IDisposable
                 language,
                 schema,
                 sheet,
-                page => _dataManager.GameData.GetFile($"exd/{SheetName}_{page}_{language}.exd")?.Data);
+                page => _dataManager.GameData.GetFile($"exd/{SheetName}_{page}_{language}.exd")?.Data,
+                encode: LuminaMacroEncoder.TryEncode);
 
             _cache.Clear();
 

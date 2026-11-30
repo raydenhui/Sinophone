@@ -12,6 +12,21 @@ public sealed class InterfaceStrings
     public required string TabData { get; init; }
     public required string TabLogs { get; init; }
     public required string TabStatus { get; init; }
+    public required string TabNativeUi { get; init; }
+    public required string NativeIntro { get; init; }
+    public required string NativeMaster { get; init; }
+    public required string NativeMasterHint { get; init; }
+    public required string NativeActions { get; init; }
+    public required string NativeMap { get; init; }
+    public required string NativeMenus { get; init; }
+    public required string NativeBilingual { get; init; }
+    public required string NativeBilingualHint { get; init; }
+    public required string NativePrepare { get; init; }
+    public required string NativeClear { get; init; }
+    public required string NativePackMissing { get; init; }
+    public required string NativeStatus { get; init; }
+    public required string NativeRestart { get; init; }
+    public required string NativeSummary { get; init; }
 
     public required string TabTranslation { get; init; }
     public required string TabAppearance { get; init; }

@@ -124,7 +124,10 @@ public sealed class BattleTalkHandler : IDisposable
 
     private void OnBattleTalkFinalize(AddonEvent type, AddonArgs args) => ForgetBuffers();
 
-    private bool IsConfigured() => _configuration.Enabled && _configuration.ShowInBattleTalk;
+    private bool IsConfigured()
+        => _configuration.Enabled
+           && _configuration.ShowInBattleTalk
+           && !NativeUiPolicy.Claims(_configuration, NativeComponent.BattleTalk);
 
     /// <summary>Number of battle talk lines this handler replaced.</summary>
     public int TranslatedLineCount { get; private set; }
@@ -425,6 +428,9 @@ public sealed class BattleTalkHandler : IDisposable
         FailureTrace? trace = null)
     {
         if (!configuration.Enabled || !configuration.ShowInBattleTalk)
+            return null;
+
+        if (NativeUiPolicy.Claims(configuration, NativeComponent.BattleTalk))
             return null;
 
         if (string.IsNullOrWhiteSpace(englishText))

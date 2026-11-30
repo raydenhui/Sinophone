@@ -65,6 +65,10 @@ public class ConfigurationTests
         Assert.True(config.ShowInSelectionDialogs);
         Assert.True(config.ShowTargetName);
         Assert.True(config.ShowItemName);
+        Assert.True(config.NativeUiEnabled);
+        Assert.True(config.NativeTalk);
+        Assert.True(config.NativeNames);
+        Assert.True(config.NativeItems);
     }
 
     [Fact]

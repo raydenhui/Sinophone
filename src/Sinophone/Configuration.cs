@@ -187,6 +187,16 @@ public sealed class Configuration : IPluginConfiguration
         ShowInSelectionDialogs = true;
         ShowTargetName = true;
         ShowItemName = true;
+        NativeUiEnabled = true;
+        NativeTalk = true;
+        NativeSelection = true;
+        NativeBattleTalk = true;
+        NativeChatBubbles = true;
+        NativeNames = true;
+        NativeItems = true;
+        NativeActions = true;
+        NativeMap = true;
+        NativeMenus = true;
     }
 
     /// <summary>Translate the Yes/No prompt and its buttons.</summary>
@@ -210,6 +220,44 @@ public sealed class Configuration : IPluginConfiguration
     /// see English. Turn it on to leave Chinese in the text nodes across frames.
     /// </summary>
     public bool SelectionSharesTranslation { get; set; }
+
+    /// <summary>
+    /// Alpha master switch for the native page service. Off by default in a release build; a
+    /// dev build turns it on with the other components. The service needs a native pack.
+    /// </summary>
+    public bool NativeUiEnabled { get; set; }
+
+    /// <summary>Let the native page service own the Talk window instead of the overlay.</summary>
+    public bool NativeTalk { get; set; } = true;
+
+    public bool NativeSelection { get; set; } = true;
+
+    public bool NativeBattleTalk { get; set; } = true;
+
+    /// <summary>
+    /// Off by default: the bubble text can come from a node the sheet does not expose, so this
+    /// stays a separate in-game check.
+    /// </summary>
+    public bool NativeChatBubbles { get; set; }
+
+    public bool NativeNames { get; set; } = true;
+
+    public bool NativeItems { get; set; } = true;
+
+    public bool NativeActions { get; set; } = true;
+
+    public bool NativeMap { get; set; } = true;
+
+    /// <summary>Off by default until the menu surfaces have been checked in game.</summary>
+    public bool NativeMenus { get; set; }
+
+    public bool NativeBilingualNames { get; set; } = true;
+
+    public bool NativeBilingualItems { get; set; } = true;
+
+    public bool NativeBilingualActions { get; set; } = true;
+
+    public bool NativeBilingualMap { get; set; } = true;
 
     /// <summary>
     /// Show the English name with the Chinese name in the item name surface. It follows

@@ -155,7 +155,8 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (_tooltipNode == 0
             || !_configuration.Enabled
             || !_configuration.ShowItemName
-            || !_configuration.ItemNameNativeMode)
+            || !_configuration.ItemNameNativeMode
+            || NativeUiPolicy.Claims(_configuration, NativeComponent.Items))
         {
             return;
         }
@@ -166,7 +167,9 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     private void Show(ulong hoveredItem)
     {
-        if (!_configuration.Enabled || !_configuration.ShowItemName)
+        if (!_configuration.Enabled
+            || !_configuration.ShowItemName
+            || NativeUiPolicy.Claims(_configuration, NativeComponent.Items))
         {
             HideAll();
             return;

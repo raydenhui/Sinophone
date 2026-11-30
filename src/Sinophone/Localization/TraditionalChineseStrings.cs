@@ -9,6 +9,25 @@ internal static class TraditionalChineseStrings
         TabData = "資料",
         TabLogs = "記錄",
         TabStatus = "狀態",
+        TabNativeUi = "原生介面",
+        NativeIntro =
+            "Alpha。外掛用原生資料包準備遊戲自己的表格頁面，讓遊戲直接繪製中文，而不是覆蓋視窗。" +
+            "需要原生資料包。其他外掛讀取的仍是英文遊戲資料。",
+        NativeMaster = "使用原生頁面",
+        NativeMasterHint = "關閉時所有元件保持原有路徑。開啟需要原生資料包，準備頁面後重啟一次遊戲。",
+        NativeActions = "技能與狀態",
+        NativeMap = "地名",
+        NativeMenus = "選單與介面文字",
+        NativeBilingual = "短名稱同時顯示英文",
+        NativeBilingualHint = "名稱、道具名、技能名和地名顯示為「中文 (English)」。劇情台詞仍只顯示中文。",
+        NativePrepare = "準備頁面",
+        NativeClear = "清除已準備頁面",
+        NativePackMissing =
+            "找不到原生資料包。請把 Sinophone.native.cn.json.gz 或 " +
+            "Sinophone.native.tc.json.gz 放到外掛設定目錄的 native 資料夾。",
+        NativeStatus = "狀態",
+        NativeRestart = "重啟遊戲後，已經讀取過的頁面才會套用。",
+        NativeSummary = "{0} 個表格，{1} 個頁面。",
 
         TabTranslation = "翻譯",
         TabAppearance = "外觀",

@@ -26,6 +26,7 @@ public sealed partial class ConfigWindow : Window
     private readonly Func<string> _dataSourceText;
     private readonly Func<string> _aboutText;
     private readonly FontReplacementService _fontReplacement;
+    private readonly NativePageService _nativePageService;
     private readonly FileDialogManager _fileDialog = new();
 
     private InterfaceStrings Text => _text.Strings;
@@ -58,6 +59,7 @@ public sealed partial class ConfigWindow : Window
         Func<string> dataSourceText,
         Func<string> aboutText,
         FontReplacementService fontReplacement,
+        NativePageService nativePageService,
         NativeTextProbe nativeProbe,
         TalkContextProbe talkContextProbe,
         IdentityProbe identityProbe,
@@ -65,7 +67,7 @@ public sealed partial class ConfigWindow : Window
         HarnessHost? harnessHost,
         IObjectTable objectTable)
         : this(configuration, text, fontManager, applySettings, showPreview, statusText, dataUpdater,
-            dataSourceText, aboutText, fontReplacement)
+            dataSourceText, aboutText, fontReplacement, nativePageService)
     {
         _nativeProbe = nativeProbe;
         _talkContextProbe = talkContextProbe;
@@ -86,7 +88,8 @@ public sealed partial class ConfigWindow : Window
         TranslationDataUpdater dataUpdater,
         Func<string> dataSourceText,
         Func<string> aboutText,
-        FontReplacementService fontReplacement)
+        FontReplacementService fontReplacement,
+        NativePageService nativePageService)
         : base("Sinophone###SinophoneConfig", ImGuiWindowFlags.NoCollapse)
     {
         _configuration = configuration;
@@ -99,6 +102,7 @@ public sealed partial class ConfigWindow : Window
         _dataSourceText = dataSourceText;
         _aboutText = aboutText;
         _fontReplacement = fontReplacement;
+        _nativePageService = nativePageService;
 
         Size = new Vector2(540f, 680f);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -148,6 +152,12 @@ public sealed partial class ConfigWindow : Window
         if (ImGui.BeginTabItem($"{text.TabStatus}###Status"))
         {
             DrawStatusTab();
+            ImGui.EndTabItem();
+        }
+
+        if (ImGui.BeginTabItem($"{text.TabNativeUi}###NativeUi"))
+        {
+            DrawNativeUiTab();
             ImGui.EndTabItem();
         }
 

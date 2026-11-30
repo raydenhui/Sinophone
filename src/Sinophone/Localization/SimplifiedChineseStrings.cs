@@ -9,6 +9,25 @@ internal static class SimplifiedChineseStrings
         TabData = "数据",
         TabLogs = "日志",
         TabStatus = "状态",
+        TabNativeUi = "原生界面",
+        NativeIntro =
+            "Alpha。插件用原生数据包准备好游戏自己的表格页面，让游戏直接绘制中文，而不是覆盖窗口。" +
+            "需要原生数据包。其他插件读取的仍是英文游戏数据。",
+        NativeMaster = "使用原生页面",
+        NativeMasterHint = "关闭时所有组件保持原有路径。开启需要原生数据包，准备页面后重启一次游戏。",
+        NativeActions = "技能与状态",
+        NativeMap = "地名",
+        NativeMenus = "菜单与界面文字",
+        NativeBilingual = "短名称同时显示英文",
+        NativeBilingualHint = "名称、道具名、技能名和地名显示为“中文 (English)”。剧情台词仍只显示中文。",
+        NativePrepare = "准备页面",
+        NativeClear = "清除已准备页面",
+        NativePackMissing =
+            "未找到原生数据包。请把 Sinophone.native.cn.json.gz 或 " +
+            "Sinophone.native.tc.json.gz 放到插件配置目录的 native 文件夹。",
+        NativeStatus = "状态",
+        NativeRestart = "重启游戏后，已经读取过的页面才会应用。",
+        NativeSummary = "{0} 个表格，{1} 个页面。",
 
         TabTranslation = "翻译",
         TabAppearance = "外观",

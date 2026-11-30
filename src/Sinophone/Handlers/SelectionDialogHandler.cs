@@ -546,6 +546,7 @@ public sealed class SelectionDialogHandler : IDisposable
     private bool IsEnabled(string addonName)
         => _configuration.Enabled
            && _configuration.ShowInSelectionDialogs
+           && !NativeUiPolicy.Claims(_configuration, NativeComponent.Selection)
            && _configuration.IsSelectionDialogEnabled(addonName);
 
     private void TranslateLate(string addonName)
