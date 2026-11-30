@@ -20,6 +20,7 @@ public sealed class HarnessTabState
         "Chat bubbles",
         "Native text",
         "Talk probe",
+        "Identity probe",
         "Results",
     ];
 

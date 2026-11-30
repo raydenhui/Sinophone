@@ -475,6 +475,7 @@ core lives in `Diagnostics/`, not in ImGui draw code, so the rules are unit test
 | --- | --- |
 | `NativeTextProbe` | Scan any addon's text nodes, write a sample, switch font, keep the write sticky on refresh |
 | `TalkContextProbe` | Log `EventFramework` scene, event states, handler ids, and Lua keys for `Talk` / `TalkSubtitle` |
+| `IdentityProbe` | Selection prompt and battle talk text with raw `TextId`/`SheetType`, `AtkValues`, Addon row candidates, and the content director text rows |
 | `GlyphProbe` | Which characters the loaded font has no glyph for |
 | `ChatBubbleHarness` | Start a yell bubble through `OpenBalloon`, measure the bubble nodes, check glyphs |
 
