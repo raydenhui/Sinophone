@@ -21,6 +21,7 @@ public sealed class HarnessTabState
         "Native text",
         "Talk probe",
         "Identity probe",
+        "Native page",
         "Results",
     ];
 
