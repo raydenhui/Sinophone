@@ -181,6 +181,13 @@ Addon names: `SelectYesno`, `SelectString`, `SelectIconString`, `SelectOk`, `Cut
 
 - Node discovery walks `RootNode`, `UldManager.NodeList`, and the typed fields (Used). The cutscene
   addon can keep its nodes only in `UldManager`.
+- **Prompt row id (research).** `AtkTextNode` in current FFXIVClientStructs has `TextId` at `0xC0`
+  and `SheetType` at `0x166`; `AtkUldManager.SetupText` fills a node from the pair. If the prompt
+  node is filled from the `Addon` sheet, `TextId` is the Addon row id. The installed
+  `FFXIVClientStructs` 7.57.0.9414 does not expose `TextId`, so probe the offsets before use.
+  `AtkUnitBase.AtkValues` / `AtkValuesSpan` and `SelectYesno.StandardAtkValues` are available; slot
+  0 is the prompt text and the other slots vary per addon. Log every slot for a known prompt before
+  mapping an index. See `coverage-investigation.md` §5.3.
 - The game lays the dialog out for the English line count. If the Chinese needs more lines,
   `FitPromptLines` joins them into one line and writes it only when it fits the node the game sized.
   Otherwise the extra line reaches over what sits below the prompt.
@@ -233,7 +240,7 @@ none of them is covered by a test today.
 | `AddonJournalDetail.GetTextNodeById` and the other `AtkUnitBase` helpers | Node access once the journal is probed | Node ids are unknown; do not guess one |
 | `NpcYellBalloon` members other than `OpenBalloon` | Bubble lifetime and close behavior | The hook covers the line; reading more state needs a live check |
 | `AgentItemDetail.ItemId`, `IGameGui.HoveredItem` | The tooltip's item row id directly | The item handler still goes id -> English name -> text; a row-id lookup would skip that |
-| `InstanceContentTextClip.ResolvedRowId` | A subtitle row id without text matching | Confirm when the clip is readable during `TalkSubtitle` |
+| `InstanceContentTextClip.TypedData.RowId`, `ResolvedRowId`, `ResolvedBNpcNameRowId`, `DisplayMode`, `AddonId` | The `InstanceContentTextData` row and speaker row for battle talk and instanced subtitles | The clip drives both `ShowBattleTalkImage` and `TalkSubtitle`; confirm it is readable when the box opens |
 | `Character.NameId` | The `BNpcName` row behind a nameplate | `BattleNpc.BaseId` is the model id, not the name id |
 
 ## 5. Event framework and Lua text
@@ -290,6 +297,12 @@ Rules learned:
 - Fallback scan: when no active handler has the line, walk every handler in the map and collect keys
   whose text matches. This keeps the script family when the active filter misses the quest. It is
   more expensive, so it runs only when needed.
+- **Yield identity (unverified).** `PacketDispatcher.HandleEventYieldPacket` receives the line before
+  the addon draws it: `(EventId eventId, short scene, byte yieldId, int* intParams,
+  byte intParamCount)`. `LuaTexts` is keyed by the EXD row id, and the yield id should name the
+  entry that is on screen. The current code keeps the map key but selects entries by value match, so
+  two keys that share one value stay ambiguous. The first fix (issue #249) probes
+  `LuaTexts[yieldId]` before any product code. See `coverage-investigation.md` §5.2.
 
 ### 5.3 Key grammar in the dumps
 
@@ -557,6 +570,9 @@ These cost time or caused bugs. Do not retry them.
   client never loads; use the `(Global)` pack.
 - **Do not add a prompt-specific rule.** Prefer a rule that applies to all text. If only a
   prompt-specific fix works, ask the developer.
+- **Do not add a speaker or word-list rule for a shared line that has an id.** Use the event yield
+  (`HandleEventYieldPacket` → `LuaTexts[yieldId]`), the LuaTexts map row id, the cutscene sheet row,
+  or the Addon row id first. The shared-line PRs from #150 to #246 are the evidence.
 - **Do not assume the journal has plain child nodes.** Its text may live in a journal canvas
   component; check before writing.
 
