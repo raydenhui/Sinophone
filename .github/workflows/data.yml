@@ -264,10 +264,22 @@ jobs:
               )
               return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+          def native_digest(path):
+              with gzip.open(path, "rt", encoding="utf-8") as file:
+                  artifact = json.load(file)
+
+              # Native packs also carry GeneratedAt, so hash only the content.
+              canonical = json.dumps(
+                  artifact["Sheets"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+              )
+              return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
           cn_digest = sheets_digest("out/Sinophone.cn.json.gz")
           tc_digest = sheets_digest("out/Sinophone.tc.json.gz")
+          native_cn_digest = native_digest("out/Sinophone.native.cn.json.gz")
+          native_tc_digest = native_digest("out/Sinophone.native.tc.json.gz")
           version = hashlib.sha256(
-              (cn_digest + tc_digest + native_cn_sha + native_tc_sha).encode("utf-8")
+              (cn_digest + tc_digest + native_cn_digest + native_tc_digest).encode("utf-8")
           ).hexdigest()[:16]
 
           manifest = {
