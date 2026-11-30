@@ -171,6 +171,11 @@ The **Identity probe** logs a selection prompt or a battle talk line with the ra
 matches, and the active content director's text rows. The raw director read is behind its own
 checkbox because the field is not exposed by the installed ClientStructs. See #250 and #251.
 
+The **Talk probe** logs the event ids, scene data, Lua text keys, and the last event yields while a
+Talk addon is open. For each yield it marks whether `LuaTexts[yieldId]` is the line on screen. That
+is the Phase 0 check for #249: it proves the yield id names the displayed script line before the
+lookup uses it.
+
 A run sends a list of English lines through one surface and records what the game drew. A run is
 frame-driven, so the game keeps drawing between cases. Each case waits for the text to stop
 changing, then checks it:

@@ -159,7 +159,7 @@ public sealed class Plugin : IDalamudPlugin
         _itemNameWindow = new ItemNameWindow(_configuration, _fontManager);
 #if SINOPHONE_TESTING
         _nativeProbe = new NativeTextProbe(AddonLifecycle, GameGui, _configuration, Log);
-        _talkContextProbe = new TalkContextProbe(AddonLifecycle, TargetManager, _configuration, Log);
+        _talkContextProbe = new TalkContextProbe(AddonLifecycle, TargetManager, GameInteropProvider, _configuration, Log);
         _identityProbe = new IdentityProbe(
             AddonLifecycle, DataManager, GameGui, TargetManager, _configuration, Log);
 

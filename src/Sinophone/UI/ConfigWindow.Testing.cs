@@ -551,8 +551,8 @@ public sealed partial class ConfigWindow
     {
         ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
         ImGui.TextWrapped(
-            "Test code. Logs the current event ids, scene data and Lua text keys " +
-            "while Talk is open. Use it to check which id a line actually exposes.");
+            "Test code. Logs the current event ids, scene data, event yields and Lua text keys " +
+            "while Talk is open. Use it to check whether LuaTexts[yieldId] is the line on screen.");
         ImGui.PopStyleColor();
 
         ImGui.Spacing();
@@ -562,11 +562,17 @@ public sealed partial class ConfigWindow
         if (ImGui.Checkbox("Log every Talk refresh", ref enabled))
             _talkContextProbe.Enabled = enabled;
 
-        ImGui.TextDisabled("Turn on, talk to an NPC, then read the plugin log.");
+        ImGui.TextDisabled("Turn on, talk to an NPC, then press Log current event and read the plugin log.");
 
         ImGui.Spacing();
         if (ImGui.Button("Log current event"))
             _talkContextProbe.LogCurrent();
+
+        ImGui.SameLine();
+        if (ImGui.Button("Clear yields"))
+            _talkContextProbe.ClearYields();
+
+        ImGui.TextDisabled($"Yields recorded: {_talkContextProbe.YieldCount}");
 
         ImGui.Spacing();
         ImGui.TextColored(SectionColor, "Last result");
