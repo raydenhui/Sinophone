@@ -41,4 +41,5 @@ global using Sinophone.Diagnostics;
 #endif
 global using Sinophone.Handlers;
 global using Sinophone.Localization;
+global using Sinophone.NativeUi;
 global using Sinophone.UI;

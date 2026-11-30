@@ -1,0 +1,720 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Sinophone.Native;
+
+namespace Sinophone.NativeUi;
+
+/// <summary>What the settings tab shows about native pages.</summary>
+public sealed record NativePageStatus(
+    bool Enabled,
+    bool PackLoaded,
+    bool Preparing,
+    bool Serving,
+    int Sheets,
+    int Pages,
+    string Message,
+    string PackPath,
+    string CachePath,
+    string? Error);
+
+/// <summary>
+/// Prepares native pages from the pack and the live target data, then serves them through the
+/// game's file reader.
+/// </summary>
+/// <remarks>
+/// Preparation runs on a worker task and writes a cache keyed by the game version, variant, pack
+/// hash, and the enabled sheet rules. Only a complete cache is served. A missing pack, a failed
+/// preparation, or a hook failure leaves <see cref="NativeUiRuntime.Serving"/> false, so the
+/// existing handlers keep translating.
+/// </remarks>
+public sealed class NativePageService : IDisposable
+{
+    private const int FormatVersion = 2;
+
+    private readonly Configuration _configuration;
+    private readonly IDalamudPluginInterface _pluginInterface;
+    private readonly IDataManager _dataManager;
+    private readonly IGameInteropProvider _interop;
+    private readonly ISigScanner _sigScanner;
+    private readonly NativePackStore _packStore;
+    private readonly PluginLog _log;
+    private readonly string _cacheRoot;
+    private readonly object _gate = new();
+
+    private GameFileRedirectHook? _hook;
+    private Task<PrepareResult>? _prepareTask;
+    private CancellationTokenSource? _prepareCancellation;
+    private NativePageCache? _servingCache;
+    private CacheManifest? _servingManifest;
+    private string _servingKey = string.Empty;
+    private string _attemptedKey = string.Empty;
+    private string _lastKey = string.Empty;
+    private bool _autoPrepare = true;
+    private bool _keyDirty = true;
+    private string _lastPackHash = string.Empty;
+    private DateTime _nextGubalCheck;
+    private bool _gubalLoaded;
+    private NativePageStatus _status;
+    private bool _disposed;
+
+    public NativePageService(
+        Configuration configuration,
+        IDalamudPluginInterface pluginInterface,
+        IDataManager dataManager,
+        IGameInteropProvider interop,
+        ISigScanner sigScanner,
+        NativePackStore packStore,
+        IPluginLog log)
+    {
+        _configuration = configuration;
+        _pluginInterface = pluginInterface;
+        _dataManager = dataManager;
+        _interop = interop;
+        _sigScanner = sigScanner;
+        _packStore = packStore;
+        _log = new PluginLog(log, configuration, LogCategory.Data);
+        _cacheRoot = Path.Combine(pluginInterface.GetPluginConfigDirectory(), "native", "pages");
+        _status = new NativePageStatus(
+            false,
+            false,
+            false,
+            false,
+            0,
+            0,
+            "Native pages are off.",
+            packStore.PackPath,
+            string.Empty,
+            null);
+    }
+
+    public NativePageStatus Status => Volatile.Read(ref _status);
+
+    public NativePackStore PackStore => _packStore;
+
+    /// <summary>Called from Plugin.OnTick. Loads the pack and starts or finishes preparation.</summary>
+    public void Tick()
+    {
+        if (_disposed)
+            return;
+
+        _packStore.Poll();
+        PollPreparation();
+
+        if (!_configuration.Enabled || !_configuration.NativeUiEnabled)
+        {
+            Stop("Native pages are off.");
+            return;
+        }
+
+        if (DateTime.UtcNow >= _nextGubalCheck)
+        {
+            _gubalLoaded = GubalLoaded();
+            _nextGubalCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        }
+
+        if (_gubalLoaded)
+        {
+            Stop("Gubal is loaded. Native pages stay off so two .exd redirects do not fight.");
+            return;
+        }
+
+        _packStore.EnsureLoaded();
+        if (!_packStore.IsLoaded)
+        {
+            if (Status.PackLoaded || !string.Equals(Status.Message, _packStore.Status, StringComparison.Ordinal))
+            {
+                SetStatus(new NativePageStatus(
+                    true,
+                    false,
+                    false,
+                    false,
+                    0,
+                    0,
+                    _packStore.Status,
+                    _packStore.PackPath,
+                    string.Empty,
+                    null));
+            }
+
+            return;
+        }
+
+        if (!string.Equals(_lastPackHash, _packStore.Hash, StringComparison.Ordinal))
+        {
+            _lastPackHash = _packStore.Hash;
+            _keyDirty = true;
+        }
+
+        if (!_keyDirty)
+            return;
+
+        var rules = NativeUiPolicy.EnabledRules(_configuration);
+        if (rules.Count == 0)
+        {
+            Stop("No native component is enabled.");
+            return;
+        }
+
+        var key = BuildKey(rules);
+        _keyDirty = false;
+        if (key != _lastKey)
+        {
+            _lastKey = key;
+            _attemptedKey = string.Empty;
+            DisposeHook();
+        }
+
+        if (_hook is not null && _servingKey == key)
+            return;
+
+        var cache = new NativePageCache(CacheDirectory(key));
+        if (File.Exists(ManifestPath(cache)))
+        {
+            if (_attemptedKey == key)
+                return;
+
+            _attemptedKey = key;
+            Enable(key, cache, rules);
+            return;
+        }
+
+        if (_prepareTask is null && _attemptedKey != key && _autoPrepare)
+        {
+            _attemptedKey = key;
+            StartPreparation(key, rules);
+        }
+        else if (_prepareTask is null && _attemptedKey != key)
+        {
+            _attemptedKey = key;
+            SetStatus(new NativePageStatus(
+                true,
+                true,
+                false,
+                false,
+                0,
+                0,
+                "Native pages need preparation. Open the Native UI tab and press Prepare.",
+                _packStore.PackPath,
+                CacheDirectory(key),
+                null));
+        }
+    }
+
+    /// <summary>Marks the current key stale after a settings change.</summary>
+    public void ApplySettings()
+    {
+        _keyDirty = true;
+    }
+
+    /// <summary>Rebuilds the current preparation, for example after a pack change.</summary>
+    public void RequestPreparation()
+    {
+        _autoPrepare = true;
+        _keyDirty = true;
+        _packStore.Reload();
+        var key = _lastKey;
+        _attemptedKey = string.Empty;
+        _lastKey = string.Empty;
+        CancelPreparation();
+        DisposeHook();
+
+        if (key.Length == 0)
+            return;
+
+        try
+        {
+            var directory = CacheDirectory(key);
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Native pages: could not remove the old cache.");
+        }
+    }
+
+    /// <summary>Deletes the prepared pages and stops serving.</summary>
+    public void Clear()
+    {
+        _autoPrepare = false;
+        CancelPreparation();
+        DisposeHook();
+        try
+        {
+            if (Directory.Exists(_cacheRoot))
+                Directory.Delete(_cacheRoot, recursive: true);
+            _lastKey = string.Empty;
+            _attemptedKey = string.Empty;
+            SetStatus(Status with
+            {
+                Serving = false,
+                Pages = 0,
+                Message = "Native page cache cleared. Prepare again, then restart.",
+                CachePath = string.Empty,
+            });
+        }
+        catch (Exception ex)
+        {
+            SetStatus(Status with { Error = ex.Message, Message = "The native page cache could not be cleared." });
+        }
+    }
+
+    private void StartPreparation(string key, IReadOnlyList<NativeSheetRule> rules)
+    {
+        if (_prepareTask is not null)
+            return;
+
+        var cancellation = new CancellationTokenSource();
+        _prepareCancellation = cancellation;
+        DisposeHook();
+        _log.Info("Native pages: preparing {Sheets} sheet(s).", rules.Count);
+
+        SetStatus(new NativePageStatus(
+            true,
+            true,
+            true,
+            false,
+            0,
+            0,
+            "Preparing native pages...",
+            _packStore.PackPath,
+            CacheDirectory(key),
+            null));
+
+        _prepareTask = Task.Run(() =>
+        {
+            try
+            {
+                return Prepare(key, rules, cancellation.Token);
+            }
+            catch (Exception ex)
+            {
+                return new PrepareResult(key, 0, 0, ex.Message, [], []);
+            }
+        }, cancellation.Token);
+    }
+
+    private PrepareResult Prepare(
+        string key,
+        IReadOnlyList<NativeSheetRule> rules,
+        CancellationToken token)
+    {
+        var artifact = _packStore.Artifact;
+        if (artifact is null)
+            return new PrepareResult(key, 0, 0, "The native pack is not loaded.", [], []);
+
+        var cache = new NativePageCache(CacheDirectory(key));
+        cache.Clear();
+
+        var language = LanguageSuffix(_dataManager.Language);
+        var pages = 0;
+        var sheets = 0;
+        var skipped = new List<string>();
+        var servedSheets = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var rule in rules)
+        {
+            token.ThrowIfCancellationRequested();
+
+            if (!artifact.Sheets.TryGetValue(rule.Sheet, out var rawSheet))
+            {
+                skipped.Add($"{rule.Sheet}: not in pack");
+                continue;
+            }
+
+            var sheet = NativeSheetFilter.Filter(rawSheet, rule.Columns);
+            if (sheet is null)
+            {
+                skipped.Add($"{rule.Sheet}: no matching column");
+                continue;
+            }
+
+            var exh = _dataManager.GameData.GetFile($"exd/{rule.Sheet}.exh");
+            if (exh is null)
+            {
+                skipped.Add($"{rule.Sheet}: no EXH");
+                continue;
+            }
+
+            ExhSchema schema;
+            try
+            {
+                schema = ExhSchema.Parse(exh.Data);
+            }
+            catch (NativeFormatException ex)
+            {
+                skipped.Add($"{rule.Sheet}: {ex.Message}");
+                continue;
+            }
+
+            var mode = rule.Mode(_configuration);
+            var set = NativePageSetBuilder.Build(
+                rule.Sheet,
+                language,
+                schema,
+                sheet,
+                page => _dataManager.GameData.GetFile($"exd/{rule.Sheet}_{page}_{language}.exd")?.Data,
+                mode,
+                (string text, out byte[] bytes, out NativeTextEncodeError error) =>
+                    LuminaMacroEncoder.TryEncode(
+                        ChineseConverter.Convert(text, _configuration.Conversion),
+                        out bytes,
+                        out error));
+
+            if (set.Pages.Count == 0)
+            {
+                skipped.Add($"{rule.Sheet}: no page read");
+                continue;
+            }
+
+            var writtenForRule = 0;
+            foreach (var page in set.Pages)
+            {
+                if (page.Result.Error is not null)
+                {
+                    skipped.Add($"{page.GamePath}: {page.Result.Error}");
+                    continue;
+                }
+
+                if (!cache.Write(page.GamePath, page.Data))
+                {
+                    skipped.Add($"{page.GamePath}: write failed");
+                    continue;
+                }
+
+                pages++;
+                writtenForRule++;
+            }
+
+            if (writtenForRule > 0)
+            {
+                sheets++;
+                servedSheets.Add(rule.Sheet);
+            }
+        }
+
+        if (pages == 0)
+            return new PrepareResult(key, 0, 0, "No native page could be prepared.", skipped, []);
+
+        var served = Enum.GetValues<NativeComponent>()
+            .Where(component => NativeUiPolicy.IsComponentEnabled(_configuration, component)
+                                && servedSheets.Contains(NativeUiPolicy.PrimarySheet(component)))
+            .ToArray();
+
+        var manifest = new CacheManifest
+        {
+            Key = key,
+            FormatVersion = FormatVersion,
+            Sheets = sheets,
+            Pages = pages,
+            Skipped = skipped,
+            Components = served.Select(component => component.ToString()).ToList(),
+        };
+
+        Directory.CreateDirectory(CacheDirectory(key));
+        File.WriteAllText(ManifestPath(cache), JsonSerializer.Serialize(manifest));
+
+        return new PrepareResult(
+            key,
+            sheets,
+            pages,
+            skipped.Count == 0 ? string.Empty : string.Join("; ", skipped.Take(6)),
+            skipped,
+            served);
+    }
+
+    private void PollPreparation()
+    {
+        Task<PrepareResult>? task;
+        lock (_gate)
+        {
+            task = _prepareTask;
+            if (task is null || !task.IsCompleted)
+                return;
+
+            _prepareTask = null;
+            _prepareCancellation?.Dispose();
+            _prepareCancellation = null;
+        }
+
+        if (!_configuration.Enabled || !_configuration.NativeUiEnabled)
+        {
+            SetStatus(Status with
+            {
+                Preparing = false,
+                Serving = false,
+                Message = "Native pages are off.",
+            });
+            return;
+        }
+
+        PrepareResult result;
+        try
+        {
+            result = task.IsCompletedSuccessfully
+                ? task.Result
+                : new PrepareResult(string.Empty, 0, 0, task.Exception?.GetBaseException().Message ?? "preparation failed", [], []);
+        }
+        catch (Exception ex)
+        {
+            result = new PrepareResult(string.Empty, 0, 0, ex.Message, [], []);
+        }
+
+        if (result.Pages == 0)
+        {
+            _log.Warning("Native pages: {Error}", result.Error);
+            SetStatus(Status with
+            {
+                Preparing = false,
+                Serving = false,
+                Message = "Native page preparation failed.",
+                Error = result.Error,
+            });
+            return;
+        }
+
+        var rules = NativeUiPolicy.EnabledRules(_configuration);
+        var key = result.Key.Length == 0 ? BuildKey(rules) : result.Key;
+        Enable(key, new NativePageCache(CacheDirectory(key)), rules);
+
+        _log.Info("Native pages: prepared {Sheets} sheet(s), {Pages} page(s).", result.Sheets, result.Pages);
+        if (result.Skipped.Count > 0)
+            _log.Info("Native pages: skipped {Count}: {Skipped}", result.Skipped.Count, string.Join("; ", result.Skipped.Take(12)));
+
+        SetStatus(Status with
+        {
+            Preparing = false,
+            Serving = _hook is not null,
+            Sheets = result.Sheets,
+            Pages = result.Pages,
+            Message = _hook is not null
+                ? "Native pages are prepared and serving. Restart the game to apply pages it already read."
+                : "Native pages are prepared, but the file reader could not be hooked.",
+            Error = result.Error.Length == 0 ? null : result.Error,
+            CachePath = CacheDirectory(key),
+        });
+    }
+
+    private void Enable(string key, NativePageCache cache, IReadOnlyList<NativeSheetRule> rules)
+    {
+        if (_hook is not null && _servingKey == key)
+        {
+            PublishStatus(rules, cache, serving: true);
+            return;
+        }
+
+        DisposeHook();
+        var hook = new GameFileRedirectHook(
+            _interop,
+            _sigScanner,
+            _log,
+            path => cache.TryGetPath(path, out var local) ? local : null);
+
+        if (!hook.Install(out var error))
+        {
+            hook.Dispose();
+            NativeUiRuntime.SetServed(null);
+            SetStatus(Status with
+            {
+                Preparing = false,
+                Serving = false,
+                Message = "Native pages are prepared, but the file reader could not be hooked.",
+                Error = error,
+                CachePath = CacheDirectory(key),
+            });
+            return;
+        }
+
+        _hook = hook;
+        _servingCache = cache;
+        _servingManifest = ReadManifest(cache);
+        _servingKey = key;
+
+        var served = _servingManifest?.Components is { } names
+            ? names
+                .Select(name => Enum.TryParse<NativeComponent>(name, out var component) ? component : (NativeComponent?)null)
+                .Where(component => component is not null)
+                .Select(component => component!.Value)
+                .ToArray()
+            : rules.SelectMany(rule => rule.Components).Distinct().ToArray();
+
+        NativeUiRuntime.SetServed(served);
+        NativeUiRuntime.Serving = true;
+        PublishStatus(rules, cache, serving: true);
+    }
+
+    private void PublishStatus(IReadOnlyList<NativeSheetRule> rules, NativePageCache? cache, bool serving)
+    {
+        var manifest = _servingManifest ?? ReadManifest(cache);
+        SetStatus(new NativePageStatus(
+            true,
+            true,
+            false,
+            serving,
+            manifest?.Sheets ?? rules.Count,
+            manifest?.Pages ?? 0,
+            serving
+                ? "Native pages are serving. Restart the game to apply pages it already read."
+                : "Native pages are prepared but not serving.",
+            _packStore.PackPath,
+            cache?.Root ?? string.Empty,
+            manifest?.Skipped.Count > 0 ? string.Join("; ", manifest.Skipped.Take(6)) : null));
+    }
+
+    private void Stop(string message)
+    {
+        var wasActive = _hook is not null
+                        || Status.Serving
+                        || Status.Enabled
+                        || Status.Preparing;
+
+        DisposeHook();
+        lock (_gate)
+        {
+            _prepareCancellation?.Cancel();
+            _prepareCancellation?.Dispose();
+            _prepareCancellation = null;
+            _prepareTask = null;
+        }
+        if (!wasActive)
+            return;
+
+        SetStatus(new NativePageStatus(
+            false,
+            _packStore.IsLoaded,
+            false,
+            false,
+            0,
+            0,
+            message,
+            _packStore.PackPath,
+            string.Empty,
+            null));
+    }
+
+    private void CancelPreparation()
+    {
+        lock (_gate)
+        {
+            _prepareCancellation?.Cancel();
+            _prepareCancellation?.Dispose();
+            _prepareCancellation = null;
+            _prepareTask = null;
+        }
+    }
+
+    private void DisposeHook()
+    {
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        _hook?.Dispose();
+        _hook = null;
+        _servingCache = null;
+        _servingManifest = null;
+        _servingKey = string.Empty;
+    }
+
+    private bool GubalLoaded()
+        => _pluginInterface.InstalledPlugins.Any(plugin =>
+            plugin.IsLoaded && string.Equals(plugin.InternalName, "Gubal", StringComparison.OrdinalIgnoreCase));
+
+    private string BuildKey(IReadOnlyList<NativeSheetRule> rules)
+    {
+        var parts = rules
+            .Select(rule => NativeSheetFilter.CachePart(rule, rule.Mode(_configuration)))
+            .ToArray();
+
+        var baseKey = NativePageCacheKey.Build(
+            GameVersion(),
+            _configuration.Variant.ToString(),
+            _packStore.Hash,
+            FormatVersion,
+            parts);
+
+        return baseKey + "|conversion:" + _configuration.Conversion + "|language:" + _dataManager.Language;
+    }
+
+    private string GameVersion()
+    {
+        try
+        {
+            return _dataManager.GameData.Repositories.TryGetValue("ffxiv", out var repository)
+                ? repository.Version
+                : "unknown";
+        }
+        catch
+        {
+            return "unknown";
+        }
+    }
+
+    private string CacheDirectory(string key)
+        => Path.Combine(_cacheRoot, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant());
+
+    private static string ManifestPath(NativePageCache cache) => Path.Combine(cache.Root, "manifest.json");
+
+    private CacheManifest? ReadManifest(NativePageCache? cache)
+    {
+        if (cache is null)
+            return null;
+
+        try
+        {
+            var path = ManifestPath(cache);
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize<CacheManifest>(File.ReadAllText(path))
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string LanguageSuffix(ClientLanguage language)
+        => language switch
+        {
+            ClientLanguage.Japanese => "ja",
+            ClientLanguage.German => "de",
+            ClientLanguage.French => "fr",
+            _ => "en",
+        };
+
+    private void SetStatus(NativePageStatus status) => Volatile.Write(ref _status, status);
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        lock (_gate)
+        {
+            _prepareCancellation?.Cancel();
+            _prepareCancellation?.Dispose();
+            _prepareCancellation = null;
+            _prepareTask = null;
+        }
+
+        DisposeHook();
+    }
+
+    private sealed record PrepareResult(
+        string Key,
+        int Sheets,
+        int Pages,
+        string Error,
+        IReadOnlyList<string> Skipped,
+        IReadOnlyList<NativeComponent> ServedComponents);
+
+    private sealed class CacheManifest
+    {
+        public string Key { get; set; } = string.Empty;
+        public int FormatVersion { get; set; }
+        public int Sheets { get; set; }
+        public int Pages { get; set; }
+        public List<string> Skipped { get; set; } = [];
+        public List<string>? Components { get; set; }
+    }
+}

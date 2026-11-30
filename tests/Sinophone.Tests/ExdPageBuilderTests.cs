@@ -36,6 +36,43 @@ public class ExdPageBuilderTests
     }
 
     [Fact]
+    public void BilingualModeKeepsTheEnglishInBrackets()
+    {
+        var pack = NativeTestData.BuildPack(
+            "Sheet",
+            Offsets,
+            new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
+
+        var result = ExdPageBuilder.Patch(
+            OriginalPage(),
+            Schema(),
+            pack.Sheets["Sheet"],
+            NativePageTextMode.Bilingual);
+
+        Assert.Equal("你好 (hello)", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("世界 (world)", NativeTestData.ReadString(result.Data, 10, 12, 4));
+    }
+
+    [Fact]
+    public void BilingualModeLeavesAMaskAlone()
+    {
+        var page = NativeTestData.BuildExd(
+            [(10u, NativeTestData.BuildPayload(12, Offsets, "???", "world"), 0)]);
+        var pack = NativeTestData.BuildPack(
+            "Sheet",
+            Offsets,
+            new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
+
+        var result = ExdPageBuilder.Patch(
+            page,
+            Schema(),
+            pack.Sheets["Sheet"],
+            NativePageTextMode.Bilingual);
+
+        Assert.Equal("你好", NativeTestData.ReadString(result.Data, 10, 12, 0));
+    }
+
+    [Fact]
     public void PatchKeepsBytesThatAreNotStringPointers()
     {
         var original = OriginalPage();

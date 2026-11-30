@@ -2,6 +2,16 @@ using System.Globalization;
 
 namespace Sinophone.Native;
 
+/// <summary>How a translated cell is written.</summary>
+public enum NativePageTextMode
+{
+    /// <summary>Write the Chinese text only.</summary>
+    Chinese,
+
+    /// <summary>Write <c>中文 (English)</c>, using the game's original bytes for the English.</summary>
+    Bilingual,
+}
+
 /// <summary>What one page patch did.</summary>
 public sealed class NativePageBuildResult
 {
@@ -32,9 +42,12 @@ public static class ExdPageBuilder
     public static NativePageBuildResult Patch(
         ReadOnlySpan<byte> originalPage,
         ExhSchema schema,
-        NativeSheet sheet)
+        NativeSheet sheet,
+        NativePageTextMode mode = NativePageTextMode.Chinese,
+        NativeTextEncodeDelegate? encode = null)
     {
         byte[] original = originalPage.ToArray();
+        encode ??= NativeTextEncoder.TryEncode;
 
         try
         {
@@ -95,8 +108,15 @@ public static class ExdPageBuilder
                         && !string.IsNullOrEmpty(values[columnIndex]))
                     {
                         var csv = values[columnIndex];
-                        if (NativeTextEncoder.TryEncode(csv, out var encoded, out _))
+                        if (encode(csv, out var encoded, out _))
                         {
+                            if (mode == NativePageTextMode.Bilingual
+                                && !encoded.AsSpan().SequenceEqual(originalText)
+                                && TryCombine(encoded, originalText, out var combined))
+                            {
+                                encoded = combined;
+                            }
+
                             if (!encoded.AsSpan().SequenceEqual(originalText))
                             {
                                 replacement = encoded;
@@ -168,5 +188,46 @@ public static class ExdPageBuilder
                 Error = ex.Message,
             };
         }
+    }
+
+    /// <summary>
+    /// Appends <c> (English)</c> to the Chinese payload. The English side keeps the game's own
+    /// macros, so a name that carries a colour still carries it. If the two sides do not form a
+    /// valid string, the caller keeps the Chinese-only result.
+    /// </summary>
+    private static bool TryCombine(byte[] chinese, byte[] english, out byte[] combined)
+    {
+        combined = [];
+        if (english.Length == 0 || IsMask(english))
+            return false;
+
+        var result = new byte[chinese.Length + 3 + english.Length];
+        var at = 0;
+        chinese.CopyTo(result, at);
+        at += chinese.Length;
+        result[at++] = (byte)' ';
+        result[at++] = (byte)'(';
+        english.CopyTo(result, at);
+        at += english.Length;
+        result[at] = (byte)')';
+
+        if (Array.IndexOf(result, (byte)0) >= 0
+            || !NativeSeString.TryValidate(result, out _))
+        {
+            return false;
+        }
+
+        combined = result;
+        return true;
+    }
+
+    /// <summary>
+    /// A masked name such as <c>???</c> or <c>…</c> stays masked; it is not a name to bracket.
+    /// </summary>
+    private static bool IsMask(byte[] english)
+    {
+        var text = System.Text.Encoding.UTF8.GetString(english).Trim();
+        return text.Length > 0
+               && text.All(character => character is '?' or '？' or '.' or '。' or '…' or ' ');
     }
 }

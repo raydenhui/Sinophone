@@ -275,7 +275,10 @@ public sealed class ChatBubbleHandler : IDisposable
     }
 
     private bool IsEnabled()
-        => !_disposed && _configuration.Enabled && _configuration.ShowInChatBubbles;
+        => !_disposed
+           && _configuration.Enabled
+           && _configuration.ShowInChatBubbles
+           && !NativeUiPolicy.Claims(_configuration, NativeComponent.ChatBubbles);
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
     {

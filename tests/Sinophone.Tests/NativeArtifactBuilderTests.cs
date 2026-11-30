@@ -34,7 +34,7 @@ public class NativeArtifactBuilderTests
         var result = NativeArtifactBuilder.Build("DefaultTalk", Records, NativeProtection.Default);
 
         Assert.DoesNotContain("589841", result.Sheet!.Rows.Keys);
-        Assert.Equal(1, result.Stats.SkippedMacroCells);
+        Assert.Equal(0, result.Stats.SkippedMacroCells);
     }
 
     [Fact]
@@ -51,7 +51,25 @@ public class NativeArtifactBuilderTests
     {
         var result = NativeArtifactBuilder.Build("DefaultTalk", Records, NativeProtection.Default);
 
-        Assert.Equal(["", "ok"], result.Sheet!.Rows["589842"]);
+        Assert.Equal(["<If(1)>a</If>", "ok"], result.Sheet!.Rows["589842"]);
+    }
+
+    [Fact]
+    public void Build_SkipsAMacroItCannotConvert()
+    {
+        var records = new[]
+        {
+            new[] { "key", "1" },
+            new[] { "#", "Text" },
+            new[] { "int32", "str" },
+            new[] { "1", "<Bogus/>" },
+            new[] { "2", "ok" },
+        };
+
+        var result = NativeArtifactBuilder.Build("DefaultTalk", records, NativeProtection.Default);
+
+        Assert.DoesNotContain("1", result.Sheet!.Rows.Keys);
+        Assert.Equal(1, result.Stats.SkippedMacroCells);
     }
 
     [Fact]

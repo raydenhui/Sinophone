@@ -9,6 +9,30 @@ internal static class EnglishStrings
         TabData = "Data",
         TabLogs = "Logs",
         TabStatus = "Status",
+        TabNativeUi = "Native UI",
+        NativeIntro =
+            "Alpha. The plugin prepares the game's own sheet pages from the native pack, so the " +
+            "game draws Chinese instead of the overlay. A pack is required. Other plugins still " +
+            "read the English game data.",
+        NativeMaster = "Use native pages",
+        NativeMasterHint =
+            "Off leaves every existing component on its normal path. Turning it on needs a " +
+            "native pack and one restart after the pages are prepared.",
+        NativeActions = "Actions and status",
+        NativeMap = "Place names",
+        NativeMenus = "Menus and UI labels",
+        NativeBilingual = "Show English for short names",
+        NativeBilingualHint =
+            "Writes names, item names, actions, and place names as 中文 (English). " +
+            "Story lines stay Chinese only.",
+        NativePrepare = "Prepare pages",
+        NativeClear = "Clear prepared pages",
+        NativePackMissing =
+            "Native pack not found. Put Sinophone.native.cn.json.gz or " +
+            "Sinophone.native.tc.json.gz in the native folder under the plugin config.",
+        NativeStatus = "Status",
+        NativeRestart = "Restart the game to apply pages it already read.",
+        NativeSummary = "{0} sheet(s), {1} page(s).",
 
         TabTranslation = "Translation",
         TabAppearance = "Appearance",

@@ -324,6 +324,9 @@ public sealed class TalkHandler : IDisposable
         if (!_configuration.Enabled || !nativeMode || !shown)
             return default;
 
+        if (!isSubtitle && NativeUiPolicy.Claims(_configuration, NativeComponent.Talk))
+            return default;
+
         var store = _getStore();
         if (store is null)
             return default;
@@ -700,6 +703,12 @@ public sealed class TalkHandler : IDisposable
             return;
         }
 
+        if (!isSubtitle && NativeUiPolicy.Claims(_configuration, NativeComponent.Talk))
+        {
+            _overlay.Hide();
+            return;
+        }
+
         var store = _getStore();
         if (store is null)
         {
@@ -851,7 +860,9 @@ public sealed class TalkHandler : IDisposable
     /// <c>Talk</c> and <c>TalkSubtitle</c>. A failed write falls back to the overlay.
     /// </summary>
     internal static bool ShouldUseNativeText(Configuration configuration, string addonName)
-        => (IsTalk(addonName) && configuration.NativeTextMode)
+        => (IsTalk(addonName)
+            && configuration.NativeTextMode
+            && !NativeUiPolicy.Claims(configuration, NativeComponent.Talk))
            || (IsSubtitle(addonName) && configuration.SubtitleNativeTextMode);
 
     /// <summary>

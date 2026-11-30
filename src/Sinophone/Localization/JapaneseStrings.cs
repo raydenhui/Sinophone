@@ -9,6 +9,26 @@ internal static class JapaneseStrings
         TabData = "データ",
         TabLogs = "ログ",
         TabStatus = "ステータス",
+        TabNativeUi = "ネイティブUI",
+        NativeIntro =
+            "Alpha。プラグインがネイティブパックからゲームのシートページを準備し、" +
+            "ゲーム自身が中国語を描画します。ネイティブパックが必要です。" +
+            "他のプラグインが読むゲームデータは英語のままです。",
+        NativeMaster = "ネイティブページを使う",
+        NativeMasterHint = "オフのときは各コンポーネントが従来の経路を使います。オンにするにはパックと再起動が必要です。",
+        NativeActions = "アクションとステータス",
+        NativeMap = "地名",
+        NativeMenus = "メニューとUI文字",
+        NativeBilingual = "短い名前は英語も表示",
+        NativeBilingualHint = "名前、アイテム名、アクション名、地名を「中文 (English)」で表示します。会話は中国語のみです。",
+        NativePrepare = "ページを準備",
+        NativeClear = "準備したページを消去",
+        NativePackMissing =
+            "ネイティブパックがありません。Sinophone.native.cn.json.gz または " +
+            "Sinophone.native.tc.json.gz をプラグイン設定の native フォルダに置いてください。",
+        NativeStatus = "ステータス",
+        NativeRestart = "既に読み込まれたページはゲーム再起動後に反映されます。",
+        NativeSummary = "{0} シート、{1} ページ。",
 
         TabTranslation = "翻訳",
         TabAppearance = "外観",

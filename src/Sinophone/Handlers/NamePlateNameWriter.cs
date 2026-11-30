@@ -109,7 +109,7 @@ public sealed class NamePlateNameWriter
         INamePlateUpdateContext context,
         IReadOnlyList<INamePlateUpdateHandler> handlers)
     {
-        if (!_enabled)
+        if (!_enabled || NativeUiPolicy.Claims(_configuration, NativeComponent.Names))
             return;
 
         HookGuard.Run(_log, "Nameplate", () => UpdatePlates(handlers));

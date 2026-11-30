@@ -757,12 +757,16 @@ workflow uses that output for its sparse checkouts.
 
 ## Native UI alpha
 
-The native UI work is not on the product path yet. It lives on `probe/native-ui` and in
-`src/Sinophone.Native`, a plain `net10.0` library with no Dalamud types. The library builds a
-row-id pack, reads the target EXH/EXD pages, patches string cells, and writes a prepared page
-cache. `Sinophone.DataPrep --native` builds the pack from the CN/TC CSVs. The development probe
-in the Testing tab builds one sheet and can serve it from the probe folder. See
-[docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the Phase A gate.
+The native UI alpha lives on `probe/native-ui` and in `src/Sinophone.Native`, a plain `net10.0`
+library with no Dalamud types. The library builds a row-id pack, reads the target EXH/EXD pages,
+patches string cells, and writes a prepared page cache. `Sinophone.DataPrep --native` builds the
+pack from the CN/TC CSVs; `--native-preset alpha` selects the product sheet set.
 
-The product plugin still uses the English-keyed store and the handlers. The native pack is
-separate, so a failed alpha leaves the current path unchanged.
+`src/Sinophone/NativeUi` is the product path. `NativePageService` prepares the enabled sheets,
+serves them through the game file reader, and keeps the cache keyed by game version, variant,
+pack hash, conversion, client language, and the enabled rules. The data workflow publishes the
+native packs next to the dialogue artifacts, and `TranslationDataUpdater` downloads them into
+`native/`. `NativeUiPolicy` maps the settings
+groups to sheets and tells a handler when the native page owns a surface. Existing handlers still
+work when the pack is missing or preparation fails. See
+[docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.

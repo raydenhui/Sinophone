@@ -1,0 +1,184 @@
+using Sinophone.Native;
+
+namespace Sinophone.NativeUi;
+
+/// <summary>A group of sheets that one settings checkbox controls.</summary>
+public enum NativeComponent
+{
+    Talk,
+    Selection,
+    BattleTalk,
+    ChatBubbles,
+    Names,
+    Items,
+    Actions,
+    Map,
+    Menus,
+}
+
+/// <summary>
+/// Which native sheets a component owns, and whether the short name is bilingual.
+/// </summary>
+/// <remarks>
+/// One sheet appears once. A sheet shared by two components, such as <c>NpcYell</c>, is
+/// served when either component is on. A short-name rule keeps only the columns that hold the
+/// name, because a description should not grow a bracketed English copy.
+/// </remarks>
+public sealed record NativeSheetRule(
+    string Sheet,
+    NativeComponent[] Components,
+    string[] Columns,
+    bool Bilingual)
+{
+    public bool IsEnabled(Configuration configuration)
+        => Components.Any(component => NativeUiPolicy.IsComponentEnabled(configuration, component));
+
+    public NativePageTextMode Mode(Configuration configuration)
+        => Bilingual
+           && Components.Any(component => NativeUiPolicy.IsBilingual(configuration, component))
+            ? NativePageTextMode.Bilingual
+            : NativePageTextMode.Chinese;
+}
+
+/// <summary>
+/// The runtime switch that says the page hook is actually serving. A handler falls back to its
+/// own path until this is true, so a missing pack or a failed preparation never removes the
+/// translation the plugin already has.
+/// </summary>
+public static class NativeUiRuntime
+{
+    private static volatile bool _serving;
+    private static HashSet<NativeComponent>? _served;
+
+    public static bool Serving
+    {
+        get => _serving;
+        set => _serving = value;
+    }
+
+    /// <summary>The components whose primary page was actually written for this cache.</summary>
+    public static bool IsServed(NativeComponent component)
+        => _served is not null && _served.Contains(component);
+
+    public static void SetServed(IEnumerable<NativeComponent>? components)
+        => _served = components is null ? null : new HashSet<NativeComponent>(components);
+}
+
+/// <summary>What the native page service owns, and how a component maps to settings.</summary>
+public static class NativeUiPolicy
+{
+    private static readonly NativeSheetRule[] RuleList =
+    [
+        new("DefaultTalk", [NativeComponent.Talk], [], false),
+        new("GimmickTalk", [NativeComponent.Talk], [], false),
+        new("GuildleveAssignmentTalk", [NativeComponent.Talk], [], false),
+        new("CraftLeveTalk", [NativeComponent.Talk], [], false),
+        new("GimmickYesNo", [NativeComponent.Talk, NativeComponent.Selection], [], false),
+        new("GoldSaucerTalk", [NativeComponent.Talk, NativeComponent.Selection], [], false),
+        new("MassivePcContentTextData", [NativeComponent.Talk], [], false),
+        new("SnipeTalk", [NativeComponent.Talk], [], false),
+        new("WKSMissionText", [NativeComponent.Talk], [], false),
+        new("WKSText", [NativeComponent.Talk], [], false),
+        new("WKSEmergencyInfoText", [NativeComponent.Talk], [], false),
+        new("HWDDevLevelWebText", [NativeComponent.Talk], [], false),
+        new("InclusionShopWelcomText", [NativeComponent.Talk], [], false),
+        new("QuickChatTransient", [NativeComponent.Talk], [], false),
+        new("PublicContentTextData", [NativeComponent.Talk], [], false),
+        new("PartyContentTextData", [NativeComponent.Talk], [], false),
+        new("RideShootingTextData", [NativeComponent.Talk], [], false),
+        new("Addon", [NativeComponent.Selection, NativeComponent.Menus], [], false),
+        new("AddonTransient", [NativeComponent.Menus], [], false),
+        new("NpcYell", [NativeComponent.BattleTalk, NativeComponent.ChatBubbles], [], false),
+        new("InstanceContentTextData", [NativeComponent.BattleTalk], [], false),
+        new("ContentTalk", [NativeComponent.BattleTalk], [], false),
+        new("Balloon", [NativeComponent.ChatBubbles], [], false),
+        new("ENpcBase", [NativeComponent.ChatBubbles], ["Balloon"], false),
+        new("ENpcResident", [NativeComponent.Names], ["Singular"], true),
+        new("BNpcName", [NativeComponent.Names], ["Singular"], true),
+        new("EObjName", [NativeComponent.Names], ["Singular"], true),
+        new("SnipeTalkName", [NativeComponent.Names], ["Name"], true),
+        new("Item", [NativeComponent.Items], ["Name"], true),
+        new("EventItem", [NativeComponent.Items], ["Singular"], true),
+        new("Action", [NativeComponent.Actions], ["Name"], true),
+        new("Status", [NativeComponent.Actions], ["Name"], true),
+        new("Trait", [NativeComponent.Actions], ["Name"], true),
+        new("ClassJob", [NativeComponent.Actions], ["Name"], true),
+        new("PlaceName", [NativeComponent.Map], ["Name"], true),
+        new("Map", [NativeComponent.Map], ["Name"], true),
+        new("TerritoryType", [NativeComponent.Map], ["Name"], true),
+    ];
+
+    private static readonly Dictionary<string, NativeSheetRule> RulesBySheet =
+        RuleList.ToDictionary(rule => rule.Sheet, StringComparer.Ordinal);
+
+    public static IReadOnlyList<NativeSheetRule> Rules => RuleList;
+
+    public static NativeSheetRule? RuleFor(string sheet)
+        => RulesBySheet.GetValueOrDefault(sheet);
+
+    public static IReadOnlyList<NativeSheetRule> EnabledRules(Configuration configuration)
+        => RuleList.Where(rule => rule.IsEnabled(configuration)).ToArray();
+
+    public static bool IsComponentEnabled(Configuration configuration, NativeComponent component)
+    {
+        if (!configuration.Enabled || !configuration.NativeUiEnabled)
+            return false;
+
+        return component switch
+        {
+            NativeComponent.Talk => configuration.NativeTalk,
+            NativeComponent.Selection => configuration.NativeSelection,
+            NativeComponent.BattleTalk => configuration.NativeBattleTalk,
+            NativeComponent.ChatBubbles => configuration.NativeChatBubbles,
+            NativeComponent.Names => configuration.NativeNames,
+            NativeComponent.Items => configuration.NativeItems,
+            NativeComponent.Actions => configuration.NativeActions,
+            NativeComponent.Map => configuration.NativeMap,
+            NativeComponent.Menus => configuration.NativeMenus,
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// True when the page hook owns this component right now. Handlers check this so a pack
+    /// that is missing or still preparing leaves the existing path working.
+    /// </summary>
+    public static bool Claims(Configuration configuration, NativeComponent component)
+        => NativeUiRuntime.Serving
+           && NativeUiRuntime.IsServed(component)
+           && IsComponentEnabled(configuration, component);
+
+    /// <summary>
+    /// The sheet whose page proves a component is covered. A missing secondary sheet does not
+    /// take the handler down for the whole component.
+    /// </summary>
+    public static string PrimarySheet(NativeComponent component)
+        => component switch
+        {
+            NativeComponent.Talk => "DefaultTalk",
+            NativeComponent.Selection => "Addon",
+            NativeComponent.BattleTalk => "NpcYell",
+            NativeComponent.ChatBubbles => "Balloon",
+            NativeComponent.Names => "ENpcResident",
+            NativeComponent.Items => "Item",
+            NativeComponent.Actions => "Action",
+            NativeComponent.Map => "PlaceName",
+            NativeComponent.Menus => "Addon",
+            _ => string.Empty,
+        };
+
+    public static bool IsBilingual(Configuration configuration, NativeComponent component)
+    {
+        if (!IsComponentEnabled(configuration, component))
+            return false;
+
+        return component switch
+        {
+            NativeComponent.Names => configuration.NativeBilingualNames,
+            NativeComponent.Items => configuration.NativeBilingualItems,
+            NativeComponent.Actions => configuration.NativeBilingualActions,
+            NativeComponent.Map => configuration.NativeBilingualMap,
+            _ => false,
+        };
+    }
+}

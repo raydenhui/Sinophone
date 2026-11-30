@@ -1,4 +1,5 @@
 using Sinophone.Diagnostics;
+using Sinophone.NativeUi;
 
 namespace Sinophone;
 
@@ -48,6 +49,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ItemNameHandler _itemNameHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly TranslationDataUpdater _dataUpdater;
+    private readonly NativePackStore _nativePackStore;
+    private readonly NativePageService _nativePageService;
     private readonly FailureRecorder? _failures;
 #if SINOPHONE_TESTING
     private readonly NativeTextProbe _nativeProbe;
@@ -93,6 +96,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private bool _announceUpdate;
     private bool _updateWasBusy;
+    private bool _nativeWasServing;
 
     public Plugin()
     {
@@ -141,6 +145,18 @@ public sealed class Plugin : IDalamudPlugin
         _dataUpdater = new TranslationDataUpdater(
             _configuration,
             PluginInterface.GetPluginConfigDirectory(),
+            Log);
+        _nativePackStore = new NativePackStore(
+            _configuration,
+            PluginInterface.GetPluginConfigDirectory(),
+            Log);
+        _nativePageService = new NativePageService(
+            _configuration,
+            PluginInterface,
+            DataManager,
+            GameInteropProvider,
+            SigScanner,
+            _nativePackStore,
             Log);
 
         _failures = CreateFailureRecorder();
@@ -196,6 +212,7 @@ public sealed class Plugin : IDalamudPlugin
             BuildDataSourceText,
             BuildAboutText,
             _fontReplacement,
+            _nativePageService,
             _nativeProbe,
             _talkContextProbe,
             _identityProbe,
@@ -213,7 +230,8 @@ public sealed class Plugin : IDalamudPlugin
             _dataUpdater,
             BuildDataSourceText,
             BuildAboutText,
-            _fontReplacement);
+            _fontReplacement,
+            _nativePageService);
 #endif
 
         _windowSystem.AddWindow(_overlay);
@@ -559,6 +577,16 @@ public sealed class Plugin : IDalamudPlugin
     {
         AdvanceStoreLoad();
         AnnounceUpdateResult();
+        _nativePageService.Tick();
+
+        var nativeServing = NativeUiRuntime.Serving;
+        if (nativeServing != _nativeWasServing)
+        {
+            _nativeWasServing = nativeServing;
+            _overlay.Hide();
+            _itemNameHandler.Refresh();
+            RefreshNamePlates();
+        }
 
 #if SINOPHONE_TESTING
         // A testing run is frame-driven so the game keeps drawing between cases.
@@ -580,6 +608,7 @@ public sealed class Plugin : IDalamudPlugin
 
         SaveConfiguration();
         StartStoreLoad();
+        _nativePageService.RequestPreparation();
     }
 
     /// <summary>
@@ -921,8 +950,12 @@ public sealed class Plugin : IDalamudPlugin
         if (namesChanged)
             _namePlateNameWriter.Reset();
 
-        if (_configuration.Enabled && _configuration.ShowTargetName)
+        if (_configuration.Enabled
+            && _configuration.ShowTargetName
+            && !NativeUiPolicy.Claims(_configuration, NativeComponent.Names))
+        {
             _namePlateNameWriter.Enable();
+        }
         else
             _namePlateNameWriter.Disable();
     }
@@ -1010,6 +1043,8 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.ItemRefresh)
             _itemNameHandler.Refresh();
 
+        _nativePageService.ApplySettings();
+        RefreshNamePlates();
         SaveConfiguration();
     }
 
@@ -1031,6 +1066,8 @@ public sealed class Plugin : IDalamudPlugin
         CommandManager.RemoveHandler(CommandName);
 
         _dataUpdater.Dispose();
+        _nativePageService.Dispose();
+        _nativePackStore.Dispose();
 #if SINOPHONE_TESTING
         _nativeProbe.Dispose();
         _talkContextProbe.Dispose();

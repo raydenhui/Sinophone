@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Security.Cryptography;
+using Sinophone.Native;
 
 namespace Sinophone.Data;
 
@@ -66,6 +67,15 @@ public sealed class TranslationDataUpdater : IDisposable
             variant == ChineseVariant.Traditional
                 ? TranslationStore.ResourceTcSuffix
                 : TranslationStore.ResourceCnSuffix);
+
+    /// <summary>Where a native page pack lives. The page service reads the same folder.</summary>
+    public string NativeDataFilePath(ChineseVariant variant)
+        => Path.Combine(
+            _dataDirectory,
+            "native",
+            variant == ChineseVariant.Traditional
+                ? "Sinophone.native.tc.json.gz"
+                : "Sinophone.native.cn.json.gz");
 
     /// <summary>
     /// Opens the downloaded artifact for a variant, falling back to the copy
@@ -436,6 +446,33 @@ public sealed class TranslationDataUpdater : IDisposable
                 _configuration.HasSimplifiedData = true;
         }
 
+        if (_configuration.NativeUiEnabled)
+        {
+            var nativePending = RequiredVariants()
+                .Where(variant => !string.IsNullOrWhiteSpace(NativeChecksum(manifest, variant)))
+                .Where(variant => !File.Exists(NativeDataFilePath(variant))
+                                  || !string.Equals(_configuration.LastDataVersion, manifest.Version, StringComparison.Ordinal))
+                .ToList();
+
+            for (var i = 0; i < nativePending.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var variant = nativePending[i];
+                SetState(s => s with
+                {
+                    Progress = 0.9f + 0.1f * i / nativePending.Count,
+                    Status = $"Downloading {Describe(variant)} native pages...",
+                });
+
+                await DownloadNativeAsync(
+                        NativeFileName(variant),
+                        NativeChecksum(manifest, variant),
+                        NativeDataFilePath(variant),
+                        token)
+                    .ConfigureAwait(false);
+            }
+        }
+
         // The caller persists the configuration on the game thread when it
         // handles the reload request; config writes stay off this worker.
         _configuration.LastDataVersion = manifest.Version;
@@ -500,6 +537,55 @@ public sealed class TranslationDataUpdater : IDisposable
         }
     }
 
+    private async Task DownloadNativeAsync(
+        string fileName,
+        string checksum,
+        string destination,
+        CancellationToken token)
+    {
+        var temporaryPath = destination + ".download";
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+
+            using var response = await Client
+                .GetAsync(ReleaseBaseUrl + fileName, HttpCompletionOption.ResponseHeadersRead, token)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            {
+                await using var remote = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                await using var file = File.Create(temporaryPath);
+                await remote.CopyToAsync(file, token).ConfigureAwait(false);
+            }
+
+            var actual = ComputeSha256(temporaryPath);
+            if (!string.Equals(actual, checksum, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"{fileName} did not match its published checksum.");
+
+            var bytes = await File.ReadAllBytesAsync(temporaryPath, token).ConfigureAwait(false);
+            NativePack.LoadBytes(bytes);
+
+            File.Move(temporaryPath, destination, overwrite: true);
+        }
+        catch
+        {
+            TryDelete(temporaryPath);
+            throw;
+        }
+    }
+
+    private static string NativeFileName(ChineseVariant variant)
+        => variant == ChineseVariant.Traditional
+            ? "Sinophone.native.tc.json.gz"
+            : "Sinophone.native.cn.json.gz";
+
+    private static string NativeChecksum(TranslationDataManifest manifest, ChineseVariant variant)
+        => variant == ChineseVariant.Traditional
+            ? manifest.NativeTcSha256
+            : manifest.NativeCnSha256;
+
     private async Task<TranslationDataManifest?> GetManifestAsync(CancellationToken token)
     {
         try
@@ -533,7 +619,10 @@ public sealed class TranslationDataUpdater : IDisposable
         => RequiredVariants(_configuration.Variant, _configuration.DownloadBothVariants);
 
     private bool NeedsUpdate(TranslationDataManifest manifest)
-        => RequiredVariants().Any(variant => !IsCurrent(variant, manifest.Version));
+        => RequiredVariants().Any(variant => !IsCurrent(variant, manifest.Version))
+           || (_configuration.NativeUiEnabled && RequiredVariants().Any(variant =>
+               !string.IsNullOrWhiteSpace(NativeChecksum(manifest, variant))
+               && !File.Exists(NativeDataFilePath(variant))));
 
     private bool IsCurrent(ChineseVariant variant, string publishedVersion)
         => IsCurrent(
@@ -602,5 +691,9 @@ public sealed class TranslationDataUpdater : IDisposable
         public string CnSha256 { get; set; } = string.Empty;
 
         public string TcSha256 { get; set; } = string.Empty;
+
+        public string NativeCnSha256 { get; set; } = string.Empty;
+
+        public string NativeTcSha256 { get; set; } = string.Empty;
     }
 }
