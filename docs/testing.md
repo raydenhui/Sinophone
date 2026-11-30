@@ -70,6 +70,11 @@ build a few thousand lines from a fixed seed and check the rule on all of them.
 - Check the test can fail. Break the rule in the source, watch the property test go red, then
   put it back. A property test that passes over input it never rejects proves nothing.
 
+The suite now holds the template matcher, the three gender and time neutralizers, conditional text
+and SeString branches, the display normalizer, the store's fail-open lookup and shared-line refusal,
+name and kana matching, bubble geometry, the CSV / Addon-macro / conversion pipeline, the cache key,
+the yield identity, the coverage gate, and the harness settle rule.
+
 ### Hook callbacks fail open
 
 Every handler callback is called by the game inside a frame, so a throw there can reach the
