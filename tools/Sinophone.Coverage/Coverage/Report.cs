@@ -434,6 +434,64 @@ internal static class Report
     }
 
     /// <summary>
+    /// Writes the English rows that have no CN/TC text. This is the report for issue #253: it names
+    /// the sheet, row, and slot so a data gap can be triaged without the game.
+    /// </summary>
+    public static void WriteGaps(
+        string outputDirectory,
+        string variant,
+        string gameVersion,
+        string language,
+        Dictionary<string, Tally> results)
+    {
+        Directory.CreateDirectory(outputDirectory);
+
+        var gaps = results.Values
+            .SelectMany(tally => tally.Gaps)
+            .OrderBy(gap => gap.Sheet, StringComparer.Ordinal)
+            .ThenBy(gap => gap.RowId)
+            .ThenBy(gap => gap.Slot)
+            .ToList();
+
+        var markdown = new StringBuilder();
+        markdown.AppendLine("# Dialogue data gaps");
+        markdown.AppendLine();
+        markdown.AppendLine(
+            $"Variant **{variant}**, client language **{language}**, artifact game version " +
+            $"**{gameVersion}**, generated {DateTime.Now:yyyy-MM-dd HH:mm}.");
+        markdown.AppendLine();
+        markdown.AppendLine("Each row has English text but no CN/TC text. These are not matcher misses.");
+        markdown.AppendLine();
+        markdown.AppendLine("| Component | Sheet | Field | Row | Slot | English |");
+        markdown.AppendLine("| --- | --- | --- | ---: | ---: | --- |");
+
+        foreach (var gap in gaps)
+        {
+            markdown.AppendLine(
+                $"| {gap.Component} | {gap.Sheet} | {gap.Field} | {gap.RowId} | {gap.Slot} | " +
+                $"{OneLine(gap.English)} |");
+        }
+
+        if (gaps.Count == 0)
+            markdown.AppendLine("| — | — | — | — | — | None. |");
+
+        File.WriteAllText(Path.Combine(outputDirectory, "gaps.md"), markdown.ToString());
+
+        var json = JsonSerializer.Serialize(
+            new
+            {
+                Variant = variant,
+                Language = language,
+                GameVersion = gameVersion,
+                GeneratedAt = DateTimeOffset.Now,
+                Gaps = gaps,
+            },
+            new JsonSerializerOptions { WriteIndented = true });
+
+        File.WriteAllText(Path.Combine(outputDirectory, "gaps.json"), json);
+    }
+
+    /// <summary>
     /// How a resolved line differs from the row's own Chinese. A macro in the expected text and a
     /// filled value in the result is the harness, not a wrong line.
     /// </summary>

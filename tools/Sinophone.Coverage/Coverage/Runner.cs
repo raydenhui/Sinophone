@@ -23,6 +23,15 @@ internal sealed record Miss(
     string English,
     string Reason = "");
 
+/// <summary>One English row slot with no CN/TC text, kept for the data-gap report.</summary>
+internal sealed record DialogueGap(
+    string Component,
+    string Sheet,
+    string Field,
+    uint RowId,
+    int Slot,
+    string English);
+
 internal sealed class Tally
 {
     public int Total;
@@ -41,6 +50,7 @@ internal sealed class Tally
     public readonly Dictionary<string, int> ByTag = new(StringComparer.Ordinal);
     public readonly Dictionary<string, int> ResolvedByTag = new(StringComparer.Ordinal);
     public readonly List<Miss> Misses = [];
+    public readonly List<DialogueGap> Gaps = [];
     public readonly Dictionary<string, SourceTally> BySource = new(StringComparer.Ordinal);
 
     /// <summary>Cases with English text and a Chinese source. Data gaps are counted apart.</summary>
@@ -196,6 +206,7 @@ internal sealed class Runner
             // The artifact has no Chinese for this row: data lag, not a matcher miss.
             tally.NoChinese++;
             sourceTally.NoChinese++;
+            AddGap(tally, source, rowId, slot, english);
             AddMiss(tally, new Miss(source.Component, source.ToString(), Outcome.NoEnglish, tagKey, english));
             return;
         }
@@ -350,6 +361,20 @@ internal sealed class Runner
             return;
 
         tally.Misses.Add(miss);
+    }
+
+    private static void AddGap(Tally tally, Source source, uint rowId, int slot, string english)
+    {
+        if (tally.Gaps.Count >= 500)
+            return;
+
+        tally.Gaps.Add(new DialogueGap(
+            source.Component,
+            source.Sheet,
+            source.Field,
+            rowId,
+            slot,
+            english));
     }
 
     /// <summary>

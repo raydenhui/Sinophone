@@ -90,6 +90,7 @@ pwsh -File scripts/Test-Coverage.ps1 -Variant cn      # simplified data
 pwsh -File scripts/Test-Coverage.ps1 -Language ja     # measure the sheet text a JP client shows
 pwsh -File scripts/Test-Coverage.ps1 -Gate tools/Sinophone.Coverage/coverage-baseline.json
 pwsh -File scripts/Test-Coverage.ps1 -Baseline tools/Sinophone.Coverage/coverage-baseline.json
+pwsh -File scripts/Test-Coverage.ps1 -Gaps -Variant tc
 ```
 
 It writes `coverage.md` and `coverage.json` next to the artifacts. What it does:
@@ -116,6 +117,8 @@ It writes `coverage.md` and `coverage.json` next to the artifacts. What it does:
   never localised is a data gap, not a matcher miss. The report lists those rows apart.
 - Lists every indexed sheet with no component, with the reason it stays English. A missing reason
   is a gap, not a decision.
+- Writes `gaps.md` and `gaps.json` with `-Gaps`: every English row with no CN/TC text, named by
+  sheet, row, and slot. This is the data-gap report for #253, and it runs offline.
 - Writes a per-source table, so a miss can be traced to a sheet rather than to a component total.
   The JSON carries the differences for both paths, classified as `runtime value or macro` or
   `different line`.

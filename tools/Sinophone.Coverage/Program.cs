@@ -115,6 +115,19 @@ Console.WriteLine($"artifact {Path.GetFileName(artifactPath)}, game version {art
 Console.WriteLine();
 
 var results = runner.Run();
+
+if (options.GapsOnly)
+{
+    Report.WriteGaps(
+        outputDirectory,
+        options.Variant.ToUpperInvariant(),
+        artifact.GameVersion,
+        options.Language,
+        results);
+    Console.WriteLine($"gap report written to {outputDirectory}");
+    return 0;
+}
+
 Report.Write(
     outputDirectory,
     options.Variant.ToUpperInvariant(),
@@ -169,6 +182,9 @@ internal sealed class Options
 
     public bool ListSheets { get; private set; }
 
+    /// <summary>Writes the data-gap report instead of the full coverage report.</summary>
+    public bool GapsOnly { get; private set; }
+
     public bool DryRun { get; private set; }
 
     public bool ShowHelp { get; private set; }
@@ -214,6 +230,9 @@ internal sealed class Options
                     break;
                 case "--list-sheets":
                     options.ListSheets = true;
+                    break;
+                case "--gaps":
+                    options.GapsOnly = true;
                     break;
                 case "--dry-run":
                     options.DryRun = true;
@@ -264,6 +283,7 @@ internal sealed class Options
             --baseline <file>  write per-component totals only, for a later --gate
             --dump <url>       base URL of the datamining dump (default: xivapi master)
             --list-sheets      print the sheets the map uses, one per line
+            --gaps             write gaps.md and gaps.json for English with no CN/TC text, then exit
             --dry-run          print the downloads that are missing, then stop
             --help             this text
             """);

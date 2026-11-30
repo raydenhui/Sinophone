@@ -34,11 +34,18 @@
 .PARAMETER Baseline
     Write the per-component totals to this file, which is what -Gate compares later.
 
+.PARAMETER Gaps
+    Write gaps.md and gaps.json for every English row with no CN/TC text, then stop. This is
+    the data-gap report for issue #253.
+
 .EXAMPLE
     pwsh -File scripts/Test-Coverage.ps1
 
 .EXAMPLE
     pwsh -File scripts/Test-Coverage.ps1 -Variant cn -Out C:\tmp\coverage-cn
+
+.EXAMPLE
+    pwsh -File scripts/Test-Coverage.ps1 -Gaps -Variant tc
 
 .EXAMPLE
     pwsh -File scripts/Test-Coverage.ps1 -Language ja
@@ -61,7 +68,9 @@ param(
 
     [string]$Baseline = '',
 
-    [switch]$ListSheets
+    [switch]$ListSheets,
+
+    [switch]$Gaps
 )
 
 Set-StrictMode -Version Latest
@@ -95,6 +104,7 @@ if ($Out -ne '') { $arguments += @('--out', $Out) }
 if ($Gate -ne '') { $arguments += @('--gate', $Gate) }
 if ($Baseline -ne '') { $arguments += @('--baseline', $Baseline) }
 if ($ListSheets) { $arguments += '--list-sheets' }
+if ($Gaps) { $arguments += '--gaps' }
 
 $reportFolder = if ($Out -ne '') { $Out } else { Join-Path $Data 'coverage' }
 

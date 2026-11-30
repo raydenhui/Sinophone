@@ -161,6 +161,38 @@ public class CoverageToolTests
         }
     }
 
+    [Fact]
+    public void WriteGaps_WritesTheRowAndSlot()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "sinophone-gaps-" + Guid.NewGuid().ToString("N"));
+        var tally = new Tally();
+        tally.Gaps.Add(new DialogueGap(
+            "Talk",
+            "DefaultTalk",
+            "Text",
+            589949,
+            1,
+            "It used to be situated in the western part of the city."));
+
+        var results = new Dictionary<string, Tally> { ["Talk"] = tally };
+
+        try
+        {
+            Report.WriteGaps(directory, "TC", "v1", "en", results);
+
+            var markdown = File.ReadAllText(Path.Combine(directory, "gaps.md"));
+            Assert.Contains("589949", markdown);
+            Assert.Contains("It used to be", markdown);
+
+            var json = File.ReadAllText(Path.Combine(directory, "gaps.json"));
+            Assert.Contains("\"RowId\": 589949", json);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static string WriteBaseline(string json)
     {
         var path = Path.GetTempFileName();
