@@ -1,4 +1,6 @@
 using System.Text;
+using Lumina.Text;
+using Lumina.Text.Parse;
 using Sinophone.Native;
 
 namespace Sinophone.Tests;
@@ -44,6 +46,16 @@ public class NativeSeStringTests
         byte[] data = [0x02, 0x00, 0x01, 0x03];
 
         Assert.True(NativeSeString.TryValidate(data, out _));
+    }
+
+    [Fact]
+    public void ALuminaMacroPayloadPassesTheCheck()
+    {
+        var builder = new SeStringBuilder();
+        builder.AppendMacroString("<if(1)>a"u8, default(MacroStringParseOptions));
+
+        Assert.True(NativeSeString.TryValidate(builder.ToArray(), out var count));
+        Assert.True(count >= 1);
     }
 
     [Fact]
