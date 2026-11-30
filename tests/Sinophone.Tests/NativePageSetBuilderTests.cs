@@ -28,12 +28,28 @@ public class NativePageSetBuilderTests
             "en",
             Schema(),
             Sheet(),
-            page => page == 0 ? Page(10) : Page(20));
+            page => page == 1 ? Page(10) : Page(20));
 
         Assert.Equal(2, result.Pages.Count);
-        Assert.Equal("exd/DefaultTalk_0_en.exd", result.Pages[0].GamePath);
-        Assert.Equal("exd/DefaultTalk_1_en.exd", result.Pages[1].GamePath);
+        Assert.Equal("exd/DefaultTalk_1_en.exd", result.Pages[0].GamePath);
+        Assert.Equal("exd/DefaultTalk_2_en.exd", result.Pages[1].GamePath);
         Assert.Equal(2, result.ChangedPages);
+    }
+
+    [Fact]
+    public void BuildDropsTheLanguageForALanguageAgnosticSheet()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(8, [0], [(0, 1)], 0));
+
+        var result = NativePageSetBuilder.Build(
+            "Map",
+            "en",
+            schema,
+            Sheet(),
+            page => page == 0 ? Page(10) : null);
+
+        Assert.Single(result.Pages);
+        Assert.Equal("exd/Map_0.exd", result.Pages[0].GamePath);
     }
 
     [Fact]
@@ -44,7 +60,7 @@ public class NativePageSetBuilderTests
             "en",
             Schema(),
             Sheet(),
-            page => page == 0 ? Page(10) : null);
+            page => page == 1 ? Page(10) : null);
 
         Assert.Single(result.Pages);
         Assert.Equal(1, result.MissingPages);
@@ -59,7 +75,7 @@ public class NativePageSetBuilderTests
             "en",
             Schema(),
             Sheet(),
-            page => page == 0 ? original[..^2] : null);
+            page => page == 1 ? original[..^2] : null);
 
         Assert.Single(result.Pages);
         Assert.NotNull(result.Pages[0].Result.Error);

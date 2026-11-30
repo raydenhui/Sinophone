@@ -6,6 +6,7 @@ namespace Sinophone.Tests;
 public class ExdPageBuilderTests
 {
     private static readonly int[] Offsets = [0, 4];
+    private static readonly int[] Columns = [0, 1];
 
     private static byte[] OriginalPage()
         => NativeTestData.BuildExd(
@@ -22,7 +23,7 @@ public class ExdPageBuilderTests
     {
         var pack = NativeTestData.BuildPack(
             "Sheet",
-            Offsets,
+            Columns,
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
         var result = ExdPageBuilder.Patch(OriginalPage(), Schema(), pack.Sheets["Sheet"]);
@@ -40,7 +41,7 @@ public class ExdPageBuilderTests
     {
         var pack = NativeTestData.BuildPack(
             "Sheet",
-            Offsets,
+            Columns,
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
         var result = ExdPageBuilder.Patch(
@@ -60,7 +61,7 @@ public class ExdPageBuilderTests
             [(10u, NativeTestData.BuildPayload(12, Offsets, "???", "world"), 0)]);
         var pack = NativeTestData.BuildPack(
             "Sheet",
-            Offsets,
+            Columns,
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
         var result = ExdPageBuilder.Patch(
@@ -82,7 +83,7 @@ public class ExdPageBuilderTests
         var page = NativeTestData.BuildExd([(10u, row.Payload, 0)]);
         var pack = NativeTestData.BuildPack(
             "Sheet",
-            Offsets,
+            Columns,
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
         var result = ExdPageBuilder.Patch(page, Schema(), pack.Sheets["Sheet"]);
@@ -111,7 +112,7 @@ public class ExdPageBuilderTests
         var original = OriginalPage();
         var pack = NativeTestData.BuildPack(
             "Sheet",
-            Offsets,
+            Columns,
             new Dictionary<uint, string[]> { [10] = ["hello", "world"] });
 
         var result = ExdPageBuilder.Patch(original, Schema(), pack.Sheets["Sheet"]);
@@ -125,7 +126,7 @@ public class ExdPageBuilderTests
     {
         var pack = NativeTestData.BuildPack(
             "Sheet",
-            Offsets,
+            Columns,
             new Dictionary<uint, string[]> { [10] = ["<If(1)>x</If>", "世界"] });
 
         var result = ExdPageBuilder.Patch(OriginalPage(), Schema(), pack.Sheets["Sheet"]);
@@ -141,7 +142,7 @@ public class ExdPageBuilderTests
         var original = OriginalPage();
         var pack = NativeTestData.BuildPack(
             "Sheet",
-            Offsets,
+            Columns,
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
         var result = ExdPageBuilder.Patch(original[..^4], Schema(), pack.Sheets["Sheet"]);
@@ -162,7 +163,7 @@ public class ExdPageBuilderTests
 
         var pack = NativeTestData.BuildPack(
             "Sheet",
-            Offsets,
+            Columns,
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
         var result = ExdPageBuilder.Patch(page, Schema(), pack.Sheets["Sheet"]);
@@ -190,7 +191,7 @@ public class ExdPageBuilderTests
     [Fact]
     public void PatchKeepsARowMissingFromThePack()
     {
-        var pack = NativeTestData.BuildPack("Sheet", Offsets, new Dictionary<uint, string[]>());
+        var pack = NativeTestData.BuildPack("Sheet", Columns, new Dictionary<uint, string[]>());
 
         var result = ExdPageBuilder.Patch(OriginalPage(), Schema(), pack.Sheets["Sheet"]);
 

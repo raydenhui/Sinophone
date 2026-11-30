@@ -15,9 +15,27 @@ public class ExhSchemaTests
         Assert.Equal(1, schema.Variant);
         Assert.Equal([0, 4], schema.StringOffsets);
         Assert.Equal(2, schema.Pages.Length);
-        Assert.Equal((100u, 0u), (schema.Pages[0].StartId, schema.Pages[0].Index));
-        Assert.Equal((200u, 1u), (schema.Pages[1].StartId, schema.Pages[1].Index));
+        Assert.Equal((100u, 0u), (schema.Pages[0].StartId, schema.Pages[0].RowCount));
+        Assert.Equal((200u, 1u), (schema.Pages[1].StartId, schema.Pages[1].RowCount));
         Assert.Equal([1, 5], schema.Languages);
+    }
+
+    [Fact]
+    public void PageSuffixIsEmptyForALanguageAgnosticSheet()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(10, 0)], 0));
+
+        Assert.True(schema.IsLanguageAgnostic);
+        Assert.Equal(string.Empty, schema.PageSuffix("en"));
+    }
+
+    [Fact]
+    public void PageSuffixNamesTheLanguageWhenTheSheetHasVariants()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(10, 0)], 1, 2));
+
+        Assert.False(schema.IsLanguageAgnostic);
+        Assert.Equal("_en", schema.PageSuffix("en"));
     }
 
     [Fact]
@@ -46,11 +64,12 @@ public class ExhSchemaTests
     }
 
     [Fact]
-    public void HasOffset_ChecksTheStringColumnsOnly()
+    public void HasColumnIndex_ChecksTheStringColumnsOnly()
     {
         var schema = ExhSchema.Parse(NativeTestData.BuildExh(8, [0, 4], [(1, 0)], 1));
 
-        Assert.True(schema.HasOffset(4));
-        Assert.False(schema.HasOffset(8));
+        Assert.Equal([0, 1], schema.StringColumns.Select(column => column.Index));
+        Assert.True(schema.HasColumnIndex(1));
+        Assert.False(schema.HasColumnIndex(8));
     }
 }

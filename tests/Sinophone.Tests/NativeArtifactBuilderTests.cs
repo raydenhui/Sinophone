@@ -16,13 +16,13 @@ public class NativeArtifactBuilderTests
     ];
 
     [Fact]
-    public void Build_ReadsStringColumnsAndOffsets()
+    public void Build_ReadsStringColumnsAndIndices()
     {
         var result = NativeArtifactBuilder.Build("DefaultTalk", Records, NativeProtection.Default);
 
         Assert.False(result.Blocked);
         var sheet = Assert.IsType<NativeSheet>(result.Sheet);
-        Assert.Equal([1, 5], sheet.Columns.Select(column => column.Offset));
+        Assert.Equal([1, 5], sheet.Columns.Select(column => column.Index));
         Assert.Equal(["Text", "Other"], sheet.Columns.Select(column => column.Name));
         Assert.Equal(2, sheet.Rows.Count);
         Assert.Equal(["你好", "世界"], sheet.Rows["589840"]);
@@ -90,7 +90,7 @@ public class NativeArtifactBuilderTests
 
         var result = NativeArtifactBuilder.Build("DefaultTalk", Records, protection);
 
-        Assert.Equal([1], result.Sheet!.Columns.Select(column => column.Offset));
+        Assert.Equal([1], result.Sheet!.Columns.Select(column => column.Index));
         Assert.Equal(1, result.Stats.ProtectedColumns);
         Assert.Equal(["你好"], result.Sheet.Rows["589840"]);
     }

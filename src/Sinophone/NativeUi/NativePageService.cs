@@ -30,7 +30,8 @@ public sealed record NativePageStatus(
 /// </remarks>
 public sealed class NativePageService : IDisposable
 {
-    private const int FormatVersion = 2;
+    // Bump when the page bytes or the page file names change, so a stale cache is rebuilt.
+    private const int FormatVersion = 3;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -349,12 +350,13 @@ public sealed class NativePageService : IDisposable
             }
 
             var mode = rule.Mode(_configuration);
+            var suffix = schema.PageSuffix(language);
             var set = NativePageSetBuilder.Build(
                 rule.Sheet,
                 language,
                 schema,
                 sheet,
-                page => _dataManager.GameData.GetFile($"exd/{rule.Sheet}_{page}_{language}.exd")?.Data,
+                page => _dataManager.GameData.GetFile($"exd/{rule.Sheet}_{page}{suffix}.exd")?.Data,
                 mode,
                 (string text, out byte[] bytes, out NativeTextEncodeError error) =>
                     LuminaMacroEncoder.TryEncode(
@@ -461,6 +463,9 @@ public sealed class NativePageService : IDisposable
             result = new PrepareResult(string.Empty, 0, 0, ex.Message, [], []);
         }
 
+        if (result.Skipped.Count > 0)
+            _log.Info("Native pages: skipped {Count}: {Skipped}", result.Skipped.Count, string.Join("; ", result.Skipped.Take(12)));
+
         if (result.Pages == 0)
         {
             _log.Warning("Native pages: {Error}", result.Error);
@@ -479,8 +484,6 @@ public sealed class NativePageService : IDisposable
         Enable(key, new NativePageCache(CacheDirectory(key)), rules);
 
         _log.Info("Native pages: prepared {Sheets} sheet(s), {Pages} page(s).", result.Sheets, result.Pages);
-        if (result.Skipped.Count > 0)
-            _log.Info("Native pages: skipped {Count}: {Skipped}", result.Skipped.Count, string.Join("; ", result.Skipped.Take(12)));
 
         SetStatus(Status with
         {

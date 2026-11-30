@@ -25,8 +25,8 @@ public sealed class NativeProtection
         if (protectedColumns is null)
             return;
 
-        foreach (var (sheet, offsets) in protectedColumns)
-            _columns[sheet] = new HashSet<int>(offsets);
+        foreach (var (sheet, columns) in protectedColumns)
+            _columns[sheet] = new HashSet<int>(columns);
     }
 
     /// <summary>The default alpha list. It deliberately stays short.</summary>
@@ -34,9 +34,9 @@ public sealed class NativeProtection
 
     public static NativeProtection Default { get; } = new();
 
-    public bool IsProtected(string sheet, int offset)
+    public bool IsProtected(string sheet, int columnIndex)
         => _sheets.Contains(sheet)
-           || (_columns.TryGetValue(sheet, out var offsets) && offsets.Contains(offset));
+           || (_columns.TryGetValue(sheet, out var columns) && columns.Contains(columnIndex));
 
     /// <summary>True when the whole sheet is protected, so the builder can skip the file.</summary>
     public bool BlocksSheet(string sheet) => _sheets.Contains(sheet);

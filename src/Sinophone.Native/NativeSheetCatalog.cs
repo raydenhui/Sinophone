@@ -44,7 +44,7 @@ public static class NativeSheetCatalog
         "Trait",
         "ClassJob",
         "PlaceName",
-        "Map",
+        // The Map sheet has only an internal path column, so its map name comes from PlaceName.
         "TerritoryType",
     ];
 }

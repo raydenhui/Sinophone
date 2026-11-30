@@ -3,8 +3,8 @@ namespace Sinophone.Native;
 /// <summary>One string column in an EXH sheet: the column index and its pointer offset.</summary>
 public readonly record struct ExhColumn(int Index, int Offset);
 
-/// <summary>One EXD page: the first row id and the number in its file name.</summary>
-public readonly record struct ExhPage(uint StartId, uint Index);
+/// <summary>One EXD page: the first row id, also the number in its file name, and its row count.</summary>
+public readonly record struct ExhPage(uint StartId, uint RowCount);
 
 /// <summary>
 /// The part of an EXH file the page builder needs.
@@ -44,8 +44,22 @@ public sealed class ExhSchema
 
     public int[] StringOffsets => StringColumns.Select(static column => column.Offset).ToArray();
 
-    public bool HasOffset(int offset)
-        => StringColumns.Any(column => column.Offset == offset);
+    public bool HasColumnIndex(int index)
+        => StringColumns.Any(column => column.Index == index);
+
+    /// <summary>
+    /// True when the sheet has no language variants: its language table holds only the
+    /// <c>none</c> language. The game names such a page without a language suffix,
+    /// <c>exd/&lt;sheet&gt;_&lt;start id&gt;.exd</c>.
+    /// </summary>
+    public bool IsLanguageAgnostic => Languages.Length == 1 && Languages[0] == 0;
+
+    /// <summary>
+    /// The suffix the game puts after the page's first row id: empty for a language-agnostic
+    /// sheet, otherwise <c>_&lt;language&gt;</c>.
+    /// </summary>
+    public string PageSuffix(string language)
+        => IsLanguageAgnostic ? string.Empty : $"_{language}";
 
     public static ExhSchema Parse(ReadOnlySpan<byte> data)
     {

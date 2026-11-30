@@ -104,7 +104,8 @@ public static class NativeUiPolicy
         new("Trait", [NativeComponent.Actions], ["Name"], true),
         new("ClassJob", [NativeComponent.Actions], ["Name"], true),
         new("PlaceName", [NativeComponent.Map], ["Name"], true),
-        new("Map", [NativeComponent.Map], ["Name"], true),
+        // The Map sheet's only string column is an internal path ("f1t1/00"), so its map name
+        // comes from PlaceName. A Map rule would find no display text.
         new("TerritoryType", [NativeComponent.Map], ["Name"], true),
     ];
 

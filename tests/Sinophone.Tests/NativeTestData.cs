@@ -13,7 +13,7 @@ internal static class NativeTestData
     public static byte[] BuildExh(
         int fixedSize,
         int[] stringOffsets,
-        (uint StartId, uint Index)[] pages,
+        (uint StartId, uint RowCount)[] pages,
         params int[] languages)
     {
         var columnStart = 32;
@@ -43,7 +43,7 @@ internal static class NativeTestData
         for (var i = 0; i < pages.Length; i++)
         {
             BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(pageStart + i * 8), pages[i].StartId);
-            BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(pageStart + i * 8 + 4), pages[i].Index);
+            BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(pageStart + i * 8 + 4), pages[i].RowCount);
         }
 
         for (var i = 0; i < languages.Length; i++)
@@ -113,7 +113,7 @@ internal static class NativeTestData
         return result;
     }
 
-    public static NativeArtifact BuildPack(string sheetName, int[] offsets, Dictionary<uint, string[]> rows)
+    public static NativeArtifact BuildPack(string sheetName, int[] columnIndices, Dictionary<uint, string[]> rows)
     {
         var artifact = new NativeArtifact
         {
@@ -124,9 +124,9 @@ internal static class NativeTestData
 
         artifact.Sheets[sheetName] = new NativeSheet
         {
-            Columns = offsets.Select((offset, index) => new NativeColumn
+            Columns = columnIndices.Select((columnIndex, index) => new NativeColumn
             {
-                Offset = offset,
+                Index = columnIndex,
                 Name = $"Column{index}",
             }).ToArray(),
             Rows = rows.ToDictionary(

@@ -10,7 +10,7 @@ namespace Sinophone.Native;
 public sealed class NativeArtifact
 {
     /// <summary>Layout version. Bump when the JSON shape or the page rules change.</summary>
-    public const int CurrentFormatVersion = 1;
+    public const int CurrentFormatVersion = 2;
 
     public int FormatVersion { get; set; } = CurrentFormatVersion;
 
@@ -43,8 +43,11 @@ public sealed class NativeSheet
 /// <summary>A string column in the target row.</summary>
 public sealed class NativeColumn
 {
-    /// <summary>Byte offset of the string pointer in the EXH fixed row.</summary>
-    public int Offset { get; set; }
+    /// <summary>
+    /// Datamining column index, the number the CSV's <c>key,0,1,...</c> row gives the column.
+    /// The page builder matches it to the live EXH, which knows the byte offset.
+    /// </summary>
+    public int Index { get; set; }
 
     /// <summary>Datamining column name, for logs and coverage reports.</summary>
     public string Name { get; set; } = string.Empty;

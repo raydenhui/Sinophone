@@ -12,9 +12,9 @@ public sealed record NativeSheetBuildResult(
 /// Turns the four header rows and the records of a datamining CSV into a native sheet.
 /// </summary>
 /// <remarks>
-/// The first header row is the EXH offset of each column, the second is the name, and the third
-/// is the type. The tool reads only <c>str</c> columns. A string cell that the Phase A encoder
-/// cannot turn into page bytes stays empty, so the page keeps the game's own text.
+/// The first header row is the column index of each column, the second is the name, and the
+/// third is the type. The tool reads only <c>str</c> columns. A string cell that the Phase A
+/// encoder cannot turn into page bytes stays empty, so the page keeps the game's own text.
 /// </remarks>
 public static class NativeArtifactBuilder
 {
@@ -33,13 +33,13 @@ public static class NativeArtifactBuilder
         if (headerIndex < 1 || headerIndex + 1 >= records.Count)
             throw new NativeFormatException($"{sheetName}: the CSV does not have the four datamining header rows.");
 
-        var offsets = records[headerIndex - 1];
+        var indices = records[headerIndex - 1];
         var names = records[headerIndex];
         var types = records[headerIndex + 1];
 
         var columns = new List<NativeColumn>();
         var columnIndices = new List<int>();
-        var seenOffsets = new HashSet<int>();
+        var seenIndices = new HashSet<int>();
 
         for (var index = 1; index < types.Length; index++)
         {
@@ -50,27 +50,27 @@ public static class NativeArtifactBuilder
                 continue;
             }
 
-            if (index >= offsets.Length
-                || !int.TryParse(offsets[index].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var offset)
-                || offset < 0)
+            if (index >= indices.Length
+                || !int.TryParse(indices[index].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var columnIndex)
+                || columnIndex < 0)
             {
                 continue;
             }
 
-            if (protection.IsProtected(sheetName, offset))
+            if (protection.IsProtected(sheetName, columnIndex))
             {
                 stats.ProtectedColumns++;
                 continue;
             }
 
-            if (!seenOffsets.Add(offset))
+            if (!seenIndices.Add(columnIndex))
                 continue;
 
             var name = index < names.Length ? names[index].Trim() : string.Empty;
             if (name.Length == 0)
-                name = $"Column{offset}";
+                name = $"Column{columnIndex}";
 
-            columns.Add(new NativeColumn { Offset = offset, Name = name });
+            columns.Add(new NativeColumn { Index = columnIndex, Name = name });
             columnIndices.Add(index);
         }
 

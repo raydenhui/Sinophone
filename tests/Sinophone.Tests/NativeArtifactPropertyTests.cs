@@ -63,7 +63,7 @@ public class NativeArtifactPropertyTests
 
         var result = NativeArtifactBuilder.Build("Sheet", records, protection);
 
-        Assert.Equal([1], result.Sheet!.Columns.Select(column => column.Offset));
+        Assert.Equal([1], result.Sheet!.Columns.Select(column => column.Index));
         Assert.Equal(["你好"], result.Sheet.Rows["1"]);
     }
 }
