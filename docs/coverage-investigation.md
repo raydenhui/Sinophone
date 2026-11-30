@@ -385,7 +385,16 @@ per-sheet totals. The numbers in this file come from that run; the shipped repor
 The TC and CN artifacts were compared slot by slot for `DefaultTalk`. They differ in one slot
 each. Cross-variant fallback does not close the 195 gaps.
 
-## 10. References
+## 10. Tracking
+
+- Epic: #248
+- First fix, event-yield identity: #249
+- Selection prompt identity and `AtkValues`: #250
+- Battle talk row id: #251
+- Coverage tool measurement: #252
+- Data-gap triage: #253
+
+## 11. References
 
 - [FFXIVClientStructs `LuaEventHandler`](https://ffxiv.wildwolf.dev/api/FFXIVClientStructs.FFXIV.Client.Game.Event.LuaEventHandler.html)
 - [`LuaEventHandler` source](https://github.com/aers/FFXIVClientStructs/blob/main/FFXIVClientStructs/FFXIV/Client/Game/Event/LuaEventHandler.cs)
