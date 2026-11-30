@@ -149,6 +149,11 @@ The settings window has a **Testing** tab, shown only when the build defines `SI
 and Dalamud loaded the plugin as a dev plugin. It replaces the two debug probes with one tab of
 sub-tabs: **Runs**, **Talk**, **Chat bubbles**, **Native text**, **Talk probe**, and **Results**.
 
+The **Talk probe** logs the event ids, scene data, Lua text keys, and the last event yields while a
+Talk addon is open. For each yield it marks whether `LuaTexts[yieldId]` is the line on screen. That
+is the Phase 0 check for #249: it proves the yield id names the displayed script line before the
+lookup uses it.
+
 A run sends a list of English lines through one surface and records what the game drew. A run is
 frame-driven, so the game keeps drawing between cases. Each case waits for the text to stop
 changing, then checks it:

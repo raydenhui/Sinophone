@@ -158,7 +158,7 @@ public sealed class Plugin : IDalamudPlugin
         _itemNameWindow = new ItemNameWindow(_configuration, _fontManager);
 #if SINOPHONE_TESTING
         _nativeProbe = new NativeTextProbe(AddonLifecycle, GameGui, _configuration, Log);
-        _talkContextProbe = new TalkContextProbe(AddonLifecycle, TargetManager, _configuration, Log);
+        _talkContextProbe = new TalkContextProbe(AddonLifecycle, TargetManager, GameInteropProvider, _configuration, Log);
 
         // A dev-batch build compiles the testing tab in, so gate it on the dev flag too:
         // a Debug build copied into a normal plugin folder should not show it.
