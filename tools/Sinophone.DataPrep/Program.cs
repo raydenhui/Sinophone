@@ -216,7 +216,9 @@ internal static class Program
                 options.Language,
                 options.GameVersion,
                 options.NativeSheets,
-                options.NativeAllowMissing);
+                options.NativeAllowMissing,
+                options.ScriptSourceDirectory,
+                options.NativeIncludeScripts);
         }
 
         var artifact = new Artifact
@@ -472,7 +474,7 @@ internal static class Program
         Console.WriteLine("Usage:");
         Console.WriteLine("  Sinophone.DataPrep --source <csv-directory> --language <CN|TC> --output <file.json.gz> [--game-version <version>]");
         Console.WriteLine("      [--script-source <dump-root> --en-source <en-dump-root>]");
-        Console.WriteLine("  Sinophone.DataPrep --native --source <csv-dir> --language <CN|TC> --output <file.json.gz> (--native-sheets <Sheet,Sheet> | --native-preset alpha) [--game-version <version>]");
+        Console.WriteLine("  Sinophone.DataPrep --native --source <csv-dir> --language <CN|TC> --output <file.json.gz> (--native-sheets <Sheet,Sheet> | --native-preset alpha|talk) [--script-source <dump-root>] [--game-version <version>]");
         Console.WriteLine("  Sinophone.DataPrep --fixture --source <cn-csv> --tc-source <tc-csv> --en-source <en-csv> --fixture-output <dir> [--rows <n>]");
         Console.WriteLine("  Sinophone.DataPrep --list-sheets");
         Console.WriteLine("  Sinophone.DataPrep --list-scripts");
@@ -481,7 +483,7 @@ internal static class Program
         Console.WriteLine("Example:");
         Console.WriteLine(@"  Sinophone.DataPrep --source C:\ffxiv-datamining-cn --language CN --output ..\src\Sinophone\Resources\Sinophone.cn.json.gz --game-version 7.4 --script-source C:\ffxiv-datamining-cn --en-source C:\ffxiv-datamining\csv\en");
         Console.WriteLine(@"  Sinophone.DataPrep --fixture --source C:\ffxiv-datamining-cn --tc-source C:\ffxiv-datamining-tc --en-source C:\ffxiv-datamining\csv\en --fixture-output ..\tests\fixtures");
-        Console.WriteLine(@"  Sinophone.DataPrep --native --source C:\ffxiv-datamining-cn --language CN --native-preset alpha --output ..\src\Sinophone\Resources\Sinophone.native.cn.json.gz");
+        Console.WriteLine(@"  Sinophone.DataPrep --native --source C:\ffxiv-datamining-cn --language CN --native-preset talk --script-source C:\ffxiv-datamining-cn --output ..\src\Sinophone\Resources\Sinophone.native.cn.json.gz");
     }
 
     internal sealed record SheetSpec(string Sheet, string Field, string[] Columns)
@@ -524,6 +526,9 @@ internal static class Program
 
         /// <summary>A preset skips a sheet the dump does not have instead of failing the build.</summary>
         public bool NativeAllowMissing { get; private init; }
+
+        /// <summary>Include every script page under the script roots in the native pack.</summary>
+        public bool NativeIncludeScripts { get; private init; }
 
         /// <summary>Print the sheet names the tool expects and exit.</summary>
         public bool ListSheets { get; private init; }
@@ -675,7 +680,7 @@ internal static class Program
                 };
             }
 
-            if (!string.IsNullOrWhiteSpace(scriptSource) && string.IsNullOrWhiteSpace(enSource))
+            if (!native && !string.IsNullOrWhiteSpace(scriptSource) && string.IsNullOrWhiteSpace(enSource))
                 throw new ArgumentException("--en-source is required with --script-source.");
 
             if (string.IsNullOrWhiteSpace(language))
@@ -690,10 +695,17 @@ internal static class Program
 
             if (native)
             {
+                var includeScripts = false;
                 if (nativePreset.Length > 0)
                 {
-                    if (!string.Equals(nativePreset, "alpha", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(nativePreset, "talk", StringComparison.OrdinalIgnoreCase))
+                    {
+                        includeScripts = true;
+                    }
+                    else if (!string.Equals(nativePreset, "alpha", StringComparison.OrdinalIgnoreCase))
+                    {
                         throw new ArgumentException($"Unknown native preset: {nativePreset}.");
+                    }
 
                     nativeSheets = NativeSheetCatalog.Alpha
                         .Concat(nativeSheets ?? [])
@@ -713,6 +725,8 @@ internal static class Program
                     Native = true,
                     NativeSheets = nativeSheets,
                     NativeAllowMissing = nativePreset.Length > 0,
+                    NativeIncludeScripts = includeScripts,
+                    ScriptSourceDirectory = scriptSource,
                 };
             }
 

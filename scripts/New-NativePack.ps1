@@ -23,7 +23,8 @@
     Sheet names to include, for example DefaultTalk. Use -Preset alpha for the full list.
 
 .PARAMETER Preset
-    Sheet preset. "alpha" builds the sheets the native UI groups can use.
+    Sheet preset. "alpha" builds the static sheets. "talk" also builds every script page
+    under the quest, custom, cutscene, and other script folders.
 
 .PARAMETER OutputDirectory
     Folder that receives the two pack files.
@@ -77,7 +78,7 @@ if ($Sheets.Count -eq 0 -and $Preset.Length -eq 0) {
     throw "Pass -Sheets or -Preset."
 }
 
-if ($Preset.Length -gt 0 -and $Preset -ne 'alpha') {
+if ($Preset.Length -gt 0 -and $Preset -notin @('alpha', 'talk')) {
     throw "Unknown preset: $Preset"
 }
 

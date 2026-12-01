@@ -106,7 +106,7 @@ pwsh -File scripts/Get-DalamudLib.ps1
 pwsh -File scripts/New-TranslationData.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv> -GameVersion <patch>
 
 # Build the native page packs for one sheet (alpha)
-pwsh -File scripts/New-NativePack.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -Preset alpha -OutputDirectory <dir> -GameVersion <patch>
+pwsh -File scripts/New-NativePack.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -Preset talk -OutputDirectory <dir> -GameVersion <patch>
 
 # Regenerate the test fixture (rarely needed)
 pwsh -File scripts/Update-TestFixture.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv>
@@ -128,7 +128,7 @@ dotnet run --project tools/Sinophone.DataPrep -- \
 
 dotnet run --project tools/Sinophone.DataPrep -- \
   --native --source <csv-dir> --language CN \
-  --native-preset alpha \
+  --native-preset talk \
   --output <dir>/Sinophone.native.cn.json.gz --game-version <patch>
 
 # Print the sheet and script folder names the tool expects (the data workflow uses these)

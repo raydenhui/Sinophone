@@ -131,6 +131,47 @@ public class NativeUiPolicyTests
             component => Assert.False(string.IsNullOrEmpty(NativeUiPolicy.PrimarySheet(component))));
 
     [Fact]
+    public void TalkScriptRulesSkipTheTextKeyColumn()
+    {
+        var artifact = NativeTestData.BuildPack(
+            "quest/001/Example_00001",
+            [0, 1],
+            new Dictionary<uint, string[]>
+            {
+                [1] = ["TEXT_EXAMPLE_00001", "Hello."],
+            });
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = true,
+        };
+
+        var rules = NativeUiPolicy.TalkScriptRules(configuration, artifact);
+
+        var rule = Assert.Single(rules);
+        Assert.Equal(["Column1"], rule.Columns);
+        Assert.Equal([NativeComponent.Talk], rule.Components);
+    }
+
+    [Fact]
+    public void TalkScriptRulesAreOffWhenTalkIsOff()
+    {
+        var artifact = NativeTestData.BuildPack(
+            "quest/001/Example_00001",
+            [0, 1],
+            new Dictionary<uint, string[]> { [1] = ["TEXT_EXAMPLE_00001", "Hello."] });
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = false,
+        };
+
+        Assert.Empty(NativeUiPolicy.TalkScriptRules(configuration, artifact));
+    }
+
+    [Fact]
     public void FilterKeepsOnlyTheNamedColumns()
     {
         var sheet = NativeTestData.BuildPack(
@@ -151,6 +192,14 @@ public class NativeUiPolicyTests
         var sheet = NativeTestData.BuildPack("Item", [0], new Dictionary<uint, string[]>()).Sheets["Item"];
 
         Assert.Null(NativeSheetFilter.Filter(sheet, ["Name"]));
+    }
+
+    [Fact]
+    public void ScriptRootPathsAreRecognized()
+    {
+        Assert.True(NativeSheetCatalog.IsScriptSheet("quest/006/Example_00001"));
+        Assert.True(NativeSheetCatalog.IsScriptSheet("cut_scene/060/VoiceMan_06000"));
+        Assert.False(NativeSheetCatalog.IsScriptSheet("DefaultTalk"));
     }
 
     [Fact]

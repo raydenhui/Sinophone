@@ -32,7 +32,7 @@ public sealed record NativePageStatus(
 public sealed class NativePageService : IDisposable
 {
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt.
-    private const int FormatVersion = 3;
+    private const int FormatVersion = 4;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -164,6 +164,10 @@ public sealed class NativePageService : IDisposable
 
         var key = BuildKey(rules);
         _keyDirty = false;
+
+        if (_packStore.Artifact is { } artifact)
+            rules = NativeUiPolicy.ExpandTalkScripts(_configuration, rules, artifact);
+
         if (key != _lastKey)
         {
             _lastKey = key;

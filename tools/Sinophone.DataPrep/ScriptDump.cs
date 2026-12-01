@@ -1,4 +1,5 @@
 using System.Text;
+using Sinophone.Native;
 
 namespace Sinophone.DataPrep;
 
@@ -32,23 +33,7 @@ internal static class ScriptDump
     private static readonly string[] QuestSkippedMarkers = ["_SEQ_", "_TODO_", "_QIB_"];
 
     /// <summary>Script folders to index, in the order they are reported.</summary>
-    public static readonly string[] Directories =
-    [
-        "content",
-        "custom",
-        "cut_scene",
-        "dungeon",
-        "guild_order",
-        "leve",
-        "opening",
-        "quest",
-        "raid",
-        "shop",
-        "story",
-        "system",
-        "transport",
-        "warp",
-    ];
+    public static readonly string[] Directories = [.. NativeSheetCatalog.ScriptRoots];
 
     /// <summary>
     /// Pairs every localized line with its English text. Keys are unique across all

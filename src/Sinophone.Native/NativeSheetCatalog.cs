@@ -6,7 +6,34 @@ namespace Sinophone.Native;
 /// </summary>
 public static class NativeSheetCatalog
 {
-    /// <summary>Sheets Phase B-E reads through the native page path.</summary>
+    /// <summary>
+    /// Script-dump folders whose pages the game can show in a Talk surface. A page is a sheet
+    /// such as <c>quest/006/ClsAlc350_00647</c>; its second string column is the spoken text.
+    /// </summary>
+    public static IReadOnlyList<string> ScriptRoots { get; } =
+    [
+        "content",
+        "custom",
+        "cut_scene",
+        "dungeon",
+        "guild_order",
+        "leve",
+        "opening",
+        "quest",
+        "raid",
+        "shop",
+        "story",
+        "system",
+        "transport",
+        "warp",
+    ];
+
+    /// <summary>True for a script page such as <c>quest/006/ClsAlc350_00647</c>.</summary>
+    public static bool IsScriptSheet(string sheet)
+        => ScriptRoots.Any(root =>
+            sheet.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Static sheets whose pages the game reads directly.</summary>
     public static IReadOnlyList<string> Alpha { get; } =
     [
         "DefaultTalk",
