@@ -120,6 +120,48 @@ public static class NativeUiPolicy
     public static IReadOnlyList<NativeSheetRule> EnabledRules(Configuration configuration)
         => RuleList.Where(rule => rule.IsEnabled(configuration)).ToArray();
 
+    /// <summary>
+    /// Script pages that Talk can show. Their first string column is the dump text key; the second
+    /// is the spoken text. The rule keeps only the second, so the key stays intact.
+    /// </summary>
+    public static IReadOnlyList<NativeSheetRule> TalkScriptRules(
+        Configuration configuration,
+        NativeArtifact artifact)
+    {
+        if (!IsComponentEnabled(configuration, NativeComponent.Talk))
+            return [];
+
+        var rules = new List<NativeSheetRule>();
+        foreach (var (sheetName, sheet) in artifact.Sheets)
+        {
+            if (!NativeSheetCatalog.IsScriptSheet(sheetName))
+                continue;
+
+            // Column0 is the dump text key. Every other string column can hold display text
+            // (dialogue, choices, or the event's own caption).
+            var columns = sheet.Columns
+                .Where(column => !string.Equals(column.Name, "Column0", StringComparison.Ordinal))
+                .Select(column => column.Name)
+                .ToArray();
+
+            if (columns.Length > 0)
+                rules.Add(new NativeSheetRule(sheetName, [NativeComponent.Talk], columns, false));
+        }
+
+        rules.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Sheet, right.Sheet));
+        return rules;
+    }
+
+    /// <summary>Adds the script pages the pack actually holds to the fixed rules.</summary>
+    public static IReadOnlyList<NativeSheetRule> ExpandTalkScripts(
+        Configuration configuration,
+        IReadOnlyList<NativeSheetRule> rules,
+        NativeArtifact artifact)
+    {
+        var scripts = TalkScriptRules(configuration, artifact);
+        return scripts.Count == 0 ? rules : rules.Concat(scripts).ToArray();
+    }
+
     public static bool IsComponentEnabled(Configuration configuration, NativeComponent component)
     {
         if (!configuration.Enabled || !configuration.NativeUiEnabled)

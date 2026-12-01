@@ -72,6 +72,48 @@ public class NativePackCommandTests : IDisposable
     }
 
     [Fact]
+    public void RunCanAddScriptPagesFromASeparateRoot()
+    {
+        var roots = Path.Combine(_directory, "roots");
+        var scripts = Path.Combine(_directory, "scripts");
+        Directory.CreateDirectory(Path.Combine(roots, "root"));
+        Directory.CreateDirectory(Path.Combine(scripts, "quest", "001"));
+        File.WriteAllText(
+            Path.Combine(roots, "root", "DefaultTalk.csv"),
+            """
+            key,0
+            #,Text
+            int32,str
+            10,你好
+            """);
+        File.WriteAllText(
+            Path.Combine(scripts, "quest", "001", "Example_00001.csv"),
+            """
+            key,0,1
+            #,,
+            int32,str,str
+            0,TEXT_EXAMPLE_00001,你好
+            """);
+
+        var output = Path.Combine(_directory, "Sinophone.native.cn.json.gz");
+        var code = NativePackCommand.Run(
+            Path.Combine(roots, "root"),
+            output,
+            "CN",
+            "test",
+            ["DefaultTalk"],
+            allowMissing: false,
+            scriptSourceDirectory: scripts,
+            includeScripts: true);
+
+        Assert.Equal(0, code);
+        var artifact = NativePack.LoadFile(output);
+        var script = artifact.Sheets["quest/001/Example_00001"];
+        Assert.Equal(["Column0", "Column1"], script.Columns.Select(column => column.Name));
+        Assert.Equal(["TEXT_EXAMPLE_00001", "你好"], script.Rows["0"]);
+    }
+
+    [Fact]
     public void RunSkipsAProtectedSheet()
     {
         File.WriteAllText(

@@ -185,7 +185,7 @@ Deliverables:
 
 - `Sinophone.Native` library with the pack model, pack reader, row-id index, EXH/EXD reader and
   builder, text encoder, page builder, and page cache.
-- `Sinophone.DataPrep --native` with `--native-sheets <list>` or `--native-preset alpha` to build a
+- `Sinophone.DataPrep --native` with `--native-sheets <list>` or `--native-preset talk` to build a
   pack from the CN/TC CSV folders. Both variants use the same code.
 - Tests for every parser, builder, encoder, cache rule, and fail-open path.
 - A development probe in the Testing tab. It builds pages for one chosen sheet from the live
@@ -242,15 +242,22 @@ The probe path grew into the product path on the same branch:
   the pack path, the prepare and clear buttons, and the restart note.
 - Textual macros are converted through `NativeMacroText` and Lumina. The checked-in CN samples and
   real `DefaultTalk` macro rows encode and validate.
+- The Talk preset now includes every script page under `content/`, `custom/`, `cut_scene/`,
+  `dungeon/`, `guild_order/`, `leve/`, `opening/`, `quest/`, `raid/`, `shop/`, `story/`, `system/`,
+  `transport/`, and `warp/`. The first string column of those pages is the text key; only the
+  remaining text columns are written. This covers side quest and extra-content dialogue as well as
+  the static Talk sheets.
 - Gubal is detected and native pages stay off, so two `.exd` redirects do not fight.
 
 The alpha still has deliberate gaps:
 
-- Quest journal and objective text has no sheet page; it is left to the dialogue surfaces.
+- Quest script pages are included with the Talk preset. They also carry journal and objective
+  text in some rows; that text is written wherever the game reads the same page. A static sheet
+  page with no script page, such as the quest journal view itself, remains out.
 - The data workflow builds and publishes `Sinophone.native.cn.json.gz` and
   `Sinophone.native.tc.json.gz` next to the dialogue artifacts. The updater downloads them into
   `native/` when the master switch is on; the Native UI tab also has a download button. A local
-  pack built with `--native-preset alpha` can be copied in by hand.
+  pack built with `--native-preset talk` can be copied in by hand.
 - The page cache is prepared ahead of time; a page the game already read needs a restart.
 - ULD/layout work is not done. A long Chinese line can overflow a window laid out for English.
 - A sheet absent from the CN/TC dump or a macro the converter does not know stays English.
@@ -260,7 +267,7 @@ The exact pack command:
 ```sh
 dotnet run --project tools/Sinophone.DataPrep -- \
   --native --source <cn-csv-dir> --language CN \
-  --native-preset alpha --game-version <patch> \
+  --native-preset talk --game-version <patch> \
   --output <plugin-config>/native/Sinophone.native.cn.json.gz
 ```
 

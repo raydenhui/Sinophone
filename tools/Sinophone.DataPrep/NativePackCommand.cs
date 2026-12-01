@@ -19,7 +19,9 @@ internal static class NativePackCommand
         string language,
         string gameVersion,
         IReadOnlyList<string> sheetNames,
-        bool allowMissing = false)
+        bool allowMissing = false,
+        string? scriptSourceDirectory = null,
+        bool includeScripts = false)
     {
         if (!Directory.Exists(sourceDirectory))
         {
@@ -28,13 +30,21 @@ internal static class NativePackCommand
         }
 
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in Directory.EnumerateFiles(sourceDirectory, "*.csv", SearchOption.AllDirectories))
+        AddFiles(files, sourceDirectory);
+
+        if (includeScripts)
         {
-            var relative = Path.GetRelativePath(sourceDirectory, path);
-            var sheet = relative[..^4].Replace('\\', '/');
-            if (sheet.StartsWith("exd/", StringComparison.OrdinalIgnoreCase))
-                sheet = sheet[4..];
-            files.TryAdd(sheet, path);
+            var scripts = string.IsNullOrWhiteSpace(scriptSourceDirectory)
+                ? sourceDirectory
+                : scriptSourceDirectory;
+
+            if (!Directory.Exists(scripts))
+            {
+                Console.Error.WriteLine($"Script source directory not found: {scripts}");
+                return 2;
+            }
+
+            AddScriptFiles(files, scripts);
         }
 
         var artifact = new NativeArtifact
@@ -46,8 +56,16 @@ internal static class NativePackCommand
             Source = new DirectoryInfo(sourceDirectory).Name,
         };
 
+        var requestedSheets = new List<string>(sheetNames);
+        if (includeScripts)
+        {
+            requestedSheets.AddRange(files.Keys
+                .Where(NativeSheetCatalog.IsScriptSheet)
+                .Order(StringComparer.Ordinal));
+        }
+
         var missing = new List<string>();
-        foreach (var requested in sheetNames)
+        foreach (var requested in requestedSheets)
         {
             if (!files.TryGetValue(requested, out var path))
             {
@@ -55,9 +73,7 @@ internal static class NativePackCommand
                 continue;
             }
 
-            var sheetName = Path.GetRelativePath(sourceDirectory, path)[..^4].Replace('\\', '/');
-            if (sheetName.StartsWith("exd/", StringComparison.OrdinalIgnoreCase))
-                sheetName = sheetName[4..];
+            var sheetName = requested;
             var records = ReadRecords(path);
             var result = NativeArtifactBuilder.Build(sheetName, records, NativeProtection.Default);
             if (result.Blocked)
@@ -115,6 +131,31 @@ internal static class NativePackCommand
         Console.WriteLine($"Empty cells       : {empty:N0}");
         Console.WriteLine($"Output            : {outputPath} ({size / 1024.0 / 1024.0:F2} MiB)");
         return 0;
+    }
+
+    private static void AddFiles(Dictionary<string, string> files, string root)
+    {
+        foreach (var path in Directory.EnumerateFiles(root, "*.csv", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(root, path);
+            var sheet = relative[..^4].Replace('\\', '/');
+            if (sheet.StartsWith("exd/", StringComparison.OrdinalIgnoreCase))
+                sheet = sheet[4..];
+            files.TryAdd(sheet, path);
+        }
+    }
+
+    private static void AddScriptFiles(Dictionary<string, string> files, string root)
+    {
+        foreach (var path in Directory.EnumerateFiles(root, "*.csv", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(root, path);
+            var sheet = relative[..^4].Replace('\\', '/');
+            if (sheet.StartsWith("exd/", StringComparison.OrdinalIgnoreCase))
+                sheet = sheet[4..];
+            if (NativeSheetCatalog.IsScriptSheet(sheet))
+                files.TryAdd(sheet, path);
+        }
     }
 
     private static List<string[]> ReadRecords(string path)

@@ -217,11 +217,11 @@ jobs:
           # Native pages are a separate download. Missing sheets in a dump are
           # skipped by the preset.
           dotnet run --project tools/Sinophone.DataPrep -c Release -- \
-            --native --source csv/cn --language CN --native-preset alpha \
+            --native --source csv/cn --script-source dumps/cn --language CN --native-preset talk \
             --output out/Sinophone.native.cn.json.gz --game-version "CN $cn_commit"
 
           dotnet run --project tools/Sinophone.DataPrep -c Release -- \
-            --native --source csv/tc --language TC --native-preset alpha \
+            --native --source csv/tc --script-source dumps/tc --language TC --native-preset talk \
             --output out/Sinophone.native.tc.json.gz --game-version "TC $tc_commit"
 
           echo "CN_COMMIT=$cn_commit" >> "$GITHUB_ENV"
