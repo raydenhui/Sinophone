@@ -114,15 +114,17 @@ public class NativePackCommandTests : IDisposable
     }
 
     [Fact]
-    public void RunSkipsAProtectedSheet()
+    public void RunSkipsAQuestSheetWithOnlyScriptColumns()
     {
+        // Quest columns from 50 onward are script instructions. A source with no Name column has
+        // no display text, so the pack must refuse to write an empty sheet.
         File.WriteAllText(
             Path.Combine(_directory, "Quest.csv"),
             """
-            key,0
-            #,Text
+            key,50
+            #,Script{Instruction}[0]
             int32,str
-            1,你好
+            1,opcode
             """);
 
         var output = Path.Combine(_directory, "Sinophone.native.cn.json.gz");

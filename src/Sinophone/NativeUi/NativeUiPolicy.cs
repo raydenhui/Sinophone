@@ -86,6 +86,17 @@ public static class NativeUiPolicy
         new("PublicContentTextData", [NativeComponent.Talk], [], false),
         new("PartyContentTextData", [NativeComponent.Talk], [], false),
         new("RideShootingTextData", [NativeComponent.Talk], [], false),
+        new("Warp", [NativeComponent.Selection], ["Question"], false),
+        new("CustomTalk", [NativeComponent.Selection, NativeComponent.Menus], ["Name"], false),
+        new("Quest", [NativeComponent.Menus], ["Name"], false),
+        new("CompleteJournal", [NativeComponent.Menus], ["Name"], false),
+        new("GimmickBill", [NativeComponent.Menus], ["Column0"], false),
+        new("SpecialShop", [NativeComponent.Menus], ["Name"], false),
+        new("TopicSelect", [NativeComponent.Menus], ["Name"], false),
+        new("InclusionShopCategory", [NativeComponent.Menus], ["Name"], false),
+        new("Treasure", [NativeComponent.Menus], ["Column0"], false),
+        new("MainCommand", [NativeComponent.Menus], ["Name", "Description"], false),
+        new("ContentFinderCondition", [NativeComponent.Menus], ["Name", "NameShort"], false),
         new("Addon", [NativeComponent.Selection, NativeComponent.Menus], [], false),
         new("AddonTransient", [NativeComponent.Menus], [], false),
         new("NpcYell", [NativeComponent.BattleTalk, NativeComponent.ChatBubbles], [], false),
@@ -104,6 +115,7 @@ public static class NativeUiPolicy
         new("Trait", [NativeComponent.Actions], ["Name"], true),
         new("ClassJob", [NativeComponent.Actions], ["Name"], true),
         new("PlaceName", [NativeComponent.Map], ["Name"], true),
+        new("Aetheryte", [NativeComponent.Map], ["Singular"], true),
         // The Map sheet's only string column is an internal path ("f1t1/00"), so its map name
         // comes from PlaceName. A Map rule would find no display text.
         new("TerritoryType", [NativeComponent.Map], ["Name"], true),
@@ -121,20 +133,44 @@ public static class NativeUiPolicy
         => RuleList.Where(rule => rule.IsEnabled(configuration)).ToArray();
 
     /// <summary>
-    /// Script pages that Talk can show. Their first string column is the dump text key; the second
-    /// is the spoken text. The rule keeps only the second, so the key stays intact.
+    /// Script pages and the components that can show them. Quest and duty pages belong to Talk;
+    /// custom and shop pages also carry choices and menus, so they follow Selection and Menus even
+    /// when Talk is off. The first string column is the dump text key and is never written.
     /// </summary>
-    public static IReadOnlyList<NativeSheetRule> TalkScriptRules(
+    public static IReadOnlyList<NativeSheetRule> ScriptRules(
         Configuration configuration,
         NativeArtifact artifact)
     {
-        if (!IsComponentEnabled(configuration, NativeComponent.Talk))
-            return [];
-
         var rules = new List<NativeSheetRule>();
+
         foreach (var (sheetName, sheet) in artifact.Sheets)
         {
             if (!NativeSheetCatalog.IsScriptSheet(sheetName))
+                continue;
+
+            var root = sheetName.Split('/', 2)[0];
+            var owners = root switch
+            {
+                "custom" or "shop" or "system" => new[]
+                {
+                    NativeComponent.Talk,
+                    NativeComponent.Selection,
+                    NativeComponent.Menus,
+                },
+                "transport" or "warp" => new[]
+                {
+                    NativeComponent.Talk,
+                    NativeComponent.Map,
+                    NativeComponent.Menus,
+                },
+                _ => new[] { NativeComponent.Talk },
+            };
+
+            var enabled = owners
+                .Where(component => IsComponentEnabled(configuration, component))
+                .ToArray();
+
+            if (enabled.Length == 0)
                 continue;
 
             // Column0 is the dump text key. Every other string column can hold display text
@@ -145,22 +181,34 @@ public static class NativeUiPolicy
                 .ToArray();
 
             if (columns.Length > 0)
-                rules.Add(new NativeSheetRule(sheetName, [NativeComponent.Talk], columns, false));
+                rules.Add(new NativeSheetRule(sheetName, enabled, columns, false));
         }
 
         rules.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Sheet, right.Sheet));
         return rules;
     }
 
+    /// <summary>Compatibility name for the tests and callers that only ask about Talk.</summary>
+    public static IReadOnlyList<NativeSheetRule> TalkScriptRules(
+        Configuration configuration,
+        NativeArtifact artifact)
+        => ScriptRules(configuration, artifact);
+
     /// <summary>Adds the script pages the pack actually holds to the fixed rules.</summary>
-    public static IReadOnlyList<NativeSheetRule> ExpandTalkScripts(
+    public static IReadOnlyList<NativeSheetRule> ExpandScripts(
         Configuration configuration,
         IReadOnlyList<NativeSheetRule> rules,
         NativeArtifact artifact)
     {
-        var scripts = TalkScriptRules(configuration, artifact);
+        var scripts = ScriptRules(configuration, artifact);
         return scripts.Count == 0 ? rules : rules.Concat(scripts).ToArray();
     }
+
+    /// <summary>The script component groups that change the page cache key.</summary>
+    public static IReadOnlyList<NativeComponent> ScriptComponents(Configuration configuration)
+        => new[] { NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Menus, NativeComponent.Map }
+            .Where(component => IsComponentEnabled(configuration, component))
+            .ToArray();
 
     public static bool IsComponentEnabled(Configuration configuration, NativeComponent component)
     {

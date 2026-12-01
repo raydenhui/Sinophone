@@ -37,6 +37,7 @@ public static class NativeSheetCatalog
     public static IReadOnlyList<string> Alpha { get; } =
     [
         "DefaultTalk",
+        "Warp",
         "GimmickTalk",
         "GuildleveAssignmentTalk",
         "CraftLeveTalk",
@@ -73,5 +74,16 @@ public static class NativeSheetCatalog
         "PlaceName",
         // The Map sheet has only an internal path column, so its map name comes from PlaceName.
         "TerritoryType",
+        "GimmickBill",
+        "SpecialShop",
+        "TopicSelect",
+        "InclusionShopCategory",
+        "Treasure",
+        "Aetheryte",
+        "MainCommand",
+        "ContentFinderCondition",
+        "Quest",
+        "CompleteJournal",
+        "CustomTalk",
     ];
 }

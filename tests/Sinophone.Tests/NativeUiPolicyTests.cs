@@ -195,6 +195,50 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
+    public void CustomScriptPagesFollowSelectionAndMenusWhenTalkIsOff()
+    {
+        var artifact = NativeTestData.BuildPack(
+            "custom/000/Example_00001",
+            [0, 1],
+            new Dictionary<uint, string[]> { [1] = ["TEXT_EXAMPLE", "Choose."] });
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = false,
+            NativeSelection = true,
+            NativeMenus = true,
+        };
+
+        var rule = Assert.Single(NativeUiPolicy.ScriptRules(configuration, artifact));
+
+        Assert.Contains(NativeComponent.Selection, rule.Components);
+        Assert.Contains(NativeComponent.Menus, rule.Components);
+        Assert.DoesNotContain(NativeComponent.Talk, rule.Components);
+    }
+
+    [Fact]
+    public void SelectionCoversTheSeparateMenuSheets()
+    {
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeSelection = true,
+            NativeMenus = true,
+        };
+
+        var rules = NativeUiPolicy.EnabledRules(configuration).ToDictionary(rule => rule.Sheet);
+
+        Assert.Equal(["Question"], rules["Warp"].Columns);
+        Assert.Equal(["Name"], rules["CustomTalk"].Columns);
+        Assert.Contains("SpecialShop", rules.Keys);
+        Assert.Contains("TopicSelect", rules.Keys);
+        Assert.Contains("InclusionShopCategory", rules.Keys);
+        Assert.Contains("Treasure", rules.Keys);
+    }
+
+    [Fact]
     public void ScriptRootPathsAreRecognized()
     {
         Assert.True(NativeSheetCatalog.IsScriptSheet("quest/006/Example_00001"));
