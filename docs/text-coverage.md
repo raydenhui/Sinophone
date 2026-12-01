@@ -3,8 +3,9 @@
 Which sheets Sinophone translates today, which ones are missing, and what to add next.
 
 The data comes from the CN and TC CSV dumps in the two datamining repositories. The dump has 1,235
-root CSVs, and 402 of them contain Chinese text. Sinophone indexes 30; 372 are left. Issue #38
-records the measured totals.
+root CSVs, and 402 of them contain Chinese text. The native page review records the page totals.
+The compatibility audit in [sheet-compatibility.md](sheet-compatibility.md) records which sheets
+are safe to replace for other plugins.
 
 The reference for "all text" is
 [FFXIVChnTextPatch-GP](https://github.com/GpointChen/FFXIVChnTextPatch-GP). It ships 444 top-level
