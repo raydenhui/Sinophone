@@ -83,5 +83,26 @@ public sealed partial class ConfigWindow
 
         if (!string.IsNullOrEmpty(status.CachePath))
             ImGui.TextDisabled(status.CachePath);
+
+        ImGui.Separator();
+        Section(text.NativeRawTitle);
+        var raw = _nativePageService.RawStore;
+        ImGui.TextWrapped(text.NativeRawHint);
+        ImGui.TextWrapped(raw.Status);
+        if (!string.IsNullOrEmpty(raw.Version))
+            ImGui.TextDisabled(string.Format(text.NativeRawVersion, raw.Version));
+        if (raw.Error is not null)
+            ImGui.TextColored(ErrorColor, raw.Error);
+
+        ImGui.BeginDisabled(raw.IsBusy || !_configuration.NativeUiEnabled);
+        if (ImGui.Button(text.NativeRawDownload))
+            raw.StartDownload(_nativePageService.TargetGameVersion);
+        ImGui.SameLine();
+        if (ImGui.Button(text.NativeRawClear))
+            raw.Clear();
+        ImGui.EndDisabled();
+
+        if (raw.IsBusy)
+            ImGui.ProgressBar(raw.Progress, new Vector2(-1f, 0f));
     }
 }

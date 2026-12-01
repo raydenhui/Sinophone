@@ -40,6 +40,7 @@ public sealed class NativePageService : IDisposable
     private readonly IGameInteropProvider _interop;
     private readonly ISigScanner _sigScanner;
     private readonly NativePackStore _packStore;
+    private readonly NativeRawDataStore _rawStore;
     private readonly PluginLog _log;
     private readonly string _cacheRoot;
     private readonly object _gate = new();
@@ -56,6 +57,7 @@ public sealed class NativePageService : IDisposable
     private bool _autoPrepare = true;
     private bool _keyDirty = true;
     private string _lastPackHash = string.Empty;
+    private string _lastRawVersion = string.Empty;
     private DateTime _nextGubalCheck;
     private bool _gubalLoaded;
     private NativePageStatus _status;
@@ -68,6 +70,7 @@ public sealed class NativePageService : IDisposable
         IGameInteropProvider interop,
         ISigScanner sigScanner,
         NativePackStore packStore,
+        NativeRawDataStore rawStore,
         IPluginLog log)
     {
         _configuration = configuration;
@@ -76,6 +79,7 @@ public sealed class NativePageService : IDisposable
         _interop = interop;
         _sigScanner = sigScanner;
         _packStore = packStore;
+        _rawStore = rawStore;
         _log = new PluginLog(log, configuration, LogCategory.Data);
         _cacheRoot = Path.Combine(pluginInterface.GetPluginConfigDirectory(), "native", "pages");
         _status = new NativePageStatus(
@@ -95,6 +99,11 @@ public sealed class NativePageService : IDisposable
 
     public NativePackStore PackStore => _packStore;
 
+    public NativeRawDataStore RawStore => _rawStore;
+
+    /// <summary>The running game version the raw archive must match.</summary>
+    public string TargetGameVersion => GameVersion();
+
     /// <summary>Called from Plugin.OnTick. Loads the pack and starts or finishes preparation.</summary>
     public void Tick()
     {
@@ -102,7 +111,15 @@ public sealed class NativePageService : IDisposable
             return;
 
         _packStore.Poll();
+        _rawStore.Poll(GameVersion());
         PollPreparation();
+
+        var rawVersion = _rawStore.IsReadyFor(GameVersion()) ? _rawStore.Version : string.Empty;
+        if (!string.Equals(_lastRawVersion, rawVersion, StringComparison.Ordinal))
+        {
+            _lastRawVersion = rawVersion;
+            _keyDirty = true;
+        }
 
         if (!_configuration.Enabled || !_configuration.NativeUiEnabled)
         {
@@ -225,6 +242,7 @@ public sealed class NativePageService : IDisposable
         if (_packStore.Artifact is not null)
             return;
 
+        _rawStore.Poll(GameVersion());
         var rules = NativeUiPolicy.EnabledRules(_configuration);
         if (rules.Count == 0)
             return;
@@ -359,6 +377,7 @@ public sealed class NativePageService : IDisposable
         cache.Clear();
 
         var language = LanguageSuffix(_dataManager.Language);
+        var rawSource = _rawStore.IsReadyFor(GameVersion()) ? _rawStore.Source : null;
         var pages = 0;
         var sheets = 0;
         var skipped = new List<string>();
@@ -367,19 +386,6 @@ public sealed class NativePageService : IDisposable
         foreach (var rule in rules)
         {
             token.ThrowIfCancellationRequested();
-
-            if (!artifact.Sheets.TryGetValue(rule.Sheet, out var rawSheet))
-            {
-                skipped.Add($"{rule.Sheet}: not in pack");
-                continue;
-            }
-
-            var sheet = NativeSheetFilter.Filter(rawSheet, rule.Columns);
-            if (sheet is null)
-            {
-                skipped.Add($"{rule.Sheet}: no matching column");
-                continue;
-            }
 
             var exh = _dataManager.GameData.GetFile($"exd/{rule.Sheet}.exh");
             if (exh is null)
@@ -396,6 +402,43 @@ public sealed class NativePageService : IDisposable
             catch (NativeFormatException ex)
             {
                 skipped.Add($"{rule.Sheet}: {ex.Message}");
+                continue;
+            }
+
+            // Chinese-only components use the exact page bytes from ixion. Bilingual short
+            // names stay on the text builder, where the target English cell is available.
+            if (rawSource is not null
+                && NativeUiPolicy.UsesRaw(rule)
+                && rawSource.TryGetSchema(rule.Sheet, out var sourceSchema)
+                && NativeRawPageSource.Compatible(schema, sourceSchema))
+            {
+                var rawPages = PrepareRawRule(
+                    rule,
+                    schema,
+                    language,
+                    rawSource,
+                    cache,
+                    skipped);
+
+                if (rawPages > 0)
+                {
+                    pages += rawPages;
+                    sheets++;
+                    servedSheets.Add(rule.Sheet);
+                    continue;
+                }
+            }
+
+            if (!artifact.Sheets.TryGetValue(rule.Sheet, out var rawSheet))
+            {
+                skipped.Add($"{rule.Sheet}: not in pack");
+                continue;
+            }
+
+            var sheet = NativeSheetFilter.Filter(rawSheet, rule.Columns);
+            if (sheet is null)
+            {
+                skipped.Add($"{rule.Sheet}: no matching column");
                 continue;
             }
 
@@ -474,6 +517,42 @@ public sealed class NativePageService : IDisposable
             skipped.Count == 0 ? string.Empty : string.Join("; ", skipped.Take(6)),
             skipped,
             served);
+    }
+
+    /// <summary>
+    /// Copies every target page of one sheet from the raw CN/TC archive. A missing source page
+    /// returns zero so the caller can fall back to the text page builder.
+    /// </summary>
+    private static int PrepareRawRule(
+        NativeSheetRule rule,
+        ExhSchema schema,
+        string language,
+        NativeRawPageSource raw,
+        NativePageCache cache,
+        List<string> skipped)
+    {
+        var suffix = schema.PageSuffix(language);
+        var written = 0;
+
+        foreach (var page in schema.Pages)
+        {
+            if (!raw.TryRead(rule.Sheet, page.StartId, out var bytes))
+            {
+                skipped.Add($"{rule.Sheet}: raw page {page.StartId} missing");
+                return 0;
+            }
+
+            var path = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
+            if (!cache.Write(path, bytes))
+            {
+                skipped.Add($"{path}: raw write failed");
+                return 0;
+            }
+
+            written++;
+        }
+
+        return written;
     }
 
     private void PollPreparation()
@@ -698,8 +777,13 @@ public sealed class NativePageService : IDisposable
             ? string.Empty
             : "|scripts:" + string.Join(",", scripts.OrderBy(component => component.ToString(), StringComparer.Ordinal));
 
+        var rawPart = _rawStore.IsReadyFor(GameVersion())
+            ? "|raw:" + _rawStore.Version
+            : string.Empty;
+
         return baseKey
                + scriptPart
+               + rawPart
                + "|conversion:" + _configuration.Conversion
                + "|language:" + _dataManager.Language;
     }

@@ -50,6 +50,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly FontReplacementService _fontReplacement;
     private readonly TranslationDataUpdater _dataUpdater;
     private readonly NativePackStore _nativePackStore;
+    private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
     private readonly FailureRecorder? _failures;
 #if SINOPHONE_TESTING
@@ -150,6 +151,10 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             PluginInterface.GetPluginConfigDirectory(),
             Log);
+        _nativeRawStore = new NativeRawDataStore(
+            _configuration,
+            PluginInterface.GetPluginConfigDirectory(),
+            Log);
         _nativePageService = new NativePageService(
             _configuration,
             PluginInterface,
@@ -157,6 +162,7 @@ public sealed class Plugin : IDalamudPlugin
             GameInteropProvider,
             SigScanner,
             _nativePackStore,
+            _nativeRawStore,
             Log);
 
         // First: the game reads Excel pages during boot, before a later constructor step or the
@@ -1071,6 +1077,7 @@ public sealed class Plugin : IDalamudPlugin
 
         _dataUpdater.Dispose();
         _nativePageService.Dispose();
+        _nativeRawStore.Dispose();
         _nativePackStore.Dispose();
 #if SINOPHONE_TESTING
         _nativeProbe.Dispose();

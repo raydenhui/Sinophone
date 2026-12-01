@@ -218,6 +218,27 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
+    public void RawComponentsDoNotIncludeBilingualShortNames()
+    {
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = true,
+            NativeMenus = true,
+            NativeNames = true,
+            NativeItems = true,
+        };
+
+        var rules = NativeUiPolicy.EnabledRules(configuration).ToDictionary(rule => rule.Sheet);
+
+        Assert.True(NativeUiPolicy.UsesRaw(rules["DefaultTalk"]));
+        Assert.True(NativeUiPolicy.UsesRaw(rules["Addon"]));
+        Assert.False(NativeUiPolicy.UsesRaw(rules["Item"]));
+        Assert.False(NativeUiPolicy.UsesRaw(rules["ENpcResident"]));
+    }
+
+    [Fact]
     public void SelectionCoversTheSeparateMenuSheets()
     {
         var configuration = new Configuration

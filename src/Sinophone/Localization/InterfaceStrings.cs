@@ -27,6 +27,12 @@ public sealed class InterfaceStrings
     public required string NativeStatus { get; init; }
     public required string NativeRestart { get; init; }
     public required string NativeSummary { get; init; }
+    public required string NativeRawTitle { get; init; }
+    public required string NativeRawHint { get; init; }
+    public required string NativeRawDownload { get; init; }
+    public required string NativeRawClear { get; init; }
+    public required string NativeRawStatus { get; init; }
+    public required string NativeRawVersion { get; init; }
 
     public required string TabTranslation { get; init; }
     public required string TabAppearance { get; init; }

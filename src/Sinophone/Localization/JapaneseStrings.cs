@@ -29,6 +29,15 @@ internal static class JapaneseStrings
         NativeStatus = "ステータス",
         NativeRestart = "既に読み込まれたページはゲーム再起動後に反映されます。",
         NativeSummary = "{0} シート、{1} ページ。",
+        NativeRawTitle = "生のEXDページ",
+        NativeRawHint =
+            "任意。ixionからCN/TCの元のExcelページをダウンロードします。テキストパックで" +
+            "エンコードできないマクロも含むため、会話とメニューが100%になります。" +
+            "ダウンロードは大きく、ゲームのバージョンと一致する場合だけ使います。",
+        NativeRawDownload = "生のEXDページをダウンロード",
+        NativeRawClear = "生のEXDページを削除",
+        NativeRawStatus = "生のEXDの状態",
+        NativeRawVersion = "バージョン：{0}",
 
         TabTranslation = "翻訳",
         TabAppearance = "外観",

@@ -28,6 +28,14 @@ internal static class SimplifiedChineseStrings
         NativeStatus = "状态",
         NativeRestart = "重启游戏后，已经读取过的页面才会应用。",
         NativeSummary = "{0} 个表格，{1} 个页面。",
+        NativeRawTitle = "原始 EXD 页面",
+        NativeRawHint =
+            "可选。从 ixion 下载与当前游戏版本匹配的 CN/TC 原始表格页字节。原始页包含文本包无法编码的宏，" +
+            "因此对话和菜单可以达到 100%。下载文件较大，仅在版本与游戏匹配时使用。",
+        NativeRawDownload = "下载原始 EXD 页面",
+        NativeRawClear = "删除原始 EXD 页面",
+        NativeRawStatus = "原始 EXD 状态",
+        NativeRawVersion = "版本：{0}",
 
         TabTranslation = "翻译",
         TabAppearance = "外观",
