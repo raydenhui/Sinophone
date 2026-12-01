@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -42,6 +43,7 @@ public sealed class NativePageService : IDisposable
     private readonly PluginLog _log;
     private readonly string _cacheRoot;
     private readonly object _gate = new();
+    private readonly ConcurrentDictionary<string, byte> _loggedReads = new(StringComparer.OrdinalIgnoreCase);
 
     private GameFileRedirectHook? _hook;
     private Task<PrepareResult>? _prepareTask;
@@ -556,7 +558,12 @@ public sealed class NativePageService : IDisposable
             _interop,
             _sigScanner,
             _log,
-            path => cache.TryGetPath(path, out var local) ? local : null);
+            path => cache.TryGetPath(path, out var local) ? local : null,
+            path =>
+            {
+                if (_loggedReads.TryAdd(path, 0))
+                    _log.Info("Native pages: game read {Path}", path);
+            });
 
         if (!hook.Install(out var error))
         {

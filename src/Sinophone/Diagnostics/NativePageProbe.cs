@@ -23,9 +23,9 @@ namespace Sinophone.Diagnostics;
 public sealed unsafe class NativePageProbe : IDisposable
 {
     private const string ReadSqPackSignature = "40 56 41 56 48 83 EC ?? 0F BE 02";
-    private const string ReadFileSignature =
-        "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 41 54 41 55 41 56 41 57 48 81 EC ?? ?? ?? ?? " +
-        "48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 ?? ?? ?? ?? 48 63 42";
+    // FFXIVClientStructs names this FileThread.ReadSqPack. It sees archive reads, including pages
+    // that never pass the DoFileJob dispatcher, and can redirect none of them.
+    private const string ArchiveReadSignature = "44 88 4C 24 ?? 44 89 44 24 ?? 53 56";
 
     private const int FileInterfaceOffset = 0x30;
     private const int ResourceHandleOffset = 0x50;
@@ -42,7 +42,7 @@ public sealed unsafe class NativePageProbe : IDisposable
     private readonly Configuration _configuration;
 
     private Hook<ReadSqPackDelegate>? _readSqPackHook;
-    private ReadFileDelegate? _readFile;
+    private Hook<ArchiveReadDelegate>? _archiveReadHook;
     private volatile bool _serve;
     private volatile bool _logReads;
     private readonly ConcurrentDictionary<string, byte> _logged = new(StringComparer.OrdinalIgnoreCase);
@@ -79,6 +79,9 @@ public sealed unsafe class NativePageProbe : IDisposable
     public bool IsServing => _serve;
 
     public bool IsLogging => _logReads;
+
+    /// <summary>Log every archive read as well as the dispatcher reads.</summary>
+    public bool LogArchiveReads { get; set; }
 
     /// <summary>Builds every page of <see cref="SheetName"/> and writes the probe cache.</summary>
     public bool Build()
@@ -183,7 +186,7 @@ public sealed unsafe class NativePageProbe : IDisposable
         _logReads = logReads;
         _logged.Clear();
 
-        if (!serve && !logReads)
+        if (!serve && !logReads && !LogArchiveReads)
         {
             DisposeHook();
             LastResult = "Native page probe hooks are off.";
@@ -191,15 +194,17 @@ public sealed unsafe class NativePageProbe : IDisposable
         }
 
         if (_readSqPackHook is not null)
+        {
+            ApplyArchiveHook();
             return true;
+        }
 
         try
         {
             var readSqPack = _sigScanner.ScanText(ReadSqPackSignature);
-            var readFile = _sigScanner.ScanText(ReadFileSignature);
-            _readFile = Marshal.GetDelegateForFunctionPointer<ReadFileDelegate>(readFile);
             _readSqPackHook = _interop.HookFromAddress<ReadSqPackDelegate>(readSqPack, OnReadSqPack);
             _readSqPackHook.Enable();
+            ApplyArchiveHook();
             LastResult = serve
                 ? $"Serving prepared pages from {_cache.Root}."
                 : "Logging the game's .exd reads.";
@@ -244,12 +249,13 @@ public sealed unsafe class NativePageProbe : IDisposable
                 _log.Info("Native probe: the game read {Path}.", gamePath);
 
             if (_serve
-                && _readFile is not null
                 && _cache.TryGetPath(gamePath, out var localPath)
                 && localPath.Length < FilePathLength)
             {
-                WriteUnpackedPath(descriptor, localPath);
-                return _readFile(fileHandler, descriptor, priority, isSync);
+                var interfaceCharLength = (FileInterfacePathOffset + 1) / 2 + FilePathLength + 1;
+                var interfaceChars = stackalloc char[interfaceCharLength];
+                WriteUnpackedPath(descriptor, localPath, interfaceChars, interfaceCharLength);
+                return hook.Original(fileHandler, descriptor, priority, isSync);
             }
         }
 
@@ -270,21 +276,25 @@ public sealed unsafe class NativePageProbe : IDisposable
     /// Points the descriptor at a prepared file. The same redirect the font service uses; the
     /// stack buffer lives for the read that follows.
     /// </summary>
-    private static void WriteUnpackedPath(SeFileDescriptor* descriptor, string localPath)
+    private static void WriteUnpackedPath(
+        SeFileDescriptor* descriptor,
+        string localPath,
+        char* interfaceChars,
+        int interfaceCharLength)
     {
         descriptor->FileMode = FileMode.LoadUnpackedResource;
 
+        var path = localPath.AsSpan();
         var pathBuffer = new Span<char>(descriptor->FilePath, FilePathLength);
         pathBuffer.Clear();
-        localPath.AsSpan().CopyTo(pathBuffer);
+        path[..Math.Min(path.Length, FilePathLength - 1)].CopyTo(pathBuffer);
 
-        var utf16 = Encoding.Unicode.GetBytes(localPath);
-        var interfaceSize = 0x20 + utf16.Length + 0x16;
-        var interfaceBuffer = stackalloc byte[interfaceSize];
-        var interfaceSpan = new Span<byte>(interfaceBuffer, interfaceSize);
+        var interfaceSpan = new Span<char>(interfaceChars, interfaceCharLength);
         interfaceSpan.Clear();
-        utf16.AsSpan().CopyTo(interfaceSpan[FileInterfacePathOffset..]);
-        descriptor->FileInterface = interfaceBuffer;
+        var at = (FileInterfacePathOffset + 1) / 2; // 0x21 bytes is char index 0x11 from the +1 pointer
+        var target = interfaceSpan[at..];
+        path[..Math.Min(path.Length, target.Length - 1)].CopyTo(target);
+        descriptor->FileInterface = (byte*)interfaceChars + 1;
     }
 
     private static string LanguageSuffix(ClientLanguage language)
@@ -300,7 +310,56 @@ public sealed unsafe class NativePageProbe : IDisposable
     {
         _readSqPackHook?.Dispose();
         _readSqPackHook = null;
-        _readFile = null;
+        _archiveReadHook?.Dispose();
+        _archiveReadHook = null;
+    }
+
+    private void ApplyArchiveHook()
+    {
+        if (!LogArchiveReads)
+        {
+            _archiveReadHook?.Dispose();
+            _archiveReadHook = null;
+            return;
+        }
+
+        if (_archiveReadHook is not null)
+            return;
+
+        try
+        {
+            var address = _sigScanner.ScanText(ArchiveReadSignature);
+            _archiveReadHook = _interop.HookFromAddress<ArchiveReadDelegate>(address, OnArchiveRead);
+            _archiveReadHook.Enable();
+            _log.Info("Native probe: archive read logging is on.");
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Native probe: archive read hook failed.");
+        }
+    }
+
+    private byte OnArchiveRead(nint thread, SeFileDescriptor* descriptor, int priority, bool isSync)
+    {
+        try
+        {
+            if (descriptor is not null && descriptor->ResourceHandle is not null)
+            {
+                var path = ReadGamePath(descriptor->ResourceHandle);
+                if (path is not null
+                    && path.EndsWith(".exd", StringComparison.OrdinalIgnoreCase)
+                    && _logged.TryAdd("archive:" + path, 0))
+                {
+                    _log.Info("Native probe: archive read {Path}.", path);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Native probe: archive read path failed.");
+        }
+
+        return _archiveReadHook!.Original(thread, descriptor, priority, isSync);
     }
 
     public void Dispose()
@@ -320,8 +379,8 @@ public sealed unsafe class NativePageProbe : IDisposable
         int priority,
         bool isSync);
 
-    private delegate byte ReadFileDelegate(
-        nint fileHandler,
+    private delegate byte ArchiveReadDelegate(
+        nint thread,
         SeFileDescriptor* descriptor,
         int priority,
         bool isSync);
