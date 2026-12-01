@@ -138,6 +138,59 @@ uses:
 This measures **pack coverage**, not whether the game later accepts the prepared page. Target EXH
 availability, page file names, font glyphs, and layout are not part of these numbers.
 
+## Raw EXD re-run
+
+I also compared the raw ixion pages against the global target archive for game
+`2026.11.03`. The target was read from ixion's `square-enix` raw asset, so the comparison uses
+the same page and EXH format the game will read.
+
+### CN: exact target version
+
+CN `sdo-2026.11.03` was compared against the target EXH for every raw rule:
+
+| Component | Sheets | Pages | Missing pages | Layout mismatches |
+| --- | ---: | ---: | ---: | ---: |
+| Talk | 6,731 | 6,754 | 0 | 0 |
+| Selection | 1,002 | 1,002 | 0 | 0 |
+| Menus | 1,034 | 1,034 | 0 | 0 |
+| Chat bubbles | 3 | 122 | 0 | 0 |
+| Battle talk | 3 | 3 | 0 | 0 |
+| Map script pages | 25 | 25 | 0 | 0 |
+
+There are 6,763 raw rules. Fourteen script CSVs have neither a source EXH nor a target EXH. They
+are test or placeholder pages with no native page to serve; they are excluded from the native
+component and fall back to the text path.
+
+**CN raw coverage is 100% of the official non-empty cells for every included component.** The 494
+macro cells that the text pack skipped are present in the raw pages, and every RAW page has the
+same fixed row and string-column layout as the target.
+
+### TC: source is newer than the target
+
+The available TC raw asset is `userjoy-2026.11.05`; the target is `2026.11.03`.
+
+| Component | Sheets | Pages | Missing pages | Layout mismatches |
+| --- | ---: | ---: | ---: | ---: |
+| Talk | 6,567 | 6,590 | 1 | 0 |
+| Selection | 964 | 964 | 0 | 0 |
+| Menus | 994 | 996 | 0 | `Quest`, `ContentFinderCondition` |
+| Chat bubbles | 3 | 122 | 7 | 0 |
+| Battle talk | 3 | 3 | 0 | 0 |
+| Map script pages | 25 | 25 | 0 | 0 |
+
+Three TC script sheets have a source EXH but no target EXH. Those pages, the eight missing pages,
+and the two mismatched layouts fall back to the text pack. The rest of the TC raw pages are
+compatible.
+
+**TC raw coverage is not 100% yet.** The cause is source availability, not the EXD replacement
+method. The exact fix is one of:
+
+- a `userjoy-2026.11.03` archive, if ixion publishes one; or
+- convert the exact CN `2026.11.03` pages from Simplified to Traditional, preserving every SeString
+  payload.
+
+The text fallback still works for the TC gaps, but those cells keep the text converter's limits.
+
 ## Pack totals
 
 | | CN | TC |

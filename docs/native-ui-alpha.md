@@ -294,6 +294,9 @@ Rules:
 - The source version must match the target, or share the same major/minor version. A minor
   mismatch is reported in the status; every sheet is still checked before use.
 - A missing raw page or an incompatible sheet falls back to the text page.
+- CN `sdo-2026.11.03` matches the target and reaches 100% for the included components. TC's
+  available raw asset is `userjoy-2026.11.05` against a `2026.11.03` target; a few sheets and
+  pages still fall back until an exact TC archive or a CN-to-TC page conversion is added.
 - The download is large. It runs from the Native UI tab and is not automatic.
 
 With a matching raw source, the 494 macro cells that the text pack skips are served exactly.
