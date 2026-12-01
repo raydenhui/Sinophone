@@ -279,9 +279,9 @@ Run it again with the TC source and `Sinophone.native.tc.json.gz`. The PowerShel
 
 ## Raw EXD source
 
-The text pack cannot encode every macro. The Native UI tab can optionally download the exact CN/TC
-Excel page bytes from ixion's per-server releases (`sdo` for CN, `userjoy` for TC). The archive is
-the raw `0a0000` SqPack data, not GP `rawexd` and not `export.py`.
+The text pack cannot encode every macro. The plugin downloads the exact CN/TC Excel page bytes
+from ixion's per-server releases (`sdo` for CN, `userjoy` for TC). The archive is the raw `0a0000`
+SqPack data, not GP `rawexd` and not `export.py`.
 
 The raw pages are used for the Chinese-only components: Talk, Selection, Menus, Battle talk, and
 Chat bubbles. Names, items, actions, and map stay on the text page builder, because they need the
@@ -294,10 +294,16 @@ Rules:
 - The source version must match the target, or share the same major/minor version. A minor
   mismatch is reported in the status; every sheet is still checked before use.
 - A missing raw page or an incompatible sheet falls back to the text page.
+- On start, the plugin compares the installed source version with the running game. A missing or
+  older source starts a background download of the latest ixion asset for the selected variant.
+  A newer source is kept: the TC asset can be newer than the global client, and downloading it
+  again would repeat a large download on every start. The text pack serves until the download is
+  loaded.
 - CN `sdo-2026.11.03` matches the target and reaches 100% for the included components. TC's
   available raw asset is `userjoy-2026.11.05` against a `2026.11.03` target; a few sheets and
   pages still fall back until an exact TC archive or a CN-to-TC page conversion is added.
-- The download is large. It runs from the Native UI tab and is not automatic.
+- The download is large. It runs in the background; the Native UI tab shows its status and can
+  start it by hand.
 
 With a matching raw source, the 494 macro cells that the text pack skips are served exactly.
 

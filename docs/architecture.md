@@ -768,5 +768,7 @@ pack hash, conversion, client language, and the enabled rules. The data workflow
 native packs next to the dialogue artifacts, and `TranslationDataUpdater` downloads them into
 `native/`. `NativeUiPolicy` maps the settings
 groups to sheets and tells a handler when the native page owns a surface. Existing handlers still
-work when the pack is missing or preparation fails. See
+work when the pack is missing or preparation fails. `NativeRawDataStore` keeps the exact ixion raw
+pages. On start it compares the installed source version with the running game and downloads the
+latest asset in the background when the source is older or missing. See
 [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.

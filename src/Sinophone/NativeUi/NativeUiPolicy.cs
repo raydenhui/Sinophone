@@ -258,6 +258,14 @@ public static class NativeUiPolicy
             _ => string.Empty,
         };
 
+    /// <summary>True when any enabled component needs the raw EXD source.</summary>
+    public static bool UsesRawComponents(Configuration configuration)
+        => IsComponentEnabled(configuration, NativeComponent.Talk)
+           || IsComponentEnabled(configuration, NativeComponent.Selection)
+           || IsComponentEnabled(configuration, NativeComponent.Menus)
+           || IsComponentEnabled(configuration, NativeComponent.BattleTalk)
+           || IsComponentEnabled(configuration, NativeComponent.ChatBubbles);
+
     /// <summary>
     /// Components whose pages can be served as exact raw EXD bytes. The bilingual short-name
     /// components stay on the text page builder so the English side can be appended.

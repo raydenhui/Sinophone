@@ -31,9 +31,10 @@ internal static class JapaneseStrings
         NativeSummary = "{0} シート、{1} ページ。",
         NativeRawTitle = "生のEXDページ",
         NativeRawHint =
-            "任意。ixionからCN/TCの元のExcelページをダウンロードします。テキストパックで" +
-            "エンコードできないマクロも含むため、会話とメニューが100%になります。" +
-            "ダウンロードは大きく、ゲームのバージョンと一致する場合だけ使います。",
+            "任意。インストール済みの元データがない、またはゲームより古いとき、ixionからCN/TCの元の" +
+            "Excelページを自動でダウンロードします。テキストパックでエンコードできないマクロも" +
+            "含むため、会話とメニューが100%になります。ダウンロードは大きく、完了までは" +
+            "テキストパックを使います。",
         NativeRawDownload = "生のEXDページをダウンロード",
         NativeRawClear = "生のEXDページを削除",
         NativeRawStatus = "生のEXDの状態",

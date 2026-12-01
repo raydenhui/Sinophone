@@ -10,8 +10,9 @@ namespace Sinophone.NativeUi;
 /// </summary>
 /// <remarks>
 /// This is the page-exact source. It is not GP's <c>rawexd</c> and does not use <c>export.py</c>;
-/// ixion publishes the per-server SqPack files directly, weekly. The archive is large, so the
-/// user starts the download from the Native UI tab.
+/// ixion publishes the per-server SqPack files directly, weekly. On start the plugin compares the
+/// installed source with the running game and downloads the latest asset when the source is older
+/// or missing. The download runs in the background; the text pack serves until it is ready.
 /// </remarks>
 public sealed class NativeRawDataStore : IDisposable
 {
@@ -32,6 +33,10 @@ public sealed class NativeRawDataStore : IDisposable
     private string? _error;
     private float _progress;
     private DateTime _nextLocalCheck;
+    private string _autoAttemptedForTarget = string.Empty;
+    private string _autoCheckedVersion = string.Empty;
+    private string _autoCheckedTarget = string.Empty;
+    private bool _autoSuppressed;
     private ChineseVariant _variant;
     private bool _disposed;
 
@@ -79,6 +84,7 @@ public sealed class NativeRawDataStore : IDisposable
         if (_disposed || string.IsNullOrWhiteSpace(targetVersion))
             return;
 
+        _autoSuppressed = false;
         lock (_gate)
         {
             if (_download is not null || IsReadyFor(targetVersion))
@@ -87,7 +93,50 @@ public sealed class NativeRawDataStore : IDisposable
             _error = null;
             _progress = 0f;
             _status = $"Downloading raw EXD for {targetVersion}...";
-            _download = Task.Run(() => Download(targetVersion));
+            _download = Task.Run(() => Download(targetVersion, latest: false));
+        }
+    }
+
+    /// <summary>
+    /// Checks the installed source against the running game and downloads the latest ixion asset
+    /// when the installed source is older or missing. A source that is newer than the target is
+    /// left alone; the page service checks each sheet's layout.
+    /// </summary>
+    public void EnsureAutomaticUpdate(string targetVersion)
+    {
+        if (_disposed || _autoSuppressed || string.IsNullOrWhiteSpace(targetVersion))
+            return;
+
+        var installed = Version;
+        if (string.Equals(installed, _autoCheckedVersion, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(targetVersion, _autoCheckedTarget, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _autoCheckedVersion = installed;
+        _autoCheckedTarget = targetVersion;
+        if (!NeedsAutomaticUpdate(installed, targetVersion))
+            return;
+
+        lock (_gate)
+        {
+            if (_download is not null)
+                return;
+
+            var attempt = targetVersion + "|" + installed;
+            if (string.Equals(_autoAttemptedForTarget, attempt, StringComparison.Ordinal))
+                return;
+
+            _autoAttemptedForTarget = attempt;
+            _error = null;
+            _progress = 0f;
+            _status = $"Checking the latest raw EXD for target {targetVersion}...";
+            _log.Info(
+                "Raw EXD: installed source {Installed} is older than game {Target}; updating.",
+                installed.Length == 0 ? "(none)" : installed,
+                targetVersion);
+            _download = Task.Run(() => Download(targetVersion, latest: true));
         }
     }
 
@@ -120,7 +169,14 @@ public sealed class NativeRawDataStore : IDisposable
         if (result is not null)
         {
             _progress = 1f;
-            if (result.Source is null)
+            if (result.NoChange)
+            {
+                _status = $"Raw EXD {result.Version} is already the latest available.";
+                _autoAttemptedForTarget = targetVersion + "|" + result.Version;
+                if (Source is null)
+                    _nextLocalCheck = DateTime.MinValue;
+            }
+            else if (result.Source is null)
             {
                 _error = result.Error;
                 _status = $"Raw EXD download failed: {result.Error}";
@@ -132,6 +188,7 @@ public sealed class NativeRawDataStore : IDisposable
                 Volatile.Write(ref _source, result.Source);
                 Volatile.Write(ref _version, result.Version);
                 _error = null;
+                _autoAttemptedForTarget = targetVersion + "|" + result.Version;
                 _status = string.Equals(result.Version, targetVersion, StringComparison.OrdinalIgnoreCase)
                     ? $"Raw EXD {result.Version} is ready."
                     : $"Raw EXD {result.Version} is installed for target {targetVersion}; each sheet is checked before use.";
@@ -145,13 +202,14 @@ public sealed class NativeRawDataStore : IDisposable
         {
             _nextLocalCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
             if (IsInstalledFor(targetVersion))
-                LoadLocal(targetVersion);
+                LoadLocal();
         }
     }
 
     /// <summary>Removes the installed raw archive. The text pack is left alone.</summary>
     public void Clear()
     {
+        _autoSuppressed = true;
         DisposeSource();
         try
         {
@@ -169,19 +227,20 @@ public sealed class NativeRawDataStore : IDisposable
         _status = "Raw EXD source removed.";
     }
 
-    private void LoadLocal(string targetVersion)
+    private void LoadLocal()
     {
         try
         {
             var root = VariantRoot(_variant);
+            var installedVersion = ReadInstalledVersion();
             var source = new NativeRawPageSource(
                 Path.Combine(root, "sqpack"),
                 LanguageSuffix(_variant));
             DisposeSource();
             Volatile.Write(ref _source, source);
-            Volatile.Write(ref _version, targetVersion);
+            Volatile.Write(ref _version, installedVersion);
             _error = null;
-            _status = $"Raw EXD {targetVersion} is ready.";
+            _status = $"Raw EXD {installedVersion} is ready.";
             _log.Info("Raw EXD: loaded the local archive at {Root}.", root);
         }
         catch (Exception ex)
@@ -191,7 +250,7 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    private RawLoad Download(string targetVersion)
+    private RawLoad Download(string targetVersion, bool latest)
     {
         var temporaryZip = Path.Combine(_directory, $"{_variant}.zip");
         var temporaryRoot = Path.Combine(_directory, $"{_variant}.tmp");
@@ -199,9 +258,17 @@ public sealed class NativeRawDataStore : IDisposable
         try
         {
             Directory.CreateDirectory(_directory);
-            var asset = FindAssetAsync(targetVersion).GetAwaiter().GetResult();
+            var asset = FindAssetAsync(targetVersion, latest).GetAwaiter().GetResult();
             if (asset is null)
                 return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.");
+
+            if (latest
+                && Version.Length > 0
+                && !IsNewer(asset.Version, Version)
+                && RequiredFilesExist())
+            {
+                return new RawLoad(null, Version, string.Empty) { NoChange = true };
+            }
 
             _status = $"Downloading {asset.Name}...";
             using (var response = _http.GetAsync(
@@ -239,7 +306,7 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    private async Task<RawAsset?> FindAssetAsync(string targetVersion)
+    private async Task<RawAsset?> FindAssetAsync(string targetVersion, bool latest)
     {
         using var response = await _http.GetAsync(ReleaseApi).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
@@ -248,8 +315,8 @@ public sealed class NativeRawDataStore : IDisposable
 
         var prefix = _variant == ChineseVariant.Traditional ? "userjoy-" : "sdo-";
         var wanted = prefix + targetVersion + ".zip";
+        RawAsset? latestAsset = null;
         RawAsset? exact = null;
-        RawAsset? nearest = null;
 
         foreach (var release in document.RootElement.EnumerateArray())
         {
@@ -271,14 +338,15 @@ public sealed class NativeRawDataStore : IDisposable
                     continue;
 
                 var candidate = new RawAsset(name, url, version);
+                latestAsset ??= candidate;
                 if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
                     exact = candidate;
-                else
-                    nearest ??= candidate;
             }
         }
 
-        return exact ?? nearest;
+        // The releases API returns the newest release first, so the first matching asset is the
+        // latest source. Manual download prefers the exact target asset when one exists.
+        return latest ? latestAsset : exact ?? latestAsset;
     }
 
     private static string Extract(string zipPath, string directory)
@@ -320,8 +388,12 @@ public sealed class NativeRawDataStore : IDisposable
     }
 
     private bool IsInstalledFor(string targetVersion)
-        => string.Equals(ReadInstalledVersion(), targetVersion, StringComparison.OrdinalIgnoreCase)
-           && RequiredFilesExist();
+    {
+        var installed = ReadInstalledVersion();
+        return RequiredFilesExist()
+               && (string.Equals(installed, targetVersion, StringComparison.OrdinalIgnoreCase)
+                   || SameMajorMinor(installed, targetVersion));
+    }
 
     private bool RequiredFilesExist()
     {
@@ -395,6 +467,43 @@ public sealed class NativeRawDataStore : IDisposable
         _http.Dispose();
     }
 
+    /// <summary>
+    /// True when the raw source is missing or older than the running game. A source that is newer
+    /// is kept; the page service compares each sheet's layout before using it.
+    /// </summary>
+    internal static bool NeedsAutomaticUpdate(string installedVersion, string targetVersion)
+    {
+        if (string.IsNullOrWhiteSpace(targetVersion))
+            return false;
+
+        if (installedVersion.Length == 0)
+            return true;
+
+        // Version strings can carry trailing zero parts. Compare the numbers, not the text, so
+        // 2026.11.03.0000.0000 and 2026.11.03 count as the same source.
+        if (IsNewer(installedVersion, targetVersion))
+            return false;
+
+        return IsNewer(targetVersion, installedVersion);
+    }
+
+    internal static bool IsNewer(string source, string target)
+    {
+        var sourceParts = source.Split('.');
+        var targetParts = target.Split('.');
+        var count = Math.Max(sourceParts.Length, targetParts.Length);
+
+        for (var i = 0; i < count; i++)
+        {
+            var sourcePart = i < sourceParts.Length && int.TryParse(sourceParts[i], out var parsed) ? parsed : 0;
+            var targetPart = i < targetParts.Length && int.TryParse(targetParts[i], out parsed) ? parsed : 0;
+            if (sourcePart != targetPart)
+                return sourcePart > targetPart;
+        }
+
+        return false;
+    }
+
     private static bool SameMajorMinor(string source, string target)
     {
         var sourceParts = source.Split('.');
@@ -407,5 +516,8 @@ public sealed class NativeRawDataStore : IDisposable
 
     private sealed record RawAsset(string Name, string Url, string Version);
 
-    private sealed record RawLoad(NativeRawPageSource? Source, string Version, string Error);
+    private sealed record RawLoad(NativeRawPageSource? Source, string Version, string Error)
+    {
+        public bool NoChange { get; init; }
+    }
 }

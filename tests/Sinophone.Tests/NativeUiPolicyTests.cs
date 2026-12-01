@@ -281,3 +281,48 @@ public class NativeUiPolicyTests
             NativeUiPolicy.Rules.Count,
             NativeUiPolicy.Rules.Select(rule => rule.Sheet).Distinct(StringComparer.Ordinal).Count());
 }
+
+public class NativeRawComponentTests
+{
+    [Fact]
+    public void RawSourceIsNeededByDialogueAndMenuComponents()
+    {
+        var configuration = new Configuration { Enabled = true, NativeUiEnabled = true };
+
+        Assert.True(NativeUiPolicy.UsesRawComponents(configuration));
+    }
+
+    [Fact]
+    public void RawSourceIsNotNeededOnlyForBilingualShortNames()
+    {
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = false,
+            NativeSelection = false,
+            NativeMenus = false,
+            NativeBattleTalk = false,
+            NativeChatBubbles = false,
+            NativeNames = true,
+            NativeItems = true,
+            NativeActions = true,
+            NativeMap = true,
+        };
+
+        Assert.False(NativeUiPolicy.UsesRawComponents(configuration));
+    }
+
+    [Fact]
+    public void RawSourceIsNotNeededWhenNativeUiIsOff()
+    {
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = false,
+            NativeTalk = true,
+        };
+
+        Assert.False(NativeUiPolicy.UsesRawComponents(configuration));
+    }
+}

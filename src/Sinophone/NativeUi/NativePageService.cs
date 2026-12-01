@@ -139,6 +139,9 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
+        if (NativeUiPolicy.UsesRawComponents(_configuration))
+            _rawStore.EnsureAutomaticUpdate(GameVersion());
+
         _packStore.EnsureLoaded();
         if (!_packStore.IsLoaded)
         {

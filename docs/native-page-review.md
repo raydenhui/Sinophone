@@ -29,10 +29,12 @@ The page cache format is now 4. Rebuild the page cache after this update.
 
 ### Raw EXD source now covers the macro cells
 
-The Native UI tab can download ixion's `sdo`/`userjoy` raw Excel archive. `NativeRawPageSource`
-serves the exact CN/TC page bytes, including every macro the text converter skips. Raw pages are
-used for Talk, Selection, Menus, Battle talk, and Chat bubbles; Names, Items, Actions, and Map stay
-on the text page builder for bilingual names.
+The plugin downloads ixion's `sdo`/`userjoy` raw Excel archive. On start it compares the installed
+source version with the running game and starts a background update when the source is older or
+missing. A newer source is kept and checked per sheet. `NativeRawPageSource` serves the exact CN/TC
+page bytes, including every macro the text converter skips. Raw pages are used for Talk, Selection,
+Menus, Battle talk, and Chat bubbles; Names, Items, Actions, and Map stay on the text page builder
+for bilingual names.
 
 The source is checked against the target EXH layout per sheet. A missing page, a layout mismatch,
 or a source without the same major/minor version falls back to the text page. The version gate is

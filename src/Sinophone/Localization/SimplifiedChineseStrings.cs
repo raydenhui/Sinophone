@@ -30,8 +30,9 @@ internal static class SimplifiedChineseStrings
         NativeSummary = "{0} 个表格，{1} 个页面。",
         NativeRawTitle = "原始 EXD 页面",
         NativeRawHint =
-            "可选。从 ixion 下载与当前游戏版本匹配的 CN/TC 原始表格页字节。原始页包含文本包无法编码的宏，" +
-            "因此对话和菜单可以达到 100%。下载文件较大，仅在版本与游戏匹配时使用。",
+            "可选。已安装的原始数据缺失或比游戏旧时，自动从 ixion 下载 CN/TC 原始表格页字节。" +
+            "原始页包含文本包无法编码的宏，因此对话和菜单可以达到 100%。" +
+            "下载文件较大，完成前继续使用文本包。",
         NativeRawDownload = "下载原始 EXD 页面",
         NativeRawClear = "删除原始 EXD 页面",
         NativeRawStatus = "原始 EXD 状态",
