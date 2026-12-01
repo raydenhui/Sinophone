@@ -277,6 +277,27 @@ dotnet run --project tools/Sinophone.DataPrep -- \
 
 Run it again with the TC source and `Sinophone.native.tc.json.gz`. The PowerShell script wraps both.
 
+## Raw EXD source
+
+The text pack cannot encode every macro. The Native UI tab can optionally download the exact CN/TC
+Excel page bytes from ixion's per-server releases (`sdo` for CN, `userjoy` for TC). The archive is
+the raw `0a0000` SqPack data, not GP `rawexd` and not `export.py`.
+
+The raw pages are used for the Chinese-only components: Talk, Selection, Menus, Battle talk, and
+Chat bubbles. Names, items, actions, and map stay on the text page builder, because they need the
+target English cell for `中文 (English)`.
+
+Rules:
+
+- Raw pages are used only when the target and source EXH have the same fixed row and string-column
+  layout.
+- The source version must match the target, or share the same major/minor version. A minor
+  mismatch is reported in the status; every sheet is still checked before use.
+- A missing raw page or an incompatible sheet falls back to the text page.
+- The download is large. It runs from the Native UI tab and is not automatic.
+
+With a matching raw source, the 494 macro cells that the text pack skips are served exactly.
+
 ## Phase A gate
 
 - Every test passes.

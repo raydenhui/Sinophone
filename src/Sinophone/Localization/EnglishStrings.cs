@@ -33,6 +33,15 @@ internal static class EnglishStrings
         NativeStatus = "Status",
         NativeRestart = "Restart the game to apply pages it already read.",
         NativeSummary = "{0} sheet(s), {1} page(s).",
+        NativeRawTitle = "Raw EXD pages",
+        NativeRawHint =
+            "Optional. Downloads the exact CN/TC Excel page bytes from ixion. These pages keep " +
+            "macros the text pack cannot encode, so Talk and menus can reach 100%. The download " +
+            "is large and is used only when its version matches the game.",
+        NativeRawDownload = "Download raw EXD pages",
+        NativeRawClear = "Remove raw EXD pages",
+        NativeRawStatus = "Raw EXD status",
+        NativeRawVersion = "Version: {0}",
 
         TabTranslation = "Translation",
         TabAppearance = "Appearance",

@@ -27,6 +27,20 @@ The page cache format is now 4. Rebuild the page cache after this update.
 
 ## Remaining risks and bugs
 
+### Raw EXD source now covers the macro cells
+
+The Native UI tab can download ixion's `sdo`/`userjoy` raw Excel archive. `NativeRawPageSource`
+serves the exact CN/TC page bytes, including every macro the text converter skips. Raw pages are
+used for Talk, Selection, Menus, Battle talk, and Chat bubbles; Names, Items, Actions, and Map stay
+on the text page builder for bilingual names.
+
+The source is checked against the target EXH layout per sheet. A missing page, a layout mismatch,
+or a source without the same major/minor version falls back to the text page. The version gate is
+less strict than Gubal's exact manifest gate; the UI reports a minor mismatch.
+
+With a matching raw source, the 494 macro misses below become covered. The table remains the
+text-pack baseline for installs without the raw source.
+
 ### Preparation runs on a worker task
 
 `NativePageService.Prepare` calls `IDataManager.GameData.GetFile` from `Task.Run`. The rest of the
@@ -90,8 +104,9 @@ parts to include explicitly rather than leave them out by accident.
   but no user-facing manifest or version gate.
 - **Per-part sheet switches.** Gubal switches individual sheets and parts. Sinophone switches
   component groups.
-- **Raw page pack.** Gubal serves prebuilt `.exd` files. Sinophone stores text and builds pages from
-  the target data, which is why preparation costs more.
+- **Raw page pack.** Both now have a raw page route. Gubal's whole pack is prebuilt pages; Sinophone
+  uses ixion raw pages for Chinese-only components and keeps the text builder for bilingual short
+  names and as the fallback.
 - **Fonts in the pack.** Gubal can ship fonts in its pack. Sinophone keeps fonts in its separate
   font service.
 - **Coverage in the manifest.** Gubal publishes coverage with the pack. Sinophone currently counts
@@ -190,8 +205,8 @@ The misses are almost all macro cells the converter skipped, plus the small raid
    If it fails, move the target file reads to a game-thread slice.
 2. **Add a version gate.** Store the target game version in the pack or a manifest and refuse a
    pack built for another patch before preparing pages.
-3. **Extend the macro converter** for `QuickChatTransient`, `Addon`, and the other remaining
-   skipped cells. This is the difference between 99.9% and 100% on those sheets.
+3. **Use the raw EXD source for the remaining macro cells.** The text converter remains the
+   fallback; extending it is only needed for installs without the raw source.
 4. **Decide which Gubal parts to add.** The list above is explicit; the next pull request should
    choose quest titles, finder/help, item details, or log text, not silently add all of them.
 5. **Measure the talk pack preparation.** If the script pack is too heavy, prepare only the pages

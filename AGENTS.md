@@ -576,6 +576,8 @@ premature interface.
 - [ffxiv-datamining-tc](https://github.com/thewakingsands/ffxiv-datamining-tc)
 - [xivapi/ffxiv-datamining](https://github.com/xivapi/ffxiv-datamining) — English CSVs and script
   dumps under `csv/en`
+- [ixion](https://github.com/thewakingsands/ixion) — automatic CN/TC/global raw SqPack releases.
+  The native page source uses its `sdo`/`userjoy` `0a0000` Excel archive for exact page bytes.
 - [AGENTS.md format](https://agents.md/)
 - [docs/architecture.md](docs/architecture.md) — file map, data flow, id matching, native mode.
 - [docs/clientstructs.md](docs/clientstructs.md) — hooks, addon fields, Lua text keys, ATK rules,

@@ -258,6 +258,18 @@ public static class NativeUiPolicy
             _ => string.Empty,
         };
 
+    /// <summary>
+    /// Components whose pages can be served as exact raw EXD bytes. The bilingual short-name
+    /// components stay on the text page builder so the English side can be appended.
+    /// </summary>
+    public static bool UsesRaw(NativeSheetRule rule)
+        => rule.Components.Any(static component => component is
+            NativeComponent.Talk
+            or NativeComponent.Selection
+            or NativeComponent.Menus
+            or NativeComponent.BattleTalk
+            or NativeComponent.ChatBubbles);
+
     public static bool IsBilingual(Configuration configuration, NativeComponent component)
     {
         if (!IsComponentEnabled(configuration, component))
