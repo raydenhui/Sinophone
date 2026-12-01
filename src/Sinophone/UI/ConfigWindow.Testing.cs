@@ -661,8 +661,13 @@ public sealed partial class ConfigWindow
         var logReads = _nativePageProbe.IsLogging;
         var changed = ImGui.Checkbox("Serve the built pages", ref serve);
         changed |= ImGui.Checkbox("Log the game's .exd reads", ref logReads);
+        var archive = _nativePageProbe.LogArchiveReads;
+        changed |= ImGui.Checkbox("Log archive reads (ReadSqPack)", ref archive);
         if (changed)
+        {
+            _nativePageProbe.LogArchiveReads = archive;
             _nativePageProbe.ApplyHooks(serve, logReads);
+        }
 
         ImGui.TextDisabled(
             "Serving needs a restart if the game already read the sheet. The hooks are off when " +

@@ -1,10 +1,10 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 using Sinophone.Fonts;
 
-using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 
 namespace Sinophone.NativeUi;
 
@@ -18,10 +18,10 @@ namespace Sinophone.NativeUi;
 /// </remarks>
 internal sealed unsafe class GameFileRedirectHook : IDisposable
 {
+    // Penumbra calls this ReadSqPack, but ClientStructs names the dispatcher DoFileJob. It reads
+    // FileDescriptor.FileMode and chooses the read path. ReadSqPack is a different function that
+    // sees archives only; redirecting here lets the game's own loose-file branch parse the page.
     private const string ReadSqPackSignature = "40 56 41 56 48 83 EC ?? 0F BE 02";
-    private const string ReadFileSignature =
-        "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 57 41 54 41 55 41 56 41 57 48 81 EC ?? ?? ?? ?? " +
-        "48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 ?? ?? ?? ?? 48 63 42";
 
     // The path lives at FileInterface + 0x21. The buffer is shifted by one byte so that offset
     // lands on an even char boundary, the same layout Penumbra uses.
@@ -32,10 +32,9 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
     private readonly PluginLog _log;
     private readonly Func<string, string?> _resolve;
     private readonly Action<string>? _onRead;
-    private readonly HashSet<string> _loggedMisses = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _loggedMisses = new(StringComparer.OrdinalIgnoreCase);
 
     private Hook<ReadSqPackDelegate>? _hook;
-    private ReadFileDelegate? _readFile;
     private bool _disposed;
 
     public GameFileRedirectHook(
@@ -69,8 +68,6 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
         try
         {
             var readSqPack = _sigScanner.ScanText(ReadSqPackSignature);
-            var readFile = _sigScanner.ScanText(ReadFileSignature);
-            _readFile = Marshal.GetDelegateForFunctionPointer<ReadFileDelegate>(readFile);
             _hook = _interop.HookFromAddress<ReadSqPackDelegate>(readSqPack, OnReadSqPack);
             _hook.Enable();
             _log.Debug("Native pages: the game file reader is redirected.");
@@ -96,7 +93,6 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
         {
             if (descriptor is not null
                 && descriptor->ResourceHandle is not null
-                && descriptor->FileMode == FileMode.LoadSqPackResource
                 && LooksLikeExd(descriptor->ResourceHandle))
             {
                 gamePath = ReadGamePath(descriptor->ResourceHandle);
@@ -112,10 +108,6 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
 
         _onRead?.Invoke(gamePath);
 
-        var readFile = _readFile;
-        if (readFile is null)
-            return hook.Original(fileHandler, descriptor, priority, isSync);
-
         string? localPath = null;
         try
         {
@@ -128,28 +120,34 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
 
         if (localPath is null || localPath.Length >= FontPackFiles.MaxLocalPathLength)
         {
-            if (_loggedMisses.Add(gamePath))
+            if (_loggedMisses.TryAdd(gamePath, 0))
                 _log.Debug("Native pages: no page for {Path}", gamePath);
             return hook.Original(fileHandler, descriptor, priority, isSync);
         }
 
-        // Keep the interface buffer alive until ReadFile returns, and put the caller's descriptor
-        // back before returning. A pointer to this frame must not survive the read.
+        // The game's loose-file branch reads the path from FileInterface + 0x21. Keep the scratch
+        // buffer and the caller's descriptor values alive until the original dispatch returns. That
+        // dispatch is what parses the EXD page and fills the Excel resource handle; calling the
+        // loose-file reader directly leaves the handle in the state that shows English.
         var interfaceCharLength = FileInterfaceCharOffset + FontPackFiles.MaxLocalPathLength + 1;
         var interfaceChars = stackalloc char[interfaceCharLength];
         Span<char> originalPath = stackalloc char[FontPackFiles.MaxLocalPathLength];
-        FontReplacementService.CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
+        FontReplacementService.CaptureDescriptor(
+            descriptor,
+            out var originalMode,
+            out var originalInterface,
+            originalPath);
 
-        byte result;
         try
         {
             FontReplacementService.WriteUnpackedPath(descriptor, localPath, interfaceChars, interfaceCharLength);
-            result = readFile(fileHandler, descriptor, priority, isSync);
+            var result = hook.Original(fileHandler, descriptor, priority, isSync);
             _log.Debug(
                 "Native pages: served {Path} (result {Result}, size {Size}).",
                 gamePath,
                 result,
                 descriptor->ResourceHandle->FileSize);
+            return result;
         }
         catch (Exception ex)
         {
@@ -159,8 +157,6 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             return hook.Original(fileHandler, descriptor, priority, isSync);
         }
 
-        FontReplacementService.RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
-        return result;
     }
 
     /// <summary>
@@ -195,7 +191,6 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
     {
         _hook?.Dispose();
         _hook = null;
-        _readFile = null;
     }
 
     public void Dispose()
@@ -208,12 +203,6 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
     }
 
     private delegate byte ReadSqPackDelegate(
-        nint fileHandler,
-        FontReplacementService.SeFileDescriptor* descriptor,
-        int priority,
-        [MarshalAs(UnmanagedType.U1)] bool isSync);
-
-    private delegate byte ReadFileDelegate(
         nint fileHandler,
         FontReplacementService.SeFileDescriptor* descriptor,
         int priority,
