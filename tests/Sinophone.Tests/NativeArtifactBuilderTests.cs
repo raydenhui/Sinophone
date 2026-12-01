@@ -73,9 +73,29 @@ public class NativeArtifactBuilderTests
     }
 
     [Fact]
+    public void Build_AllowsTheCustomTalkNameAndProtectsItsScriptColumns()
+    {
+        var records = new[]
+        {
+            new[] { "key", "0", "1", "2", "3" },
+            new[] { "#", "Icon{Actor}", "Icon{Map}", "Name", "Script{Instruction}[0]" },
+            new[] { "int32", "Image", "Image", "str", "str" },
+            new[] { "1", "0", "0", "Talk name", "opcode" },
+        };
+
+        var result = NativeArtifactBuilder.Build("CustomTalk", records, NativeProtection.Default);
+
+        Assert.False(result.Blocked);
+        Assert.Equal(["Name"], result.Sheet!.Columns.Select(column => column.Name));
+        Assert.Equal(["Talk name"], result.Sheet.Rows["1"]);
+        Assert.Equal(1, result.Stats.ProtectedColumns);
+    }
+
+    [Fact]
     public void Build_BlocksAProtectedSheet()
     {
-        var result = NativeArtifactBuilder.Build("Quest", Records, NativeProtection.Default);
+        var protection = new NativeProtection(protectedSheets: ["Quest"]);
+        var result = NativeArtifactBuilder.Build("Quest", Records, protection);
 
         Assert.True(result.Blocked);
         Assert.Null(result.Sheet);

@@ -235,6 +235,10 @@ The probe path grew into the product path on the same branch:
   bubbles, names, items, actions, place names, and menus can be enabled separately.
 - Short names use `NativePageTextMode.Bilingual`, which writes `中文 (English)` with the game's own
   original bytes. A masked name stays masked.
+- Selection and menu rules include the separate sheets, not only `Addon`: `Warp`, `CustomTalk`,
+  `SpecialShop`, `TopicSelect`, `InclusionShopCategory`, `Treasure`, `GimmickBill`, `MainCommand`,
+  `ContentFinderCondition`, and `Aetheryte`. `CustomTalk` keeps its `Name` and protects its
+  script-opcode columns.
 - Existing handlers check `NativeUiPolicy.Claims`. When the native page is serving, the handler
   stops, so one line is never written twice. A missing pack or a failed preparation leaves
   `NativeUiRuntime.Serving` false and the old handler keeps working.
@@ -286,6 +290,9 @@ Run it again with the TC source and `Sinophone.native.tc.json.gz`. The PowerShel
   row-id handler path is still useful. The complete in-game checklist is on issue #261.
 
 ## Phase B outline
+
+A review of the native page path, its Gubal comparison, and the pack-level coverage report is in
+[docs/native-page-review.md](native-page-review.md).
 
 The product path above implements the native page part of Phase B:
 

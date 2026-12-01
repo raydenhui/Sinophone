@@ -166,7 +166,7 @@ public sealed class NativePageService : IDisposable
         _keyDirty = false;
 
         if (_packStore.Artifact is { } artifact)
-            rules = NativeUiPolicy.ExpandTalkScripts(_configuration, rules, artifact);
+            rules = NativeUiPolicy.ExpandScripts(_configuration, rules, artifact);
 
         if (key != _lastKey)
         {
@@ -691,7 +691,17 @@ public sealed class NativePageService : IDisposable
             FormatVersion,
             parts);
 
-        return baseKey + "|conversion:" + _configuration.Conversion + "|language:" + _dataManager.Language;
+        // Script pages are selected from the pack at preparation time. Markers keep the early
+        // hook's key equal to the prepared key without listing thousands of sheet names here.
+        var scripts = NativeUiPolicy.ScriptComponents(_configuration);
+        var scriptPart = scripts.Count == 0
+            ? string.Empty
+            : "|scripts:" + string.Join(",", scripts.OrderBy(component => component.ToString(), StringComparer.Ordinal));
+
+        return baseKey
+               + scriptPart
+               + "|conversion:" + _configuration.Conversion
+               + "|language:" + _dataManager.Language;
     }
 
     private string GameVersion()

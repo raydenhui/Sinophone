@@ -30,9 +30,22 @@ public sealed class NativeProtection
     }
 
     /// <summary>The default alpha list. It deliberately stays short.</summary>
-    public static IReadOnlyList<string> DefaultSheets { get; } = ["Quest", "CustomTalk"];
+    public static IReadOnlyList<string> DefaultSheets { get; } = [];
 
-    public static NativeProtection Default { get; } = new();
+    /// <summary>
+    /// CustomTalk and Quest hold script-instruction columns as strings. Only their Name column is
+    /// display text. CustomTalk's Name is column index 2 and its script columns start at 3; Quest's
+    /// Name is index 0 and its script columns start at 50.
+    /// </summary>
+    private static readonly Dictionary<string, IEnumerable<int>> DefaultColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["CustomTalk"] = Enumerable.Range(3, 96),
+        ["Quest"] = Enumerable.Range(50, 100),
+    };
+
+    public static NativeProtection Default { get; } = new(
+        protectedSheets: DefaultSheets,
+        protectedColumns: DefaultColumns);
 
     public bool IsProtected(string sheet, int columnIndex)
         => _sheets.Contains(sheet)
