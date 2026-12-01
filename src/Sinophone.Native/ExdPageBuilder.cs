@@ -44,7 +44,8 @@ public static class ExdPageBuilder
         ExhSchema schema,
         NativeSheet sheet,
         NativePageTextMode mode = NativePageTextMode.Chinese,
-        NativeTextEncodeDelegate? encode = null)
+        NativeTextEncodeDelegate? encode = null,
+        Func<byte[], bool>? shouldReplace = null)
     {
         byte[] original = originalPage.ToArray();
         encode ??= NativeTextEncoder.TryEncode;
@@ -105,7 +106,8 @@ public static class ExdPageBuilder
                     if (columnIndexByExhIndex.TryGetValue(column.Index, out var columnIndex)
                         && values is not null
                         && columnIndex < values.Length
-                        && !string.IsNullOrEmpty(values[columnIndex]))
+                        && !string.IsNullOrEmpty(values[columnIndex])
+                        && (shouldReplace is null || shouldReplace(originalText)))
                     {
                         var csv = values[columnIndex];
                         if (encode(csv, out var encoded, out _))

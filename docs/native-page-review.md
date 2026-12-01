@@ -29,14 +29,20 @@ The page cache format is now 4. Rebuild the page cache after this update.
 
 ### Raw EXD source now covers the macro cells
 
-The Native UI tab can download ixion's `sdo`/`userjoy` raw Excel archive. `NativeRawPageSource`
-serves the exact CN/TC page bytes, including every macro the text converter skips. Raw pages are
-used for Talk, Selection, Menus, Battle talk, and Chat bubbles; Names, Items, Actions, and Map stay
-on the text page builder for bilingual names.
+The plugin downloads ixion's `sdo`/`userjoy` raw Excel archive. On start it checks the latest asset
+for the selected variant and starts a background update when it is newer than the installed source.
+The plugin never downgrades to the target patch; a newer source is kept and checked per sheet.
+`NativeRawPageSource` serves the exact CN/TC
+page bytes, including every macro the text converter skips. Raw pages are used for Talk, Selection,
+Menus, Battle talk, and Chat bubbles; Names, Items, Actions, and Map stay on the text page builder
+for bilingual names.
 
 The source is checked against the target EXH layout per sheet. A missing page, a layout mismatch,
-or a source without the same major/minor version falls back to the text page. The version gate is
-less strict than Gubal's exact manifest gate; the UI reports a minor mismatch.
+or a source without the same major/minor version falls back to the text page. When the General
+tab's **Use fallback variant** setting is on, that text page fills empty cells and missing rows from
+the other variant and converts those cells with OpenCC. A raw page that is present keeps its bytes,
+except a cell whose visible text has no Han characters; that cell is filled from the merged pack.
+The version gate is less strict than Gubal's exact manifest gate; the UI reports a minor mismatch.
 
 With a matching raw source, the 494 macro misses below become covered. The table remains the
 text-pack baseline for installs without the raw source.

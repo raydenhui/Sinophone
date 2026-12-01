@@ -137,6 +137,28 @@ public class ExdPageBuilderTests
     }
 
     [Fact]
+    public void PatchCanFillOnlyCellsWithoutHanText()
+    {
+        var page = NativeTestData.BuildExd(
+            [(10u, NativeTestData.BuildPayload(12, Offsets, "你好", "world"), 0)]);
+        var pack = NativeTestData.BuildPack(
+            "Sheet",
+            Columns,
+            new Dictionary<uint, string[]> { [10] = ["翻译", "世界"] });
+
+        var result = ExdPageBuilder.Patch(
+            page,
+            Schema(),
+            pack.Sheets["Sheet"],
+            shouldReplace: bytes => NativeTextScript.IsProbablyUntranslated(bytes));
+
+        Assert.True(result.Changed);
+        Assert.Equal(1, result.PatchedCells);
+        Assert.Equal("你好", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("世界", NativeTestData.ReadString(result.Data, 10, 12, 4));
+    }
+
+    [Fact]
     public void PatchReturnsTheOriginalForABadPage()
     {
         var original = OriginalPage();

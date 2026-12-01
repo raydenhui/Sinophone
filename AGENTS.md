@@ -51,6 +51,9 @@ checklist are in [docs/native-ui-alpha.md](docs/native-ui-alpha.md). It stays on
 `probe/native-ui` branch until the gate passes. The Native UI settings tab owns the groups, and
 each surface has one owner: when `NativeUiRuntime.Serving` is true, the matching handler must
 check `NativeUiPolicy.Claims` and stop. Do not wire it into `main` without the in-game check.
+With the General tab's fallback variant on, native text pages fill empty cells from the other
+pack, and a raw page fills a cell whose visible text has no Han characters. Fallback cells are
+converted to the selected script with OpenCC.
 
 Before researching a new game surface, read [docs/clientstructs.md](docs/clientstructs.md). It
 records the hooks already in use, the addon fields and node ids, the Lua text map, the dead ends,

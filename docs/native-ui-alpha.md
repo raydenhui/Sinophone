@@ -279,9 +279,9 @@ Run it again with the TC source and `Sinophone.native.tc.json.gz`. The PowerShel
 
 ## Raw EXD source
 
-The text pack cannot encode every macro. The Native UI tab can optionally download the exact CN/TC
-Excel page bytes from ixion's per-server releases (`sdo` for CN, `userjoy` for TC). The archive is
-the raw `0a0000` SqPack data, not GP `rawexd` and not `export.py`.
+The text pack cannot encode every macro. The plugin downloads the exact CN/TC Excel page bytes
+from ixion's per-server releases (`sdo` for CN, `userjoy` for TC). The archive is the raw `0a0000`
+SqPack data, not GP `rawexd` and not `export.py`.
 
 The raw pages are used for the Chinese-only components: Talk, Selection, Menus, Battle talk, and
 Chat bubbles. Names, items, actions, and map stay on the text page builder, because they need the
@@ -294,12 +294,34 @@ Rules:
 - The source version must match the target, or share the same major/minor version. A minor
   mismatch is reported in the status; every sheet is still checked before use.
 - A missing raw page or an incompatible sheet falls back to the text page.
+- On start, the plugin checks the latest ixion asset for the selected variant. A newer asset
+  starts a background download. A source that is already the latest is kept; the plugin never
+  downgrades to the target patch, because the TC source can be newer than the global client and
+  still be behind CN in content. The target patch is not a ceiling: a source ahead of the target
+  is used while each sheet's layout matches. The text pack serves until the download is loaded.
 - CN `sdo-2026.11.03` matches the target and reaches 100% for the included components. TC's
   available raw asset is `userjoy-2026.11.05` against a `2026.11.03` target; a few sheets and
   pages still fall back until an exact TC archive or a CN-to-TC page conversion is added.
-- The download is large. It runs from the Native UI tab and is not automatic.
+- The download is large. It runs in the background; the Native UI tab shows its status and can
+  start it by hand.
 
 With a matching raw source, the 494 macro cells that the text pack skips are served exactly.
+
+## Variant fallback
+
+The General tab's **Use fallback variant** setting also applies to native pages. When it is on,
+the native pack store loads the other variant's pack next to the selected one. The page builder
+fills an empty cell or a missing row from that pack, then converts the fallback text with OpenCC
+to the selected variant before encoding it. The selected variant's own text always wins, and only
+the fallback cells are converted.
+
+Fallback applies to the text page route: script pages, short names, and any sheet whose raw page is
+missing or layout-incompatible. A raw page that is present and compatible keeps its official
+bytes, except a string cell whose visible text has no Han characters. That cell is filled from the
+fallback pack and converted, so an English line the TC client has not translated yet still shows
+Chinese. A cell that already holds Han text, including the TC client's own wording, is left alone.
+The page cache key includes the fallback setting and the fallback pack hash, so changing either
+rebuilds the cache.
 
 ## Phase A gate
 
