@@ -40,9 +40,9 @@ for bilingual names.
 The source is checked against the target EXH layout per sheet. A missing page, a layout mismatch,
 or a source without the same major/minor version falls back to the text page. When the General
 tab's **Use fallback variant** setting is on, that text page fills empty cells and missing rows from
-the other variant and converts those cells with OpenCC. A raw page that is present is still served
-unchanged. The version gate is less strict than Gubal's exact manifest gate; the UI reports a minor
-mismatch.
+the other variant and converts those cells with OpenCC. A raw page that is present keeps its bytes,
+except a cell whose visible text has no Han characters; that cell is filled from the merged pack.
+The version gate is less strict than Gubal's exact manifest gate; the UI reports a minor mismatch.
 
 With a matching raw source, the 494 macro misses below become covered. The table remains the
 text-pack baseline for installs without the raw source.

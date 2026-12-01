@@ -316,9 +316,12 @@ to the selected variant before encoding it. The selected variant's own text alwa
 the fallback cells are converted.
 
 Fallback applies to the text page route: script pages, short names, and any sheet whose raw page is
-missing or layout-incompatible. A raw page that is present and compatible is still served as its
-exact official bytes. The page cache key includes the fallback setting and the fallback pack hash,
-so changing either rebuilds the cache.
+missing or layout-incompatible. A raw page that is present and compatible keeps its official
+bytes, except a string cell whose visible text has no Han characters. That cell is filled from the
+fallback pack and converted, so an English line the TC client has not translated yet still shows
+Chinese. A cell that already holds Han text, including the TC client's own wording, is left alone.
+The page cache key includes the fallback setting and the fallback pack hash, so changing either
+rebuilds the cache.
 
 ## Phase A gate
 

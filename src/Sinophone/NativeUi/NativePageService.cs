@@ -443,6 +443,11 @@ public sealed class NativePageService : IDisposable
                 continue;
             }
 
+            var rawSheet = artifact.Sheets.GetValueOrDefault(rule.Sheet);
+            var fallbackSheet = fallbackArtifact?.Sheets.GetValueOrDefault(rule.Sheet);
+            var mergedSheet = NativeSheetFallback.Merge(rawSheet, fallbackSheet, ConvertFallback);
+            var sheet = mergedSheet is null ? null : NativeSheetFilter.Filter(mergedSheet, rule.Columns);
+
             // Chinese-only components use the exact page bytes from ixion. Bilingual short
             // names stay on the text builder, where the target English cell is available.
             if (rawSource is not null
@@ -456,7 +461,8 @@ public sealed class NativePageService : IDisposable
                     language,
                     rawSource,
                     cache,
-                    skipped);
+                    skipped,
+                    _configuration.UseFallbackVariant ? sheet : null);
 
                 if (rawPages > 0)
                 {
@@ -467,16 +473,12 @@ public sealed class NativePageService : IDisposable
                 }
             }
 
-            var rawSheet = artifact.Sheets.GetValueOrDefault(rule.Sheet);
-            var fallbackSheet = fallbackArtifact?.Sheets.GetValueOrDefault(rule.Sheet);
-            var mergedSheet = NativeSheetFallback.Merge(rawSheet, fallbackSheet, ConvertFallback);
             if (mergedSheet is null)
             {
                 skipped.Add($"{rule.Sheet}: not in pack");
                 continue;
             }
 
-            var sheet = NativeSheetFilter.Filter(mergedSheet, rule.Columns);
             if (sheet is null)
             {
                 skipped.Add($"{rule.Sheet}: no matching column");
@@ -562,15 +564,18 @@ public sealed class NativePageService : IDisposable
 
     /// <summary>
     /// Copies every target page of one sheet from the raw CN/TC archive. A missing source page
-    /// returns zero so the caller can fall back to the text page builder.
+    /// returns zero so the caller can fall back to the text page builder. A <paramref name="fillSheet"/>
+    /// replaces only cells whose raw text has no Han characters, such as an English line the TC
+    /// client has not translated yet.
     /// </summary>
-    private static int PrepareRawRule(
+    private int PrepareRawRule(
         NativeSheetRule rule,
         ExhSchema schema,
         string language,
         NativeRawPageSource raw,
         NativePageCache cache,
-        List<string> skipped)
+        List<string> skipped,
+        NativeSheet? fillSheet)
     {
         var suffix = schema.PageSuffix(language);
         var written = 0;
@@ -583,8 +588,33 @@ public sealed class NativePageService : IDisposable
                 return 0;
             }
 
+            var data = bytes;
+            if (fillSheet is not null)
+            {
+                var patched = ExdPageBuilder.Patch(
+                    bytes,
+                    schema,
+                    fillSheet,
+                    NativePageTextMode.Chinese,
+                    (string text, out byte[] encoded, out NativeTextEncodeError error) =>
+                        LuminaMacroEncoder.TryEncode(
+                            ChineseConverter.Convert(text, _configuration.Conversion),
+                            out encoded,
+                            out error),
+                    bytes => NativeTextScript.IsProbablyUntranslated(bytes));
+
+                if (patched.Error is null)
+                {
+                    data = patched.Data;
+                }
+                else
+                {
+                    skipped.Add($"{rule.Sheet}: raw fill skipped: {patched.Error}");
+                }
+            }
+
             var path = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
-            if (!cache.Write(path, bytes))
+            if (!cache.Write(path, data))
             {
                 skipped.Add($"{path}: raw write failed");
                 return 0;
