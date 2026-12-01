@@ -57,6 +57,7 @@ public sealed class NativePageService : IDisposable
     private bool _autoPrepare = true;
     private bool _keyDirty = true;
     private string _lastPackHash = string.Empty;
+    private string _lastFallbackHash = string.Empty;
     private string _lastRawVersion = string.Empty;
     private DateTime _nextGubalCheck;
     private bool _gubalLoaded;
@@ -166,9 +167,28 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
-        if (!string.Equals(_lastPackHash, _packStore.Hash, StringComparison.Ordinal))
+        if (_configuration.UseFallbackVariant && !_packStore.FallbackAttempted)
+        {
+            SetStatus(new NativePageStatus(
+                true,
+                true,
+                false,
+                false,
+                0,
+                0,
+                "Loading the fallback native pack...",
+                _packStore.PackPath,
+                string.Empty,
+                null));
+            return;
+        }
+
+        var fallbackHash = _configuration.UseFallbackVariant ? _packStore.FallbackHash : string.Empty;
+        if (!string.Equals(_lastPackHash, _packStore.Hash, StringComparison.Ordinal)
+            || !string.Equals(_lastFallbackHash, fallbackHash, StringComparison.Ordinal))
         {
             _lastPackHash = _packStore.Hash;
+            _lastFallbackHash = fallbackHash;
             _keyDirty = true;
         }
 
@@ -186,7 +206,13 @@ public sealed class NativePageService : IDisposable
         _keyDirty = false;
 
         if (_packStore.Artifact is { } artifact)
-            rules = NativeUiPolicy.ExpandScripts(_configuration, rules, artifact);
+        {
+            rules = NativeUiPolicy.ExpandScripts(
+                _configuration,
+                rules,
+                artifact,
+                _configuration.UseFallbackVariant ? _packStore.FallbackArtifact : null);
+        }
 
         if (key != _lastKey)
         {
@@ -255,10 +281,11 @@ public sealed class NativePageService : IDisposable
             return;
 
         _lastPackHash = hash;
+        _lastFallbackHash = _configuration.UseFallbackVariant ? _packStore.FallbackHashOfFile() : string.Empty;
         _keyDirty = false;
         _lastKey = string.Empty;
 
-        var key = BuildKey(rules, hash);
+        var key = BuildKey(rules, hash, _lastFallbackHash);
         _lastKey = key;
 
         var cache = new NativePageCache(CacheDirectory(key));
@@ -381,6 +408,14 @@ public sealed class NativePageService : IDisposable
 
         var language = LanguageSuffix(_dataManager.Language);
         var rawSource = _rawStore.IsReadyFor(GameVersion()) ? _rawStore.Source : null;
+        var fallbackArtifact = _configuration.UseFallbackVariant ? _packStore.FallbackArtifact : null;
+        var fallbackVariant = _configuration.Variant == ChineseVariant.Traditional
+            ? ChineseVariant.Simplified
+            : ChineseVariant.Traditional;
+        var fallbackConversion = fallbackVariant == ChineseVariant.Simplified
+            ? ChineseConversion.SimplifiedToTraditional
+            : ChineseConversion.TraditionalToSimplified;
+        string ConvertFallback(string text) => ChineseConverter.Convert(text, fallbackConversion);
         var pages = 0;
         var sheets = 0;
         var skipped = new List<string>();
@@ -432,13 +467,16 @@ public sealed class NativePageService : IDisposable
                 }
             }
 
-            if (!artifact.Sheets.TryGetValue(rule.Sheet, out var rawSheet))
+            var rawSheet = artifact.Sheets.GetValueOrDefault(rule.Sheet);
+            var fallbackSheet = fallbackArtifact?.Sheets.GetValueOrDefault(rule.Sheet);
+            var mergedSheet = NativeSheetFallback.Merge(rawSheet, fallbackSheet, ConvertFallback);
+            if (mergedSheet is null)
             {
                 skipped.Add($"{rule.Sheet}: not in pack");
                 continue;
             }
 
-            var sheet = NativeSheetFilter.Filter(rawSheet, rule.Columns);
+            var sheet = NativeSheetFilter.Filter(mergedSheet, rule.Columns);
             if (sheet is null)
             {
                 skipped.Add($"{rule.Sheet}: no matching column");
@@ -760,7 +798,10 @@ public sealed class NativePageService : IDisposable
         => _pluginInterface.InstalledPlugins.Any(plugin =>
             plugin.IsLoaded && string.Equals(plugin.InternalName, "Gubal", StringComparison.OrdinalIgnoreCase));
 
-    private string BuildKey(IReadOnlyList<NativeSheetRule> rules, string? hash = null)
+    private string BuildKey(
+        IReadOnlyList<NativeSheetRule> rules,
+        string? hash = null,
+        string? fallbackHash = null)
     {
         var parts = rules
             .Select(rule => NativeSheetFilter.CachePart(rule, rule.Mode(_configuration)))
@@ -784,9 +825,14 @@ public sealed class NativePageService : IDisposable
             ? "|raw:" + _rawStore.Version
             : string.Empty;
 
+        var fallbackPart = _configuration.UseFallbackVariant
+            ? "|fallback:" + (fallbackHash ?? _packStore.FallbackHash)
+            : string.Empty;
+
         return baseKey
                + scriptPart
                + rawPart
+               + fallbackPart
                + "|conversion:" + _configuration.Conversion
                + "|language:" + _dataManager.Language;
     }

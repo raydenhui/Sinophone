@@ -140,10 +140,26 @@ public static class NativeUiPolicy
     public static IReadOnlyList<NativeSheetRule> ScriptRules(
         Configuration configuration,
         NativeArtifact artifact)
+        => ScriptRules(configuration, artifact, null);
+
+    /// <summary>
+    /// Script pages from both variants. The selected pack's columns win when both have the sheet.
+    /// </summary>
+    public static IReadOnlyList<NativeSheetRule> ScriptRules(
+        Configuration configuration,
+        NativeArtifact artifact,
+        NativeArtifact? fallback)
     {
         var rules = new List<NativeSheetRule>();
 
-        foreach (var (sheetName, sheet) in artifact.Sheets)
+        var sheets = new Dictionary<string, NativeSheet>(artifact.Sheets, StringComparer.Ordinal);
+        if (fallback is not null)
+        {
+            foreach (var (sheetName, sheet) in fallback.Sheets)
+                sheets.TryAdd(sheetName, sheet);
+        }
+
+        foreach (var (sheetName, sheet) in sheets)
         {
             if (!NativeSheetCatalog.IsScriptSheet(sheetName))
                 continue;
@@ -199,8 +215,15 @@ public static class NativeUiPolicy
         Configuration configuration,
         IReadOnlyList<NativeSheetRule> rules,
         NativeArtifact artifact)
+        => ExpandScripts(configuration, rules, artifact, null);
+
+    public static IReadOnlyList<NativeSheetRule> ExpandScripts(
+        Configuration configuration,
+        IReadOnlyList<NativeSheetRule> rules,
+        NativeArtifact artifact,
+        NativeArtifact? fallback)
     {
-        var scripts = ScriptRules(configuration, artifact);
+        var scripts = ScriptRules(configuration, artifact, fallback);
         return scripts.Count == 0 ? rules : rules.Concat(scripts).ToArray();
     }
 

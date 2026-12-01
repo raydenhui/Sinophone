@@ -155,6 +155,31 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
+    public void ScriptRulesIncludeAColumnFromTheFallbackPack()
+    {
+        var primary = NativeTestData.BuildPack("DefaultTalk", [0], new Dictionary<uint, string[]>());
+        var fallback = NativeTestData.BuildPack(
+            "quest/001/Example_00001",
+            [0, 1],
+            new Dictionary<uint, string[]>
+            {
+                [1] = ["TEXT_EXAMPLE_00001", "Hello."],
+            });
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = true,
+        };
+
+        var rules = NativeUiPolicy.ScriptRules(configuration, primary, fallback);
+
+        var rule = Assert.Single(rules);
+        Assert.Equal("quest/001/Example_00001", rule.Sheet);
+        Assert.Equal(["Column1"], rule.Columns);
+    }
+
+    [Fact]
     public void TalkScriptRulesAreOffWhenTalkIsOff()
     {
         var artifact = NativeTestData.BuildPack(

@@ -16,9 +16,12 @@ public sealed class NativePackStore : IDisposable
 
     private Task<PackLoad>? _pending;
     private ChineseVariant _loadedVariant;
+    private bool _loadedFallback;
     private NativeArtifact? _artifact;
+    private NativeArtifact? _fallbackArtifact;
     private NativeSheetIndex? _index;
     private string _hash = string.Empty;
+    private string _fallbackHash = string.Empty;
     private string _status = "Native pack not loaded.";
     private DateTime _nextAttempt = DateTime.MinValue;
     private string _lastError = string.Empty;
@@ -37,9 +40,17 @@ public sealed class NativePackStore : IDisposable
 
     public NativeArtifact? Artifact => Volatile.Read(ref _artifact);
 
+    /// <summary>The other variant's pack, loaded only when the user turns on the fallback.</summary>
+    public NativeArtifact? FallbackArtifact => Volatile.Read(ref _fallbackArtifact);
+
     public NativeSheetIndex? Index => Volatile.Read(ref _index);
 
     public string Hash => Volatile.Read(ref _hash);
+
+    public string FallbackHash => Volatile.Read(ref _fallbackHash);
+
+    /// <summary>True after a load that asked for the fallback pack has finished.</summary>
+    public bool FallbackAttempted => _loadedFallback;
 
     public string Status => Volatile.Read(ref _status);
 
@@ -55,8 +66,16 @@ public sealed class NativePackStore : IDisposable
     /// a stream so a plugin load can find the prepared cache before the pack finishes loading.
     /// </summary>
     public string HashOfFile()
+        => HashOfFile(_configuration.Variant);
+
+    public string FallbackHashOfFile()
+        => HashOfFile(_configuration.Variant == ChineseVariant.Traditional
+            ? ChineseVariant.Simplified
+            : ChineseVariant.Traditional);
+
+    private string HashOfFile(ChineseVariant variant)
     {
-        var path = PackPath;
+        var path = Path.Combine(_directory, FileName(variant));
         try
         {
             if (!File.Exists(path))
@@ -82,7 +101,8 @@ public sealed class NativePackStore : IDisposable
             if (_pending is not null)
                 return;
 
-            if (IsLoaded && _loadedVariant == _configuration.Variant)
+            var useFallback = _configuration.UseFallbackVariant;
+            if (IsLoaded && _loadedVariant == _configuration.Variant && _loadedFallback == useFallback)
                 return;
 
             if (DateTime.UtcNow < _nextAttempt)
@@ -92,7 +112,7 @@ public sealed class NativePackStore : IDisposable
             var variant = _configuration.Variant;
             var path = Path.Combine(_directory, FileName(variant));
             Volatile.Write(ref _status, $"Loading {FileName(variant)}...");
-            _pending = Task.Run(() => Load(variant, path));
+            _pending = Task.Run(() => Load(variant, path, useFallback));
         }
     }
 
@@ -103,8 +123,11 @@ public sealed class NativePackStore : IDisposable
         {
             _pending = null;
             _artifact = null;
+            _fallbackArtifact = null;
             _index = null;
             _hash = string.Empty;
+            _fallbackHash = string.Empty;
+            _loadedFallback = false;
             _nextAttempt = DateTime.MinValue;
             _lastError = string.Empty;
             _status = "Native pack will be reloaded.";
@@ -133,8 +156,10 @@ public sealed class NativePackStore : IDisposable
         if (load.Artifact is null)
         {
             Volatile.Write(ref _artifact, null);
+            Volatile.Write(ref _fallbackArtifact, null);
             Volatile.Write(ref _index, null);
             Volatile.Write(ref _hash, string.Empty);
+            Volatile.Write(ref _fallbackHash, string.Empty);
             Volatile.Write(ref _status, load.Error);
 
             // The pack is retried every few seconds, so a missing or bad file must not warn
@@ -151,12 +176,17 @@ public sealed class NativePackStore : IDisposable
         _lastError = string.Empty;
 
         Volatile.Write(ref _artifact, load.Artifact);
+        Volatile.Write(ref _fallbackArtifact, load.FallbackArtifact);
         Volatile.Write(ref _index, load.Index);
         Volatile.Write(ref _hash, load.Hash);
+        Volatile.Write(ref _fallbackHash, load.FallbackHash);
         _loadedVariant = load.Variant;
+        _loadedFallback = load.UsedFallback;
         Volatile.Write(
             ref _status,
-            $"Loaded {FileName(load.Variant)}: {load.Artifact.Sheets.Count} sheet(s), {load.Index?.RowCount ?? 0} row(s).");
+            load.FallbackArtifact is null
+                ? $"Loaded {FileName(load.Variant)}: {load.Artifact.Sheets.Count} sheet(s), {load.Index?.RowCount ?? 0} row(s)."
+                : $"Loaded {FileName(load.Variant)} and its fallback: {load.Artifact.Sheets.Count} sheet(s), {load.Index?.RowCount ?? 0} row(s).");
         _log.Info("Native pack: {Status}", _status);
     }
 
@@ -167,11 +197,14 @@ public sealed class NativePackStore : IDisposable
         {
             _pending = null;
             _artifact = null;
+            _fallbackArtifact = null;
             _index = null;
+            _hash = string.Empty;
+            _fallbackHash = string.Empty;
         }
     }
 
-    private PackLoad Load(ChineseVariant variant, string path)
+    private PackLoad Load(ChineseVariant variant, string path, bool useFallback)
     {
         try
         {
@@ -182,7 +215,38 @@ public sealed class NativePackStore : IDisposable
             var artifact = NativePack.LoadBytes(bytes);
             var index = NativeSheetIndex.Build(artifact);
             var hash = NativePack.ComputeHash(bytes);
-            return new PackLoad(artifact, index, hash, string.Empty) { Variant = variant };
+
+            NativeArtifact? fallback = null;
+            var fallbackHash = string.Empty;
+            if (useFallback)
+            {
+                var fallbackVariant = variant == ChineseVariant.Traditional
+                    ? ChineseVariant.Simplified
+                    : ChineseVariant.Traditional;
+                var fallbackPath = Path.Combine(_directory, FileName(fallbackVariant));
+                if (File.Exists(fallbackPath))
+                {
+                    try
+                    {
+                        var fallbackBytes = File.ReadAllBytes(fallbackPath);
+                        fallback = NativePack.LoadBytes(fallbackBytes);
+                        fallbackHash = NativePack.ComputeHash(fallbackBytes);
+                    }
+                    catch (Exception ex)
+                    {
+                        // A bad fallback must not stop the selected variant from loading.
+                        _log.Warning("Native pack fallback could not be read: {Error}", ex.Message);
+                    }
+                }
+            }
+
+            return new PackLoad(artifact, index, hash, string.Empty)
+            {
+                Variant = variant,
+                UsedFallback = useFallback,
+                FallbackArtifact = fallback,
+                FallbackHash = fallbackHash,
+            };
         }
         catch (Exception ex)
         {
@@ -197,5 +261,11 @@ public sealed class NativePackStore : IDisposable
         string Error)
     {
         public ChineseVariant Variant { get; init; }
+
+        public bool UsedFallback { get; init; }
+
+        public NativeArtifact? FallbackArtifact { get; init; }
+
+        public string FallbackHash { get; init; } = string.Empty;
     }
 }

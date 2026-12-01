@@ -307,6 +307,19 @@ Rules:
 
 With a matching raw source, the 494 macro cells that the text pack skips are served exactly.
 
+## Variant fallback
+
+The General tab's **Use fallback variant** setting also applies to native pages. When it is on,
+the native pack store loads the other variant's pack next to the selected one. The page builder
+fills an empty cell or a missing row from that pack, then converts the fallback text with OpenCC
+to the selected variant before encoding it. The selected variant's own text always wins, and only
+the fallback cells are converted.
+
+Fallback applies to the text page route: script pages, short names, and any sheet whose raw page is
+missing or layout-incompatible. A raw page that is present and compatible is still served as its
+exact official bytes. The page cache key includes the fallback setting and the fallback pack hash,
+so changing either rebuilds the cache.
+
 ## Phase A gate
 
 - Every test passes.
