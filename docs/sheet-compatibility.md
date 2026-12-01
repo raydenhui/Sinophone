@@ -110,24 +110,23 @@ checked in game.
 
 ## Recommended profile sets
 
-### Full native
+### Coverage-first (default when no automation plugin is found)
 
-Every sheet. Show the global warning. Other plugins that read a replaced sheet see Chinese. Script
-pages and all short-name sheets are affected.
+- Page static story and script pages.
+- Keep every sensitive sheet on text or overlay.
+- Show the script-page warning. Questionable and AutoDuty may see Chinese in the pages they read.
+- Full native is an advanced option that also pages the sensitive sheets, with a stronger warning.
 
-### Native with compatibility exceptions
+This is the default because full story coverage is the main goal.
 
-Page candidates on the left; sensitive sheets stay on text matching or overlay. The first draft is:
+### Compatibility (default when Questionable, AutoDuty, or TextAdvance is found)
 
-- Page: the static page candidates above, except `DefaultTalk` until its automation check passes.
-- Text or overlay: every sensitive sheet.
-- Script pages: text for now. This is the largest story content, but Questionable and AutoDuty read
-  it. Moving it to Page is a separate decision after testing those plugins.
-- `DefaultTalk` is the first page candidate to test. Until then, keep it on text in the
-  compatibility profile.
+- Do not page story. Use the text presenter or overlay for static and script story.
+- Keep every sensitive sheet on text or overlay.
+- The first release does not include a static-story-only middle mode. Per-sheet claims are a later
+  feature.
 
-This is a deliberately conservative set. It does not reach full coverage for quest scripts. The
-coverage goal and automation compatibility conflict here.
+This keeps direct sheet readers on the original text. It loses the page-only story coverage.
 
 ### Native text
 
@@ -138,6 +137,14 @@ readers on the original text.
 
 No page replacement and no game node writes on the surfaces that have an overlay. Use selection,
 battle talk, Talk, subtitle, and target-info overlays as they land.
+
+## First-run detection
+
+Detect `Questionable`, `AutoDuty`, and `TextAdvance` by internal name. Recommend Compatibility when
+one is installed. Do not silently force it. If the user chooses Coverage-first, show the
+script-page warning.
+
+`DefaultTalk` is part of Coverage-first. Compatibility keeps it on text.
 
 ## Follow-up
 
