@@ -294,11 +294,11 @@ Rules:
 - The source version must match the target, or share the same major/minor version. A minor
   mismatch is reported in the status; every sheet is still checked before use.
 - A missing raw page or an incompatible sheet falls back to the text page.
-- On start, the plugin compares the installed source version with the running game. A missing or
-  older source starts a background download of the latest ixion asset for the selected variant.
-  A newer source is kept: the TC asset can be newer than the global client, and downloading it
-  again would repeat a large download on every start. The text pack serves until the download is
-  loaded.
+- On start, the plugin checks the latest ixion asset for the selected variant. A newer asset
+  starts a background download. A source that is already the latest is kept; the plugin never
+  downgrades to the target patch, because the TC source can be newer than the global client and
+  still be behind CN in content. The target patch is not a ceiling: a source ahead of the target
+  is used while each sheet's layout matches. The text pack serves until the download is loaded.
 - CN `sdo-2026.11.03` matches the target and reaches 100% for the included components. TC's
   available raw asset is `userjoy-2026.11.05` against a `2026.11.03` target; a few sheets and
   pages still fall back until an exact TC archive or a CN-to-TC page conversion is added.

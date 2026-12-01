@@ -35,10 +35,9 @@ internal static class EnglishStrings
         NativeSummary = "{0} sheet(s), {1} page(s).",
         NativeRawTitle = "Raw EXD pages",
         NativeRawHint =
-            "Optional. The plugin downloads the exact CN/TC Excel page bytes from ixion when the " +
-            "source is missing or older than the game. These pages keep macros the text pack cannot " +
-            "encode, so Talk and menus can reach 100%. The download is large and runs in the " +
-            "background while the text pack serves.",
+            "Optional. On start, the plugin checks ixion for a newer CN/TC Excel page source and " +
+            "downloads it in the background. These pages keep macros the text pack cannot encode, " +
+            "so Talk and menus can reach 100%. The text pack serves until the download is ready.",
         NativeRawDownload = "Download raw EXD pages",
         NativeRawClear = "Remove raw EXD pages",
         NativeRawStatus = "Raw EXD status",

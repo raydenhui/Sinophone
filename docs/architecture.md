@@ -769,8 +769,8 @@ native packs next to the dialogue artifacts, and `TranslationDataUpdater` downlo
 `native/`. `NativeUiPolicy` maps the settings
 groups to sheets and tells a handler when the native page owns a surface. Existing handlers still
 work when the pack is missing or preparation fails. `NativeRawDataStore` keeps the exact ixion raw
-pages. On start it compares the installed source version with the running game and downloads the
-latest asset in the background when the source is older or missing. When the General tab's fallback
+pages. On start it checks the latest ixion asset for the selected variant and downloads it in the
+background when it is newer than the installed source. When the General tab's fallback
 variant setting is on, `NativeSheetFallback` fills empty cells from the other native pack and the
 page builder converts them to the selected script. See
 [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.

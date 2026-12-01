@@ -10,9 +10,9 @@ namespace Sinophone.NativeUi;
 /// </summary>
 /// <remarks>
 /// This is the page-exact source. It is not GP's <c>rawexd</c> and does not use <c>export.py</c>;
-/// ixion publishes the per-server SqPack files directly, weekly. On start the plugin compares the
-/// installed source with the running game and downloads the latest asset when the source is older
-/// or missing. The download runs in the background; the text pack serves until it is ready.
+/// ixion publishes the per-server SqPack files directly, weekly. On start the plugin checks the
+/// latest asset for the selected variant and downloads it when it is newer than the installed
+/// source. The download runs in the background; the text pack serves until it is ready.
 /// </remarks>
 public sealed class NativeRawDataStore : IDisposable
 {
@@ -98,14 +98,17 @@ public sealed class NativeRawDataStore : IDisposable
     }
 
     /// <summary>
-    /// Checks the installed source against the running game and downloads the latest ixion asset
-    /// when the installed source is older or missing. A source that is newer than the target is
-    /// left alone; the page service checks each sheet's layout.
+    /// Checks the latest ixion asset for the selected variant and downloads it when it is newer
+    /// than the installed source. The target patch is not a ceiling: a source ahead of the game
+    /// still supplies pages while their layouts match.
     /// </summary>
     public void EnsureAutomaticUpdate(string targetVersion)
     {
-        if (_disposed || _autoSuppressed || string.IsNullOrWhiteSpace(targetVersion))
+        if (_disposed || _autoSuppressed || string.IsNullOrWhiteSpace(targetVersion)
+            || string.Equals(targetVersion, "unknown", StringComparison.OrdinalIgnoreCase))
+        {
             return;
+        }
 
         var installed = Version;
         if (string.Equals(installed, _autoCheckedVersion, StringComparison.OrdinalIgnoreCase)
@@ -116,8 +119,6 @@ public sealed class NativeRawDataStore : IDisposable
 
         _autoCheckedVersion = installed;
         _autoCheckedTarget = targetVersion;
-        if (!NeedsAutomaticUpdate(installed, targetVersion))
-            return;
 
         lock (_gate)
         {
@@ -171,16 +172,29 @@ public sealed class NativeRawDataStore : IDisposable
             _progress = 1f;
             if (result.NoChange)
             {
+                _error = null;
                 _status = $"Raw EXD {result.Version} is already the latest available.";
                 _autoAttemptedForTarget = targetVersion + "|" + result.Version;
+                _autoCheckedVersion = result.Version;
+                _autoCheckedTarget = targetVersion;
                 if (Source is null)
                     _nextLocalCheck = DateTime.MinValue;
             }
             else if (result.Source is null)
             {
-                _error = result.Error;
-                _status = $"Raw EXD download failed: {result.Error}";
-                _log.Warning("Raw EXD: {Error}", result.Error);
+                if (result.Auto && Source is not null)
+                {
+                    // A failed update check must not hide a source that is already loaded.
+                    _error = null;
+                    _status = $"Raw EXD {Version} is ready. Latest check failed: {result.Error}";
+                    _log.Warning("Raw EXD: latest check failed: {Error}", result.Error);
+                }
+                else
+                {
+                    _error = result.Error;
+                    _status = $"Raw EXD download failed: {result.Error}";
+                    _log.Warning("Raw EXD: {Error}", result.Error);
+                }
             }
             else
             {
@@ -189,6 +203,8 @@ public sealed class NativeRawDataStore : IDisposable
                 Volatile.Write(ref _version, result.Version);
                 _error = null;
                 _autoAttemptedForTarget = targetVersion + "|" + result.Version;
+                _autoCheckedVersion = result.Version;
+                _autoCheckedTarget = targetVersion;
                 _status = string.Equals(result.Version, targetVersion, StringComparison.OrdinalIgnoreCase)
                     ? $"Raw EXD {result.Version} is ready."
                     : $"Raw EXD {result.Version} is installed for target {targetVersion}; each sheet is checked before use.";
@@ -260,7 +276,7 @@ public sealed class NativeRawDataStore : IDisposable
             Directory.CreateDirectory(_directory);
             var asset = FindAssetAsync(targetVersion, latest).GetAwaiter().GetResult();
             if (asset is null)
-                return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.");
+                return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.") { Auto = latest };
 
             if (latest
                 && Version.Length > 0
@@ -297,7 +313,7 @@ public sealed class NativeRawDataStore : IDisposable
         }
         catch (Exception ex)
         {
-            return new RawLoad(null, string.Empty, ex.Message);
+            return new RawLoad(null, string.Empty, ex.Message) { Auto = latest };
         }
         finally
         {
@@ -467,26 +483,6 @@ public sealed class NativeRawDataStore : IDisposable
         _http.Dispose();
     }
 
-    /// <summary>
-    /// True when the raw source is missing or older than the running game. A source that is newer
-    /// is kept; the page service compares each sheet's layout before using it.
-    /// </summary>
-    internal static bool NeedsAutomaticUpdate(string installedVersion, string targetVersion)
-    {
-        if (string.IsNullOrWhiteSpace(targetVersion))
-            return false;
-
-        if (installedVersion.Length == 0)
-            return true;
-
-        // Version strings can carry trailing zero parts. Compare the numbers, not the text, so
-        // 2026.11.03.0000.0000 and 2026.11.03 count as the same source.
-        if (IsNewer(installedVersion, targetVersion))
-            return false;
-
-        return IsNewer(targetVersion, installedVersion);
-    }
-
     internal static bool IsNewer(string source, string target)
     {
         var sourceParts = source.Split('.');
@@ -519,5 +515,7 @@ public sealed class NativeRawDataStore : IDisposable
     private sealed record RawLoad(NativeRawPageSource? Source, string Version, string Error)
     {
         public bool NoChange { get; init; }
+
+        public bool Auto { get; init; }
     }
 }
