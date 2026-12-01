@@ -591,6 +591,12 @@ premature interface.
 - [docs/logging-and-performance.md](docs/logging-and-performance.md) — log levels and per-frame rules.
 - [docs/text-coverage.md](docs/text-coverage.md) — which game sheets carry text, which are indexed,
   and the order to add the rest.
+- [docs/sheet-compatibility.md](docs/sheet-compatibility.md) — which plugins read which sheets, and
+  which sheets are safe for native page replacement.
+- [docs/exd-metadata-research.md](docs/exd-metadata-research.md) — why translation metadata stays in
+  the sidecar pack, not in EXD cells.
+- [docs/font-detection-research.md](docs/font-detection-research.md) — release-safe CJK glyph
+  checks and the native sample.
 
 When you find a source that explains something this file does not, add it here with one line
 saying what it covers.
