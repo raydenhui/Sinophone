@@ -68,6 +68,8 @@ public static class NativeSheetCatalog
         "Item",
         "EventItem",
         "Action",
+        // Action descriptions live in their own sheet; Action.csv has only the name.
+        "ActionTransient",
         "Status",
         "Trait",
         "ClassJob",
