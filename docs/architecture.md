@@ -801,8 +801,8 @@ handlers still work when the pack is missing or preparation fails.
 `DisplayModeResolver` picks Page, InGameText, Overlay, or Off, and `StoryPagePolicy` decides whether
 story pages may be replaced. Configuration version 5 stores one `SurfacePreference` per surface and
 maps the old per-surface booleans in `ConfigurationMigration`. The first release uses
-`StoryPages = All`: story pages are replaced, while sensitive UI, name, item, action, and map sheets
-stay on text or overlay. The Compatibility profile is a later option.
+`StoryPages = All`: every Talk sheet and script root is replaced, while sensitive UI, name, item,
+action, and map sheets stay on text or overlay. The Compatibility profile is a later option.
 
 `NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`

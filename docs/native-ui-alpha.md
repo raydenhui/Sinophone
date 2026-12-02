@@ -338,7 +338,7 @@ SurfacePreference = Auto | Off | NativePage | InGameText | Overlay
 ```
 
 `Auto` resolves in this order: Page, InGameText, Overlay, Off. The first release uses
-`StoryPages = All`: every story surface may page. Compatibility is a later profile and sets
+`StoryPages = All`: every story surface may page, including every static Talk sheet and every script root (not only main story). Compatibility is a later profile and sets
 `StoryPages = None`; `StoryPages = Auto` is reserved for its automation detection. Sensitive UI,
 name, item, action, and map sheets require `PageSensitiveSheets` before page mode is allowed.
 
