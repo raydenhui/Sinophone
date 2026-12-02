@@ -50,7 +50,9 @@ internal readonly record struct SettingsSnapshot(
     DisplayMode MapMode,
     DisplayMode MenusMode,
     bool NameplatesShowEnglish,
-    bool ItemsShowEnglish)
+    bool ItemsShowEnglish,
+    bool ActionsShowEnglish,
+    bool MapShowEnglish)
 {
     public static SettingsSnapshot Capture(Configuration configuration) => new(
         configuration.Variant,
@@ -91,7 +93,9 @@ internal readonly record struct SettingsSnapshot(
         configuration.SurfaceSettingsFor(TranslationSurface.Map).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Menus).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish,
-        configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish);
+        configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish,
+        configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish,
+        configuration.SurfaceSettingsFor(TranslationSurface.Map).ShowEnglish);
 
     /// <summary>What changed between <paramref name="previous"/> and this snapshot.</summary>
     public SettingsChanges Diff(SettingsSnapshot previous)
@@ -126,7 +130,11 @@ internal readonly record struct SettingsSnapshot(
                                   || IsPageMode(ItemsMode) != IsPageMode(previous.ItemsMode)
                                   || IsPageMode(ActionsMode) != IsPageMode(previous.ActionsMode)
                                   || IsPageMode(MapMode) != IsPageMode(previous.MapMode)
-                                  || IsPageMode(MenusMode) != IsPageMode(previous.MenusMode);
+                                  || IsPageMode(MenusMode) != IsPageMode(previous.MenusMode)
+                                  || NameplatesShowEnglish != previous.NameplatesShowEnglish
+                                  || ItemsShowEnglish != previous.ItemsShowEnglish
+                                  || ActionsShowEnglish != previous.ActionsShowEnglish
+                                  || MapShowEnglish != previous.MapShowEnglish;
 
         return new SettingsChanges(
             StoreReload: storeReload,
