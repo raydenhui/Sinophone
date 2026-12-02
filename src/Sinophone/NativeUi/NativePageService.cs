@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 5;
+    private const int FormatVersion = 6;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -733,7 +733,8 @@ public sealed class NativePageService : IDisposable
                 }
 
                 var path = $"exd/{name}_{page.StartId}{suffix}.exd";
-                if (cache.Write(path, bytes))
+                var filled = FillEmptyCellsFromGame(name, path, schema, bytes, skipped);
+                if (cache.Write(path, filled))
                     sheetPaths.Add(path);
             }
 
@@ -766,6 +767,40 @@ public sealed class NativePageService : IDisposable
     }
 
     /// <summary>
+    /// Keeps the raw page's Chinese and takes the live client's text for cells the raw page leaves
+    /// empty. A newer client adds windows and rows the CN/TC client does not have yet, and an empty
+    /// cell draws nothing at all: the configuration sharing window came out blank this way.
+    /// </summary>
+    private byte[] FillEmptyCellsFromGame(
+        string sheet,
+        string gamePath,
+        ExhSchema schema,
+        byte[] rawPage,
+        List<string> skipped)
+    {
+        try
+        {
+            var game = _dataManager.GameData.GetFile(gamePath);
+            if (game is null)
+                return rawPage;
+
+            var filled = ExdPageBuilder.FillEmptyCells(rawPage, game.Data, schema);
+            if (filled.Error is not null)
+            {
+                skipped.Add($"{gamePath}: empty cells kept: {filled.Error}");
+                return rawPage;
+            }
+
+            return filled.Data;
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Native pages: could not fill empty cells of {Path}.", gamePath);
+            return rawPage;
+        }
+    }
+
+    /// <summary>
     /// Copies every target page of one sheet from the raw CN/TC archive. A missing source page
     /// returns zero so the caller can fall back to the text page builder. A <paramref name="fillSheet"/>
     /// replaces only cells whose raw text has no Han characters, such as an English line the TC
@@ -793,6 +828,7 @@ public sealed class NativePageService : IDisposable
                 return 0;
             }
 
+            var pagePath = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
             var data = bytes;
             if (fillSheet is not null)
             {
@@ -818,7 +854,11 @@ public sealed class NativePageService : IDisposable
                 }
             }
 
-            prepared.Add(($"exd/{rule.Sheet}_{page.StartId}{suffix}.exd", data));
+            // A cell the CN/TC client leaves empty draws nothing in the live client. Keep the
+            // Chinese the raw page has and take the live text for the rest.
+            data = FillEmptyCellsFromGame(rule.Sheet, pagePath, schema, data, skipped);
+
+            prepared.Add((pagePath, data));
         }
 
         foreach (var (path, data) in prepared)

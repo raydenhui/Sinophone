@@ -39,6 +39,112 @@ public sealed class NativePageBuildResult
 /// </remarks>
 public static class ExdPageBuilder
 {
+    /// <summary>
+    /// Fills a cell the raw CN/TC page leaves empty with the bytes the live client's page holds for
+    /// the same row and column. A newer client adds rows and windows the CN/TC client does not have
+    /// yet; an empty cell makes those windows draw nothing, where English would still be readable.
+    /// Every cell the raw page fills is kept byte for byte, so macros and inline values survive.
+    /// </summary>
+    public static NativePageBuildResult FillEmptyCells(
+        ReadOnlySpan<byte> rawPage,
+        ReadOnlySpan<byte> gamePage,
+        ExhSchema schema)
+    {
+        byte[] original = rawPage.ToArray();
+
+        try
+        {
+            var raw = ExdFile.Parse(original);
+            var game = new Dictionary<uint, ExdRow>(ExdFile.Parse(gamePage).Rows.Count);
+            foreach (var row in ExdFile.Parse(gamePage).Rows)
+                game[row.Key] = row;
+
+            var rows = new List<ExdRow>(raw.Rows.Count);
+            var filled = 0;
+
+            foreach (var row in raw.Rows)
+            {
+                if (row.Payload.Length < schema.FixedSize || !game.TryGetValue(row.Key, out var source))
+                {
+                    rows.Add(row);
+                    continue;
+                }
+
+                if (source.Payload.Length < schema.FixedSize)
+                {
+                    rows.Add(row);
+                    continue;
+                }
+
+                var fixedPart = row.Payload.AsSpan(0, schema.FixedSize).ToArray();
+                var sourceFixed = source.Payload.AsSpan(0, schema.FixedSize);
+                var pool = row.Payload.AsSpan(schema.FixedSize);
+                var sourcePool = source.Payload.AsSpan(schema.FixedSize);
+                var targetPool = new List<byte>(pool.Length);
+                var changed = false;
+
+                foreach (var column in schema.StringColumns)
+                {
+                    var pointer = BigEndian.UInt32(fixedPart, column.Offset);
+                    if (pointer > pool.Length)
+                        throw new NativeFormatException($"Row {row.Key} has a string pointer outside its pool.");
+
+                    var terminator = pool[(int)pointer..].IndexOf((byte)0);
+                    if (terminator < 0)
+                        throw new NativeFormatException($"Row {row.Key} has an unterminated string.");
+
+                    var text = pool.Slice((int)pointer, terminator);
+                    if (text.Length == 0)
+                    {
+                        var sourcePointer = BigEndian.UInt32(sourceFixed, column.Offset);
+                        if (sourcePointer < sourcePool.Length)
+                        {
+                            var sourceEnd = sourcePool[(int)sourcePointer..].IndexOf((byte)0);
+                            if (sourceEnd > 0)
+                            {
+                                text = sourcePool.Slice((int)sourcePointer, sourceEnd);
+                                changed = true;
+                                filled++;
+                            }
+                        }
+                    }
+
+                    BigEndian.WriteUInt32(fixedPart, column.Offset, (uint)targetPool.Count);
+                    targetPool.AddRange(text.ToArray());
+                    targetPool.Add(0);
+                }
+
+                if (!changed)
+                {
+                    rows.Add(row);
+                    continue;
+                }
+
+                var payload = new byte[fixedPart.Length + targetPool.Count];
+                fixedPart.CopyTo(payload, 0);
+                targetPool.CopyTo(payload, fixedPart.Length);
+                rows.Add(new ExdRow(row.Key, row.SubRowCount, payload, ExdFile.PaddingFor(payload.Length)));
+            }
+
+            if (filled == 0)
+                return new NativePageBuildResult { Data = original, KeptCells = raw.Rows.Count };
+
+            var built = new ExdFile(rows).Build();
+            ExdFile.Parse(built);
+
+            return new NativePageBuildResult
+            {
+                Data = built,
+                Changed = true,
+                PatchedCells = filled,
+            };
+        }
+        catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+        {
+            return new NativePageBuildResult { Data = original, Error = ex.Message };
+        }
+    }
+
     public static NativePageBuildResult Patch(
         ReadOnlySpan<byte> originalPage,
         ExhSchema schema,

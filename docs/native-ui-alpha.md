@@ -443,3 +443,9 @@ its bytes hold exactly the rows that EXH promises (same start id, same row count
 served whole or not at all. When a check like that changes, bump `NativePageService.FormatVersion`;
 the key changes, the early hook finds no cache, and the game reads its own pages instead of a set
 the new rules would no longer write.
+
+The CN/TC client trails the live game, so a raw page can leave a cell empty where the live client
+has text: a window added after the CN/TC version then draws nothing at all. `PrepareEverySheet` and
+`PrepareRawRule` pass each raw page through `ExdPageBuilder.FillEmptyCells`, which keeps every
+Chinese cell byte for byte and takes the live page's text only where the raw cell is empty. The
+configuration sharing window came out blank this way before the fill.
