@@ -309,7 +309,10 @@ public sealed class NativePageService : IDisposable
     public void ApplySettings(bool pageSettingsChanged = false)
     {
         if (pageSettingsChanged)
+        {
             _restartPending = true;
+            _log.Info("Native pages: page settings changed; restart pending.");
+        }
 
         _keyDirty = true;
     }
@@ -317,6 +320,7 @@ public sealed class NativePageService : IDisposable
     /// <summary>Rebuilds the current preparation, for example after a pack change.</summary>
     public void RequestPreparation()
     {
+        _log.Info("Native pages: preparation requested; restart pending.");
         _restartPending = true;
         _autoPrepare = true;
         _keyDirty = true;

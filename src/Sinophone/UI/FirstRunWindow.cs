@@ -12,6 +12,7 @@ public sealed class FirstRunWindow : Window
     private readonly Configuration _configuration;
     private readonly InterfaceText _text;
     private readonly FontManager _fontManager;
+    private readonly PluginLog _log;
     private readonly Action _applySettings;
     private FirstRunProfile _profile = FirstRunProfile.NativeStory;
     private bool _checked;
@@ -21,12 +22,14 @@ public sealed class FirstRunWindow : Window
         Configuration configuration,
         InterfaceText text,
         FontManager fontManager,
+        PluginLog log,
         Action applySettings)
         : base("Sinophone setup###SinophoneFirstRun", ImGuiWindowFlags.NoCollapse)
     {
         _configuration = configuration;
         _text = text;
         _fontManager = fontManager;
+        _log = log;
         _applySettings = applySettings;
 
         Size = new Vector2(560f, 560f);
@@ -40,6 +43,7 @@ public sealed class FirstRunWindow : Window
     {
         _checked = false;
         IsOpen = true;
+        _log.Info("First-run setup opened.");
     }
 
     public override void Draw()
@@ -81,6 +85,7 @@ public sealed class FirstRunWindow : Window
         if (ImGui.Button(text.FirstRunApply))
         {
             FirstRunProfiles.Apply(_configuration, _profile);
+            _log.Info("First-run profile selected: {Profile}.", _profile);
             _applySettings();
             IsOpen = false;
         }
@@ -90,6 +95,7 @@ public sealed class FirstRunWindow : Window
         {
             FirstRunProfiles.Apply(_configuration, FirstRunProfile.Overlay);
             _configuration.FirstRunCompleted = false;
+            _log.Info("First-run setup deferred; Overlay profile applied.");
             _applySettings();
             IsOpen = false;
         }
@@ -110,6 +116,7 @@ public sealed class FirstRunWindow : Window
         _checked = true;
         _missing = GlyphProbe.CountMissing(GlyphProbe.Sample, FontType.Axis);
         _profile = FirstRunProfiles.Recommend(_missing);
+        _log.Info("First-run font check: {Missing}; recommended {Profile}.", _missing, _profile);
     }
 
     private static void Section(string label)

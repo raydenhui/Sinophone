@@ -101,6 +101,7 @@ public sealed class Plugin : IDalamudPlugin
     private bool _announceUpdate;
     private bool _updateWasBusy;
     private bool _nativeWasServing;
+    private string _devLogPath = string.Empty;
 
     public Plugin()
     {
@@ -110,6 +111,15 @@ public sealed class Plugin : IDalamudPlugin
         _configuration.BuiltInFontPackPath ??= string.Empty;
         _configuration.ActiveFontPack ??= string.Empty;
         _configuration.NormalizeSurfaceSettings();
+
+        if (PluginInterface.IsDev)
+        {
+            var logPath = SinophoneLogFile.Start(
+                Path.Combine(PluginInterface.GetPluginConfigDirectory(), "logs"),
+                $"Sinophone dev session; variant={_configuration.Variant}; config={PluginInterface.GetPluginConfigDirectory()}");
+            _devLogPath = logPath;
+        }
+
         _log = new PluginLog(Log, _configuration, LogCategory.Plugin);
 
         if (PluginInterface.IsDev && _configuration.Version < 3)
@@ -190,7 +200,7 @@ public sealed class Plugin : IDalamudPlugin
             Log);
 
         _fontManager = new FontManager(PluginInterface.UiBuilder, _configuration, _interfaceText, _log);
-        _firstRunWindow = new FirstRunWindow(_configuration, _interfaceText, _fontManager, ApplyFirstRunProfile);
+        _firstRunWindow = new FirstRunWindow(_configuration, _interfaceText, _fontManager, _log, ApplyFirstRunProfile);
         _overlay = new OverlayWindow(_configuration, _fontManager);
         _nativeTextWriter = new NativeTextWriter(GameGui, DataManager, _configuration, Log);
         _chatLogRestorer = new ChatLogRestorer(ChatGui, _configuration, Log);
@@ -265,6 +275,9 @@ public sealed class Plugin : IDalamudPlugin
 
         if (!_configuration.FirstRunCompleted)
             _firstRunWindow.Open();
+
+        if (_devLogPath.Length > 0)
+            _log.Info("Dev log file: {Path}", _devLogPath);
 
         _talkHandler = new TalkHandler(
             AddonLifecycle,
@@ -998,6 +1011,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void ApplyFirstRunProfile()
     {
+        _log.Info("First-run profile applied; page preparation requested.");
         _nativePageService.RequestPreparation();
         ApplySettings();
         SaveConfiguration();
@@ -1011,6 +1025,26 @@ public sealed class Plugin : IDalamudPlugin
         var current = SettingsSnapshot.Capture(_configuration);
         var changes = current.Diff(_settings);
         _settings = current;
+
+        if (changes.PageSettingsChanged)
+            _log.Info("Page settings changed; a game restart is needed.");
+
+        if (changes.NativeTextModeChanged
+            || changes.ChatBubbleSettingsChanged
+            || changes.SelectionSettingsChanged
+            || changes.TargetRefresh
+            || changes.ItemRefresh)
+        {
+            _log.Info(
+                "Surface modes: Talk={Talk}, Selection={Selection}, BattleTalk={BattleTalk}, " +
+                "Bubbles={Bubbles}, Nameplates={Nameplates}, Items={Items}.",
+                _configuration.SurfaceSettingsFor(TranslationSurface.Talk).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.Selection).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.BattleTalk).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.ChatBubbles).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.Items).Mode);
+        }
 
         if (changes.SharesTranslationChanged)
         {
@@ -1131,6 +1165,8 @@ public sealed class Plugin : IDalamudPlugin
         _fontReplacement.Dispose();
         _windowSystem.RemoveAllWindows();
         _fontManager.Dispose();
+        _log.Info("Sinophone dev session ending.");
+        SinophoneLogFile.Stop();
     }
 
     /// <summary>

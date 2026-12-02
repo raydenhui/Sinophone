@@ -25,6 +25,29 @@ dialogue lookups, native text writes and the game font replacement, selection di
 item names, translation data, the plugin itself, and the debug probes. This is how a user silences the
 one-line-per-nameplate `Native name:` messages without losing the rest.
 
+### Dev session log file
+
+A dev build writes a separate session log under:
+
+```text
+<plugin config>/logs/sinophone-YYYYMMDD-HHMMSS.log
+```
+
+Only Sinophone writes this file. Dalamud's own log and every other plugin's log stay separate, so a
+manual test can read one game session without noise. The path is printed once at startup as
+`Dev log file: <path>`.
+
+The file captures every `PluginLog` call at Debug, Info, Warning, and Error, including groups the
+Logs tab has turned off. Each line has a timestamp, category, level, and formatted message.
+Exceptions are appended to the message.
+
+The writer uses a bounded background channel (4096 entries, drop-on-full) and never waits for disk
+in a game callback. `Dispose` flushes the queue for up to two seconds. Release builds do not start
+the file writer; they keep the normal Dalamud log.
+
+Use the file for first-run choices, font checks, data and native-pack updates, page preparation,
+surface-mode changes, restart-pending decisions, lookup misses, and handler fallbacks.
+
 Write logs through the component's `PluginLog`, not `IPluginLog` directly. The group is
 chosen where the component is constructed, so a call site only names the message. `Debug`
 and `Info` obey the switch. `Warning` and `Error` always show, so turning a group off cannot

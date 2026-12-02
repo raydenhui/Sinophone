@@ -179,6 +179,29 @@ addon writers. Those paths need a game client and are covered by the in-game che
 The coverage gate is 70% line coverage for the measured core. Do not lower it to make a change pass.
 Prefer extracting a pure decision method and testing it.
 
+### Dev session log
+
+A dev build writes every Sinophone log line to a separate file:
+
+```text
+<plugin config>/logs/sinophone-YYYYMMDD-HHMMSS.log
+```
+
+No other plugin writes this file. The startup log prints the exact path. The file includes Debug,
+Info, Warning, and Error lines from every log group, even groups turned off in the Logs tab, so a
+manual test can be replayed from one file.
+
+For a manual test:
+
+1. Start the game with the dev plugin loaded.
+2. Reproduce the case.
+3. Read the newest file under the plugin `logs` folder.
+4. Attach the relevant section or the whole file to the issue or pull request.
+
+First-run choices, font checks, data/native-pack updates, page preparation, surface-mode changes,
+restart-pending decisions, lookup misses, and handler fallbacks all appear in this file. Release
+builds do not write it and use the normal Dalamud log.
+
 ### Coverage of the release
 
 [docs/release-1.0-checklist.md](release-1.0-checklist.md) holds the gates 1.0.0 has to pass, and
