@@ -4,6 +4,7 @@ using System.Text;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 using Sinophone.Fonts;
+using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 
 
 namespace Sinophone.NativeUi;
@@ -122,10 +123,24 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             return hook.Original(fileHandler, descriptor, priority, isSync);
         }
 
-        // The game's loose-file branch reads the path from FileInterface + 0x21. Point that
-        // at the descriptor's own FilePath, which outlives this call, and leave the mode and
-        // path in place after a successful dispatch. The dispatcher parses the EXD page and
-        // fills the Excel resource handle, and an asynchronous read can still need the path.
+        // One owner per descriptor. A descriptor that already asks for a loose file was rewritten
+        // by another redirect (this page on an earlier read, the font pack, or another plugin), and
+        // its handle state belongs to that owner. Serving on top of it hides what the game's own
+        // completion path expects, and a wrong handle state there crashes the file thread.
+        if (descriptor->FileMode == FileMode.LoadUnpackedResource)
+        {
+            if (_loggedMisses.TryAdd("mode:" + gamePath, 0))
+            {
+                _log.Debug(
+                    "Native pages: {Path} already asks for a loose file; the game keeps this read.",
+                    gamePath);
+            }
+
+            return hook.Original(fileHandler, descriptor, priority, isSync);
+        }
+
+        // The game's loose-file branch reads the path from FileInterface + 0x21, so point that at
+        // the descriptor's own FilePath. The path outlives this call; the interface does not.
         Span<char> originalPath = stackalloc char[FontPackFiles.MaxLocalPathLength];
         FontReplacementService.CaptureDescriptor(
             descriptor,
@@ -136,22 +151,31 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
         try
         {
             FontReplacementService.WriteUnpackedPathInDescriptor(descriptor, localPath);
+
+            // Log before the read: a crash inside the served read would otherwise leave no record
+            // of which page the file thread was given.
+            _log.Debug("Native pages: serving {Path} from {LocalPath}.", gamePath, localPath);
+
             var result = hook.Original(fileHandler, descriptor, priority, isSync);
             _log.Debug(
                 "Native pages: served {Path} (result {Result}, size {Size}).",
                 gamePath,
                 result,
-                descriptor->ResourceHandle->FileSize);
+                descriptor->ResourceHandle is null ? 0u : descriptor->ResourceHandle->FileSize);
             return result;
         }
         catch (Exception ex)
         {
             // Never throw through the file thread: a managed exception here crashes the game.
             _log.Warning(ex, "Native pages: could not read {Path} from disk; using the game's file.", gamePath);
-            FontReplacementService.RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
             return hook.Original(fileHandler, descriptor, priority, isSync);
         }
-
+        finally
+        {
+            // The descriptor is game memory. Put it back, so a later read of the same descriptor
+            // starts from the game's own mode and path and not from this page's loose-file state.
+            FontReplacementService.RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
+        }
     }
 
     /// <summary>
