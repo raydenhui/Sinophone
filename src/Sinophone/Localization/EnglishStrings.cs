@@ -43,13 +43,13 @@ internal static class EnglishStrings
         NativeRawStatus = "Raw EXD status",
         NativeRawVersion = "Version: {0}",
 
-        SectionStoryPages = "Story pages",
+        SectionStoryPages = "Story and Talk pages",
         StoryPagesAuto = "Auto",
-        StoryPagesAll = "All story pages",
+        StoryPagesAll = "All story and Talk pages",
         StoryPagesNone = "No story pages",
         StoryPagesHint =
-            "All pages static story and script pages in the game's own sheets. Auto and None are " +
-            "reserved for the later compatibility profile.",
+            "Replaces every static Talk sheet and every script root, not only main story. Auto and " +
+            "None are reserved for the later compatibility profile.",
         PageSensitiveSheets = "Page sensitive UI sheets (advanced)",
         PageSensitiveSheetsHint =
             "Also replace selection, item, name, action, map, and menu sheets. Other plugins " +
