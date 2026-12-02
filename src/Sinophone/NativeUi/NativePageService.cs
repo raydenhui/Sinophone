@@ -32,8 +32,10 @@ public sealed record NativePageStatus(
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NativePageService : IDisposable
 {
-    // Bump when the page bytes or the page file names change, so a stale cache is rebuilt.
-    private const int FormatVersion = 4;
+    // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
+    // retires a cache that a safer check would no longer write: a served page can crash the game at
+    // startup, so the old pages must stop being served before anything else runs.
+    private const int FormatVersion = 5;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -712,23 +714,49 @@ public sealed class NativePageService : IDisposable
             }
 
             var suffix = schema.PageSuffix(language);
-            var sheetPages = 0;
+            var sheetPaths = new List<string>();
+            var complete = true;
             foreach (var page in schema.Pages)
             {
                 token.ThrowIfCancellationRequested();
                 if (!raw.TryRead(name, page.StartId, out var bytes))
                     continue;
 
-                var path = $"exd/{name}_{page.StartId}{suffix}.exd";
-                if (!cache.Write(path, bytes))
-                    continue;
+                // The game sizes its page row resolver from its own EXH, and a page that carries
+                // another row range corrupts that resolver. That crashed the client during setup,
+                // so a page is served only when its bytes hold exactly the promised rows.
+                if (!NativeRawPageSource.CarriesExpectedRows(bytes, page))
+                {
+                    skipped.Add($"{name}: raw page {page.StartId} carries other rows");
+                    complete = false;
+                    break;
+                }
 
-                written[path] = name;
-                sheetPages++;
+                var path = $"exd/{name}_{page.StartId}{suffix}.exd";
+                if (cache.Write(path, bytes))
+                    sheetPaths.Add(path);
             }
 
-            if (sheetPages == 0)
+            if (!complete)
+            {
+                // A sheet is served whole or not at all: half a set leaves the game reading pages
+                // from two different data versions.
+                foreach (var path in sheetPaths)
+                {
+                    cache.Delete(path);
+                    written.Remove(path);
+                }
+
                 continue;
+            }
+
+            if (sheetPaths.Count == 0)
+                continue;
+
+            foreach (var path in sheetPaths)
+                written[path] = name;
+
+            var sheetPages = sheetPaths.Count;
 
             sheets++;
             pages += sheetPages;

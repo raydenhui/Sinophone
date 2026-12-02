@@ -436,3 +436,10 @@ src/Sinophone/Diagnostics/NativePageProbe.cs   dev-only build and serve probe
 tools/Sinophone.DataPrep/NativePackCommand.cs  --native command
 tests/Sinophone.Tests/Native*.cs               tests
 ```
+
+A prepared page can crash the client during startup, before any handler runs: the game loads every
+sheet at boot and sizes its page row resolver from its own EXH. So a raw page is served only when
+its bytes hold exactly the rows that EXH promises (same start id, same row count), and a sheet is
+served whole or not at all. When a check like that changes, bump `NativePageService.FormatVersion`;
+the key changes, the early hook finds no cache, and the game reads its own pages instead of a set
+the new rules would no longer write.
