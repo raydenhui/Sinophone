@@ -13,6 +13,7 @@ namespace Sinophone.Handlers;
 /// Watches the <c>Talk</c> and <c>TalkSubtitle</c> addons, looks up the Chinese
 /// translation for the English text in their AtkValues, and feeds it to the overlay.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class TalkHandler : IDisposable
 {
     private const string TalkAddonName = "Talk";

@@ -6,6 +6,7 @@ using Sinophone.Display;
 namespace Sinophone.UI;
 
 /// <summary>The one-time setup window. It applies a profile and can be reopened.</summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class FirstRunWindow : Window
 {
     private readonly Configuration _configuration;

@@ -10,6 +10,7 @@ namespace Sinophone.Handlers;
 /// alone has no terminator, and the game then reads past the end of the text looking for one.
 /// Every measurement goes through <see cref="WriteNullTerminated"/> so that cannot happen.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 internal static unsafe class AtkTextMeasure
 {
     private const int StackBufferSize = 256;

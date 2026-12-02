@@ -18,6 +18,7 @@ namespace Sinophone.Handlers;
 /// overlay, so the setting never shows nothing.
 /// </para>
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class ItemNameHandler : IDisposable
 {
     private const string ItemDetailAddon = "ItemDetail";

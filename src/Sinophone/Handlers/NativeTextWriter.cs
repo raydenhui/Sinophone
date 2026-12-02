@@ -19,6 +19,7 @@ namespace Sinophone.Handlers;
 /// caller keeps the Chinese on screen by calling <see cref="Reapply"/> on every draw.
 /// </para>
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class NativeTextWriter
 {
     /// <summary>

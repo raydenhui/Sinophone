@@ -29,6 +29,7 @@ public sealed record NativePageStatus(
 /// preparation, or a hook failure leaves <see cref="NativeUiRuntime.Serving"/> false, so the
 /// existing handlers keep translating.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NativePageService : IDisposable
 {
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt.

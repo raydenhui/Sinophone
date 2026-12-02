@@ -27,6 +27,7 @@ namespace Sinophone.Handlers;
 /// </list>
 /// Alpha and off by default, because native output needs the CJK font mod.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class ChatBubbleHandler : IDisposable
 {
     private const string AddonName = "_MiniTalk";

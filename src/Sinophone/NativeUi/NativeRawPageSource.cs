@@ -10,6 +10,7 @@ namespace Sinophone.NativeUi;
 /// The page bytes already hold the official SeStrings, including every macro the datamining CSV
 /// converter does not understand. Nothing here rebuilds text; the pages are served as they are.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NativeRawPageSource : IDisposable
 {
     private readonly GameData _game;

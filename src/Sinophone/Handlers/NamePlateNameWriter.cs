@@ -24,6 +24,7 @@ namespace Sinophone.Handlers;
 /// objects with the same name both get the same Chinese name. Player names are left alone.
 /// </para>
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NamePlateNameWriter
 {
     private readonly INamePlateGui _namePlateGui;

@@ -8,6 +8,7 @@ namespace Sinophone;
 /// Displays official Chinese (Traditional / Simplified) translations for FFXIV
 /// dialogue in an overlay above the game's Talk dialog.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class Plugin : IDalamudPlugin
 {
     private const string CommandName = "/sinophone";

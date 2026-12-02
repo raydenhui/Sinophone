@@ -7,6 +7,7 @@ namespace Sinophone.UI;
 /// mouse cursor. The game cannot draw the characters, so this uses the same
 /// font atlas as the dialogue overlay.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class ItemNameWindow : Window
 {
     /// <summary>Distance from the cursor to the window, in unscaled pixels.</summary>

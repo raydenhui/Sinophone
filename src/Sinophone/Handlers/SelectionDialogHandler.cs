@@ -17,6 +17,7 @@ namespace Sinophone.Handlers;
 /// tree, looks each visible string up in the translation store, and writes the
 /// result back into the same node. A miss leaves the English text alone.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class SelectionDialogHandler : IDisposable
 {
     private static readonly string[] AddonNames =

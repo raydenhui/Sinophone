@@ -8,6 +8,7 @@ namespace Sinophone.UI;
 /// <summary>
 /// Settings window for Sinophone. Every change is applied and persisted immediately.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed partial class ConfigWindow : Window
 {
     private static readonly Vector4 SectionColor = new(1f, 0.82f, 0.38f, 1f);

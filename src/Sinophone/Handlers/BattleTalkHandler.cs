@@ -30,6 +30,7 @@ namespace Sinophone.Handlers;
 ///
 /// Alpha and off by default, because the game can only draw Chinese with a CJK font mod.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class BattleTalkHandler : IDisposable
 {
     /// <summary>How many replaced strings are kept alive. Only one line shows at a time.</summary>

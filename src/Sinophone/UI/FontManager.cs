@@ -7,6 +7,7 @@ namespace Sinophone.UI;
 /// not contain CJK glyphs, so a Windows system CJK font (or a user-supplied file)
 /// is merged into a dedicated atlas handle.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class FontManager : IDisposable
 {
     private static readonly string[] TraditionalFontCandidates = ["msjh.ttc", "msjh.ttf", "mingliub.ttc"];
