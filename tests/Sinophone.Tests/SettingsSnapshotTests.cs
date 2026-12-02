@@ -1,3 +1,5 @@
+using Sinophone.Display;
+
 namespace Sinophone.Tests;
 
 public class SettingsSnapshotTests
@@ -86,7 +88,7 @@ public class SettingsSnapshotTests
     [Fact]
     public void Diff_ReportsTheEnglishTargetNameChange()
     {
-        var changes = Change(configuration => configuration.TargetNameShowEnglish = false);
+        var changes = Change(configuration => configuration.NameplateSettings.ShowEnglish = false);
 
         Assert.True(changes.TargetNameEnglishChanged);
         Assert.True(changes.TargetRefresh);
@@ -95,7 +97,7 @@ public class SettingsSnapshotTests
     [Fact]
     public void Diff_RefreshesTheTargetName_WhenTheSurfaceIsSwitched()
     {
-        var changes = Change(configuration => configuration.ShowTargetName = true);
+        var changes = Change(configuration => configuration.NameplateSettings.Mode = DisplayMode.InGameText);
 
         Assert.True(changes.TargetRefresh);
         Assert.False(changes.TargetNameEnglishChanged);
@@ -113,13 +115,13 @@ public class SettingsSnapshotTests
             switch (setting)
             {
                 case nameof(Configuration.ShowItemName):
-                    configuration.ShowItemName = true;
+                    configuration.ItemNameSettings.Mode = DisplayMode.Overlay;
                     break;
                 case nameof(Configuration.ItemNameNativeMode):
-                    configuration.ItemNameNativeMode = true;
+                    configuration.ItemNameSettings.Mode = DisplayMode.InGameText;
                     break;
                 default:
-                    configuration.ShowOriginal = false;
+                    configuration.ItemNameSettings.ShowEnglish = false;
                     break;
             }
         });
@@ -136,9 +138,9 @@ public class SettingsSnapshotTests
         var changes = Change(configuration =>
         {
             if (setting == nameof(Configuration.SubtitleNativeTextMode))
-                configuration.SubtitleNativeTextMode = true;
+                configuration.SubtitleSettings.Mode = DisplayMode.InGameText;
             else
-                configuration.NativeTextMode = true;
+                configuration.TalkSettings.Mode = DisplayMode.InGameText;
         });
 
         Assert.True(changes.NativeTextModeChanged);
@@ -156,7 +158,7 @@ public class SettingsSnapshotTests
     [Fact]
     public void Diff_ReportsAChatBubbleChange()
     {
-        var changes = Change(configuration => configuration.ShowInChatBubbles = true);
+        var changes = Change(configuration => configuration.ChatBubblesSettings.Mode = DisplayMode.InGameText);
 
         Assert.True(changes.ChatBubbleSettingsChanged);
     }
@@ -176,7 +178,7 @@ public class SettingsSnapshotTests
             switch (setting)
             {
                 case nameof(Configuration.ShowInSelectionDialogs):
-                    configuration.ShowInSelectionDialogs = true;
+                    configuration.SelectionSettings.Mode = DisplayMode.InGameText;
                     break;
                 case nameof(Configuration.SelectionYesNo):
                     configuration.SelectionYesNo = false;

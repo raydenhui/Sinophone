@@ -1,6 +1,7 @@
 using Action = System.Action;
 using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Utility;
+using Sinophone.Display;
 
 namespace Sinophone.UI;
 
@@ -27,6 +28,7 @@ public sealed partial class ConfigWindow : Window
     private readonly Func<string> _aboutText;
     private readonly FontReplacementService _fontReplacement;
     private readonly NativePageService _nativePageService;
+    private readonly Action _openFirstRun;
     private readonly FileDialogManager _fileDialog = new();
 
     private InterfaceStrings Text => _text.Strings;
@@ -60,6 +62,7 @@ public sealed partial class ConfigWindow : Window
         Func<string> aboutText,
         FontReplacementService fontReplacement,
         NativePageService nativePageService,
+        Action openFirstRun,
         NativeTextProbe nativeProbe,
         TalkContextProbe talkContextProbe,
         IdentityProbe identityProbe,
@@ -67,7 +70,7 @@ public sealed partial class ConfigWindow : Window
         HarnessHost? harnessHost,
         IObjectTable objectTable)
         : this(configuration, text, fontManager, applySettings, showPreview, statusText, dataUpdater,
-            dataSourceText, aboutText, fontReplacement, nativePageService)
+            dataSourceText, aboutText, fontReplacement, nativePageService, openFirstRun)
     {
         _nativeProbe = nativeProbe;
         _talkContextProbe = talkContextProbe;
@@ -89,7 +92,8 @@ public sealed partial class ConfigWindow : Window
         Func<string> dataSourceText,
         Func<string> aboutText,
         FontReplacementService fontReplacement,
-        NativePageService nativePageService)
+        NativePageService nativePageService,
+        Action openFirstRun)
         : base("Sinophone###SinophoneConfig", ImGuiWindowFlags.NoCollapse)
     {
         _configuration = configuration;
@@ -103,6 +107,7 @@ public sealed partial class ConfigWindow : Window
         _aboutText = aboutText;
         _fontReplacement = fontReplacement;
         _nativePageService = nativePageService;
+        _openFirstRun = openFirstRun;
 
         Size = new Vector2(540f, 680f);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -289,6 +294,10 @@ public sealed partial class ConfigWindow : Window
             _configuration.Conversion = ChineseConversion.TraditionalToSimplified;
             _applySettings();
         }
+
+        ImGui.Spacing();
+        if (ImGui.Button(text.OpenSetup))
+            _openFirstRun();
     }
 
     private void DrawAppearanceSettings()
@@ -666,6 +675,18 @@ public sealed partial class ConfigWindow : Window
         _configuration.Conversion = defaults.Conversion;
         _configuration.UseFallbackVariant = defaults.UseFallbackVariant;
         _configuration.DownloadBothVariants = defaults.DownloadBothVariants;
+        _configuration.StoryPages = defaults.StoryPages;
+        _configuration.PageSensitiveSheets = defaults.PageSensitiveSheets;
+        _configuration.TalkSettings = new SurfacePreference();
+        _configuration.SubtitleSettings = new SurfacePreference();
+        _configuration.SelectionSettings = new SurfacePreference();
+        _configuration.BattleTalkSettings = new SurfacePreference();
+        _configuration.ChatBubblesSettings = new SurfacePreference();
+        _configuration.NameplateSettings = new SurfacePreference { ShowEnglish = true };
+        _configuration.ItemNameSettings = new SurfacePreference { ShowEnglish = true };
+        _configuration.ActionSettings = new SurfacePreference { ShowEnglish = true };
+        _configuration.MapSettings = new SurfacePreference { ShowEnglish = true };
+        _configuration.MenuSettings = new SurfacePreference();
         _configuration.ShowInTalk = defaults.ShowInTalk;
         _configuration.ShowInTalkSubtitle = defaults.ShowInTalkSubtitle;
         _configuration.ShowInChatBubbles = defaults.ShowInChatBubbles;

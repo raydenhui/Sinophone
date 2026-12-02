@@ -340,8 +340,8 @@ name, item, action, and map sheets require `PageSensitiveSheets` before page mod
 
 Configuration version 5 migrates the old booleans into these preferences. `NativeUiPolicy.ModeFor`
 is the runtime decision, and the page service asks `PageRequested` before it prepares a rule. The
-old controls still write the old booleans; `ApplySettings` syncs them until the first-run and
-settings UI in #278 replace them.
+Components tab edits the preferences. The first-run window applies Native story, Native text, or
+Overlay; `/sinophone setup` and the General tab button reopen it.
 
 ## Phase A gate
 

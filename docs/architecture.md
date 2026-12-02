@@ -787,7 +787,8 @@ surface and maps the old per-surface booleans in `ConfigurationMigration`.
 
 `NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
-before preparing rules. The old settings controls still write the old booleans; `ApplySettings`
-syncs them into the surface preferences until the first-run and settings UI in #278 replace them.
+before preparing rules. The Components tab edits the surface preferences, and the first-run window
+applies the Native story, Native text, or Overlay profile. `ConfigurationMigration` maps a saved
+version 4 config once.
 
 See [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.

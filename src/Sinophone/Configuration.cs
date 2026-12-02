@@ -81,6 +81,9 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public bool PageSensitiveSheets { get; set; }
 
+    /// <summary>Set after the first-run setup is applied. A fresh config is false.</summary>
+    public bool FirstRunCompleted { get; set; }
+
     /// <summary>Saved preference for the Talk surface.</summary>
     public SurfacePreference TalkSettings { get; set; } = new();
 
