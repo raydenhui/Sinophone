@@ -110,6 +110,33 @@ public sealed class NativeRawPageSource : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// True when a source page can stand in for a target page without the page table match that
+    /// <see cref="Compatible"/> demands. The two clients split some sheets into different pages, so
+    /// the table is not a layout: the row's fixed part and its string cells decide whether the
+    /// bytes are readable. A page the source does not have is not served, because
+    /// <see cref="TryRead"/> looks it up by the target's own start id.
+    /// </summary>
+    public static bool CompatibleLayout(ExhSchema target, ExhSchema source)
+    {
+        if (target.FixedSize != source.FixedSize
+            || target.StringColumns.Length != source.StringColumns.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < target.StringColumns.Length; i++)
+        {
+            if (target.StringColumns[i].Index != source.StringColumns[i].Index
+                || target.StringColumns[i].Offset != source.StringColumns[i].Offset)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private IEnumerable<string> CandidatePaths(string sheet, uint startId)
     {
         yield return $"exd/{sheet}_{startId}_{_languageSuffix}.exd";

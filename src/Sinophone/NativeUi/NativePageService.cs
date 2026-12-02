@@ -701,10 +701,13 @@ public sealed class NativePageService : IDisposable
                 continue;
             }
 
+            // The two clients split some sheets into different pages, so the page table is not
+            // part of the layout here. The row layout is, and a page the source does not have
+            // stays unserved because TryRead looks it up by the game's own start id.
             if (!raw.TryGetSchema(name, out var sourceSchema)
-                || !NativeRawPageSource.Compatible(schema, sourceSchema))
+                || !NativeRawPageSource.CompatibleLayout(schema, sourceSchema))
             {
-                skipped.Add($"{name}: raw layout differs");
+                skipped.Add($"{name}: raw row layout differs");
                 continue;
             }
 
