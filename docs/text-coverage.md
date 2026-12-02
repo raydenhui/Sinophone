@@ -178,23 +178,24 @@ display text at all.
 
 ## How text reaches the screen
 
-The overlay only covers the Talk window. More sheets alone will not show more text.
+More sheets alone will not show more text. The surface mode decides how text reaches the screen.
 
 | Surface | Route | Status |
 | --- | --- | --- |
-| Talk, subtitles | Overlay (default), or native: `Talk` writes its text nodes, `TalkSubtitle` puts the Chinese into its `AtkValues` before layout | Works, native needs a CJK game font |
-| NPC chat bubbles | `ChatBubbleHandler` changes the game's own bubble (yells before layout, default balloons in place) | Works, needs a CJK game font, off by default |
-| Battle talk | `BattleTalkHandler` swaps the name and text before the game measures its box; rows come from `NpcYell` (`ShowBattleTalk`), `InstanceContentTextData`, and `ContentTalk` | Works, needs a CJK game font, off by default |
-| Nameplates | `NamePlateNameWriter` replaces each name in the game's own nameplate above every visible NPC or object | Works, needs a CJK game font |
-| Item tooltip | `ItemNameHandler` reads the hovered item, draws above the cursor | Works |
-| Inventory, shops, menus, chat | Native text replacement, then a Chinese font (pack or mod) | Planned as separate items |
+| Story dialogue, subtitles | Native pages, native text (`AtkValue`/nodes), or overlay | Works; native page and text modes need a CJK game font |
+| NPC chat bubbles | Native text: the game's own bubble, yells before layout and default balloons in place | Works, needs a CJK game font |
+| Battle talk | Native text: name and text swapped before the game measures the box | Works, needs a CJK game font |
+| Nameplates | Native text through the nameplate API | Works, needs a CJK game font |
+| Item tooltip | Native text in the game's tooltip, or the plugin overlay | Works |
+| Selection, menus, inventory, chat | Native text or overlay where implemented; native pages for story/menu sheets; otherwise the game text | Partial; the compatibility profile is later |
 
 A CJK game font comes from a font mod (Penumbra or TexTools) or from a font pack added in
 **General → Game font**.
 
-Full parity with FFXIVChnTextPatch-GP is not reachable with an overlay. That patch rewrites the game
+An overlay alone cannot reach full parity with FFXIVChnTextPatch-GP. That patch rewrites the game
 files, so it also changes text inside lists and strings assembled at runtime ("You obtained 3 ×
-..."). A dictionary matches whole strings, so runtime-built text stays English.
+..."). Native pages can cover more sheets, but runtime-built text and a value the sheet does not
+carry still stay English.
 
 ## Category filtering
 

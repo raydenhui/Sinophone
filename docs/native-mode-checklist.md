@@ -10,7 +10,8 @@ Run this list for every change that touches native mode, and put the result in t
 Three runs are useful:
 
 - **Without a Chinese font.** No font pack and no font mod: every line shows the missing-glyph
-  character. The plugin cannot detect the font, so this is the only warning the user gets.
+  character. The first-run font check recommends Overlay in this state; if it cannot read the
+  game font manager, confirm the font manually before testing.
 - **With a Chinese font installed.** The in-game Chinese is readable. See the README font setup
   section.
 - **With an added font pack.** Add a `.ttmp2` in **General → Game font**, select it, and
@@ -59,13 +60,13 @@ and write down which build was running when a row failed.
 | Speaker name | Chinese name in the name field |
 | Close the dialogue, talk again | No stale text from the previous line |
 | Disable the plugin while dialogue is open | Original text comes back |
-| Toggle native mode off | Game text returns immediately |
+| Set the Talk mode to Off | Game text returns immediately |
 | Change Chinese variant in settings | Next line uses the new variant |
 | Cutscene subtitle | Chinese in the game's own subtitle band, no overlay above it |
 | A subtitle line longer than the band | Note whether the band grows, the text scales down, or the line runs past the band |
 | A subtitle with no translation | English line stays in the band |
 | A subtitle whose band opens before the layout hook is in place (check the log) | Overlay shows the line; the next line goes native |
-| Turn on chat bubble translation and talk near an NPC with a yell bubble | Chinese in the game's own bubble, above the speaker |
+| Set Chat bubbles to Native text and talk near an NPC with a yell bubble | Chinese in the game's own bubble, above the speaker |
 | A yell bubble whose line has no translation | English stays; no Chinese from the previous bubble |
 | A long bubble line | Lines wrap inside the bubble; the background grows with the text, nothing clipped |
 | A bubble whose Chinese is wider than the English line, such as a 20+ character shout | The Chinese wraps inside the bubble; no text runs past the background on either side |
@@ -77,7 +78,7 @@ and write down which build was running when a row failed.
 | A bubble that says only a sound, such as `<squeal> <squeal>` | The Chinese sound shows; the bubble is sized for it |
 | Two or three bubbles at once, such as several NPCs shouting | Each bubble keeps its own text; no bubble overlaps another |
 | An NPC default balloon (`ENpcBase.Balloon`), not a yell | Chinese in the bubble; note whether the background grew |
-| Turn chat bubbles off while a bubble is open | The English bubble text comes back |
+| Set Chat bubbles to Off while a bubble is open | The English bubble text comes back |
 | A battle talk yell (enemy shout in a duty) with bubbles on | The bubble handler leaves it alone; battle talk is a separate setting |
 | Battle talk on, boss shout | Chinese in the name field and in the line; the box is sized for the Chinese |
 | Battle talk on, dungeon narration | Chinese line with no name field |
@@ -85,7 +86,7 @@ and write down which build was running when a row failed.
 | A line queued before the plugin was enabled | Chinese when it plays |
 | A long battle talk line | Wraps inside the box; nothing runs off the screen edge |
 | A battle talk line with no translation | English stays; no Chinese from the previous line |
-| Turn battle talk off during a fight | The line on screen stays Chinese until it hides; the next line is English |
+| Set Battle talk to Off during a fight | The line on screen stays Chinese until it hides; the next line is English |
 | Battle talk without a Chinese font | Missing-glyph characters; the settings text warns about the font |
 | A line the plugin cannot fit, such as one wider than the screen | The English line stays; no Chinese is drawn outside the box |
 | Line with oblique words | Note whether the English fragments stay on screen. If they do, open an issue |
@@ -96,22 +97,22 @@ and write down which build was running when a row failed.
 | Cutscene string selection | Prompt and every option are Chinese; no overlay |
 | Selection dialog with an untranslated option | That option stays English; other options still translate |
 | Close and reopen a selection dialog | No stale text from the previous dialog |
-| Turn on "Show Chinese names on nameplates" near several NPCs and objects | Every visible plate shows the Chinese name, not only the target |
-| Turn "Show the English name too" off | Every plate shows Chinese only |
+| Set Nameplates to Native text near several NPCs and objects | Every visible plate shows the Chinese name, not only the target |
+| Turn Nameplates Show English off | Every plate shows Chinese only |
 | Look at a player character | The player's name is unchanged |
 | Walk away and come back | The plates translate again; no stale names stay on a recycled plate |
-| Turn the nameplate setting off | Every changed plate returns to English |
+| Set Nameplates to Off | Every changed plate returns to English |
 | An object whose nameplate is hidden | Nothing changes; the English name stays |
 | Two nearby objects with the same name | Note whether both plates show the Chinese name |
 | An object with a long name | The whole name fits on one line, not clipped, with the Chinese name readable |
 | Names seen from different camera angles | The same full name at every angle; the left and right sides never get cut off |
-| Hover an item with native item names on | Chinese name in the tooltip header; no overlay above the cursor; the Chinese name stays while the tooltip is open, not just for one frame |
+| Set Items to Native text and hover an item | Chinese name in the tooltip header; no overlay above the cursor; the Chinese name stays while the tooltip is open, not just for one frame |
 | Hover an item whose name has no translation | The English name stays; no stale Chinese from the previous item |
 | Move the mouse across several items quickly | Each tooltip shows the name of the item under the mouse |
-| Set the item name language to "Chinese and English" | The tooltip shows the Chinese name with the English name in brackets, on one line when it fits |
+| Turn Items Show English on | The tooltip shows the Chinese name with the English name in brackets, on one line when it fits |
 | An item whose Chinese and English names are wider than the tooltip | The English name moves to a second line; nothing overlaps the item description |
-| Turn native item names off while a tooltip is open | The English name comes back |
-| Turn native item names off while a tooltip is open | The English name sits in the same place the game drew it, not higher or lower |
+| Set Items to Overlay while a tooltip is open | The English name comes back and the overlay appears |
+| Set Items to Off while a tooltip is open | The English name sits in the same place the game drew it, not higher or lower |
 | Hover an item the tooltip cannot show, such as one in a menu that draws its own name | The overlay appears instead of the tooltip being changed |
 | An item with a long English name | The whole name fits in the tooltip header, wraps into no narrow column, and the rest of the tooltip layout is unchanged |
 

@@ -6,6 +6,10 @@ This review covers the native page path only: the pack builder, page builder, pa
 file redirect, component rules, and the data workflow. It does not re-review the English-keyed
 dialogue store.
 
+Status update 2026-12-02: the raw source update/fallback work (#273) and the display-pipeline
+settings/configuration work (#290) are merged. The raw route is used for story pages and the
+sensitive-sheet profile is documented in [sheet-compatibility.md](sheet-compatibility.md).
+
 ## What changed in this review
 
 - Added the separate selection and menu sheets that were missing:
@@ -264,8 +268,9 @@ The misses are almost all macro cells the converter skipped, plus the small raid
    If it fails, move the target file reads to a game-thread slice.
 2. **Add a version gate.** Store the target game version in the pack or a manifest and refuse a
    pack built for another patch before preparing pages.
-3. **Use the raw EXD source for the remaining macro cells.** The text converter remains the
-   fallback; extending it is only needed for installs without the raw source.
+3. **Use the raw EXD source for the remaining macro cells.** Done for raw components (#273).
+   The text converter remains the fallback for installs without the raw source and for the
+   sensitive text/overlay path.
 4. **Decide which Gubal parts to add.** The list above is explicit; the next pull request should
    choose quest titles, finder/help, item details, or log text, not silently add all of them.
 5. **Measure the talk pack preparation.** If the script pack is too heavy, prepare only the pages

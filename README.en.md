@@ -5,7 +5,7 @@
 A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for **Final Fantasy XIV** that shows the
 official Simplified (CN) or Traditional (TC) Chinese translation of the game's text. It covers:
 
-- Dialogue above the Talk window, or written into the game's own dialogue box.
+- Story dialogue served directly to the game's own sheet pages, or shown in the overlay or native text.
 - Cutscene subtitles above the game's subtitle band, or written into the band itself.
 - Battle talk, the large line a boss, dungeon narration, or a duty NPC shows near the top of the
   screen.
@@ -34,8 +34,11 @@ want the window in another language.
 
 ## Compatibility
 
-Sinophone only changes what is drawn on screen. It does not change the game's files on disk or the
-text other plugins read, so other plugins still see the game's own text. It works alongside them.
+Overlay and native-text modes keep the game's sheet data original, so other plugins still read the
+game's own text. Native page mode replaces the game's sheet pages; other plugins reading those
+sheets see Chinese. Sensitive UI, names, items, actions, and map stay on text or overlay in the
+first-release profile. A compatibility profile for script pages is planned after full story
+coverage is verified.
 
 ## Requirements
 
@@ -51,9 +54,9 @@ Sinophone is not in the official Dalamud plugin list. Add it as a custom reposit
 2. Add `https://raw.githubusercontent.com/raydenhui/Sinophone/main/pluginmaster.json` and save.
 3. Open the plugin installer, search for **Sinophone**, and install it.
 
-The first load downloads the translation data (about 60 MB) automatically, so it can be updated
-without a new plugin build. If the download fails, run `/sinophone` and click **Download / update
-data**.
+The first load opens a setup window. Native story downloads the translation data and native page
+pack, about 60 MB, and applies the recommended profile. If the download fails, run `/sinophone`
+and click **Download / update data**.
 
 ## Font setup
 
@@ -86,8 +89,9 @@ check the collection the current character uses.
 
 ### Either way
 
-Native modes are off by default. Turn on the ones you want in `/sinophone`. Without a font pack or
-a mod, every native-mode line shows the missing-glyph character instead of Chinese.
+Native modes are off by default. The first-run setup checks the game font and recommends Native
+story or Overlay; you can change every surface later in `/sinophone`. Without a font pack or a mod,
+native lines show the missing-glyph character instead of Chinese.
 
 ### Built-in replacement
 

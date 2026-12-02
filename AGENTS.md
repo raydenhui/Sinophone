@@ -48,9 +48,11 @@ dialogue lookup, overlay behavior, native text mode, and runtime data updates.
 The native UI alpha is separate from the current product path. Its library is
 `src/Sinophone.Native`; its product layer is `src/Sinophone/NativeUi`; its design and in-game
 checklist are in [docs/native-ui-alpha.md](docs/native-ui-alpha.md). It stays on the
-`probe/native-ui` branch until the gate passes. The Native UI settings tab owns the groups, and
-each surface has one owner: when `NativeUiRuntime.Serving` is true, the matching handler must
-check `NativeUiPolicy.Claims` and stop. Do not wire it into `main` without the in-game check.
+`probe/native-ui` branch until the gate passes. The Components tab owns the per-surface modes and
+the story-page policy; the Native UI tab owns the page service, pack, and raw-source status. Each
+surface has one owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off, and a
+handler must check `NativeUiPolicy.Claims` before stopping. The first-run window applies Native
+story, Native text, or Overlay. Do not wire it into `main` without the in-game check.
 With the General tab's fallback variant on, native text pages fill empty cells from the other
 pack, and a raw page fills a cell whose visible text has no Han characters. Fallback cells are
 converted to the selected script with OpenCC.
@@ -463,9 +465,9 @@ premature interface.
   the global client loads none of those files. When Penumbra already resolves a font path, the
   plugin leaves the font to Penumbra; the early load can run that IPC check before Penumbra
   registers, so it can miss. Without a font, native mode shows the missing-glyph
-  character. A release build cannot tell, but a dev build's Testing tab reads the game's font
-  manager through `GlyphProbe` and names the missing characters; a chat bubble run uses the
-  `_MiniTalk` text node's own font type. See [README](README.en.md#font-setup). The redirection follows the MIT VFXEditor code at commit
+  character. `GlyphProbe` is release-safe and the first-run setup reads the game's font manager
+  to recommend Native story or Overlay; the Testing tab can still name the missing characters,
+  and a chat bubble run uses the `_MiniTalk` text node's own font type. See [README](README.en.md#font-setup). The redirection follows the MIT VFXEditor code at commit
   `8be61a5`; see `THIRD-PARTY-NOTICES.md`. The Chinese goes into the addon's `AtkValue` strings before
   the game lays the box out, so the game sizes the box for the translation, and the caller's own
   values are put back right after the refresh returns, so other readers of those values see English.
@@ -491,9 +493,9 @@ premature interface.
   prints both once per line so an in-game run can see what a long line does.
 - **Display language.** The Talk overlay shows Chinese only. When a line has no translation and
   `HideWhenNoTranslation` is off, it shows the English line instead. It never shows both languages
-  at once. Nameplates follow `TargetNameShowEnglish` and the item name surface follows
-  `ShowOriginal`; both put the English name with the Chinese name, in brackets on one line.
-  Selection dialogs have their own switch, `ShowInSelectionDialogs`, independent of Talk native mode.
+  at once. The Nameplates surface has Show English and the Items surface has Show English; both put
+  the English name with the Chinese name, in brackets on one line. Selection dialogs have their own
+  Selection mode, independent of Talk.
   The native Talk name field shows the Chinese name with the English name in brackets, the same
   string the overlay uses. A masked name such as `???` stays masked.
 - **Selection dialog layout.** A selection dialog is laid out for the line count of the English
@@ -501,7 +503,7 @@ premature interface.
   and writes it only when the joined line measures no wider or taller than the node the game sized
   for the English text. Otherwise the extra line can reach over whatever sits below the prompt,
   such as the item icon in an exchange dialog.
-- **Native item names.** `ItemNameNativeMode` writes the Chinese name into the game's own item
+- **Native item names.** The Items surface mode `InGameText` writes the Chinese name into the game's own item
   tooltip (`ItemDetail`, field `ItemNameText`) instead of drawing the overlay. It needs a CJK game
   font.
   The name is written on `HoveredItemChanged` and again on the tooltip addon's `PostSetup` and
@@ -518,7 +520,7 @@ premature interface.
   and the restore puts them back, so the English name returns to the exact place it was drawn
   before. The saved English name goes back when the setting is turned off; `PostHide` and
   `PreFinalize` drop it instead, because the node may already belong to another addon.
-- **Chat bubbles.** `ShowInChatBubbles` puts Chinese into the game's own bubbles above NPCs. It needs
+- **Chat bubbles.** The Chat bubbles surface mode `InGameText` puts Chinese into the game's own bubbles above NPCs. It needs
   a CJK game font and is off by default while the bubble layout is checked in game. A yell bubble
   (`NpcYell` with the balloon flag) is translated before the game measures it, by hooking
   `NpcYellBalloon.OpenBalloon`, so the game sizes the bubble; `RecentBubbleTexts` lets the
@@ -542,7 +544,7 @@ premature interface.
   restore plus the rewrite that follows rebuilds the node's font cache, which hitches every time a
   bubble appears or vanishes. Bubbles have no speaker name, so nothing here uses the name lookup. A yell with only the battle talk flag is left alone,
   so the bubble and battle talk surfaces never both write one line.
-- **Battle talk.** `ShowInBattleTalk` puts Chinese into the game's own battle talk box: boss shouts
+- **Battle talk.** The Battle talk surface mode `InGameText` puts Chinese into the game's own battle talk box: boss shouts
   from `NpcYell` with the battle talk flag, dungeon narration from `InstanceContentTextData`, and duty
   NPC lines from `ContentTalk`. It needs a CJK game font and is off by default. The three `UIModule` show
   functions are hooked through the virtual table (indices 198, 199, 201) and the name and text pointers
@@ -551,7 +553,7 @@ premature interface.
   game copies the strings, but a late copy must not read freed memory. A yell with both the balloon and
   the battle talk flag is written by both handlers, once per surface, so keep the two flag checks apart.
   Turning the switch off mid-line leaves that line Chinese until its box hides.
-- **Native nameplates.** `ShowTargetName` puts Chinese names into the game's own nameplates above
+- **Native nameplates.** The Nameplates surface mode `InGameText` puts Chinese names into the game's own nameplates above
   every visible NPC or object, such as a summoning bell, company chest, or door, not only the
   target. It needs a CJK game font and nameplates visible in the game settings. The names change
   through Dalamud's nameplate API

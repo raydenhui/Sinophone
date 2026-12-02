@@ -160,8 +160,8 @@ not how much game text has a translation.
 
 Current measured scope:
 
-- `Sinophone` + `Sinophone.Native`: **81.3% line / 72.6% branch**.
-- `Sinophone` alone: **80.5% line / 73.3% branch**.
+- `Sinophone` + `Sinophone.Native`: **81.3% line / 72.7% branch**.
+- `Sinophone` alone: **80.6% line / 73.5% branch**.
 - `Sinophone.Native` alone: **86.3% line / 69.6% branch**.
 - The new display model: **99.0% line / 95.4% branch**.
 
@@ -236,8 +236,9 @@ Results sub-tab draws the last run as a table; hover a detail cell to see every 
 
 **What is compiled where.** The harness core is always compiled, so `Test.ps1` covers it: the
 case model, the settle rule, the checks, the run schedule, the session, the report, the revert
-tracker, and the tab's own state. The engine half — the drivers, the bubble and Talk surfaces, the
-glyph probe, and the screenshot capture — is behind `SINOPHONE_TESTING`. A Debug build defines it
+tracker, and the tab's own state. `GlyphProbe` is also always compiled because first-run uses it.
+The engine half — the drivers, the bubble and Talk surfaces, and the screenshot capture — is behind
+`SINOPHONE_TESTING`. A Debug build defines it
 and a release build does not, so a released DLL holds none of that code. A release build can opt
 in with `dotnet build -c Release -p:IncludeTesting=true`. CI runs that build after the tests, so
 the engine half is at least compiled on every pull request even though a run needs the game.
