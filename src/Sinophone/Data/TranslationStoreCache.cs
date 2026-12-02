@@ -102,7 +102,9 @@ public sealed partial class TranslationStore
     /// </summary>
     internal static void SaveCache(string path, string key, TranslationStore store, PluginLog log)
     {
-        var temporary = path + ".tmp";
+        // A settings change can start a new build before the old one finishes. A unique
+        // temporary name keeps the two saves from deleting each other's file.
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
         try
         {
@@ -134,9 +136,10 @@ public sealed partial class TranslationStore
             if (File.Exists(path))
                 File.Delete(path);
         }
-        catch (IOException)
+        catch (Exception)
         {
-            // A leftover temporary file is harmless; the next save overwrites it.
+            // A leftover temporary file is harmless; the next save overwrites it. This runs
+            // inside the save's catch block, so it must not throw and fault the index build.
         }
     }
 

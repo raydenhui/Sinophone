@@ -122,11 +122,44 @@ internal sealed class ScriptIndex
         var narrowed = candidates;
 
         var words = SpeakerWords(speakerName);
+        var narrowedBySpeaker = false;
         if (words.Length > 0)
         {
             var spoken = candidates.FindAll(candidate => CandidateIsSpokenBy(candidate, words));
             if (spoken.Count > 0)
+            {
                 narrowed = spoken;
+                narrowedBySpeaker = true;
+            }
+        }
+
+        if (narrowed.Count == 1)
+        {
+            trace?.Step("text.ambiguous", "hit", "one candidate");
+            stored = narrowed[0].Display;
+            log.Debug(
+                "Dialogue matched one of {Count} script lines that share a key, by speaker {Speaker}: {Keys}.",
+                candidates.Count, speakerName ?? string.Empty, Describe(narrowed[0]));
+            return true;
+        }
+
+        // The cutscene number comes from the game's own task, so it is stronger than a script
+        // hint. A hint can come from the fallback scan of every Lua handler, which may name a
+        // script that merely reuses the line.
+        var cutsceneId = context.CutsceneId;
+        if (cutsceneId != 0)
+        {
+            var match = OnlyMatch(narrowed, candidate => HoldsCutscene(candidate, cutsceneId));
+            if (match is not null)
+            {
+                trace?.Step("text.ambiguous", "hit", $"cutscene {cutsceneId}");
+                stored = match.Value.Display;
+                log.Debug(
+                    "Dialogue matched the cutscene {CutsceneId} line out of {Count} script lines " +
+                    "that share a key.",
+                    cutsceneId, narrowed.Count);
+                return true;
+            }
         }
 
         // The event script that produced a selection dialog is a stronger hint than the English
@@ -156,22 +189,6 @@ internal sealed class ScriptIndex
                 "Dialogue matched one of {Count} script lines that share a key, by speaker {Speaker}: {Keys}.",
                 candidates.Count, speakerName ?? string.Empty, Describe(narrowed[0]));
             return true;
-        }
-
-        var cutsceneId = context.CutsceneId;
-        if (cutsceneId != 0)
-        {
-            var match = OnlyMatch(narrowed, candidate => HoldsCutscene(candidate, cutsceneId));
-            if (match is not null)
-            {
-                trace?.Step("text.ambiguous", "hit", $"cutscene {cutsceneId}");
-                stored = match.Value.Display;
-                log.Debug(
-                    "Dialogue matched the cutscene {CutsceneId} line out of {Count} script lines " +
-                    "that share a key.",
-                    cutsceneId, narrowed.Count);
-                return true;
-            }
         }
 
         if (MacroNormalizer.IsOnlySoundMarkers(key))
@@ -235,7 +252,12 @@ internal sealed class ScriptIndex
         // A cutscene can hold two versions of one line for different player progress, with the
         // same speaker and scene. No id on the addon says which branch is playing, and both are
         // from this scene, so use the first (default) branch instead of leaving the line English.
-        if (narrowed.Count > 1 && AllLinesInOneCutscene(narrowed, cutsceneId))
+        // The speaker has to be known: two NPCs in one cutscene can share an English line
+        // with different Chinese, and the addon exposes no branch flag to tell them apart.
+        // The live name is not always present, so the dump key's speaker token can stand in.
+        if (narrowed.Count > 1
+            && (narrowedBySpeaker || SharesSpeakerToken(narrowed))
+            && AllLinesInOneCutscene(narrowed, cutsceneId))
         {
             trace?.Step("text.ambiguous", "hit", "branch line");
             stored = narrowed[0].Display;
@@ -448,6 +470,89 @@ internal sealed class ScriptIndex
         return tokens.Count == 0 ? [] : tokens.ToArray();
     }
 
+    /// <summary>
+    /// True when every candidate's dump key names the same speaker. Used for the branch
+    /// fallback when the addon gave no speaker name. Two NPCs in one cutscene must not be
+    /// treated as one branch just because their keys share the scene.
+    /// </summary>
+    private static bool SharesSpeakerToken(List<ScriptCandidate> candidates)
+    {
+        string? speaker = null;
+        foreach (var candidate in candidates)
+        {
+            string? candidateSpeaker = null;
+            foreach (var key in candidate.Keys)
+            {
+                candidateSpeaker = ScriptSpeakerToken(key);
+                if (candidateSpeaker is not null)
+                    break;
+            }
+
+            if (candidateSpeaker is null)
+                return false;
+
+            if (speaker is null)
+                speaker = candidateSpeaker;
+            else if (!string.Equals(speaker, candidateSpeaker, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+
+        return speaker is not null;
+    }
+
+    /// <summary>
+    /// The speaker token in a dump key, or null when the key names none. The key grammar is
+    /// <c>TEXT_&lt;script&gt;_&lt;number&gt;_&lt;speaker&gt;_...</c>, but a cutscene key has a
+    /// second number and a quest key can end in line-number suffixes. Scan from the right,
+    /// skip pure numbers, and stop before the script name at index 1.
+    /// </summary>
+    private static string? ScriptSpeakerToken(string? scriptKey)
+    {
+        if (string.IsNullOrEmpty(scriptKey))
+            return null;
+
+        var parts = scriptKey.Split('_');
+        for (var i = parts.Length - 1; i >= 2; i--)
+        {
+            var part = parts[i];
+            if (part.Length == 0 || AllDigits(part))
+                continue;
+
+            if (part.Length < 4 || AnyDigit(part))
+                return null;
+
+            return part.ToUpperInvariant() switch
+            {
+                "SYSTEM" or "VOICE" or "NONE" => null,
+                var speaker => speaker,
+            };
+        }
+
+        return null;
+
+        static bool AllDigits(string value)
+        {
+            foreach (var character in value)
+            {
+                if (!char.IsDigit(character))
+                    return false;
+            }
+
+            return true;
+        }
+
+        static bool AnyDigit(string value)
+        {
+            foreach (var character in value)
+            {
+                if (char.IsDigit(character))
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
     private static bool AllLinesInOneCutscene(List<ScriptCandidate> candidates, uint cutsceneId)
     {
         if (cutsceneId != 0)
@@ -476,6 +581,15 @@ internal sealed class ScriptIndex
     {
         if (candidates.Count < 2)
             return false;
+
+        // CleanForDisplay resolves a conditional to its first branch. Two lines that
+        // differ in another branch would then look identical, so they are not a safe
+        // punctuation-only match.
+        if (candidates.Exists(candidate => ConditionalText.HasConditional(candidate.Display)
+                                           || MacroNormalizer.HasObjectParameter(candidate.Display)))
+        {
+            return false;
+        }
 
         var first = TextWithoutPunctuation(candidates[0].Display);
         if (first.Length == 0)

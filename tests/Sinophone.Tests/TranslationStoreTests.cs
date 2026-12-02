@@ -2800,4 +2800,81 @@ public class TranslationStoreTests
         {
         }
     }
+
+    [Fact]
+    public void TryGetDialogue_UsesScriptKey_WhenTheLineHoldsTheFullPlayerName()
+    {
+        var scripts = ScriptsWithKeys(
+            ("TEXT_TEST_000_1", "Player Player, look.", "看这里。"));
+        var artifacts = Artifacts(null, Artifact("TC", scripts));
+        var store = TranslationStore.Load(
+            [],
+            ChineseVariant.Traditional,
+            false,
+            artifacts,
+            new FakePluginLog(),
+            playerName: () => "Alice Rivers");
+
+        Assert.NotNull(store);
+        var context = new DialogueContext(ScriptKeys: ["TEXT_TEST_000_1"]);
+        Assert.True(store.TryGetDialogue("Alice Rivers, look.", in context, out var chinese));
+        Assert.Equal("看这里。", chinese);
+    }
+
+    [Fact]
+    public void TryGetDialogue_ReturnsFalse_WhenTheResolvedDisplayIsEmpty()
+    {
+        var artifacts = Artifacts(
+            null,
+            Artifact("TC", Scripts(("Hello.", "<Highlight>ObjectParameter(1)</Highlight>"))));
+
+        var store = TranslationStore.Load([], ChineseVariant.Traditional, false, artifacts, new FakePluginLog());
+
+        Assert.NotNull(store);
+        Assert.False(store.TryGetDialogue("Hello.", out _));
+    }
+
+    [Fact]
+    public void Load_ReportsTheVariantThatActuallyLoaded_WhenOnlyTheFallbackExists()
+    {
+        var descriptor = TalkSheet((1, "Hello there."));
+        var artifacts = Artifacts(
+            Artifact("CN", (SheetName, FieldName, 1, "简体")),
+            null);
+
+        var store = Load(descriptor, ChineseVariant.Traditional, true, artifacts);
+
+        Assert.NotNull(store);
+        Assert.Equal(ChineseVariant.Simplified, store.PrimaryVariant);
+        Assert.False(store.UsedFallback);
+        Assert.True(store.TryGetDialogue("Hello there.", out var chinese));
+        Assert.Equal("简体", chinese);
+    }
+
+    [Fact]
+    public void TryTranslate_ConvertsAddonTemplateText()
+    {
+        var descriptor = new FakeSheetDescriptor("Addon", "Text", false,
+            new Dictionary<uint, string[]>
+            {
+                [6413] = ["Prepare the bed with  and ?"],
+            });
+        var artifacts = Artifacts(
+            Artifact("CN", ("Addon", "Text", 6413,
+                "确定要将<Sheet(Item,IntegerParameter(2),0)/>种植在<Sheet(Item,IntegerParameter(1),0)/>中吗？")),
+            null);
+        var store = TranslationStore.Load(
+            [descriptor], ChineseVariant.Simplified, false, artifacts, new FakePluginLog());
+
+        Assert.NotNull(store);
+        Assert.True(SelectionPromptText.TryTranslate(
+            store,
+            "Prepare the bed with a bag of grade 3 Thanalan topsoil and a bag of voidrake seeds?",
+            default,
+            null,
+            out var chinese,
+            conversion: ChineseConversion.SimplifiedToTraditional));
+        Assert.Contains("確定要將", chinese);
+        Assert.Contains("種植", chinese);
+    }
 }
