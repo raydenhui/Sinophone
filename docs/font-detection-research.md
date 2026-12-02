@@ -8,7 +8,11 @@ Date: 2026-12-01. Scope: the first-run check that tells a user whether the game 
 `AtkStage.Instance()->AtkFontManager` and calls `GetGlyph` on a font set. It returns the number of
 missing characters, or `-1` when the manager cannot be read.
 
-It is now compiled in release and used by the first-run setup.
+It is compiled in release. Nothing in a release build calls it any more: the first-run setup stopped
+running the check on 2026-12-02, because a font mod can supply the glyphs after the game builds its
+font sets, so a wrong answer turned the native profiles off for a user who had the font installed.
+The setup now asks the user to pick a profile and shows one hint that native modes need a Chinese
+game font. The dev Testing tab still uses the probe.
 
 The class uses:
 
@@ -62,6 +66,10 @@ larger change. The sample can use an existing safe addon or a temporary text nod
 plugin's own native window if that is proven safe in game.
 
 ## Recommended flow
+
+Not implemented. The first-run setup does not run the check; the user picks the profile and the
+window only states that native modes need a Chinese game font. The steps below are kept as the
+record of what a check would have to do if it came back.
 
 1. Run the glyph check after login.
 2. If the result is `0` missing, mark the font as working.

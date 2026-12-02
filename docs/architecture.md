@@ -78,7 +78,7 @@ src/Sinophone/
   UI/
     OverlayWindow.cs      The translation overlay.
     ItemNameWindow.cs     Small window above the cursor with the hovered item's Chinese name.
-    FirstRunWindow.cs     First-run profile, font check, and setup entry point.
+    FirstRunWindow.cs     First-run profile and setup entry point.
     ConfigWindow.cs       Settings window: tabs that are not a surface, and small widgets.
     ConfigWindow.Components.cs  Per-surface mode selectors and story policy.
     ConfigWindow.NativeUi.cs    The page service, pack, and raw-source tab.
@@ -258,8 +258,8 @@ defines `SINOPHONE_TESTING` and Dalamud loaded the plugin as a dev plugin.
   here, not in the draw code.
 - **`SINOPHONE_TESTING` only:** `HarnessHost`, the surface drivers, `TalkHarnessSurface`,
   `ChatBubbleHarness`, and `HarnessCapture`. A release DLL holds none of it.
-- **Release-safe diagnostic:** `GlyphProbe` is compiled in release and used by the first-run font
-  check.
+- **Release-safe diagnostic:** `GlyphProbe` is compiled in release, but only the dev testing tab
+  and the harnesses call it.
 - **Probes:** `NativeTextProbe` and `TalkContextProbe`, on their own sub-tabs.
 - **Failure recording:** `FailureCase`, `FailureTrace`, and `FailureRecorder` are always compiled;
   only `Plugin.CreateFailureRecorder` is inside `SINOPHONE_TESTING`, so a release build never
@@ -461,10 +461,10 @@ know leaves the English line in place.
   placed. Re-confirm with the `Native text` sub-tab of the Testing tab (testing builds only)
   before changing either constant.
 - The game's font has no complete Chinese glyph set. Without a font pack or a mod the line shows
-  the missing-glyph character, so the settings section warns and links the README font setup.
-  `GlyphProbe` now compiles in release and the first-run setup reads the game's font manager to
-  recommend Native story or Overlay. The Testing tab can still list the missing characters in a
-  dev build.
+  the missing-glyph character, so the settings section warns and links the README font setup. The
+  first-run setup does not test the font: the user picks a profile, because a mod can supply the
+  font after the game builds its font sets. The Testing tab can still list the missing characters
+  in a dev build.
 - A write saves the game's text, colors, flags, and node size for that node first. `RestoreAll`
   puts them back when the setting is turned off and on plugin unload. A second write must not save
   Chinese as the original, so the writer only saves when the node does not already hold text this

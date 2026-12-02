@@ -82,8 +82,8 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
 
 - [ ] Every surface has an Off/Auto/Game pages/Native text/Overlay choice where the mode exists.
 - [ ] Story pages: Auto, All, None, with the first release defaulting to All.
-- [ ] First-run setup: Native story, Native text, and Overlay profiles; the font check recommends
-      Native story only when the glyph check passes.
+- [ ] First-run setup: Native story, Native text, and Overlay profiles; the user picks one. The
+      setup does not test the font.
 - [ ] Sensitive sheets: Selection, Item, Nameplates, Action, and Map stay on text or overlay unless
       the user enables the advanced page warning.
 - [ ] Restart notice appears for story/page changes and not for text/overlay changes.

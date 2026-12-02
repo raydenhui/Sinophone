@@ -563,9 +563,10 @@ General tab is split into **Translation**, **Appearance**, and **Game font** sub
    `LoadSync: true`. At the default stage the plugin loads about ten seconds after boot, long after
    the client has read its fonts.
 8. **Check the font.** `GlyphProbe` asks the game's font manager whether it has a glyph for each
-   character. The release first-run setup uses it to recommend Native story or Overlay. The Testing
-   tab can still name the missing characters; a chat bubble case reads the `_MiniTalk` text node's
-   font type.
+   character. The Testing tab names the missing characters in a dev build. A release build does not
+   test the font: the first-run setup leaves the profile choice to the user, because a font mod can
+   supply the glyphs after the game builds its font sets. A chat bubble case reads the `_MiniTalk`
+   text node's font type.
 
 The plugin ships no font data: the pack stays the user's file. The file redirection follows the MIT
 VFXEditor code at commit `8be61a5` and Penumbra's resource loader; the texture path follows
