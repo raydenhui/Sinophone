@@ -629,6 +629,7 @@ public sealed class Plugin : IDalamudPlugin
         AdvanceStoreLoad();
         AnnounceUpdateResult();
         _nativePageService.Tick();
+        _fontReplacement.WatchPenumbra();
 
         var nativeServing = NativeUiRuntime.Serving;
         if (nativeServing != _nativeWasServing)

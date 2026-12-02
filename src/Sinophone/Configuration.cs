@@ -91,6 +91,13 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Set after the first-run setup is applied. A fresh config is false.</summary>
     public bool FirstRunCompleted { get; set; }
 
+    /// <summary>
+    /// True when a font mod replaced the game font on the last run. The load-time check runs
+    /// before Penumbra registers its IPC, so the answer is kept for the next start, where it stops
+    /// a second replacement from mixing two font sets.
+    /// </summary>
+    public bool PenumbraSuppliesFonts { get; set; }
+
     /// <summary>Saved preference for the Talk surface.</summary>
     public SurfacePreference TalkSettings { get; set; } = new();
 

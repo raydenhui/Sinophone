@@ -141,3 +141,11 @@ skipping the check.
 
 - [Text coverage](text-coverage.md) for which sheets supply the text.
 - `docs/` is for checklists and coverage notes; keep steps out of the code comments.
+
+## Font ownership
+
+Two font replacements on one install mix two atlases and glyph tables, and some text then draws as
+the missing-glyph mark (`-` or `=`). The load-time Penumbra check runs before Penumbra registers, so
+`FontReplacementService.WatchPenumbra` asks again after load, backs off while nothing of ours has
+been served, and keeps the answer in `Configuration.PenumbraSuppliesFonts` for the next start. A run
+that shows stray `-` or `=` marks should report the font status line first.
