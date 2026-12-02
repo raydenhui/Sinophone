@@ -451,8 +451,8 @@ lookup keys, not a promise that a key is reachable at runtime.
   miss; see the note in `docs/architecture.md`.
 - Glyph check: `AtkStage.Instance()->AtkFontManager->FontSets[(int)fontType]`, `PickFont(false)`,
   then `GetGlyph(codepoint, font)`. A null glyph is the missing-glyph character. This is a strong
-  hint, not proof; a font can hold a glyph the game still refuses to draw. Dev builds only
-  (`GlyphProbe`, behind `SINOPHONE_TESTING`).
+  hint, not proof; a font can hold a glyph the game still refuses to draw. `GlyphProbe` is
+  compiled in release and used by the first-run font check.
 
 ## 8. `AtkValue` macros and the English line
 

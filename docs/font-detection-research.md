@@ -8,7 +8,7 @@ Date: 2026-12-01. Scope: the first-run check that tells a user whether the game 
 `AtkStage.Instance()->AtkFontManager` and calls `GetGlyph` on a font set. It returns the number of
 missing characters, or `-1` when the manager cannot be read.
 
-It is compiled only under `SINOPHONE_TESTING`. A release build does not contain it today.
+It is now compiled in release and used by the first-run setup.
 
 The class uses:
 
@@ -73,8 +73,7 @@ plugin's own native window if that is proven safe in game.
 
 ## Remaining work
 
-- Move `GlyphProbe` to an always-compiled file, or wrap only the risky reads.
-- Test it in a release build on a stock font and on a replaced font.
+- Test the release check on a stock font and on a replaced font in game.
 - Decide whether the release check can use `AtkStage` before the first addon exists. If not, delay
   the check until the user opens the settings or first-run window.
 - Choose the surface for the native sample. Do not use the plugin's ImGui font as proof.

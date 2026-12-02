@@ -58,13 +58,26 @@ src/Sinophone/
     SimplifiedChineseStrings.cs   Simplified Chinese table.
     TraditionalChineseStrings.cs  Traditional Chinese table.
     JapaneseStrings.cs    Japanese table.
+  Display/
+    SurfaceModel.cs       Surface, mode, story-policy, preference, and decision types.
+    SurfaceRegistry.cs    What each surface supports and which page component it owns.
+    DisplayModeResolver.cs Picks Page, InGameText, Overlay, or Off.
+    FirstRunProfiles.cs   Native story, Native text, and Overlay setup profiles.
+    ConfigurationMigration.cs Maps config version 4 fields to surface preferences.
   UI/
     OverlayWindow.cs      The translation overlay.
     ItemNameWindow.cs     Small window above the cursor with the hovered item's Chinese name.
+    FirstRunWindow.cs     First-run profile, font check, and setup entry point.
     ConfigWindow.cs       Settings window: tabs that are not a surface, and small widgets.
-    ConfigWindow.Components.cs  The component tabs, one per surface.
+    ConfigWindow.Components.cs  Per-surface mode selectors and story policy.
     ConfigWindow.Testing.cs     The dev-only testing tab and its run controls.
     FontManager.cs        CJK font loading and font atlas rebuilds.
+  NativeUi/
+    NativePageService.cs  Prepares and serves page caches; owns the file redirect.
+    NativePackStore.cs    Loads the selected and fallback native packs.
+    NativeRawDataStore.cs Downloads and keeps the ixion raw source.
+    NativeUiPolicy.cs     Page requests, runtime claims, and sheet rules.
+    GameFileRedirectHook.cs Points the game's file reader at prepared pages.
 tools/Sinophone.DataPrep/
   Program.cs              CSV -> gzipped JSON converter.
   ScriptDump.cs           Reads the script dumps under custom/, cut_scene/, and the rest.
@@ -230,7 +243,9 @@ defines `SINOPHONE_TESTING` and Dalamud loaded the plugin as a dev plugin.
   These carry no game types, so `Test.ps1` covers them against a Release build. Put every rule
   here, not in the draw code.
 - **`SINOPHONE_TESTING` only:** `HarnessHost`, the surface drivers, `TalkHarnessSurface`,
-  `ChatBubbleHarness`, `GlyphProbe`, and `HarnessCapture`. A release DLL holds none of it.
+  `ChatBubbleHarness`, and `HarnessCapture`. A release DLL holds none of it.
+- **Release-safe diagnostic:** `GlyphProbe` is compiled in release and used by the first-run font
+  check.
 - **Probes:** `NativeTextProbe` and `TalkContextProbe`, on their own sub-tabs.
 - **Failure recording:** `FailureCase`, `FailureTrace`, and `FailureRecorder` are always compiled;
   only `Plugin.CreateFailureRecorder` is inside `SINOPHONE_TESTING`, so a release build never
@@ -292,6 +307,7 @@ saves the config:
 | 2 | Selection dialogs stop following `NativeTextMode`; the old value is kept. |
 | 3 | A dev build turns every component on once. |
 | 4 | Subtitles get their own `SubtitleNativeTextMode`, seeded from `NativeTextMode`. |
+| 5 | Per-surface booleans migrate to `SurfacePreference` modes, `StoryPages`, and `PageSensitiveSheets`. |
 
 The font replacement's old single-path fields (`BuiltInFontEnabled`, `BuiltInFontPackPath`) are not
 versioned. `FontReplacementService.MigrateLegacySelection` imports the `.ttmp2` (or adopts the old
@@ -300,11 +316,12 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 
 ### Native text mode
 
-Alpha and off by default. `Configuration.NativeTextMode` switches the Talk dialog from the
-overlay to the game's own box, and `Configuration.SubtitleNativeTextMode` switches the cutscene
-subtitle band (`TalkSubtitle`). Both tabs label this **Native (game's own windows)** and warn that
-a CJK game font is required. Subtitles also have their own overlay width and position settings, always
-anchored to the bottom line when text grows.
+The Components tab sets a mode for each surface. `TranslationSurface.Talk` mode `InGameText`
+writes into the Talk box; mode `Overlay` keeps the plugin window. `TranslationSurface.Subtitle`
+uses the same `InGameText`/`Overlay` choice for `TalkSubtitle`. The first-run **Native story**
+profile selects `NativePage` for story surfaces and `InGameText` for the sensitive UI surfaces.
+Native modes warn that a CJK game font is required. Subtitles also have their own overlay width and
+position settings, always anchored to the bottom line when text grows.
 
 The Chinese goes in before the game lays the window out. `TalkHandler` hooks each addon's own
 `OnSetup` and `OnRefresh` (from that addon's `VirtualTable`) and replaces the English strings in the
@@ -378,7 +395,7 @@ the same fight that damaged the nameplate bake atlas.
 
 The selection dialogs (`SelectYesno`, `SelectString`, `SelectIconString`,
 `SelectOk`, and `CutSceneSelectString`) have their own switch,
-`Configuration.ShowInSelectionDialogs`, independent of Talk. Their handler
+`TranslationSurface.Selection` mode `InGameText`, independent of Talk. Their handler
 walks the addon's text nodes, looks each visible string up in the store, and
 writes the Chinese back into the same node. There is no overlay for these
 surfaces. `IsSelectionDialogEnabled` selects which of the five dialogs are
@@ -430,10 +447,10 @@ know leaves the English line in place.
   placed. Re-confirm with the `Native text` sub-tab of the Testing tab (testing builds only)
   before changing either constant.
 - The game's font has no complete Chinese glyph set. Without a font pack or a mod the line shows
-  the missing-glyph character, so the settings section warns and links the README font setup. A
-  release build cannot tell whether the font it writes with can draw the characters. A dev build
-  can: `GlyphProbe` reads the game's font manager, and the Testing tab reports the characters a
-  loaded font has no glyph for.
+  the missing-glyph character, so the settings section warns and links the README font setup.
+  `GlyphProbe` now compiles in release and the first-run setup reads the game's font manager to
+  recommend Native story or Overlay. The Testing tab can still list the missing characters in a
+  dev build.
 - A write saves the game's text, colors, flags, and node size for that node first. `RestoreAll`
   puts them back when the setting is turned off and on plugin unload. A second write must not save
   Chinese as the original, so the writer only saves when the node does not already hold text this
@@ -514,7 +531,7 @@ one long column does not hold every setting.
 
 ### Chat bubbles
 
-`Configuration.ShowInChatBubbles` turns on chat bubble translation. Alpha and off by default, because
+`TranslationSurface.ChatBubbles` mode `InGameText` turns on chat bubble translation. It needs
 the Chinese goes into the game's own bubble and needs a Chinese font. `ChatBubbleHandler` covers the two
 things that feed the `_MiniTalk` addon:
 
@@ -573,8 +590,8 @@ English text; there is no overlay for this surface.
 
 ### Battle talk
 
-`Configuration.ShowInBattleTalk` turns on battle talk: the large line a boss, dungeon narration, or a
-duty NPC shows near the top of the screen. Alpha and off by default, because it needs a Chinese font.
+`TranslationSurface.BattleTalk` mode `InGameText` turns on battle talk: the large line a boss,
+dungeon narration, or a duty NPC shows near the top of the screen. It needs a Chinese font.
 The surface is named **Battle talk** in the components tab, next to the font setup link.
 
 The game shows the line through three virtual functions on `UIModule`: `ShowBattleTalk`,
@@ -607,9 +624,9 @@ Chinese until its box hides; the next line is English.
 
 ### Native nameplates
 
-`Configuration.ShowTargetName` turns on name translation in the game's own nameplates. Every
-visible nameplate is translated, not only the target. This covers NPCs and objects such as a
-summoning bell, company chest, or door. `NamePlateNameWriter` replaces each plate's name through
+`TranslationSurface.Nameplates` mode `InGameText` turns on name translation in the game's own
+nameplates. Every visible nameplate is translated, not only the target. This covers NPCs and objects
+such as a summoning bell, company chest, or door. `NamePlateNameWriter` replaces each plate's name through
 Dalamud's nameplate API (`INamePlateGui.OnNamePlateUpdate`). It is the only surface for these
 names: there is no overlay window for them.
 
@@ -636,12 +653,12 @@ names: there is no overlay window for them.
 ### Item names
 
 `ItemNameHandler` reads the item under the mouse and shows its Chinese name in one of two modes.
-`ItemNameNativeMode` picks the mode. The English name comes from `Item`; the store's name lookup
-gives the Chinese.
+`TranslationSurface.Items` mode picks the output. The English name comes from `Item`; the store's
+name lookup gives the Chinese.
 
-- **Overlay** (default). `ItemNameWindow` draws the name above the cursor, so the tooltip stays
-  as the game drew it.
-- **Native.** The handler writes the name into the game's own tooltip: `ItemDetail`, field
+- **Overlay.** `ItemNameWindow` draws the name above the cursor, so the tooltip stays as the game
+  drew it.
+- **Native text.** The handler writes the name into the game's own tooltip: `ItemDetail`, field
   `ItemNameText`. The game then draws the Chinese with its own font, size, and color, so a font
   mod is required. The write goes through `NativeTextWriter`, the same path the selection dialogs
   use, so the English name is saved and can be put back.
@@ -671,9 +688,9 @@ gives the Chinese.
 - The node address is checked against the live addon before a restore, so a stale address is never
   written.
 
-`ShowOriginal` puts the English name in brackets after the Chinese name, the same shape the
-nameplates use; off shows Chinese only. The overlay keeps the name on one line. Native mode moves
-the English name to a second line when both names are too wide for the tooltip.
+`TranslationSurface.Items` Show English puts the English name in brackets after the Chinese name,
+the same shape the nameplates use; off shows Chinese only. The overlay keeps the name on one line.
+Native mode moves the English name to a second line when both names are too wide for the tooltip.
 
 ### Runtime data updates
 
@@ -780,10 +797,12 @@ builder converts fallback text to the selected script. See
 settings groups to sheets and tells a handler when the native page owns a surface. Existing
 handlers still work when the pack is missing or preparation fails.
 
-`src/Sinophone/Display` is the new surface model. `SurfaceRegistry` declares what each surface can
-do, `DisplayModeResolver` picks Page, InGameText, Overlay, or Off, and `StoryPagePolicy` decides
-whether story pages may be replaced. Configuration version 5 stores one `SurfacePreference` per
-surface and maps the old per-surface booleans in `ConfigurationMigration`.
+`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares what each surface can do,
+`DisplayModeResolver` picks Page, InGameText, Overlay, or Off, and `StoryPagePolicy` decides whether
+story pages may be replaced. Configuration version 5 stores one `SurfacePreference` per surface and
+maps the old per-surface booleans in `ConfigurationMigration`. The first release uses
+`StoryPages = All`: story pages are replaced, while sensitive UI, name, item, action, and map sheets
+stay on text or overlay. The Compatibility profile is a later option.
 
 `NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`

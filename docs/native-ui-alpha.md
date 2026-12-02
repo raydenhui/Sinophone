@@ -1,7 +1,8 @@
 # Native UI alpha
 
-Status: design for the alpha. The work lives on `probe/native-ui`, which only accepts pull
-requests. Nothing here ships on `main` until the alpha gates pass.
+Status: implementation on `probe/native-ui`, which only accepts pull requests. Nothing here ships
+on `main` until the alpha gates pass. The first release pages all story content and keeps sensitive
+UI, name, item, action, and map sheets on text or overlay.
 
 This feature moves translation from the Sinophone overlay into the game's own UI. The game draws
 Chinese because it reads a patched sheet page, not because a handler wrote over a node. Overlays
@@ -11,18 +12,21 @@ stay for the surfaces where the layout must stay under our control, such as Talk
 
 - The feature is part of the existing plugin, in an internal `Sinophone.Native` library. It is not
   a second plugin.
-- Talk uses native text by default. Most lines do not need both languages. The overlay stays an
-  option for users who want to keep the game's own prompt text and the translation above it.
+- The first release uses native pages for story. The native text and overlay paths stay available
+  per surface and as fallback. The overlay stays an option for users who want the plugin window.
 - A short name shows Chinese first and English in brackets on one line: `中文 (English)`. Item
   tooltips use the same string on the line the tooltip already draws. This matches what the
   current handlers show.
-- Other plugins read the original English by default. The game UI can be Chinese; Lumina is not
-  shadowed.
-- Story surfaces come first. Journal, quest text, Talk, subtitles, selection, and battle talk are
-  the alpha targets.
+- Sensitive sheets stay on text or overlay, so other plugins keep reading the original values.
+  Page replacement changes the sheet for every reader. A Compatibility profile for script pages is
+  planned after full story coverage is verified.
+- Story surfaces come first: static Talk sheets, script pages, battle talk, and chat bubbles. The
+  first release uses `StoryPages = All`.
 - Text-only first. Replacing ULD layouts is a later phase.
 - Both CN and TC packs are built from the start.
 - The native pack is a separate download. It is prepared before a restart.
+- First run opens a setup window with Native story, Native text, and Overlay profiles, and a font
+  check. `/sinophone setup` and the General-tab button reopen it.
 
 ## Why an internal library, not a second plugin
 
@@ -353,7 +357,8 @@ Overlay; `/sinophone setup` and the General tab button reopen it.
 - In game, the probe builds the `DefaultTalk` pages from the live target EXH/EXD, the read log
   shows the game reading `.exd` files, and the served page draws Chinese after a restart. If the
   file hook cannot serve a page, the result is recorded and Phase B stops at the probe; the
-  row-id handler path is still useful. The complete in-game checklist is on issue #261.
+  row-id handler path is still useful. The complete in-game checklist is in
+  [release-1.0-checklist.md](release-1.0-checklist.md) and issue #288.
 
 ## Phase B outline
 

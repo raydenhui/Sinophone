@@ -10,8 +10,10 @@ The 1.0.0 definition, in the project's own words:
 - The configuration is complete and lets a player shape the display.
 - The major text that carries quest and game-story content has a translation component.
 
-Status: in progress. Scope reviewed 2026-11-27 against the code. Coverage numbers below come from
-the TC artifact and the coverage run of 2026-11-30 against the current `data` release.
+Status: in progress. Scope reviewed 2026-12-02 against the code. Coverage numbers below come from
+the TC artifact and the coverage run of 2026-11-30 against the current `data` release. The native
+display pipeline is on `probe/native-ui`; the first release pages all story content and keeps
+sensitive UI, name, item, action, and map sheets on text or overlay.
 
 ## 1. Story coverage
 
@@ -72,14 +74,19 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
 - [ ] Chat bubbles: yells and default balloons, short and long lines, several at once, and a bubble
       whose line has no translation.
 - [ ] Native "what other readers see" written per surface in
-      [translation-workflow.md](translation-workflow.md). No new per-surface setting: Talk keeps its
-      existing switch, the subtitle restores the caller's values, and the in-place surfaces restore
-      the game's text where they change it.
+      [translation-workflow.md](translation-workflow.md). Page mode changes the sheet for every
+      reader; text and overlay modes restore or leave the original. The Compatibility profile is a
+      later release, not a silent fallback.
 
 ## 3. Configuration
 
-- [ ] Every component has its own switch, and every surface that draws has colour, opacity, and
-      size control where it makes sense.
+- [ ] Every surface has an Off/Auto/Game pages/Native text/Overlay choice where the mode exists.
+- [ ] Story pages: Auto, All, None, with the first release defaulting to All.
+- [ ] First-run setup: Native story, Native text, and Overlay profiles; the font check recommends
+      Native story only when the glyph check passes.
+- [ ] Sensitive sheets: Selection, Item, Nameplates, Action, and Map stay on text or overlay unless
+      the user enables the advanced page warning.
+- [ ] Restart notice appears for story/page changes and not for text/overlay changes.
 - [ ] Overlay: position, lock, click-through, width, font size, custom font path, per-component
       appearance overrides.
 - [ ] Game font: add a `.ttmp2`, list/select/remove packs, select the game's original font, and
@@ -89,8 +96,9 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
 - [ ] Fresh-install audit: what a new player sees with no Chinese font, and with one. The defaults
       are part of the product, not an afterthought.
 - [ ] Config version and migrations documented: selection dialogs, the dev build's all-on switch,
-      the font pack list and selection plus the old single-path migration, and every field that
-      **Reset All** resets or preserves. Reset leaves a working install.
+      the surface preferences and story policy (version 5), the font pack list and selection plus
+      the old single-path migration, and every field that **Reset All** resets or preserves. Reset
+      leaves a working install.
 
 ## 4. Stability and performance
 
@@ -120,7 +128,9 @@ Stated here so they do not creep back into the gates:
 
 - **Runtime-built text** beyond the classes the coverage tool measures (player name, blank gap,
   client labels). Text with no source row stays English by design.
-- **Native menus, lists, and shops.** Whole-UI replacement is not this plugin's goal.
+- **Native menus, lists, and shops in the compatibility profile.** The first release can page
+  story and menus, but sensitive UI stations stay on text or overlay. Whole-UI replacement is not
+  the compatibility goal.
 - **Shipping font data.** The plugin can replace the game font from a pack the user already has;
   the pack is copied into the plugin config folder when it is added, and the plugin ships no font
   files. A pack built for the Chinese client is refused, because the global client never loads
