@@ -139,8 +139,12 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             return hook.Original(fileHandler, descriptor, priority, isSync);
         }
 
-        // The game's loose-file branch reads the path from FileInterface + 0x21, so point that at
-        // the descriptor's own FilePath. The path outlives this call; the interface does not.
+        // The game's loose-file branch reads the wide path at FileInterface + 0x21 and writes the
+        // loaded size at FileInterface + 8. Both must land in a buffer of ours: at
+        // FilePath - 0x21 the second write would land on the resource handle at +0x50 and corrupt
+        // its pointer, which crashed the file thread.
+        var interfaceChars = stackalloc char[FontReplacementService.InterfaceCharLength];
+
         Span<char> originalPath = stackalloc char[FontPackFiles.MaxLocalPathLength];
         FontReplacementService.CaptureDescriptor(
             descriptor,
@@ -150,7 +154,11 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
 
         try
         {
-            FontReplacementService.WriteUnpackedPathInDescriptor(descriptor, localPath);
+            FontReplacementService.WriteUnpackedPath(
+                descriptor,
+                localPath,
+                interfaceChars,
+                FontReplacementService.InterfaceCharLength);
 
             // Log before the read: a crash inside the served read would otherwise leave no record
             // of which page the file thread was given.

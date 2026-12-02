@@ -426,6 +426,11 @@ lookup keys, not a promise that a key is reachable at runtime.
      set `descriptor->FileInterface = (byte*)chars + 1` (so `+0x21` lands on an even `char`
      boundary), call `ReadFile`, and put the descriptor's mode, interface pointer and path back.
      The descriptor is `0x278` bytes; `ResourceHandle` is at `0x50`.
+     The interface buffer must be the caller's, never a pointer into the descriptor. The game's
+     loose-file branch writes the loaded size at `FileInterface + 8`; at `FilePath - 0x21` that
+     write lands on `ResourceHandle` at `+0x50`, overwrites its top byte, and the game's completion
+     call faults on the corrupted handle. Both redirects use the caller-frame buffer for this.
+     A page made this way crashed the file thread three times before the layout changed.
   3. Hook `CheckFileState` and `TextureResourceHandle.OnLoad` for the `.tex` files (Penumbra's
      `RsfService`). See below.
 - A local `.tex` does not load through `ReadFile` alone since Dawntrail. `TextureResourceHandle.OnLoad`
