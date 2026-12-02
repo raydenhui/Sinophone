@@ -772,7 +772,8 @@ public sealed class NativePageService : IDisposable
 
         var rules = NativeUiPolicy.EnabledRules(_configuration);
         var key = result.Key.Length == 0 ? BuildKey(rules) : result.Key;
-        Enable(key, new NativePageCache(CacheDirectory(key)), rules);
+        if (!Enable(key, new NativePageCache(CacheDirectory(key)), rules))
+            return;
 
         _log.Info("Native pages: prepared {Sheets} sheet(s), {Pages} page(s).", result.Sheets, result.Pages);
 
@@ -790,12 +791,12 @@ public sealed class NativePageService : IDisposable
         });
     }
 
-    private void Enable(string key, NativePageCache cache, IReadOnlyList<NativeSheetRule> rules)
+    private bool Enable(string key, NativePageCache cache, IReadOnlyList<NativeSheetRule> rules)
     {
         if (_hook is not null && _servingKey == key)
         {
             PublishStatus(rules, cache, serving: true);
-            return;
+            return true;
         }
 
         DisposeHook();
@@ -822,7 +823,7 @@ public sealed class NativePageService : IDisposable
                 Error = error,
                 CachePath = CacheDirectory(key),
             });
-            return;
+            return false;
         }
 
         _hook = hook;
@@ -844,7 +845,7 @@ public sealed class NativePageService : IDisposable
                 Message = "The prepared native page cache is incomplete. Prepare it again.",
                 Error = "The native page manifest is missing or unreadable.",
             });
-            return;
+            return false;
         }
 
         if (cache.CountFiles() < _servingManifest.Pages + 1)
@@ -862,7 +863,7 @@ public sealed class NativePageService : IDisposable
                 Message = "The prepared native page cache is incomplete. Prepare it again.",
                 Error = "A prepared page file is missing.",
             });
-            return;
+            return false;
         }
 
         var served = _servingManifest?.Components is { } names
@@ -877,6 +878,7 @@ public sealed class NativePageService : IDisposable
         NativeUiRuntime.Serving = true;
         _log.Info("Native pages: serving components {Components}.", string.Join(", ", served));
         PublishStatus(rules, cache, serving: true);
+        return true;
     }
 
     private void RetryPreparationLater()
