@@ -49,10 +49,7 @@ public sealed class InterfaceStrings
     public required string OpenSetup { get; init; }
     public required string FirstRunTitle { get; init; }
     public required string FirstRunIntro { get; init; }
-    public required string FirstRunCheckFont { get; init; }
-    public required string FirstRunFontOk { get; init; }
-    public required string FirstRunFontMissing { get; init; }
-    public required string FirstRunFontUnknown { get; init; }
+    public required string FirstRunFontHint { get; init; }
     public required string FirstRunNativeStory { get; init; }
     public required string FirstRunNativeStoryHint { get; init; }
     public required string FirstRunNativeText { get; init; }

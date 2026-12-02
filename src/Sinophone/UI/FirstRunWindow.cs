@@ -1,6 +1,4 @@
 using Action = System.Action;
-using FFXIVClientStructs.FFXIV.Component.GUI;
-using Sinophone.Diagnostics;
 using Sinophone.Display;
 
 namespace Sinophone.UI;
@@ -15,8 +13,6 @@ public sealed class FirstRunWindow : Window
     private readonly PluginLog _log;
     private readonly Action _applySettings;
     private FirstRunProfile _profile = FirstRunProfile.NativeStory;
-    private bool _checked;
-    private int _missing = -1;
 
     public FirstRunWindow(
         Configuration configuration,
@@ -41,7 +37,6 @@ public sealed class FirstRunWindow : Window
 
     public void Open()
     {
-        _checked = false;
         IsOpen = true;
         _log.Info("First-run setup opened.");
     }
@@ -54,21 +49,7 @@ public sealed class FirstRunWindow : Window
 
         var text = _text.Strings;
         ImGui.TextWrapped(text.FirstRunIntro);
-
-        Section(text.FirstRunCheckFont);
-        if (ImGui.Button($"{text.FirstRunCheckFont}###firstRunCheckFont"))
-            CheckFont();
-
-        if (!_checked)
-            CheckFont();
-
-        var message = _missing switch
-        {
-            0 => text.FirstRunFontOk,
-            > 0 => text.FirstRunFontMissing,
-            _ => text.FirstRunFontUnknown,
-        };
-        ImGui.TextColored(_missing == 0 ? new Vector4(0.45f, 0.9f, 0.55f, 1f) : new Vector4(1f, 0.72f, 0.35f, 1f), message);
+        ImGui.TextWrapped(text.FirstRunFontHint);
 
         Section(text.FirstRunNativeStory);
         ProfileChoice(text.FirstRunNativeStory, FirstRunProfile.NativeStory, text.FirstRunNativeStoryHint);
@@ -109,14 +90,6 @@ public sealed class FirstRunWindow : Window
         ImGui.Indent();
         ImGui.TextDisabled(hint);
         ImGui.Unindent();
-    }
-
-    private void CheckFont()
-    {
-        _checked = true;
-        _missing = GlyphProbe.CountMissing(GlyphProbe.Sample, FontType.Axis);
-        _profile = FirstRunProfiles.Recommend(_missing);
-        _log.Info("First-run font check: {Missing}; recommended {Profile}.", _missing, _profile);
     }
 
     private static void Section(string label)

@@ -426,6 +426,11 @@ lookup keys, not a promise that a key is reachable at runtime.
      set `descriptor->FileInterface = (byte*)chars + 1` (so `+0x21` lands on an even `char`
      boundary), call `ReadFile`, and put the descriptor's mode, interface pointer and path back.
      The descriptor is `0x278` bytes; `ResourceHandle` is at `0x50`.
+     The interface buffer must be the caller's, never a pointer into the descriptor. The game's
+     loose-file branch writes the loaded size at `FileInterface + 8`; at `FilePath - 0x21` that
+     write lands on `ResourceHandle` at `+0x50`, overwrites its top byte, and the game's completion
+     call faults on the corrupted handle. Both redirects use the caller-frame buffer for this.
+     A page made this way crashed the file thread three times before the layout changed.
   3. Hook `CheckFileState` and `TextureResourceHandle.OnLoad` for the `.tex` files (Penumbra's
      `RsfService`). See below.
 - A local `.tex` does not load through `ReadFile` alone since Dawntrail. `TextureResourceHandle.OnLoad`
@@ -451,8 +456,8 @@ lookup keys, not a promise that a key is reachable at runtime.
   miss; see the note in `docs/architecture.md`.
 - Glyph check: `AtkStage.Instance()->AtkFontManager->FontSets[(int)fontType]`, `PickFont(false)`,
   then `GetGlyph(codepoint, font)`. A null glyph is the missing-glyph character. This is a strong
-  hint, not proof; a font can hold a glyph the game still refuses to draw. `GlyphProbe` is
-  compiled in release and used by the first-run font check.
+  hint, not proof; a font can hold a glyph the game still refuses to draw. `GlyphProbe` is used by
+  the dev Testing tab, not by a release build.
 
 ## 8. `AtkValue` macros and the English line
 

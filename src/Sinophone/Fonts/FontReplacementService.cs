@@ -55,6 +55,9 @@ public sealed unsafe class FontReplacementService : IDisposable
     private const int FilePathLength = FontPackFiles.MaxLocalPathLength;
     private const int FileInterfaceCharOffset = 0x11;
 
+    /// <summary>Characters a caller's interface buffer needs for <c>WriteUnpackedPath</c>.</summary>
+    internal const int InterfaceCharLength = FileInterfaceCharOffset + FilePathLength + 1;
+
     private const string FontDirectoryName = "fonts";
 
     private static readonly string[] PenumbraResolveLabels =
@@ -714,7 +717,7 @@ public sealed unsafe class FontReplacementService : IDisposable
 
         // Keep the stack interface buffer in this frame so it stays valid until ReadFile returns.
         // Shift FileInterface by +1 byte so +0x21 lands on an even char boundary (Penumbra's layout).
-        var bufferCharLength = FileInterfaceCharOffset + FilePathLength + 1;
+        var bufferCharLength = InterfaceCharLength;
         var interfaceChars = stackalloc char[bufferCharLength];
 
         // The descriptor must not keep a pointer to this frame or the local path, so put the
@@ -773,9 +776,15 @@ public sealed unsafe class FontReplacementService : IDisposable
 
     /// <summary>
     /// Points the descriptor at a file on disk instead of the SqPack. The game reads the wide
-    /// path from <c>FilePath</c> and from <c>FileInterface + 0x21</c>; shifting
-    /// <c>FileInterface</c> by one byte puts that path on an aligned <c>char</c> boundary.
+    /// path from <c>FilePath</c> and from <c>FileInterface + 0x21</c>, and writes the loaded size
+    /// at <c>FileInterface + 8</c>. Shifting <c>FileInterface</c> by one byte puts that path on an
+    /// aligned <c>char</c> boundary, and the size lands in the caller's buffer.
     /// </summary>
+    /// <remarks>
+    /// The interface buffer must be the caller's, not a pointer into the descriptor: the game's
+    /// loose-file branch writes eight bytes at <c>FileInterface + 8</c>, and the descriptor at
+    /// <c>FilePath - 0x21</c> puts that write on the resource handle at <c>+0x50</c>.
+    /// </remarks>
     internal static void WriteUnpackedPath(
         SeFileDescriptor* descriptor,
         string localPath,
@@ -795,24 +804,6 @@ public sealed unsafe class FontReplacementService : IDisposable
         var interfacePath = interfaceSpan[FileInterfaceCharOffset..];
         path[..Math.Min(path.Length, interfacePath.Length - 1)].CopyTo(interfacePath);
         descriptor->FileInterface = (byte*)interfaceChars + 1;
-    }
-
-    /// <summary>
-    /// Points the descriptor at a file on disk, with <c>FileInterface</c> aimed at the
-    /// descriptor's own <c>FilePath</c>. Unlike a scratch buffer, that memory stays valid
-    /// after the caller returns, which an asynchronous page read needs.
-    /// </summary>
-    internal static void WriteUnpackedPathInDescriptor(SeFileDescriptor* descriptor, string localPath)
-    {
-        descriptor->FileMode = FileMode.LoadUnpackedResource;
-
-        var path = localPath.AsSpan();
-        var pathBuffer = new Span<char>(descriptor->FilePath, FilePathLength);
-        pathBuffer.Clear();
-        path[..Math.Min(path.Length, FilePathLength - 1)].CopyTo(pathBuffer);
-
-        // The game reads the path from FileInterface + 0x21. Aim that at FilePath.
-        descriptor->FileInterface = (byte*)descriptor->FilePath - 0x21;
     }
 
     /// <summary>Remembers the descriptor fields <see cref="WriteUnpackedPath"/> changes.</summary>

@@ -70,14 +70,3 @@ public class FirstRunProfileTests
         Assert.Equal(DisplayMode.Off, NativeUiPolicy.ModeFor(configuration, TranslationSurface.Selection));
     }
 }
-
-public class FirstRunRecommendationTests
-{
-    [Theory]
-    [InlineData(0, FirstRunProfile.NativeStory)]
-    [InlineData(1, FirstRunProfile.Overlay)]
-    [InlineData(5, FirstRunProfile.Overlay)]
-    [InlineData(-1, FirstRunProfile.Overlay)]
-    public void RecommendUsesTheFontResult(int missing, FirstRunProfile expected)
-        => Assert.Equal(expected, FirstRunProfiles.Recommend(missing));
-}

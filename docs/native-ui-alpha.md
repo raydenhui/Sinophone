@@ -165,13 +165,16 @@ The pack is built against a game version. A game patch changes the EXH signature
 detects the mismatch and skips the sheet until the pack is rebuilt.
 
 The redirect points the game's file descriptor at the prepared page and calls the game's own
-dispatcher, which parses the page and fills the Excel resource handle. A successful call leaves
-the descriptor's mode and `FilePath` on the prepared file, because an asynchronous read can still
-need them. `FileInterface` points at the descriptor's own `FilePath`, not at a caller stack
-buffer, so it stays valid after the call returns. A failed call restores all three fields. The
-descriptor belongs to the game's file thread and outlives the call, so a stack pointer must never
-stay in it. A descriptor left on the wrong path makes later reads use the wrong file, which shows
-as English text and a long zone load.
+dispatcher, which parses the page and fills the Excel resource handle. The game's loose-file branch
+reads the wide path at `FileInterface + 0x21` and writes the loaded size at `FileInterface + 8`, so
+`FileInterface` must point at a buffer of the caller's. Pointing it at the descriptor's own
+`FilePath` (that is, `FilePath - 0x21`) puts the size write on the resource handle at `+0x50`: its
+pointer loses its top byte to the file size, and the game's completion call crashes the file
+thread. That happened three times before the layout changed. The descriptor is put back afterwards,
+all three fields, so a later read of the same descriptor starts from the game's own mode and path.
+The descriptor belongs to the game's file thread and outlives the call, so a stack pointer must
+never stay in it, and neither must a loose-file mode. A read that already asks for a loose file
+keeps its owner: the page redirect does not serve on top of it.
 
 ## Cache and restart
 

@@ -10,8 +10,7 @@ Run this list for every change that touches native mode, and put the result in t
 Three runs are useful:
 
 - **Without a Chinese font.** No font pack and no font mod: every line shows the missing-glyph
-  character. The first-run font check recommends Overlay in this state; if it cannot read the
-  game font manager, confirm the font manually before testing.
+  character. The setup does not test the font, so pick Overlay in this state.
 - **With a Chinese font installed.** The in-game Chinese is readable. See the README font setup
   section.
 - **With an added font pack.** Add a `.ttmp2` in **General → Game font**, select it, and

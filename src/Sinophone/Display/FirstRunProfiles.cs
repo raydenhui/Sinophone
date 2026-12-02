@@ -11,10 +11,6 @@ public enum FirstRunProfile
 /// <summary>Applies a first-run profile to the saved preferences.</summary>
 public static class FirstRunProfiles
 {
-    /// <summary>Pick the profile the font result supports.</summary>
-    public static FirstRunProfile Recommend(int missingGlyphs)
-        => missingGlyphs == 0 ? FirstRunProfile.NativeStory : FirstRunProfile.Overlay;
-
     public static void Apply(Configuration configuration, FirstRunProfile profile)
     {
         configuration.Enabled = true;

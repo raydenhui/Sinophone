@@ -260,7 +260,7 @@ Results sub-tab draws the last run as a table; hover a detail cell to see every 
 
 **What is compiled where.** The harness core is always compiled, so `Test.ps1` covers it: the
 case model, the settle rule, the checks, the run schedule, the session, the report, the revert
-tracker, and the tab's own state. `GlyphProbe` is also always compiled because first-run uses it.
+tracker, and the tab's own state. `GlyphProbe` is also always compiled, but only the tab and the harnesses call it.
 The engine half — the drivers, the bubble and Talk surfaces, and the screenshot capture — is behind
 `SINOPHONE_TESTING`. A Debug build defines it
 and a release build does not, so a released DLL holds none of that code. A release build can opt

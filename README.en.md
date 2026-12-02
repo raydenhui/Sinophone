@@ -89,9 +89,10 @@ check the collection the current character uses.
 
 ### Either way
 
-Native modes are off by default. The first-run setup checks the game font and recommends Native
-story or Overlay; you can change every surface later in `/sinophone`. Without a font pack or a mod,
-native lines show the missing-glyph character instead of Chinese.
+Native modes are off by default. The first-run setup asks you to pick a profile: Native story,
+Native text, or Overlay. The plugin cannot tell whether your font mod is installed, so the choice is
+yours; you can change every surface later in `/sinophone`. Without a font pack or a mod, native
+lines show the missing-glyph character instead of Chinese.
 
 ### Built-in replacement
 
