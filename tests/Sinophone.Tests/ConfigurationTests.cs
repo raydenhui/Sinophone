@@ -1,3 +1,5 @@
+using Sinophone.Display;
+
 namespace Sinophone.Tests;
 
 public class ConfigurationTests
@@ -48,6 +50,10 @@ public class ConfigurationTests
         Assert.Equal(string.Empty, config.LastDataVersion);
         Assert.False(config.HasSimplifiedData);
         Assert.False(config.HasTraditionalData);
+        Assert.Equal(StoryPagePolicy.All, config.StoryPages);
+        Assert.False(config.PageSensitiveSheets);
+        Assert.False(config.FirstRunCompleted);
+        Assert.Equal(DisplayMode.Auto, config.TalkSettings.Mode);
     }
 
     [Fact]
@@ -69,6 +75,27 @@ public class ConfigurationTests
         Assert.True(config.NativeTalk);
         Assert.True(config.NativeNames);
         Assert.True(config.NativeItems);
+        Assert.Equal(StoryPagePolicy.All, config.StoryPages);
+        Assert.True(config.PageSensitiveSheets);
+        Assert.Equal(DisplayMode.NativePage, config.TalkSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.MenuSettings.Mode);
+    }
+
+    [Fact]
+    public void NormalizeSurfaceSettingsReplacesNulls()
+    {
+        var config = new Configuration
+        {
+            TalkSettings = null!,
+            NameplateSettings = null!,
+            ItemNameSettings = null!,
+        };
+
+        config.NormalizeSurfaceSettings();
+
+        Assert.NotNull(config.TalkSettings);
+        Assert.True(config.NameplateSettings.ShowEnglish);
+        Assert.True(config.ItemNameSettings.ShowEnglish);
     }
 
     [Fact]

@@ -4,6 +4,7 @@ using System.Text;
 using Sinophone.Data;
 using Sinophone.Display;
 using Sinophone.Handlers;
+using Sinophone.NativeUi;
 
 using GameNpcYell = FFXIVClientStructs.FFXIV.Client.Game.UI.NpcYell;
 
@@ -14,6 +15,7 @@ namespace Sinophone.IntegrationTests;
 /// hooks and the game's own box need a live game, so they are covered by
 /// docs/native-mode-checklist.md instead.
 /// </summary>
+[Collection("NativeUiRuntime")]
 public class BattleTalkHandlerTests
 {
     private static readonly Configuration Enabled = Legacy(new Configuration { ShowInBattleTalk = true });
@@ -131,6 +133,30 @@ public class BattleTalkHandlerTests
         var row = Row("NpcYell");
 
         Assert.Null(BattleTalkHandler.Resolve(store, Legacy(new Configuration()), row.English, null));
+    }
+
+    [Fact]
+    public void Resolve_ReturnsNull_WhenAPageOwnsBattleTalk()
+    {
+        var store = FixtureStore.Load(ChineseVariant.Traditional);
+        var configuration = Legacy(new Configuration
+        {
+            NativeUiEnabled = true,
+            NativeBattleTalk = true,
+            ShowInBattleTalk = true,
+        });
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.BattleTalk]);
+        try
+        {
+            Assert.Null(BattleTalkHandler.Resolve(store, configuration, Row("NpcYell").English, null));
+        }
+        finally
+        {
+            NativeUiRuntime.Serving = false;
+            NativeUiRuntime.SetServed(null);
+        }
     }
 
     [Fact]

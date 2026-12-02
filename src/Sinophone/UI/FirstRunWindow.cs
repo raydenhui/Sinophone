@@ -108,7 +108,7 @@ public sealed class FirstRunWindow : Window
     {
         _checked = true;
         _missing = GlyphProbe.CountMissing(GlyphProbe.Sample, FontType.Axis);
-        _profile = _missing == 0 ? FirstRunProfile.NativeStory : FirstRunProfile.Overlay;
+        _profile = FirstRunProfiles.Recommend(_missing);
     }
 
     private static void Section(string label)

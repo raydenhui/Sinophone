@@ -122,6 +122,32 @@ public class ConfigurationMigrationTests
     }
 
     [Fact]
+    public void StoryOnlyPagesDoNotEnableSensitiveSheets()
+    {
+        var configuration = new Configuration
+        {
+            NativeUiEnabled = true,
+            NativeTalk = true,
+            NativeBattleTalk = true,
+            NativeChatBubbles = true,
+            NativeSelection = false,
+            NativeNames = false,
+            NativeItems = false,
+            NativeActions = false,
+            NativeMap = false,
+            NativeMenus = false,
+            ShowInTalk = true,
+            ShowInBattleTalk = true,
+            ShowInChatBubbles = true,
+        };
+
+        ConfigurationMigration.MigrateToV5(configuration);
+
+        Assert.Equal(StoryPagePolicy.All, configuration.StoryPages);
+        Assert.False(configuration.PageSensitiveSheets);
+    }
+
+    [Fact]
     public void ShortNameEnglishFlagsMoveToSurfaces()
     {
         var configuration = new Configuration

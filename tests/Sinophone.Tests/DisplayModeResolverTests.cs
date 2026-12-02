@@ -136,3 +136,66 @@ public class DisplayModeResolverTests
         return DisplayModeResolver.Resolve(configuration, surface, pageServed, font, automation);
     }
 }
+
+public class DisplayModeResolverEdgeTests
+{
+    [Fact]
+    public void ExplicitPageFallsBackWhenTheHookIsNotServing()
+    {
+        var configuration = new Configuration
+        {
+            StoryPages = StoryPagePolicy.All,
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
+
+        Assert.Equal(DisplayMode.InGameText, Resolve(configuration, TranslationSurface.Talk, pageServed: false).Mode);
+    }
+
+    [Fact]
+    public void ExplicitTextFallsBackToOverlayWithoutAFont()
+    {
+        var configuration = new Configuration
+        {
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+        };
+
+        Assert.Equal(DisplayMode.Overlay, Resolve(configuration, TranslationSurface.Talk, font: false).Mode);
+    }
+
+    [Fact]
+    public void AutoUsesOverlayWhenPageAndTextAreUnavailable()
+    {
+        var configuration = new Configuration
+        {
+            StoryPages = StoryPagePolicy.None,
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.Auto },
+        };
+
+        Assert.Equal(DisplayMode.Overlay, Resolve(configuration, TranslationSurface.Items, font: false).Mode);
+    }
+
+    [Fact]
+    public void SubtitleNeverUsesAPage()
+    {
+        var configuration = new Configuration
+        {
+            StoryPages = StoryPagePolicy.All,
+            SubtitleSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
+
+        Assert.Equal(DisplayMode.InGameText, Resolve(configuration, TranslationSurface.Subtitle, pageServed: true).Mode);
+    }
+
+    [Fact]
+    public void ActionSurfaceHasNoTextOrOverlayFallback()
+    {
+        Assert.Equal(DisplayMode.Off, Resolve(new Configuration(), TranslationSurface.Actions).Mode);
+    }
+
+    private static DisplayDecision Resolve(
+        Configuration configuration,
+        TranslationSurface surface,
+        bool pageServed = false,
+        bool font = true)
+        => DisplayModeResolver.Resolve(configuration, surface, pageServed, font, automationPluginInstalled: false);
+}

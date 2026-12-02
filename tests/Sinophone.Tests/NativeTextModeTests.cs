@@ -1,4 +1,5 @@
 using Sinophone.Handlers;
+using Sinophone.NativeUi;
 
 using Sinophone.Display;
 
@@ -148,4 +149,31 @@ public class NativeTextModeTests
     [Fact]
     public void ChooseFittingFontSize_ReturnsNull_WhenTheMinimumIsAboveTheStart()
         => Assert.Null(NativeTextWriter.ChooseFittingFontSize(10, 14, 100, static _ => 10));
+}
+
+[Collection("NativeUiRuntime")]
+public class NativeTextSurfaceModeTests
+{
+    [Fact]
+    public void PageModeStopsTheTalkTextWriter()
+    {
+        var configuration = TestConfiguration.Legacy(new Configuration
+        {
+            NativeUiEnabled = true,
+            NativeTalk = true,
+        });
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Talk]);
+        try
+        {
+            Assert.False(TalkHandler.ShouldUseNativeText(configuration, "Talk"));
+            Assert.False(TalkHandler.SharesTranslation(configuration));
+        }
+        finally
+        {
+            NativeUiRuntime.Serving = false;
+            NativeUiRuntime.SetServed(null);
+        }
+    }
 }

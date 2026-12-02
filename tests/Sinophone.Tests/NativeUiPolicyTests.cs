@@ -4,6 +4,7 @@ using Sinophone.NativeUi;
 
 namespace Sinophone.Tests;
 
+[Collection("NativeUiRuntime")]
 public class NativeUiPolicyTests
 {
     [Fact]
@@ -117,6 +118,46 @@ public class NativeUiPolicyTests
         {
             Assert.True(NativeUiPolicy.Claims(configuration, NativeComponent.Talk));
             Assert.False(NativeUiPolicy.Claims(configuration, NativeComponent.Items));
+        }
+        finally
+        {
+            NativeUiRuntime.Serving = false;
+            NativeUiRuntime.SetServed(null);
+        }
+    }
+
+    [Fact]
+    public void SurfaceForMapsEveryPageComponent()
+    {
+        Assert.Equal(TranslationSurface.Talk, NativeUiPolicy.SurfaceFor(NativeComponent.Talk));
+        Assert.Equal(TranslationSurface.Selection, NativeUiPolicy.SurfaceFor(NativeComponent.Selection));
+        Assert.Equal(TranslationSurface.BattleTalk, NativeUiPolicy.SurfaceFor(NativeComponent.BattleTalk));
+        Assert.Equal(TranslationSurface.ChatBubbles, NativeUiPolicy.SurfaceFor(NativeComponent.ChatBubbles));
+        Assert.Equal(TranslationSurface.Nameplates, NativeUiPolicy.SurfaceFor(NativeComponent.Names));
+        Assert.Equal(TranslationSurface.Items, NativeUiPolicy.SurfaceFor(NativeComponent.Items));
+        Assert.Equal(TranslationSurface.Actions, NativeUiPolicy.SurfaceFor(NativeComponent.Actions));
+        Assert.Equal(TranslationSurface.Map, NativeUiPolicy.SurfaceFor(NativeComponent.Map));
+        Assert.Equal(TranslationSurface.Menus, NativeUiPolicy.SurfaceFor(NativeComponent.Menus));
+    }
+
+    [Fact]
+    public void ModeForUsesPageThenText()
+    {
+        var configuration = TestConfiguration.Legacy(new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = true,
+        });
+
+        NativeUiRuntime.Serving = false;
+        Assert.Equal(DisplayMode.InGameText, NativeUiPolicy.ModeFor(configuration, TranslationSurface.Talk));
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Talk]);
+        try
+        {
+            Assert.Equal(DisplayMode.NativePage, NativeUiPolicy.ModeFor(configuration, TranslationSurface.Talk));
         }
         finally
         {
@@ -325,6 +366,7 @@ public class NativeUiPolicyTests
             NativeUiPolicy.Rules.Select(rule => rule.Sheet).Distinct(StringComparer.Ordinal).Count());
 }
 
+[Collection("NativeUiRuntime")]
 public class NativeRawComponentTests
 {
     [Fact]
