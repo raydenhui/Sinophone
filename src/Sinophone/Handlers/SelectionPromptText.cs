@@ -15,7 +15,7 @@ internal static class SelectionPromptText
         RegexOptions.CultureInvariant);
 
     private static readonly Regex EnglishLevel = new(
-        @"\b(?:Level|レベル)\s*[:：]?\s*(\d+)",
+        @"(?<!Item\s)(?<!アイテム)\b(?:Level|レベル)\s*[:：]?\s*(\d+)",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static readonly Regex EnglishItemLevel = new(
@@ -34,7 +34,9 @@ internal static class SelectionPromptText
 
     /// <summary>A number as the English shows it, including thousands separators.</summary>
     private static readonly Regex EnglishDigits = new(
-        @"\d[\d,]*",
+        // A trailing comma is punctuation, not part of the number. The last character
+        // has to be a digit so "2,000, and ..." captures "2,000".
+        @"\d[\d,]*\d|\d",
         RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -126,7 +128,8 @@ internal static class SelectionPromptText
         DialogueContext context,
         ISeStringEvaluator? evaluator,
         out string chinese,
-        FailureTrace? trace = null)
+        FailureTrace? trace = null,
+        ChineseConversion conversion = ChineseConversion.None)
     {
         chinese = string.Empty;
 
@@ -178,7 +181,11 @@ internal static class SelectionPromptText
             var evaluated = EvaluateAddonTemplate(evaluator, macroTemplate, captures, parameterIndices);
             if (evaluated is not null)
             {
-                chinese = MacroNormalizer.CleanForDisplay(evaluated);
+                // The evaluator and the template path below return raw artifact text,
+                // unlike the label and dialogue lookups, which already resolve conversion.
+                chinese = ChineseConverter.Convert(
+                    MacroNormalizer.CleanForDisplay(evaluated),
+                    conversion);
                 if (chinese.Length > 0)
                 {
                     trace?.Step("dialog.path", "evaluator");
@@ -189,7 +196,9 @@ internal static class SelectionPromptText
                 return false;
             }
 
-            chinese = ResolveAddonText(addonText, plainText, captures, store, parameterIndices);
+            chinese = ChineseConverter.Convert(
+                ResolveAddonText(addonText, plainText, captures, store, parameterIndices),
+                conversion);
             if (chinese.Length > 0)
             {
                 trace?.Step("dialog.path", "template", approximate: true);

@@ -64,7 +64,7 @@ internal static partial class Dynamic
     public static string FillUnknownPlaceholders(string english, string value = "42")
         => UnknownPattern().Replace(english, value);
 
-    [GeneratedRegex(@"UNKNOWN", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bUNKNOWN\b", RegexOptions.CultureInvariant)]
     private static partial Regex UnknownPattern();
 
     /// <summary>The categories a line carries. Empty for a plain line.</summary>

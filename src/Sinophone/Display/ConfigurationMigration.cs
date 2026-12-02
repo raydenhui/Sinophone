@@ -26,9 +26,14 @@ internal static class ConfigurationMigration
         configuration.MapSettings = Map(configuration);
         configuration.MenuSettings = Menus(configuration);
 
-        configuration.StoryPages = configuration.TalkSettings.Mode == DisplayMode.NativePage
-            ? StoryPagePolicy.All
-            : StoryPagePolicy.None;
+        // Any story surface can own the story-page policy. A config that never used pages
+        // keeps the current value, which is All for a first release.
+        if (configuration.TalkSettings.Mode == DisplayMode.NativePage
+            || configuration.BattleTalkSettings.Mode == DisplayMode.NativePage
+            || configuration.ChatBubblesSettings.Mode == DisplayMode.NativePage)
+        {
+            configuration.StoryPages = StoryPagePolicy.All;
+        }
 
         configuration.PageSensitiveSheets =
             configuration.SelectionSettings.Mode == DisplayMode.NativePage

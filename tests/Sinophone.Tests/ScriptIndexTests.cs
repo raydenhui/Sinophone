@@ -414,4 +414,37 @@ public class ScriptIndexTests
 
         return copy;
     }
+
+    [Fact]
+    public void AmbiguousLookup_PrefersTheLiveCutscene_OverAWeakerScriptHint()
+    {
+        var index = new ScriptIndex();
+        index.AddCandidate("You bastard!", "TEXT_VOICEMAN_06005_000910_JULLUS", "scene 6005");
+        index.AddCandidate("You bastard!", "TEXT_VOICEMAN_06006_000910_JULLUS", "scene 6006");
+
+        var context = new DialogueContext(
+            CutsceneId: 6006,
+            ScriptKeyHints: ["TEXT_VOICEMAN_06005_000910_JULLUS"]);
+
+        Assert.True(index.TryLookupAmbiguous(
+            "You bastard!", null, in context, false, Log, null, out var chinese));
+        Assert.Equal("scene 6006", chinese);
+    }
+
+    [Fact]
+    public void AmbiguousLookup_DoesNotTreatDifferentConditionalBranchesAsOneText()
+    {
+        var index = new ScriptIndex();
+        index.AddCandidate(
+            "You bastard!",
+            "TEXT_VOICEMAN_06005_000910_JULLUS",
+            "<If(PlayerParameter(4))>甲<Else/>乙</If>");
+        index.AddCandidate(
+            "You bastard!",
+            "TEXT_VOICEMAN_06006_000910_THANCRED",
+            "<If(PlayerParameter(4))>甲<Else/>丙</If>");
+
+        Assert.False(index.TryLookupAmbiguous(
+            "You bastard!", null, default, false, Log, null, out _));
+    }
 }

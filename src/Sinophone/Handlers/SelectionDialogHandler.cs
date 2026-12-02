@@ -292,7 +292,8 @@ public sealed class SelectionDialogHandler : IDisposable
                     trace.Input("scriptKeys", string.Join(", ", keys));
             }
 
-            if (!SelectionPromptText.TryTranslate(store, source, context, _evaluator, out var chinese, trace))
+            if (!SelectionPromptText.TryTranslate(
+                    store, source, context, _evaluator, out var chinese, trace, _configuration.Conversion))
             {
                 trace?.Finish(FailureOutcome.Miss, "no-translation");
 

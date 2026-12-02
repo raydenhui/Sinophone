@@ -199,4 +199,12 @@ public class CoverageToolTests
         File.WriteAllText(path, json);
         return path;
     }
+
+    [Fact]
+    public void FillUnknownPlaceholders_ReplacesTheDumpPlaceholder()
+    {
+        Assert.Equal("Duty 42", Dynamic.FillUnknownPlaceholders("Duty UNKNOWN"));
+        Assert.True(Dynamic.IsRuntimeLabel("Lv. UNKNOWN"));
+        Assert.False(Dynamic.IsRuntimeLabel("Duty 42"));
+    }
 }

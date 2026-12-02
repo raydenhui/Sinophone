@@ -86,8 +86,25 @@ public sealed class NativeRawPageSource : IDisposable
 
         for (var i = 0; i < target.StringColumns.Length; i++)
         {
-            if (target.StringColumns[i].Offset != source.StringColumns[i].Offset)
+            if (target.StringColumns[i].Index != source.StringColumns[i].Index
+                || target.StringColumns[i].Offset != source.StringColumns[i].Offset)
+            {
                 return false;
+            }
+        }
+
+        // A page is named by its first row id. If the page table differs, a source page can
+        // hold a different row set even when the fixed layout matches.
+        if (target.Pages.Length != source.Pages.Length)
+            return false;
+
+        for (var i = 0; i < target.Pages.Length; i++)
+        {
+            if (target.Pages[i].StartId != source.Pages[i].StartId
+                || target.Pages[i].RowCount != source.Pages[i].RowCount)
+            {
+                return false;
+            }
         }
 
         return true;

@@ -86,7 +86,19 @@ public sealed class ChatBubbleHandler : IDisposable
         _nativeWriter = nativeWriter;
         _chatLogRestorer = chatLogRestorer;
         _failures = failures;
-        _onAddonEvent = OnAddonEvent;
+        _onAddonEvent = (type, args) =>
+        {
+            try
+            {
+                OnAddonEvent(type, args);
+            }
+            catch (Exception ex)
+            {
+                // This runs inside the game's frame. A throw here would reach the game.
+                _log.Warning(ex, "{Addon} {Event}: the handler failed; leaving the game text.",
+                    args.AddonName, type);
+            }
+        };
 
         _addonLifecycle.RegisterListener(AddonEvent.PostSetup, AddonName, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, AddonName, _onAddonEvent);

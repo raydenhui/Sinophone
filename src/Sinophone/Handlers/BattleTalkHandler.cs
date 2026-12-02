@@ -111,20 +111,37 @@ public sealed class BattleTalkHandler : IDisposable
 
     private void OnBattleTalkSetup(AddonEvent type, AddonArgs args)
     {
-        if (!IsConfigured())
-            return;
+        try
+        {
+            if (!IsConfigured())
+                return;
 
-        var sinceShow = _lastShowTimestamp == 0
-            ? -1
-            : (int)Stopwatch.GetElapsedTime(_lastShowTimestamp).TotalMilliseconds;
+            var sinceShow = _lastShowTimestamp == 0
+                ? -1
+                : (int)Stopwatch.GetElapsedTime(_lastShowTimestamp).TotalMilliseconds;
 
-        _log.Debug(
-            "Battle talk: the box is up; hooks installed: {Hooked}, show call seen: {Seen} " +
-            "({Since} ms ago), translated so far: {Count}.",
-            _plainHook is not null, _lastShowTimestamp != 0, sinceShow, TranslatedLineCount);
+            _log.Debug(
+                "Battle talk: the box is up; hooks installed: {Hooked}, show call seen: {Seen} " +
+                "({Since} ms ago), translated so far: {Count}.",
+                _plainHook is not null, _lastShowTimestamp != 0, sinceShow, TranslatedLineCount);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Battle talk: the setup handler failed.");
+        }
     }
 
-    private void OnBattleTalkFinalize(AddonEvent type, AddonArgs args) => ForgetBuffers();
+    private void OnBattleTalkFinalize(AddonEvent type, AddonArgs args)
+    {
+        try
+        {
+            ForgetBuffers();
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Battle talk: the finalize handler failed.");
+        }
+    }
 
     private bool IsConfigured()
         => _configuration.Enabled
@@ -361,7 +378,12 @@ public sealed class BattleTalkHandler : IDisposable
         trace?.Finish(FailureOutcome.Hit);
 
         chineseText = Allocate(styled.ChineseText);
-        if (styled.ChineseName.Length > 0)
+
+        // An empty name here means "no Chinese name", which must keep the game's name.
+        // Hiding the speaker is a separate choice: the game must get an empty name.
+        if (!_configuration.ShowSpeakerName || yell.HideSpeakerName)
+            chineseName = Allocate(string.Empty);
+        else if (styled.ChineseName.Length > 0)
             chineseName = Allocate(styled.ChineseName);
 
         TranslatedLineCount++;

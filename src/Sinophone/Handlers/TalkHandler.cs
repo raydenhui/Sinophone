@@ -110,7 +110,19 @@ public sealed class TalkHandler : IDisposable
         _chatLogRestorer = chatLogRestorer;
         _failures = failures;
         _eventReader = new TalkEventReader(log, configuration, LogCategory.Dialogue, dataManager);
-        _onAddonEvent = OnAddonEvent;
+        _onAddonEvent = (type, args) =>
+        {
+            try
+            {
+                OnAddonEvent(type, args);
+            }
+            catch (Exception ex)
+            {
+                // This runs inside the game's frame. A throw here would reach the game.
+                _log.Warning(ex, "{Addon} {Event}: the handler failed; leaving the game text.",
+                    args.AddonName, type);
+            }
+        };
 
         Register(TalkAddonName);
         Register(TalkSubtitleAddonName);
@@ -375,8 +387,10 @@ public sealed class TalkHandler : IDisposable
         var chineseText = isSubtitle
             ? content.Value.ChineseText
             : WrapForTalkBox((AddonTalk*)addon, content.Value.ChineseText);
-        var chineseName = isSubtitle ? string.Empty : content.Value.ChineseName;
-        var hasName = !isSubtitle && NameValueIndex < count && !string.IsNullOrWhiteSpace(chineseName);
+        var hideName = !isSubtitle && !_configuration.ShowSpeakerName;
+        var chineseName = isSubtitle || hideName ? string.Empty : content.Value.ChineseName;
+        var hasName = !isSubtitle && NameValueIndex < count
+                      && (hideName || !string.IsNullOrWhiteSpace(chineseName));
 
         // The shares setting is about the Story tab, which the game fills from the Talk addon.
         // A subtitle always gets the caller's values back, so nothing downstream sees Chinese.
@@ -674,6 +688,9 @@ public sealed class TalkHandler : IDisposable
         if (ShouldHideOverlay(eventType))
         {
             _laidOutLines.Remove(addonName);
+            // A conversation ends by hiding the addon, not by closing it. The scene
+            // memory must not leak into the next NPC's line.
+            _dialogScenes.Remove(addonName);
             _subtitleLogPending = false;
             _overlay.Hide();
             _log.Debug("{Addon} {Event}; overlay hidden.", addonName, eventType);
@@ -922,9 +939,13 @@ public sealed class TalkHandler : IDisposable
     /// </summary>
     private bool WriteNativeText(OverlayContent content)
     {
-        var wroteName = !string.IsNullOrWhiteSpace(content.ChineseName)
-            ? _nativeWriter.WriteFitted(TalkAddonName, NativeTextWriter.TalkNameNodeId, content.ChineseName)
-            : ClearName();
+        // "Show speaker name" off must hide the game's name too, not leave the English
+        // name in the box. Writing an empty node is different from having no translation.
+        var wroteName = !_configuration.ShowSpeakerName
+            ? _nativeWriter.Blank(TalkAddonName, NativeTextWriter.TalkNameNodeId)
+            : !string.IsNullOrWhiteSpace(content.ChineseName)
+                ? _nativeWriter.WriteFitted(TalkAddonName, NativeTextWriter.TalkNameNodeId, content.ChineseName)
+                : ClearName();
 
         var wroteLine = _nativeWriter.WriteFitted(
             TalkAddonName, NativeTextWriter.TalkTextNodeId, content.ChineseText, content.Style);

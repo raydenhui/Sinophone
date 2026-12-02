@@ -122,17 +122,11 @@ public sealed class Plugin : IDalamudPlugin
 
         _log = new PluginLog(Log, _configuration, LogCategory.Plugin);
 
-        if (PluginInterface.IsDev && _configuration.Version < 3)
-        {
-            // A dev load turns every component on once. Release configs keep the off defaults,
-            // and a component turned off afterwards stays off because this runs once.
-            _configuration.EnableEveryComponent();
-            _configuration.Version = 3;
-            PluginInterface.SavePluginConfig(_configuration);
-            _log.Debug("Dev build: every component is on.");
-        }
+        // Each step tests the version the config was saved with. The dev all-on step runs
+        // last: it used to run first and set Version 3, which skipped the v2 and v4 steps.
+        var savedVersion = _configuration.Version;
 
-        if (_configuration.Version < 2)
+        if (savedVersion < 2)
         {
             // Selection dialogs used to be tied to the Talk native text switch.
             // Keep them on for anyone who already had native text enabled.
@@ -143,7 +137,7 @@ public sealed class Plugin : IDalamudPlugin
                 _configuration.ShowInSelectionDialogs);
         }
 
-        if (_configuration.Version < 4)
+        if (savedVersion < 4)
         {
             // Subtitles used to share Talk's NativeTextMode switch. Preserve that choice once.
             _configuration.SubtitleNativeTextMode = _configuration.NativeTextMode;
@@ -151,11 +145,21 @@ public sealed class Plugin : IDalamudPlugin
             PluginInterface.SavePluginConfig(_configuration);
         }
 
-        if (_configuration.Version < 5)
+        if (savedVersion < 5)
         {
             ConfigurationMigration.MigrateToV5(_configuration);
             PluginInterface.SavePluginConfig(_configuration);
             _log.Debug("Migrated configuration to version 5; story pages: {StoryPages}.", _configuration.StoryPages);
+        }
+
+        if (PluginInterface.IsDev && savedVersion < 3)
+        {
+            // A dev load turns every component on once. Release configs keep the off defaults,
+            // and a component turned off afterwards stays off because this runs once. It runs
+            // after the migrations so the surface preferences it sets are not recomputed.
+            _configuration.EnableEveryComponent();
+            PluginInterface.SavePluginConfig(_configuration);
+            _log.Debug("Dev build: every component is on.");
         }
 
         // Every value compared by ApplySettings must start at the saved value. A field left at its
@@ -716,8 +720,9 @@ public sealed class Plugin : IDalamudPlugin
     /// Ties a cached index to the inputs it was built from. A game patch changes the
     /// text the index is keyed on, a new download changes the artifact, and a launcher
     /// language change changes the text on every sheet, so any of them makes the cache
-    /// stale. The plugin build is part of the key because an index change, such as a
-    /// new match rule, only ships in a new build.
+    /// stale. IndexFormatVersion is part of the key because an index change, such as a
+    /// new match rule, only ships in a new build. The assembly identity is deliberately
+    /// left out: it changes on every build and would force a full reindex.
     /// </summary>
     private string BuildStoreCacheKey()
         => StoreCacheKey.Build(
@@ -1011,8 +1016,19 @@ public sealed class Plugin : IDalamudPlugin
 
     private void ApplyFirstRunProfile()
     {
-        _log.Info("First-run profile applied; page preparation requested.");
-        _nativePageService.RequestPreparation();
+        var pagesRequested = _configuration.NativeUiEnabled
+                             && NativeUiPolicy.EnabledRules(_configuration).Count > 0;
+
+        if (pagesRequested)
+        {
+            _log.Info("First-run profile applied; page preparation requested.");
+            _nativePageService.RequestPreparation();
+        }
+        else
+        {
+            _log.Info("First-run profile applied; no native page is requested.");
+        }
+
         ApplySettings();
         SaveConfiguration();
 

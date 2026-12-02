@@ -24,10 +24,6 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
     // sees archives only; redirecting here lets the game's own loose-file branch parse the page.
     private const string ReadSqPackSignature = "40 56 41 56 48 83 EC ?? 0F BE 02";
 
-    // The path lives at FileInterface + 0x21. The buffer is shifted by one byte so that offset
-    // lands on an even char boundary, the same layout Penumbra uses.
-    private const int FileInterfaceCharOffset = 0x11;
-
     private readonly IGameInteropProvider _interop;
     private readonly ISigScanner _sigScanner;
     private readonly PluginLog _log;
@@ -126,12 +122,10 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             return hook.Original(fileHandler, descriptor, priority, isSync);
         }
 
-        // The game's loose-file branch reads the path from FileInterface + 0x21. Keep the scratch
-        // buffer and the caller's descriptor values alive until the original dispatch returns. That
-        // dispatch is what parses the EXD page and fills the Excel resource handle; calling the
-        // loose-file reader directly leaves the handle in the state that shows English.
-        var interfaceCharLength = FileInterfaceCharOffset + FontPackFiles.MaxLocalPathLength + 1;
-        var interfaceChars = stackalloc char[interfaceCharLength];
+        // The game's loose-file branch reads the path from FileInterface + 0x21. Point that
+        // at the descriptor's own FilePath, which outlives this call, and leave the mode and
+        // path in place after a successful dispatch. The dispatcher parses the EXD page and
+        // fills the Excel resource handle, and an asynchronous read can still need the path.
         Span<char> originalPath = stackalloc char[FontPackFiles.MaxLocalPathLength];
         FontReplacementService.CaptureDescriptor(
             descriptor,
@@ -141,7 +135,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
 
         try
         {
-            FontReplacementService.WriteUnpackedPath(descriptor, localPath, interfaceChars, interfaceCharLength);
+            FontReplacementService.WriteUnpackedPathInDescriptor(descriptor, localPath);
             var result = hook.Original(fileHandler, descriptor, priority, isSync);
             _log.Debug(
                 "Native pages: served {Path} (result {Result}, size {Size}).",

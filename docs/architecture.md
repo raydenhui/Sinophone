@@ -11,6 +11,14 @@ src/Sinophone/
   Data/
     TranslationArtifact.cs  Artifact shape: Sheets[sheet][rowId][field] = string[]
     DialogueContext.cs      Optional runtime ids: sheet row + slot, or script text key.
+    AddonParameterTemplateFactory.cs Builds the wildcard templates an Addon prompt matches.
+    ChocoboTaxiService.cs   The four stand scripts and the speaker titles that pick one.
+    CjkLineWrapper.cs       Wraps Chinese for the Talk box without a leading closing mark.
+    LuminaMacroEncoder.cs   Encodes a macro string as SeString bytes for a native page.
+    PlayerConditionEvaluator.cs Evaluates a condition against player state.
+    ScriptTextTemplate.cs   The live Lua value's wildcard template for one script key.
+    StoreCacheKey.cs        The inputs an index cache entry depends on.
+    UiTextStyle.cs          The foreground and glow keys a translated line carries.
     TranslationStore.cs     The lookup facade. Resolves by id first, then the client's text.
     TranslationStore.Loading.cs   Load, Parse, Build, and artifact reading.
     TranslationStore.Indexing.cs  Turns parsed artifacts and live sheet text into the indexes.
@@ -47,6 +55,7 @@ src/Sinophone/
     BubbleGeometry.cs     The pure background-fit rule for a translated bubble.
     BubbleLayout.cs       Reads the bubble nodes and writes the fitted geometry back.
     RecentBubbleTexts.cs  The last Chinese yell lines, so the sync does not look them up.
+    ChatLogRestorer.cs    Puts English back into the Story tab the game filled from Chinese.
     SelectionDialogHandler.cs Translates SelectYesno / SelectString / SelectOk in place.
     SelectionPromptText.cs  The dialog's lookup, template fill, date, and line fitting.
     NamePlateNameWriter.cs Translates the game's nameplates through Dalamud's nameplate API.
@@ -72,12 +81,15 @@ src/Sinophone/
     FirstRunWindow.cs     First-run profile, font check, and setup entry point.
     ConfigWindow.cs       Settings window: tabs that are not a surface, and small widgets.
     ConfigWindow.Components.cs  Per-surface mode selectors and story policy.
+    ConfigWindow.NativeUi.cs    The page service, pack, and raw-source tab.
     ConfigWindow.Testing.cs     The dev-only testing tab and its run controls.
     FontManager.cs        CJK font loading and font atlas rebuilds.
   NativeUi/
     NativePageService.cs  Prepares and serves page caches; owns the file redirect.
     NativePackStore.cs    Loads the selected and fallback native packs.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
+    NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
+    NativeSheetFilter.cs  Keeps only the columns a native sheet rule owns.
     NativeUiPolicy.cs     Page requests, runtime claims, and sheet rules.
     GameFileRedirectHook.cs Points the game's file reader at prepared pages.
 tools/Sinophone.DataPrep/
@@ -721,8 +733,9 @@ runs in the background; the store already in memory keeps serving until the new 
   built manifest would describe files that were never uploaded and every client would reject the
   download. A verification step reads the manifest and the data files back through the API and fails
   the job when a checksum disagrees. `Configuration.LastDataVersion` records what is installed.
-- `Scripts` is optional. Old readers ignore it, and a missing section means no script lines, so
-  the artifact format version stays at 1.
+- `Scripts` is optional. Old readers ignore it, and a missing section means no script lines.
+  The artifact format version is 2; the updater still accepts version 1 artifacts published
+  before script row ids.
 - Both variants are downloaded by default. Turning off **Download both language variants**
   downloads only the selected one, which keeps an update small; the fallback then has no other
   data to read. `HasSimplifiedData` and `HasTraditionalData` say which files match
@@ -794,10 +807,6 @@ setting is on, `NativeSheetFallback` fills empty cells from the other native pac
 `NativeTextScript` lets a raw page fill a cell whose visible text has no Han characters. The page
 builder converts fallback text to the selected script. See
 [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.
-
-`native/`. `NativeUiPolicy` maps the
-settings groups to sheets and tells a handler when the native page owns a surface. Existing
-handlers still work when the pack is missing or preparation fails.
 
 `src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares what each surface can do,
 `DisplayModeResolver` picks Page, InGameText, Overlay, or Off, and `StoryPagePolicy` decides whether

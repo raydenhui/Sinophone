@@ -94,7 +94,7 @@ public sealed class NativeRawDataStore : IDisposable
             _error = null;
             _progress = 0f;
             _status = $"Downloading raw EXD for {targetVersion}...";
-            _download = Task.Run(() => Download(targetVersion, latest: false));
+            _download = Task.Run(() => Download(targetVersion, latest: false, _variant));
         }
     }
 
@@ -138,7 +138,7 @@ public sealed class NativeRawDataStore : IDisposable
                 "Raw EXD: installed source {Installed} is older than game {Target}; updating.",
                 installed.Length == 0 ? "(none)" : installed,
                 targetVersion);
-            _download = Task.Run(() => Download(targetVersion, latest: true));
+            _download = Task.Run(() => Download(targetVersion, latest: true, _variant));
         }
     }
 
@@ -153,6 +153,9 @@ public sealed class NativeRawDataStore : IDisposable
             _variant = _configuration.Variant;
             DisposeSource();
             _version = ReadInstalledVersion();
+            _autoAttemptedForTarget = string.Empty;
+            _autoCheckedVersion = string.Empty;
+            _autoCheckedTarget = string.Empty;
             _status = "Raw EXD source variant changed.";
         }
 
@@ -167,6 +170,10 @@ public sealed class NativeRawDataStore : IDisposable
                 _download = null;
             }
         }
+
+        // A variant switch during the download must not install the old variant's pages.
+        if (result is not null && result.Variant != _variant)
+            result = null;
 
         if (result is not null)
         {
@@ -267,24 +274,25 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    private RawLoad Download(string targetVersion, bool latest)
+    private RawLoad Download(string targetVersion, bool latest, ChineseVariant variant)
     {
-        var temporaryZip = Path.Combine(_directory, $"{_variant}.zip");
-        var temporaryRoot = Path.Combine(_directory, $"{_variant}.tmp");
+        var temporaryZip = Path.Combine(_directory, $"{variant}.zip");
+        var temporaryRoot = Path.Combine(_directory, $"{variant}.tmp");
 
         try
         {
             Directory.CreateDirectory(_directory);
-            var asset = FindAssetAsync(targetVersion, latest).GetAwaiter().GetResult();
+            var installedVersion = Version;
+            var asset = FindAssetAsync(targetVersion, latest, variant).GetAwaiter().GetResult();
             if (asset is null)
-                return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.") { Auto = latest };
+                return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.") { Auto = latest, Variant = variant };
 
             if (latest
-                && Version.Length > 0
-                && !IsNewer(asset.Version, Version)
-                && RequiredFilesExist())
+                && installedVersion.Length > 0
+                && !IsNewer(asset.Version, installedVersion)
+                && RequiredFilesExist(variant))
             {
-                return new RawLoad(null, Version, string.Empty) { NoChange = true };
+                return new RawLoad(null, installedVersion, string.Empty) { NoChange = true, Variant = variant };
             }
 
             _status = $"Downloading {asset.Name}...";
@@ -301,20 +309,41 @@ public sealed class NativeRawDataStore : IDisposable
             _status = "Extracting raw EXD files...";
             var sourceVersion = Extract(temporaryZip, temporaryRoot);
 
-            var root = VariantRoot(_variant);
-            if (Directory.Exists(root))
-                Directory.Delete(root, recursive: true);
-            Directory.Move(temporaryRoot, root);
-            File.WriteAllText(Path.Combine(root, "version.txt"), sourceVersion);
+            var root = VariantRoot(variant);
+            var backup = root + ".old";
+            TryDeleteDirectory(backup);
 
-            var source = new NativeRawPageSource(
-                Path.Combine(root, "sqpack"),
-                LanguageSuffix(_variant));
-            return new RawLoad(source, sourceVersion, string.Empty);
+            // Swap the new archive in only after it is complete. If the move fails, put the
+            // old source back instead of leaving a loaded source with its files gone.
+            if (Directory.Exists(root))
+                Directory.Move(root, backup);
+
+            try
+            {
+                Directory.Move(temporaryRoot, root);
+                File.WriteAllText(Path.Combine(root, "version.txt"), sourceVersion);
+
+                var source = new NativeRawPageSource(
+                    Path.Combine(root, "sqpack"),
+                    LanguageSuffix(variant));
+                return new RawLoad(source, sourceVersion, string.Empty) { Variant = variant };
+            }
+            catch
+            {
+                if (Directory.Exists(root))
+                    TryDeleteDirectory(root);
+                if (Directory.Exists(backup))
+                    Directory.Move(backup, root);
+                throw;
+            }
+            finally
+            {
+                TryDeleteDirectory(backup);
+            }
         }
         catch (Exception ex)
         {
-            return new RawLoad(null, string.Empty, ex.Message) { Auto = latest };
+            return new RawLoad(null, string.Empty, ex.Message) { Auto = latest, Variant = variant };
         }
         finally
         {
@@ -323,14 +352,14 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    private async Task<RawAsset?> FindAssetAsync(string targetVersion, bool latest)
+    private async Task<RawAsset?> FindAssetAsync(string targetVersion, bool latest, ChineseVariant variant)
     {
         using var response = await _http.GetAsync(ReleaseApi).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
         using var document = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
 
-        var prefix = _variant == ChineseVariant.Traditional ? "userjoy-" : "sdo-";
+        var prefix = variant == ChineseVariant.Traditional ? "userjoy-" : "sdo-";
         var wanted = prefix + targetVersion + ".zip";
         RawAsset? latestAsset = null;
         RawAsset? exact = null;
@@ -412,9 +441,9 @@ public sealed class NativeRawDataStore : IDisposable
                    || SameMajorMinor(installed, targetVersion));
     }
 
-    private bool RequiredFilesExist()
+    private bool RequiredFilesExist(ChineseVariant? variant = null)
     {
-        var directory = Path.Combine(VariantRoot(_variant), "sqpack", "ffxiv");
+        var directory = Path.Combine(VariantRoot(variant ?? _variant), "sqpack", "ffxiv");
         return File.Exists(Path.Combine(directory, "0a0000.win32.dat0"))
                && File.Exists(Path.Combine(directory, "0a0000.win32.index"))
                && File.Exists(Path.Combine(directory, "0a0000.win32.index2"));
@@ -518,5 +547,7 @@ public sealed class NativeRawDataStore : IDisposable
         public bool NoChange { get; init; }
 
         public bool Auto { get; init; }
+
+        public ChineseVariant Variant { get; init; }
     }
 }

@@ -430,4 +430,26 @@ public class SelectionPromptTextTests
         output.Position = 0;
         return output;
     }
+
+    [Fact]
+    public void ResolveAddonText_DoesNotReadItemLevelAsCharacterLevel()
+    {
+        const string chinese =
+            "等级：<Value>IntegerParameter(2)</Value> 品级：<Value>IntegerParameter(3)</Value>";
+
+        // Only the item level is on screen. The character level must stay unresolved, so
+        // the prompt stays English instead of filling both numbers with 500.
+        Assert.Empty(SelectionPromptText.ResolveAddonText(chinese, "Item level: 500"));
+    }
+
+    [Fact]
+    public void ResolveAddonText_DoesNotIncludeATrailingCommaInANumber()
+    {
+        const string chinese = "支付<Format(IntegerParameter(1),FF022C)/>Gil";
+
+        var resolved = SelectionPromptText.ResolveAddonText(chinese, "Pay 2,000, and more?");
+
+        Assert.Contains("2,000", resolved);
+        Assert.DoesNotContain("2,000,", resolved);
+    }
 }

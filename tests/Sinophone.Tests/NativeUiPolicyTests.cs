@@ -443,10 +443,14 @@ public class NativeTalkPageCoverageTests
             var sheet = $"{root}/001/Example_00001";
             artifact.Sheets[sheet] = new NativeSheet
             {
-                Columns = [new NativeColumn { Index = 1, Name = "Column1" }],
+                // A script page's first string column is the dump text key.
+                Columns = [
+                    new NativeColumn { Index = 0, Name = "Column0" },
+                    new NativeColumn { Index = 1, Name = "Column1" },
+                ],
                 Rows = new Dictionary<string, string[]>
                 {
-                    ["1"] = ["Hello."],
+                    ["1"] = ["TEXT_EXAMPLE_00001", "Hello."],
                 },
             };
         }

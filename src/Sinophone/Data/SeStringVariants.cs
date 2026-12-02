@@ -50,6 +50,30 @@ public static class SeStringVariants
                     continue;
                 }
             }
+            else if (payload.MacroCode == MacroCode.Switch)
+            {
+                // Switch has a condition followed by one string per case. Lumina's
+                // ExtractText drops the whole macro, so every case needs its own key.
+                var branches = new List<string>();
+                var first = true;
+                foreach (var expression in payload)
+                {
+                    if (first)
+                    {
+                        first = false;
+                        continue;
+                    }
+
+                    if (expression.TryGetString(out var caseText))
+                        branches.AddRange(ExtractBranches(caseText));
+                }
+
+                if (branches.Count > 0)
+                {
+                    variants = Combine(variants, branches);
+                    continue;
+                }
+            }
 
             AppendText(variants, MacroText(payload.MacroCode));
         }
