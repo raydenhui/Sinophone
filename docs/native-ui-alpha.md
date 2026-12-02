@@ -333,9 +333,10 @@ PageSensitiveSheets = false | true
 SurfacePreference = Auto | Off | NativePage | InGameText | Overlay
 ```
 
-`Auto` resolves in this order: Page, InGameText, Overlay, Off. `StoryPages = Auto` uses `All` unless
-a known automation plugin is installed. Coverage-first pages story; Compatibility keeps story on
-text or overlay. Sensitive sheets require `PageSensitiveSheets` before page mode is allowed.
+`Auto` resolves in this order: Page, InGameText, Overlay, Off. The first release uses
+`StoryPages = All`: every story surface may page. Compatibility is a later profile and sets
+`StoryPages = None`; `StoryPages = Auto` is reserved for its automation detection. Sensitive UI,
+name, item, action, and map sheets require `PageSensitiveSheets` before page mode is allowed.
 
 Configuration version 5 migrates the old booleans into these preferences. The first-run window and
 settings UI are later work (#278 and #287); until then the old controls remain in place.

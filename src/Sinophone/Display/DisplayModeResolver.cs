@@ -86,8 +86,11 @@ public static class DisplayModeResolver
             _ => !automationPluginInstalled,
         };
 
-        if (descriptor.IsStoryPage && !storyAllowed)
-            return false;
+        // Story is the main coverage goal for the first release. A story surface follows
+        // StoryPages and does not need the sensitive-sheet override. The compatibility profile
+        // later turns story pages off with StoryPages=None.
+        if (descriptor.IsStoryPage)
+            return storyAllowed;
 
         return !descriptor.IsCompatibilitySensitive || configuration.PageSensitiveSheets;
     }

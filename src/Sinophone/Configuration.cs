@@ -71,9 +71,10 @@ public sealed class Configuration : IPluginConfiguration
     public bool DownloadBothVariants { get; set; } = true;
 
     /// <summary>
-    /// Story page policy. Auto uses All unless a known automation plugin is installed.
+    /// Story page policy. The first release uses All; Auto is reserved for the later
+    /// compatibility profile.
     /// </summary>
-    public StoryPagePolicy StoryPages { get; set; } = StoryPagePolicy.Auto;
+    public StoryPagePolicy StoryPages { get; set; } = StoryPagePolicy.All;
 
     /// <summary>
     /// Advanced: allow page replacement for sheets the compatibility audit marks sensitive.

@@ -110,21 +110,23 @@ checked in game.
 
 ## Recommended profile sets
 
-### Coverage-first (default when no automation plugin is found)
+### Coverage-first (the first-release default)
 
 - Page static story and script pages.
-- Keep every sensitive sheet on text or overlay.
+- Page battle talk and chat bubbles as story.
+- Keep every sensitive UI, name, item, action, and map sheet on text or overlay.
 - Show the script-page warning. Questionable and AutoDuty may see Chinese in the pages they read.
 - Full native is an advanced option that also pages the sensitive sheets, with a stronger warning.
 
-This is the default because full story coverage is the main goal.
+This is the default because full story coverage is the main goal. Compatibility is added after this
+profile works and the coverage result is known.
 
-### Compatibility (default when Questionable, AutoDuty, or TextAdvance is found)
+### Compatibility (later profile)
 
 - Do not page story. Use the text presenter or overlay for static and script story.
 - Keep every sensitive sheet on text or overlay.
-- The first release does not include a static-story-only middle mode. Per-sheet claims are a later
-  feature.
+- The first release does not include Compatibility or a static-story-only middle mode. Per-sheet
+  claims are a later feature.
 
 This keeps direct sheet readers on the original text. It loses the page-only story coverage.
 
@@ -138,13 +140,13 @@ readers on the original text.
 No page replacement and no game node writes on the surfaces that have an overlay. Use selection,
 battle talk, Talk, subtitle, and target-info overlays as they land.
 
-## First-run detection
+## First-run warning
 
-Detect `Questionable`, `AutoDuty`, and `TextAdvance` by internal name. Recommend Compatibility when
-one is installed. Do not silently force it. If the user chooses Coverage-first, show the
-script-page warning.
+Detect `Questionable`, `AutoDuty`, and `TextAdvance` by internal name. The first release still uses
+Coverage-first. Warn that these plugins read script pages and may see Chinese. Do not switch to
+Compatibility automatically in this release.
 
-`DefaultTalk` is part of Coverage-first. Compatibility keeps it on text.
+`DefaultTalk` is part of Coverage-first. Compatibility is a later profile and keeps it on text.
 
 ## Follow-up
 

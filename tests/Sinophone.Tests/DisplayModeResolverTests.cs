@@ -97,12 +97,12 @@ public class DisplayModeResolverTests
     }
 
     [Fact]
-    public void BattleTalkIsStoryButSensitive()
+    public void StoryPagesCoverBattleTalkWithoutTheSensitiveSwitch()
     {
         var configuration = new Configuration { StoryPages = StoryPagePolicy.All };
 
-        Assert.Equal(DisplayMode.InGameText, Resolve(configuration, TranslationSurface.BattleTalk, pageServed: true).Mode);
-        Assert.Equal(DisplayMode.NativePage, Resolve(configuration, TranslationSurface.BattleTalk, pageServed: true, sensitivePages: true).Mode);
+        Assert.Equal(DisplayMode.NativePage, Resolve(configuration, TranslationSurface.BattleTalk, pageServed: true).Mode);
+        Assert.Equal(DisplayMode.InGameText, Resolve(new Configuration { StoryPages = StoryPagePolicy.None }, TranslationSurface.BattleTalk, pageServed: true).Mode);
     }
 
     [Fact]
