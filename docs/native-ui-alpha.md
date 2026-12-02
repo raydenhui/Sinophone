@@ -121,7 +121,7 @@ byte offset, which is a different number as soon as a column before it is wider 
 The page builder matches each pack column to the live EXH string column by index and writes at the
 EXH offset.
 
-The fourth row gives each column type, so the tool takes only `str` and `string` columns. The `#`
+The third row gives each column type, so the tool takes only `str` and `string` columns. The `#`
 row gives the name used in logs and in the coverage report. A column is protected when the sheet
 is on the protection list; protected columns are not written.
 
@@ -164,11 +164,14 @@ Rules:
 The pack is built against a game version. A game patch changes the EXH signature; the builder
 detects the mismatch and skips the sheet until the pack is rebuilt.
 
-The redirect points the game's file descriptor at the prepared page for one read and puts the
-descriptor's mode, interface pointer, and path back before returning. The descriptor belongs to
-the game's file thread and outlives the call, so a pointer to the caller's stack frame must not
-stay in it. A dirty descriptor makes later reads use the wrong path, which shows as English text
-and a long zone load.
+The redirect points the game's file descriptor at the prepared page and calls the game's own
+dispatcher, which parses the page and fills the Excel resource handle. A successful call leaves
+the descriptor's mode and `FilePath` on the prepared file, because an asynchronous read can still
+need them. `FileInterface` points at the descriptor's own `FilePath`, not at a caller stack
+buffer, so it stays valid after the call returns. A failed call restores all three fields. The
+descriptor belongs to the game's file thread and outlives the call, so a stack pointer must never
+stay in it. A descriptor left on the wrong path makes later reads use the wrong file, which shows
+as English text and a long zone load.
 
 ## Cache and restart
 
@@ -235,7 +238,7 @@ The probe path grew into the product path on the same branch:
 - `NativePageService` prepares the enabled sheets from the pack and the live target EXH/EXD, writes
   a cache keyed by game version, variant, pack hash, conversion, client language, and the enabled
   rules, then serves the pages through the game file reader.
-- `NativeSheetPolicy` maps each settings group to sheets. Talk, selection, battle talk, chat
+- `NativeUiPolicy` maps each settings group to sheets. Talk, selection, battle talk, chat
   bubbles, names, items, actions, place names, and menus can be enabled separately.
 - Short names use `NativePageTextMode.Bilingual`, which writes `中文 (English)` with the game's own
   original bytes. A masked name stays masked.
@@ -293,8 +296,8 @@ target English cell for `中文 (English)`.
 
 Rules:
 
-- Raw pages are used only when the target and source EXH have the same fixed row and string-column
-  layout.
+- Raw pages are used only when the target and source EXH have the same fixed row, string-column
+  layout, and page table.
 - The source version must match the target, or share the same major/minor version. A minor
   mismatch is reported in the status; every sheet is still checked before use.
 - A missing raw page or an incompatible sheet falls back to the text page.

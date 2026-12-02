@@ -230,10 +230,11 @@ under `native/` in the plugin config folder. It writes them under `native/probe`
 game's `.exd` reads, and can serve the built pages while the toggle is on. It is a development
 path for the alpha; see [native-ui-alpha.md](native-ui-alpha.md).
 
-The settings window also has a **Native UI** tab. It owns the per-component native groups, the
-bilingual short-name switch, the pack path, and the prepare/clear buttons. The page service
-prepares on a worker task and sets `NativeUiRuntime.Serving` only after a complete cache is
-ready. The in-game checklist for every group is on issue #261.
+The settings window also has a **Native UI** tab. It owns the master switch, the pack path, the
+raw-source status, and the prepare/clear buttons. Per-surface modes and the bilingual short-name
+switch live on the **Components** tab. The page service prepares on a worker task and sets
+`NativeUiRuntime.Serving` only after a complete cache is ready. The in-game checklist for every
+group is on issue #261.
 
 A run sends a list of English lines through one surface and records what the game drew. A run is
 frame-driven, so the game keeps drawing between cases. Each case waits for the text to stop
@@ -341,7 +342,8 @@ When a change needs in-game testing, put a checklist in the pull request body:
 
 **Expected**
 - Overlay appears above the Talk window, centered.
-- Chinese line on top, English line below in grey.
+- Chinese line only. If the line has no translation and HideWhenNoTranslation is off, the
+  English line shows instead. The overlay never shows both languages at once.
 - Speaker name in yellow above the Chinese line.
 
 **If it fails**

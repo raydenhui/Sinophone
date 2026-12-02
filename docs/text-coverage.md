@@ -34,7 +34,9 @@ how much text a sheet adds. They do not predict how many lines the game will hit
 | `PartyContentTextData` | `Data` | Dialogue | Party content text |
 | `GimmickTalk` | `Message` | Dialogue | Object interaction text |
 | `GimmickBill` | `Text` | Dialogue | Signboards and world text |
+| `Warp` | `Question` | Dialogue | Aetheryte and warp prompts |
 | `GimmickYesNo` | `Message`, `YesButton`, `NoButton` | Dialogue | Prompt, yes label, no label |
+| `Addon` | `Text` | Dialogue | Selection prompts and button labels |
 | `GoldSaucerTalk` | `Message`, `ChoicesText` | Dialogue | Message, then choice labels |
 | `MassivePcContentTextData` | `Text` | Dialogue | Large-scale content text |
 | `WKSMissionText` | `Text` | Dialogue | Cosmic Exploration missions |
@@ -49,6 +51,7 @@ how much text a sheet adds. They do not predict how many lines the game will hit
 | `SnipeTalkName` | `Name` | Name | Snipe event names |
 | `EObjName` | `Singular` | Name | Names of objects you interact with |
 | `Item` | `Name` | Name | Item names, shown on the item tooltip |
+| `EventItem` | `Singular` | Name | Event and key item names |
 
 Both files must change together: `SheetCatalog.Create` and the `Sheets` array in
 `tools/Sinophone.DataPrep/Program.cs`. `FixtureBuilder` keeps its own smaller list on purpose; it
@@ -160,7 +163,7 @@ Items, actors, and places. These feed the name lookups and any new surface that 
 
 ### UI and system
 
-- `Addon`, `AddonTransient`, `Hud`, `MainCommand`, `MainCommandCategory`.
+- `Addon` fields beyond `Text`, `AddonTransient`, `Hud`, `MainCommand`, `MainCommandCategory`.
 - `LogMessage`, `Error`, `LogKind`, `LogFilter`, `OnlineStatus`.
 - `HowTo`, `HowToPage`, `Guide*`, `MultipleHelp*`, `ContentsTutorial*`, `EventTutorial*`.
 - `TextCommand`, `TextCommandParam`.
@@ -253,8 +256,9 @@ sheet set gets there.
 1. Add an entry to `Sheets` in `tools/Sinophone.DataPrep/Program.cs` with the CSV column names, or
    with the positional fallback when the dump has no names.
 2. Add the matching descriptor in `SheetCatalog.Create`, using the Lumina property.
-3. If the sheet should be in the test fixture, add it to `FixtureSheets` and `EnglishColumns` in
-   `tools/Sinophone.DataPrep/FixtureBuilder.cs`, regenerate with `scripts/Update-TestFixture.ps1`,
+3. If the sheet should be in the test fixture, add it to `FixtureSheets` with its
+   `FixtureSheet.EnglishColumn` in `tools/Sinophone.DataPrep/FixtureBuilder.cs`, regenerate with
+   `scripts/Update-TestFixture.ps1`,
    and add a unit test that a fixture row resolves.
 4. Build the artifact and check the entry count in the Status section.
 5. Check it in game. A sheet can index fine and still never reach a surface.
