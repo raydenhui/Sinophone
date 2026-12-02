@@ -1,4 +1,5 @@
 using Sinophone.Diagnostics;
+using Sinophone.Display;
 using Sinophone.NativeUi;
 
 namespace Sinophone;
@@ -106,6 +107,7 @@ public sealed class Plugin : IDalamudPlugin
         _configuration.CustomFontPath ??= string.Empty;
         _configuration.BuiltInFontPackPath ??= string.Empty;
         _configuration.ActiveFontPack ??= string.Empty;
+        _configuration.NormalizeSurfaceSettings();
         _log = new PluginLog(Log, _configuration, LogCategory.Plugin);
 
         if (PluginInterface.IsDev && _configuration.Version < 3)
@@ -135,6 +137,13 @@ public sealed class Plugin : IDalamudPlugin
             _configuration.SubtitleNativeTextMode = _configuration.NativeTextMode;
             _configuration.Version = 4;
             PluginInterface.SavePluginConfig(_configuration);
+        }
+
+        if (_configuration.Version < 5)
+        {
+            ConfigurationMigration.MigrateToV5(_configuration);
+            PluginInterface.SavePluginConfig(_configuration);
+            _log.Debug("Migrated configuration to version 5; story pages: {StoryPages}.", _configuration.StoryPages);
         }
 
         // Every value compared by ApplySettings must start at the saved value. A field left at its

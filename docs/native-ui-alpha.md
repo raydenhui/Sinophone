@@ -323,6 +323,23 @@ Chinese. A cell that already holds Han text, including the TC client's own wordi
 The page cache key includes the fallback setting and the fallback pack hash, so changing either
 rebuilds the cache.
 
+## Display profiles
+
+The display model has one preference per surface and one story policy:
+
+```text
+StoryPages = Auto | All | None
+PageSensitiveSheets = false | true
+SurfacePreference = Auto | Off | NativePage | InGameText | Overlay
+```
+
+`Auto` resolves in this order: Page, InGameText, Overlay, Off. `StoryPages = Auto` uses `All` unless
+a known automation plugin is installed. Coverage-first pages story; Compatibility keeps story on
+text or overlay. Sensitive sheets require `PageSensitiveSheets` before page mode is allowed.
+
+Configuration version 5 migrates the old booleans into these preferences. The first-run window and
+settings UI are later work (#278 and #287); until then the old controls remain in place.
+
 ## Phase A gate
 
 - Every test passes.

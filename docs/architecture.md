@@ -775,3 +775,15 @@ setting is on, `NativeSheetFallback` fills empty cells from the other native pac
 `NativeTextScript` lets a raw page fill a cell whose visible text has no Han characters. The page
 builder converts fallback text to the selected script. See
 [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.
+
+`native/`. `NativeUiPolicy` maps the
+settings groups to sheets and tells a handler when the native page owns a surface. Existing
+handlers still work when the pack is missing or preparation fails.
+
+`src/Sinophone/Display` is the new surface model. `SurfaceRegistry` declares what each surface can
+do, `DisplayModeResolver` picks Page, InGameText, Overlay, or Off, and `StoryPagePolicy` decides
+whether story pages may be replaced. Configuration version 5 stores one `SurfacePreference` per
+surface and maps the old per-surface booleans in `ConfigurationMigration`. The first-run and
+settings UI still use the old controls until #278 and #287 wire the new model through.
+
+See [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.

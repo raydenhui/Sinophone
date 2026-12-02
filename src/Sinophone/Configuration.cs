@@ -1,5 +1,6 @@
 using Dalamud.Configuration;
 using Dalamud.Plugin;
+using Sinophone.Display;
 
 namespace Sinophone;
 
@@ -68,6 +69,37 @@ public sealed class Configuration : IPluginConfiguration
     /// which keeps updates small but leaves the fallback variant without data.
     /// </summary>
     public bool DownloadBothVariants { get; set; } = true;
+
+    /// <summary>
+    /// Story page policy. Auto uses All unless a known automation plugin is installed.
+    /// </summary>
+    public StoryPagePolicy StoryPages { get; set; } = StoryPagePolicy.Auto;
+
+    /// <summary>
+    /// Advanced: allow page replacement for sheets the compatibility audit marks sensitive.
+    /// </summary>
+    public bool PageSensitiveSheets { get; set; }
+
+    /// <summary>Saved preference for the Talk surface.</summary>
+    public SurfacePreference TalkSettings { get; set; } = new();
+
+    public SurfacePreference SubtitleSettings { get; set; } = new();
+
+    public SurfacePreference SelectionSettings { get; set; } = new();
+
+    public SurfacePreference BattleTalkSettings { get; set; } = new();
+
+    public SurfacePreference ChatBubblesSettings { get; set; } = new();
+
+    public SurfacePreference NameplateSettings { get; set; } = new() { ShowEnglish = true };
+
+    public SurfacePreference ItemNameSettings { get; set; } = new() { ShowEnglish = true };
+
+    public SurfacePreference ActionSettings { get; set; } = new() { ShowEnglish = true };
+
+    public SurfacePreference MapSettings { get; set; } = new() { ShowEnglish = true };
+
+    public SurfacePreference MenuSettings { get; set; } = new();
 
     public bool ShowInTalk { get; set; } = true;
 
@@ -173,6 +205,38 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public bool ShowInSelectionDialogs { get; set; }
 
+    /// <summary>Replaces null surface objects left by an older or hand-edited config.</summary>
+    public void NormalizeSurfaceSettings()
+    {
+        TalkSettings ??= new();
+        SubtitleSettings ??= new();
+        SelectionSettings ??= new();
+        BattleTalkSettings ??= new();
+        ChatBubblesSettings ??= new();
+        NameplateSettings ??= new() { ShowEnglish = true };
+        ItemNameSettings ??= new() { ShowEnglish = true };
+        ActionSettings ??= new() { ShowEnglish = true };
+        MapSettings ??= new() { ShowEnglish = true };
+        MenuSettings ??= new();
+    }
+
+    /// <summary>The saved preference for one surface.</summary>
+    public SurfacePreference SurfaceSettingsFor(TranslationSurface surface)
+        => surface switch
+        {
+            TranslationSurface.Talk => TalkSettings,
+            TranslationSurface.Subtitle => SubtitleSettings,
+            TranslationSurface.Selection => SelectionSettings,
+            TranslationSurface.BattleTalk => BattleTalkSettings,
+            TranslationSurface.ChatBubbles => ChatBubblesSettings,
+            TranslationSurface.Nameplates => NameplateSettings,
+            TranslationSurface.Items => ItemNameSettings,
+            TranslationSurface.Actions => ActionSettings,
+            TranslationSurface.Map => MapSettings,
+            TranslationSurface.Menus => MenuSettings,
+            _ => throw new ArgumentOutOfRangeException(nameof(surface), surface, null),
+        };
+
     /// <summary>
     /// Turns every component on. A dev build calls this once, so testing a new feature does not
     /// start from a mostly-off install; a release config keeps the off defaults.
@@ -197,6 +261,19 @@ public sealed class Configuration : IPluginConfiguration
         NativeActions = true;
         NativeMap = true;
         NativeMenus = true;
+
+        TalkSettings.Mode = DisplayMode.NativePage;
+        SubtitleSettings.Mode = DisplayMode.InGameText;
+        SelectionSettings.Mode = DisplayMode.NativePage;
+        BattleTalkSettings.Mode = DisplayMode.NativePage;
+        ChatBubblesSettings.Mode = DisplayMode.NativePage;
+        NameplateSettings.Mode = DisplayMode.NativePage;
+        ItemNameSettings.Mode = DisplayMode.NativePage;
+        ActionSettings.Mode = DisplayMode.NativePage;
+        MapSettings.Mode = DisplayMode.NativePage;
+        MenuSettings.Mode = DisplayMode.NativePage;
+        StoryPages = StoryPagePolicy.All;
+        PageSensitiveSheets = true;
     }
 
     /// <summary>Translate the Yes/No prompt and its buttons.</summary>
