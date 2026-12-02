@@ -1,3 +1,5 @@
+using Sinophone.NativeUi;
+using Sinophone.Display;
 namespace Sinophone.UI;
 
 /// <summary>
@@ -47,7 +49,7 @@ public sealed class ItemNameWindow : Window
     }
 
     public override bool DrawConditions()
-        => _hasContent && _configuration.Enabled && _configuration.ShowItemName;
+        => _hasContent && _configuration.Enabled && NativeUiPolicy.IsOverlay(_configuration, TranslationSurface.Items);
 
     public override void PreDraw()
     {
@@ -104,7 +106,7 @@ public sealed class ItemNameWindow : Window
     }
 
     private bool ShowEnglish
-        => _configuration.ShowOriginal && !string.IsNullOrWhiteSpace(_englishName);
+        => _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish && !string.IsNullOrWhiteSpace(_englishName);
 
     private string EnglishText => $"({_englishName})";
 

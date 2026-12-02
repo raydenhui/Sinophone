@@ -24,21 +24,21 @@ public static class DisplayModeResolver
         {
             return pageAllowed && pageServed
                 ? new DisplayDecision(DisplayMode.NativePage, "explicit page")
-                : Fallback(descriptor, pageAllowed, fontAvailable, "page unavailable");
+                : Fallback(descriptor, pageAllowed && pageServed, fontAvailable, "page unavailable");
         }
 
         if (preference.Mode == DisplayMode.InGameText)
         {
             return descriptor.SupportsInGameText && fontAvailable
                 ? new DisplayDecision(DisplayMode.InGameText, "explicit text")
-                : Fallback(descriptor, pageAllowed, fontAvailable, "font unavailable");
+                : Fallback(descriptor, pageAllowed && pageServed, fontAvailable, "font unavailable");
         }
 
         if (preference.Mode == DisplayMode.Overlay)
         {
             return descriptor.SupportsOverlay
                 ? new DisplayDecision(DisplayMode.Overlay, "explicit overlay")
-                : Fallback(descriptor, pageAllowed, fontAvailable, "overlay unsupported");
+                : Fallback(descriptor, pageAllowed && pageServed, fontAvailable, "overlay unsupported");
         }
 
         if (pageAllowed && pageServed)

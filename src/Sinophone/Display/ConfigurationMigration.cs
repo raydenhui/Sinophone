@@ -5,6 +5,16 @@ internal static class ConfigurationMigration
 {
     public static void MigrateToV5(Configuration configuration)
     {
+        SyncLegacySurfaceSettings(configuration);
+        configuration.Version = 5;
+    }
+
+    /// <summary>
+    /// Keeps the new surface preferences in step with the old controls until the settings UI
+    /// is replaced. The old controls are still the only UI in this slice.
+    /// </summary>
+    public static void SyncLegacySurfaceSettings(Configuration configuration)
+    {
         configuration.TalkSettings = Talk(configuration);
         configuration.SubtitleSettings = Subtitle(configuration);
         configuration.SelectionSettings = Selection(configuration);
@@ -22,14 +32,11 @@ internal static class ConfigurationMigration
 
         configuration.PageSensitiveSheets =
             configuration.SelectionSettings.Mode == DisplayMode.NativePage
-            || configuration.BattleTalkSettings.Mode == DisplayMode.NativePage
             || configuration.NameplateSettings.Mode == DisplayMode.NativePage
             || configuration.ItemNameSettings.Mode == DisplayMode.NativePage
             || configuration.ActionSettings.Mode == DisplayMode.NativePage
             || configuration.MapSettings.Mode == DisplayMode.NativePage
             || configuration.MenuSettings.Mode == DisplayMode.NativePage;
-
-        configuration.Version = 5;
     }
 
     private static SurfacePreference Talk(Configuration c)

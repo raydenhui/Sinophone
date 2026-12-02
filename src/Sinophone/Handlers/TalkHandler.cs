@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using System.Runtime.InteropServices;
 
 using Dalamud.Hooking;
@@ -319,9 +320,8 @@ public sealed class TalkHandler : IDisposable
             return default;
 
         var isSubtitle = IsSubtitle(addonName);
-        var shown = isSubtitle ? _configuration.ShowInTalkSubtitle : _configuration.ShowInTalk;
-        var nativeMode = isSubtitle ? _configuration.SubtitleNativeTextMode : _configuration.NativeTextMode;
-        if (!_configuration.Enabled || !nativeMode || !shown)
+        var surface = isSubtitle ? TranslationSurface.Subtitle : TranslationSurface.Talk;
+        if (!_configuration.Enabled || NativeUiPolicy.ModeFor(_configuration, surface) != DisplayMode.InGameText)
             return default;
 
         if (!isSubtitle && NativeUiPolicy.Claims(_configuration, NativeComponent.Talk))
@@ -469,7 +469,8 @@ public sealed class TalkHandler : IDisposable
     /// see the translation instead of the English line.
     /// </summary>
     internal static bool SharesTranslation(Configuration configuration)
-        => configuration.NativeTextMode && configuration.NativeTextSharesTranslation;
+        => NativeUiPolicy.ModeFor(configuration, TranslationSurface.Talk) == DisplayMode.InGameText
+           && configuration.NativeTextSharesTranslation;
 
     /// <summary>
     /// Wraps the Chinese line to the width of the Talk text area before the game lays it out.
@@ -680,11 +681,6 @@ public sealed class TalkHandler : IDisposable
 
         _log.Debug("{Event} fired for {Addon} ({ArgType}).",
             eventType, addonName, args.GetType().Name);
-        _log.Debug(
-            "Talk surface: native pages serving={Serving}, claims Talk={Claims}, native text={NativeText}.",
-            NativeUiRuntime.Serving,
-            NativeUiPolicy.Claims(_configuration, NativeComponent.Talk),
-            _configuration.NativeTextMode);
 
         if (!_configuration.Enabled)
         {
@@ -695,20 +691,20 @@ public sealed class TalkHandler : IDisposable
         }
 
         var isSubtitle = IsSubtitle(addonName);
-
-        if (isSubtitle && !_configuration.ShowInTalkSubtitle)
+        var surface = isSubtitle ? TranslationSurface.Subtitle : TranslationSurface.Talk;
+        var mode = NativeUiPolicy.ModeFor(_configuration, surface);
+        _log.Debug(
+            "Talk surface: serving={Serving}, claims Talk={Claims}, mode={Mode}.",
+            NativeUiRuntime.Serving,
+            NativeUiPolicy.Claims(_configuration, NativeComponent.Talk),
+            mode);
+        if (mode == DisplayMode.Off)
         {
-            _log.Debug("{Addon} overlay disabled in settings.", addonName);
+            _log.Debug("{Addon} is off in settings.", addonName);
             return;
         }
 
-        if (!isSubtitle && !_configuration.ShowInTalk)
-        {
-            _log.Debug("{Addon} overlay disabled in settings.", addonName);
-            return;
-        }
-
-        if (!isSubtitle && NativeUiPolicy.Claims(_configuration, NativeComponent.Talk))
+        if (!isSubtitle && mode == DisplayMode.NativePage)
         {
             _overlay.Hide();
             return;
@@ -865,10 +861,14 @@ public sealed class TalkHandler : IDisposable
     /// <c>Talk</c> and <c>TalkSubtitle</c>. A failed write falls back to the overlay.
     /// </summary>
     internal static bool ShouldUseNativeText(Configuration configuration, string addonName)
-        => (IsTalk(addonName)
-            && configuration.NativeTextMode
-            && !NativeUiPolicy.Claims(configuration, NativeComponent.Talk))
-           || (IsSubtitle(addonName) && configuration.SubtitleNativeTextMode);
+    {
+        if (!IsTalk(addonName) && !IsSubtitle(addonName))
+            return false;
+
+        var surface = IsSubtitle(addonName) ? TranslationSurface.Subtitle : TranslationSurface.Talk;
+        return NativeUiPolicy.ModeFor(configuration, surface) == DisplayMode.InGameText
+               && (IsSubtitle(addonName) || !NativeUiPolicy.Claims(configuration, NativeComponent.Talk));
+    }
 
     /// <summary>
     /// True when the addon's Chinese can be drawn natively. A subtitle is laid out from its

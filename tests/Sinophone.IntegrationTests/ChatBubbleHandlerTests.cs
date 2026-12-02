@@ -1,4 +1,5 @@
 using Sinophone.Data;
+using Sinophone.Display;
 using Sinophone.Handlers;
 
 using GameNpcYell = FFXIVClientStructs.FFXIV.Client.Game.UI.NpcYell;
@@ -13,7 +14,13 @@ namespace Sinophone.IntegrationTests;
 /// </summary>
 public class ChatBubbleHandlerTests
 {
-    private static readonly Configuration Enabled = new() { ShowInChatBubbles = true };
+    private static readonly Configuration Enabled = Legacy(new Configuration { ShowInChatBubbles = true });
+
+    private static Configuration Legacy(Configuration configuration)
+    {
+        ConfigurationMigration.SyncLegacySurfaceSettings(configuration);
+        return configuration;
+    }
 
     private static (string English, string Chinese) FirstDialogue()
     {
@@ -39,7 +46,7 @@ public class ChatBubbleHandlerTests
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var (english, _) = FirstDialogue();
 
-        Assert.Null(ChatBubbleHandler.Resolve(store, new Configuration(), english));
+        Assert.Null(ChatBubbleHandler.Resolve(store, Legacy(new Configuration()), english));
     }
 
     [Fact]
@@ -47,7 +54,7 @@ public class ChatBubbleHandlerTests
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var (english, _) = FirstDialogue();
-        var configuration = new Configuration { ShowInChatBubbles = true, Enabled = false };
+        var configuration = Legacy(new Configuration { ShowInChatBubbles = true, Enabled = false });
 
         Assert.Null(ChatBubbleHandler.Resolve(store, configuration, english));
     }

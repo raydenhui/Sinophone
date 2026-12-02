@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using Dalamud.Game.Text.Evaluator;
 
 using FFXIVClientStructs.FFXIV.Client.UI;
@@ -545,8 +546,7 @@ public sealed class SelectionDialogHandler : IDisposable
 
     private bool IsEnabled(string addonName)
         => _configuration.Enabled
-           && _configuration.ShowInSelectionDialogs
-           && !NativeUiPolicy.Claims(_configuration, NativeComponent.Selection)
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Selection) == DisplayMode.InGameText
            && _configuration.IsSelectionDialogEnabled(addonName);
 
     private void TranslateLate(string addonName)

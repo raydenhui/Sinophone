@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -233,24 +234,67 @@ public static class NativeUiPolicy
             .Where(component => IsComponentEnabled(configuration, component))
             .ToArray();
 
+    /// <summary>True when the configuration asks the page service to prepare this component.</summary>
     public static bool IsComponentEnabled(Configuration configuration, NativeComponent component)
+        => PageRequested(configuration, component);
+
+    /// <summary>The surface that owns a page component.</summary>
+    public static TranslationSurface? SurfaceFor(NativeComponent component)
+        => component switch
+        {
+            NativeComponent.Talk => TranslationSurface.Talk,
+            NativeComponent.Selection => TranslationSurface.Selection,
+            NativeComponent.BattleTalk => TranslationSurface.BattleTalk,
+            NativeComponent.ChatBubbles => TranslationSurface.ChatBubbles,
+            NativeComponent.Names => TranslationSurface.Nameplates,
+            NativeComponent.Items => TranslationSurface.Items,
+            NativeComponent.Actions => TranslationSurface.Actions,
+            NativeComponent.Map => TranslationSurface.Map,
+            NativeComponent.Menus => TranslationSurface.Menus,
+            _ => null,
+        };
+
+    /// <summary>Resolve the active mode for a surface. Page availability comes from the hook.</summary>
+    public static DisplayMode ModeFor(Configuration configuration, TranslationSurface surface)
+    {
+        var descriptor = SurfaceRegistry.For(surface);
+        var pageServed = descriptor.PageComponent is { } component
+                         && NativeUiRuntime.Serving
+                         && NativeUiRuntime.IsServed(component);
+
+        return DisplayModeResolver.Resolve(
+            configuration,
+            surface,
+            pageServed,
+            fontAvailable: true,
+            automationPluginInstalled: false).Mode;
+    }
+
+    public static bool IsSurfaceEnabled(Configuration configuration, TranslationSurface surface)
+        => ModeFor(configuration, surface) != DisplayMode.Off;
+
+    public static bool IsInGameText(Configuration configuration, TranslationSurface surface)
+        => ModeFor(configuration, surface) == DisplayMode.InGameText;
+
+    public static bool IsOverlay(Configuration configuration, TranslationSurface surface)
+        => ModeFor(configuration, surface) == DisplayMode.Overlay;
+
+    /// <summary>True when the configuration asks for a page for this component.</summary>
+    public static bool PageRequested(Configuration configuration, NativeComponent component)
     {
         if (!configuration.Enabled || !configuration.NativeUiEnabled)
             return false;
 
-        return component switch
-        {
-            NativeComponent.Talk => configuration.NativeTalk,
-            NativeComponent.Selection => configuration.NativeSelection,
-            NativeComponent.BattleTalk => configuration.NativeBattleTalk,
-            NativeComponent.ChatBubbles => configuration.NativeChatBubbles,
-            NativeComponent.Names => configuration.NativeNames,
-            NativeComponent.Items => configuration.NativeItems,
-            NativeComponent.Actions => configuration.NativeActions,
-            NativeComponent.Map => configuration.NativeMap,
-            NativeComponent.Menus => configuration.NativeMenus,
-            _ => false,
-        };
+        var surface = SurfaceFor(component);
+        if (surface is null)
+            return false;
+
+        return DisplayModeResolver.Resolve(
+            configuration,
+            surface.Value,
+            pageServed: true,
+            fontAvailable: true,
+            automationPluginInstalled: false).Mode == DisplayMode.NativePage;
     }
 
     /// <summary>
@@ -258,9 +302,10 @@ public static class NativeUiPolicy
     /// that is missing or still preparing leaves the existing path working.
     /// </summary>
     public static bool Claims(Configuration configuration, NativeComponent component)
-        => NativeUiRuntime.Serving
-           && NativeUiRuntime.IsServed(component)
-           && IsComponentEnabled(configuration, component);
+    {
+        var surface = SurfaceFor(component);
+        return surface is not null && ModeFor(configuration, surface.Value) == DisplayMode.NativePage;
+    }
 
     /// <summary>
     /// The sheet whose page proves a component is covered. A missing secondary sheet does not
@@ -306,13 +351,7 @@ public static class NativeUiPolicy
         if (!IsComponentEnabled(configuration, component))
             return false;
 
-        return component switch
-        {
-            NativeComponent.Names => configuration.NativeBilingualNames,
-            NativeComponent.Items => configuration.NativeBilingualItems,
-            NativeComponent.Actions => configuration.NativeBilingualActions,
-            NativeComponent.Map => configuration.NativeBilingualMap,
-            _ => false,
-        };
+        var surface = SurfaceFor(component);
+        return surface is not null && configuration.SurfaceSettingsFor(surface.Value).ShowEnglish;
     }
 }

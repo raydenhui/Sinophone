@@ -615,7 +615,7 @@ public sealed class Plugin : IDalamudPlugin
         // The plugin can load before the UI module exists, and nothing else retries. A battle talk
         // line that arrives first would stay English for the whole session otherwise.
         if (_configuration.Enabled
-            && _configuration.ShowInBattleTalk
+            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText
             && DateTime.UtcNow - _lastBattleTalkHookAttempt > TimeSpan.FromSeconds(5))
         {
             _lastBattleTalkHookAttempt = DateTime.UtcNow;
@@ -970,8 +970,7 @@ public sealed class Plugin : IDalamudPlugin
             _namePlateNameWriter.Reset();
 
         if (_configuration.Enabled
-            && _configuration.ShowTargetName
-            && !NativeUiPolicy.Claims(_configuration, NativeComponent.Names))
+            && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates))
         {
             _namePlateNameWriter.Enable();
         }
@@ -984,6 +983,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void ApplySettings()
     {
+        ConfigurationMigration.SyncLegacySurfaceSettings(_configuration);
         var current = SettingsSnapshot.Capture(_configuration);
         var changes = current.Diff(_settings);
         _settings = current;
@@ -1013,7 +1013,8 @@ public sealed class Plugin : IDalamudPlugin
             _log.Debug("Chat bubble settings changed; restored the game's text.");
         }
 
-        if (_configuration.ShowInBattleTalk && !changes.PluginDisabled)
+        if (!changes.PluginDisabled
+            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText)
         {
             // The plugin can load before the UI module is up, so a load that found none retries
             // here rather than staying English until the next reload.

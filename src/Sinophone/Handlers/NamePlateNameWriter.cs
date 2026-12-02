@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using Dalamud.Game.Gui.NamePlate;
 using Dalamud.Game.Text.SeStringHandling;
 using Sinophone.Diagnostics;
@@ -109,7 +110,7 @@ public sealed class NamePlateNameWriter
         INamePlateUpdateContext context,
         IReadOnlyList<INamePlateUpdateHandler> handlers)
     {
-        if (!_enabled || NativeUiPolicy.Claims(_configuration, NativeComponent.Names))
+        if (!_enabled || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Nameplates) != DisplayMode.InGameText)
             return;
 
         HookGuard.Run(_log, "Nameplate", () => UpdatePlates(handlers));
@@ -131,7 +132,7 @@ public sealed class NamePlateNameWriter
             if (chineseName is null)
                 continue;
 
-            var text = FormatNamePlateText(chineseName, englishName, _configuration.TargetNameShowEnglish);
+            var text = FormatNamePlateText(chineseName, englishName, _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish);
             handler.NameParts.Text = new SeStringBuilder().AddText(text).Build();
 
             _log.Debug("Native name: {English} -> {Chinese}.", englishName, text);

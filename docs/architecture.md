@@ -783,7 +783,11 @@ handlers still work when the pack is missing or preparation fails.
 `src/Sinophone/Display` is the new surface model. `SurfaceRegistry` declares what each surface can
 do, `DisplayModeResolver` picks Page, InGameText, Overlay, or Off, and `StoryPagePolicy` decides
 whether story pages may be replaced. Configuration version 5 stores one `SurfacePreference` per
-surface and maps the old per-surface booleans in `ConfigurationMigration`. The first-run and
-settings UI still use the old controls until #278 and #287 wire the new model through.
+surface and maps the old per-surface booleans in `ConfigurationMigration`.
+
+`NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
+`Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
+before preparing rules. The old settings controls still write the old booleans; `ApplySettings`
+syncs them into the surface preferences until the first-run and settings UI in #278 replace them.
 
 See [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.

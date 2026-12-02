@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Sinophone.Diagnostics;
 
@@ -154,9 +155,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
     {
         if (_tooltipNode == 0
             || !_configuration.Enabled
-            || !_configuration.ShowItemName
-            || !_configuration.ItemNameNativeMode
-            || NativeUiPolicy.Claims(_configuration, NativeComponent.Items))
+            || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Items) != DisplayMode.InGameText)
         {
             return;
         }
@@ -167,9 +166,8 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     private void Show(ulong hoveredItem)
     {
-        if (!_configuration.Enabled
-            || !_configuration.ShowItemName
-            || NativeUiPolicy.Claims(_configuration, NativeComponent.Items))
+        var mode = NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Items);
+        if (!_configuration.Enabled || mode is DisplayMode.Off or DisplayMode.NativePage)
         {
             HideAll();
             return;
@@ -198,7 +196,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         trace?.Finish(FailureOutcome.Hit);
 
-        if (_configuration.ItemNameNativeMode && TryWriteTooltip(content.Value))
+        if (mode == DisplayMode.InGameText && TryWriteTooltip(content.Value))
         {
             _window.Hide();
             return;
@@ -232,7 +230,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (_tooltipNode != 0 && _tooltipNode != node)
             _nativeWriter.ForgetAt(ItemDetailAddon, _tooltipNode);
 
-        var text = FormatItemName(content.ChineseName, content.EnglishName, _configuration.ShowOriginal);
+        var text = FormatItemName(content.ChineseName, content.EnglishName, _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish);
         var (textWidth, _) = AtkTextMeasure.Measure((AtkTextNode*)node, text);
         var available = AvailableWidth((AtkTextNode*)node);
 
@@ -240,7 +238,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         // English name goes on a second line instead of running past the window.
         _tooltipLines = available > 0 && textWidth > available ? 2 : 1;
         if (_tooltipLines == 2)
-            text = FormatItemName(content.ChineseName, content.EnglishName, _configuration.ShowOriginal, twoLines: true);
+            text = FormatItemName(content.ChineseName, content.EnglishName, _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish, twoLines: true);
 
         if (!_nativeWriter.WriteAt(ItemDetailAddon, node, text))
             return false;

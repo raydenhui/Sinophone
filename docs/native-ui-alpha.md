@@ -338,8 +338,10 @@ SurfacePreference = Auto | Off | NativePage | InGameText | Overlay
 `StoryPages = None`; `StoryPages = Auto` is reserved for its automation detection. Sensitive UI,
 name, item, action, and map sheets require `PageSensitiveSheets` before page mode is allowed.
 
-Configuration version 5 migrates the old booleans into these preferences. The first-run window and
-settings UI are later work (#278 and #287); until then the old controls remain in place.
+Configuration version 5 migrates the old booleans into these preferences. `NativeUiPolicy.ModeFor`
+is the runtime decision, and the page service asks `PageRequested` before it prepares a rule. The
+old controls still write the old booleans; `ApplySettings` syncs them until the first-run and
+settings UI in #278 replace them.
 
 ## Phase A gate
 

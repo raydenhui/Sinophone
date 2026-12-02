@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -126,8 +127,7 @@ public sealed class BattleTalkHandler : IDisposable
 
     private bool IsConfigured()
         => _configuration.Enabled
-           && _configuration.ShowInBattleTalk
-           && !NativeUiPolicy.Claims(_configuration, NativeComponent.BattleTalk);
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText;
 
     /// <summary>Number of battle talk lines this handler replaced.</summary>
     public int TranslatedLineCount { get; private set; }
@@ -427,11 +427,11 @@ public sealed class BattleTalkHandler : IDisposable
         IReadOnlyList<int>? integerParameters = null,
         FailureTrace? trace = null)
     {
-        if (!configuration.Enabled || !configuration.ShowInBattleTalk)
+        if (!configuration.Enabled
+            || NativeUiPolicy.ModeFor(configuration, TranslationSurface.BattleTalk) != DisplayMode.InGameText)
+        {
             return null;
-
-        if (NativeUiPolicy.Claims(configuration, NativeComponent.BattleTalk))
-            return null;
+        }
 
         if (string.IsNullOrWhiteSpace(englishText))
             return null;

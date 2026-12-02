@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 
 using Sinophone.Data;
+using Sinophone.Display;
 using Sinophone.Handlers;
 
 using GameNpcYell = FFXIVClientStructs.FFXIV.Client.Game.UI.NpcYell;
@@ -15,7 +16,13 @@ namespace Sinophone.IntegrationTests;
 /// </summary>
 public class BattleTalkHandlerTests
 {
-    private static readonly Configuration Enabled = new() { ShowInBattleTalk = true };
+    private static readonly Configuration Enabled = Legacy(new Configuration { ShowInBattleTalk = true });
+
+    private static Configuration Legacy(Configuration configuration)
+    {
+        ConfigurationMigration.SyncLegacySurfaceSettings(configuration);
+        return configuration;
+    }
 
     private static FixtureData.FixtureRow Row(string sheet)
         => FixtureData.Current.Rows.First(r => r.Sheet == sheet);
@@ -123,7 +130,7 @@ public class BattleTalkHandlerTests
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var row = Row("NpcYell");
 
-        Assert.Null(BattleTalkHandler.Resolve(store, new Configuration(), row.English, null));
+        Assert.Null(BattleTalkHandler.Resolve(store, Legacy(new Configuration()), row.English, null));
     }
 
     [Fact]
@@ -166,7 +173,7 @@ public class BattleTalkHandlerTests
     public void Resolve_LeavesTheNameOff_WhenTheSpeakerNameSettingIsOff()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
-        var configuration = new Configuration { ShowInBattleTalk = true, ShowSpeakerName = false };
+        var configuration = Legacy(new Configuration { ShowInBattleTalk = true, ShowSpeakerName = false });
 
         var content = BattleTalkHandler.Resolve(store, configuration, Row("NpcYell").English, "Chocobokeep");
 
