@@ -447,8 +447,10 @@ public sealed class NativePageService : IDisposable
             ? ChineseConversion.SimplifiedToTraditional
             : ChineseConversion.TraditionalToSimplified;
         string ConvertFallback(string text) => ChineseConverter.Convert(text, fallbackConversion);
-        var pages = 0;
-        var sheets = 0;
+        // Count the files that are really on disk. Two rules can name one page, and the filter
+        // below can delete a page again, so adding per-rule totals let the manifest promise more
+        // pages than the cache held, and the startup check refused a good cache.
+        var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var skipped = new List<string>();
         var servedSheets = new HashSet<string>(StringComparer.Ordinal);
         var completeSheets = new HashSet<string>(StringComparer.Ordinal);
@@ -509,8 +511,9 @@ public sealed class NativePageService : IDisposable
 
                 if (rulePaths.Count > 0 && rawPages == rulePaths.Count)
                 {
-                    pages += rawPages;
-                    sheets++;
+                    foreach (var path in rulePaths)
+                        written[path] = rule.Sheet;
+
                     servedSheets.Add(rule.Sheet);
                     completeSheets.Add(rule.Sheet);
                     changedSheets.Add(rule.Sheet);
@@ -585,8 +588,9 @@ public sealed class NativePageService : IDisposable
                 continue;
             }
 
-            pages += writtenPaths.Count;
-            sheets++;
+            foreach (var path in writtenPaths)
+                written[path] = rule.Sheet;
+
             servedSheets.Add(rule.Sheet);
             completeSheets.Add(rule.Sheet);
             if (set.ChangedPages > 0)
@@ -598,15 +602,13 @@ public sealed class NativePageService : IDisposable
         // The experiment switch serves every sheet the game has, from the raw source, with no
         // component and no column rule. It answers one question: does a page this plugin hands
         // the game reach the client at all? Keep it out of the normal path.
-        var allSheets = 0;
-        var allPages = 0;
         if (_configuration.PageAllSheets && rawSource is not null)
         {
-            (allSheets, allPages) = PrepareEverySheet(cache, language, rawSource, token, skipped);
+            var all = PrepareEverySheet(cache, language, rawSource, token, skipped, written);
             _log.Info(
                 "Native pages: every-sheet mode wrote {Sheets} sheet(s), {Pages} page(s).",
-                allSheets,
-                allPages);
+                all.Sheets,
+                all.Pages);
         }
 
         var served = Enum.GetValues<NativeComponent>()
@@ -617,27 +619,26 @@ public sealed class NativePageService : IDisposable
             .ToArray();
 
         // Keep pages only for a component the handler is about to stop for. Any other page
-        // would be served while its handler is still active, and the two could disagree.
-        var servedSet = new HashSet<NativeComponent>(served);
-        pages = 0;
-        sheets = 0;
-        foreach (var (rule, paths) in rulePages)
+        // would be served while its handler is still active, and the two could disagree. The
+        // every-sheet mode wants all of them, so it keeps every page it wrote.
+        if (!_configuration.PageAllSheets)
         {
-            if (rule.Components.Any(servedSet.Contains))
+            var servedSet = new HashSet<NativeComponent>(served);
+            foreach (var (rule, paths) in rulePages)
             {
-                pages += paths.Count;
-                if (paths.Count > 0)
-                    sheets++;
-                continue;
-            }
+                if (rule.Components.Any(servedSet.Contains))
+                    continue;
 
-            foreach (var path in paths)
-                cache.Delete(path);
+                foreach (var path in paths)
+                {
+                    cache.Delete(path);
+                    written.Remove(path);
+                }
+            }
         }
 
-        // Every-sheet pages belong to no rule, so the filter above cannot count them.
-        pages += allPages;
-        sheets += allSheets;
+        var pages = written.Count;
+        var sheets = written.Values.Distinct(StringComparer.Ordinal).Count();
 
         if (pages == 0)
             return new PrepareResult(key, 0, 0, "No native page could be prepared.", skipped, []);
@@ -675,7 +676,8 @@ public sealed class NativePageService : IDisposable
         string language,
         NativeRawPageSource raw,
         CancellationToken token,
-        List<string> skipped)
+        List<string> skipped,
+        Dictionary<string, string> written)
     {
         var sheets = 0;
         var pages = 0;
@@ -707,22 +709,26 @@ public sealed class NativePageService : IDisposable
             }
 
             var suffix = schema.PageSuffix(language);
-            var written = 0;
+            var sheetPages = 0;
             foreach (var page in schema.Pages)
             {
                 token.ThrowIfCancellationRequested();
                 if (!raw.TryRead(name, page.StartId, out var bytes))
                     continue;
 
-                if (cache.Write($"exd/{name}_{page.StartId}{suffix}.exd", bytes))
-                    written++;
+                var path = $"exd/{name}_{page.StartId}{suffix}.exd";
+                if (!cache.Write(path, bytes))
+                    continue;
+
+                written[path] = name;
+                sheetPages++;
             }
 
-            if (written == 0)
+            if (sheetPages == 0)
                 continue;
 
             sheets++;
-            pages += written;
+            pages += sheetPages;
         }
 
         return (sheets, pages);
