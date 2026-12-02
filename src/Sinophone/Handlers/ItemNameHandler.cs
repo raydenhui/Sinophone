@@ -161,6 +161,14 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
+        // The tooltip can replace its name node while it is open. Writing the old address
+        // would touch another addon's memory.
+        if (CurrentNameNode() != _tooltipNode)
+        {
+            ForgetTooltip();
+            return;
+        }
+
         _nativeWriter.ReapplyAt(ItemDetailAddon, _tooltipNode);
         FitTooltipName(_tooltipNode);
     }
