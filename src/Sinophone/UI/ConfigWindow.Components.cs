@@ -20,6 +20,12 @@ public sealed partial class ConfigWindow
 
     private void DrawComponentsTab()
     {
+        if (_nativePageService.RestartPending)
+        {
+            ImGui.TextColored(ErrorColor, Text.NativeRestart);
+            ImGui.Separator();
+        }
+
         DrawStoryPolicy();
 
         if (!ImGui.BeginTabBar("SinophoneComponentTabs"))

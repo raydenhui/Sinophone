@@ -284,3 +284,39 @@ public class SettingsSnapshotTests
         return SettingsSnapshot.Capture(configuration).Diff(before);
     }
 }
+
+public class SettingsSnapshotPageTests
+{
+    [Fact]
+    public void Diff_ReportsAStoryPolicyChange()
+    {
+        var configuration = new Configuration { StoryPages = StoryPagePolicy.All };
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.StoryPages = StoryPagePolicy.None;
+
+        Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_ReportsANativePageModeChange()
+    {
+        var configuration = new Configuration();
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.TalkSettings.Mode = DisplayMode.NativePage;
+
+        Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_DoesNotReportATextModeChangeAsAPageChange()
+    {
+        var configuration = new Configuration();
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.TalkSettings.Mode = DisplayMode.InGameText;
+
+        Assert.False(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
+    }
+}

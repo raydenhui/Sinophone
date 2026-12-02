@@ -1001,6 +1001,9 @@ public sealed class Plugin : IDalamudPlugin
         _nativePageService.RequestPreparation();
         ApplySettings();
         SaveConfiguration();
+
+        if (_configuration.NativeUiEnabled && _configuration.CheckForDataUpdates)
+            _dataUpdater.StartUpdate();
     }
 
     private void ApplySettings()
@@ -1084,7 +1087,7 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.ItemRefresh)
             _itemNameHandler.Refresh();
 
-        _nativePageService.ApplySettings();
+        _nativePageService.ApplySettings(changes.PageSettingsChanged);
         RefreshNamePlates();
         SaveConfiguration();
     }

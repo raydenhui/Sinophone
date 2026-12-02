@@ -27,6 +27,9 @@ public sealed partial class ConfigWindow
         Section(text.NativeStatus);
 
         var status = _nativePageService.Status;
+        if (_nativePageService.RestartPending)
+            ImGui.TextColored(ErrorColor, text.NativeRestart);
+
         ImGui.TextWrapped(status.Message);
         if (!status.PackLoaded)
         {

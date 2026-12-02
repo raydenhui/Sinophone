@@ -38,6 +38,7 @@ internal readonly record struct SettingsSnapshot(
     string CustomFontPath,
     StoryPagePolicy StoryPages,
     bool PageSensitiveSheets,
+    bool NativeUiEnabled,
     DisplayMode TalkMode,
     DisplayMode SubtitleMode,
     DisplayMode SelectionMode,
@@ -78,6 +79,7 @@ internal readonly record struct SettingsSnapshot(
         configuration.CustomFontPath ?? string.Empty,
         configuration.StoryPages,
         configuration.PageSensitiveSheets,
+        configuration.NativeUiEnabled,
         configuration.SurfaceSettingsFor(TranslationSurface.Talk).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Subtitle).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Selection).Mode,
@@ -113,8 +115,22 @@ internal readonly record struct SettingsSnapshot(
                           || ItemsMode != previous.ItemsMode
                           || ItemsShowEnglish != previous.ItemsShowEnglish;
 
+        var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
+                                  || StoryPages != previous.StoryPages
+                                  || PageSensitiveSheets != previous.PageSensitiveSheets
+                                  || IsPageMode(TalkMode) != IsPageMode(previous.TalkMode)
+                                  || IsPageMode(BattleTalkMode) != IsPageMode(previous.BattleTalkMode)
+                                  || IsPageMode(ChatBubblesMode) != IsPageMode(previous.ChatBubblesMode)
+                                  || IsPageMode(SelectionMode) != IsPageMode(previous.SelectionMode)
+                                  || IsPageMode(NameplatesMode) != IsPageMode(previous.NameplatesMode)
+                                  || IsPageMode(ItemsMode) != IsPageMode(previous.ItemsMode)
+                                  || IsPageMode(ActionsMode) != IsPageMode(previous.ActionsMode)
+                                  || IsPageMode(MapMode) != IsPageMode(previous.MapMode)
+                                  || IsPageMode(MenusMode) != IsPageMode(previous.MenusMode);
+
         return new SettingsChanges(
             StoreReload: storeReload,
+            PageSettingsChanged: pageSettingsChanged,
             DownloadCheck: DownloadBothVariants != previous.DownloadBothVariants,
             FontRebuild: fontRebuild,
             TargetNameEnglishChanged: targetNameEnglishChanged,
@@ -138,6 +154,10 @@ internal readonly record struct SettingsSnapshot(
            || SelectionCutScene != previous.SelectionCutScene
            || SelectionSharesTranslation != previous.SelectionSharesTranslation;
 
+    private bool IsPageMode(DisplayMode mode)
+        => mode == DisplayMode.NativePage
+           || (mode == DisplayMode.Auto && NativeUiEnabled);
+
     private static bool PathChanged(string current, string previous)
         => !string.Equals(current, previous, StringComparison.OrdinalIgnoreCase);
 }
@@ -145,6 +165,7 @@ internal readonly record struct SettingsSnapshot(
 /// <summary>The work a settings change needs, worked out once per comparison.</summary>
 internal readonly record struct SettingsChanges(
     bool StoreReload,
+    bool PageSettingsChanged,
     bool DownloadCheck,
     bool FontRebuild,
     bool TargetNameEnglishChanged,

@@ -64,6 +64,7 @@ public sealed class NativePageService : IDisposable
     private bool _gubalLoaded;
     private NativePageStatus _status;
     private bool _disposed;
+    private bool _restartPending;
 
     public NativePageService(
         Configuration configuration,
@@ -98,6 +99,9 @@ public sealed class NativePageService : IDisposable
     }
 
     public NativePageStatus Status => Volatile.Read(ref _status);
+
+    /// <summary>True after a page-relevant setting changed and the game has not restarted.</summary>
+    public bool RestartPending => Volatile.Read(ref _restartPending);
 
     public NativePackStore PackStore => _packStore;
 
@@ -302,14 +306,18 @@ public sealed class NativePageService : IDisposable
     }
 
     /// <summary>Marks the current key stale after a settings change.</summary>
-    public void ApplySettings()
+    public void ApplySettings(bool pageSettingsChanged = false)
     {
+        if (pageSettingsChanged)
+            _restartPending = true;
+
         _keyDirty = true;
     }
 
     /// <summary>Rebuilds the current preparation, for example after a pack change.</summary>
     public void RequestPreparation()
     {
+        _restartPending = true;
         _autoPrepare = true;
         _keyDirty = true;
         _packStore.Reload();
