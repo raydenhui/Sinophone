@@ -176,6 +176,21 @@ The descriptor belongs to the game's file thread and outlives the call, so a sta
 never stay in it, and neither must a loose-file mode. A read that already asks for a loose file
 keeps its owner: the page redirect does not serve on top of it.
 
+## Building the native pack
+
+The native pack is built by the Data workflow's `--native-preset talk` steps, which need the
+DataPrep tool and `NativeSheetCatalog`. Both live on `probe/native-ui` only, so the scheduled run on
+`main` publishes the dialogue artifacts and no native pack. Dispatch the workflow against the probe
+branch instead:
+
+```sh
+gh workflow run data.yml --ref probe/native-ui
+```
+
+A sheet the catalog gained after the last published build is missing from the pack, and the Native
+UI tab reports it as *not in pack*. The schedule alone never fixes that, because it only rebuilds
+when an upstream dump changes.
+
 ## Every-sheet test switch
 
 `PageAllSheets` in the Components tab serves the exact raw page for **every** sheet the game has,
