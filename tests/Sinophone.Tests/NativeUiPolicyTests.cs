@@ -411,3 +411,49 @@ public class NativeRawComponentTests
         Assert.False(NativeUiPolicy.UsesRawComponents(configuration));
     }
 }
+
+public class NativeTalkPageCoverageTests
+{
+    [Fact]
+    public void StoryPagesCoverEveryTalkSheetAndEveryScriptRoot()
+    {
+        var configuration = TestConfiguration.Legacy(new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = true,
+            NativeSelection = false,
+            NativeBattleTalk = false,
+            NativeChatBubbles = false,
+            NativeNames = false,
+            NativeItems = false,
+            NativeActions = false,
+            NativeMap = false,
+            NativeMenus = false,
+        });
+
+        Assert.Equal(StoryPagePolicy.All, configuration.StoryPages);
+        Assert.All(
+            NativeUiPolicy.Rules.Where(rule => rule.Components.Contains(NativeComponent.Talk)),
+            rule => Assert.True(rule.IsEnabled(configuration)));
+
+        var artifact = new NativeArtifact();
+        foreach (var root in NativeSheetCatalog.ScriptRoots)
+        {
+            var sheet = $"{root}/001/Example_00001";
+            artifact.Sheets[sheet] = new NativeSheet
+            {
+                Columns = [new NativeColumn { Index = 1, Name = "Column1" }],
+                Rows = new Dictionary<string, string[]>
+                {
+                    ["1"] = ["Hello."],
+                },
+            };
+        }
+
+        var scriptRules = NativeUiPolicy.ScriptRules(configuration, artifact);
+
+        Assert.Equal(NativeSheetCatalog.ScriptRoots.Count, scriptRules.Count);
+        Assert.All(scriptRules, rule => Assert.Contains(NativeComponent.Talk, rule.Components));
+    }
+}
