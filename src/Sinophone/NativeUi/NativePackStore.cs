@@ -102,8 +102,19 @@ public sealed class NativePackStore : IDisposable
                 return;
 
             var useFallback = _configuration.UseFallbackVariant;
-            if (IsLoaded && _loadedVariant == _configuration.Variant && _loadedFallback == useFallback)
+            var fallbackVariant = _configuration.Variant == ChineseVariant.Traditional
+                ? ChineseVariant.Simplified
+                : ChineseVariant.Traditional;
+            var fallbackAppeared = useFallback
+                                   && _fallbackArtifact is null
+                                   && File.Exists(Path.Combine(_directory, FileName(fallbackVariant)));
+            if (IsLoaded
+                && _loadedVariant == _configuration.Variant
+                && _loadedFallback == useFallback
+                && !fallbackAppeared)
+            {
                 return;
+            }
 
             if (DateTime.UtcNow < _nextAttempt)
                 return;

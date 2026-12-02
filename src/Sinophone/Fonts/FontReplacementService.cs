@@ -797,6 +797,24 @@ public sealed unsafe class FontReplacementService : IDisposable
         descriptor->FileInterface = (byte*)interfaceChars + 1;
     }
 
+    /// <summary>
+    /// Points the descriptor at a file on disk, with <c>FileInterface</c> aimed at the
+    /// descriptor's own <c>FilePath</c>. Unlike a scratch buffer, that memory stays valid
+    /// after the caller returns, which an asynchronous page read needs.
+    /// </summary>
+    internal static void WriteUnpackedPathInDescriptor(SeFileDescriptor* descriptor, string localPath)
+    {
+        descriptor->FileMode = FileMode.LoadUnpackedResource;
+
+        var path = localPath.AsSpan();
+        var pathBuffer = new Span<char>(descriptor->FilePath, FilePathLength);
+        pathBuffer.Clear();
+        path[..Math.Min(path.Length, FilePathLength - 1)].CopyTo(pathBuffer);
+
+        // The game reads the path from FileInterface + 0x21. Aim that at FilePath.
+        descriptor->FileInterface = (byte*)descriptor->FilePath - 0x21;
+    }
+
     /// <summary>Remembers the descriptor fields <see cref="WriteUnpackedPath"/> changes.</summary>
     internal static void CaptureDescriptor(
         SeFileDescriptor* descriptor,

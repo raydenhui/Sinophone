@@ -61,6 +61,7 @@ public sealed class NativePageService : IDisposable
     private string _lastFallbackHash = string.Empty;
     private string _lastRawVersion = string.Empty;
     private DateTime _nextGubalCheck;
+    private DateTime _nextPrepareAttempt;
     private bool _gubalLoaded;
     private NativePageStatus _status;
     private bool _disposed;
@@ -223,6 +224,7 @@ public sealed class NativePageService : IDisposable
         {
             _lastKey = key;
             _attemptedKey = string.Empty;
+            _nextPrepareAttempt = DateTime.MinValue;
             DisposeHook();
         }
 
@@ -237,6 +239,13 @@ public sealed class NativePageService : IDisposable
 
             _attemptedKey = key;
             Enable(key, cache, rules);
+            return;
+        }
+
+        if (DateTime.UtcNow < _nextPrepareAttempt)
+        {
+            // A failed prepare is retried after a delay, not on every tick.
+            _keyDirty = true;
             return;
         }
 
@@ -272,6 +281,14 @@ public sealed class NativePageService : IDisposable
     {
         if (_disposed || !_configuration.Enabled || !_configuration.NativeUiEnabled)
             return;
+
+        // Tick refuses to run while Gubal is loaded, but boot reads happen before the first
+        // tick. Both redirects must not be active at the same time.
+        if (GubalLoaded())
+        {
+            _gubalLoaded = true;
+            return;
+        }
 
         if (_packStore.Artifact is not null)
             return;
@@ -324,6 +341,7 @@ public sealed class NativePageService : IDisposable
         _restartPending = true;
         _autoPrepare = true;
         _keyDirty = true;
+        _nextPrepareAttempt = DateTime.MinValue;
         _packStore.Reload();
         var key = _lastKey;
         _attemptedKey = string.Empty;
@@ -433,6 +451,9 @@ public sealed class NativePageService : IDisposable
         var sheets = 0;
         var skipped = new List<string>();
         var servedSheets = new HashSet<string>(StringComparer.Ordinal);
+        var completeSheets = new HashSet<string>(StringComparer.Ordinal);
+        var changedSheets = new HashSet<string>(StringComparer.Ordinal);
+        var rulePages = new List<(NativeSheetRule Rule, List<string> Paths)>();
 
         foreach (var rule in rules)
         {
@@ -456,6 +477,15 @@ public sealed class NativePageService : IDisposable
                 continue;
             }
 
+            var suffix = schema.PageSuffix(language);
+            var rulePaths = schema.Pages
+                .Select(page => $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd")
+                .ToList();
+
+            // A previous attempt may have left pages for this rule in the cache.
+            foreach (var path in rulePaths)
+                cache.Delete(path);
+
             var rawSheet = artifact.Sheets.GetValueOrDefault(rule.Sheet);
             var fallbackSheet = fallbackArtifact?.Sheets.GetValueOrDefault(rule.Sheet);
             var mergedSheet = NativeSheetFallback.Merge(rawSheet, fallbackSheet, ConvertFallback);
@@ -477,13 +507,20 @@ public sealed class NativePageService : IDisposable
                     skipped,
                     _configuration.UseFallbackVariant ? sheet : null);
 
-                if (rawPages > 0)
+                if (rulePaths.Count > 0 && rawPages == rulePaths.Count)
                 {
                     pages += rawPages;
                     sheets++;
                     servedSheets.Add(rule.Sheet);
+                    completeSheets.Add(rule.Sheet);
+                    changedSheets.Add(rule.Sheet);
+                    rulePages.Add((rule, rulePaths));
                     continue;
                 }
+
+                // A partial raw write is not a page source. The text route replaces it.
+                foreach (var path in rulePaths)
+                    cache.Delete(path);
             }
 
             if (mergedSheet is null)
@@ -499,7 +536,6 @@ public sealed class NativePageService : IDisposable
             }
 
             var mode = rule.Mode(_configuration);
-            var suffix = schema.PageSuffix(language);
             var set = NativePageSetBuilder.Build(
                 rule.Sheet,
                 language,
@@ -519,7 +555,7 @@ public sealed class NativePageService : IDisposable
                 continue;
             }
 
-            var writtenForRule = 0;
+            var writtenPaths = new List<string>(set.Pages.Count);
             foreach (var page in set.Pages)
             {
                 if (page.Result.Error is not null)
@@ -534,24 +570,59 @@ public sealed class NativePageService : IDisposable
                     continue;
                 }
 
-                pages++;
-                writtenForRule++;
+                writtenPaths.Add(page.GamePath);
             }
 
-            if (writtenForRule > 0)
+            var complete = set.MissingPages == 0 && writtenPaths.Count == set.Pages.Count;
+            if (!complete)
             {
-                sheets++;
-                servedSheets.Add(rule.Sheet);
+                // A partially written sheet is not a safe page source. Drop it and let the
+                // handler keep the surface, or let another component's complete pages win.
+                foreach (var path in writtenPaths)
+                    cache.Delete(path);
+
+                skipped.Add($"{rule.Sheet}: incomplete page set");
+                continue;
             }
+
+            pages += writtenPaths.Count;
+            sheets++;
+            servedSheets.Add(rule.Sheet);
+            completeSheets.Add(rule.Sheet);
+            if (set.ChangedPages > 0)
+                changedSheets.Add(rule.Sheet);
+
+            rulePages.Add((rule, writtenPaths));
+        }
+
+        var served = Enum.GetValues<NativeComponent>()
+            .Where(component => NativeUiPolicy.IsComponentEnabled(_configuration, component)
+                                && servedSheets.Contains(NativeUiPolicy.PrimarySheet(component))
+                                && completeSheets.Contains(NativeUiPolicy.PrimarySheet(component))
+                                && changedSheets.Contains(NativeUiPolicy.PrimarySheet(component)))
+            .ToArray();
+
+        // Keep pages only for a component the handler is about to stop for. Any other page
+        // would be served while its handler is still active, and the two could disagree.
+        var servedSet = new HashSet<NativeComponent>(served);
+        pages = 0;
+        sheets = 0;
+        foreach (var (rule, paths) in rulePages)
+        {
+            if (rule.Components.Any(servedSet.Contains))
+            {
+                pages += paths.Count;
+                if (paths.Count > 0)
+                    sheets++;
+                continue;
+            }
+
+            foreach (var path in paths)
+                cache.Delete(path);
         }
 
         if (pages == 0)
             return new PrepareResult(key, 0, 0, "No native page could be prepared.", skipped, []);
-
-        var served = Enum.GetValues<NativeComponent>()
-            .Where(component => NativeUiPolicy.IsComponentEnabled(_configuration, component)
-                                && servedSheets.Contains(NativeUiPolicy.PrimarySheet(component)))
-            .ToArray();
 
         var manifest = new CacheManifest
         {
@@ -591,8 +662,10 @@ public sealed class NativePageService : IDisposable
         NativeSheet? fillSheet)
     {
         var suffix = schema.PageSuffix(language);
-        var written = 0;
+        var prepared = new List<(string Path, byte[] Data)>();
 
+        // Read every page before writing any. A missing page falls back to the text route,
+        // and a half-written raw set would otherwise be picked up as a complete sheet.
         foreach (var page in schema.Pages)
         {
             if (!raw.TryRead(rule.Sheet, page.StartId, out var bytes))
@@ -626,17 +699,19 @@ public sealed class NativePageService : IDisposable
                 }
             }
 
-            var path = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
+            prepared.Add(($"exd/{rule.Sheet}_{page.StartId}{suffix}.exd", data));
+        }
+
+        foreach (var (path, data) in prepared)
+        {
             if (!cache.Write(path, data))
             {
                 skipped.Add($"{path}: raw write failed");
                 return 0;
             }
-
-            written++;
         }
 
-        return written;
+        return prepared.Count;
     }
 
     private void PollPreparation()
@@ -682,6 +757,9 @@ public sealed class NativePageService : IDisposable
         if (result.Pages == 0)
         {
             _log.Warning("Native pages: {Error}", result.Error);
+            _attemptedKey = string.Empty;
+            _keyDirty = true;
+            _nextPrepareAttempt = DateTime.UtcNow + TimeSpan.FromSeconds(30);
             SetStatus(Status with
             {
                 Preparing = false,
@@ -752,6 +830,41 @@ public sealed class NativePageService : IDisposable
         _servingManifest = ReadManifest(cache);
         _servingKey = key;
 
+        // A manifest can outlive a page file. Serving it would disable the handler for
+        // text the game can no longer read from the cache.
+        if (_servingManifest is null)
+        {
+            _log.Warning("Native pages: the cache manifest could not be read.");
+            DisposeHook();
+            RetryPreparationLater();
+            SetStatus(Status with
+            {
+                Preparing = false,
+                Serving = false,
+                Message = "The prepared native page cache is incomplete. Prepare it again.",
+                Error = "The native page manifest is missing or unreadable.",
+            });
+            return;
+        }
+
+        if (cache.CountFiles() < _servingManifest.Pages + 1)
+        {
+            _log.Warning(
+                "Native pages: the prepared cache is incomplete ({Files} files, expected {Expected}).",
+                cache.CountFiles(),
+                _servingManifest.Pages + 1);
+            DisposeHook();
+            RetryPreparationLater();
+            SetStatus(Status with
+            {
+                Preparing = false,
+                Serving = false,
+                Message = "The prepared native page cache is incomplete. Prepare it again.",
+                Error = "A prepared page file is missing.",
+            });
+            return;
+        }
+
         var served = _servingManifest?.Components is { } names
             ? names
                 .Select(name => Enum.TryParse<NativeComponent>(name, out var component) ? component : (NativeComponent?)null)
@@ -764,6 +877,13 @@ public sealed class NativePageService : IDisposable
         NativeUiRuntime.Serving = true;
         _log.Info("Native pages: serving components {Components}.", string.Join(", ", served));
         PublishStatus(rules, cache, serving: true);
+    }
+
+    private void RetryPreparationLater()
+    {
+        _attemptedKey = string.Empty;
+        _keyDirty = true;
+        _nextPrepareAttempt = DateTime.UtcNow + TimeSpan.FromSeconds(30);
     }
 
     private void PublishStatus(IReadOnlyList<NativeSheetRule> rules, NativePageCache? cache, bool serving)

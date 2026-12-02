@@ -9,12 +9,13 @@ public sealed record NativeSheetBuildResult(
     bool Blocked);
 
 /// <summary>
-/// Turns the four header rows and the records of a datamining CSV into a native sheet.
+/// Turns the three header rows and the records of a datamining CSV into a native sheet.
 /// </summary>
 /// <remarks>
 /// The first header row is the column index of each column, the second is the name, and the
-/// third is the type. The tool reads only <c>str</c> columns. A string cell that the Phase A
-/// encoder cannot turn into page bytes stays empty, so the page keeps the game's own text.
+/// third is the type. Data starts on the fourth row. The tool reads only <c>str</c> columns.
+/// A string cell that the Phase A encoder cannot turn into page bytes stays empty, so the
+/// page keeps the game's own text.
 /// </remarks>
 public static class NativeArtifactBuilder
 {
@@ -31,7 +32,7 @@ public static class NativeArtifactBuilder
 
         var headerIndex = FindHeader(records);
         if (headerIndex < 1 || headerIndex + 1 >= records.Count)
-            throw new NativeFormatException($"{sheetName}: the CSV does not have the four datamining header rows.");
+            throw new NativeFormatException($"{sheetName}: the CSV does not have the three datamining header rows.");
 
         var indices = records[headerIndex - 1];
         var names = records[headerIndex];

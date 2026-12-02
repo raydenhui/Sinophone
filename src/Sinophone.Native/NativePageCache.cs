@@ -87,9 +87,33 @@ public sealed class NativePageCache
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
-            var temporary = path + ".tmp";
+            // Preparation can be cancelled and restarted while an old page is still being
+            // written, so two writes must not share one temporary file.
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllBytes(temporary, data.ToArray());
             File.Move(temporary, path, overwrite: true);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Deletes one prepared page. Used when a component is not served.</summary>
+    public bool Delete(string gamePath)
+    {
+        if (!TryResolve(gamePath, out var path))
+            return false;
+
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
             return true;
         }
         catch (IOException)

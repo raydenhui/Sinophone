@@ -190,10 +190,11 @@ public static class NativeUiPolicy
             if (enabled.Length == 0)
                 continue;
 
-            // Column0 is the dump text key. Every other string column can hold display text
-            // (dialogue, choices, or the event's own caption).
+            // The first string column is the dump text key. Every other string column can
+            // hold display text (dialogue, choices, or the event's own caption). Do not
+            // match the generated name: a dump can name the key column.
             var columns = sheet.Columns
-                .Where(column => !string.Equals(column.Name, "Column0", StringComparison.Ordinal))
+                .Skip(1)
                 .Select(column => column.Name)
                 .ToArray();
 
@@ -262,6 +263,8 @@ public static class NativeUiPolicy
                          && NativeUiRuntime.Serving
                          && NativeUiRuntime.IsServed(component);
 
+        // Font availability is gated by the first-run check and the native-mode warning in
+        // settings. The resolver keeps the parameter so a future live probe can use it.
         return DisplayModeResolver.Resolve(
             configuration,
             surface,
