@@ -725,6 +725,7 @@ public sealed class TalkHandler : IDisposable
         if (!isSubtitle && mode == DisplayMode.NativePage)
         {
             _overlay.Hide();
+            LogPageText(addonName, args);
             return;
         }
 
@@ -1215,6 +1216,35 @@ public sealed class TalkHandler : IDisposable
     /// </summary>
     internal static bool IsStringValue(AtkValueType type)
         => type == AtkValueType.String || type == AtkValueType.ManagedString;
+
+    /// <summary>
+    /// Logs what a page-mode addon actually holds. A served page should be Chinese by the time the
+    /// game lays the box out; when it is not, the log names the line and the count of Han
+    /// characters, so a run can tell a page the game did not take from a page that never served.
+    /// </summary>
+    private unsafe void LogPageText(string addonName, AddonArgs args)
+    {
+        if (!TryGetAtkValues(args, out var values, out var count))
+            return;
+
+        var text = ReadStringValue(values, TextValueIndex, count);
+        if (string.IsNullOrEmpty(text))
+            return;
+
+        var han = 0;
+        foreach (var character in text)
+        {
+            if (character is >= '\u3400' and <= '\u9fff')
+                han++;
+        }
+
+        _log.Debug(
+            "{Addon} page text: {Han} Han of {Length} chars, text: {Text}",
+            addonName,
+            han,
+            text.Length,
+            text);
+    }
 
     private static unsafe bool TryGetAtkValues(AddonArgs args, out AtkValue* values, out uint count)
     {
