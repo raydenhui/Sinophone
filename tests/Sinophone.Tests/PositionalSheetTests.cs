@@ -141,4 +141,21 @@ public class PositionalSheetTests : IDisposable
             Path.Combine(_directory, sheet + ".csv"),
             string.Join("\r\n", lines) + "\r\n",
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+    [Fact]
+    public void ProcessSheet_KeepsSlotPositions_WhenANamedColumnIsMissing()
+    {
+        Write("DefaultTalk",
+            "key,0,1,2",
+            "#,Text[0],Text[2]",
+            "int32,str,str",
+            "1,first,third");
+
+        var spec = new Program.SheetSpec("DefaultTalk", "Text", ["Text[0]", "Text[1]", "Text[2]"]);
+        var rows = Program.ProcessSheet(spec, _directory);
+
+        Assert.NotNull(rows);
+        Assert.True(rows!.TryGetValue("1", out var fields));
+        Assert.Equal(["first", string.Empty, "third"], fields["Text"]);
+    }
 }

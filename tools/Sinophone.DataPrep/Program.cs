@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -225,7 +226,7 @@ internal static class Program
         {
             FormatVersion = 2,
             Language = options.Language,
-            GeneratedAt = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+            GeneratedAt = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
             GameVersion = options.GameVersion,
         };
 
@@ -376,14 +377,25 @@ internal static class Program
                 columnMap[name] = i;
         }
 
+        // Keep one slot per declared column, even when the header is missing one. The
+        // live sheet extractor reads slots by their real position, so compacting the
+        // list here would shift every later column into the wrong slot.
         var namedIndices = new List<int>(spec.Columns.Length);
+        var matchedColumns = 0;
         foreach (var column in spec.Columns)
         {
             if (columnMap.TryGetValue(column, out var index))
+            {
                 namedIndices.Add(index);
+                matchedColumns++;
+            }
+            else
+            {
+                namedIndices.Add(-1);
+            }
         }
 
-        if (!spec.IsPositional && namedIndices.Count == 0)
+        if (!spec.IsPositional && matchedColumns == 0)
         {
             Console.Error.WriteLine($"  ! {spec.Sheet}.csv has none of the expected columns ({string.Join(", ", spec.Columns)})");
             return null;
@@ -411,7 +423,7 @@ internal static class Program
             for (var slot = 0; slot < indices.Count; slot++)
             {
                 var index = indices[slot];
-                var raw = index < record.Length ? record[index] : string.Empty;
+                var raw = index >= 0 && index < record.Length ? record[index] : string.Empty;
                 var value = NormalizeValue(raw);
                 slots[slot] = value;
 
