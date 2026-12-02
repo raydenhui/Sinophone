@@ -595,6 +595,20 @@ public sealed class NativePageService : IDisposable
             rulePages.Add((rule, writtenPaths));
         }
 
+        // The experiment switch serves every sheet the game has, from the raw source, with no
+        // component and no column rule. It answers one question: does a page this plugin hands
+        // the game reach the client at all? Keep it out of the normal path.
+        var allSheets = 0;
+        var allPages = 0;
+        if (_configuration.PageAllSheets && rawSource is not null)
+        {
+            (allSheets, allPages) = PrepareEverySheet(cache, language, rawSource, token, skipped);
+            _log.Info(
+                "Native pages: every-sheet mode wrote {Sheets} sheet(s), {Pages} page(s).",
+                allSheets,
+                allPages);
+        }
+
         var served = Enum.GetValues<NativeComponent>()
             .Where(component => NativeUiPolicy.IsComponentEnabled(_configuration, component)
                                 && servedSheets.Contains(NativeUiPolicy.PrimarySheet(component))
@@ -621,6 +635,10 @@ public sealed class NativePageService : IDisposable
                 cache.Delete(path);
         }
 
+        // Every-sheet pages belong to no rule, so the filter above cannot count them.
+        pages += allPages;
+        sheets += allSheets;
+
         if (pages == 0)
             return new PrepareResult(key, 0, 0, "No native page could be prepared.", skipped, []);
 
@@ -644,6 +662,70 @@ public sealed class NativePageService : IDisposable
             skipped.Count == 0 ? string.Empty : string.Join("; ", skipped.Take(6)),
             skipped,
             served);
+    }
+
+    /// <summary>
+    /// Writes every page the game can read from the exact raw source, under the game's own page
+    /// names. The game then shows the Chinese data everywhere, which is what the Chinese client
+    /// does. A sheet whose raw EXH does not match the game's EXH is skipped: a page with another
+    /// layout is worse than English.
+    /// </summary>
+    private (int Sheets, int Pages) PrepareEverySheet(
+        NativePageCache cache,
+        string language,
+        NativeRawPageSource raw,
+        CancellationToken token,
+        List<string> skipped)
+    {
+        var sheets = 0;
+        var pages = 0;
+
+        foreach (var name in _dataManager.GameData.Excel.SheetNames)
+        {
+            token.ThrowIfCancellationRequested();
+
+            var exh = _dataManager.GameData.GetFile($"exd/{name}.exh");
+            if (exh is null)
+                continue;
+
+            ExhSchema schema;
+            try
+            {
+                schema = ExhSchema.Parse(exh.Data);
+            }
+            catch (NativeFormatException ex)
+            {
+                skipped.Add($"{name}: {ex.Message}");
+                continue;
+            }
+
+            if (!raw.TryGetSchema(name, out var sourceSchema)
+                || !NativeRawPageSource.Compatible(schema, sourceSchema))
+            {
+                skipped.Add($"{name}: raw layout differs");
+                continue;
+            }
+
+            var suffix = schema.PageSuffix(language);
+            var written = 0;
+            foreach (var page in schema.Pages)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!raw.TryRead(name, page.StartId, out var bytes))
+                    continue;
+
+                if (cache.Write($"exd/{name}_{page.StartId}{suffix}.exd", bytes))
+                    written++;
+            }
+
+            if (written == 0)
+                continue;
+
+            sheets++;
+            pages += written;
+        }
+
+        return (sheets, pages);
     }
 
     /// <summary>
@@ -990,6 +1072,8 @@ public sealed class NativePageService : IDisposable
             ? "|raw:" + _rawStore.Version
             : string.Empty;
 
+        var allPart = _configuration.PageAllSheets ? "|all:1" : string.Empty;
+
         var fallbackPart = _configuration.UseFallbackVariant
             ? "|fallback:" + (fallbackHash ?? _packStore.FallbackHash)
             : string.Empty;
@@ -997,6 +1081,7 @@ public sealed class NativePageService : IDisposable
         return baseKey
                + scriptPart
                + rawPart
+               + allPart
                + fallbackPart
                + "|conversion:" + _configuration.Conversion
                + "|language:" + _dataManager.Language;

@@ -176,6 +176,15 @@ The descriptor belongs to the game's file thread and outlives the call, so a sta
 never stay in it, and neither must a loose-file mode. A read that already asks for a loose file
 keeps its owner: the page redirect does not serve on top of it.
 
+## Every-sheet test switch
+
+`PageAllSheets` in the Components tab serves the exact raw page for **every** sheet the game has,
+with no component, pack, or column rule. It exists to separate two failures that look the same: a
+page the game refuses, and a surface whose text does not come from a page at all. A sheet whose raw
+EXH does not match the game's EXH is skipped, because a page with another layout is worse than
+English. The switch is a test: other plugins read these pages too, and it replaces sheets this
+plugin never translates. It belongs in the cache key, so switching it rebuilds the cache.
+
 ## Cache and restart
 
 Native pages must be ready before the game asks for them. The plugin prepares the cache while the

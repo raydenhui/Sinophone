@@ -45,6 +45,8 @@ internal static class TraditionalChineseStrings
         StoryPagesHint = "使用遊戲自己的表格頁面翻譯所有靜態對話表格與腳本頁面，不只主線劇情。自動與不使用保留給之後的相容模式。",
         PageSensitiveSheets = "同時替換敏感介面表格（進階）",
         PageSensitiveSheetsHint = "選擇、道具、名稱、技能、地圖與選單表格也會被替換，其他外掛會讀到中文。",
+        PageAllSheets = "替換所有表格（中文客戶端測試）",
+        PageAllSheetsHint = "遊戲讀取的每個表格都提供原始中文頁面，客戶端會全部顯示中文。僅供測試：其他外掛也會讀到這些頁面。",
         ModeOff = "關閉",
         ModeAuto = "自動",
         ModeNativePage = "遊戲頁面",

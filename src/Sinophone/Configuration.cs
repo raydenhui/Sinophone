@@ -81,6 +81,13 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public bool PageSensitiveSheets { get; set; }
 
+    /// <summary>
+    /// Experiment: serve the exact raw page for every sheet the game has, so the client shows the
+    /// Chinese data everywhere and no component or column rule takes part. Used to separate a page
+    /// that the game rejects from a surface whose text does not come from a page at all.
+    /// </summary>
+    public bool PageAllSheets { get; set; }
+
     /// <summary>Set after the first-run setup is applied. A fresh config is false.</summary>
     public bool FirstRunCompleted { get; set; }
 
