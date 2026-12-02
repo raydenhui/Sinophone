@@ -106,6 +106,14 @@ public sealed partial class ConfigWindow
                 _applySettings();
             });
         ImGui.TextDisabled(text.PageSensitiveSheetsHint);
+
+        Checkbox(text.PageAllSheets, _configuration.PageAllSheets,
+            value =>
+            {
+                _configuration.PageAllSheets = value;
+                _applySettings();
+            });
+        ImGui.TextDisabled(text.PageAllSheetsHint);
         ImGui.Separator();
     }
 

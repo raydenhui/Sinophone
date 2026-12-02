@@ -40,7 +40,9 @@ public sealed class InterfaceStrings
     public required string StoryPagesNone { get; init; }
     public required string StoryPagesHint { get; init; }
     public required string PageSensitiveSheets { get; init; }
+    public required string PageAllSheets { get; init; }
     public required string PageSensitiveSheetsHint { get; init; }
+    public required string PageAllSheetsHint { get; init; }
     public required string ModeOff { get; init; }
     public required string ModeAuto { get; init; }
     public required string ModeNativePage { get; init; }

@@ -54,6 +54,10 @@ internal static class EnglishStrings
         PageSensitiveSheetsHint =
             "Also replace selection, item, name, action, map, and menu sheets. Other plugins " +
             "reading those sheets see Chinese.",
+        PageAllSheets = "Replace every sheet (Chinese client test)",
+        PageAllSheetsHint =
+            "Serves the raw Chinese page for every sheet the game reads, so the client shows " +
+            "Chinese everywhere. For testing only: other plugins read these pages too.",
         ModeOff = "Off",
         ModeAuto = "Auto",
         ModeNativePage = "Game pages",

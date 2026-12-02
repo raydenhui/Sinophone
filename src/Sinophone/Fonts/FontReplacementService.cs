@@ -93,6 +93,13 @@ public sealed unsafe class FontReplacementService : IDisposable
     private string _activePackId = string.Empty;
     private bool _disposed;
 
+    // The load-time Penumbra check runs before Penumbra registers its IPC. Until that window
+    // closes, a second font replacement can turn up and mix its files with ours, which renders
+    // some text as the missing-glyph mark.
+    private bool _watchingPenumbra;
+    private DateTime _penumbraWatchUntil;
+    private bool _servedAnyFont;
+
     public FontReplacementService(
         Configuration configuration,
         IDalamudPluginInterface pluginInterface,
@@ -131,6 +138,16 @@ public sealed unsafe class FontReplacementService : IDisposable
     {
         _requested = enabled;
 
+        // The last run saw Penumbra replace the fonts, so this one does not start a second
+        // replacement. Keep watching: removing the mod clears the answer for the next start.
+        if (enabled && _configuration.PenumbraSuppliesFonts)
+        {
+            Disable("Penumbra already replaces the game font. The built-in font is off.");
+            _watchingPenumbra = true;
+            _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
+            return;
+        }
+
         // A dev plugin reload happens in the world, after the game has built its fonts. Installing
         // the redirect then can only swap files under an atlas that is already loaded, so the
         // selection waits for the next start. On a normal start the player is not in the world yet.
@@ -145,6 +162,53 @@ public sealed unsafe class FontReplacementService : IDisposable
         }
 
         ApplyCurrent();
+    }
+
+    /// <summary>
+    /// Called every frame while the plugin is loaded. Penumbra registers after this plugin, so the
+    /// check in <see cref="ApplyCurrent"/> can miss and leave two font replacements on the same
+    /// files. A missed request mixes two atlases and glyph tables, and some text then draws as the
+    /// missing-glyph mark. As soon as Penumbra answers, this backs off for the rest of the session
+    /// and remembers it for the next start.
+    /// </summary>
+    public void WatchPenumbra()
+    {
+        if (_disposed || !_watchingPenumbra)
+            return;
+
+        if (!PenumbraRegistered() && DateTime.UtcNow < _penumbraWatchUntil)
+            return;
+
+        _watchingPenumbra = false;
+        var supplies = PenumbraSuppliesFonts();
+        if (supplies == _configuration.PenumbraSuppliesFonts)
+            return;
+
+        _configuration.PenumbraSuppliesFonts = supplies;
+        if (!supplies)
+        {
+            _log.Info("Font: Penumbra stopped replacing the game font.");
+            return;
+        }
+
+        _log.Info("Font: Penumbra replaces the game font; the built-in font replacement is off.");
+
+        // Only step aside when nothing of ours reached the atlas. Once a font file is loaded, the
+        // two sets cannot be separated again without a restart.
+        if (!_servedAnyFont)
+            Disable("Penumbra already replaces the game font. The built-in font is off.");
+    }
+
+    private bool PenumbraRegistered()
+    {
+        try
+        {
+            return _pluginInterface.GetIpcSubscriber<string, string>(PenumbraResolveLabels[0]).HasFunction;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>Reads the login state without ever failing the plugin load over it.</summary>
@@ -350,6 +414,8 @@ public sealed unsafe class FontReplacementService : IDisposable
 
         SetEntries(localPaths);
         _activePackId = id;
+        _watchingPenumbra = true;
+        _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
         var name = _packs.GetName(id) ?? id;
         Status = $"Active: {localPaths.Count} files from {name}.";
         _log.Info("Font pack active at startup: {Status}", Status);
@@ -747,6 +813,8 @@ public sealed unsafe class FontReplacementService : IDisposable
             _log.Warning(failure, "Font: could not read a font from disk; using the game's file.");
             return hook.Original(fileHandler, descriptor, priority, isSync);
         }
+
+        _servedAnyFont = true;
 
         if (_loggedRedirects.TryAdd("read:" + localPath, 0))
         {

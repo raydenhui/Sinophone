@@ -176,6 +176,30 @@ The descriptor belongs to the game's file thread and outlives the call, so a sta
 never stay in it, and neither must a loose-file mode. A read that already asks for a loose file
 keeps its owner: the page redirect does not serve on top of it.
 
+## Building the native pack
+
+The native pack is built by the Data workflow's `--native-preset talk` steps, which need the
+DataPrep tool and `NativeSheetCatalog`. Both live on `probe/native-ui` only, so the scheduled run on
+`main` publishes the dialogue artifacts and no native pack. Dispatch the workflow against the probe
+branch instead:
+
+```sh
+gh workflow run data.yml --ref probe/native-ui
+```
+
+A sheet the catalog gained after the last published build is missing from the pack, and the Native
+UI tab reports it as *not in pack*. The schedule alone never fixes that, because it only rebuilds
+when an upstream dump changes.
+
+## Every-sheet test switch
+
+`PageAllSheets` in the Components tab serves the exact raw page for **every** sheet the game has,
+with no component, pack, or column rule. It exists to separate two failures that look the same: a
+page the game refuses, and a surface whose text does not come from a page at all. A sheet whose raw
+EXH does not match the game's EXH is skipped, because a page with another layout is worse than
+English. The switch is a test: other plugins read these pages too, and it replaces sheets this
+plugin never translates. It belongs in the cache key, so switching it rebuilds the cache.
+
 ## Cache and restart
 
 Native pages must be ready before the game asks for them. The plugin prepares the cache while the
@@ -412,3 +436,16 @@ src/Sinophone/Diagnostics/NativePageProbe.cs   dev-only build and serve probe
 tools/Sinophone.DataPrep/NativePackCommand.cs  --native command
 tests/Sinophone.Tests/Native*.cs               tests
 ```
+
+A prepared page can crash the client during startup, before any handler runs: the game loads every
+sheet at boot and sizes its page row resolver from its own EXH. So a raw page is served only when
+its bytes hold exactly the rows that EXH promises (same start id, same row count), and a sheet is
+served whole or not at all. When a check like that changes, bump `NativePageService.FormatVersion`;
+the key changes, the early hook finds no cache, and the game reads its own pages instead of a set
+the new rules would no longer write.
+
+The CN/TC client trails the live game, so a raw page can leave a cell empty where the live client
+has text: a window added after the CN/TC version then draws nothing at all. `PrepareEverySheet` and
+`PrepareRawRule` pass each raw page through `ExdPageBuilder.FillEmptyCells`, which keeps every
+Chinese cell byte for byte and takes the live page's text only where the raw cell is empty. The
+configuration sharing window came out blank this way before the fill.

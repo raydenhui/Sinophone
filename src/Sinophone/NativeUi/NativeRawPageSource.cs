@@ -110,6 +110,65 @@ public sealed class NativeRawPageSource : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// True when a source page can stand in for a target page without the whole page table match
+    /// that <see cref="Compatible"/> demands. The two clients split some sheets into different
+    /// pages, so a source may hold extra pages. Every page the game asks for still has to exist in
+    /// the source with the same row count: the game sizes its page row resolver from its own EXH,
+    /// and a page that carries another row range corrupts that resolver. That crashed the client
+    /// during setup once.
+    /// </summary>
+    public static bool CompatibleLayout(ExhSchema target, ExhSchema source)
+    {
+        if (target.FixedSize != source.FixedSize
+            || target.StringColumns.Length != source.StringColumns.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < target.StringColumns.Length; i++)
+        {
+            if (target.StringColumns[i].Index != source.StringColumns[i].Index
+                || target.StringColumns[i].Offset != source.StringColumns[i].Offset)
+            {
+                return false;
+            }
+        }
+
+        foreach (var page in target.Pages)
+        {
+            if (!source.TryGetPage(page.StartId, out var sourcePage)
+                || sourcePage.RowCount != page.RowCount)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// True when the page carries exactly the rows the target EXH promises. The game sizes its page
+    /// row resolver from that EXH, so a page with another range is never served.
+    /// </summary>
+    public static bool CarriesExpectedRows(ReadOnlySpan<byte> page, ExhPage expected)
+    {
+        if (expected.RowCount == 0)
+            return false;
+
+        try
+        {
+            var parsed = ExdFile.Parse(page);
+            return parsed.Rows.Count == expected.RowCount
+                   && parsed.Rows[0].Key == expected.StartId
+                   && parsed.Rows[^1].Key == expected.StartId + expected.RowCount - 1;
+        }
+        catch (NativeFormatException)
+        {
+            return false;
+        }
+    }
+
     private IEnumerable<string> CandidatePaths(string sheet, uint startId)
     {
         yield return $"exd/{sheet}_{startId}_{_languageSuffix}.exd";

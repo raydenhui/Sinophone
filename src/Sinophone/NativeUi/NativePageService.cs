@@ -32,8 +32,10 @@ public sealed record NativePageStatus(
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NativePageService : IDisposable
 {
-    // Bump when the page bytes or the page file names change, so a stale cache is rebuilt.
-    private const int FormatVersion = 4;
+    // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
+    // retires a cache that a safer check would no longer write: a served page can crash the game at
+    // startup, so the old pages must stop being served before anything else runs.
+    private const int FormatVersion = 6;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -447,8 +449,10 @@ public sealed class NativePageService : IDisposable
             ? ChineseConversion.SimplifiedToTraditional
             : ChineseConversion.TraditionalToSimplified;
         string ConvertFallback(string text) => ChineseConverter.Convert(text, fallbackConversion);
-        var pages = 0;
-        var sheets = 0;
+        // Count the files that are really on disk. Two rules can name one page, and the filter
+        // below can delete a page again, so adding per-rule totals let the manifest promise more
+        // pages than the cache held, and the startup check refused a good cache.
+        var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var skipped = new List<string>();
         var servedSheets = new HashSet<string>(StringComparer.Ordinal);
         var completeSheets = new HashSet<string>(StringComparer.Ordinal);
@@ -509,8 +513,9 @@ public sealed class NativePageService : IDisposable
 
                 if (rulePaths.Count > 0 && rawPages == rulePaths.Count)
                 {
-                    pages += rawPages;
-                    sheets++;
+                    foreach (var path in rulePaths)
+                        written[path] = rule.Sheet;
+
                     servedSheets.Add(rule.Sheet);
                     completeSheets.Add(rule.Sheet);
                     changedSheets.Add(rule.Sheet);
@@ -585,14 +590,27 @@ public sealed class NativePageService : IDisposable
                 continue;
             }
 
-            pages += writtenPaths.Count;
-            sheets++;
+            foreach (var path in writtenPaths)
+                written[path] = rule.Sheet;
+
             servedSheets.Add(rule.Sheet);
             completeSheets.Add(rule.Sheet);
             if (set.ChangedPages > 0)
                 changedSheets.Add(rule.Sheet);
 
             rulePages.Add((rule, writtenPaths));
+        }
+
+        // The experiment switch serves every sheet the game has, from the raw source, with no
+        // component and no column rule. It answers one question: does a page this plugin hands
+        // the game reach the client at all? Keep it out of the normal path.
+        if (_configuration.PageAllSheets && rawSource is not null)
+        {
+            var all = PrepareEverySheet(cache, language, rawSource, token, skipped, written);
+            _log.Info(
+                "Native pages: every-sheet mode wrote {Sheets} sheet(s), {Pages} page(s).",
+                all.Sheets,
+                all.Pages);
         }
 
         var served = Enum.GetValues<NativeComponent>()
@@ -603,23 +621,26 @@ public sealed class NativePageService : IDisposable
             .ToArray();
 
         // Keep pages only for a component the handler is about to stop for. Any other page
-        // would be served while its handler is still active, and the two could disagree.
-        var servedSet = new HashSet<NativeComponent>(served);
-        pages = 0;
-        sheets = 0;
-        foreach (var (rule, paths) in rulePages)
+        // would be served while its handler is still active, and the two could disagree. The
+        // every-sheet mode wants all of them, so it keeps every page it wrote.
+        if (!_configuration.PageAllSheets)
         {
-            if (rule.Components.Any(servedSet.Contains))
+            var servedSet = new HashSet<NativeComponent>(served);
+            foreach (var (rule, paths) in rulePages)
             {
-                pages += paths.Count;
-                if (paths.Count > 0)
-                    sheets++;
-                continue;
-            }
+                if (rule.Components.Any(servedSet.Contains))
+                    continue;
 
-            foreach (var path in paths)
-                cache.Delete(path);
+                foreach (var path in paths)
+                {
+                    cache.Delete(path);
+                    written.Remove(path);
+                }
+            }
         }
+
+        var pages = written.Count;
+        var sheets = written.Values.Distinct(StringComparer.Ordinal).Count();
 
         if (pages == 0)
             return new PrepareResult(key, 0, 0, "No native page could be prepared.", skipped, []);
@@ -644,6 +665,139 @@ public sealed class NativePageService : IDisposable
             skipped.Count == 0 ? string.Empty : string.Join("; ", skipped.Take(6)),
             skipped,
             served);
+    }
+
+    /// <summary>
+    /// Writes every page the game can read from the exact raw source, under the game's own page
+    /// names. The game then shows the Chinese data everywhere, which is what the Chinese client
+    /// does. A sheet whose raw EXH does not match the game's EXH is skipped: a page with another
+    /// layout is worse than English.
+    /// </summary>
+    private (int Sheets, int Pages) PrepareEverySheet(
+        NativePageCache cache,
+        string language,
+        NativeRawPageSource raw,
+        CancellationToken token,
+        List<string> skipped,
+        Dictionary<string, string> written)
+    {
+        var sheets = 0;
+        var pages = 0;
+
+        foreach (var name in _dataManager.GameData.Excel.SheetNames)
+        {
+            token.ThrowIfCancellationRequested();
+
+            var exh = _dataManager.GameData.GetFile($"exd/{name}.exh");
+            if (exh is null)
+                continue;
+
+            ExhSchema schema;
+            try
+            {
+                schema = ExhSchema.Parse(exh.Data);
+            }
+            catch (NativeFormatException ex)
+            {
+                skipped.Add($"{name}: {ex.Message}");
+                continue;
+            }
+
+            // The two clients split some sheets into different pages, so the page table is not
+            // part of the layout here. The row layout is, and a page the source does not have
+            // stays unserved because TryRead looks it up by the game's own start id.
+            if (!raw.TryGetSchema(name, out var sourceSchema)
+                || !NativeRawPageSource.CompatibleLayout(schema, sourceSchema))
+            {
+                skipped.Add($"{name}: raw row layout differs");
+                continue;
+            }
+
+            var suffix = schema.PageSuffix(language);
+            var sheetPaths = new List<string>();
+            var complete = true;
+            foreach (var page in schema.Pages)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!raw.TryRead(name, page.StartId, out var bytes))
+                    continue;
+
+                // The game sizes its page row resolver from its own EXH, and a page that carries
+                // another row range corrupts that resolver. That crashed the client during setup,
+                // so a page is served only when its bytes hold exactly the promised rows.
+                if (!NativeRawPageSource.CarriesExpectedRows(bytes, page))
+                {
+                    skipped.Add($"{name}: raw page {page.StartId} carries other rows");
+                    complete = false;
+                    break;
+                }
+
+                var path = $"exd/{name}_{page.StartId}{suffix}.exd";
+                var filled = FillEmptyCellsFromGame(name, path, schema, bytes, skipped);
+                if (cache.Write(path, filled))
+                    sheetPaths.Add(path);
+            }
+
+            if (!complete)
+            {
+                // A sheet is served whole or not at all: half a set leaves the game reading pages
+                // from two different data versions.
+                foreach (var path in sheetPaths)
+                {
+                    cache.Delete(path);
+                    written.Remove(path);
+                }
+
+                continue;
+            }
+
+            if (sheetPaths.Count == 0)
+                continue;
+
+            foreach (var path in sheetPaths)
+                written[path] = name;
+
+            var sheetPages = sheetPaths.Count;
+
+            sheets++;
+            pages += sheetPages;
+        }
+
+        return (sheets, pages);
+    }
+
+    /// <summary>
+    /// Keeps the raw page's Chinese and takes the live client's text for cells the raw page leaves
+    /// empty. A newer client adds windows and rows the CN/TC client does not have yet, and an empty
+    /// cell draws nothing at all: the configuration sharing window came out blank this way.
+    /// </summary>
+    private byte[] FillEmptyCellsFromGame(
+        string sheet,
+        string gamePath,
+        ExhSchema schema,
+        byte[] rawPage,
+        List<string> skipped)
+    {
+        try
+        {
+            var game = _dataManager.GameData.GetFile(gamePath);
+            if (game is null)
+                return rawPage;
+
+            var filled = ExdPageBuilder.FillEmptyCells(rawPage, game.Data, schema);
+            if (filled.Error is not null)
+            {
+                skipped.Add($"{gamePath}: empty cells kept: {filled.Error}");
+                return rawPage;
+            }
+
+            return filled.Data;
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Native pages: could not fill empty cells of {Path}.", gamePath);
+            return rawPage;
+        }
     }
 
     /// <summary>
@@ -674,6 +828,7 @@ public sealed class NativePageService : IDisposable
                 return 0;
             }
 
+            var pagePath = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
             var data = bytes;
             if (fillSheet is not null)
             {
@@ -699,7 +854,11 @@ public sealed class NativePageService : IDisposable
                 }
             }
 
-            prepared.Add(($"exd/{rule.Sheet}_{page.StartId}{suffix}.exd", data));
+            // A cell the CN/TC client leaves empty draws nothing in the live client. Keep the
+            // Chinese the raw page has and take the live text for the rest.
+            data = FillEmptyCellsFromGame(rule.Sheet, pagePath, schema, data, skipped);
+
+            prepared.Add((pagePath, data));
         }
 
         foreach (var (path, data) in prepared)
@@ -990,6 +1149,8 @@ public sealed class NativePageService : IDisposable
             ? "|raw:" + _rawStore.Version
             : string.Empty;
 
+        var allPart = _configuration.PageAllSheets ? "|all:1" : string.Empty;
+
         var fallbackPart = _configuration.UseFallbackVariant
             ? "|fallback:" + (fallbackHash ?? _packStore.FallbackHash)
             : string.Empty;
@@ -997,6 +1158,7 @@ public sealed class NativePageService : IDisposable
         return baseKey
                + scriptPart
                + rawPart
+               + allPart
                + fallbackPart
                + "|conversion:" + _configuration.Conversion
                + "|language:" + _dataManager.Language;

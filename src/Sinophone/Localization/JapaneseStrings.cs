@@ -46,6 +46,8 @@ internal static class JapaneseStrings
         StoryPagesHint = "メインストーリーだけでなく、すべての固定会話シートとスクリプトをゲーム自身のページで翻訳します。自動となしは後の互換モード用です。",
         PageSensitiveSheets = "互換性に影響するUIシートも置換（上級者向け）",
         PageSensitiveSheetsHint = "選択、アイテム、名前、アクション、マップ、メニューのシートも置換します。他のプラグインは中国語を読みます。",
+        PageAllSheets = "すべてのシートを置換（中国語クライアントのテスト）",
+        PageAllSheetsHint = "ゲームが読むすべてのシートに生の中国語ページを渡すので、クライアントは全体が中国語になります。テスト専用です。他のプラグインもこのページを読みます。",
         ModeOff = "オフ",
         ModeAuto = "自動",
         ModeNativePage = "ゲームページ",

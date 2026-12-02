@@ -48,6 +48,25 @@ public sealed class ExhSchema
         => StringColumns.Any(column => column.Index == index);
 
     /// <summary>
+    /// The page with this first row id, when the sheet has one. A page the game asks for is named
+    /// by that id, so a schema without it cannot name the file.
+    /// </summary>
+    public bool TryGetPage(uint startId, out ExhPage page)
+    {
+        foreach (var candidate in Pages)
+        {
+            if (candidate.StartId != startId)
+                continue;
+
+            page = candidate;
+            return true;
+        }
+
+        page = default;
+        return false;
+    }
+
+    /// <summary>
     /// True when the sheet has no language variants: its language table holds only the
     /// <c>none</c> language. The game names such a page without a language suffix,
     /// <c>exd/&lt;sheet&gt;_&lt;start id&gt;.exd</c>.

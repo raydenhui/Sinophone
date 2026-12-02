@@ -5,6 +5,49 @@ namespace Sinophone.Tests;
 
 public class ExdPageBuilderTests
 {
+    [Fact]
+    public void FillEmptyCellsTakesTheGameTextOnlyWhereTheRawPageIsEmpty()
+    {
+        // A newer client adds windows the CN/TC client does not have. An empty cell draws nothing,
+        // so the live text fills it while every Chinese cell stays byte for byte.
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(100, 1)], 1));
+        var gamePage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "Name", "Text"), 0),
+        ]);
+        var rawPage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "名稱", ""), 0),
+        ]);
+
+        var result = ExdPageBuilder.FillEmptyCells(rawPage, gamePage, schema);
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(1, result.PatchedCells);
+        Assert.Equal("名稱", NativeTestData.ReadString(result.Data, 100, 12, 0));
+        Assert.Equal("Text", NativeTestData.ReadString(result.Data, 100, 12, 4));
+    }
+
+    [Fact]
+    public void FillEmptyCellsKeepsTheRawPageWhenNothingIsEmpty()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(100, 1)], 1));
+        var gamePage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "Name", "Text"), 0),
+        ]);
+        var rawPage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "名稱", "文字"), 0),
+        ]);
+
+        var result = ExdPageBuilder.FillEmptyCells(rawPage, gamePage, schema);
+
+        Assert.False(result.Changed);
+        Assert.Equal(rawPage, result.Data);
+    }
+
     private static readonly int[] Offsets = [0, 4];
     private static readonly int[] Columns = [0, 1];
 

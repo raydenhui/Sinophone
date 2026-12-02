@@ -112,6 +112,7 @@ public static class NativeUiPolicy
         new("Item", [NativeComponent.Items], ["Name"], true),
         new("EventItem", [NativeComponent.Items], ["Singular"], true),
         new("Action", [NativeComponent.Actions], ["Name"], true),
+        new("ActionTransient", [NativeComponent.Actions], ["Description"], false),
         new("Status", [NativeComponent.Actions], ["Name"], true),
         new("Trait", [NativeComponent.Actions], ["Name"], true),
         new("ClassJob", [NativeComponent.Actions], ["Name"], true),
