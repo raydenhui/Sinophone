@@ -41,14 +41,33 @@ $directions = @(
 )
 $variantFile = 'TWVariants'
 
-New-Item -ItemType Directory -Path $DownloadDirectory -Force | Out-Null
+# The tag is part of the cache path. Reusing files downloaded for another tag would
+# write the new tag into the header while keeping the old dictionaries.
+$downloadRoot = Join-Path $DownloadDirectory $OpenCcTag
+
+if (-not $PSCmdlet.ShouldProcess(
+        $OutputDirectory,
+        "Download OpenCC $OpenCcTag and write the conversion tables")) {
+    return
+}
+
+New-Item -ItemType Directory -Path $downloadRoot -Force | Out-Null
 
 $sources = @{}
 foreach ($file in @($directions.Files) + $variantFile) {
-    $path = Join-Path $DownloadDirectory "$file.txt"
+    $path = Join-Path $downloadRoot "$file.txt"
     if (-not (Test-Path -LiteralPath $path)) {
         Write-Host "Downloading $file.txt from OpenCC $OpenCcTag"
-        Invoke-WebRequest -Uri "$baseUrl/$file.txt" -OutFile $path
+        $temporary = "$path.download"
+        try {
+            Invoke-WebRequest -Uri "$baseUrl/$file.txt" -OutFile $temporary
+            Move-Item -LiteralPath $temporary -Destination $path -Force
+        }
+        finally {
+            if (Test-Path -LiteralPath $temporary) {
+                Remove-Item -LiteralPath $temporary -Force
+            }
+        }
     }
 
     $sources[$file] = $path
@@ -65,10 +84,6 @@ foreach ($line in [System.IO.File]::ReadLines($sources[$variantFile])) {
     if ($parts.Length -ne 2 -or $parts[0].Length -ne 1) { continue }
 
     $variants[$parts[0][0]] = $parts[1][0]
-}
-
-if (-not $PSCmdlet.ShouldProcess($OutputDirectory, 'Write the conversion tables')) {
-    return
 }
 
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
