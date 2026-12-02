@@ -1,14 +1,16 @@
+using Sinophone.Display;
 using Sinophone.Native;
 using Sinophone.NativeUi;
 
 namespace Sinophone.Tests;
 
+[Collection("NativeUiRuntime")]
 public class NativeUiPolicyTests
 {
     [Fact]
     public void MasterSwitchGatesEveryComponent()
     {
-        var configuration = new Configuration { Enabled = true, NativeUiEnabled = false };
+        var configuration = TestConfiguration.Legacy(new Configuration { Enabled = true, NativeUiEnabled = false });
 
         Assert.False(NativeUiPolicy.IsComponentEnabled(configuration, NativeComponent.Talk));
         Assert.Empty(NativeUiPolicy.EnabledRules(configuration));
@@ -17,7 +19,7 @@ public class NativeUiPolicyTests
     [Fact]
     public void TalkOwnsDefaultTalkAndAddonBelongsToSelection()
     {
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
@@ -30,7 +32,7 @@ public class NativeUiPolicyTests
             NativeBattleTalk = false,
             NativeChatBubbles = false,
             NativeMenus = false,
-        };
+        });
 
         var sheets = NativeUiPolicy.EnabledRules(configuration).Select(rule => rule.Sheet).ToHashSet();
 
@@ -43,13 +45,13 @@ public class NativeUiPolicyTests
     [Fact]
     public void SharedSheetIsServedWhenEitherOwnerIsOn()
     {
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             NativeBattleTalk = false,
             NativeChatBubbles = true,
-        };
+        });
 
         var rule = NativeUiPolicy.RuleFor("NpcYell");
 
@@ -60,14 +62,14 @@ public class NativeUiPolicyTests
     [Fact]
     public void BilingualIsOnlyForShortNames()
     {
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             NativeNames = true,
             NativeBilingualNames = true,
             NativeTalk = true,
-        };
+        });
 
         Assert.Equal(NativePageTextMode.Bilingual, NativeUiPolicy.RuleFor("ENpcResident")!.Mode(configuration));
         Assert.Equal(NativePageTextMode.Chinese, NativeUiPolicy.RuleFor("DefaultTalk")!.Mode(configuration));
@@ -76,12 +78,12 @@ public class NativeUiPolicyTests
     [Fact]
     public void ClaimsNeedsTheHookToBeServing()
     {
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             NativeTalk = true,
-        };
+        });
 
         NativeUiRuntime.Serving = false;
         Assert.False(NativeUiPolicy.Claims(configuration, NativeComponent.Talk));
@@ -102,13 +104,13 @@ public class NativeUiPolicyTests
     [Fact]
     public void ClaimsIsFalseForAComponentWhosePageWasNotServed()
     {
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             NativeTalk = true,
             NativeItems = true,
-        };
+        });
 
         NativeUiRuntime.Serving = true;
         NativeUiRuntime.SetServed([NativeComponent.Talk]);
@@ -122,6 +124,63 @@ public class NativeUiPolicyTests
             NativeUiRuntime.Serving = false;
             NativeUiRuntime.SetServed(null);
         }
+    }
+
+    [Fact]
+    public void SurfaceForMapsEveryPageComponent()
+    {
+        Assert.Equal(TranslationSurface.Talk, NativeUiPolicy.SurfaceFor(NativeComponent.Talk));
+        Assert.Equal(TranslationSurface.Selection, NativeUiPolicy.SurfaceFor(NativeComponent.Selection));
+        Assert.Equal(TranslationSurface.BattleTalk, NativeUiPolicy.SurfaceFor(NativeComponent.BattleTalk));
+        Assert.Equal(TranslationSurface.ChatBubbles, NativeUiPolicy.SurfaceFor(NativeComponent.ChatBubbles));
+        Assert.Equal(TranslationSurface.Nameplates, NativeUiPolicy.SurfaceFor(NativeComponent.Names));
+        Assert.Equal(TranslationSurface.Items, NativeUiPolicy.SurfaceFor(NativeComponent.Items));
+        Assert.Equal(TranslationSurface.Actions, NativeUiPolicy.SurfaceFor(NativeComponent.Actions));
+        Assert.Equal(TranslationSurface.Map, NativeUiPolicy.SurfaceFor(NativeComponent.Map));
+        Assert.Equal(TranslationSurface.Menus, NativeUiPolicy.SurfaceFor(NativeComponent.Menus));
+    }
+
+    [Fact]
+    public void ModeForUsesPageThenText()
+    {
+        var configuration = TestConfiguration.Legacy(new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = true,
+        });
+
+        NativeUiRuntime.Serving = false;
+        Assert.Equal(DisplayMode.InGameText, NativeUiPolicy.ModeFor(configuration, TranslationSurface.Talk));
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Talk]);
+        try
+        {
+            Assert.Equal(DisplayMode.NativePage, NativeUiPolicy.ModeFor(configuration, TranslationSurface.Talk));
+        }
+        finally
+        {
+            NativeUiRuntime.Serving = false;
+            NativeUiRuntime.SetServed(null);
+        }
+    }
+
+    [Fact]
+    public void StoryPolicyCanTurnAConfiguredTalkPageOff()
+    {
+        var configuration = TestConfiguration.Legacy(new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = true,
+        });
+
+        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Talk));
+
+        configuration.StoryPages = StoryPagePolicy.None;
+
+        Assert.False(NativeUiPolicy.PageRequested(configuration, NativeComponent.Talk));
     }
 
     [Fact]
@@ -140,12 +199,12 @@ public class NativeUiPolicyTests
             {
                 [1] = ["TEXT_EXAMPLE_00001", "Hello."],
             });
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             NativeTalk = true,
-        };
+        });
 
         var rules = NativeUiPolicy.TalkScriptRules(configuration, artifact);
 
@@ -165,12 +224,12 @@ public class NativeUiPolicyTests
             {
                 [1] = ["TEXT_EXAMPLE_00001", "Hello."],
             });
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             NativeTalk = true,
-        };
+        });
 
         var rules = NativeUiPolicy.ScriptRules(configuration, primary, fallback);
 
@@ -186,12 +245,12 @@ public class NativeUiPolicyTests
             "quest/001/Example_00001",
             [0, 1],
             new Dictionary<uint, string[]> { [1] = ["TEXT_EXAMPLE_00001", "Hello."] });
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             NativeTalk = false,
-        };
+        });
 
         Assert.Empty(NativeUiPolicy.TalkScriptRules(configuration, artifact));
     }
@@ -226,14 +285,14 @@ public class NativeUiPolicyTests
             "custom/000/Example_00001",
             [0, 1],
             new Dictionary<uint, string[]> { [1] = ["TEXT_EXAMPLE", "Choose."] });
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             NativeTalk = false,
             NativeSelection = true,
             NativeMenus = true,
-        };
+        });
 
         var rule = Assert.Single(NativeUiPolicy.ScriptRules(configuration, artifact));
 
@@ -245,7 +304,7 @@ public class NativeUiPolicyTests
     [Fact]
     public void RawComponentsDoNotIncludeBilingualShortNames()
     {
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
@@ -253,7 +312,7 @@ public class NativeUiPolicyTests
             NativeMenus = true,
             NativeNames = true,
             NativeItems = true,
-        };
+        });
 
         var rules = NativeUiPolicy.EnabledRules(configuration).ToDictionary(rule => rule.Sheet);
 
@@ -266,13 +325,13 @@ public class NativeUiPolicyTests
     [Fact]
     public void SelectionCoversTheSeparateMenuSheets()
     {
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             NativeSelection = true,
             NativeMenus = true,
-        };
+        });
 
         var rules = NativeUiPolicy.EnabledRules(configuration).ToDictionary(rule => rule.Sheet);
 
@@ -307,12 +366,13 @@ public class NativeUiPolicyTests
             NativeUiPolicy.Rules.Select(rule => rule.Sheet).Distinct(StringComparer.Ordinal).Count());
 }
 
+[Collection("NativeUiRuntime")]
 public class NativeRawComponentTests
 {
     [Fact]
     public void RawSourceIsNeededByDialogueAndMenuComponents()
     {
-        var configuration = new Configuration { Enabled = true, NativeUiEnabled = true };
+        var configuration = TestConfiguration.Legacy(new Configuration { Enabled = true, NativeUiEnabled = true });
 
         Assert.True(NativeUiPolicy.UsesRawComponents(configuration));
     }
@@ -320,7 +380,7 @@ public class NativeRawComponentTests
     [Fact]
     public void RawSourceIsNotNeededOnlyForBilingualShortNames()
     {
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
@@ -333,7 +393,7 @@ public class NativeRawComponentTests
             NativeItems = true,
             NativeActions = true,
             NativeMap = true,
-        };
+        });
 
         Assert.False(NativeUiPolicy.UsesRawComponents(configuration));
     }
@@ -341,12 +401,12 @@ public class NativeRawComponentTests
     [Fact]
     public void RawSourceIsNotNeededWhenNativeUiIsOff()
     {
-        var configuration = new Configuration
+        var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
             NativeUiEnabled = false,
             NativeTalk = true,
-        };
+        });
 
         Assert.False(NativeUiPolicy.UsesRawComponents(configuration));
     }

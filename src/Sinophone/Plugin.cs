@@ -1,4 +1,5 @@
 using Sinophone.Diagnostics;
+using Sinophone.Display;
 using Sinophone.NativeUi;
 
 namespace Sinophone;
@@ -7,6 +8,7 @@ namespace Sinophone;
 /// Displays official Chinese (Traditional / Simplified) translations for FFXIV
 /// dialogue in an overlay above the game's Talk dialog.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class Plugin : IDalamudPlugin
 {
     private const string CommandName = "/sinophone";
@@ -40,6 +42,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly NativeTextWriter _nativeTextWriter;
     private readonly NamePlateNameWriter _namePlateNameWriter;
     private readonly ItemNameWindow _itemNameWindow;
+    private readonly FirstRunWindow _firstRunWindow;
     private readonly ConfigWindow _configWindow;
     private readonly TalkHandler _talkHandler;
     private readonly SelectionDialogHandler _selectionDialogHandler;
@@ -106,6 +109,7 @@ public sealed class Plugin : IDalamudPlugin
         _configuration.CustomFontPath ??= string.Empty;
         _configuration.BuiltInFontPackPath ??= string.Empty;
         _configuration.ActiveFontPack ??= string.Empty;
+        _configuration.NormalizeSurfaceSettings();
         _log = new PluginLog(Log, _configuration, LogCategory.Plugin);
 
         if (PluginInterface.IsDev && _configuration.Version < 3)
@@ -135,6 +139,13 @@ public sealed class Plugin : IDalamudPlugin
             _configuration.SubtitleNativeTextMode = _configuration.NativeTextMode;
             _configuration.Version = 4;
             PluginInterface.SavePluginConfig(_configuration);
+        }
+
+        if (_configuration.Version < 5)
+        {
+            ConfigurationMigration.MigrateToV5(_configuration);
+            PluginInterface.SavePluginConfig(_configuration);
+            _log.Debug("Migrated configuration to version 5; story pages: {StoryPages}.", _configuration.StoryPages);
         }
 
         // Every value compared by ApplySettings must start at the saved value. A field left at its
@@ -179,6 +190,7 @@ public sealed class Plugin : IDalamudPlugin
             Log);
 
         _fontManager = new FontManager(PluginInterface.UiBuilder, _configuration, _interfaceText, _log);
+        _firstRunWindow = new FirstRunWindow(_configuration, _interfaceText, _fontManager, ApplyFirstRunProfile);
         _overlay = new OverlayWindow(_configuration, _fontManager);
         _nativeTextWriter = new NativeTextWriter(GameGui, DataManager, _configuration, Log);
         _chatLogRestorer = new ChatLogRestorer(ChatGui, _configuration, Log);
@@ -223,6 +235,7 @@ public sealed class Plugin : IDalamudPlugin
             BuildAboutText,
             _fontReplacement,
             _nativePageService,
+            _firstRunWindow.Open,
             _nativeProbe,
             _talkContextProbe,
             _identityProbe,
@@ -241,12 +254,17 @@ public sealed class Plugin : IDalamudPlugin
             BuildDataSourceText,
             BuildAboutText,
             _fontReplacement,
-            _nativePageService);
+            _nativePageService,
+            _firstRunWindow.Open);
 #endif
 
         _windowSystem.AddWindow(_overlay);
         _windowSystem.AddWindow(_itemNameWindow);
+        _windowSystem.AddWindow(_firstRunWindow);
         _windowSystem.AddWindow(_configWindow);
+
+        if (!_configuration.FirstRunCompleted)
+            _firstRunWindow.Open();
 
         _talkHandler = new TalkHandler(
             AddonLifecycle,
@@ -313,7 +331,7 @@ public sealed class Plugin : IDalamudPlugin
 
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open the settings window. Use /sinophone update or /sinophone status.",
+            HelpMessage = "Open the settings window. Use /sinophone setup or /sinophone status.",
         });
 
         PluginInterface.UiBuilder.Draw += _windowSystem.Draw;
@@ -377,6 +395,10 @@ public sealed class Plugin : IDalamudPlugin
                 ChatGui.Print($"[Sinophone] {BuildStatusText().Replace('\n', ' ')} {BuildDataSourceText()}");
                 break;
 
+            case CommandAction.Setup:
+                _firstRunWindow.Open();
+                break;
+
 #if SINOPHONE_TESTING
             case CommandAction.NativeTest:
                 _nativeProbe.Write();
@@ -401,9 +423,9 @@ public sealed class Plugin : IDalamudPlugin
     /// </summary>
     internal const string UsageText =
 #if SINOPHONE_TESTING
-        "[Sinophone] Usage: /sinophone [update|status|native|native restore]";
+        "[Sinophone] Usage: /sinophone [update|status|setup|native|native restore]";
 #else
-        "[Sinophone] Usage: /sinophone [update|status]";
+        "[Sinophone] Usage: /sinophone [update|status|setup]";
 #endif
 
     internal enum CommandAction
@@ -411,6 +433,7 @@ public sealed class Plugin : IDalamudPlugin
         Toggle,
         Update,
         Status,
+        Setup,
 #if SINOPHONE_TESTING
         NativeTest,
         NativeRestore,
@@ -427,6 +450,7 @@ public sealed class Plugin : IDalamudPlugin
             "" or "toggle" => CommandAction.Toggle,
             "update" => CommandAction.Update,
             "status" => CommandAction.Status,
+            "setup" => CommandAction.Setup,
 #if SINOPHONE_TESTING
             "native" => CommandAction.NativeTest,
             "native restore" => CommandAction.NativeRestore,
@@ -606,7 +630,7 @@ public sealed class Plugin : IDalamudPlugin
         // The plugin can load before the UI module exists, and nothing else retries. A battle talk
         // line that arrives first would stay English for the whole session otherwise.
         if (_configuration.Enabled
-            && _configuration.ShowInBattleTalk
+            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText
             && DateTime.UtcNow - _lastBattleTalkHookAttempt > TimeSpan.FromSeconds(5))
         {
             _lastBattleTalkHookAttempt = DateTime.UtcNow;
@@ -961,8 +985,7 @@ public sealed class Plugin : IDalamudPlugin
             _namePlateNameWriter.Reset();
 
         if (_configuration.Enabled
-            && _configuration.ShowTargetName
-            && !NativeUiPolicy.Claims(_configuration, NativeComponent.Names))
+            && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates))
         {
             _namePlateNameWriter.Enable();
         }
@@ -972,6 +995,16 @@ public sealed class Plugin : IDalamudPlugin
 
     private void SaveConfiguration()
         => PluginInterface.SavePluginConfig(_configuration);
+
+    private void ApplyFirstRunProfile()
+    {
+        _nativePageService.RequestPreparation();
+        ApplySettings();
+        SaveConfiguration();
+
+        if (_configuration.NativeUiEnabled && _configuration.CheckForDataUpdates)
+            _dataUpdater.StartUpdate();
+    }
 
     private void ApplySettings()
     {
@@ -1004,7 +1037,8 @@ public sealed class Plugin : IDalamudPlugin
             _log.Debug("Chat bubble settings changed; restored the game's text.");
         }
 
-        if (_configuration.ShowInBattleTalk && !changes.PluginDisabled)
+        if (!changes.PluginDisabled
+            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText)
         {
             // The plugin can load before the UI module is up, so a load that found none retries
             // here rather than staying English until the next reload.
@@ -1053,7 +1087,7 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.ItemRefresh)
             _itemNameHandler.Refresh();
 
-        _nativePageService.ApplySettings();
+        _nativePageService.ApplySettings(changes.PageSettingsChanged);
         RefreshNamePlates();
         SaveConfiguration();
     }

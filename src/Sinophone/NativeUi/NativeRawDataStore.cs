@@ -14,6 +14,7 @@ namespace Sinophone.NativeUi;
 /// latest asset for the selected variant and downloads it when it is newer than the installed
 /// source. The download runs in the background; the text pack serves until it is ready.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NativeRawDataStore : IDisposable
 {
     private const string ReleaseApi = "https://api.github.com/repos/thewakingsands/ixion/releases?per_page=100";

@@ -5,6 +5,7 @@ namespace Sinophone.UI;
 /// dialog cannot display CJK glyphs, so translated text is drawn in an ImGui window
 /// positioned over the bottom of the screen.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class OverlayWindow : Window
 {
     private readonly Configuration _configuration;

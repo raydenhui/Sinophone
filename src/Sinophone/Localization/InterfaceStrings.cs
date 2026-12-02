@@ -34,6 +34,36 @@ public sealed class InterfaceStrings
     public required string NativeRawStatus { get; init; }
     public required string NativeRawVersion { get; init; }
 
+    public required string SectionStoryPages { get; init; }
+    public required string StoryPagesAuto { get; init; }
+    public required string StoryPagesAll { get; init; }
+    public required string StoryPagesNone { get; init; }
+    public required string StoryPagesHint { get; init; }
+    public required string PageSensitiveSheets { get; init; }
+    public required string PageSensitiveSheetsHint { get; init; }
+    public required string ModeOff { get; init; }
+    public required string ModeAuto { get; init; }
+    public required string ModeNativePage { get; init; }
+    public required string TabOtherSurfaces { get; init; }
+    public required string OtherSurfacesHint { get; init; }
+    public required string OpenSetup { get; init; }
+    public required string FirstRunTitle { get; init; }
+    public required string FirstRunIntro { get; init; }
+    public required string FirstRunCheckFont { get; init; }
+    public required string FirstRunFontOk { get; init; }
+    public required string FirstRunFontMissing { get; init; }
+    public required string FirstRunFontUnknown { get; init; }
+    public required string FirstRunNativeStory { get; init; }
+    public required string FirstRunNativeStoryHint { get; init; }
+    public required string FirstRunNativeText { get; init; }
+    public required string FirstRunNativeTextHint { get; init; }
+    public required string FirstRunOverlay { get; init; }
+    public required string FirstRunOverlayHint { get; init; }
+    public required string FirstRunApply { get; init; }
+    public required string FirstRunLater { get; init; }
+    public required string FirstRunWarning { get; init; }
+    public required string FirstRunRestart { get; init; }
+
     public required string TabTranslation { get; init; }
     public required string TabAppearance { get; init; }
     public required string TabGameFont { get; init; }

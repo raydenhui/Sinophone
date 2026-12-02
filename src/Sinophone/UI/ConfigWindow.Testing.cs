@@ -1,5 +1,6 @@
 using Action = System.Action;
 using Dalamud.Utility;
+using Sinophone.Display;
 
 namespace Sinophone.UI;
 
@@ -216,13 +217,14 @@ public sealed partial class ConfigWindow
             var cases = talkHost.BuildCases(HarnessSurface.Talk, _harness.CaseLimit, _harness.UseStoreCases);
             DrawHarnessCaseList(cases);
 
-            if (!_configuration.Enabled || !_configuration.ShowInTalk)
+            if (!_configuration.Enabled
+                || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Talk) == DisplayMode.Off)
             {
                 ImGui.TextColored(WarningColor,
                     "Talk translation is off in the components, so a run will draw the English line.");
             }
 
-            if (!_configuration.NativeTextMode)
+            if (NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Talk) != DisplayMode.InGameText)
             {
                 ImGui.TextColored(WarningColor,
                     "Native text mode is off, so this reads the game's own node, which stays English. " +
@@ -304,7 +306,8 @@ public sealed partial class ConfigWindow
             var cases = bubbleHost.BuildCases(HarnessSurface.ChatBubble, _harness.CaseLimit, _harness.UseStoreCases);
             DrawHarnessCaseList(cases);
 
-            if (!_configuration.Enabled || !_configuration.ShowInChatBubbles)
+            if (!_configuration.Enabled
+                || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ChatBubbles) == DisplayMode.Off)
             {
                 ImGui.TextColored(WarningColor,
                     "Chat bubble translation is off in the components, so a run will draw the English line.");

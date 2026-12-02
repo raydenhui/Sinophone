@@ -16,6 +16,7 @@ namespace Sinophone.NativeUi;
 /// the caller resolves is redirected; every other read, and every failure, goes to the game's
 /// original reader.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 internal sealed unsafe class GameFileRedirectHook : IDisposable
 {
     // Penumbra calls this ReadSqPack, but ClientStructs names the dispatcher DoFileJob. It reads

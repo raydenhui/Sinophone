@@ -43,6 +43,41 @@ internal static class EnglishStrings
         NativeRawStatus = "Raw EXD status",
         NativeRawVersion = "Version: {0}",
 
+        SectionStoryPages = "Story pages",
+        StoryPagesAuto = "Auto",
+        StoryPagesAll = "All story pages",
+        StoryPagesNone = "No story pages",
+        StoryPagesHint =
+            "All pages static story and script pages in the game's own sheets. Auto and None are " +
+            "reserved for the later compatibility profile.",
+        PageSensitiveSheets = "Page sensitive UI sheets (advanced)",
+        PageSensitiveSheetsHint =
+            "Also replace selection, item, name, action, map, and menu sheets. Other plugins " +
+            "reading those sheets see Chinese.",
+        ModeOff = "Off",
+        ModeAuto = "Auto",
+        ModeNativePage = "Game pages",
+        TabOtherSurfaces = "Other surfaces",
+        OtherSurfacesHint = "These surfaces have no overlay yet. Off leaves them to the game; game pages uses the native page path.",
+
+        OpenSetup = "Run setup again",
+        FirstRunTitle = "Sinophone setup",
+        FirstRunIntro = "Choose how Sinophone should show Chinese. You can change every choice later.",
+        FirstRunCheckFont = "Check the game font",
+        FirstRunFontOk = "The game font has the sample Chinese characters.",
+        FirstRunFontMissing = "The game font is missing some sample characters.",
+        FirstRunFontUnknown = "The game font could not be checked. Confirm that your font mod is installed.",
+        FirstRunNativeStory = "Native story (recommended)",
+        FirstRunNativeStoryHint = "Use the game's own pages for story dialogue. Sensitive UI, names, items, actions, and map stay on text or overlay.",
+        FirstRunNativeText = "Native text",
+        FirstRunNativeTextHint = "Keep game data original and write Chinese into the game's own windows.",
+        FirstRunOverlay = "Overlay",
+        FirstRunOverlayHint = "Use the plugin's own overlay. Story dialogue outside Talk stays English.",
+        FirstRunApply = "Apply",
+        FirstRunLater = "Later",
+        FirstRunWarning = "Questionable, AutoDuty, or TextAdvance may read translated script pages. A compatibility profile is planned later.",
+        FirstRunRestart = "Restart the game after applying a native page profile.",
+
         TabTranslation = "Translation",
         TabAppearance = "Appearance",
         TabGameFont = "Game font",

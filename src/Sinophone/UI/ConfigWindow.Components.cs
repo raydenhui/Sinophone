@@ -1,12 +1,33 @@
 using Action = System.Action;
 using Dalamud.Utility;
+using Sinophone.Display;
 
 namespace Sinophone.UI;
 
 public sealed partial class ConfigWindow
 {
+    private static readonly DisplayMode[] PageStoryModes =
+        [DisplayMode.Off, DisplayMode.Auto, DisplayMode.NativePage, DisplayMode.InGameText, DisplayMode.Overlay];
+
+    private static readonly DisplayMode[] SubtitleModes =
+        [DisplayMode.Off, DisplayMode.Auto, DisplayMode.InGameText, DisplayMode.Overlay];
+
+    private static readonly DisplayMode[] PageOrTextModes =
+        [DisplayMode.Off, DisplayMode.Auto, DisplayMode.NativePage, DisplayMode.InGameText];
+
+    private static readonly DisplayMode[] PageOnlyModes =
+        [DisplayMode.Off, DisplayMode.Auto, DisplayMode.NativePage];
+
     private void DrawComponentsTab()
     {
+        if (_nativePageService.RestartPending)
+        {
+            ImGui.TextColored(ErrorColor, Text.NativeRestart);
+            ImGui.Separator();
+        }
+
+        DrawStoryPolicy();
+
         if (!ImGui.BeginTabBar("SinophoneComponentTabs"))
             return;
 
@@ -54,31 +75,66 @@ public sealed partial class ConfigWindow
             ImGui.EndTabItem();
         }
 
+        if (ImGui.BeginTabItem($"{text.TabOtherSurfaces}###ComponentOther"))
+        {
+            DrawOtherSurfacesTab();
+            ImGui.EndTabItem();
+        }
+
         ImGui.EndTabBar();
     }
+
+    private void DrawStoryPolicy()
+    {
+        var text = Text;
+
+        Section(text.SectionStoryPages);
+        if (ImGui.BeginCombo("###storyPages", StoryPageLabel(_configuration.StoryPages)))
+        {
+            StoryPageChoice(text.StoryPagesAuto, StoryPagePolicy.Auto);
+            StoryPageChoice(text.StoryPagesAll, StoryPagePolicy.All);
+            StoryPageChoice(text.StoryPagesNone, StoryPagePolicy.None);
+            ImGui.EndCombo();
+        }
+
+        ImGui.TextDisabled(text.StoryPagesHint);
+
+        Checkbox(text.PageSensitiveSheets, _configuration.PageSensitiveSheets,
+            value =>
+            {
+                _configuration.PageSensitiveSheets = value;
+                _applySettings();
+            });
+        ImGui.TextDisabled(text.PageSensitiveSheetsHint);
+        ImGui.Separator();
+    }
+
+    private void StoryPageChoice(string label, StoryPagePolicy policy)
+    {
+        if (!ImGui.Selectable(label, _configuration.StoryPages == policy))
+            return;
+
+        _configuration.StoryPages = policy;
+        _applySettings();
+    }
+
+    private string StoryPageLabel(StoryPagePolicy policy)
+        => policy switch
+        {
+            StoryPagePolicy.All => Text.StoryPagesAll,
+            StoryPagePolicy.None => Text.StoryPagesNone,
+            _ => Text.StoryPagesAuto,
+        };
 
     private void DrawTalkComponentTab()
     {
         var text = Text;
+        var preference = _configuration.SurfaceSettingsFor(TranslationSurface.Talk);
 
-        Checkbox(text.TalkEnable, _configuration.ShowInTalk,
-            v => _configuration.ShowInTalk = v);
+        DrawSurfaceMode(TranslationSurface.Talk, PageStoryModes);
+        var mode = preference.Mode;
 
-        Section(text.SectionMode);
-        if (ImGui.RadioButton($"{text.ModeOverlay}###talkOverlay", !_configuration.NativeTextMode))
-        {
-            _configuration.NativeTextMode = false;
-            _applySettings();
-        }
-
-        ImGui.SameLine();
-        if (ImGui.RadioButton($"{text.ModeNative}###talkNative", _configuration.NativeTextMode))
-        {
-            _configuration.NativeTextMode = true;
-            _applySettings();
-        }
-
-        if (_configuration.NativeTextMode)
+        if (mode is DisplayMode.InGameText or DisplayMode.NativePage)
         {
             ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
             ImGui.TextWrapped(text.TalkNativeWarning);
@@ -93,14 +149,14 @@ public sealed partial class ConfigWindow
 
         Section(text.SectionDisplay);
         Checkbox(text.ShowSpeakerName, _configuration.ShowSpeakerName,
-            v => _configuration.ShowSpeakerName = v);
+            value => _configuration.ShowSpeakerName = value);
         ImGui.TextDisabled(text.ShowSpeakerNameHint);
 
         Checkbox(text.HideWhenNoTranslation, _configuration.HideWhenNoTranslation,
-            v => _configuration.HideWhenNoTranslation = v);
+            value => _configuration.HideWhenNoTranslation = value);
         ImGui.TextDisabled(text.HideWhenNoTranslationHint);
 
-        if (_configuration.NativeTextMode)
+        if (mode == DisplayMode.InGameText)
         {
             Section(text.SectionOtherReaders);
             ImGui.TextDisabled(text.OtherReadersHint);
@@ -119,23 +175,24 @@ public sealed partial class ConfigWindow
                 _configuration.NativeTextSharesTranslation = true;
                 _applySettings();
             }
-
-            return;
         }
+
+        if (mode is DisplayMode.NativePage or DisplayMode.InGameText)
+            return;
 
         Section(text.SectionOverlayPosition);
         Checkbox(text.LockOverlay, _configuration.LockOverlay,
-            v => _configuration.LockOverlay = v);
+            value => _configuration.LockOverlay = value);
         Checkbox(text.Clickthrough, _configuration.Clickthrough,
-            v => _configuration.Clickthrough = v);
+            value => _configuration.Clickthrough = value);
         SliderFloat($"{text.OverlayWidth}###talkWidth", _configuration.OverlayWidth, 280f, 1200f, "%.0f",
-            v => _configuration.OverlayWidth = v);
+            value => _configuration.OverlayWidth = value);
         SliderFloat($"{text.OverlayOffsetX}###overlayOffsetX", _configuration.OverlayOffsetX,
-            -1000f, 1000f, "%.0f px", v => _configuration.OverlayOffsetX = v);
+            -1000f, 1000f, "%.0f px", value => _configuration.OverlayOffsetX = value);
         SliderFloat($"{text.OffsetFromBottom}###offsetFromBottom", _configuration.OffsetFromBottom,
-            20f, 520f, "%.0f", v => _configuration.OffsetFromBottom = v);
+            20f, 520f, "%.0f", value => _configuration.OffsetFromBottom = value);
         Checkbox(text.AnchorOverlayBottom, _configuration.AnchorOverlayBottom,
-            v => _configuration.AnchorOverlayBottom = v);
+            value => _configuration.AnchorOverlayBottom = value);
 
         ImGui.Spacing();
         if (ImGui.Button(text.PreviewOverlay))
@@ -147,7 +204,7 @@ public sealed partial class ConfigWindow
 
         Section(text.SectionAppearance);
         Checkbox(text.UseDefaultAppearance, _configuration.TalkUseGlobalAppearance,
-            v => _configuration.TalkUseGlobalAppearance = v);
+            value => _configuration.TalkUseGlobalAppearance = value);
 
         if (_configuration.TalkUseGlobalAppearance)
         {
@@ -156,24 +213,22 @@ public sealed partial class ConfigWindow
         else
         {
             ColorEdit($"{text.ColorSpeakerName}###talkSpeakerColor", _configuration.TalkSpeakerNameColor,
-                v => _configuration.TalkSpeakerNameColor = v);
+                value => _configuration.TalkSpeakerNameColor = value);
             ColorEdit($"{text.ColorTranslatedText}###talkTranslatedColor",
                 _configuration.TalkTranslatedTextColor,
-                v => _configuration.TalkTranslatedTextColor = v);
+                value => _configuration.TalkTranslatedTextColor = value);
             ColorEdit($"{text.ColorUntranslatedFallback}###talkOriginalColor",
                 _configuration.TalkOriginalTextColor,
-                v => _configuration.TalkOriginalTextColor = v);
+                value => _configuration.TalkOriginalTextColor = value);
             SliderFloat($"{text.BackgroundOpacity}###talkOpacity", _configuration.TalkOverlayOpacity,
-                0f, 1f, "%.2f", v => _configuration.TalkOverlayOpacity = v);
+                0f, 1f, "%.2f", value => _configuration.TalkOverlayOpacity = value);
         }
     }
 
     private void DrawChatBubbleComponentTab()
     {
         var text = Text;
-
-        Checkbox(text.BubbleEnable, _configuration.ShowInChatBubbles,
-            v => _configuration.ShowInChatBubbles = v);
+        DrawSurfaceMode(TranslationSurface.ChatBubbles, PageOrTextModes);
 
         ImGui.TextDisabled(text.BubbleHint);
 
@@ -188,9 +243,7 @@ public sealed partial class ConfigWindow
     private void DrawBattleTalkComponentTab()
     {
         var text = Text;
-
-        Checkbox(text.BattleTalkEnable, _configuration.ShowInBattleTalk,
-            v => _configuration.ShowInBattleTalk = v);
+        DrawSurfaceMode(TranslationSurface.BattleTalk, PageOrTextModes);
 
         ImGui.TextDisabled(text.BattleTalkHint);
 
@@ -205,27 +258,12 @@ public sealed partial class ConfigWindow
     private void DrawSubtitleComponentTab()
     {
         var text = Text;
-
-        Checkbox(text.SubtitleEnable, _configuration.ShowInTalkSubtitle,
-            v => _configuration.ShowInTalkSubtitle = v);
+        var preference = _configuration.SurfaceSettingsFor(TranslationSurface.Subtitle);
+        DrawSurfaceMode(TranslationSurface.Subtitle, SubtitleModes);
 
         ImGui.TextDisabled(text.SubtitleHint);
 
-        Section(text.SectionMode);
-        if (ImGui.RadioButton($"{text.ModeOverlay}###subtitleOverlay", !_configuration.SubtitleNativeTextMode))
-        {
-            _configuration.SubtitleNativeTextMode = false;
-            _applySettings();
-        }
-
-        ImGui.SameLine();
-        if (ImGui.RadioButton($"{text.ModeNative}###subtitleNative", _configuration.SubtitleNativeTextMode))
-        {
-            _configuration.SubtitleNativeTextMode = true;
-            _applySettings();
-        }
-
-        if (_configuration.SubtitleNativeTextMode)
+        if (preference.Mode == DisplayMode.InGameText)
         {
             ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
             ImGui.TextWrapped(text.TalkNativeWarning);
@@ -239,13 +277,16 @@ public sealed partial class ConfigWindow
             return;
         }
 
+        if (preference.Mode == DisplayMode.Off)
+            return;
+
         Section(text.SectionOverlayPosition);
         SliderFloat($"{text.OverlayWidth}###subtitleWidth", _configuration.SubtitleOverlayWidth, 280f, 1200f, "%.0f",
-            v => _configuration.SubtitleOverlayWidth = v);
+            value => _configuration.SubtitleOverlayWidth = value);
         SliderFloat($"{text.OverlayOffsetX}###subtitleOffsetX", _configuration.SubtitleOverlayOffsetX,
-            -1000f, 1000f, "%.0f px", v => _configuration.SubtitleOverlayOffsetX = v);
+            -1000f, 1000f, "%.0f px", value => _configuration.SubtitleOverlayOffsetX = value);
         SliderFloat($"{text.OffsetFromBottom}###subtitleOffsetFromBottom", _configuration.SubtitleOffsetFromBottom,
-            20f, 520f, "%.0f", v => _configuration.SubtitleOffsetFromBottom = v);
+            20f, 520f, "%.0f", value => _configuration.SubtitleOffsetFromBottom = value);
 
         ImGui.Spacing();
         if (ImGui.Button($"{text.PreviewOverlay}###subtitlePreviewOverlay"))
@@ -259,9 +300,8 @@ public sealed partial class ConfigWindow
     private void DrawSelectionComponentTab()
     {
         var text = Text;
-
-        Checkbox(text.SelectionEnable, _configuration.ShowInSelectionDialogs,
-            v => _configuration.ShowInSelectionDialogs = v);
+        var preference = _configuration.SurfaceSettingsFor(TranslationSurface.Selection);
+        DrawSurfaceMode(TranslationSurface.Selection, PageOrTextModes);
 
         ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
         ImGui.TextWrapped(text.SelectionWarning);
@@ -271,12 +311,13 @@ public sealed partial class ConfigWindow
             Util.OpenLink(FontSetupUrl);
 
         ImGui.TextDisabled(FontSetupUrl);
-
         ImGui.Spacing();
         ImGui.TextDisabled(text.SelectionHint);
 
+        if (preference.Mode == DisplayMode.Off)
+            return;
+
         Section(text.SectionOtherReaders);
-        ImGui.BeginDisabled(!_configuration.ShowInSelectionDialogs);
         ImGui.TextDisabled(text.OtherReadersHint);
 
         if (ImGui.RadioButton($"{text.ShareOriginal}###selectionShareEnglish",
@@ -293,28 +334,27 @@ public sealed partial class ConfigWindow
             _configuration.SelectionSharesTranslation = true;
             _applySettings();
         }
-        ImGui.EndDisabled();
 
         if (ImGui.CollapsingHeader($"{text.SelectionAdvanced}###selectionAdvanced"))
         {
-            ImGui.BeginDisabled(!_configuration.ShowInSelectionDialogs);
             Checkbox(text.SelectionYesNo, _configuration.SelectionYesNo,
-                v => _configuration.SelectionYesNo = v);
+                value => _configuration.SelectionYesNo = value);
             Checkbox(text.SelectionString, _configuration.SelectionString,
-                v => _configuration.SelectionString = v);
+                value => _configuration.SelectionString = value);
             Checkbox(text.SelectionIcon, _configuration.SelectionIconString,
-                v => _configuration.SelectionIconString = v);
+                value => _configuration.SelectionIconString = value);
             Checkbox(text.SelectionOk, _configuration.SelectionOk,
-                v => _configuration.SelectionOk = v);
+                value => _configuration.SelectionOk = value);
             Checkbox(text.SelectionCutScene, _configuration.SelectionCutScene,
-                v => _configuration.SelectionCutScene = v);
-            ImGui.EndDisabled();
+                value => _configuration.SelectionCutScene = value);
         }
     }
 
     private void DrawTargetNameComponentTab()
     {
         var text = Text;
+        var preference = _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates);
+        DrawSurfaceMode(TranslationSurface.Nameplates, PageOrTextModes);
 
         ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
         ImGui.TextWrapped(text.NameplateWarning);
@@ -324,39 +364,28 @@ public sealed partial class ConfigWindow
             Util.OpenLink(FontSetupUrl);
 
         ImGui.TextDisabled(FontSetupUrl);
-
-        Checkbox(text.NameplateEnable, _configuration.ShowTargetName,
-            v => _configuration.ShowTargetName = v);
-
         ImGui.TextDisabled(text.NameplateHint);
 
-        Checkbox(text.NameplateShowEnglish, _configuration.TargetNameShowEnglish,
-            v => _configuration.TargetNameShowEnglish = v);
+        if (preference.Mode == DisplayMode.Off)
+            return;
+
+        Checkbox(text.NameplateShowEnglish, preference.ShowEnglish,
+            value =>
+            {
+                preference.ShowEnglish = value;
+                _applySettings();
+            });
         ImGui.TextDisabled(text.BilingualHint);
     }
 
     private void DrawItemNameComponentTab()
     {
         var text = Text;
+        var preference = _configuration.SurfaceSettingsFor(TranslationSurface.Items);
+        DrawSurfaceMode(TranslationSurface.Items, PageStoryModes);
+        var mode = preference.Mode;
 
-        Checkbox(text.ItemEnable, _configuration.ShowItemName,
-            v => _configuration.ShowItemName = v);
-
-        Section(text.SectionMode);
-        if (ImGui.RadioButton($"{text.ModeOverlay}###itemOverlay", !_configuration.ItemNameNativeMode))
-        {
-            _configuration.ItemNameNativeMode = false;
-            _applySettings();
-        }
-
-        ImGui.SameLine();
-        if (ImGui.RadioButton($"{text.ItemNative}###itemNative", _configuration.ItemNameNativeMode))
-        {
-            _configuration.ItemNameNativeMode = true;
-            _applySettings();
-        }
-
-        if (_configuration.ItemNameNativeMode)
+        if (mode is DisplayMode.InGameText or DisplayMode.NativePage)
         {
             ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
             ImGui.TextWrapped(text.ItemNativeWarning);
@@ -368,36 +397,36 @@ public sealed partial class ConfigWindow
             ImGui.TextDisabled(FontSetupUrl);
             ImGui.TextDisabled(text.ItemNativeFallback);
         }
-        else
+        else if (mode == DisplayMode.Overlay)
         {
             ImGui.TextDisabled(text.ItemOverlayHint);
         }
 
-        Section(text.SectionLanguage);
-        if (ImGui.RadioButton($"{text.ItemChineseOnly}###itemLanguageChinese", !_configuration.ShowOriginal))
+        if (mode != DisplayMode.Off)
         {
-            _configuration.ShowOriginal = false;
-            _applySettings();
+            Section(text.SectionLanguage);
+            if (ImGui.RadioButton($"{text.ItemChineseOnly}###itemLanguageChinese", !preference.ShowEnglish))
+            {
+                preference.ShowEnglish = false;
+                _applySettings();
+            }
+
+            ImGui.SameLine();
+            if (ImGui.RadioButton($"{text.ItemBoth}###itemLanguageBoth", preference.ShowEnglish))
+            {
+                preference.ShowEnglish = true;
+                _applySettings();
+            }
+
+            ImGui.TextDisabled(text.BilingualHint);
         }
 
-        ImGui.SameLine();
-        if (ImGui.RadioButton($"{text.ItemBoth}###itemLanguageBoth", _configuration.ShowOriginal))
-        {
-            _configuration.ShowOriginal = true;
-            _applySettings();
-        }
-
-        ImGui.TextDisabled(text.BilingualHint);
-
-        if (_configuration.ItemNameNativeMode)
-        {
-            ImGui.TextDisabled(text.ItemNativeAppearance);
+        if (mode != DisplayMode.Overlay)
             return;
-        }
 
         Section(text.SectionAppearance);
         Checkbox(text.UseDefaultAppearance, _configuration.ItemNameUseGlobalAppearance,
-            v => _configuration.ItemNameUseGlobalAppearance = v);
+            value => _configuration.ItemNameUseGlobalAppearance = value);
 
         if (_configuration.ItemNameUseGlobalAppearance)
         {
@@ -406,11 +435,58 @@ public sealed partial class ConfigWindow
         else
         {
             ColorEdit($"{text.ColorTranslatedName}###itemNameColor", _configuration.ItemNameColor,
-                v => _configuration.ItemNameColor = v);
+                value => _configuration.ItemNameColor = value);
             ColorEdit($"{text.ColorEnglishName}###itemNameOriginalColor", _configuration.ItemNameOriginalColor,
-                v => _configuration.ItemNameOriginalColor = v);
+                value => _configuration.ItemNameOriginalColor = value);
             SliderFloat($"{text.BackgroundOpacity}###itemNameOpacity", _configuration.ItemNameOpacity,
-                0f, 1f, "%.2f", v => _configuration.ItemNameOpacity = v);
+                0f, 1f, "%.2f", value => _configuration.ItemNameOpacity = value);
         }
     }
+
+    private void DrawOtherSurfacesTab()
+    {
+        var text = Text;
+
+        ImGui.TextDisabled(text.OtherSurfacesHint);
+
+        Section(text.NativeActions);
+        DrawSurfaceMode(TranslationSurface.Actions, PageOnlyModes);
+
+        Section(text.NativeMap);
+        DrawSurfaceMode(TranslationSurface.Map, PageOnlyModes);
+
+        Section(text.NativeMenus);
+        DrawSurfaceMode(TranslationSurface.Menus, PageOnlyModes);
+    }
+
+    private void DrawSurfaceMode(TranslationSurface surface, IReadOnlyList<DisplayMode> modes)
+    {
+        var preference = _configuration.SurfaceSettingsFor(surface);
+        if (!modes.Contains(preference.Mode))
+            preference.Mode = DisplayMode.Auto;
+
+        if (!ImGui.BeginCombo($"###{surface}Mode", ModeLabel(preference.Mode)))
+            return;
+
+        foreach (var mode in modes)
+        {
+            if (!ImGui.Selectable(ModeLabel(mode), preference.Mode == mode))
+                continue;
+
+            preference.Mode = mode;
+            _applySettings();
+        }
+
+        ImGui.EndCombo();
+    }
+
+    private string ModeLabel(DisplayMode mode)
+        => mode switch
+        {
+            DisplayMode.Off => Text.ModeOff,
+            DisplayMode.Auto => Text.ModeAuto,
+            DisplayMode.NativePage => Text.ModeNativePage,
+            DisplayMode.InGameText => Text.ModeNative,
+            _ => Text.ModeOverlay,
+        };
 }

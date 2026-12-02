@@ -24,34 +24,12 @@ public sealed partial class ConfigWindow
         ImGui.TextDisabled(text.NativeMasterHint);
 
         ImGui.Separator();
-        Section(text.TabComponents);
-        Checkbox(text.TabTalk, _configuration.NativeTalk, value => _configuration.NativeTalk = value);
-        Checkbox(text.TabSelection, _configuration.NativeSelection, value => _configuration.NativeSelection = value);
-        Checkbox(text.TabBattleTalk, _configuration.NativeBattleTalk, value => _configuration.NativeBattleTalk = value);
-        Checkbox(text.TabChatBubbles, _configuration.NativeChatBubbles, value => _configuration.NativeChatBubbles = value);
-        Checkbox(text.TabNameplates, _configuration.NativeNames, value => _configuration.NativeNames = value);
-        Checkbox(text.TabItemName, _configuration.NativeItems, value => _configuration.NativeItems = value);
-        Checkbox(text.NativeActions, _configuration.NativeActions, value => _configuration.NativeActions = value);
-        Checkbox(text.NativeMap, _configuration.NativeMap, value => _configuration.NativeMap = value);
-        Checkbox(text.NativeMenus, _configuration.NativeMenus, value => _configuration.NativeMenus = value);
-
-        var bilingual = _configuration.NativeBilingualNames
-                         && _configuration.NativeBilingualItems
-                         && _configuration.NativeBilingualActions
-                         && _configuration.NativeBilingualMap;
-        Checkbox(text.NativeBilingual, bilingual, value =>
-        {
-            _configuration.NativeBilingualNames = value;
-            _configuration.NativeBilingualItems = value;
-            _configuration.NativeBilingualActions = value;
-            _configuration.NativeBilingualMap = value;
-        });
-        ImGui.TextDisabled(text.NativeBilingualHint);
-
-        ImGui.Separator();
         Section(text.NativeStatus);
 
         var status = _nativePageService.Status;
+        if (_nativePageService.RestartPending)
+            ImGui.TextColored(ErrorColor, text.NativeRestart);
+
         ImGui.TextWrapped(status.Message);
         if (!status.PackLoaded)
         {

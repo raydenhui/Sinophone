@@ -1,4 +1,7 @@
 using Sinophone.Handlers;
+using Sinophone.NativeUi;
+
+using Sinophone.Display;
 
 namespace Sinophone.Tests;
 
@@ -8,22 +11,29 @@ namespace Sinophone.Tests;
 /// </summary>
 public class NativeTextModeTests
 {
+    private static Configuration Config(System.Action<Configuration>? setup = null)
+    {
+        var configuration = new Configuration();
+        setup?.Invoke(configuration);
+        return TestConfiguration.Legacy(configuration);
+    }
+
     [Fact]
     public void ShouldUseNativeText_IsFalse_WhenTheSettingIsOff()
-        => Assert.False(TalkHandler.ShouldUseNativeText(new Configuration(), "Talk"));
+        => Assert.False(TalkHandler.ShouldUseNativeText(Config(), "Talk"));
 
     [Fact]
     public void ShouldUseNativeText_IsTrue_ForTalk_WhenTheSettingIsOn()
         => Assert.True(TalkHandler.ShouldUseNativeText(
-            new Configuration { NativeTextMode = true }, "Talk"));
+            Config(c => c.NativeTextMode = true), "Talk"));
 
     [Fact]
     public void ShouldUseNativeText_IsTrue_ForSubtitles_WhenTheSettingIsOn()
     {
         Assert.True(TalkHandler.ShouldUseNativeText(
-            new Configuration { SubtitleNativeTextMode = true }, "TalkSubtitle"));
+            Config(c => c.SubtitleNativeTextMode = true), "TalkSubtitle"));
         Assert.False(TalkHandler.ShouldUseNativeText(
-            new Configuration { NativeTextMode = true, SubtitleNativeTextMode = false }, "TalkSubtitle"));
+            Config(c => { c.NativeTextMode = true; c.SubtitleNativeTextMode = false; }), "TalkSubtitle"));
     }
 
     [Theory]
@@ -32,56 +42,56 @@ public class NativeTextModeTests
     [InlineData("TalkSubtitles")]
     public void ShouldUseNativeText_IsFalse_ForEveryOtherAddon(string addonName)
         => Assert.False(TalkHandler.ShouldUseNativeText(
-            new Configuration { NativeTextMode = true, SubtitleNativeTextMode = true }, addonName));
+            Config(c => { c.NativeTextMode = true; c.SubtitleNativeTextMode = true; }), addonName));
 
     [Fact]
     public void ShouldWriteNativeText_IsTrue_ForTalk_WithoutTheValueHook()
         => Assert.True(TalkHandler.ShouldWriteNativeText(
-            new Configuration { NativeTextMode = true }, "Talk", valuesHooked: false));
+            Config(c => c.NativeTextMode = true), "Talk", valuesHooked: false));
 
     [Fact]
     public void ShouldWriteNativeText_IsTrue_ForASubtitle_WithTheValueHook()
         => Assert.True(TalkHandler.ShouldWriteNativeText(
-            new Configuration { SubtitleNativeTextMode = true }, "TalkSubtitle", valuesHooked: true));
+            Config(c => c.SubtitleNativeTextMode = true), "TalkSubtitle", valuesHooked: true));
 
     [Fact]
     public void ShouldWriteNativeText_IsFalse_ForASubtitle_WithoutTheValueHook()
         => Assert.False(TalkHandler.ShouldWriteNativeText(
-            new Configuration { SubtitleNativeTextMode = true }, "TalkSubtitle", valuesHooked: false));
+            Config(c => c.SubtitleNativeTextMode = true), "TalkSubtitle", valuesHooked: false));
 
     [Fact]
     public void ShouldWriteNativeText_IsFalse_WhenTheSettingIsOff()
         => Assert.False(TalkHandler.ShouldWriteNativeText(
-            new Configuration(), "TalkSubtitle", valuesHooked: true));
+            Config(), "TalkSubtitle", valuesHooked: true));
 
     [Fact]
     public void ShouldReapplyNativeText_IsTrue_ForTalk_WhenNativeModeIsOn()
         => Assert.True(TalkHandler.ShouldReapplyNativeText(
-            new Configuration { NativeTextMode = true }, "Talk"));
+            Config(c => c.NativeTextMode = true), "Talk"));
 
     [Fact]
     public void ShouldReapplyNativeText_IsFalse_WhenThePluginIsDisabled()
         => Assert.False(TalkHandler.ShouldReapplyNativeText(
-            new Configuration { Enabled = false, NativeTextMode = true }, "Talk"));
+            Config(c => { c.Enabled = false; c.NativeTextMode = true; }), "Talk"));
 
     [Fact]
     public void ShouldReapplyNativeText_IsFalse_ForSubtitles()
         => Assert.False(TalkHandler.ShouldReapplyNativeText(
-            new Configuration { NativeTextMode = true }, "TalkSubtitle"));
+            Config(c => c.NativeTextMode = true), "TalkSubtitle"));
 
     [Fact]
     public void SharesTranslation_IsFalse_ByDefault()
-        => Assert.False(TalkHandler.SharesTranslation(new Configuration { NativeTextMode = true }));
+        => Assert.False(TalkHandler.SharesTranslation(Config(c => c.NativeTextMode = true)));
 
     [Fact]
     public void SharesTranslation_IsTrue_OnlyWhenNativeModeIsOn()
     {
         Assert.True(TalkHandler.SharesTranslation(
-            new Configuration { NativeTextMode = true, NativeTextSharesTranslation = true }));
+            Config(c => { c.NativeTextMode = true; c.NativeTextSharesTranslation = true; })));
 
         // The overlay never writes the game's values, so the choice does not apply.
         Assert.False(TalkHandler.SharesTranslation(
-            new Configuration { NativeTextMode = false, NativeTextSharesTranslation = true }));
+            Config(c => { c.NativeTextMode = false; c.NativeTextSharesTranslation = true; })));
     }
 
     [Fact]
@@ -139,4 +149,31 @@ public class NativeTextModeTests
     [Fact]
     public void ChooseFittingFontSize_ReturnsNull_WhenTheMinimumIsAboveTheStart()
         => Assert.Null(NativeTextWriter.ChooseFittingFontSize(10, 14, 100, static _ => 10));
+}
+
+[Collection("NativeUiRuntime")]
+public class NativeTextSurfaceModeTests
+{
+    [Fact]
+    public void PageModeStopsTheTalkTextWriter()
+    {
+        var configuration = TestConfiguration.Legacy(new Configuration
+        {
+            NativeUiEnabled = true,
+            NativeTalk = true,
+        });
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Talk]);
+        try
+        {
+            Assert.False(TalkHandler.ShouldUseNativeText(configuration, "Talk"));
+            Assert.False(TalkHandler.SharesTranslation(configuration));
+        }
+        finally
+        {
+            NativeUiRuntime.Serving = false;
+            NativeUiRuntime.SetServed(null);
+        }
+    }
 }

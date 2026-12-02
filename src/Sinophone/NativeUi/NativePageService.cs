@@ -29,6 +29,7 @@ public sealed record NativePageStatus(
 /// preparation, or a hook failure leaves <see cref="NativeUiRuntime.Serving"/> false, so the
 /// existing handlers keep translating.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NativePageService : IDisposable
 {
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt.
@@ -63,6 +64,7 @@ public sealed class NativePageService : IDisposable
     private bool _gubalLoaded;
     private NativePageStatus _status;
     private bool _disposed;
+    private bool _restartPending;
 
     public NativePageService(
         Configuration configuration,
@@ -97,6 +99,9 @@ public sealed class NativePageService : IDisposable
     }
 
     public NativePageStatus Status => Volatile.Read(ref _status);
+
+    /// <summary>True after a page-relevant setting changed and the game has not restarted.</summary>
+    public bool RestartPending => Volatile.Read(ref _restartPending);
 
     public NativePackStore PackStore => _packStore;
 
@@ -301,14 +306,18 @@ public sealed class NativePageService : IDisposable
     }
 
     /// <summary>Marks the current key stale after a settings change.</summary>
-    public void ApplySettings()
+    public void ApplySettings(bool pageSettingsChanged = false)
     {
+        if (pageSettingsChanged)
+            _restartPending = true;
+
         _keyDirty = true;
     }
 
     /// <summary>Rebuilds the current preparation, for example after a pack change.</summary>
     public void RequestPreparation()
     {
+        _restartPending = true;
         _autoPrepare = true;
         _keyDirty = true;
         _packStore.Reload();

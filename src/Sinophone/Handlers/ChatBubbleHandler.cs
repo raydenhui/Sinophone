@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
@@ -26,6 +27,7 @@ namespace Sinophone.Handlers;
 /// </list>
 /// Alpha and off by default, because native output needs the CJK font mod.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class ChatBubbleHandler : IDisposable
 {
     private const string AddonName = "_MiniTalk";
@@ -256,8 +258,11 @@ public sealed class ChatBubbleHandler : IDisposable
         IReadOnlyList<int>? integerParameters = null,
         FailureTrace? trace = null)
     {
-        if (!configuration.Enabled || !configuration.ShowInChatBubbles)
+        if (!configuration.Enabled
+            || NativeUiPolicy.ModeFor(configuration, TranslationSurface.ChatBubbles) != DisplayMode.InGameText)
+        {
             return null;
+        }
 
         if (string.IsNullOrWhiteSpace(englishText))
             return null;
@@ -277,8 +282,7 @@ public sealed class ChatBubbleHandler : IDisposable
     private bool IsEnabled()
         => !_disposed
            && _configuration.Enabled
-           && _configuration.ShowInChatBubbles
-           && !NativeUiPolicy.Claims(_configuration, NativeComponent.ChatBubbles);
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ChatBubbles) == DisplayMode.InGameText;
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
     {

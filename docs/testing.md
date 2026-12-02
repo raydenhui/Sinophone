@@ -153,6 +153,32 @@ enumerate; `Runner.RuntimeCases` is the empty hook for it. And the run pairs the
 was built from, so it measures the matcher, not the live client's version skew: the report prints
 the artifact's game version, and a dump newer than the artifact will show up as misses.
 
+### C# code coverage
+
+Code coverage is separate from the translation coverage suite. It measures the plugin assemblies,
+not how much game text has a translation.
+
+Current measured scope:
+
+- `Sinophone` + `Sinophone.Native`: **81.3% line / 72.6% branch**.
+- `Sinophone` alone: **80.5% line / 73.3% branch**.
+- `Sinophone.Native` alone: **86.3% line / 69.6% branch**.
+- The new display model: **99.0% line / 95.4% branch**.
+
+Run it with the .NET coverage collector:
+
+```sh
+dotnet test Sinophone.sln -c Release --no-build --collect:"Code Coverage"
+dotnet-coverage collect -f cobertura -o coverage.xml   "dotnet test Sinophone.sln -c Release --no-build"
+```
+
+Classes marked `[ExcludeFromCodeCoverage]` are outside the gate. They are the ImGui windows, the
+Dalamud plugin entrypoint, the game file hook, the raw source reader/downloader, and the live
+addon writers. Those paths need a game client and are covered by the in-game checklist.
+
+The coverage gate is 70% line coverage for the measured core. Do not lower it to make a change pass.
+Prefer extracting a pure decision method and testing it.
+
 ### Coverage of the release
 
 [docs/release-1.0-checklist.md](release-1.0-checklist.md) holds the gates 1.0.0 has to pass, and

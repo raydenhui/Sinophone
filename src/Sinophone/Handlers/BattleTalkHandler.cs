@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -29,6 +30,7 @@ namespace Sinophone.Handlers;
 ///
 /// Alpha and off by default, because the game can only draw Chinese with a CJK font mod.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class BattleTalkHandler : IDisposable
 {
     /// <summary>How many replaced strings are kept alive. Only one line shows at a time.</summary>
@@ -126,8 +128,7 @@ public sealed class BattleTalkHandler : IDisposable
 
     private bool IsConfigured()
         => _configuration.Enabled
-           && _configuration.ShowInBattleTalk
-           && !NativeUiPolicy.Claims(_configuration, NativeComponent.BattleTalk);
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText;
 
     /// <summary>Number of battle talk lines this handler replaced.</summary>
     public int TranslatedLineCount { get; private set; }
@@ -427,11 +428,11 @@ public sealed class BattleTalkHandler : IDisposable
         IReadOnlyList<int>? integerParameters = null,
         FailureTrace? trace = null)
     {
-        if (!configuration.Enabled || !configuration.ShowInBattleTalk)
+        if (!configuration.Enabled
+            || NativeUiPolicy.ModeFor(configuration, TranslationSurface.BattleTalk) != DisplayMode.InGameText)
+        {
             return null;
-
-        if (NativeUiPolicy.Claims(configuration, NativeComponent.BattleTalk))
-            return null;
+        }
 
         if (string.IsNullOrWhiteSpace(englishText))
             return null;
