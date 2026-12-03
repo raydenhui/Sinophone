@@ -121,30 +121,39 @@ public class FontPackCoverageTests
             Assert.True(elements.GetArrayLength() > 0, $"{fileName} face {table} has no elements.");
 
             var kind = FontPackCoverage.Classify($"common/font/{table}.fdt");
+            var hasGameBase = false;
+            var hasDirectWriteCjk = false;
+
             foreach (var element in elements.EnumerateArray())
             {
-                // ElementSourceEnum: 0=Empty, 1=Game, 2=DirectWrite, 3=FreeType, 4=GlyphImages.
-                // Using Game (1) fails without game files and would ship game-owned glyphs.
-                Assert.Equal(2, element.GetProperty("renderer").GetInt32());
-                Assert.Equal(expectedFontName, element.GetProperty("lookup").GetProperty("name").GetString());
-
+                var renderer = element.GetProperty("renderer").GetInt32();
                 var ranges = element.GetProperty("wrapModifiers").GetProperty("codepoints")
                     .EnumerateArray()
                     .Select(static pair => (Start: pair[0].GetInt32(), End: pair[1].GetInt32()))
                     .ToArray();
 
-                if (kind == FontFileKind.TextTable)
+                // ElementSourceEnum: 0=Empty, 1=Game, 2=DirectWrite, 3=FreeType, 4=GlyphImages.
+                // Each face uses the official Game font as its base for English, numbers, metrics,
+                // and PUA UI icons; text faces layer Source Han Sans (DirectWrite) for CJK glyphs.
+                if (renderer == 1)
                 {
-                    Assert.Contains(ranges, static r => r.Start <= 0x4E00 && r.End >= 0x9FFF);
+                    hasGameBase = true;
+                    continue;
                 }
-                else
-                {
-                    // Digit-only tables (including 90px Jupiter_90) must stay restricted to ASCII
-                    // so they do not bloat the atlas past the game's texture limit.
-                    Assert.Contains(ranges, static r => r.Start <= '0' && r.End >= '9');
-                    Assert.DoesNotContain(ranges, static r => r.End >= 0x4E00);
-                }
+
+                Assert.Equal(2, renderer);
+                Assert.Equal(expectedFontName, element.GetProperty("lookup").GetProperty("name").GetString());
+                Assert.Equal(FontFileKind.TextTable, kind);
+                Assert.Contains(ranges, static r => r.Start <= 0x4E00 && r.End >= 0x9FFF);
+                Assert.DoesNotContain(ranges, static r => r.Start <= '9' && r.End >= '0');
+                hasDirectWriteCjk = true;
             }
+
+            Assert.True(hasGameBase, $"{fileName} face {table} is missing its official Game font base element.");
+            if (kind == FontFileKind.TextTable)
+                Assert.True(hasDirectWriteCjk, $"{fileName} face {table} is missing its Source Han Sans CJK element.");
+            else
+                Assert.False(hasDirectWriteCjk, $"{fileName} digit face {table} must not include CJK DirectWrite glyphs.");
         }
     }
 

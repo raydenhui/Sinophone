@@ -67,6 +67,9 @@ public static class FontPackExtractor
             return hint is null ? MissingResult(missing) : FontPackResult.Failure(hint);
         }
 
+        if (FontPackFiles.ExceedsAtlasLimit(seenPaths, out var maxAtlas))
+            return ExceedsAtlasLimitResult(maxAtlas);
+
         var data = FindEntry(archive, DataEntryName);
         if (data is null)
             return FontPackResult.Failure($"The font pack has no {DataEntryName} data file.");
@@ -187,6 +190,11 @@ public static class FontPackExtractor
             return hint is null ? MissingResult(missing) : FontPackResult.Failure(hint);
         }
 
+        var folderGamePaths = filesByName.Keys
+            .Select(static name => $"common/font/{name.ToLowerInvariant()}");
+        if (FontPackFiles.ExceedsAtlasLimit(folderGamePaths, out var maxAtlas))
+            return ExceedsAtlasLimitResult(maxAtlas);
+
         Directory.CreateDirectory(destinationDirectory);
         var localPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (fileName, sourceFile) in filesByName)
@@ -302,6 +310,12 @@ public static class FontPackExtractor
             $"The font pack is missing {missing.Count} of the {FontPackFiles.Required.Count} font " +
             $"files the game loads. A partial pack garbles the fonts it leaves out. Missing: " +
             string.Join(", ", missing) + ".");
+
+    private static FontPackResult ExceedsAtlasLimitResult(int maxAtlas)
+        => FontPackResult.Failure(
+            $"The font pack needs {maxAtlas} atlas textures, but the game only loads " +
+            $"{FontPackFiles.MaxAtlasTextures} (font1.tex–font{FontPackFiles.MaxAtlasTextures}.tex). " +
+            "Loading it would crash the game.");
 
     /// <summary>
     /// A pack for the Chinese client replaces different font files, so on the global client it

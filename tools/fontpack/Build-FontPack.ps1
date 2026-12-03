@@ -66,10 +66,26 @@ public static class FontPackWin32 {
     public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetMenu(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern uint GetMenuState(IntPtr hMenu, uint uId, uint uFlags);
 }
 "@
 
-function Find-FontEditorDialog($processId) {
+function Find-FontEditorMainWindow($processId) {
+    $conditions = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.Condition[]]@(
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $processId),
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'FontEditorWindowClass')
+        ))
+    return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+        [System.Windows.Automation.TreeScope]::Children, $conditions)
+}
+
+function Find-FontEditorDialog($processId, $mainWin) {
     $conditions = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.Condition[]]@(
             [System.Windows.Automation.PropertyCondition]::new(
@@ -77,11 +93,25 @@ function Find-FontEditorDialog($processId) {
             [System.Windows.Automation.PropertyCondition]::new(
                 [System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
         ))
+    if ($mainWin) {
+        $found = $mainWin.FindFirst([System.Windows.Automation.TreeScope]::Children, $conditions)
+        if ($found) { return $found }
+    }
     return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
         [System.Windows.Automation.TreeScope]::Children, $conditions)
 }
 
 function Find-DialogEdit($dialog) {
+    $fileNameCondition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.Condition[]]@(
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Edit),
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1001')
+        ))
+    $found = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $fileNameCondition)
+    if ($found) { return $found }
     $editCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::Edit)
@@ -111,26 +141,27 @@ $process = Start-Process -FilePath $FontEditor -ArgumentList @('"' + $Preset + '
 Write-Host "Started FontEditor pid $($process.Id)"
 try {
     $deadline = (Get-Date).AddMinutes(2)
+    $mainWin = $null
     do {
         Start-Sleep -Milliseconds 500
         $process.Refresh()
         if ($process.HasExited) {
             throw "FontEditor exited before opening the preset (exit $($process.ExitCode))."
         }
-    } while ($process.MainWindowHandle -eq 0 -and (Get-Date) -lt $deadline)
+        $mainWin = Find-FontEditorMainWindow $process.Id
+    } while (-not $mainWin -and (Get-Date) -lt $deadline)
 
-    if ($process.MainWindowHandle -eq 0) {
+    if (-not $mainWin) {
         throw "FontEditor did not open a window."
     }
-    Write-Host "Main window: $($process.MainWindowTitle)"
+    $hwnd = [IntPtr]$mainWin.Current.NativeWindowHandle
+    Write-Host "Main window: $($mainWin.Current.Name)"
 
     # The preset loads asynchronously. Give it time to read the font list.
-    Start-Sleep -Seconds 30
-    $process.Refresh()
-    $hwnd = $process.MainWindowHandle
+    Start-Sleep -Seconds 5
 
     Write-Host "Looking for a startup dialog"
-    $startupDialog = Find-FontEditorDialog $process.Id
+    $startupDialog = Find-FontEditorDialog $process.Id $mainWin
     if ($startupDialog) {
         Write-Host "Startup dialog: '$($startupDialog.Current.Name)'"
         if (Dismiss-FontEditorDialog $startupDialog) {
@@ -138,10 +169,16 @@ try {
         }
     }
 
-    Write-Host "Sending the lobby mapping command"
-    # Export > additionally map font_lobby{} to font{}(&M).
-    [FontPackWin32]::PostMessage($hwnd, 0x111, [IntPtr]40176, [IntPtr]::Zero) | Out-Null
-    Start-Sleep -Seconds 1
+    # Export > additionally map font_lobby{} to font{}(&M). Only toggle when unchecked.
+    $hMenu = [FontPackWin32]::GetMenu($hwnd)
+    $lobbyState = [FontPackWin32]::GetMenuState($hMenu, 40176, 0)
+    if (($lobbyState -band 0x8) -eq 0) {
+        Write-Host "Enabling lobby mapping"
+        [FontPackWin32]::PostMessage($hwnd, 0x111, [IntPtr]40176, [IntPtr]::Zero) | Out-Null
+        Start-Sleep -Seconds 1
+    } else {
+        Write-Host "Lobby mapping is already enabled"
+    }
 
     Write-Host "Sending the export command"
     # Export > .ttmp (compress while packing)(&W).
@@ -155,7 +192,7 @@ try {
     do {
         Start-Sleep -Milliseconds 500
         $process.Refresh()
-        $dialog = Find-FontEditorDialog $process.Id
+        $dialog = Find-FontEditorDialog $process.Id $mainWin
         if ($dialog) {
             $edit = Find-DialogEdit $dialog
             if (-not $edit) {
@@ -175,17 +212,64 @@ try {
     Write-Host "Found the save dialog and file name field"
     $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue($Output)
-    $edit.SetFocus()
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Start-Sleep -Milliseconds 300
+    $saveBtnCond = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.Condition[]]@(
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Button),
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1')
+        ))
+    $saveBtn = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $saveBtnCond)
+    if ($saveBtn) {
+        $btnHwnd = [IntPtr]$saveBtn.Current.NativeWindowHandle
+        [FontPackWin32]::PostMessage($btnHwnd, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    } else {
+        $dlgHwnd = [IntPtr]$dialog.Current.NativeWindowHandle
+        [FontPackWin32]::PostMessage($dlgHwnd, 0x0111, [IntPtr]1, [IntPtr]::Zero) | Out-Null
+    }
     Write-Host "Saving the pack to $Output"
 
     Write-Host "Waiting for the exported file"
     $exportDeadline = (Get-Date).AddMinutes($TimeoutMinutes)
-    while (-not (Test-Path -LiteralPath $Output) -and (Get-Date) -lt $exportDeadline) {
+    $lastSize = -1L
+    $stableTicks = 0
+    while ((Get-Date) -lt $exportDeadline) {
         Start-Sleep -Seconds 2
         $process.Refresh()
         if ($process.HasExited) {
             break
+        }
+        $dlg = Find-FontEditorDialog $process.Id $mainWin
+        if ($dlg) {
+            if (Dismiss-FontEditorDialog $dlg) {
+                Start-Sleep -Seconds 1
+            }
+        }
+        if (Test-Path -LiteralPath $Output) {
+            $item = Get-Item -LiteralPath $Output
+            $locked = $false
+            try {
+                $fs = [System.IO.File]::Open($Output, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+                $fs.Close()
+            } catch {
+                $locked = $true
+            }
+            if (-not $locked -and $item.Length -gt 0 -and -not $dlg) {
+                if ($item.Length -eq $lastSize) {
+                    $stableTicks++
+                    if ($stableTicks -ge 2) {
+                        break
+                    }
+                } else {
+                    $lastSize = $item.Length
+                    $stableTicks = 0
+                }
+            } else {
+                $lastSize = $item.Length
+                $stableTicks = 0
+            }
         }
     }
 
