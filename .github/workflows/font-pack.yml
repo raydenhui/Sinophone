@@ -1,6 +1,8 @@
 name: Build the Sinophone CJK font pack
 
 on:
+  push:
+    branches: [feat/font-pack]
   workflow_dispatch:
     inputs:
       variant:
