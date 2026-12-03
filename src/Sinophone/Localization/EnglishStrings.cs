@@ -171,6 +171,10 @@ internal static class EnglishStrings
             "License. It covers dialogue, window titles, tabs, names, and tooltips. The pack " +
             "is downloaded once and selected like an added pack.",
         CjkFontLicense = "Font license (SIL OFL)",
+        FontPackPartialCoverage =
+            "This pack leaves some in-game font families Latin-only ({0}). " +
+            "Window titles, tabs, and some HUD labels may show the missing-glyph mark. " +
+            "Download the Sinophone CJK font for full coverage.",
         SectionDisplay = "Display",
         ShowSpeakerName = "Show speaker name",
         ShowSpeakerNameHint = "The Chinese name is shown with the English name in parentheses.",

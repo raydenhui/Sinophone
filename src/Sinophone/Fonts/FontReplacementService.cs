@@ -419,6 +419,16 @@ public sealed unsafe class FontReplacementService : IDisposable
         var name = _packs.GetName(id) ?? id;
         Status = $"Active: {localPaths.Count} files from {name}.";
         _log.Info("Font pack active at startup: {Status}", Status);
+
+        var coverage = FontPackCoverage.AnalyzePaths(localPaths);
+        if (coverage.HasSmallInGameTables)
+        {
+            _log.Warning(
+                "Font pack {Name} leaves in-game text families Latin-only: {Families}. " +
+                "Window titles and tabs may draw the missing-glyph mark.",
+                name,
+                string.Join(", ", coverage.SmallInGameFamilies));
+        }
     }
 
     internal static uint ComputePathHash(string path)

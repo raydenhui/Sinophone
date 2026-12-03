@@ -152,6 +152,10 @@ internal static class SimplifiedChineseStrings
             "它覆盖对话、窗口标题、分页标签、名称和提示文字。" +
             "字体包下载一次后会像其他字体包一样供选择。",
         CjkFontLicense = "字体许可证（SIL OFL）",
+        FontPackPartialCoverage =
+            "此字体包有部分游戏内字体族仅含拉丁字符（{0}）。" +
+            "窗口标题、分页标签和部分界面文字可能显示缺字符号。" +
+            "如需完整覆盖，请下载 Sinophone 中文字体。",
         SectionDisplay = "显示",
         ShowSpeakerName = "显示说话者名称",
         ShowSpeakerNameHint = "中文名称会和英文名称一起显示在括号中。",

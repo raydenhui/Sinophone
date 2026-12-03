@@ -37,6 +37,17 @@ public class FontPackTests
     public void IsRequired_IsFalseForAnotherFile()
         => Assert.False(FontPackFiles.IsRequired("common/font/font_lobby1.tex"));
 
+    [Theory]
+    [InlineData("common/font/font3.tex", true)]
+    [InlineData("common/font/font7.tex", true)]
+    [InlineData("common/font/font_lobby3.tex", true)]
+    [InlineData("common/font/axis_12_lobby.fdt", true)]
+    [InlineData("common/font/font.tex", false)]
+    [InlineData("common/font/font_chn_1.tex", false)]
+    [InlineData("common/font/unrelated.tex", false)]
+    public void IsSupported_AcceptsExtraAtlasAndLobbyFilesOnly(string path, bool expected)
+        => Assert.Equal(expected, FontPackFiles.IsSupported(path));
+
     [Fact]
     public void NameOf_ReturnsTheFileName()
         => Assert.Equal("axis_12.fdt", FontPackFiles.NameOf("common/font/axis_12.fdt"));
