@@ -113,12 +113,21 @@ pwsh -File scripts/New-TranslationData.ps1 -CnSource <cn-csv> -TcSource <tc-csv>
 # Build the native page packs for one sheet (alpha)
 pwsh -File scripts/New-NativePack.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -Preset talk -OutputDirectory <dir> -GameVersion <patch>
 
+# Build a CJK font pack locally (needs FontEditor and Source Han Sans)
+pwsh -File tools/fontpack/Build-FontPack.ps1 -FontEditor <FontEditor.exe> -Preset tools/fontpack/SinophoneCJK-SC.json -Output <dir>/SinophoneCJK-SC.ttmp2
+
+# Check a built CJK font pack (needs DALAMUD_HOME)
+pwsh -File scripts/Test-FontPack.ps1 -Path <dir>/SinophoneCJK-SC.ttmp2
+
 # Regenerate the test fixture (rarely needed)
 pwsh -File scripts/Update-TestFixture.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv>
 
 # Regenerate the simplified/traditional conversion tables from OpenCC
 pwsh -File scripts/New-ConversionData.ps1
 ```
+
+The font pack build and check are local only. No workflow builds or tests the pack; upload the
+zips to the `font` release by hand. See [tools/fontpack/README.md](tools/fontpack/README.md).
 
 The underlying commands, if you need to run one step by hand:
 
@@ -218,8 +227,9 @@ The bump pull request body must name every change users get, not only the ones f
 
 `pluginmaster.json` is the custom repository manifest users add in Dalamud. It must stay a
 JSON array, even when it has one plugin, or Dalamud cannot load the repository. Its download
-links point at `releases/latest/download/latest.zip`, so they do not change per release. Keep the `data` release
-separate and out of "latest": it holds translation data, not plugin builds.
+links point at `releases/latest/download/latest.zip`, so they do not change per release. Keep the
+`data` and `font` releases separate and out of "latest": they hold translation data and font
+packs, not plugin builds. The `font` release is uploaded by hand from a local pack build.
 
 ## Testing
 
@@ -458,7 +468,12 @@ premature interface.
   (`LoadRequiredState: 2`, `LoadSync: true`) so the hooks exist before the client reads its fonts.
   The selection applies on the next game start; a mid-session font reload crashes in the game's font
   builder, and a dev reload that happens in the world installs no hooks at all. The old single-path
-  setting is migrated into a pack folder once. It ships no font data. A pack missing any of the 25
+  setting is migrated into a pack folder once. It ships no font data in the DLL. The optional
+  Sinophone CJK pack is built from Source Han Sans (SIL Open Font License) by `tools/fontpack`
+  locally, not in CI, and published to the `font` release as `SinophoneCJK-SC.zip` and
+  `SinophoneCJK-TC.zip`. **General → Game font → Download Sinophone CJK font** downloads the
+  selected variant and imports it; the license travels in the zip and in the pack folder. The
+  presets use no game font file, so the pack is not derived from Square Enix font data. A pack missing any of the 25
   files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A
   pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` and is refused with a hint to
   use its `(Global)` version;

@@ -89,8 +89,10 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
 - [ ] Restart notice appears for story/page changes and not for text/overlay changes.
 - [ ] Overlay: position, lock, click-through, width, font size, custom font path, per-component
       appearance overrides.
-- [ ] Game font: add a `.ttmp2`, list/select/remove packs, select the game's original font, and
-      restart to apply. With the original font selected the plugin installs no hooks.
+- [ ] Game font: download the Sinophone CJK pack, add a `.ttmp2`, list/select/remove packs,
+      select the game's original font, and restart to apply. The downloaded pack carries its SIL
+      OFL license and covers window titles and tabs. With the original font selected the plugin
+      installs no hooks.
 - [ ] Data: variant, fallback, conversion, auto-update, manual update, and a status readout.
 - [ ] Logs: one group per component, plus diagnostics; hidden groups cost nothing.
 - [ ] Fresh-install audit: what a new player sees with no Chinese font, and with one. The defaults
@@ -120,6 +122,8 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
 - [ ] Manifest fields reviewed; the release notes list every pull request since the previous tag.
 - [ ] CI builds and tests a clean checkout; the release workflow verified on a tag.
 - [ ] The translation data release is rebuilt separately from the plugin `latest` release.
+- [ ] The font pack is built and checked locally, then its zips are uploaded to the `font` release;
+      no workflow builds it.
 - [ ] Non-goals written down, so 1.0 can be reached (see below).
 
 ## Non-goals for 1.0

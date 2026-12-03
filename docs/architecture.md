@@ -45,6 +45,7 @@ src/Sinophone/
     FontPackExtractor.cs  Copies those files out of a .ttmp2 pack (or an unpacked folder, which the
                           tests and the legacy migration use).
     FontPackStore.cs      Keeps the added packs under the plugin folder and lists them.
+    FontPackDownload.cs   Downloads the Sinophone CJK pack and imports it with its license.
     FontReplacementService.cs Points the game's file reader at the selected pack.
   Handlers/
     TalkHandler.cs        Watches the Talk and TalkSubtitle addons. Reads text. Feeds the overlay.
@@ -488,6 +489,12 @@ know leaves the English line in place.
 The built-in replacement in `FontReplacementService` is a normal setting. With the game's original
 font selected it installs no hooks, so it costs nothing until the user adds a pack; the rest of this
 section records how it works when one is selected.
+
+The plugin can also download a Sinophone CJK pack. It is built from Source Han Sans under the SIL
+Open Font License by `tools/fontpack` locally, not in CI, with no game font file as an input. The
+pack covers the 25 required files and the lobby aliases, and the license travels in the release
+zip and in the imported pack folder. **General → Game font** downloads the variant the user
+selected and imports it through `FontPackStore`, so the DLL still carries no font data.
 
 `FontReplacementService` can supply the Chinese font itself, so native mode does not need a mod
 manager. The game's original font is selected until a pack is added. The setting is on

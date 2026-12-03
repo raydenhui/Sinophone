@@ -403,9 +403,13 @@ public sealed partial class ConfigWindow : Window
             ImGui.TextDisabled(text.FontPacksEmpty);
 
         ConsumeImport();
-        ImGui.BeginDisabled(_importTask is not null);
+        ConsumeFontDownload();
+        ImGui.BeginDisabled(_importTask is not null || _downloadTask is not null);
         if (ImGui.Button(text.AddFontPack))
             ChooseFontPack();
+        ImGui.SameLine();
+        if (ImGui.Button(text.DownloadCjkFont))
+            StartFontDownload();
         ImGui.EndDisabled();
 
         if (_importTask is not null)
@@ -413,12 +417,63 @@ public sealed partial class ConfigWindow : Window
             ImGui.SameLine();
             ImGui.TextDisabled(text.AddingFontPack);
         }
+        else if (_downloadTask is not null)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled($"{text.DownloadingCjkFont} {_downloadProgress:P0}");
+        }
+
+        ImGui.TextWrapped(text.CjkFontHint);
+        if (ImGui.Selectable($"{text.CjkFontLicense}###fontLicense"))
+            Util.OpenLink(FontPackDownload.LicenseUrl);
+
+        if (_downloadError is not null)
+            ImGui.TextWrapped(_downloadError);
 
         ImGui.TextWrapped(_fontReplacement.Status);
     }
 
     private List<FontPackInfo>? _fontPacks;
     private Task<FontPackImport>? _importTask;
+    private Task<FontPackImport>? _downloadTask;
+    private float _downloadProgress;
+    private string? _downloadError;
+
+    private void StartFontDownload()
+    {
+        if (_downloadTask is not null)
+            return;
+
+        _downloadError = null;
+        _downloadProgress = 0;
+        var variant = _configuration.Variant;
+        _downloadTask = Task.Run(() => FontPackDownload.DownloadAndImportAsync(
+            _fontReplacement.Packs,
+            variant,
+            progress => _downloadProgress = progress));
+    }
+
+    private void ConsumeFontDownload()
+    {
+        if (_downloadTask is not { IsCompleted: true } task)
+            return;
+
+        _downloadTask = null;
+        var result = task.Result;
+        _fontPacks = null;
+
+        if (result is { Success: true, Pack: not null })
+        {
+            if (_fontReplacement.ActivePackId.Length == 0)
+                SelectFontPack(result.Pack.Id);
+            else
+                EnsureFontPackList();
+        }
+        else
+        {
+            _downloadError = result.Message;
+        }
+    }
 
     private void EnsureFontPackList() => _fontPacks ??= _fontReplacement.Packs.List().ToList();
 

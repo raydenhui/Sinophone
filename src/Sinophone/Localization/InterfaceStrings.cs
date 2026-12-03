@@ -126,6 +126,10 @@ public sealed class InterfaceStrings
     public required string AddingFontPack { get; init; }
     public required string RemoveFontPack { get; init; }
     public required string FontPacksEmpty { get; init; }
+    public required string DownloadCjkFont { get; init; }
+    public required string DownloadingCjkFont { get; init; }
+    public required string CjkFontHint { get; init; }
+    public required string CjkFontLicense { get; init; }
     public required string SectionDisplay { get; init; }
     public required string ShowSpeakerName { get; init; }
     public required string ShowSpeakerNameHint { get; init; }

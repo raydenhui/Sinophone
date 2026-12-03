@@ -164,6 +164,13 @@ internal static class EnglishStrings
         AddingFontPack = "Adding the font pack...",
         RemoveFontPack = "Remove",
         FontPacksEmpty = "No font packs added yet.",
+        DownloadCjkFont = "Download Sinophone CJK font",
+        DownloadingCjkFont = "Downloading the font pack...",
+        CjkFontHint =
+            "The Sinophone CJK pack is built from Source Han Sans under the SIL Open Font " +
+            "License. It covers dialogue, window titles, tabs, names, and tooltips. The pack " +
+            "is downloaded once and selected like an added pack.",
+        CjkFontLicense = "Font license (SIL OFL)",
         SectionDisplay = "Display",
         ShowSpeakerName = "Show speaker name",
         ShowSpeakerNameHint = "The Chinese name is shown with the English name in parentheses.",
