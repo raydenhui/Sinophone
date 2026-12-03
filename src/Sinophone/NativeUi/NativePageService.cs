@@ -130,7 +130,7 @@ public sealed class NativePageService : IDisposable
             _keyDirty = true;
         }
 
-        if (!_configuration.Enabled || !_configuration.NativeUiEnabled)
+        if (!_configuration.Enabled || (!_configuration.NativeUiEnabled && !_configuration.PageAllSheets))
         {
             Stop("Native pages are off.");
             return;
@@ -281,7 +281,7 @@ public sealed class NativePageService : IDisposable
     /// </summary>
     public void InstallEarly()
     {
-        if (_disposed || !_configuration.Enabled || !_configuration.NativeUiEnabled)
+        if (_disposed || !_configuration.Enabled || (!_configuration.NativeUiEnabled && !_configuration.PageAllSheets))
             return;
 
         // Tick refuses to run while Gubal is loaded, but boot reads happen before the first
@@ -606,7 +606,16 @@ public sealed class NativePageService : IDisposable
         // the game reach the client at all? Keep it out of the normal path.
         if (_configuration.PageAllSheets && rawSource is not null)
         {
-            var all = PrepareEverySheet(cache, language, rawSource, token, skipped, written);
+            var all = PrepareEverySheet(
+                cache,
+                language,
+                rawSource,
+                token,
+                skipped,
+                written,
+                servedSheets,
+                completeSheets,
+                changedSheets);
             _log.Info(
                 "Native pages: every-sheet mode wrote {Sheets} sheet(s), {Pages} page(s).",
                 all.Sheets,
@@ -679,7 +688,10 @@ public sealed class NativePageService : IDisposable
         NativeRawPageSource raw,
         CancellationToken token,
         List<string> skipped,
-        Dictionary<string, string> written)
+        Dictionary<string, string> written,
+        HashSet<string> servedSheets,
+        HashSet<string> completeSheets,
+        HashSet<string> changedSheets)
     {
         var sheets = 0;
         var pages = 0;
@@ -775,6 +787,10 @@ public sealed class NativePageService : IDisposable
 
             foreach (var path in sheetPaths)
                 written[path] = name;
+
+            servedSheets.Add(name);
+            completeSheets.Add(name);
+            changedSheets.Add(name);
 
             var sheetPages = sheetPaths.Count;
 
@@ -919,7 +935,7 @@ public sealed class NativePageService : IDisposable
             _prepareCancellation = null;
         }
 
-        if (!_configuration.Enabled || !_configuration.NativeUiEnabled)
+        if (!_configuration.Enabled || (!_configuration.NativeUiEnabled && !_configuration.PageAllSheets))
         {
             SetStatus(Status with
             {

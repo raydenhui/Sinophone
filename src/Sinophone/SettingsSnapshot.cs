@@ -38,6 +38,7 @@ internal readonly record struct SettingsSnapshot(
     string CustomFontPath,
     StoryPagePolicy StoryPages,
     bool PageSensitiveSheets,
+    bool PageAllSheets,
     bool NativeUiEnabled,
     DisplayMode TalkMode,
     DisplayMode SubtitleMode,
@@ -81,6 +82,7 @@ internal readonly record struct SettingsSnapshot(
         configuration.CustomFontPath ?? string.Empty,
         configuration.StoryPages,
         configuration.PageSensitiveSheets,
+        configuration.PageAllSheets,
         configuration.NativeUiEnabled,
         configuration.SurfaceSettingsFor(TranslationSurface.Talk).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Subtitle).Mode,
@@ -122,6 +124,7 @@ internal readonly record struct SettingsSnapshot(
         var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
                                   || StoryPages != previous.StoryPages
                                   || PageSensitiveSheets != previous.PageSensitiveSheets
+                                  || PageAllSheets != previous.PageAllSheets
                                   || IsPageMode(TalkMode) != IsPageMode(previous.TalkMode)
                                   || IsPageMode(BattleTalkMode) != IsPageMode(previous.BattleTalkMode)
                                   || IsPageMode(ChatBubblesMode) != IsPageMode(previous.ChatBubblesMode)

@@ -105,6 +105,8 @@ public sealed partial class ConfigWindow
             value =>
             {
                 _configuration.PageAllSheets = value;
+                if (value && !_configuration.NativeUiEnabled)
+                    _configuration.NativeUiEnabled = true;
                 _applySettings();
             });
         ImGui.TextDisabled(text.PageAllSheetsHint);

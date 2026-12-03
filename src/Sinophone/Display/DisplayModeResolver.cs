@@ -17,6 +17,9 @@ public static class DisplayModeResolver
         var preference = configuration.SurfaceSettingsFor(surface);
         var pageAllowed = PageAllowed(configuration, descriptor, automationPluginInstalled);
 
+        if (configuration.PageAllSheets && descriptor.SupportsPage && pageServed)
+            return new DisplayDecision(DisplayMode.NativePage, "replace every sheet");
+
         if (preference.Mode == DisplayMode.Off)
             return new DisplayDecision(DisplayMode.Off, "off");
 
@@ -78,6 +81,9 @@ public static class DisplayModeResolver
     {
         if (!descriptor.SupportsPage)
             return false;
+
+        if (configuration.PageAllSheets)
+            return true;
 
         var storyAllowed = configuration.StoryPages switch
         {
