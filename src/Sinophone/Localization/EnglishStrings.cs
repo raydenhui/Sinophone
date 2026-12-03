@@ -125,8 +125,7 @@ internal static class EnglishStrings
         ColorTranslatedText = "Translated text",
         ColorOriginalText = "Original text",
         GeneralColorHint =
-            "The item name language is on its own tab. " +
-            "The nameplate switch is on its own tab too.",
+            "The language switch for each name surface is on the Components → Names tab.",
         SectionSharedActions = "Shared actions",
         UseDefaultColorsAll = "Use the default colors for every component",
         ResetAll = "Reset all settings",
@@ -138,6 +137,7 @@ internal static class EnglishStrings
         TabSelection = "Selection",
         TabNameplates = "Nameplates",
         TabItemName = "Item name",
+        TabNames = "Names",
 
         TalkEnable = "Enable translation in the Talk dialogue",
         SectionMode = "Mode",
@@ -246,6 +246,12 @@ internal static class EnglishStrings
             "Player names are not translated.",
         NameplateShowEnglish = "Show the English name too",
         BilingualHint = "The English name follows the Chinese name in brackets, on the same line.",
+        NamesHint = "Every surface that shows a name. Each row has its own mode and English switch.",
+        NamesNativeWarning =
+            "Native modes write Chinese into the game's own windows. The game's font has no " +
+            "Chinese glyphs, so install a CJK game font first: a font mod, or an added pack in " +
+            "the settings.",
+        ShowEnglishColumn = "Show English",
 
         ItemEnable = "Show the Chinese name of the hovered item",
         ItemNative = "Native item tooltip",

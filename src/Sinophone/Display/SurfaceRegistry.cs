@@ -104,6 +104,13 @@ public static class SurfaceRegistry
 
     public static IReadOnlyList<SurfaceDescriptor> All => Descriptors;
 
+    /// <summary>
+    /// The surfaces that show a short name. The settings window lists them in one Names tab,
+    /// and each one keeps its own mode and Show English switch.
+    /// </summary>
+    public static IReadOnlyList<SurfaceDescriptor> NameSurfaces { get; } =
+        Descriptors.Where(descriptor => descriptor.SupportsShowEnglish).ToArray();
+
     public static SurfaceDescriptor For(TranslationSurface surface)
         => BySurface[surface];
 }

@@ -374,8 +374,9 @@ name, item, action, and map sheets require `PageSensitiveSheets` before page mod
 
 Configuration version 5 migrates the old booleans into these preferences. `NativeUiPolicy.ModeFor`
 is the runtime decision, and the page service asks `PageRequested` before it prepares a rule. The
-Components tab edits the preferences. The first-run window applies Native story, Native text, or
-Overlay; `/sinophone setup` and the General tab button reopen it.
+Components tab edits the preferences; its Names tab lists nameplates, item names, actions, and place
+names, each with its own mode and Show English switch. The first-run window applies Native story,
+Native text, or Overlay; `/sinophone setup` and the General tab button reopen it.
 
 ## Phase A gate
 
