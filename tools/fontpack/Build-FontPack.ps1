@@ -112,6 +112,17 @@ try {
         throw "FontEditor did not open the save dialog."
     }
 
+    Write-Host "Dialog: '$($dialog.Current.Name)' class '$($dialog.Current.ClassName)'"
+    $all = $dialog.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($element in $all) {
+        Write-Host ("  {0} '{1}' id={2}" -f
+            $element.Current.ControlType.ProgrammaticName,
+            $element.Current.Name,
+            $element.Current.AutomationId)
+    }
+
     $editCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::Edit)
