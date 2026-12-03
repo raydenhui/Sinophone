@@ -64,6 +64,44 @@ public static class FontPackWin32 {
 }
 "@
 
+function Find-FontEditorDialog($processId) {
+    $conditions = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.Condition[]]@(
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $processId),
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
+        ))
+    return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+        [System.Windows.Automation.TreeScope]::Children, $conditions)
+}
+
+function Find-DialogEdit($dialog) {
+    $editCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Edit)
+    return $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+}
+
+function Dismiss-FontEditorDialog($dialog) {
+    $okCondition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.Condition[]]@(
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Button),
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::NameProperty, 'OK')
+        ))
+    $ok = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $okCondition)
+    if (-not $ok) {
+        return $false
+    }
+
+    $invoke = $ok.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $invoke.Invoke()
+    return $true
+}
+
 $process = Start-Process -FilePath $FontEditor -ArgumentList @('"' + $Preset + '"') -PassThru
 try {
     $deadline = (Get-Date).AddMinutes(2)
@@ -84,6 +122,14 @@ try {
     $process.Refresh()
     $hwnd = $process.MainWindowHandle
 
+    $startupDialog = Find-FontEditorDialog $process.Id
+    if ($startupDialog) {
+        Write-Host "Startup dialog: '$($startupDialog.Current.Name)'"
+        if (Dismiss-FontEditorDialog $startupDialog) {
+            Start-Sleep -Seconds 2
+        }
+    }
+
     # Export > additionally map font_lobby{} to font{}(&M).
     [FontPackWin32]::SendMessage($hwnd, 0x111, [IntPtr]40176, [IntPtr]::Zero) | Out-Null
     Start-Sleep -Seconds 1
@@ -94,41 +140,25 @@ try {
     # The save dialog starts with the preset name selected. Set the full output path.
     $saveDeadline = (Get-Date).AddMinutes(1)
     $dialog = $null
+    $edit = $null
     do {
         Start-Sleep -Milliseconds 500
         $process.Refresh()
-        $conditions = [System.Windows.Automation.AndCondition]::new(
-            [System.Windows.Automation.Condition[]]@(
-                [System.Windows.Automation.PropertyCondition]::new(
-                    [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id),
-                [System.Windows.Automation.PropertyCondition]::new(
-                    [System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
-            ))
-        $dialog = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
-            [System.Windows.Automation.TreeScope]::Children, $conditions)
-    } while (-not $dialog -and (Get-Date) -lt $saveDeadline)
+        $dialog = Find-FontEditorDialog $process.Id
+        if ($dialog) {
+            $edit = Find-DialogEdit $dialog
+            if (-not $edit) {
+                Write-Host "Dialog: '$($dialog.Current.Name)'"
+                if (Dismiss-FontEditorDialog $dialog) {
+                    Start-Sleep -Seconds 1
+                }
+                $dialog = $null
+            }
+        }
+    } while (-not $edit -and (Get-Date) -lt $saveDeadline)
 
-    if (-not $dialog) {
+    if (-not $dialog -or -not $edit) {
         throw "FontEditor did not open the save dialog."
-    }
-
-    Write-Host "Dialog: '$($dialog.Current.Name)' class '$($dialog.Current.ClassName)'"
-    $all = $dialog.FindAll(
-        [System.Windows.Automation.TreeScope]::Descendants,
-        [System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($element in $all) {
-        Write-Host ("  {0} '{1}' id={2}" -f
-            $element.Current.ControlType.ProgrammaticName,
-            $element.Current.Name,
-            $element.Current.AutomationId)
-    }
-
-    $editCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Edit)
-    $edit = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
-    if (-not $edit) {
-        throw "The save dialog has no file name field."
     }
 
     $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
