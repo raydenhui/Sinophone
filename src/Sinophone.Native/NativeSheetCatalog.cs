@@ -60,7 +60,6 @@ public static class NativeSheetCatalog
         "InstanceContentTextData",
         "ContentTalk",
         "Balloon",
-        "ENpcBase",
         "ENpcResident",
         "BNpcName",
         "EObjName",

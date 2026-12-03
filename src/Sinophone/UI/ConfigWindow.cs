@@ -161,12 +161,6 @@ public sealed partial class ConfigWindow : Window
             ImGui.EndTabItem();
         }
 
-        if (ImGui.BeginTabItem($"{text.TabNativeUi}###NativeUi"))
-        {
-            DrawNativeUiTab();
-            ImGui.EndTabItem();
-        }
-
 #if SINOPHONE_TESTING
         if (ImGui.BeginTabItem("Testing"))
         {
@@ -575,6 +569,8 @@ public sealed partial class ConfigWindow : Window
 
         if (!string.IsNullOrEmpty(state.LastError))
             ImGui.TextColored(ErrorColor, state.LastError);
+
+        DrawGamePagesDataSection();
     }
 
     /// <summary>

@@ -26,7 +26,7 @@ internal static class TraditionalChineseStrings
             "找不到原生資料包。請把 Sinophone.native.cn.json.gz 或 " +
             "Sinophone.native.tc.json.gz 放到外掛設定目錄的 native 資料夾。",
         NativeStatus = "狀態",
-        NativeRestart = "重啟遊戲後，已經讀取過的頁面才會套用。",
+        NativeRestart = "請重新啟動遊戲以套用新設定。",
         NativeSummary = "{0} 個表格，{1} 個頁面。",
         NativeRawTitle = "原始 EXD 頁面",
         NativeRawHint =

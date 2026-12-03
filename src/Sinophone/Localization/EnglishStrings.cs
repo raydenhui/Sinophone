@@ -31,7 +31,7 @@ internal static class EnglishStrings
             "Native pack not found. Put Sinophone.native.cn.json.gz or " +
             "Sinophone.native.tc.json.gz in the native folder under the plugin config.",
         NativeStatus = "Status",
-        NativeRestart = "Restart the game to apply pages it already read.",
+        NativeRestart = "Restart the game to apply new settings.",
         NativeSummary = "{0} sheet(s), {1} page(s).",
         NativeRawTitle = "Raw EXD pages",
         NativeRawHint =

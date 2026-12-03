@@ -265,6 +265,25 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
+    public void ItemRuleTranslatesDescriptionAsChineseOnlyAndBilingualizesNames()
+    {
+        var itemRule = NativeUiPolicy.RuleFor("Item");
+        Assert.NotNull(itemRule);
+        Assert.Contains("Name", itemRule.Columns);
+        Assert.Contains("Singular", itemRule.Columns);
+        Assert.Contains("Description", itemRule.Columns);
+
+        var bilingual = itemRule.BilingualColumnSet();
+        Assert.NotNull(bilingual);
+        Assert.Contains("Name", bilingual);
+        Assert.Contains("Singular", bilingual);
+        Assert.DoesNotContain("Description", bilingual);
+
+        // ENpcBase has no string columns and should not be in the text-pack rules.
+        Assert.Null(NativeUiPolicy.RuleFor("ENpcBase"));
+    }
+
+    [Fact]
     public void EveryComponentHasAPrimarySheet()
         => Assert.All(
             Enum.GetValues<NativeComponent>(),

@@ -29,7 +29,8 @@ public sealed record NativeSheetRule(
     string Sheet,
     NativeComponent[] Components,
     string[] Columns,
-    bool Bilingual)
+    bool Bilingual,
+    string[]? BilingualColumns = null)
 {
     public bool IsEnabled(Configuration configuration)
         => Components.Any(component => NativeUiPolicy.IsComponentEnabled(configuration, component));
@@ -39,6 +40,11 @@ public sealed record NativeSheetRule(
            && Components.Any(component => NativeUiPolicy.IsBilingual(configuration, component))
             ? NativePageTextMode.Bilingual
             : NativePageTextMode.Chinese;
+
+    public IReadOnlySet<string>? BilingualColumnSet()
+        => BilingualColumns is { Length: > 0 }
+            ? new HashSet<string>(BilingualColumns, StringComparer.Ordinal)
+            : null;
 }
 
 /// <summary>
@@ -104,19 +110,18 @@ public static class NativeUiPolicy
         new("InstanceContentTextData", [NativeComponent.BattleTalk], [], false),
         new("ContentTalk", [NativeComponent.BattleTalk], [], false),
         new("Balloon", [NativeComponent.ChatBubbles], [], false),
-        new("ENpcBase", [NativeComponent.ChatBubbles], ["Balloon"], false),
-        new("ENpcResident", [NativeComponent.Names], ["Singular"], true),
-        new("BNpcName", [NativeComponent.Names], ["Singular"], true),
-        new("EObjName", [NativeComponent.Names], ["Singular"], true),
+        new("ENpcResident", [NativeComponent.Names], ["Singular", "Plural", "Title"], true, ["Singular"]),
+        new("BNpcName", [NativeComponent.Names], ["Singular", "Plural"], true, ["Singular"]),
+        new("EObjName", [NativeComponent.Names], ["Singular", "Plural"], true, ["Singular"]),
         new("SnipeTalkName", [NativeComponent.Names], ["Name"], true),
-        new("Item", [NativeComponent.Items], ["Name"], true),
-        new("EventItem", [NativeComponent.Items], ["Singular"], true),
+        new("Item", [NativeComponent.Items], ["Name", "Singular", "Plural", "Description"], true, ["Name", "Singular"]),
+        new("EventItem", [NativeComponent.Items], ["Singular", "Plural", "Name"], true, ["Name", "Singular"]),
         new("Action", [NativeComponent.Actions], ["Name"], true),
         new("ActionTransient", [NativeComponent.Actions], ["Description"], false),
-        new("Status", [NativeComponent.Actions], ["Name"], true),
+        new("Status", [NativeComponent.Actions], ["Name", "Description"], true, ["Name"]),
         new("Trait", [NativeComponent.Actions], ["Name"], true),
         new("ClassJob", [NativeComponent.Actions], ["Name"], true),
-        new("PlaceName", [NativeComponent.Map], ["Name"], true),
+        new("PlaceName", [NativeComponent.Map], ["Name", "Name{NoArticle}"], true, ["Name", "Name{NoArticle}"]),
         new("Aetheryte", [NativeComponent.Map], ["Singular"], true),
         // The Map sheet's only string column is an internal path ("f1t1/00"), so its map name
         // comes from PlaceName. A Map rule would find no display text.

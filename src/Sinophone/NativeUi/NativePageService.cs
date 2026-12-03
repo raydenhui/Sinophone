@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 7;
+    private const int FormatVersion = 8;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -552,7 +552,8 @@ public sealed class NativePageService : IDisposable
                     LuminaMacroEncoder.TryEncode(
                         ChineseConverter.Convert(text, _configuration.Conversion),
                         out bytes,
-                        out error));
+                        out error),
+                rule.BilingualColumnSet());
 
             if (set.Pages.Count == 0)
             {
@@ -667,14 +668,26 @@ public sealed class NativePageService : IDisposable
         Directory.CreateDirectory(CacheDirectory(key));
         File.WriteAllText(ManifestPath(cache), JsonSerializer.Serialize(manifest));
 
+        var realErrors = skipped
+            .Where(static entry => !IsExpectedCrossVersionSkip(entry))
+            .Take(6)
+            .ToArray();
+
         return new PrepareResult(
             key,
             sheets,
             pages,
-            skipped.Count == 0 ? string.Empty : string.Join("; ", skipped.Take(6)),
+            realErrors.Length == 0 ? string.Empty : string.Join("; ", realErrors),
             skipped,
             served);
     }
+
+    private static bool IsExpectedCrossVersionSkip(string entry)
+        => entry.EndsWith(": no EXH", StringComparison.Ordinal)
+           || entry.EndsWith(": not in pack", StringComparison.Ordinal)
+           || entry.EndsWith(": raw row layout differs", StringComparison.Ordinal)
+           || entry.EndsWith(" missing", StringComparison.Ordinal)
+           || entry.EndsWith(" carries other rows", StringComparison.Ordinal);
 
     /// <summary>
     /// Writes every page the game can read from the exact raw source, under the game's own page
@@ -991,8 +1004,8 @@ public sealed class NativePageService : IDisposable
             Sheets = result.Sheets,
             Pages = result.Pages,
             Message = _hook is not null
-                ? "Native pages are prepared and serving. Restart the game to apply pages it already read."
-                : "Native pages are prepared, but the file reader could not be hooked.",
+                ? "Game pages are active."
+                : "Game pages are prepared, but the file reader could not be hooked.",
             Error = result.Error.Length == 0 ? null : result.Error,
             CachePath = CacheDirectory(key),
         });
@@ -1106,7 +1119,7 @@ public sealed class NativePageService : IDisposable
             manifest?.Sheets ?? rules.Count,
             manifest?.Pages ?? 0,
             serving
-                ? "Native pages are serving. Restart the game to apply pages it already read."
+                ? "Game pages are active."
                 : "Native pages are prepared but not serving.",
             _packStore.PackPath,
             cache?.Root ?? string.Empty,
