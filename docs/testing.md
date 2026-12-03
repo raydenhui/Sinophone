@@ -313,6 +313,18 @@ Writing is guarded: a broken folder turns recording off with one warning and lea
 translation alone. The trace is built from values a handler already has; nothing new is read from
 game memory.
 
+### Font pack check
+
+A built CJK font pack is checked by hand, on the machine that builds it:
+
+```sh
+pwsh -File scripts/Test-FontPack.ps1 -Path <pack>.ttmp2
+```
+
+The script runs `tools/Sinophone.FontPackCheck`, which uses the plugin's own extractor and fails
+when a font table is too small to hold CJK glyphs. This check is local only; no workflow builds or
+checks a pack. See [tools/fontpack/README.md](../tools/fontpack/README.md).
+
 ### In-game testing
 
 Some behavior can only be checked in the game: overlay position, font rendering, and how the

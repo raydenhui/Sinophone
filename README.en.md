@@ -73,6 +73,13 @@ Some folders hold two packs. Use the one ending in `(Global)` on the global clie
 replaces the Chinese client's `chnaxis_*` and `font_chn_*` files, which the global client never
 loads, so it leaves the game font unchanged.
 
+### Sinophone CJK pack
+
+The plugin can download a pack built from Source Han Sans, a font published under the SIL Open Font
+License. Open **General → Game font** and click **Download Sinophone CJK font**. The pack covers
+dialogue, window titles, tabs, names, and tooltips. It is downloaded once into the plugin folder and
+selected like any other pack; restart the game to apply it. The license is included with the pack.
+
 ### TexTools
 
 1. Install [TexTools](https://github.com/TexTools/FFXIV_TexTools_UI/releases).

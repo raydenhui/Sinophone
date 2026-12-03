@@ -144,6 +144,13 @@ internal static class TraditionalChineseStrings
         AddingFontPack = "正在新增字型包...",
         RemoveFontPack = "移除",
         FontPacksEmpty = "還沒有新增字型包。",
+        DownloadCjkFont = "下載 Sinophone 中文字型",
+        DownloadingCjkFont = "正在下載字型包...",
+        CjkFontHint =
+            "Sinophone 中文字型包基於 Source Han Sans 製作，採用 SIL 開放字型授權。" +
+            "它涵蓋對話、視窗標題、分頁標籤、名稱和提示文字。" +
+            "字型包下載一次後會像其他字型包一樣供選取。",
+        CjkFontLicense = "字型授權（SIL OFL）",
         SectionDisplay = "顯示",
         ShowSpeakerName = "顯示說話者名稱",
         ShowSpeakerNameHint = "中文名稱會和英文名稱一起顯示在括號中。",

@@ -30,8 +30,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$tracePath = Join-Path $env:RUNNER_TEMP 'fontpack-trace.log'
+$tracePath = Join-Path ([System.IO.Path]::GetTempPath()) 'fontpack-trace.log'
 Start-Transcript -Path $tracePath -Force | Out-Null
+Write-Host "Transcript: $tracePath"
 
 if (-not (Test-Path -LiteralPath $FontEditor -PathType Leaf)) {
     throw "FontEditor not found: $FontEditor"
@@ -40,16 +41,17 @@ if (-not (Test-Path -LiteralPath $Preset -PathType Leaf)) {
     throw "Preset not found: $Preset"
 }
 
+if (-not $PSCmdlet.ShouldProcess($Output, "Export the font pack with FontEditor")) {
+    Stop-Transcript | Out-Null
+    return
+}
+
 $outputDirectory = Split-Path -Parent $Output
 if ($outputDirectory) {
     New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 }
 if (Test-Path -LiteralPath $Output) {
     Remove-Item -LiteralPath $Output -Force
-}
-
-if (-not $PSCmdlet.ShouldProcess($Output, "Export the font pack with FontEditor")) {
-    return
 }
 
 Add-Type -AssemblyName System.Windows.Forms

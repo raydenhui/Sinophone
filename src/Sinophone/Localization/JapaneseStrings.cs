@@ -150,6 +150,13 @@ internal static class JapaneseStrings
         AddingFontPack = "フォントパックを追加しています...",
         RemoveFontPack = "削除",
         FontPacksEmpty = "追加したフォントパックはまだありません。",
+        DownloadCjkFont = "Sinophone CJK フォントをダウンロード",
+        DownloadingCjkFont = "フォントパックをダウンロードしています...",
+        CjkFontHint =
+            "Sinophone CJK フォントパックは Source Han Sans を基に SIL Open Font License で提供されます。" +
+            "会話、ウィンドウのタイトル、タブ、名前、ツールチップをカバーします。" +
+            "一度ダウンロードすれば、追加したパックと同じように選択できます。",
+        CjkFontLicense = "フォントライセンス（SIL OFL）",
         SectionDisplay = "表示",
         ShowSpeakerName = "話者名を表示",
         ShowSpeakerNameHint = "中国語名は英語名とともに括弧内に表示されます。",

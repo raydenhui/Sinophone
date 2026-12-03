@@ -50,6 +50,10 @@ Sinophone 不在 Dalamud 官方插件清單中。請把它加入自訂插件來�
 
 部分資料夾內有兩個模組包。國際服請使用名稱結尾為 `(Global)` 的版本。另一個版本替換的是中國服的 `chnaxis_*` 與 `font_chn_*`，國際服不會載入這些檔案，因此遊戲字型不會改變。
 
+### Sinophone 中文字型包
+
+外掛可以下載以 Source Han Sans 製作的字型包；Source Han Sans 採用 SIL 開放字型授權。開啟 **「一般」→「遊戲字型」**，點一下 **「下載 Sinophone 中文字型」**。字型包涵蓋對話、視窗標題、分頁標籤、名稱和提示文字。它會下載一次到外掛資料夾，並像其他字型包一樣供選取；重新啟動遊戲即可套用。字型包內附授權條款。
+
 ### TexTools
 
 1. 安裝 [TexTools](https://github.com/TexTools/FFXIV_TexTools_UI/releases)。

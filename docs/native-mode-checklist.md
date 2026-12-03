@@ -13,6 +13,9 @@ Three runs are useful:
   character. The setup does not test the font, so pick Overlay in this state.
 - **With a Chinese font installed.** The in-game Chinese is readable. See the README font setup
   section.
+- **With the Sinophone CJK pack.** In **General → Game font**, click **Download Sinophone CJK
+  font**, then restart. The result should match the font-mod run, including window titles and
+  tabs.
 - **With an added font pack.** Add a `.ttmp2` in **General → Game font**, select it, and
   restart; the result should match the font-mod run.
 
@@ -32,6 +35,7 @@ and write down which build was running when a row failed.
 | Font pack on, then enter a new zone | The loading screen clears; the font stays |
 | Font pack off while Penumbra replaces the font | Penumbra's font draws; the plugin does not touch the file reader |
 | The General tab | It has **Translation**, **Appearance**, and **Game font** sub-tabs, and none is a long empty column |
+| Click **Download Sinophone CJK font** | The pack downloads with its license, joins the list, the first pack is selected, and the status says a restart applies it |
 | Add a `.ttmp2` with **Add a .ttmp2 font pack** | The pack joins the list, the first add is selected, and the status says a restart applies it |
 | Add a second pack | Both are listed; the active one does not change |
 | Select the other pack | The selection moves and the status names it, with a restart needed |

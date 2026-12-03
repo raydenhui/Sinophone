@@ -91,5 +91,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Font files
 
-Sinophone ships no font files. A font pack is read from the path the user sets and stays the
-user's file; the pack's own font license applies to the user's copy.
+The plugin DLL ships no font files. The optional Sinophone CJK pack is downloaded from this
+repository's `font` release and stays the user's file. It is generated from
+[Source Han Sans](https://github.com/adobe-fonts/source-han-sans), Copyright 2014-2025 Adobe, with
+Reserved Font Name `Source`. Source Han Sans is licensed under the SIL Open Font License 1.1. The
+full license is in `tools/fontpack/LICENSE-SourceHanSans.txt`, in the release zip, and in the
+imported pack folder. The pack is named Sinophone CJK, not Source, and does not imply Adobe's
+endorsement. A font pack the user adds separately remains under its own license.
+
+The preset format and the FontEditor that writes the pack come from
+[FFXIV-FontChanger](https://github.com/Soreepeong/FFXIV-FontChanger), licensed under the Apache
+License, Version 2.0. The presets in `tools/fontpack` are derived from its `Extra Scripts - Source
+Han Sans SC` preset. The Apache license is in `tools/fontpack/LICENSE-FontChanger.txt`.
