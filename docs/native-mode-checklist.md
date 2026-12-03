@@ -100,19 +100,19 @@ and write down which build was running when a row failed.
 | Cutscene string selection | Prompt and every option are Chinese; no overlay |
 | Selection dialog with an untranslated option | That option stays English; other options still translate |
 | Close and reopen a selection dialog | No stale text from the previous dialog |
-| Set Nameplates to Native text near several NPCs and objects | Every visible plate shows the Chinese name, not only the target |
-| Turn Nameplates Show English off | Every plate shows Chinese only |
+| Set the Names tab's Nameplates row to Native text near several NPCs and objects | Every visible plate shows the Chinese name, not only the target |
+| Turn the Nameplates row's Show English off | Every plate shows Chinese only |
 | Look at a player character | The player's name is unchanged |
 | Walk away and come back | The plates translate again; no stale names stay on a recycled plate |
-| Set Nameplates to Off | Every changed plate returns to English |
+| Set the Nameplates row to Off | Every changed plate returns to English |
 | An object whose nameplate is hidden | Nothing changes; the English name stays |
 | Two nearby objects with the same name | Note whether both plates show the Chinese name |
 | An object with a long name | The whole name fits on one line, not clipped, with the Chinese name readable |
 | Names seen from different camera angles | The same full name at every angle; the left and right sides never get cut off |
-| Set Items to Native text and hover an item | Chinese name in the tooltip header; no overlay above the cursor; the Chinese name stays while the tooltip is open, not just for one frame |
+| Set the Names tab's Item name row to Native text and hover an item | Chinese name in the tooltip header; no overlay above the cursor; the Chinese name stays while the tooltip is open, not just for one frame |
 | Hover an item whose name has no translation | The English name stays; no stale Chinese from the previous item |
 | Move the mouse across several items quickly | Each tooltip shows the name of the item under the mouse |
-| Turn Items Show English on | The tooltip shows the Chinese name with the English name in brackets, on one line when it fits |
+| Turn the Item name row's Show English on | The tooltip shows the Chinese name with the English name in brackets, on one line when it fits |
 | An item whose Chinese and English names are wider than the tooltip | The English name moves to a second line; nothing overlaps the item description |
 | Set Items to Overlay while a tooltip is open | The English name comes back and the overlay appears |
 | Set Items to Off while a tooltip is open | The English name sits in the same place the game drew it, not higher or lower |

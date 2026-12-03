@@ -110,6 +110,7 @@ public sealed class InterfaceStrings
     public required string TabSelection { get; init; }
     public required string TabNameplates { get; init; }
     public required string TabItemName { get; init; }
+    public required string TabNames { get; init; }
 
     public required string TalkEnable { get; init; }
     public required string SectionMode { get; init; }
@@ -182,6 +183,9 @@ public sealed class InterfaceStrings
     public required string NameplateHint { get; init; }
     public required string NameplateShowEnglish { get; init; }
     public required string BilingualHint { get; init; }
+    public required string NamesHint { get; init; }
+    public required string NamesNativeWarning { get; init; }
+    public required string ShowEnglishColumn { get; init; }
 
     public required string ItemEnable { get; init; }
     public required string ItemNative { get; init; }

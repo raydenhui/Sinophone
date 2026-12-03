@@ -128,6 +128,15 @@ public static class NativeUiPolicy
 
     public static IReadOnlyList<NativeSheetRule> Rules => RuleList;
 
+    /// <summary>
+    /// The components whose sheets show a short name. They share one bilingual rule: a name
+    /// sheet gets the English text only when its own surface has Show English on.
+    /// </summary>
+    public static IReadOnlyList<NativeComponent> NameComponents { get; } =
+        SurfaceRegistry.NameSurfaces
+            .Select(descriptor => descriptor.PageComponent!.Value)
+            .ToArray();
+
     public static NativeSheetRule? RuleFor(string sheet)
         => RulesBySheet.GetValueOrDefault(sheet);
 
@@ -352,7 +361,7 @@ public static class NativeUiPolicy
 
     public static bool IsBilingual(Configuration configuration, NativeComponent component)
     {
-        if (!IsComponentEnabled(configuration, component))
+        if (!NameComponents.Contains(component) || !IsComponentEnabled(configuration, component))
             return false;
 
         var surface = SurfaceFor(component);

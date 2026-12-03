@@ -76,6 +76,34 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
+    public void NameComponentsAreTheFourNameSurfaces()
+    {
+        TranslationSurface[] expectedSurfaces =
+            [TranslationSurface.Nameplates, TranslationSurface.Items, TranslationSurface.Actions, TranslationSurface.Map];
+        NativeComponent[] expectedComponents =
+            [NativeComponent.Names, NativeComponent.Items, NativeComponent.Actions, NativeComponent.Map];
+
+        Assert.Equal(expectedSurfaces, SurfaceRegistry.NameSurfaces.Select(descriptor => descriptor.Surface));
+        Assert.Equal(expectedComponents, NativeUiPolicy.NameComponents);
+    }
+
+    [Fact]
+    public void BilingualIsOnlyForNameComponents()
+    {
+        var configuration = TestConfiguration.Legacy(new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            NativeTalk = true,
+            NativeItems = true,
+        });
+        configuration.TalkSettings.ShowEnglish = true;
+
+        Assert.False(NativeUiPolicy.IsBilingual(configuration, NativeComponent.Talk));
+        Assert.True(NativeUiPolicy.IsBilingual(configuration, NativeComponent.Items));
+    }
+
+    [Fact]
     public void ClaimsNeedsTheHookToBeServing()
     {
         var configuration = TestConfiguration.Legacy(new Configuration

@@ -63,15 +63,9 @@ public sealed partial class ConfigWindow
             ImGui.EndTabItem();
         }
 
-        if (ImGui.BeginTabItem($"{text.TabNameplates}###ComponentNameplates"))
+        if (ImGui.BeginTabItem($"{text.TabNames}###ComponentNames"))
         {
-            DrawTargetNameComponentTab();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem($"{text.TabItemName}###ComponentItemName"))
-        {
-            DrawItemNameComponentTab();
+            DrawNamesComponentTab();
             ImGui.EndTabItem();
         }
 
@@ -358,97 +352,111 @@ public sealed partial class ConfigWindow
         }
     }
 
-    private void DrawTargetNameComponentTab()
+    private void DrawNamesComponentTab()
     {
         var text = Text;
-        var preference = _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates);
-        DrawSurfaceMode(TranslationSurface.Nameplates, PageOrTextModes);
 
-        ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
-        ImGui.TextWrapped(text.NameplateWarning);
-        ImGui.PopStyleColor();
+        ImGui.TextDisabled(text.NamesHint);
 
-        if (ImGui.Selectable($"{text.OpenFontGuide}###nameplateFontGuide"))
-            Util.OpenLink(FontSetupUrl);
+        if (ImGui.BeginTable("###nameSurfaces", 3,
+                ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+        {
+            ImGui.TableSetupColumn(string.Empty, ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn(text.SectionMode, ImGuiTableColumnFlags.WidthFixed, 190f);
+            ImGui.TableSetupColumn(text.ShowEnglishColumn, ImGuiTableColumnFlags.WidthFixed, 110f);
+            ImGui.TableHeadersRow();
 
-        ImGui.TextDisabled(FontSetupUrl);
-        ImGui.TextDisabled(text.NameplateHint);
-
-        if (preference.Mode == DisplayMode.Off)
-            return;
-
-        Checkbox(text.NameplateShowEnglish, preference.ShowEnglish,
-            value =>
+            foreach (var descriptor in SurfaceRegistry.NameSurfaces)
             {
-                preference.ShowEnglish = value;
-                _applySettings();
-            });
+                var preference = _configuration.SurfaceSettingsFor(descriptor.Surface);
+
+                ImGui.TableNextRow();
+
+                ImGui.TableNextColumn();
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted(NameSurfaceLabel(descriptor.Surface));
+
+                ImGui.TableNextColumn();
+                ImGui.SetNextItemWidth(-1f);
+                DrawSurfaceMode(descriptor.Surface, NameSurfaceModes(descriptor.Surface));
+
+                ImGui.TableNextColumn();
+                Checkbox($"###{descriptor.Surface}ShowEnglish", preference.ShowEnglish,
+                    value => preference.ShowEnglish = value);
+            }
+
+            ImGui.EndTable();
+        }
+
         ImGui.TextDisabled(text.BilingualHint);
-    }
 
-    private void DrawItemNameComponentTab()
-    {
-        var text = Text;
-        var preference = _configuration.SurfaceSettingsFor(TranslationSurface.Items);
-        DrawSurfaceMode(TranslationSurface.Items, PageStoryModes);
-        var mode = preference.Mode;
+        var nameplateMode = _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).Mode;
+        if (nameplateMode == DisplayMode.InGameText)
+            ImGui.TextDisabled(text.NameplateHint);
 
-        if (mode is DisplayMode.InGameText or DisplayMode.NativePage)
+        var itemMode = _configuration.SurfaceSettingsFor(TranslationSurface.Items).Mode;
+        if (itemMode == DisplayMode.InGameText)
+            ImGui.TextDisabled(text.ItemNativeFallback);
+
+        var usesNative = SurfaceRegistry.NameSurfaces.Any(descriptor =>
+            _configuration.SurfaceSettingsFor(descriptor.Surface).Mode
+                is DisplayMode.NativePage or DisplayMode.InGameText);
+
+        if (usesNative)
         {
             ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
-            ImGui.TextWrapped(text.ItemNativeWarning);
+            ImGui.TextWrapped(text.NamesNativeWarning);
             ImGui.PopStyleColor();
 
-            if (ImGui.Selectable($"{text.OpenFontGuide}###itemFontGuide"))
+            if (ImGui.Selectable($"{text.OpenFontGuide}###namesFontGuide"))
                 Util.OpenLink(FontSetupUrl);
 
             ImGui.TextDisabled(FontSetupUrl);
-            ImGui.TextDisabled(text.ItemNativeFallback);
         }
-        else if (mode == DisplayMode.Overlay)
+
+        if (itemMode == DisplayMode.Overlay)
+            DrawItemNameOverlayAppearance();
+    }
+
+    private static IReadOnlyList<DisplayMode> NameSurfaceModes(TranslationSurface surface)
+        => surface switch
         {
-            ImGui.TextDisabled(text.ItemOverlayHint);
-        }
+            TranslationSurface.Items => PageStoryModes,
+            TranslationSurface.Nameplates => PageOrTextModes,
+            _ => PageOnlyModes,
+        };
 
-        if (mode != DisplayMode.Off)
+    private string NameSurfaceLabel(TranslationSurface surface)
+        => surface switch
         {
-            Section(text.SectionLanguage);
-            if (ImGui.RadioButton($"{text.ItemChineseOnly}###itemLanguageChinese", !preference.ShowEnglish))
-            {
-                preference.ShowEnglish = false;
-                _applySettings();
-            }
+            TranslationSurface.Nameplates => Text.TabNameplates,
+            TranslationSurface.Items => Text.TabItemName,
+            TranslationSurface.Actions => Text.NativeActions,
+            TranslationSurface.Map => Text.NativeMap,
+            _ => surface.ToString(),
+        };
 
-            ImGui.SameLine();
-            if (ImGui.RadioButton($"{text.ItemBoth}###itemLanguageBoth", preference.ShowEnglish))
-            {
-                preference.ShowEnglish = true;
-                _applySettings();
-            }
-
-            ImGui.TextDisabled(text.BilingualHint);
-        }
-
-        if (mode != DisplayMode.Overlay)
-            return;
+    private void DrawItemNameOverlayAppearance()
+    {
+        var text = Text;
 
         Section(text.SectionAppearance);
+        ImGui.TextDisabled(text.ItemOverlayHint);
         Checkbox(text.UseDefaultAppearance, _configuration.ItemNameUseGlobalAppearance,
             value => _configuration.ItemNameUseGlobalAppearance = value);
 
         if (_configuration.ItemNameUseGlobalAppearance)
         {
             ImGui.TextDisabled(text.FollowingDefaults);
+            return;
         }
-        else
-        {
-            ColorEdit($"{text.ColorTranslatedName}###itemNameColor", _configuration.ItemNameColor,
-                value => _configuration.ItemNameColor = value);
-            ColorEdit($"{text.ColorEnglishName}###itemNameOriginalColor", _configuration.ItemNameOriginalColor,
-                value => _configuration.ItemNameOriginalColor = value);
-            SliderFloat($"{text.BackgroundOpacity}###itemNameOpacity", _configuration.ItemNameOpacity,
-                0f, 1f, "%.2f", value => _configuration.ItemNameOpacity = value);
-        }
+
+        ColorEdit($"{text.ColorTranslatedName}###itemNameColor", _configuration.ItemNameColor,
+            value => _configuration.ItemNameColor = value);
+        ColorEdit($"{text.ColorEnglishName}###itemNameOriginalColor", _configuration.ItemNameOriginalColor,
+            value => _configuration.ItemNameOriginalColor = value);
+        SliderFloat($"{text.BackgroundOpacity}###itemNameOpacity", _configuration.ItemNameOpacity,
+            0f, 1f, "%.2f", value => _configuration.ItemNameOpacity = value);
     }
 
     private void DrawOtherSurfacesTab()
@@ -456,12 +464,6 @@ public sealed partial class ConfigWindow
         var text = Text;
 
         ImGui.TextDisabled(text.OtherSurfacesHint);
-
-        Section(text.NativeActions);
-        DrawSurfaceMode(TranslationSurface.Actions, PageOnlyModes);
-
-        Section(text.NativeMap);
-        DrawSurfaceMode(TranslationSurface.Map, PageOnlyModes);
 
         Section(text.NativeMenus);
         DrawSurfaceMode(TranslationSurface.Menus, PageOnlyModes);

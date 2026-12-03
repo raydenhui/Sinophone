@@ -331,8 +331,11 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 
 ### Native text mode
 
-The Components tab sets a mode for each surface. `TranslationSurface.Talk` mode `InGameText`
-writes into the Talk box; mode `Overlay` keeps the plugin window. `TranslationSurface.Subtitle`
+The Components tab sets a mode for each surface. Its Names tab groups the four surfaces that show
+a short name: nameplates, item names, actions, and place names. Each row keeps its own mode and
+**Show English** switch, so changing one row does not change another.
+`TranslationSurface.Talk` mode `InGameText` writes into the Talk box; mode `Overlay` keeps the
+plugin window. `TranslationSurface.Subtitle`
 uses the same `InGameText`/`Overlay` choice for `TalkSubtitle`. The first-run **Native story**
 profile selects `NativePage` for story surfaces and `InGameText` for the sensitive UI surfaces.
 Native modes warn that a CJK game font is required. Subtitles also have their own overlay width and
@@ -824,8 +827,9 @@ action, and map sheets stay on text or overlay. The Compatibility profile is a l
 
 `NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
-before preparing rules. The Components tab edits the surface preferences, and the first-run window
-applies the Native story, Native text, or Overlay profile. `ConfigurationMigration` maps a saved
-version 4 config once.
+before preparing rules. The Components tab edits the surface preferences; its Names tab holds the
+four name surfaces, and `NativeUiPolicy.NameComponents` is the shared bilingual rule. The first-run
+window applies the Native story, Native text, or Overlay profile. `ConfigurationMigration` maps a
+saved version 4 config once.
 
 See [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.

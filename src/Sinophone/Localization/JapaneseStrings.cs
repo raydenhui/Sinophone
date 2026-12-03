@@ -111,7 +111,7 @@ internal static class JapaneseStrings
         ColorTranslatedText = "翻訳テキスト",
         ColorOriginalText = "原文",
         GeneralColorHint =
-            "アイテム名の言語は別のタブにあります。ネームプレートのスイッチも別のタブです。",
+            "各名前画面の言語スイッチは「コンポーネント → 名前」タブにあります。",
         SectionSharedActions = "共通の操作",
         UseDefaultColorsAll = "すべてのコンポーネントに既定の色を使う",
         ResetAll = "すべての設定をリセット",
@@ -123,6 +123,7 @@ internal static class JapaneseStrings
         TabSelection = "選択",
         TabNameplates = "ネームプレート",
         TabItemName = "アイテム名",
+        TabNames = "名前",
 
         TalkEnable = "会話ウィンドウの翻訳を有効にする",
         SectionMode = "モード",
@@ -232,6 +233,12 @@ internal static class JapaneseStrings
             "プレイヤー名は翻訳されません。",
         NameplateShowEnglish = "英語名も表示",
         BilingualHint = "英語名は中国語名の後に括弧でくくられ、同じ行に表示されます。",
+        NamesHint = "名前を表示するすべての画面です。行ごとにモードと英語表示のスイッチがあります。",
+        NamesNativeWarning =
+            "ネイティブモードはゲーム自身のウィンドウに中国語を書き込みます。ゲームのフォントには" +
+            "中国語の字形がないため、先に CJK フォント（フォント MOD、または設定で追加した" +
+            "フォントパック）を導入してください。",
+        ShowEnglishColumn = "英語名も表示",
 
         ItemEnable = "マウスを合わせたアイテムの中国語名を表示",
         ItemNative = "ネイティブのアイテムツールチップ",

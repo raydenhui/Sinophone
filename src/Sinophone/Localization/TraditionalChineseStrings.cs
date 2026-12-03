@@ -107,7 +107,7 @@ internal static class TraditionalChineseStrings
         ColorNpcName = "NPC 名稱",
         ColorTranslatedText = "翻譯文字",
         ColorOriginalText = "原文",
-        GeneralColorHint = "道具名稱的語言在另一個分頁，姓名板開關也在另一個分頁。",
+        GeneralColorHint = "每個名稱介面的語言開關都在「組件 → 名稱」分頁。",
         SectionSharedActions = "共用動作",
         UseDefaultColorsAll = "所有組件使用預設顏色",
         ResetAll = "重設所有設定",
@@ -119,6 +119,7 @@ internal static class TraditionalChineseStrings
         TabSelection = "選擇",
         TabNameplates = "姓名板",
         TabItemName = "道具名稱",
+        TabNames = "名稱",
 
         TalkEnable = "在對話視窗中啟用翻譯",
         SectionMode = "模式",
@@ -217,6 +218,11 @@ internal static class TraditionalChineseStrings
         NameplateHint = "每個可見的姓名板都會翻譯，不只是目標。玩家名稱不翻譯。",
         NameplateShowEnglish = "同時顯示英文名稱",
         BilingualHint = "英文名稱跟在中文名稱後面，放在括號中，同一行顯示。",
+        NamesHint = "所有顯示名稱的介面。每一列都有各自的模式和英文開關。",
+        NamesNativeWarning =
+            "原生模式會把中文寫入遊戲自己的視窗。遊戲字型沒有中文字形，請先安裝 CJK 字型：" +
+            "字型模組，或設定中新增的字型包。",
+        ShowEnglishColumn = "顯示英文",
 
         ItemEnable = "顯示滑鼠所指道具的中文名稱",
         ItemNative = "原生道具提示",
