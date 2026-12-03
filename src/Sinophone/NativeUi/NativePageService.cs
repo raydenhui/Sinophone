@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 9;
+    private const int FormatVersion = 10;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -231,7 +231,6 @@ public sealed class NativePageService : IDisposable
             _lastKey = key;
             _attemptedKey = string.Empty;
             _nextPrepareAttempt = DateTime.MinValue;
-            DisposeHook();
         }
 
         if (_hook is not null && _servingKey == key)
@@ -310,6 +309,8 @@ public sealed class NativePageService : IDisposable
 
         _lastPackHash = hash;
         _lastFallbackHash = _configuration.UseFallbackVariant ? _packStore.FallbackHashOfFile() : string.Empty;
+        _lastRawVersion = _rawStore.IsReadyFor(GameVersion()) ? _rawStore.Version : string.Empty;
+        _lastFallbackRawVersion = _rawStore.IsFallbackReady() ? _rawStore.FallbackVersion : string.Empty;
         _keyDirty = false;
         _lastKey = string.Empty;
 
@@ -403,16 +404,20 @@ public sealed class NativePageService : IDisposable
 
         var cancellation = new CancellationTokenSource();
         _prepareCancellation = cancellation;
-        DisposeHook();
+        // Keep the current hook and NativeUiRuntime.Serving active while preparing a new key so
+        // handlers do not briefly fall back to InGameText and flash English->Chinese. Only dispose
+        // if we are about to overwrite the exact directory the active hook reads from.
+        if (string.Equals(_servingKey, key, StringComparison.Ordinal))
+            DisposeHook();
         _log.Info("Native pages: preparing {Sheets} sheet(s).", rules.Count);
 
         SetStatus(new NativePageStatus(
             true,
             true,
             true,
-            false,
-            0,
-            0,
+            _hook is not null,
+            Status.Sheets,
+            Status.Pages,
             "Preparing native pages...",
             _packStore.PackPath,
             CacheDirectory(key),

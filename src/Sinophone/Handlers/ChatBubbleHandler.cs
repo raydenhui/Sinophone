@@ -310,13 +310,11 @@ public sealed class ChatBubbleHandler : IDisposable
                 return;
 
             case AddonEvent.PostHide:
-                // A bubble stream hides and shows the addon between lines. Restoring here put the
-                // English back and the next show translated it again, and every one of those
-                // writes rebuilds the node's font cache, which showed up as a hitch each time a
-                // bubble appeared or vanished. Keep the translation: the same bubble reuses it,
-                // and a new line's English text replaces it by itself.
-                _log.Debug("Chat bubbles: {Addon} hidden; keeping the translation for its next show.",
-                    AddonName);
+                if (IsEnabled())
+                {
+                    _log.Debug("Chat bubbles: {Addon} hidden; keeping the translation for its next show.",
+                        AddonName);
+                }
                 return;
 
             case AddonEvent.PreDraw:
