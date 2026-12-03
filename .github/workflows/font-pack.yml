@@ -20,6 +20,10 @@ on:
 permissions:
   contents: read
 
+env:
+  FONT_VARIANT: ${{ inputs.variant || 'SC' }}
+  FONT_VERSION: ${{ inputs.font_version || '2.005R' }}
+
 jobs:
   build:
     runs-on: windows-latest
@@ -38,10 +42,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $variant = '${{ inputs.variant }}'
+          $variant = $env:FONT_VARIANT
           $asset = if ($variant -eq 'TC') { '10_SourceHanSansTC.zip' } else { '09_SourceHanSansSC.zip' }
           $zip = Join-Path $env:RUNNER_TEMP $asset
-          Invoke-WebRequest -Uri "https://github.com/adobe-fonts/source-han-sans/releases/download/${{ inputs.font_version }}/$asset" -OutFile $zip
+          Invoke-WebRequest -Uri "https://github.com/adobe-fonts/source-han-sans/releases/download/$env:FONT_VERSION/$asset" -OutFile $zip
           $fontRoot = Join-Path $env:RUNNER_TEMP 'source-han'
           Expand-Archive -LiteralPath $zip -DestinationPath $fontRoot -Force
           $font = Get-ChildItem -LiteralPath $fontRoot -Recurse -Filter "SourceHanSans$variant-Regular.otf" |
@@ -72,7 +76,7 @@ jobs:
       - name: Build the pack
         shell: pwsh
         run: |
-          $variant = '${{ inputs.variant }}'
+          $variant = $env:FONT_VARIANT
           ./tools/fontpack/Build-FontPack.ps1 `
             -FontEditor (Join-Path $env:RUNNER_TEMP 'fonteditor/XivRes.FontGenerator64.exe') `
             -Preset (Join-Path $PWD "tools/fontpack/SinophoneCJK-$variant.json") `
@@ -81,7 +85,7 @@ jobs:
       - name: Inspect the pack
         shell: pwsh
         run: |
-          $pack = Join-Path $env:RUNNER_TEMP "SinophoneCJK-${{ inputs.variant }}.ttmp2"
+          $pack = Join-Path $env:RUNNER_TEMP "SinophoneCJK-$env:FONT_VARIANT.ttmp2"
           Get-Item -LiteralPath $pack | Select-Object Name, Length
           $extract = Join-Path $env:RUNNER_TEMP 'pack-check'
           Expand-Archive -LiteralPath $pack -DestinationPath $extract -Force
@@ -91,6 +95,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SinophoneCJK-${{ inputs.variant }}
-          path: ${{ runner.temp }}/SinophoneCJK-${{ inputs.variant }}.ttmp2
+          name: SinophoneCJK-${{ env.FONT_VARIANT }}
+          path: ${{ runner.temp }}/SinophoneCJK-${{ env.FONT_VARIANT }}.ttmp2
           if-no-files-found: error
