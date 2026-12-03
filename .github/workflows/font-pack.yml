@@ -74,6 +74,7 @@ jobs:
           Write-Host "Installed $installed"
 
       - name: Build the pack
+        timeout-minutes: 8
         shell: pwsh
         run: |
           $variant = $env:FONT_VARIANT
