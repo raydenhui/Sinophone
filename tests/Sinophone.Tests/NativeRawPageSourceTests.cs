@@ -64,17 +64,27 @@ public class NativeRawPageSourceTests
     }
 
     [Fact]
-    public void CarriesExpectedRowsChecksTheRowRange()
+    public void CarriesExpectedRowsAcceptsDenseAndSparsePagesWithinWindow()
     {
-        var page = NativeTestData.BuildExd(
+        var dense = NativeTestData.BuildExd(
         [
             (100u, NativeTestData.BuildPayload(12, [0, 4], "a", "b"), 0),
             (101u, NativeTestData.BuildPayload(12, [0, 4], "c", "d"), 0),
         ]);
 
-        Assert.True(NativeRawPageSource.CarriesExpectedRows(page, new ExhPage(100, 2)));
-        Assert.False(NativeRawPageSource.CarriesExpectedRows(page, new ExhPage(100, 3)));
-        Assert.False(NativeRawPageSource.CarriesExpectedRows(page, new ExhPage(99, 2)));
-        Assert.False(NativeRawPageSource.CarriesExpectedRows(page, new ExhPage(100, 0)));
+        var sparse = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(12, [0, 4], "a", "b"), 0),
+            (500u, NativeTestData.BuildPayload(12, [0, 4], "c", "d"), 0),
+        ]);
+
+        Assert.True(NativeRawPageSource.CarriesExpectedRows(dense, new ExhPage(100, 2)));
+        Assert.True(NativeRawPageSource.CarriesExpectedRows(dense, new ExhPage(100, 3)));
+        Assert.True(NativeRawPageSource.CarriesExpectedRows(sparse, new ExhPage(0, 1000)));
+        // Reject pages whose keys fall outside the EXH window or exceed RowCount.
+        Assert.False(NativeRawPageSource.CarriesExpectedRows(dense, new ExhPage(100, 1)));
+        Assert.False(NativeRawPageSource.CarriesExpectedRows(dense, new ExhPage(101, 2)));
+        Assert.False(NativeRawPageSource.CarriesExpectedRows(dense, new ExhPage(99, 2)));
+        Assert.False(NativeRawPageSource.CarriesExpectedRows(dense, new ExhPage(100, 0)));
     }
 }

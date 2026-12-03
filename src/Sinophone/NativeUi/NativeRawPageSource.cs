@@ -148,8 +148,9 @@ public sealed class NativeRawPageSource : IDisposable
     }
 
     /// <summary>
-    /// True when the page carries exactly the rows the target EXH promises. The game sizes its page
-    /// row resolver from that EXH, so a page with another range is never served.
+    /// True when the page's rows stay within the target EXH page window. Dense sheets have
+    /// <c>Rows.Count == RowCount</c>; sparse sheets (such as <c>Addon</c> and <c>ContentTalk</c>)
+    /// have fewer rows within <c>[StartId, StartId + RowCount)</c>.
     /// </summary>
     public static bool CarriesExpectedRows(ReadOnlySpan<byte> page, ExhPage expected)
     {
@@ -159,9 +160,12 @@ public sealed class NativeRawPageSource : IDisposable
         try
         {
             var parsed = ExdFile.Parse(page);
-            return parsed.Rows.Count == expected.RowCount
-                   && parsed.Rows[0].Key == expected.StartId
-                   && parsed.Rows[^1].Key == expected.StartId + expected.RowCount - 1;
+            if (parsed.Rows.Count == 0 || parsed.Rows.Count > expected.RowCount)
+                return false;
+
+            var maxKey = (ulong)expected.StartId + expected.RowCount - 1;
+            return parsed.Rows[0].Key >= expected.StartId
+                   && parsed.Rows[^1].Key <= maxKey;
         }
         catch (NativeFormatException)
         {
