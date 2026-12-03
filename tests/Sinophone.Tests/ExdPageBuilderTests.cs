@@ -410,4 +410,76 @@ public class ExdPageBuilderTests
         Assert.NotNull(result.Error);
         Assert.Equal(corrupt, result.Data);
     }
+
+    [Fact]
+    public void ConvertRawPage_ConvertsAllStringColumns()
+    {
+        var schema = Schema();
+        var raw = NativeTestData.BuildExd([
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "简体", "冒险者"), 0),
+        ]);
+
+        var result = ExdPageBuilder.ConvertRawPage(
+            raw,
+            schema,
+            static text => text.Replace("简", "簡").Replace("体", "體").Replace("险", "險"));
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(2, result.PatchedCells);
+        Assert.Equal("簡體", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("冒險者", NativeTestData.ReadString(result.Data, 10, 12, 4));
+    }
+
+    [Fact]
+    public void MergeFallbackRaw_FillsUntranslatedCellsAndMissingRows_WithConvertedFallback()
+    {
+        var schema = Schema();
+        // Primary (TC) has row 10 with Chinese col0 + English untranslated col1, and lacks row 11.
+        var primary = NativeTestData.BuildExd([
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "繁體標題", "Untranslated English"), 0),
+        ]);
+        // Fallback (CN) has row 10 (both Simplified Chinese) and row 11 (new patch content).
+        var fallback = NativeTestData.BuildExd([
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "简体标题", "简体说明"), 0),
+            (11u, NativeTestData.BuildPayload(12, [0, 4], "新版本", "冒险者"), 0),
+        ]);
+
+        var result = ExdPageBuilder.MergeFallbackRaw(
+            primary,
+            fallback,
+            schema,
+            static text => text.Replace("简", "簡").Replace("体", "體").Replace("说", "說").Replace("险", "險"));
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(1, result.PatchedCells);
+        Assert.Equal(1, result.AddedRows);
+        // Primary Chinese cell stays untouched; untranslated cell and missing row take converted fallback.
+        Assert.Equal("繁體標題", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("簡體說明", NativeTestData.ReadString(result.Data, 10, 12, 4));
+        Assert.Equal("新版本", NativeTestData.ReadString(result.Data, 11, 12, 0));
+        Assert.Equal("冒險者", NativeTestData.ReadString(result.Data, 11, 12, 4));
+    }
+
+    [Fact]
+    public void MergeFallbackRaw_IgnoresUntranslatedFallback_AndFailsOpenOnCorruptFallback()
+    {
+        var schema = Schema();
+        var primary = NativeTestData.BuildExd([
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "EnglishOnly", ""), 0),
+        ]);
+        var fallback = NativeTestData.BuildExd([
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "StillEnglish", "ひらがな"), 0),
+        ]);
+
+        var unchanged = ExdPageBuilder.MergeFallbackRaw(primary, fallback, schema, static s => s);
+        Assert.Null(unchanged.Error);
+        Assert.False(unchanged.Changed);
+
+        var corrupt = ExdPageBuilder.MergeFallbackRaw(primary, [1, 2, 3], schema, static s => s);
+        Assert.False(corrupt.Changed);
+        Assert.NotNull(corrupt.Error);
+        Assert.Equal(primary, corrupt.Data);
+    }
 }
