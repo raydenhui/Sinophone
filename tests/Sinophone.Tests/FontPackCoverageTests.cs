@@ -121,9 +121,8 @@ public class FontPackCoverageTests
             Assert.True(elements.GetArrayLength() > 0, $"{fileName} face {table} has no elements.");
 
             var kind = FontPackCoverage.Classify($"common/font/{table}.fdt");
-            var isAxis = table.StartsWith("axis_", StringComparison.OrdinalIgnoreCase);
-            var hasDirectWrite = false;
-            var hasGamePua = false;
+            var hasGameBase = false;
+            var hasDirectWriteCjk = false;
 
             foreach (var element in elements.EnumerateArray())
             {
@@ -134,37 +133,27 @@ public class FontPackCoverageTests
                     .ToArray();
 
                 // ElementSourceEnum: 0=Empty, 1=Game, 2=DirectWrite, 3=FreeType, 4=GlyphImages.
-                // AXIS_* faces include a Game-renderer element solely for FFXIV's 0xE000-0xE0FF
-                // Private Use Area UI icons (HQ, Gil, party numbers, etc.) so they do not render
-                // as the missing-glyph mark '='. Every other element must use DirectWrite.
+                // Each face uses the official Game font as its base for English, numbers, metrics,
+                // and PUA UI icons; text faces layer Source Han Sans (DirectWrite) for CJK glyphs.
                 if (renderer == 1)
                 {
-                    Assert.True(isAxis, $"{fileName} face {table} must not use Game renderer.");
-                    Assert.All(ranges, static r => Assert.True(r.Start >= 0xE000 && r.End <= 0xE0FF));
-                    hasGamePua = true;
+                    hasGameBase = true;
                     continue;
                 }
 
                 Assert.Equal(2, renderer);
                 Assert.Equal(expectedFontName, element.GetProperty("lookup").GetProperty("name").GetString());
-                hasDirectWrite = true;
-
-                if (kind == FontFileKind.TextTable)
-                {
-                    Assert.Contains(ranges, static r => r.Start <= 0x4E00 && r.End >= 0x9FFF);
-                }
-                else
-                {
-                    // Digit-only tables (including 90px Jupiter_90) must stay restricted to ASCII
-                    // so they do not bloat the atlas past the game's texture limit.
-                    Assert.Contains(ranges, static r => r.Start <= '0' && r.End >= '9');
-                    Assert.DoesNotContain(ranges, static r => r.End >= 0x4E00);
-                }
+                Assert.Equal(FontFileKind.TextTable, kind);
+                Assert.Contains(ranges, static r => r.Start <= 0x4E00 && r.End >= 0x9FFF);
+                Assert.DoesNotContain(ranges, static r => r.Start <= '9' && r.End >= '0');
+                hasDirectWriteCjk = true;
             }
 
-            Assert.True(hasDirectWrite, $"{fileName} face {table} has no DirectWrite element.");
-            if (isAxis)
-                Assert.True(hasGamePua, $"{fileName} face {table} is missing the 0xE000-0xE0FF game icon element.");
+            Assert.True(hasGameBase, $"{fileName} face {table} is missing its official Game font base element.");
+            if (kind == FontFileKind.TextTable)
+                Assert.True(hasDirectWriteCjk, $"{fileName} face {table} is missing its Source Han Sans CJK element.");
+            else
+                Assert.False(hasDirectWriteCjk, $"{fileName} digit face {table} must not include CJK DirectWrite glyphs.");
         }
     }
 
