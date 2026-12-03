@@ -61,7 +61,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class FontPackWin32 {
     [DllImport("user32.dll")]
-    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 }
@@ -138,12 +138,12 @@ try {
 
     Write-Host "Sending the lobby mapping command"
     # Export > additionally map font_lobby{} to font{}(&M).
-    [FontPackWin32]::SendMessage($hwnd, 0x111, [IntPtr]40176, [IntPtr]::Zero) | Out-Null
+    [FontPackWin32]::PostMessage($hwnd, 0x111, [IntPtr]40176, [IntPtr]::Zero) | Out-Null
     Start-Sleep -Seconds 1
 
     Write-Host "Sending the export command"
     # Export > .ttmp (compress while packing)(&W).
-    [FontPackWin32]::SendMessage($hwnd, 0x111, [IntPtr]40066, [IntPtr]::Zero) | Out-Null
+    [FontPackWin32]::PostMessage($hwnd, 0x111, [IntPtr]40066, [IntPtr]::Zero) | Out-Null
 
     Write-Host "Waiting for the save dialog"
     # The save dialog starts with the preset name selected. Set the full output path.
