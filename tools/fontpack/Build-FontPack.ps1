@@ -103,6 +103,7 @@ function Dismiss-FontEditorDialog($dialog) {
 }
 
 $process = Start-Process -FilePath $FontEditor -ArgumentList @('"' + $Preset + '"') -PassThru
+Write-Host "Started FontEditor pid $($process.Id)"
 try {
     $deadline = (Get-Date).AddMinutes(2)
     do {
@@ -116,12 +117,14 @@ try {
     if ($process.MainWindowHandle -eq 0) {
         throw "FontEditor did not open a window."
     }
+    Write-Host "Main window: $($process.MainWindowTitle)"
 
     # The preset loads asynchronously. Give it time to read the font list.
     Start-Sleep -Seconds 8
     $process.Refresh()
     $hwnd = $process.MainWindowHandle
 
+    Write-Host "Looking for a startup dialog"
     $startupDialog = Find-FontEditorDialog $process.Id
     if ($startupDialog) {
         Write-Host "Startup dialog: '$($startupDialog.Current.Name)'"
@@ -130,13 +133,16 @@ try {
         }
     }
 
+    Write-Host "Sending the lobby mapping command"
     # Export > additionally map font_lobby{} to font{}(&M).
     [FontPackWin32]::SendMessage($hwnd, 0x111, [IntPtr]40176, [IntPtr]::Zero) | Out-Null
     Start-Sleep -Seconds 1
 
+    Write-Host "Sending the export command"
     # Export > .ttmp (compress while packing)(&W).
     [FontPackWin32]::SendMessage($hwnd, 0x111, [IntPtr]40066, [IntPtr]::Zero) | Out-Null
 
+    Write-Host "Waiting for the save dialog"
     # The save dialog starts with the preset name selected. Set the full output path.
     $saveDeadline = (Get-Date).AddMinutes(1)
     $dialog = $null
@@ -161,12 +167,14 @@ try {
         throw "FontEditor did not open the save dialog."
     }
 
+    Write-Host "Found the save dialog and file name field"
     $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue($Output)
     $edit.SetFocus()
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     Write-Host "Saving the pack to $Output"
 
+    Write-Host "Waiting for the exported file"
     $exportDeadline = (Get-Date).AddMinutes($TimeoutMinutes)
     while (-not (Test-Path -LiteralPath $Output) -and (Get-Date) -lt $exportDeadline) {
         Start-Sleep -Seconds 2
