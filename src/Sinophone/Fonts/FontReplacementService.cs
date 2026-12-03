@@ -384,6 +384,21 @@ public sealed unsafe class FontReplacementService : IDisposable
             return;
         }
 
+        var folderGamePaths = Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder)
+                .Select(static file => $"common/font/{Path.GetFileName(file).ToLowerInvariant()}")
+            : [];
+        if (FontPackFiles.ExceedsAtlasLimit(folderGamePaths, out var maxAtlas))
+        {
+            Disable(
+                $"The selected font pack needs {maxAtlas} atlas textures, above the game's limit of " +
+                $"{FontPackFiles.MaxAtlasTextures}. Re-download or replace it.");
+            _log.Warning(
+                "Font pack {Id} exceeds the game's {Limit}-texture atlas limit (found font{Max}.tex); disabled to prevent a crash.",
+                id, FontPackFiles.MaxAtlasTextures, maxAtlas);
+            return;
+        }
+
         var localPaths = FontPackFiles.LocalPathsForFolder(folder);
         var missing = FontPackFiles.MissingRequired(localPaths);
         if (missing.Count > 0)
