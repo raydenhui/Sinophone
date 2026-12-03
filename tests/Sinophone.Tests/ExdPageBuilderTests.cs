@@ -48,6 +48,85 @@ public class ExdPageBuilderTests
         Assert.Equal(rawPage, result.Data);
     }
 
+    [Fact]
+    public void FillEmptyCellsAddsARowTheRawPageLacks()
+    {
+        // A newer client adds a row the CN/TC page does not have. Keeping only the raw rows
+        // makes the game's lookup miss the row, and the window draws nothing.
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(100, 2)], 1));
+        var gamePage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "Name", "Text"), 0),
+            (101u, NativeTestData.BuildPayload(12, [0, 4], "Extra", "More"), 0),
+        ]);
+        var rawPage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "名稱", ""), 0),
+        ]);
+
+        var result = ExdPageBuilder.FillEmptyCells(rawPage, gamePage, schema, new ExhPage(100, 2));
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(1, result.PatchedCells);
+        Assert.Equal(1, result.AddedRows);
+        Assert.Equal([100u, 101u], ExdFile.Parse(result.Data).Rows.Select(row => row.Key));
+        Assert.Equal("名稱", NativeTestData.ReadString(result.Data, 100, 12, 0));
+        Assert.Equal("Text", NativeTestData.ReadString(result.Data, 100, 12, 4));
+        Assert.Equal("Extra", NativeTestData.ReadString(result.Data, 101, 12, 0));
+        Assert.Equal("More", NativeTestData.ReadString(result.Data, 101, 12, 4));
+    }
+
+    [Fact]
+    public void FillEmptyCellsInsertsAMissingRowInKeyOrder()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(100, 3)], 1));
+        var gamePage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "Name", "Text"), 0),
+            (101u, NativeTestData.BuildPayload(12, [0, 4], "Middle", "English"), 0),
+            (102u, NativeTestData.BuildPayload(12, [0, 4], "Last", "Text"), 0),
+        ]);
+        var rawPage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "名稱", "文字"), 0),
+            (102u, NativeTestData.BuildPayload(12, [0, 4], "末尾", "文字"), 0),
+        ]);
+
+        var result = ExdPageBuilder.FillEmptyCells(rawPage, gamePage, schema, new ExhPage(100, 3));
+
+        Assert.Null(result.Error);
+        Assert.Equal(1, result.AddedRows);
+        Assert.Equal([100u, 101u, 102u], ExdFile.Parse(result.Data).Rows.Select(row => row.Key));
+        Assert.Equal("Middle", NativeTestData.ReadString(result.Data, 101, 12, 0));
+        Assert.Equal("末尾", NativeTestData.ReadString(result.Data, 102, 12, 0));
+    }
+
+    [Fact]
+    public void FillEmptyCellsKeepsTheRawPageWhenTheMergeDoesNotFitThePage()
+    {
+        // Adding a live row must not make the page carry more rows than the live EXH promises:
+        // the game sizes its page row resolver from that count.
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(100, 2)], 1));
+        var gamePage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "Name", "Text"), 0),
+            (101u, NativeTestData.BuildPayload(12, [0, 4], "Middle", "English"), 0),
+            (102u, NativeTestData.BuildPayload(12, [0, 4], "Last", "Text"), 0),
+        ]);
+        var rawPage = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "名稱", "文字"), 0),
+            (101u, NativeTestData.BuildPayload(12, [0, 4], "中間", "文字"), 0),
+        ]);
+
+        var result = ExdPageBuilder.FillEmptyCells(rawPage, gamePage, schema, new ExhPage(100, 2));
+
+        Assert.NotNull(result.Error);
+        Assert.False(result.Changed);
+        Assert.Equal(rawPage, result.Data);
+    }
+
     private static readonly int[] Offsets = [0, 4];
     private static readonly int[] Columns = [0, 1];
 

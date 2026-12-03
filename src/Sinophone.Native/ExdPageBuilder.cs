@@ -25,6 +25,9 @@ public sealed class NativePageBuildResult
 
     public int SkippedCells { get; init; }
 
+    /// <summary>Rows the raw page lacked and the live page supplied.</summary>
+    public int AddedRows { get; init; }
+
     /// <summary>Set when the page was returned unchanged because something did not fit.</summary>
     public string? Error { get; init; }
 }
@@ -40,94 +43,73 @@ public sealed class NativePageBuildResult
 public static class ExdPageBuilder
 {
     /// <summary>
-    /// Fills a cell the raw CN/TC page leaves empty with the bytes the live client's page holds for
-    /// the same row and column. A newer client adds rows and windows the CN/TC client does not have
-    /// yet; an empty cell makes those windows draw nothing, where English would still be readable.
-    /// Every cell the raw page fills is kept byte for byte, so macros and inline values survive.
+    /// Merges the raw CN/TC page with the live client's page. A cell the raw page leaves empty
+    /// takes the live text. A row the raw page lacks is added from the live page: the game's
+    /// lookup would otherwise find nothing, and the window would draw blank. Every row and cell
+    /// the raw page fills is kept byte for byte, so macros and inline values survive.
     /// </summary>
     public static NativePageBuildResult FillEmptyCells(
         ReadOnlySpan<byte> rawPage,
         ReadOnlySpan<byte> gamePage,
-        ExhSchema schema)
+        ExhSchema schema,
+        ExhPage? expectedPage = null)
     {
         byte[] original = rawPage.ToArray();
 
         try
         {
             var raw = ExdFile.Parse(original);
-            var game = new Dictionary<uint, ExdRow>(ExdFile.Parse(gamePage).Rows.Count);
-            foreach (var row in ExdFile.Parse(gamePage).Rows)
-                game[row.Key] = row;
+            var game = ExdFile.Parse(gamePage);
 
-            var rows = new List<ExdRow>(raw.Rows.Count);
+            var gameRows = new Dictionary<uint, ExdRow>(game.Rows.Count);
+            foreach (var row in game.Rows)
+                gameRows[row.Key] = row;
+
+            var rawKeys = new HashSet<uint>(raw.Rows.Count);
+            foreach (var row in raw.Rows)
+                rawKeys.Add(row.Key);
+
+            // A live row the raw page lacks. Keep key order so the page table stays sorted; the
+            // raw rows themselves keep their order.
+            var additions = new List<ExdRow>();
+            foreach (var row in game.Rows)
+            {
+                if (!rawKeys.Contains(row.Key))
+                    additions.Add(row);
+            }
+
+            additions.Sort(static (left, right) => left.Key.CompareTo(right.Key));
+
+            var rows = new List<ExdRow>(raw.Rows.Count + additions.Count);
+            var nextAddition = 0;
             var filled = 0;
 
             foreach (var row in raw.Rows)
             {
-                if (row.Payload.Length < schema.FixedSize || !game.TryGetValue(row.Key, out var source))
-                {
-                    rows.Add(row);
-                    continue;
-                }
+                while (nextAddition < additions.Count && additions[nextAddition].Key < row.Key)
+                    rows.Add(additions[nextAddition++]);
 
-                if (source.Payload.Length < schema.FixedSize)
-                {
-                    rows.Add(row);
-                    continue;
-                }
-
-                var fixedPart = row.Payload.AsSpan(0, schema.FixedSize).ToArray();
-                var sourceFixed = source.Payload.AsSpan(0, schema.FixedSize);
-                var pool = row.Payload.AsSpan(schema.FixedSize);
-                var sourcePool = source.Payload.AsSpan(schema.FixedSize);
-                var targetPool = new List<byte>(pool.Length);
-                var changed = false;
-
-                foreach (var column in schema.StringColumns)
-                {
-                    var pointer = BigEndian.UInt32(fixedPart, column.Offset);
-                    if (pointer > pool.Length)
-                        throw new NativeFormatException($"Row {row.Key} has a string pointer outside its pool.");
-
-                    var terminator = pool[(int)pointer..].IndexOf((byte)0);
-                    if (terminator < 0)
-                        throw new NativeFormatException($"Row {row.Key} has an unterminated string.");
-
-                    var text = pool.Slice((int)pointer, terminator);
-                    if (text.Length == 0)
-                    {
-                        var sourcePointer = BigEndian.UInt32(sourceFixed, column.Offset);
-                        if (sourcePointer < sourcePool.Length)
-                        {
-                            var sourceEnd = sourcePool[(int)sourcePointer..].IndexOf((byte)0);
-                            if (sourceEnd > 0)
-                            {
-                                text = sourcePool.Slice((int)sourcePointer, sourceEnd);
-                                changed = true;
-                                filled++;
-                            }
-                        }
-                    }
-
-                    BigEndian.WriteUInt32(fixedPart, column.Offset, (uint)targetPool.Count);
-                    targetPool.AddRange(text.ToArray());
-                    targetPool.Add(0);
-                }
-
-                if (!changed)
-                {
-                    rows.Add(row);
-                    continue;
-                }
-
-                var payload = new byte[fixedPart.Length + targetPool.Count];
-                fixedPart.CopyTo(payload, 0);
-                targetPool.CopyTo(payload, fixedPart.Length);
-                rows.Add(new ExdRow(row.Key, row.SubRowCount, payload, ExdFile.PaddingFor(payload.Length)));
+                rows.Add(FillRow(row, gameRows, schema, ref filled));
             }
 
-            if (filled == 0)
+            while (nextAddition < additions.Count)
+                rows.Add(additions[nextAddition++]);
+
+            var added = additions.Count;
+            if (filled == 0 && added == 0)
                 return new NativePageBuildResult { Data = original, KeptCells = raw.Rows.Count };
+
+            // A merge that does not fit the live page is not safe to serve: the game sizes its
+            // page row resolver from the live EXH. Fail open to the raw page.
+            if (expectedPage is { } expected && !CarriesExpectedPage(rows, expected))
+            {
+                return new NativePageBuildResult
+                {
+                    Data = original,
+                    Error =
+                        $"The merged page does not hold the {expected.RowCount} row(s) expected at {expected.StartId}.",
+                };
+            }
 
             var built = new ExdFile(rows).Build();
             ExdFile.Parse(built);
@@ -137,12 +119,83 @@ public static class ExdPageBuilder
                 Data = built,
                 Changed = true,
                 PatchedCells = filled,
+                AddedRows = added,
             };
         }
         catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
         {
             return new NativePageBuildResult { Data = original, Error = ex.Message };
         }
+    }
+
+    /// <summary>Fills the empty cells of one raw row from the same row in the live page.</summary>
+    private static ExdRow FillRow(
+        ExdRow row,
+        IReadOnlyDictionary<uint, ExdRow> game,
+        ExhSchema schema,
+        ref int filled)
+    {
+        if (row.Payload.Length < schema.FixedSize || !game.TryGetValue(row.Key, out var source))
+            return row;
+
+        if (source.Payload.Length < schema.FixedSize)
+            return row;
+
+        var fixedPart = row.Payload.AsSpan(0, schema.FixedSize).ToArray();
+        var sourceFixed = source.Payload.AsSpan(0, schema.FixedSize);
+        var pool = row.Payload.AsSpan(schema.FixedSize);
+        var sourcePool = source.Payload.AsSpan(schema.FixedSize);
+        var targetPool = new List<byte>(pool.Length);
+        var changed = false;
+
+        foreach (var column in schema.StringColumns)
+        {
+            var pointer = BigEndian.UInt32(fixedPart, column.Offset);
+            if (pointer > pool.Length)
+                throw new NativeFormatException($"Row {row.Key} has a string pointer outside its pool.");
+
+            var terminator = pool[(int)pointer..].IndexOf((byte)0);
+            if (terminator < 0)
+                throw new NativeFormatException($"Row {row.Key} has an unterminated string.");
+
+            var text = pool.Slice((int)pointer, terminator);
+            if (text.Length == 0)
+            {
+                var sourcePointer = BigEndian.UInt32(sourceFixed, column.Offset);
+                if (sourcePointer < sourcePool.Length)
+                {
+                    var sourceEnd = sourcePool[(int)sourcePointer..].IndexOf((byte)0);
+                    if (sourceEnd > 0)
+                    {
+                        text = sourcePool.Slice((int)sourcePointer, sourceEnd);
+                        changed = true;
+                        filled++;
+                    }
+                }
+            }
+
+            BigEndian.WriteUInt32(fixedPart, column.Offset, (uint)targetPool.Count);
+            targetPool.AddRange(text.ToArray());
+            targetPool.Add(0);
+        }
+
+        if (!changed)
+            return row;
+
+        var payload = new byte[fixedPart.Length + targetPool.Count];
+        fixedPart.CopyTo(payload, 0);
+        targetPool.CopyTo(payload, fixedPart.Length);
+        return new ExdRow(row.Key, row.SubRowCount, payload, ExdFile.PaddingFor(payload.Length));
+    }
+
+    /// <summary>True when the merged rows fit the page the live EXH promises.</summary>
+    private static bool CarriesExpectedPage(IReadOnlyList<ExdRow> rows, ExhPage page)
+    {
+        if (page.RowCount == 0 || rows.Count != page.RowCount)
+            return false;
+
+        return rows[0].Key == page.StartId
+               && rows[^1].Key == page.StartId + page.RowCount - 1;
     }
 
     public static NativePageBuildResult Patch(
