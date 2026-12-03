@@ -24,7 +24,7 @@ param(
     [Parameter(Mandatory)][string]$FontEditor,
     [Parameter(Mandatory)][string]$Preset,
     [Parameter(Mandatory)][string]$Output,
-    [int]$TimeoutMinutes = 15
+    [int]$TimeoutMinutes = 30
 )
 
 Set-StrictMode -Version Latest
@@ -123,7 +123,7 @@ try {
     Write-Host "Main window: $($process.MainWindowTitle)"
 
     # The preset loads asynchronously. Give it time to read the font list.
-    Start-Sleep -Seconds 8
+    Start-Sleep -Seconds 30
     $process.Refresh()
     $hwnd = $process.MainWindowHandle
 
@@ -147,7 +147,7 @@ try {
 
     Write-Host "Waiting for the save dialog"
     # The save dialog starts with the preset name selected. Set the full output path.
-    $saveDeadline = (Get-Date).AddMinutes(1)
+    $saveDeadline = (Get-Date).AddMinutes(5)
     $dialog = $null
     $edit = $null
     do {
