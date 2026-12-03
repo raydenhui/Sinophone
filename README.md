@@ -48,13 +48,22 @@ Sinophone 不在 Dalamud 官方插件清單中。請把它加入自訂插件來�
 
 覆蓋視窗不需要這一步：它會從 Windows 載入中文字型（或使用插件設定中的字型路徑）。以下設定只給原生模式使用：原生模式會把翻譯寫入遊戲本身的視窗，需要遊戲自己畫出中文。
 
-遊戲的字型檔沒有中文字元，因此要用含中文字型的字型檔取代。從 [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts) 挑一個：該倉庫有多種字型，每個資料夾內含一個 `.ttmp2` 模組包。請用 TexTools 或 Penumbra 安裝，或在外掛設定中加入字型包（見下文）。
+遊戲的字型檔沒有中文字元，因此要用涵蓋所有遊戲內文字字型表的字型包取代。
 
-部分資料夾內有兩個模組包。國際服請使用名稱結尾為 `(Global)` 的版本。另一個版本替換的是中國服的 `chnaxis_*` 與 `font_chn_*`，國際服不會載入這些檔案，因此遊戲字型不會改變。
+### Sinophone 中文字型包（建議）
 
-### Sinophone 中文字型包
+外掛可以下載以 Source Han Sans 製作的字型包；Source Han Sans 採用 SIL 開放字型授權。開啟 **「一般」→「遊戲字型」**，點一下 **「下載 Sinophone 中文字型」**。簡體與繁體版本皆有提供，且涵蓋對話、視窗標題、分頁標籤、名稱和提示文字。字型包會下載一次到外掛資料夾，並像其他字型包一樣供選取；重新啟動遊戲即可套用。字型包內附授權條款。
 
-外掛可以下載以 Source Han Sans 製作的字型包；Source Han Sans 採用 SIL 開放字型授權。開啟 **「一般」→「遊戲字型」**，點一下 **「下載 Sinophone 中文字型」**。字型包涵蓋對話、視窗標題、分頁標籤、名稱和提示文字。它會下載一次到外掛資料夾，並像其他字型包一樣供選取；重新啟動遊戲即可套用。字型包內附授權條款。
+### 其他字型包（AtmoOmen/FFXIVFonts）
+
+你也可以透過 TexTools、Penumbra 或外掛的內建字型替換（見下文）使用自己的 `.ttmp2` 字型包。
+
+[AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts) 的字型包在國際服上有兩個限制：
+
+- 只有四個資料夾提供 `(Global)` 版本（`FangZhengHeiTi Bold`、`Sarasa Mono SC Bold`、`SimHei Bold`、`Source Han Sans SC Bold`）。其餘版本替換的是中國服的 `chnaxis_*` 與 `font_chn_*`，國際服不會載入這些檔案，因此遊戲字型不會改變。
+- 這四個 `(Global)` 版本都只有簡體中文，而且只在 `axis_*` 與 `_lobby` 字型表裡放入中文字形。遊戲內的裝飾字型表（`jupiter_*`、`miedingermid_*`、`trumpgothic_*`）仍是純拉丁字元，所以對話和標題畫面能正常顯示中文，但視窗標題、分頁標籤和部分介面文字會顯示缺字符號（`--`）。
+
+如果想在安裝前檢查任何 `.ttmp2` 字型包是否涵蓋所有文字字型表，可執行 `pwsh -File scripts/Test-FontPack.ps1 -Path <pack>.ttmp2`。
 
 ### TexTools
 

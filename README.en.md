@@ -67,21 +67,36 @@ The overlay does not need this: it loads a Chinese font from Windows (or the fon
 plugin settings). This is only for the native modes, which write the translation into the game's
 own windows and need the game to draw Chinese itself.
 
-The game's font files have no Chinese glyphs, so replace them with a font that has them. Pick one
-from [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts): the repository has several
-fonts and each folder holds one as a `.ttmp2` modpack. Install it with TexTools or Penumbra, or
-add the pack in the plugin settings (see below).
+The game's font files have no Chinese glyphs, so replace them with a font pack that covers every
+in-game text slot.
 
-Some folders hold two packs. Use the one ending in `(Global)` on the global client. The other pack
-replaces the Chinese client's `chnaxis_*` and `font_chn_*` files, which the global client never
-loads, so it leaves the game font unchanged.
-
-### Sinophone CJK pack
+### Sinophone CJK pack (recommended)
 
 The plugin can download a pack built from Source Han Sans, a font published under the SIL Open Font
-License. Open **General → Game font** and click **Download Sinophone CJK font**. The pack covers
-dialogue, window titles, tabs, names, and tooltips. It is downloaded once into the plugin folder and
-selected like any other pack; restart the game to apply it. The license is included with the pack.
+License. Open **General → Game font** and click **Download Sinophone CJK font**. Both Simplified
+and Traditional variants are available, and both cover dialogue, window titles, tabs, names, and
+tooltips. The pack is downloaded once into the plugin folder and selected like any other pack;
+restart the game to apply it. The license is included with the pack.
+
+### Other font packs (AtmoOmen/FFXIVFonts)
+
+You can also supply your own `.ttmp2` pack through TexTools, Penumbra, or the plugin's built-in
+replacement (see below).
+
+Packs from [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts) have two limits on the
+global client:
+
+- Only four folders include a `(Global)` pack (`FangZhengHeiTi Bold`, `Sarasa Mono SC Bold`,
+  `SimHei Bold`, `Source Han Sans SC Bold`). The other packs replace the Chinese client's
+  `chnaxis_*` and `font_chn_*` files, which the global client never loads, so they leave the game
+  font unchanged.
+- All four `(Global)` packs are Simplified Chinese only, and they only carry CJK glyphs in
+  `axis_*` and the `_lobby` tables. Their in-game decorative tables (`jupiter_*`,
+  `miedingermid_*`, `trumpgothic_*`) stay Latin-only, so dialogue and the title screen render
+  Chinese while window titles, tabs, and some HUD labels draw the missing-glyph mark (`--`).
+
+To check whether any `.ttmp2` pack covers every text table before installing it, run
+`pwsh -File scripts/Test-FontPack.ps1 -Path <pack>.ttmp2`.
 
 ### TexTools
 

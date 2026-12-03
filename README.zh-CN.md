@@ -48,13 +48,22 @@ Sinophone 不在 Dalamud 官方插件列表中。请把它加入自定义插件�
 
 覆盖窗口不需要这一步：它会从 Windows 加载中文字体（或使用插件设置中的字体路径）。以下设置只给原生模式使用：原生模式会把翻译写入游戏本身的窗口，需要游戏自己画出中文。
 
-游戏的字体文件没有中文字形，因此要用含中文字形的字体文件替换。从 [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts) 挑一个：该仓库有多种字体，每个文件夹内包含一个 `.ttmp2` 模组包。请用 TexTools 或 Penumbra 安装，或在插件设置中添加字体包（见下文）。
+游戏的字体文件没有中文字形，因此要用覆盖所有游戏内文字字体表的字体包替换。
 
-部分文件夹内有两个模组包。国际服请使用名称结尾为 `(Global)` 的版本。另一个版本替换的是中国服的 `chnaxis_*` 和 `font_chn_*`，国际服不会加载这些文件，因此游戏字体不会改变。
+### Sinophone 中文字体包（推荐）
 
-### Sinophone 中文字体包
+插件可以下载以 Source Han Sans 制成的字体包；Source Han Sans 采用 SIL 开放字体许可证。打开 **“常规”→“游戏字体”**，点击 **“下载 Sinophone 中文字体”**。简体和繁体版本均有提供，且涵盖对话、窗口标题、分页标签、名称和提示文字。字体包会下载一次到插件文件夹，并像其他字体包一样供选择；重新启动游戏即可应用。字体包内附许可证。
 
-插件可以下载以 Source Han Sans 制成的字体包；Source Han Sans 采用 SIL 开放字体许可证。打开 **“常规”→“游戏字体”**，点击 **“下载 Sinophone 中文字体”**。字体包涵盖对话、窗口标题、分页标签、名称和提示文字。它会下载一次到插件文件夹，并像其他字体包一样供选择；重新启动游戏即可应用。字体包内附许可证。
+### 其他字体包（AtmoOmen/FFXIVFonts）
+
+你也可以通过 TexTools、Penumbra 或插件的内置字体替换（见下文）使用自己的 `.ttmp2` 字体包。
+
+[AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts) 的字体包在国际服上有两个限制：
+
+- 只有四个文件夹提供 `(Global)` 版本（`FangZhengHeiTi Bold`、`Sarasa Mono SC Bold`、`SimHei Bold`、`Source Han Sans SC Bold`）。其余版本替换的是中国服的 `chnaxis_*` 和 `font_chn_*`，国际服不会加载这些文件，因此游戏字体不会改变。
+- 这四个 `(Global)` 版本都只有简体中文，而且只在 `axis_*` 和 `_lobby` 字体表里放入了中文字形。游戏内的装饰字体表（`jupiter_*`、`miedingermid_*`、`trumpgothic_*`）仍是纯拉丁字符，所以对话和标题画面能正常显示中文，但窗口标题、分页标签和部分界面文字会显示缺字符号（`--`）。
+
+如果想在安装前检查任何 `.ttmp2` 字体包是否覆盖所有文字字体表，可运行 `pwsh -File scripts/Test-FontPack.ps1 -Path <pack>.ttmp2`。
 
 ### TexTools
 

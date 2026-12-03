@@ -41,7 +41,8 @@ src/Sinophone/
     ChineseConverter.cs     Optional simplified/traditional conversion, built from OpenCC.
                             Skips text that is already mostly in the target script.
   Fonts/
-    FontPackFiles.cs      The 25 game font files a pack has to replace.
+    FontPackFiles.cs      The 25 required game font files plus extra in-game and lobby files.
+    FontPackCoverage.cs   Checks whether a pack's text tables are large enough for CJK glyphs.
     FontPackExtractor.cs  Copies those files out of a .ttmp2 pack (or an unpacked folder, which the
                           tests and the legacy migration use).
     FontPackStore.cs      Keeps the added packs under the plugin folder and lists them.
@@ -495,9 +496,11 @@ section records how it works when one is selected.
 
 The plugin can also download a Sinophone CJK pack. It is built from Source Han Sans under the SIL
 Open Font License by `tools/fontpack` locally, not in CI, with no game font file as an input. The
-pack covers the 25 required files and the lobby aliases, and the license travels in the release
-zip and in the imported pack folder. **General → Game font** downloads the variant the user
-selected and imports it through `FontPackStore`, so the DLL still carries no font data.
+pack covers the 25 required files, any extra in-game atlas textures (`font3.tex`..), and the lobby
+aliases; the license travels in the release zip and in the imported pack folder. **General → Game
+font** downloads the variant the user selected and imports it through `FontPackStore`, so the DLL
+still carries no font data. `FontPackCoverage` inspects added packs and warns in settings and logs
+when an active pack leaves in-game text families Latin-only.
 
 `FontReplacementService` can supply the Chinese font itself, so native mode does not need a mod
 manager. The game's original font is selected until a pack is added. The setting is on
