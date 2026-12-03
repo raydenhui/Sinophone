@@ -445,8 +445,12 @@ served whole or not at all. When a check like that changes, bump `NativePageServ
 the key changes, the early hook finds no cache, and the game reads its own pages instead of a set
 the new rules would no longer write.
 
-The CN/TC client trails the live game, so a raw page can leave a cell empty where the live client
-has text: a window added after the CN/TC version then draws nothing at all. `PrepareEverySheet` and
-`PrepareRawRule` pass each raw page through `ExdPageBuilder.FillEmptyCells`, which keeps every
-Chinese cell byte for byte and takes the live page's text only where the raw cell is empty. The
-configuration sharing window came out blank this way before the fill.
+The CN/TC client trails the live game, so a raw page can leave a cell empty or lack a row the live
+client has. A window added after the CN/TC version then draws nothing at all, because the game's
+lookup cannot find a row the page does not hold. `PrepareEverySheet` and `PrepareRawRule` pass each
+raw page through `ExdPageBuilder.FillEmptyCells`, which keeps every Chinese cell byte for byte,
+takes the live page's text only where the raw cell is empty, and adds a missing row from the live
+page in key order. The merge is refused when it would carry more rows than the live EXH promises,
+because the game sizes its page row resolver from that count. Both paths log the rows and cells
+taken from the live page, per sheet. The configuration sharing window came out blank this way
+before the fill.

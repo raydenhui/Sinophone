@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 6;
+    private const int FormatVersion = 7;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -716,11 +716,19 @@ public sealed class NativePageService : IDisposable
             var suffix = schema.PageSuffix(language);
             var sheetPaths = new List<string>();
             var complete = true;
+            var filledCells = 0;
+            var addedRows = 0;
             foreach (var page in schema.Pages)
             {
                 token.ThrowIfCancellationRequested();
                 if (!raw.TryRead(name, page.StartId, out var bytes))
-                    continue;
+                {
+                    // A sheet is served whole or not at all. A missing page must not leave the
+                    // rest of the sheet in the cache.
+                    skipped.Add($"{name}: raw page {page.StartId} missing");
+                    complete = false;
+                    break;
+                }
 
                 // The game sizes its page row resolver from its own EXH, and a page that carries
                 // another row range corrupts that resolver. That crashed the client during setup,
@@ -733,8 +741,10 @@ public sealed class NativePageService : IDisposable
                 }
 
                 var path = $"exd/{name}_{page.StartId}{suffix}.exd";
-                var filled = FillEmptyCellsFromGame(name, path, schema, bytes, skipped);
-                if (cache.Write(path, filled))
+                var merged = FillEmptyCellsFromGame(path, schema, page, bytes, skipped);
+                filledCells += merged.PatchedCells;
+                addedRows += merged.AddedRows;
+                if (cache.Write(path, merged.Data))
                     sheetPaths.Add(path);
             }
 
@@ -754,6 +764,15 @@ public sealed class NativePageService : IDisposable
             if (sheetPaths.Count == 0)
                 continue;
 
+            if (filledCells > 0 || addedRows > 0)
+            {
+                _log.Info(
+                    "Native pages: {Sheet} took {Rows} row(s) and filled {Cells} cell(s) from the live page.",
+                    name,
+                    addedRows,
+                    filledCells);
+            }
+
             foreach (var path in sheetPaths)
                 written[path] = name;
 
@@ -768,13 +787,13 @@ public sealed class NativePageService : IDisposable
 
     /// <summary>
     /// Keeps the raw page's Chinese and takes the live client's text for cells the raw page leaves
-    /// empty. A newer client adds windows and rows the CN/TC client does not have yet, and an empty
-    /// cell draws nothing at all: the configuration sharing window came out blank this way.
+    /// empty. It also adds a row the raw page lacks, because a row missing from the page is a row
+    /// the game's lookup cannot find: the configuration sharing window came out blank this way.
     /// </summary>
-    private byte[] FillEmptyCellsFromGame(
-        string sheet,
+    private NativePageBuildResult FillEmptyCellsFromGame(
         string gamePath,
         ExhSchema schema,
+        ExhPage page,
         byte[] rawPage,
         List<string> skipped)
     {
@@ -782,21 +801,21 @@ public sealed class NativePageService : IDisposable
         {
             var game = _dataManager.GameData.GetFile(gamePath);
             if (game is null)
-                return rawPage;
+                return new NativePageBuildResult { Data = rawPage };
 
-            var filled = ExdPageBuilder.FillEmptyCells(rawPage, game.Data, schema);
+            var filled = ExdPageBuilder.FillEmptyCells(rawPage, game.Data, schema, page);
             if (filled.Error is not null)
             {
-                skipped.Add($"{gamePath}: empty cells kept: {filled.Error}");
-                return rawPage;
+                skipped.Add($"{gamePath}: live rows kept: {filled.Error}");
+                return new NativePageBuildResult { Data = rawPage };
             }
 
-            return filled.Data;
+            return filled;
         }
         catch (Exception ex)
         {
-            _log.Debug(ex, "Native pages: could not fill empty cells of {Path}.", gamePath);
-            return rawPage;
+            _log.Debug(ex, "Native pages: could not merge the live page into {Path}.", gamePath);
+            return new NativePageBuildResult { Data = rawPage };
         }
     }
 
@@ -817,6 +836,8 @@ public sealed class NativePageService : IDisposable
     {
         var suffix = schema.PageSuffix(language);
         var prepared = new List<(string Path, byte[] Data)>();
+        var filledCells = 0;
+        var addedRows = 0;
 
         // Read every page before writing any. A missing page falls back to the text route,
         // and a half-written raw set would otherwise be picked up as a complete sheet.
@@ -854,11 +875,13 @@ public sealed class NativePageService : IDisposable
                 }
             }
 
-            // A cell the CN/TC client leaves empty draws nothing in the live client. Keep the
-            // Chinese the raw page has and take the live text for the rest.
-            data = FillEmptyCellsFromGame(rule.Sheet, pagePath, schema, data, skipped);
-
-            prepared.Add((pagePath, data));
+            // A cell the CN/TC client leaves empty draws nothing in the live client, and a row
+            // the CN/TC page lacks cannot be found at all. Keep the Chinese the raw page has and
+            // take the live text for the rest.
+            var merged = FillEmptyCellsFromGame(pagePath, schema, page, data, skipped);
+            filledCells += merged.PatchedCells;
+            addedRows += merged.AddedRows;
+            prepared.Add((pagePath, merged.Data));
         }
 
         foreach (var (path, data) in prepared)
@@ -868,6 +891,15 @@ public sealed class NativePageService : IDisposable
                 skipped.Add($"{path}: raw write failed");
                 return 0;
             }
+        }
+
+        if (filledCells > 0 || addedRows > 0)
+        {
+            _log.Info(
+                "Native pages: {Sheet} took {Rows} row(s) and filled {Cells} cell(s) from the live page.",
+                rule.Sheet,
+                addedRows,
+                filledCells);
         }
 
         return prepared.Count;
