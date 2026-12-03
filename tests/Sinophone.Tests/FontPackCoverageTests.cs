@@ -121,17 +121,33 @@ public class FontPackCoverageTests
             Assert.True(elements.GetArrayLength() > 0, $"{fileName} face {table} has no elements.");
 
             var kind = FontPackCoverage.Classify($"common/font/{table}.fdt");
+            var isAxis = table.StartsWith("axis_", StringComparison.OrdinalIgnoreCase);
+            var hasDirectWrite = false;
+            var hasGamePua = false;
+
             foreach (var element in elements.EnumerateArray())
             {
-                // ElementSourceEnum: 0=Empty, 1=Game, 2=DirectWrite, 3=FreeType, 4=GlyphImages.
-                // Using Game (1) fails without game files and would ship game-owned glyphs.
-                Assert.Equal(2, element.GetProperty("renderer").GetInt32());
-                Assert.Equal(expectedFontName, element.GetProperty("lookup").GetProperty("name").GetString());
-
+                var renderer = element.GetProperty("renderer").GetInt32();
                 var ranges = element.GetProperty("wrapModifiers").GetProperty("codepoints")
                     .EnumerateArray()
                     .Select(static pair => (Start: pair[0].GetInt32(), End: pair[1].GetInt32()))
                     .ToArray();
+
+                // ElementSourceEnum: 0=Empty, 1=Game, 2=DirectWrite, 3=FreeType, 4=GlyphImages.
+                // AXIS_* faces include a Game-renderer element solely for FFXIV's 0xE000-0xE0FF
+                // Private Use Area UI icons (HQ, Gil, party numbers, etc.) so they do not render
+                // as the missing-glyph mark '='. Every other element must use DirectWrite.
+                if (renderer == 1)
+                {
+                    Assert.True(isAxis, $"{fileName} face {table} must not use Game renderer.");
+                    Assert.All(ranges, static r => Assert.True(r.Start >= 0xE000 && r.End <= 0xE0FF));
+                    hasGamePua = true;
+                    continue;
+                }
+
+                Assert.Equal(2, renderer);
+                Assert.Equal(expectedFontName, element.GetProperty("lookup").GetProperty("name").GetString());
+                hasDirectWrite = true;
 
                 if (kind == FontFileKind.TextTable)
                 {
@@ -145,6 +161,10 @@ public class FontPackCoverageTests
                     Assert.DoesNotContain(ranges, static r => r.End >= 0x4E00);
                 }
             }
+
+            Assert.True(hasDirectWrite, $"{fileName} face {table} has no DirectWrite element.");
+            if (isAxis)
+                Assert.True(hasGamePua, $"{fileName} face {table} is missing the 0xE000-0xE0FF game icon element.");
         }
     }
 

@@ -1,8 +1,9 @@
 # Sinophone CJK font pack
 
-This folder builds the font pack the plugin offers as a download. It contains no font data and no
-Square Enix font file. Every glyph comes from **Source Han Sans**, which Adobe publishes under the
-SIL Open Font License 1.1.
+This folder builds the font pack the plugin offers as a download. It contains no font data. Text
+glyphs come from **Source Han Sans**, which Adobe publishes under the SIL Open Font License 1.1;
+the five `AXIS_*` faces also pull FFXIV's 176 Private Use Area UI icons (`U+E000–U+E0FF`, such as
+HQ, Gil, and party numbers) from the local game install so they do not render as `=`.
 
 ## Files
 
