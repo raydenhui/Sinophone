@@ -1,0 +1,123 @@
+<#
+.SYNOPSIS
+    Builds one Sinophone CJK .ttmp2 font pack with Soreepeong's FontEditor.
+
+.DESCRIPTION
+    Windows-only. Opens a FontEditor preset, enables the lobby mapping, and exports a
+    TexTools pack. The font itself is not in this repository; the caller supplies the
+    installed font the preset names.
+
+.PARAMETER FontEditor
+    Path to XivRes.FontGenerator64.exe.
+
+.PARAMETER Preset
+    Path to the FontEditor preset JSON.
+
+.PARAMETER Output
+    Path of the .ttmp2 to write.
+
+.PARAMETER TimeoutMinutes
+    How long to wait for the export.
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory)][string]$FontEditor,
+    [Parameter(Mandatory)][string]$Preset,
+    [Parameter(Mandatory)][string]$Output,
+    [int]$TimeoutMinutes = 15
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+if (-not (Test-Path -LiteralPath $FontEditor -PathType Leaf)) {
+    throw "FontEditor not found: $FontEditor"
+}
+if (-not (Test-Path -LiteralPath $Preset -PathType Leaf)) {
+    throw "Preset not found: $Preset"
+}
+
+$outputDirectory = Split-Path -Parent $Output
+if ($outputDirectory) {
+    New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
+}
+if (Test-Path -LiteralPath $Output) {
+    Remove-Item -LiteralPath $Output -Force
+}
+
+if (-not $PSCmdlet.ShouldProcess($Output, "Export the font pack with FontEditor")) {
+    return
+}
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName Microsoft.VisualBasic
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class FontPackWin32 {
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+"@
+
+$process = Start-Process -FilePath $FontEditor -ArgumentList @('"' + $Preset + '"') -PassThru
+try {
+    $deadline = (Get-Date).AddMinutes(2)
+    do {
+        Start-Sleep -Milliseconds 500
+        $process.Refresh()
+        if ($process.HasExited) {
+            throw "FontEditor exited before opening the preset (exit $($process.ExitCode))."
+        }
+    } while ($process.MainWindowHandle -eq 0 -and (Get-Date) -lt $deadline)
+
+    if ($process.MainWindowHandle -eq 0) {
+        throw "FontEditor did not open a window."
+    }
+
+    # The preset loads asynchronously. Give it time to read the font list.
+    Start-Sleep -Seconds 8
+    $process.Refresh()
+    $hwnd = $process.MainWindowHandle
+
+    # Export > additionally map font_lobby{} to font{}(&M).
+    [FontPackWin32]::SendMessage($hwnd, 0x111, [IntPtr]40176, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Seconds 1
+
+    # Export > .ttmp (compress while packing)(&W).
+    [FontPackWin32]::SendMessage($hwnd, 0x111, [IntPtr]40066, [IntPtr]::Zero) | Out-Null
+
+    # The save dialog starts with the preset name selected. Type the full output path.
+    $saveDeadline = (Get-Date).AddMinutes(1)
+    do {
+        Start-Sleep -Milliseconds 500
+        $process.Refresh()
+    } while (-not $process.MainWindowHandle -and (Get-Date) -lt $saveDeadline)
+
+    [Microsoft.VisualBasic.Interaction]::AppActivate($process.Id) | Out-Null
+    [System.Windows.Forms.SendKeys]::SendWait($Output)
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+
+    $exportDeadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    while (-not (Test-Path -LiteralPath $Output) -and (Get-Date) -lt $exportDeadline) {
+        Start-Sleep -Seconds 2
+        $process.Refresh()
+        if ($process.HasExited) {
+            break
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath $Output)) {
+        throw "FontEditor did not write $Output."
+    }
+
+    $size = [math]::Round((Get-Item -LiteralPath $Output).Length / 1MB, 1)
+    Write-Host "Wrote $Output ($size MiB)."
+}
+finally {
+    if (-not $process.HasExited) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+}
