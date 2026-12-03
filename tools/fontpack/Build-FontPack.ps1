@@ -69,7 +69,11 @@ public static class FontPackWin32 {
     [DllImport("user32.dll")]
     public static extern IntPtr GetMenu(IntPtr hWnd);
     [DllImport("user32.dll")]
+    public static extern IntPtr GetSubMenu(IntPtr hMenu, int nPos);
+    [DllImport("user32.dll")]
     public static extern uint GetMenuState(IntPtr hMenu, uint uId, uint uFlags);
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 }
 "@
 
@@ -169,9 +173,13 @@ try {
         }
     }
 
-    # Export > additionally map font_lobby{} to font{}(&M). Only toggle when unchecked.
+    # Export > additionally map font_lobby{} to font{}(&M).
+    # FontEditor updates checkmarks on WM_INITMENUPOPUP (0x0117), so initialize the Export
+    # submenu before reading GetMenuState; otherwise MF_CHECKED reads 0 and toggles it off.
     $hMenu = [FontPackWin32]::GetMenu($hwnd)
-    $lobbyState = [FontPackWin32]::GetMenuState($hMenu, 40176, 0)
+    $hExportMenu = [FontPackWin32]::GetSubMenu($hMenu, 3)
+    [FontPackWin32]::SendMessage($hwnd, 0x0117, $hExportMenu, [IntPtr]3) | Out-Null
+    $lobbyState = [FontPackWin32]::GetMenuState($hExportMenu, 40176, 0)
     if (($lobbyState -band 0x8) -eq 0) {
         Write-Host "Enabling lobby mapping"
         [FontPackWin32]::PostMessage($hwnd, 0x111, [IntPtr]40176, [IntPtr]::Zero) | Out-Null

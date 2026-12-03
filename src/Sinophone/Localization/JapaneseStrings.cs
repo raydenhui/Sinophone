@@ -27,7 +27,7 @@ internal static class JapaneseStrings
             "ネイティブパックがありません。Sinophone.native.cn.json.gz または " +
             "Sinophone.native.tc.json.gz をプラグイン設定の native フォルダに置いてください。",
         NativeStatus = "ステータス",
-        NativeRestart = "既に読み込まれたページはゲーム再起動後に反映されます。",
+        NativeRestart = "新しい設定を適用するにはゲームを再起動してください。",
         NativeSummary = "{0} シート、{1} ページ。",
         NativeRawTitle = "生のEXDページ",
         NativeRawHint =

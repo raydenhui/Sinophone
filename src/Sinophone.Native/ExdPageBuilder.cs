@@ -61,47 +61,41 @@ public static class ExdPageBuilder
             var raw = ExdFile.Parse(original);
             var game = ExdFile.Parse(gamePage);
 
-            var gameRows = new Dictionary<uint, ExdRow>(game.Rows.Count);
-            foreach (var row in game.Rows)
-                gameRows[row.Key] = row;
-
-            var rawKeys = new HashSet<uint>(raw.Rows.Count);
+            var rawRows = new Dictionary<uint, ExdRow>(raw.Rows.Count);
             foreach (var row in raw.Rows)
-                rawKeys.Add(row.Key);
+                rawRows[row.Key] = row;
 
-            // A live row the raw page lacks. Keep key order so the page table stays sorted; the
-            // raw rows themselves keep their order.
-            var additions = new List<ExdRow>();
-            foreach (var row in game.Rows)
-            {
-                if (!rawKeys.Contains(row.Key))
-                    additions.Add(row);
-            }
-
-            additions.Sort(static (left, right) => left.Key.CompareTo(right.Key));
-
-            var rows = new List<ExdRow>(raw.Rows.Count + additions.Count);
-            var nextAddition = 0;
+            // Follow the live game page's exact row keys and order. A row the raw page lacks
+            // (for example a global-only feature like Configuration Sharing) keeps the live
+            // English row; a CN/TC-only row the live client does not have is dropped so the
+            // merged page always matches the live client's row table.
+            var rows = new List<ExdRow>(game.Rows.Count);
             var filled = 0;
+            var added = 0;
 
-            foreach (var row in raw.Rows)
+            foreach (var gameRow in game.Rows)
             {
-                while (nextAddition < additions.Count && additions[nextAddition].Key < row.Key)
-                    rows.Add(additions[nextAddition++]);
+                if (!rawRows.TryGetValue(gameRow.Key, out var rawRow))
+                {
+                    rows.Add(gameRow);
+                    added++;
+                    continue;
+                }
 
-                rows.Add(FillRow(row, gameRows, schema, ref filled));
+                if (rawRow.SubRowCount != 1 || gameRow.SubRowCount != 1)
+                {
+                    rows.Add(rawRow.SubRowCount == gameRow.SubRowCount ? rawRow : gameRow);
+                    continue;
+                }
+
+                rows.Add(FillRow(rawRow, gameRow, schema, ref filled));
             }
 
-            while (nextAddition < additions.Count)
-                rows.Add(additions[nextAddition++]);
-
-            var added = additions.Count;
-            if (filled == 0 && added == 0)
+            var dropped = raw.Rows.Count > game.Rows.Count - added;
+            if (filled == 0 && added == 0 && !dropped)
                 return new NativePageBuildResult { Data = original, KeptCells = raw.Rows.Count };
 
-            // A merge that does not fit the live page is not safe to serve: the game sizes its
-            // page row resolver from the live EXH. Fail open to the raw page.
-            if (expectedPage is { } expected && !CarriesExpectedPage(rows, expected))
+            if (expectedPage is { } expected && !CarriesExpectedPage(rows, expected, game.Rows))
             {
                 return new NativePageBuildResult
                 {
@@ -131,14 +125,11 @@ public static class ExdPageBuilder
     /// <summary>Fills the empty cells of one raw row from the same row in the live page.</summary>
     private static ExdRow FillRow(
         ExdRow row,
-        IReadOnlyDictionary<uint, ExdRow> game,
+        ExdRow source,
         ExhSchema schema,
         ref int filled)
     {
-        if (row.Payload.Length < schema.FixedSize || !game.TryGetValue(row.Key, out var source))
-            return row;
-
-        if (source.Payload.Length < schema.FixedSize)
+        if (row.Payload.Length < schema.FixedSize || source.Payload.Length < schema.FixedSize)
             return row;
 
         var fixedPart = row.Payload.AsSpan(0, schema.FixedSize).ToArray();
@@ -188,14 +179,20 @@ public static class ExdPageBuilder
         return new ExdRow(row.Key, row.SubRowCount, payload, ExdFile.PaddingFor(payload.Length));
     }
 
-    /// <summary>True when the merged rows fit the page the live EXH promises.</summary>
-    private static bool CarriesExpectedPage(IReadOnlyList<ExdRow> rows, ExhPage page)
+    /// <summary>True when the merged rows fit the live page and EXH range.</summary>
+    private static bool CarriesExpectedPage(
+        IReadOnlyList<ExdRow> rows,
+        ExhPage page,
+        IReadOnlyList<ExdRow> gameRows)
     {
-        if (page.RowCount == 0 || rows.Count != page.RowCount)
+        if (page.RowCount == 0 || rows.Count == 0 || rows.Count != gameRows.Count)
             return false;
 
-        return rows[0].Key == page.StartId
-               && rows[^1].Key == page.StartId + page.RowCount - 1;
+        // Dense pages have rows.Count == page.RowCount; sparse pages (such as Addon) carry fewer
+        // rows within [StartId, StartId + RowCount). Require every key to stay within the EXH
+        // page window and match the live game page's row count.
+        var maxKey = (ulong)page.StartId + page.RowCount - 1;
+        return rows[0].Key >= page.StartId && rows[^1].Key <= maxKey;
     }
 
     public static NativePageBuildResult Patch(
@@ -204,7 +201,8 @@ public static class ExdPageBuilder
         NativeSheet sheet,
         NativePageTextMode mode = NativePageTextMode.Chinese,
         NativeTextEncodeDelegate? encode = null,
-        Func<byte[], bool>? shouldReplace = null)
+        Func<byte[], bool>? shouldReplace = null,
+        IReadOnlySet<string>? bilingualColumns = null)
     {
         byte[] original = originalPage.ToArray();
         encode ??= NativeTextEncoder.TryEncode;
@@ -271,7 +269,10 @@ public static class ExdPageBuilder
                         var csv = values[columnIndex];
                         if (encode(csv, out var encoded, out _))
                         {
-                            if (mode == NativePageTextMode.Bilingual
+                            var useBilingual = mode == NativePageTextMode.Bilingual
+                                               && (bilingualColumns is null
+                                                   || bilingualColumns.Contains(sheet.Columns[columnIndex].Name));
+                            if (useBilingual
                                 && !encoded.AsSpan().SequenceEqual(originalText)
                                 && TryCombine(encoded, originalText, out var combined))
                             {

@@ -26,7 +26,7 @@ internal static class SimplifiedChineseStrings
             "未找到原生数据包。请把 Sinophone.native.cn.json.gz 或 " +
             "Sinophone.native.tc.json.gz 放到插件配置目录的 native 文件夹。",
         NativeStatus = "状态",
-        NativeRestart = "重启游戏后，已经读取过的页面才会应用。",
+        NativeRestart = "请重启游戏以应用新设置。",
         NativeSummary = "{0} 个表格，{1} 个页面。",
         NativeRawTitle = "原始 EXD 页面",
         NativeRawHint =

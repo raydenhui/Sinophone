@@ -125,19 +125,19 @@ internal readonly record struct SettingsSnapshot(
                                   || StoryPages != previous.StoryPages
                                   || PageSensitiveSheets != previous.PageSensitiveSheets
                                   || PageAllSheets != previous.PageAllSheets
-                                  || IsPageMode(TalkMode) != IsPageMode(previous.TalkMode)
-                                  || IsPageMode(BattleTalkMode) != IsPageMode(previous.BattleTalkMode)
-                                  || IsPageMode(ChatBubblesMode) != IsPageMode(previous.ChatBubblesMode)
-                                  || IsPageMode(SelectionMode) != IsPageMode(previous.SelectionMode)
-                                  || IsPageMode(NameplatesMode) != IsPageMode(previous.NameplatesMode)
-                                  || IsPageMode(ItemsMode) != IsPageMode(previous.ItemsMode)
-                                  || IsPageMode(ActionsMode) != IsPageMode(previous.ActionsMode)
-                                  || IsPageMode(MapMode) != IsPageMode(previous.MapMode)
-                                  || IsPageMode(MenusMode) != IsPageMode(previous.MenusMode)
-                                  || NameplatesShowEnglish != previous.NameplatesShowEnglish
-                                  || ItemsShowEnglish != previous.ItemsShowEnglish
-                                  || ActionsShowEnglish != previous.ActionsShowEnglish
-                                  || MapShowEnglish != previous.MapShowEnglish;
+                                  || IsPageMode(TalkMode) != previous.IsPageMode(previous.TalkMode)
+                                  || IsPageMode(BattleTalkMode) != previous.IsPageMode(previous.BattleTalkMode)
+                                  || IsPageMode(ChatBubblesMode) != previous.IsPageMode(previous.ChatBubblesMode)
+                                  || IsPageMode(SelectionMode) != previous.IsPageMode(previous.SelectionMode)
+                                  || IsPageMode(NameplatesMode) != previous.IsPageMode(previous.NameplatesMode)
+                                  || IsPageMode(ItemsMode) != previous.IsPageMode(previous.ItemsMode)
+                                  || IsPageMode(ActionsMode) != previous.IsPageMode(previous.ActionsMode)
+                                  || IsPageMode(MapMode) != previous.IsPageMode(previous.MapMode)
+                                  || IsPageMode(MenusMode) != previous.IsPageMode(previous.MenusMode)
+                                  || (IsPageMode(NameplatesMode) && NameplatesShowEnglish != previous.NameplatesShowEnglish)
+                                  || (IsPageMode(ItemsMode) && ItemsShowEnglish != previous.ItemsShowEnglish)
+                                  || (IsPageMode(ActionsMode) && ActionsShowEnglish != previous.ActionsShowEnglish)
+                                  || (IsPageMode(MapMode) && MapShowEnglish != previous.MapShowEnglish);
 
         return new SettingsChanges(
             StoreReload: storeReload,

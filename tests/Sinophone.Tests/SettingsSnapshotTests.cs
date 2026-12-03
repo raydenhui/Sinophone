@@ -148,6 +148,46 @@ public class SettingsSnapshotTests
     }
 
     [Fact]
+    public void Diff_DoesNotFlagPageSettingsChanged_WhenSwitchingBetweenNonPageModes()
+    {
+        var configuration = new Configuration { NativeUiEnabled = true };
+        configuration.TalkSettings.Mode = DisplayMode.Overlay;
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.TalkSettings.Mode = DisplayMode.InGameText;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.False(changes.PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_FlagsPageSettingsChanged_WhenSwitchingBetweenNativePageAndOtherMode()
+    {
+        var configuration = new Configuration { NativeUiEnabled = true };
+        configuration.TalkSettings.Mode = DisplayMode.NativePage;
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.TalkSettings.Mode = DisplayMode.Overlay;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.True(changes.PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_DoesNotFlagPageSettingsChanged_WhenShowEnglishChangesOutsideNativePage()
+    {
+        var configuration = new Configuration { NativeUiEnabled = true };
+        configuration.ItemNameSettings.Mode = DisplayMode.Overlay;
+        configuration.ItemNameSettings.ShowEnglish = true;
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.ItemNameSettings.ShowEnglish = false;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.False(changes.PageSettingsChanged);
+    }
+
+    [Fact]
     public void Diff_ReportsASharedTranslationChange()
     {
         var changes = Change(configuration => configuration.NativeTextSharesTranslation = true);

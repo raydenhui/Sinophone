@@ -342,4 +342,72 @@ public class ExdPageBuilderTests
         Assert.False(result.Changed);
         Assert.Equal("hello", NativeTestData.ReadString(result.Data, 10, 12, 0));
     }
+
+    [Fact]
+    public void Patch_AppliesBilingualOnlyToListedColumns_KeepingDescriptionChineseOnly()
+    {
+        var pack = NativeTestData.BuildPack(
+            "Item",
+            Columns,
+            new Dictionary<uint, string[]> { [10] = ["亞克特爾天然水", "在亞克特爾樹海採集到的天然水。"] });
+
+        var bilingualColumns = new HashSet<string>(StringComparer.Ordinal) { "Column0" };
+        var result = ExdPageBuilder.Patch(
+            OriginalPage(),
+            Schema(),
+            pack.Sheets["Item"],
+            NativePageTextMode.Bilingual,
+            bilingualColumns: bilingualColumns);
+
+        Assert.True(result.Changed);
+        Assert.Null(result.Error);
+        Assert.Equal("亞克特爾天然水 (hello)", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("在亞克特爾樹海採集到的天然水。", NativeTestData.ReadString(result.Data, 10, 12, 4));
+    }
+
+    [Fact]
+    public void FillEmptyCells_KeepsLiveOnlyRowsAndDropsExtraRawRows_OnSparsePage()
+    {
+        var schema = Schema();
+        var sparsePage = new ExhPage(0, 1000);
+
+        // Live global page has sparse keys 0, 10, 500 (500 = global-only Configuration Sharing).
+        var live = NativeTestData.BuildExd([
+            (0u, NativeTestData.BuildPayload(12, [0, 4], "Title", "Sub"), 0),
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "English", "Fallback"), 0),
+            (500u, NativeTestData.BuildPayload(12, [0, 4], "Configuration Sharing", "Share settings"), 0),
+        ]);
+
+        // Raw CN/TC page has keys 0, 10 (second cell empty), and CN-only extra key 250; lacks 500.
+        var raw = NativeTestData.BuildExd([
+            (0u, NativeTestData.BuildPayload(12, [0, 4], "標題", "副標"), 0),
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "中文", ""), 0),
+            (250u, NativeTestData.BuildPayload(12, [0, 4], "國服獨有", "ignored"), 0),
+        ]);
+
+        var result = ExdPageBuilder.FillEmptyCells(raw, live, schema, sparsePage);
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(1, result.AddedRows);
+        Assert.Equal(1, result.PatchedCells);
+
+        var parsed = ExdFile.Parse(result.Data);
+        Assert.Equal([0u, 10u, 500u], parsed.Rows.Select(static r => r.Key).ToArray());
+        Assert.Equal("標題", NativeTestData.ReadString(result.Data, 0, 12, 0));
+        Assert.Equal("中文", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("Fallback", NativeTestData.ReadString(result.Data, 10, 12, 4));
+        Assert.Equal("Configuration Sharing", NativeTestData.ReadString(result.Data, 500, 12, 0));
+    }
+
+    [Fact]
+    public void FillEmptyCells_FailsOpen_WhenRawPageIsCorrupt()
+    {
+        var corrupt = new byte[] { 1, 2, 3, 4 };
+        var result = ExdPageBuilder.FillEmptyCells(corrupt, OriginalPage(), Schema(), new ExhPage(10, 2));
+
+        Assert.False(result.Changed);
+        Assert.NotNull(result.Error);
+        Assert.Equal(corrupt, result.Data);
+    }
 }
