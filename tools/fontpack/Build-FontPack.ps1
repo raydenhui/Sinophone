@@ -51,6 +51,8 @@ if (-not $PSCmdlet.ShouldProcess($Output, "Export the font pack with FontEditor"
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName Microsoft.VisualBasic
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -89,16 +91,40 @@ try {
     # Export > .ttmp (compress while packing)(&W).
     [FontPackWin32]::SendMessage($hwnd, 0x111, [IntPtr]40066, [IntPtr]::Zero) | Out-Null
 
-    # The save dialog starts with the preset name selected. Type the full output path.
+    # The save dialog starts with the preset name selected. Set the full output path.
     $saveDeadline = (Get-Date).AddMinutes(1)
+    $dialog = $null
     do {
         Start-Sleep -Milliseconds 500
         $process.Refresh()
-    } while (-not $process.MainWindowHandle -and (Get-Date) -lt $saveDeadline)
+        $conditions = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.Condition[]]@(
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id),
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
+            ))
+        $dialog = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+            [System.Windows.Automation.TreeScope]::Children, $conditions)
+    } while (-not $dialog -and (Get-Date) -lt $saveDeadline)
 
-    [Microsoft.VisualBasic.Interaction]::AppActivate($process.Id) | Out-Null
-    [System.Windows.Forms.SendKeys]::SendWait($Output)
+    if (-not $dialog) {
+        throw "FontEditor did not open the save dialog."
+    }
+
+    $editCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Edit)
+    $edit = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+    if (-not $edit) {
+        throw "The save dialog has no file name field."
+    }
+
+    $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $value.SetValue($Output)
+    $edit.SetFocus()
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Write-Host "Saving the pack to $Output"
 
     $exportDeadline = (Get-Date).AddMinutes($TimeoutMinutes)
     while (-not (Test-Path -LiteralPath $Output) -and (Get-Date) -lt $exportDeadline) {
