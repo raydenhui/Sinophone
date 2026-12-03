@@ -4,19 +4,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -29,8 +29,8 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 9.600000381469727,
+          "renderer": 2,
+          "size": 11.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
@@ -39,7 +39,7 @@
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -50,19 +50,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -75,8 +75,8 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 12.0,
+          "renderer": 2,
+          "size": 13.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
@@ -85,7 +85,7 @@
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -96,19 +96,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -118,11 +118,11 @@
               "forceAutohint": false,
               "noAutohint": false,
               "noBitmap": false,
-              "noHinting": false
+              "noHinting": true
             }
           },
-          "renderer": 1,
-          "size": 14.0,
+          "renderer": 2,
+          "size": 15.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
@@ -131,7 +131,7 @@
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -142,19 +142,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -167,8 +167,8 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 18.0,
+          "renderer": 2,
+          "size": 19.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
@@ -177,7 +177,7 @@
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -188,19 +188,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -213,18 +213,18 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 36.0,
+          "renderer": 2,
+          "size": 38.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": -1,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
-            "letterSpacing": 0
+            "horizontalOffset": 2,
+            "letterSpacing": -1
           }
         }
       ],
@@ -234,19 +234,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 300
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -259,17 +259,17 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 16.0,
+          "renderer": 2,
+          "size": 15.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": -1,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -280,19 +280,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 350
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -305,17 +305,17 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 20.0,
+          "renderer": 2,
+          "size": 19.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": -2,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -326,19 +326,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 350
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -351,17 +351,17 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 23.0,
+          "renderer": 2,
+          "size": 22.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": -2,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -372,19 +372,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -397,14 +397,18 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 45.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                43,
+                57
               ]
             ],
             "horizontalOffset": 0,
@@ -418,19 +422,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 350
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -443,17 +447,17 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 46.0,
+          "renderer": 2,
+          "size": 45.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": -4,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 3,
             "letterSpacing": 0
           }
         }
@@ -464,19 +468,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -489,14 +493,18 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 90.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                43,
+                57
               ]
             ],
             "horizontalOffset": 0,
@@ -510,19 +518,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -535,14 +543,26 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 16.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                37,
+                37
+              ],
+              [
+                43,
+                57
+              ],
+              [
+                63,
+                63
               ]
             ],
             "horizontalOffset": 0,
@@ -556,19 +576,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -581,14 +601,26 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 20.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                37,
+                37
+              ],
+              [
+                43,
+                57
+              ],
+              [
+                63,
+                63
               ]
             ],
             "horizontalOffset": 0,
@@ -602,19 +634,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -627,14 +659,26 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 40.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                37,
+                37
+              ],
+              [
+                43,
+                57
+              ],
+              [
+                63,
+                63
               ]
             ],
             "horizontalOffset": 0,
@@ -648,19 +692,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 500
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -673,7 +717,7 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 10.0,
           "wrapModifiers": {
             "baselineShift": 0,
@@ -683,7 +727,7 @@
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -694,19 +738,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 500
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -719,17 +763,17 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 12.0,
+          "renderer": 2,
+          "size": 13.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": 1,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -740,19 +784,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 700
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -765,17 +809,17 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 14.0,
+          "renderer": 2,
+          "size": 15.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": 1,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -786,19 +830,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 700
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -811,17 +855,17 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 18.0,
+          "renderer": 2,
+          "size": 20.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": 1,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
+            "horizontalOffset": 1,
             "letterSpacing": 0
           }
         }
@@ -832,19 +876,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 700
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -857,18 +901,18 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 36.0,
+          "renderer": 2,
+          "size": 40.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": 2,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
-            "letterSpacing": 0
+            "horizontalOffset": 2,
+            "letterSpacing": -2
           }
         }
       ],
@@ -878,19 +922,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -903,10 +947,10 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 18.399999618530273,
+          "renderer": 2,
+          "size": 17.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": -1,
             "codepoints": [
               [
                 0,
@@ -914,7 +958,7 @@
               ]
             ],
             "horizontalOffset": 0,
-            "letterSpacing": 0
+            "letterSpacing": -1
           }
         }
       ],
@@ -924,19 +968,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
-            "weight": 400
+            "weight": 350
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -949,10 +993,10 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 23.0,
+          "renderer": 2,
+          "size": 21.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": -1,
             "codepoints": [
               [
                 0,
@@ -960,7 +1004,7 @@
               ]
             ],
             "horizontalOffset": 0,
-            "letterSpacing": 0
+            "letterSpacing": -1
           }
         }
       ],
@@ -970,19 +1014,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -995,18 +1039,18 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 34.0,
+          "renderer": 2,
+          "size": 32.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": -1,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
-            "letterSpacing": 0
+            "horizontalOffset": 1,
+            "letterSpacing": -1
           }
         }
       ],
@@ -1016,19 +1060,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans TC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -1041,18 +1085,18 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
-          "size": 68.0,
+          "renderer": 2,
+          "size": 63.0,
           "wrapModifiers": {
-            "baselineShift": 0,
+            "baselineShift": -2,
             "codepoints": [
               [
                 0,
                 65534
               ]
             ],
-            "horizontalOffset": 0,
-            "letterSpacing": 0
+            "horizontalOffset": 2,
+            "letterSpacing": -2
           }
         }
       ],
