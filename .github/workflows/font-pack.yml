@@ -82,6 +82,13 @@ jobs:
             -Preset (Join-Path $PWD "tools/fontpack/SinophoneCJK-$variant.json") `
             -Output (Join-Path $env:RUNNER_TEMP "SinophoneCJK-$variant.ttmp2")
 
+      - name: Show the export trace
+        if: always()
+        shell: pwsh
+        run: |
+          $trace = Join-Path $env:RUNNER_TEMP 'fontpack-trace.log'
+          if (Test-Path -LiteralPath $trace) { Get-Content -LiteralPath $trace }
+
       - name: Inspect the pack
         shell: pwsh
         run: |
@@ -94,7 +101,10 @@ jobs:
             Select-Object Name, Length
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: SinophoneCJK-${{ env.FONT_VARIANT }}
-          path: ${{ runner.temp }}/SinophoneCJK-${{ env.FONT_VARIANT }}.ttmp2
-          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/SinophoneCJK-${{ env.FONT_VARIANT }}.ttmp2
+            ${{ runner.temp }}/fontpack-trace.log
+          if-no-files-found: warn

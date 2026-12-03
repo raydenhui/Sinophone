@@ -30,6 +30,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$tracePath = Join-Path $env:RUNNER_TEMP 'fontpack-trace.log'
+Start-Transcript -Path $tracePath -Force | Out-Null
+
 if (-not (Test-Path -LiteralPath $FontEditor -PathType Leaf)) {
     throw "FontEditor not found: $FontEditor"
 }
@@ -195,4 +198,5 @@ finally {
     if (-not $process.HasExited) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
     }
+    Stop-Transcript | Out-Null
 }
