@@ -431,6 +431,18 @@ public sealed partial class ConfigWindow : Window
             ImGui.TextWrapped(_downloadError);
 
         ImGui.TextWrapped(_fontReplacement.Status);
+
+        var selectedPack = shown.Length > 0
+            ? _fontPacks!.FirstOrDefault(pack => string.Equals(pack.Id, shown, StringComparison.Ordinal))
+            : null;
+        if (selectedPack is not null && selectedPack.SmallInGameFamilyList.Count > 0)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
+            ImGui.TextWrapped(string.Format(
+                text.FontPackPartialCoverage,
+                string.Join(", ", selectedPack.SmallInGameFamilyList)));
+            ImGui.PopStyleColor();
+        }
     }
 
     private List<FontPackInfo>? _fontPacks;

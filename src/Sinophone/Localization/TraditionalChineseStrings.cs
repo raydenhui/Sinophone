@@ -152,6 +152,10 @@ internal static class TraditionalChineseStrings
             "它涵蓋對話、視窗標題、分頁標籤、名稱和提示文字。" +
             "字型包下載一次後會像其他字型包一樣供選取。",
         CjkFontLicense = "字型授權（SIL OFL）",
+        FontPackPartialCoverage =
+            "此字型包有部分遊戲內字型族僅含拉丁字元（{0}）。" +
+            "視窗標題、分頁標籤和部分介面文字可能顯示缺字符號。" +
+            "如需完整覆蓋，請下載 Sinophone 中文字型。",
         SectionDisplay = "顯示",
         ShowSpeakerName = "顯示說話者名稱",
         ShowSpeakerNameHint = "中文名稱會和英文名稱一起顯示在括號中。",

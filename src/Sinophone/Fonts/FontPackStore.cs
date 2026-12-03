@@ -2,8 +2,15 @@ using System.Text.Json;
 
 namespace Sinophone.Fonts;
 
-/// <summary>One added font pack: the folder it lives in and the name the settings show.</summary>
-public sealed record FontPackInfo(string Id, string Name, int FileCount);
+/// <summary>One added font pack: the folder it lives in, the name the settings show, and any Latin-only families.</summary>
+public sealed record FontPackInfo(
+    string Id,
+    string Name,
+    int FileCount,
+    IReadOnlyList<string>? SmallInGameFamilies = null)
+{
+    public IReadOnlyList<string> SmallInGameFamilyList => SmallInGameFamilies ?? [];
+}
 
 /// <summary>The outcome of adding or adopting a pack, so the settings can say what went wrong.</summary>
 public sealed record FontPackImport(bool Success, FontPackInfo? Pack, string Message)
@@ -52,8 +59,9 @@ public sealed class FontPackStore
             if (id.StartsWith('.'))
                 continue;
 
-            var fileCount = FontPackFiles.LocalPathsForFolder(directory).Count;
-            packs.Add(new FontPackInfo(id, ReadName(directory) ?? id, fileCount));
+            var files = FontPackFiles.LocalPathsForFolder(directory);
+            var coverage = FontPackCoverage.AnalyzePaths(files);
+            packs.Add(new FontPackInfo(id, ReadName(directory) ?? id, files.Count, coverage.SmallInGameFamilies));
         }
 
         return packs.OrderBy(pack => pack.Name, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -106,10 +114,11 @@ public sealed class FontPackStore
                 return FontPackImport.Failure(extracted.Message);
             }
 
+            var coverage = FontPackCoverage.AnalyzePaths(extracted.LocalPaths);
             WriteName(staging, name);
             Directory.Move(staging, target);
             return FontPackImport.Ok(
-                new FontPackInfo(id, name, extracted.LocalPaths.Count),
+                new FontPackInfo(id, name, extracted.LocalPaths.Count, coverage.SmallInGameFamilies),
                 $"Added {name}: {extracted.LocalPaths.Count} files.");
         }
         catch (Exception ex)
@@ -141,11 +150,12 @@ public sealed class FontPackStore
         var target = Path.Combine(_root, id);
         try
         {
+            var coverage = FontPackCoverage.AnalyzePaths(files);
             Directory.CreateDirectory(_root);
             Directory.Move(folder, target);
             WriteName(target, name);
             return FontPackImport.Ok(
-                new FontPackInfo(id, name, files.Count),
+                new FontPackInfo(id, name, files.Count, coverage.SmallInGameFamilies),
                 $"Added {name}: {files.Count} files.");
         }
         catch (Exception ex)

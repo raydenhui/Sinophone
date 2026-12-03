@@ -9,8 +9,6 @@ namespace Sinophone.FontPackCheck;
 /// </summary>
 internal static class Program
 {
-    private const long CjkTableFloor = 100_000;
-
     public static int Main(string[] args)
     {
         if (args.Length != 1)
@@ -29,29 +27,40 @@ internal static class Program
                 return 1;
             }
 
-            var small = 0;
-            foreach (var (gamePath, localPath) in result.LocalPaths.OrderBy(
-                         pair => pair.Key, StringComparer.OrdinalIgnoreCase))
+            var report = FontPackCoverage.AnalyzePaths(result.LocalPaths);
+            foreach (var file in report.Files)
             {
-                var size = new FileInfo(localPath).Length;
-                var isSmallTable = gamePath.EndsWith(".fdt", StringComparison.OrdinalIgnoreCase)
-                                   && size < CjkTableFloor;
-                if (isSmallTable)
-                    small++;
+                var tag = file.IsSmall
+                    ? "SMALL"
+                    : file.Kind == FontFileKind.DigitTable
+                        ? "num  "
+                        : "ok   ";
 
-                Console.WriteLine(
-                    $"{(isSmallTable ? "SMALL" : "ok   ")} {size,10:N0}  {FontPackFiles.NameOf(gamePath)}");
+                Console.WriteLine($"{tag} {file.Size,10:N0}  {file.FileName}");
             }
 
             Console.WriteLine();
             Console.WriteLine(
-                $"{result.LocalPaths.Count} font files, {small} table(s) below {CjkTableFloor:N0} bytes.");
-            Console.WriteLine(
-                small == 0
-                    ? "Every table is large enough to hold CJK glyphs."
-                    : "A small table is Latin-only or empty. Window titles, tabs, or numbers may draw the missing-glyph mark.");
+                $"{report.Files.Count} font files, {report.SmallTableCount} text table(s) below {FontPackCoverage.CjkTableFloor:N0} bytes.");
 
-            return small == 0 ? 0 : 1;
+            if (report.SmallInGameFamilies.Count > 0)
+            {
+                Console.WriteLine(
+                    $"Latin-only in-game families: {string.Join(", ", report.SmallInGameFamilies)}.");
+            }
+
+            if (report.SmallLobbyFamilies.Count > 0)
+            {
+                Console.WriteLine(
+                    $"Latin-only lobby families: {string.Join(", ", report.SmallLobbyFamilies)}.");
+            }
+
+            Console.WriteLine(
+                !report.HasSmallTables
+                    ? "Every text table is large enough to hold CJK glyphs."
+                    : "A small table is Latin-only or empty. Window titles, tabs, or HUD labels may draw the missing-glyph mark.");
+
+            return report.HasSmallTables ? 1 : 0;
         }
         finally
         {

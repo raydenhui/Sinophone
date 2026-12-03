@@ -321,9 +321,11 @@ A built CJK font pack is checked by hand, on the machine that builds it:
 pwsh -File scripts/Test-FontPack.ps1 -Path <pack>.ttmp2
 ```
 
-The script runs `tools/Sinophone.FontPackCheck`, which uses the plugin's own extractor and fails
-when a font table is too small to hold CJK glyphs. This check is local only; no workflow builds or
-checks a pack. See [tools/fontpack/README.md](../tools/fontpack/README.md).
+The script runs `tools/Sinophone.FontPackCheck`, which uses the plugin's own extractor and
+`FontPackCoverage`. It skips the five digit-only tables (`jupiter_45`, `jupiter_90`,
+`meidinger_16/20/40`) unless they are empty, flags any text table below 100 KB, and prints the
+families left Latin-only. This check is local only; no workflow builds or checks a pack. See
+[tools/fontpack/README.md](../tools/fontpack/README.md).
 
 ### In-game testing
 

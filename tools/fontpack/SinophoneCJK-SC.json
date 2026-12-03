@@ -372,19 +372,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans SC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -397,14 +397,18 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 45.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                43,
+                57
               ]
             ],
             "horizontalOffset": 0,
@@ -464,19 +468,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans SC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -489,14 +493,18 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 90.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                43,
+                57
               ]
             ],
             "horizontalOffset": 0,
@@ -510,19 +518,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans SC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -535,14 +543,26 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 16.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                37,
+                37
+              ],
+              [
+                43,
+                57
+              ],
+              [
+                63,
+                63
               ]
             ],
             "horizontalOffset": 0,
@@ -556,19 +576,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans SC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -581,14 +601,26 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 20.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                37,
+                37
+              ],
+              [
+                43,
+                57
+              ],
+              [
+                63,
+                63
               ]
             ],
             "horizontalOffset": 0,
@@ -602,19 +634,19 @@
     {
       "elements": [
         {
-          "gamma": 1.0,
+          "gamma": 1.399999976158142,
           "lookup": {
             "name": "Source Han Sans SC",
             "stretch": 5,
             "style": 0,
             "weight": 400
           },
-          "mergeMode": 0,
+          "mergeMode": 1,
           "renderSpecific": {
             "directwrite": {
               "gridFitMode": 2,
               "measureMode": 2,
-              "renderMode": 4
+              "renderMode": 5
             },
             "empty": {
               "ascent": 0,
@@ -627,14 +659,26 @@
               "noHinting": false
             }
           },
-          "renderer": 1,
+          "renderer": 2,
           "size": 40.0,
           "wrapModifiers": {
             "baselineShift": 0,
             "codepoints": [
               [
-                0,
-                65534
+                32,
+                33
+              ],
+              [
+                37,
+                37
+              ],
+              [
+                43,
+                57
+              ],
+              [
+                63,
+                63
               ]
             ],
             "horizontalOffset": 0,

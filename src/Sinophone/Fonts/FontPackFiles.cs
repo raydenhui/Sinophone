@@ -59,8 +59,8 @@ public static class FontPackFiles
         => RequiredSet.Contains(Normalize(gamePath));
 
     /// <summary>
-    /// True when a game path is a required font file or an optional lobby font file from a
-    /// global pack.
+    /// True when a game path is a required font file, an extra in-game atlas texture
+    /// (<c>font3.tex</c>..), or an optional lobby font file from a global pack.
     /// </summary>
     public static bool IsSupported(string gamePath)
     {
@@ -68,10 +68,33 @@ public static class FontPackFiles
         if (RequiredSet.Contains(normalized))
             return true;
 
-        return normalized.StartsWith("common/font/", StringComparison.Ordinal)
-               && (normalized.EndsWith("_lobby.fdt", StringComparison.Ordinal)
-                   || (normalized.StartsWith("common/font/font_lobby", StringComparison.Ordinal)
-                       && normalized.EndsWith(".tex", StringComparison.Ordinal)));
+        if (!normalized.StartsWith("common/font/", StringComparison.Ordinal))
+            return false;
+
+        return normalized.EndsWith("_lobby.fdt", StringComparison.Ordinal)
+               || IsNumberedTexture(normalized, "common/font/font")
+               || IsNumberedTexture(normalized, "common/font/font_lobby");
+    }
+
+    private static bool IsNumberedTexture(string normalized, string prefix)
+    {
+        if (!normalized.StartsWith(prefix, StringComparison.Ordinal)
+            || !normalized.EndsWith(".tex", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var digits = normalized.AsSpan(prefix.Length, normalized.Length - prefix.Length - ".tex".Length);
+        if (digits.IsEmpty)
+            return false;
+
+        foreach (var ch in digits)
+        {
+            if (ch is < '0' or > '9')
+                return false;
+        }
+
+        return true;
     }
 
     /// <summary>The file name of a game path, without its folders.</summary>

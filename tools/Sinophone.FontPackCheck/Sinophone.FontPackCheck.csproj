@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\Sinophone\Fonts\FontPackCoverage.cs" Link="FontPackCoverage.cs" />
     <Compile Include="..\..\src\Sinophone\Fonts\FontPackExtractor.cs" Link="FontPackExtractor.cs" />
     <Compile Include="..\..\src\Sinophone\Fonts\FontPackFiles.cs" Link="FontPackFiles.cs" />
   </ItemGroup>

@@ -158,6 +158,10 @@ internal static class JapaneseStrings
             "会話、ウィンドウのタイトル、タブ、名前、ツールチップをカバーします。" +
             "一度ダウンロードすれば、追加したパックと同じように選択できます。",
         CjkFontLicense = "フォントライセンス（SIL OFL）",
+        FontPackPartialCoverage =
+            "このパックはゲーム内の一部フォントファミリーが英数字のみです（{0}）。" +
+            "ウィンドウのタイトル、タブ、一部の HUD 表示に欠字記号が出る場合があります。" +
+            "すべて表示するには Sinophone CJK フォントをダウンロードしてください。",
         SectionDisplay = "表示",
         ShowSpeakerName = "話者名を表示",
         ShowSpeakerNameHint = "中国語名は英語名とともに括弧内に表示されます。",
