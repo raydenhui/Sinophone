@@ -28,15 +28,22 @@ public sealed class NativeRawDataStore : IDisposable
     private readonly object _gate = new();
 
     private Task<RawLoad>? _download;
+    private Task<RawLoad>? _fallbackDownload;
     private string _version = string.Empty;
+    private string _fallbackVersion = string.Empty;
     private NativeRawPageSource? _source;
+    private NativeRawPageSource? _fallbackSource;
     private string _status = "Raw EXD source is not installed.";
     private string? _error;
     private float _progress;
     private DateTime _nextLocalCheck;
+    private DateTime _nextFallbackLocalCheck;
     private string _autoAttemptedForTarget = string.Empty;
     private string _autoCheckedVersion = string.Empty;
     private string _autoCheckedTarget = string.Empty;
+    private string _fallbackAutoAttemptedForTarget = string.Empty;
+    private string _fallbackAutoCheckedVersion = string.Empty;
+    private string _fallbackAutoCheckedTarget = string.Empty;
     private bool _autoSuppressed;
     private ChineseVariant _variant;
     private bool _disposed;
@@ -49,12 +56,17 @@ public sealed class NativeRawDataStore : IDisposable
         _http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Sinophone/native (+https://github.com/raydenhui/Sinophone)");
         _variant = configuration.Variant;
-        _version = ReadInstalledVersion();
+        _version = ReadInstalledVersion(_variant);
+        _fallbackVersion = ReadInstalledVersion(OppositeVariant(_variant));
     }
 
     public NativeRawPageSource? Source => Volatile.Read(ref _source);
 
+    public NativeRawPageSource? FallbackSource => Volatile.Read(ref _fallbackSource);
+
     public string Version => Volatile.Read(ref _version);
+
+    public string FallbackVersion => Volatile.Read(ref _fallbackVersion);
 
     public string Status => Volatile.Read(ref _status);
 
@@ -67,7 +79,7 @@ public sealed class NativeRawDataStore : IDisposable
         get
         {
             lock (_gate)
-                return _download is not null;
+                return _download is not null || _fallbackDownload is not null;
         }
     }
 
@@ -79,29 +91,53 @@ public sealed class NativeRawDataStore : IDisposable
            && (string.Equals(Version, targetVersion, StringComparison.OrdinalIgnoreCase)
                || SameMajorMinor(Version, targetVersion));
 
-    /// <summary>Starts the ixion download. The target version selects the exact release asset.</summary>
+    /// <summary>
+    /// True when the fallback variant's raw pages are loaded. Every sheet is still checked for
+    /// EXH layout compatibility before use, so minor date differences between CN and TC are safe.
+    /// </summary>
+    public bool IsFallbackReady() => _configuration.UseFallbackVariant && FallbackSource is not null;
+
+    /// <summary>Starts the ixion download. Downloads both variants when fallback is enabled.</summary>
     public void StartDownload(string targetVersion)
     {
         if (_disposed || string.IsNullOrWhiteSpace(targetVersion))
             return;
 
         _autoSuppressed = false;
+        var primaryVariant = _variant;
+        var fallbackVariant = OppositeVariant(primaryVariant);
+        var wantFallback = _configuration.UseFallbackVariant;
+
         lock (_gate)
         {
-            if (_download is not null || IsReadyFor(targetVersion))
-                return;
+            if (_download is null && !IsReadyFor(targetVersion))
+            {
+                _error = null;
+                _progress = 0f;
+                _status = $"Downloading raw EXD for {targetVersion}...";
+                var installed = Version;
+                _download = Task.Run(() => Download(targetVersion, latest: false, primaryVariant, installed));
+            }
 
-            _error = null;
-            _progress = 0f;
-            _status = $"Downloading raw EXD for {targetVersion}...";
-            _download = Task.Run(() => Download(targetVersion, latest: false, _variant));
+            if (wantFallback && _fallbackDownload is null && FallbackSource is null)
+            {
+                _error = null;
+                if (_download is null)
+                {
+                    _progress = 0f;
+                    _status = $"Downloading fallback raw EXD ({fallbackVariant})...";
+                }
+
+                var fallbackInstalled = FallbackVersion;
+                _fallbackDownload = Task.Run(() => Download(targetVersion, latest: true, fallbackVariant, fallbackInstalled));
+            }
         }
     }
 
     /// <summary>
-    /// Checks the latest ixion asset for the selected variant and downloads it when it is newer
-    /// than the installed source. The target patch is not a ceiling: a source ahead of the game
-    /// still supplies pages while their layouts match.
+    /// Checks the latest ixion asset for the selected variant (and the fallback variant when
+    /// <see cref="Configuration.UseFallbackVariant"/> is enabled) and downloads it when it is newer
+    /// than the installed source.
     /// </summary>
     public void EnsureAutomaticUpdate(string targetVersion)
     {
@@ -111,38 +147,75 @@ public sealed class NativeRawDataStore : IDisposable
             return;
         }
 
-        var installed = Version;
-        if (string.Equals(installed, _autoCheckedVersion, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(targetVersion, _autoCheckedTarget, StringComparison.OrdinalIgnoreCase))
+        EnsureVariantAutomaticUpdate(targetVersion, isFallback: false);
+        if (_configuration.UseFallbackVariant)
+            EnsureVariantAutomaticUpdate(targetVersion, isFallback: true);
+    }
+
+    private void EnsureVariantAutomaticUpdate(string targetVersion, bool isFallback)
+    {
+        var variant = isFallback ? OppositeVariant(_variant) : _variant;
+        var installed = isFallback ? FallbackVersion : Version;
+        var checkedVersion = isFallback ? _fallbackAutoCheckedVersion : _autoCheckedVersion;
+        var checkedTarget = isFallback ? _fallbackAutoCheckedTarget : _autoCheckedTarget;
+
+        if (string.Equals(installed, checkedVersion, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(targetVersion, checkedTarget, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        _autoCheckedVersion = installed;
-        _autoCheckedTarget = targetVersion;
+        if (isFallback)
+        {
+            _fallbackAutoCheckedVersion = installed;
+            _fallbackAutoCheckedTarget = targetVersion;
+        }
+        else
+        {
+            _autoCheckedVersion = installed;
+            _autoCheckedTarget = targetVersion;
+        }
 
         lock (_gate)
         {
-            if (_download is not null)
+            if (isFallback ? _fallbackDownload is not null : _download is not null)
                 return;
 
             var attempt = targetVersion + "|" + installed;
-            if (string.Equals(_autoAttemptedForTarget, attempt, StringComparison.Ordinal))
+            var lastAttempt = isFallback ? _fallbackAutoAttemptedForTarget : _autoAttemptedForTarget;
+            if (string.Equals(lastAttempt, attempt, StringComparison.Ordinal))
                 return;
 
-            _autoAttemptedForTarget = attempt;
+            if (isFallback)
+                _fallbackAutoAttemptedForTarget = attempt;
+            else
+                _autoAttemptedForTarget = attempt;
+
             _error = null;
-            _progress = 0f;
-            _status = $"Checking the latest raw EXD for target {targetVersion}...";
+            if (!isFallback || _download is null)
+            {
+                _progress = 0f;
+                _status = isFallback
+                    ? $"Checking the latest fallback raw EXD ({variant})..."
+                    : $"Checking the latest raw EXD for target {targetVersion}...";
+            }
+
             _log.Info(
-                "Raw EXD: installed source {Installed} is older than game {Target}; updating.",
+                "Raw EXD ({Role}): installed {Variant} source {Installed}; checking latest for game {Target}.",
+                isFallback ? "fallback" : "primary",
+                variant,
                 installed.Length == 0 ? "(none)" : installed,
                 targetVersion);
-            _download = Task.Run(() => Download(targetVersion, latest: true, _variant));
+
+            var task = Task.Run(() => Download(targetVersion, latest: true, variant, installed));
+            if (isFallback)
+                _fallbackDownload = task;
+            else
+                _download = task;
         }
     }
 
-    /// <summary>Applies a finished download and loads a locally placed archive.</summary>
+    /// <summary>Applies finished downloads and loads locally placed archives.</summary>
     public void Poll(string targetVersion)
     {
         if (_disposed)
@@ -152,89 +225,194 @@ public sealed class NativeRawDataStore : IDisposable
         {
             _variant = _configuration.Variant;
             DisposeSource();
-            _version = ReadInstalledVersion();
+            DisposeFallbackSource();
+            _version = ReadInstalledVersion(_variant);
+            _fallbackVersion = ReadInstalledVersion(OppositeVariant(_variant));
             _autoAttemptedForTarget = string.Empty;
             _autoCheckedVersion = string.Empty;
             _autoCheckedTarget = string.Empty;
+            _fallbackAutoAttemptedForTarget = string.Empty;
+            _fallbackAutoCheckedVersion = string.Empty;
+            _fallbackAutoCheckedTarget = string.Empty;
+            _nextLocalCheck = DateTime.MinValue;
+            _nextFallbackLocalCheck = DateTime.MinValue;
             _status = "Raw EXD source variant changed.";
         }
 
+        if (!_configuration.UseFallbackVariant && FallbackSource is not null)
+        {
+            DisposeFallbackSource();
+            RefreshReadyStatus(targetVersion);
+        }
+
         RawLoad? result = null;
+        RawLoad? fallbackResult = null;
         lock (_gate)
         {
             if (_download is { IsCompleted: true })
             {
                 result = _download.IsCompletedSuccessfully
                     ? _download.Result
-                    : new RawLoad(null, string.Empty, _download.Exception?.GetBaseException().Message ?? "download failed");
+                    : new RawLoad(null, string.Empty, _download.Exception?.GetBaseException().Message ?? "download failed") { Variant = _variant };
                 _download = null;
+            }
+
+            if (_fallbackDownload is { IsCompleted: true })
+            {
+                var fbVariant = OppositeVariant(_variant);
+                fallbackResult = _fallbackDownload.IsCompletedSuccessfully
+                    ? _fallbackDownload.Result
+                    : new RawLoad(null, string.Empty, _fallbackDownload.Exception?.GetBaseException().Message ?? "download failed") { Variant = fbVariant };
+                _fallbackDownload = null;
             }
         }
 
         // A variant switch during the download must not install the old variant's pages.
         if (result is not null && result.Variant != _variant)
+        {
+            result.Source?.Dispose();
             result = null;
+        }
+
+        if (fallbackResult is not null && (fallbackResult.Variant != OppositeVariant(_variant) || !_configuration.UseFallbackVariant))
+        {
+            fallbackResult.Source?.Dispose();
+            fallbackResult = null;
+        }
 
         if (result is not null)
-        {
-            _progress = 1f;
-            if (result.NoChange)
-            {
-                _error = null;
-                _status = $"Raw EXD {result.Version} is already the latest available.";
-                _autoAttemptedForTarget = targetVersion + "|" + result.Version;
-                _autoCheckedVersion = result.Version;
-                _autoCheckedTarget = targetVersion;
-                if (Source is null)
-                    _nextLocalCheck = DateTime.MinValue;
-            }
-            else if (result.Source is null)
-            {
-                if (result.Auto && Source is not null)
-                {
-                    // A failed update check must not hide a source that is already loaded.
-                    _error = null;
-                    _status = $"Raw EXD {Version} is ready. Latest check failed: {result.Error}";
-                    _log.Warning("Raw EXD: latest check failed: {Error}", result.Error);
-                }
-                else
-                {
-                    _error = result.Error;
-                    _status = $"Raw EXD download failed: {result.Error}";
-                    _log.Warning("Raw EXD: {Error}", result.Error);
-                }
-            }
-            else
-            {
-                DisposeSource();
-                Volatile.Write(ref _source, result.Source);
-                Volatile.Write(ref _version, result.Version);
-                _error = null;
-                _autoAttemptedForTarget = targetVersion + "|" + result.Version;
-                _autoCheckedVersion = result.Version;
-                _autoCheckedTarget = targetVersion;
-                _status = string.Equals(result.Version, targetVersion, StringComparison.OrdinalIgnoreCase)
-                    ? $"Raw EXD {result.Version} is ready."
-                    : $"Raw EXD {result.Version} is installed for target {targetVersion}; each sheet is checked before use.";
-                _log.Info("Raw EXD: {Status}", _status);
-            }
-        }
+            ApplyPrimaryResult(result, targetVersion);
+
+        if (fallbackResult is not null)
+            ApplyFallbackResult(fallbackResult, targetVersion);
 
         // A user may have placed an extracted archive in the config folder. Check at most every
         // five seconds so a missing raw source does not touch version.txt every frame.
         if (Source is null && DateTime.UtcNow >= _nextLocalCheck)
         {
             _nextLocalCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-            if (IsInstalledFor(targetVersion))
-                LoadLocal();
+            if (IsInstalledFor(targetVersion, _variant))
+                LoadLocal(targetVersion);
+        }
+
+        if (_configuration.UseFallbackVariant && FallbackSource is null && DateTime.UtcNow >= _nextFallbackLocalCheck)
+        {
+            _nextFallbackLocalCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            var fallbackVariant = OppositeVariant(_variant);
+            if (RequiredFilesExist(fallbackVariant) && ReadInstalledVersion(fallbackVariant).Length > 0)
+                LoadFallbackLocal(targetVersion);
         }
     }
 
-    /// <summary>Removes the installed raw archive. The text pack is left alone.</summary>
+    private void ApplyPrimaryResult(RawLoad result, string targetVersion)
+    {
+        _progress = 1f;
+        if (result.NoChange)
+        {
+            _error = null;
+            _autoAttemptedForTarget = targetVersion + "|" + result.Version;
+            _autoCheckedVersion = result.Version;
+            _autoCheckedTarget = targetVersion;
+            if (Source is null)
+                _nextLocalCheck = DateTime.MinValue;
+            RefreshReadyStatus(targetVersion, $"Raw EXD {result.Version} is already the latest available.");
+            return;
+        }
+
+        if (result.Source is null)
+        {
+            if (result.Auto && Source is not null)
+            {
+                _error = null;
+                _status = $"Raw EXD {Version} is ready. Latest check failed: {result.Error}";
+                _log.Warning("Raw EXD: latest check failed: {Error}", result.Error);
+            }
+            else
+            {
+                _error = result.Error;
+                _status = $"Raw EXD download failed: {result.Error}";
+                _log.Warning("Raw EXD: {Error}", result.Error);
+            }
+
+            return;
+        }
+
+        DisposeSource();
+        Volatile.Write(ref _source, result.Source);
+        Volatile.Write(ref _version, result.Version);
+        _error = null;
+        _autoAttemptedForTarget = targetVersion + "|" + result.Version;
+        _autoCheckedVersion = result.Version;
+        _autoCheckedTarget = targetVersion;
+        RefreshReadyStatus(targetVersion);
+        _log.Info("Raw EXD: {Status}", _status);
+    }
+
+    private void ApplyFallbackResult(RawLoad result, string targetVersion)
+    {
+        if (result.NoChange)
+        {
+            _fallbackAutoAttemptedForTarget = targetVersion + "|" + result.Version;
+            _fallbackAutoCheckedVersion = result.Version;
+            _fallbackAutoCheckedTarget = targetVersion;
+            if (FallbackSource is null)
+                _nextFallbackLocalCheck = DateTime.MinValue;
+            RefreshReadyStatus(targetVersion);
+            return;
+        }
+
+        if (result.Source is null)
+        {
+            _log.Warning("Raw EXD (fallback): {Error}", result.Error);
+            if (Source is null)
+                _status = $"Fallback raw EXD download failed: {result.Error}";
+            return;
+        }
+
+        DisposeFallbackSource();
+        Volatile.Write(ref _fallbackSource, result.Source);
+        Volatile.Write(ref _fallbackVersion, result.Version);
+        _fallbackAutoAttemptedForTarget = targetVersion + "|" + result.Version;
+        _fallbackAutoCheckedVersion = result.Version;
+        _fallbackAutoCheckedTarget = targetVersion;
+        RefreshReadyStatus(targetVersion);
+        _log.Info("Raw EXD (fallback): {Version} is ready.", result.Version);
+    }
+
+    private void RefreshReadyStatus(string targetVersion, string? fallbackMessage = null)
+    {
+        var primary = Version;
+        var fallback = _configuration.UseFallbackVariant && FallbackSource is not null
+            ? FallbackVersion
+            : string.Empty;
+
+        if (Source is not null)
+        {
+            var baseStatus = string.Equals(primary, targetVersion, StringComparison.OrdinalIgnoreCase)
+                ? $"Raw EXD {primary} is ready."
+                : $"Raw EXD {primary} is installed for target {targetVersion}; each sheet is checked before use.";
+            _status = fallback.Length > 0
+                ? $"{baseStatus} Fallback raw EXD {fallback} is ready."
+                : baseStatus;
+            return;
+        }
+
+        if (fallback.Length > 0)
+        {
+            _status = $"Fallback raw EXD {fallback} is ready.";
+            return;
+        }
+
+        if (fallbackMessage is not null)
+            _status = fallbackMessage;
+    }
+
+    /// <summary>Removes the installed raw archives. The text pack is left alone.</summary>
     public void Clear()
     {
         _autoSuppressed = true;
         DisposeSource();
+        DisposeFallbackSource();
         try
         {
             if (Directory.Exists(_directory))
@@ -247,16 +425,17 @@ public sealed class NativeRawDataStore : IDisposable
         }
 
         _version = string.Empty;
+        _fallbackVersion = string.Empty;
         _error = null;
         _status = "Raw EXD source removed.";
     }
 
-    private void LoadLocal()
+    private void LoadLocal(string targetVersion)
     {
         try
         {
             var root = VariantRoot(_variant);
-            var installedVersion = ReadInstalledVersion();
+            var installedVersion = ReadInstalledVersion(_variant);
             var source = new NativeRawPageSource(
                 Path.Combine(root, "sqpack"),
                 LanguageSuffix(_variant));
@@ -264,7 +443,7 @@ public sealed class NativeRawDataStore : IDisposable
             Volatile.Write(ref _source, source);
             Volatile.Write(ref _version, installedVersion);
             _error = null;
-            _status = $"Raw EXD {installedVersion} is ready.";
+            RefreshReadyStatus(targetVersion);
             _log.Info("Raw EXD: loaded the local archive at {Root}.", root);
         }
         catch (Exception ex)
@@ -274,7 +453,29 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    private RawLoad Download(string targetVersion, bool latest, ChineseVariant variant)
+    private void LoadFallbackLocal(string targetVersion)
+    {
+        try
+        {
+            var fallbackVariant = OppositeVariant(_variant);
+            var root = VariantRoot(fallbackVariant);
+            var installedVersion = ReadInstalledVersion(fallbackVariant);
+            var source = new NativeRawPageSource(
+                Path.Combine(root, "sqpack"),
+                LanguageSuffix(fallbackVariant));
+            DisposeFallbackSource();
+            Volatile.Write(ref _fallbackSource, source);
+            Volatile.Write(ref _fallbackVersion, installedVersion);
+            RefreshReadyStatus(targetVersion);
+            _log.Info("Raw EXD (fallback): loaded the local archive at {Root}.", root);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Raw EXD (fallback): could not load local archive.");
+        }
+    }
+
+    private RawLoad Download(string targetVersion, bool latest, ChineseVariant variant, string installedVersion)
     {
         var temporaryZip = Path.Combine(_directory, $"{variant}.zip");
         var temporaryRoot = Path.Combine(_directory, $"{variant}.tmp");
@@ -282,7 +483,6 @@ public sealed class NativeRawDataStore : IDisposable
         try
         {
             Directory.CreateDirectory(_directory);
-            var installedVersion = Version;
             var asset = FindAssetAsync(targetVersion, latest, variant).GetAwaiter().GetResult();
             if (asset is null)
                 return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.") { Auto = latest, Variant = variant };
@@ -433,10 +633,10 @@ public sealed class NativeRawDataStore : IDisposable
         return version;
     }
 
-    private bool IsInstalledFor(string targetVersion)
+    private bool IsInstalledFor(string targetVersion, ChineseVariant variant)
     {
-        var installed = ReadInstalledVersion();
-        return RequiredFilesExist()
+        var installed = ReadInstalledVersion(variant);
+        return RequiredFilesExist(variant)
                && (string.Equals(installed, targetVersion, StringComparison.OrdinalIgnoreCase)
                    || SameMajorMinor(installed, targetVersion));
     }
@@ -449,9 +649,9 @@ public sealed class NativeRawDataStore : IDisposable
                && File.Exists(Path.Combine(directory, "0a0000.win32.index2"));
     }
 
-    private string ReadInstalledVersion()
+    private string ReadInstalledVersion(ChineseVariant variant)
     {
-        var path = Path.Combine(VariantRoot(_variant), "version.txt");
+        var path = Path.Combine(VariantRoot(variant), "version.txt");
         try
         {
             return File.Exists(path) ? File.ReadAllText(path).Trim() : string.Empty;
@@ -465,12 +665,21 @@ public sealed class NativeRawDataStore : IDisposable
     private string VariantRoot(ChineseVariant variant)
         => Path.Combine(_directory, variant == ChineseVariant.Traditional ? "tc" : "cn");
 
+    internal static ChineseVariant OppositeVariant(ChineseVariant variant)
+        => variant == ChineseVariant.Traditional ? ChineseVariant.Simplified : ChineseVariant.Traditional;
+
     private static string LanguageSuffix(ChineseVariant variant)
         => variant == ChineseVariant.Traditional ? "tc" : "chs";
 
     private void DisposeSource()
     {
         var source = Interlocked.Exchange(ref _source, null);
+        source?.Dispose();
+    }
+
+    private void DisposeFallbackSource()
+    {
+        var source = Interlocked.Exchange(ref _fallbackSource, null);
         source?.Dispose();
     }
 
@@ -507,9 +716,11 @@ public sealed class NativeRawDataStore : IDisposable
         lock (_gate)
         {
             _download = null;
+            _fallbackDownload = null;
         }
 
         DisposeSource();
+        DisposeFallbackSource();
         _http.Dispose();
     }
 

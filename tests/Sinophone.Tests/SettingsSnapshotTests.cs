@@ -188,6 +188,30 @@ public class SettingsSnapshotTests
     }
 
     [Fact]
+    public void Diff_FlagsPageSettingsChanged_WhenUseFallbackVariantChangesWithNativeUiOn()
+    {
+        var configuration = new Configuration { NativeUiEnabled = true, UseFallbackVariant = false };
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.UseFallbackVariant = true;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.True(changes.PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_DoesNotFlagPageSettingsChanged_WhenUseFallbackVariantChangesWithNativeUiOff()
+    {
+        var configuration = new Configuration { NativeUiEnabled = false, PageAllSheets = false, UseFallbackVariant = false };
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.UseFallbackVariant = true;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.False(changes.PageSettingsChanged);
+    }
+
+    [Fact]
     public void Diff_ReportsASharedTranslationChange()
     {
         var changes = Change(configuration => configuration.NativeTextSharesTranslation = true);

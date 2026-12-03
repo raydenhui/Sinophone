@@ -122,6 +122,249 @@ public static class ExdPageBuilder
         }
     }
 
+    /// <summary>
+    /// Converts every literal UTF-8 text span in a raw fallback page (for example CN raw EXD when
+    /// the user selected Traditional Chinese) while keeping every SeString macro untouched.
+    /// </summary>
+    public static NativePageBuildResult ConvertRawPage(
+        ReadOnlySpan<byte> rawPage,
+        ExhSchema schema,
+        Func<string, string> convert)
+    {
+        byte[] original = rawPage.ToArray();
+        try
+        {
+            var parsed = ExdFile.Parse(original);
+            var rows = new List<ExdRow>(parsed.Rows.Count);
+            var convertedCells = 0;
+
+            foreach (var row in parsed.Rows)
+            {
+                if (row.SubRowCount != 1 || row.Payload.Length < schema.FixedSize)
+                {
+                    rows.Add(row);
+                    continue;
+                }
+
+                rows.Add(ConvertRow(row, schema, convert, ref convertedCells));
+            }
+
+            if (convertedCells == 0)
+                return new NativePageBuildResult { Data = original, KeptCells = parsed.Rows.Count };
+
+            var built = new ExdFile(rows).Build();
+            ExdFile.Parse(built);
+            return new NativePageBuildResult
+            {
+                Data = built,
+                Changed = true,
+                PatchedCells = convertedCells,
+            };
+        }
+        catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+        {
+            return new NativePageBuildResult { Data = original, Error = ex.Message };
+        }
+    }
+
+    /// <summary>
+    /// Fills untranslated or empty cells (and missing rows) in a primary raw page from the other
+    /// Chinese variant's raw page, converting the fallback's literal text with
+    /// <paramref name="convertFallback"/> while preserving SeString macros byte for byte.
+    /// </summary>
+    public static NativePageBuildResult MergeFallbackRaw(
+        ReadOnlySpan<byte> primaryRawPage,
+        ReadOnlySpan<byte> fallbackRawPage,
+        ExhSchema schema,
+        Func<string, string> convertFallback)
+    {
+        byte[] original = primaryRawPage.ToArray();
+        try
+        {
+            var primary = ExdFile.Parse(original);
+            var fallback = ExdFile.Parse(fallbackRawPage);
+
+            var fallbackRows = new Dictionary<uint, ExdRow>(fallback.Rows.Count);
+            foreach (var row in fallback.Rows)
+                fallbackRows[row.Key] = row;
+
+            var primaryKeys = new HashSet<uint>(primary.Rows.Count);
+            foreach (var row in primary.Rows)
+                primaryKeys.Add(row.Key);
+
+            var additions = new List<ExdRow>();
+            var convertedAddedCells = 0;
+            foreach (var row in fallback.Rows)
+            {
+                if (primaryKeys.Contains(row.Key))
+                    continue;
+
+                if (row.SubRowCount == 1 && row.Payload.Length >= schema.FixedSize)
+                    additions.Add(ConvertRow(row, schema, convertFallback, ref convertedAddedCells));
+                else
+                    additions.Add(row);
+            }
+
+            additions.Sort(static (left, right) => left.Key.CompareTo(right.Key));
+
+            var rows = new List<ExdRow>(primary.Rows.Count + additions.Count);
+            var nextAddition = 0;
+            var filled = 0;
+
+            foreach (var row in primary.Rows)
+            {
+                while (nextAddition < additions.Count && additions[nextAddition].Key < row.Key)
+                    rows.Add(additions[nextAddition++]);
+
+                if (row.SubRowCount == 1
+                    && fallbackRows.TryGetValue(row.Key, out var fallbackRow)
+                    && fallbackRow.SubRowCount == 1)
+                {
+                    rows.Add(FillRowFromFallbackRaw(row, fallbackRow, schema, convertFallback, ref filled));
+                }
+                else
+                {
+                    rows.Add(row);
+                }
+            }
+
+            while (nextAddition < additions.Count)
+                rows.Add(additions[nextAddition++]);
+
+            var added = additions.Count;
+            if (filled == 0 && added == 0)
+                return new NativePageBuildResult { Data = original, KeptCells = primary.Rows.Count };
+
+            var built = new ExdFile(rows).Build();
+            ExdFile.Parse(built);
+            return new NativePageBuildResult
+            {
+                Data = built,
+                Changed = true,
+                PatchedCells = filled,
+                AddedRows = added,
+            };
+        }
+        catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+        {
+            return new NativePageBuildResult { Data = original, Error = ex.Message };
+        }
+    }
+
+    private static ExdRow ConvertRow(
+        ExdRow row,
+        ExhSchema schema,
+        Func<string, string> convert,
+        ref int convertedCells)
+    {
+        var fixedPart = row.Payload.AsSpan(0, schema.FixedSize).ToArray();
+        var pool = row.Payload.AsSpan(schema.FixedSize);
+        var targetPool = new List<byte>(pool.Length);
+        var changed = false;
+
+        foreach (var column in schema.StringColumns)
+        {
+            var pointer = BigEndian.UInt32(fixedPart, column.Offset);
+            if (pointer > pool.Length)
+                throw new NativeFormatException($"Row {row.Key} has a string pointer outside its pool.");
+
+            var terminator = pool[(int)pointer..].IndexOf((byte)0);
+            if (terminator < 0)
+                throw new NativeFormatException($"Row {row.Key} has an unterminated string.");
+
+            var originalText = pool.Slice((int)pointer, terminator);
+            byte[] replacement;
+            if (originalText.Length > 0)
+            {
+                replacement = NativeTextScript.ConvertLiterals(originalText, convert);
+                if (!replacement.AsSpan().SequenceEqual(originalText))
+                {
+                    changed = true;
+                    convertedCells++;
+                }
+            }
+            else
+            {
+                replacement = [];
+            }
+
+            BigEndian.WriteUInt32(fixedPart, column.Offset, (uint)targetPool.Count);
+            targetPool.AddRange(replacement);
+            targetPool.Add(0);
+        }
+
+        if (!changed)
+            return row;
+
+        var payload = new byte[fixedPart.Length + targetPool.Count];
+        fixedPart.CopyTo(payload, 0);
+        targetPool.CopyTo(payload, fixedPart.Length);
+        return new ExdRow(row.Key, row.SubRowCount, payload, ExdFile.PaddingFor(payload.Length));
+    }
+
+    private static ExdRow FillRowFromFallbackRaw(
+        ExdRow row,
+        ExdRow fallback,
+        ExhSchema schema,
+        Func<string, string> convertFallback,
+        ref int filled)
+    {
+        if (row.Payload.Length < schema.FixedSize || fallback.Payload.Length < schema.FixedSize)
+            return row;
+
+        var fixedPart = row.Payload.AsSpan(0, schema.FixedSize).ToArray();
+        var fallbackFixed = fallback.Payload.AsSpan(0, schema.FixedSize);
+        var pool = row.Payload.AsSpan(schema.FixedSize);
+        var fallbackPool = fallback.Payload.AsSpan(schema.FixedSize);
+        var targetPool = new List<byte>(pool.Length);
+        var changed = false;
+
+        foreach (var column in schema.StringColumns)
+        {
+            var pointer = BigEndian.UInt32(fixedPart, column.Offset);
+            if (pointer > pool.Length)
+                throw new NativeFormatException($"Row {row.Key} has a string pointer outside its pool.");
+
+            var terminator = pool[(int)pointer..].IndexOf((byte)0);
+            if (terminator < 0)
+                throw new NativeFormatException($"Row {row.Key} has an unterminated string.");
+
+            var primaryText = pool.Slice((int)pointer, terminator);
+            byte[] replacement = primaryText.ToArray();
+
+            if (NativeTextScript.IsProbablyUntranslated(primaryText))
+            {
+                var fallbackPointer = BigEndian.UInt32(fallbackFixed, column.Offset);
+                if (fallbackPointer < fallbackPool.Length)
+                {
+                    var fallbackEnd = fallbackPool[(int)fallbackPointer..].IndexOf((byte)0);
+                    if (fallbackEnd > 0)
+                    {
+                        var fallbackText = fallbackPool.Slice((int)fallbackPointer, fallbackEnd);
+                        if (!NativeTextScript.IsProbablyUntranslated(fallbackText))
+                        {
+                            replacement = NativeTextScript.ConvertLiterals(fallbackText, convertFallback);
+                            changed = true;
+                            filled++;
+                        }
+                    }
+                }
+            }
+
+            BigEndian.WriteUInt32(fixedPart, column.Offset, (uint)targetPool.Count);
+            targetPool.AddRange(replacement);
+            targetPool.Add(0);
+        }
+
+        if (!changed)
+            return row;
+
+        var payload = new byte[fixedPart.Length + targetPool.Count];
+        fixedPart.CopyTo(payload, 0);
+        targetPool.CopyTo(payload, fixedPart.Length);
+        return new ExdRow(row.Key, row.SubRowCount, payload, ExdFile.PaddingFor(payload.Length));
+    }
+
     /// <summary>Fills the empty cells of one raw row from the same row in the live page.</summary>
     private static ExdRow FillRow(
         ExdRow row,

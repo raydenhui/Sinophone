@@ -35,6 +35,91 @@ public static class NativeTextScript
         return !hasHan || hasKana;
     }
 
+    /// <summary>
+    /// Converts every literal UTF-8 text span in a raw SeString using <paramref name="convert"/>
+    /// while preserving all binary macro chunks (<c>0x02..0x03</c>) byte for byte. Fails open by
+    /// returning the original bytes when the input is not a valid SeString or contains invalid UTF-8.
+    /// </summary>
+    public static byte[] ConvertLiterals(ReadOnlySpan<byte> data, Func<string, string> convert)
+    {
+        if (data.IsEmpty || !NativeSeString.TryValidate(data, out _))
+            return data.ToArray();
+
+        var output = new List<byte>(data.Length);
+        var changed = false;
+        var position = 0;
+
+        while (position < data.Length)
+        {
+            var marker = data[position..].IndexOf((byte)0x02);
+            if (marker < 0)
+            {
+                if (!AppendConvertedLiteral(output, data[position..], convert, ref changed))
+                    return data.ToArray();
+
+                break;
+            }
+
+            if (!AppendConvertedLiteral(output, data[position..(position + marker)], convert, ref changed))
+                return data.ToArray();
+
+            position += marker;
+            if (!NativeSeString.TryReadPackedUInt(data, position + 2, out var length, out var bodyStart))
+                return data.ToArray();
+
+            var end = bodyStart + length;
+            if (end >= data.Length || data[end] != 0x03)
+                return data.ToArray();
+
+            for (var i = position; i <= end; i++)
+                output.Add(data[i]);
+
+            position = end + 1;
+        }
+
+        if (!changed)
+            return data.ToArray();
+
+        var result = output.ToArray();
+        return NativeSeString.TryValidate(result, out _) ? result : data.ToArray();
+    }
+
+    private static bool AppendConvertedLiteral(
+        List<byte> output,
+        ReadOnlySpan<byte> bytes,
+        Func<string, string> convert,
+        ref bool changed)
+    {
+        if (bytes.Length == 0)
+            return true;
+
+        string decoded;
+        try
+        {
+            decoded = StrictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+
+        var converted = convert(decoded);
+        if (converted.Contains('\0'))
+            return false;
+
+        if (string.Equals(converted, decoded, StringComparison.Ordinal))
+        {
+            for (var i = 0; i < bytes.Length; i++)
+                output.Add(bytes[i]);
+            return true;
+        }
+
+        var encoded = StrictUtf8.GetBytes(converted);
+        output.AddRange(encoded);
+        changed = true;
+        return true;
+    }
+
     private static bool TryReadLiterals(ReadOnlySpan<byte> data, out string text)
     {
         text = string.Empty;

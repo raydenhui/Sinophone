@@ -61,6 +61,8 @@ public sealed partial class ConfigWindow
 
         if (!string.IsNullOrEmpty(raw.Version))
             ImGui.TextDisabled(string.Format(text.NativeRawVersion, raw.Version));
+        if (_configuration.UseFallbackVariant && !string.IsNullOrEmpty(raw.FallbackVersion))
+            ImGui.TextDisabled($"Fallback: {raw.FallbackVersion}");
         if (raw.Error is not null)
             ImGui.TextColored(ErrorColor, raw.Error);
 

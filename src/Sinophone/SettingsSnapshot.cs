@@ -125,6 +125,7 @@ internal readonly record struct SettingsSnapshot(
                                   || StoryPages != previous.StoryPages
                                   || PageSensitiveSheets != previous.PageSensitiveSheets
                                   || PageAllSheets != previous.PageAllSheets
+                                  || ((NativeUiEnabled || PageAllSheets) && UseFallbackVariant != previous.UseFallbackVariant)
                                   || IsPageMode(TalkMode) != previous.IsPageMode(previous.TalkMode)
                                   || IsPageMode(BattleTalkMode) != previous.IsPageMode(previous.BattleTalkMode)
                                   || IsPageMode(ChatBubblesMode) != previous.IsPageMode(previous.ChatBubblesMode)
