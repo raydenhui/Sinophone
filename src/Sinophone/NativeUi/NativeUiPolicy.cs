@@ -295,8 +295,11 @@ public static class NativeUiPolicy
     /// <summary>True when the configuration asks for a page for this component.</summary>
     public static bool PageRequested(Configuration configuration, NativeComponent component)
     {
-        if (!configuration.Enabled || !configuration.NativeUiEnabled)
+        if (!configuration.Enabled || (!configuration.NativeUiEnabled && !configuration.PageAllSheets))
             return false;
+
+        if (configuration.PageAllSheets)
+            return true;
 
         var surface = SurfaceFor(component);
         if (surface is null)
@@ -341,7 +344,8 @@ public static class NativeUiPolicy
 
     /// <summary>True when any enabled component needs the raw EXD source.</summary>
     public static bool UsesRawComponents(Configuration configuration)
-        => IsComponentEnabled(configuration, NativeComponent.Talk)
+        => configuration.PageAllSheets
+           || IsComponentEnabled(configuration, NativeComponent.Talk)
            || IsComponentEnabled(configuration, NativeComponent.Selection)
            || IsComponentEnabled(configuration, NativeComponent.Menus)
            || IsComponentEnabled(configuration, NativeComponent.BattleTalk)

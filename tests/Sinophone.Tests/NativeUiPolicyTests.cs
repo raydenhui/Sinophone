@@ -212,6 +212,59 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
+    public void PageAllSheetsOverridesEveryComponentSetting()
+    {
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = false,
+            StoryPages = StoryPagePolicy.None,
+            PageSensitiveSheets = false,
+            PageAllSheets = true,
+        };
+
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+            configuration.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+
+        configuration.SurfaceSettingsFor(TranslationSurface.Talk).Mode = DisplayMode.Overlay;
+        configuration.SurfaceSettingsFor(TranslationSurface.Items).Mode = DisplayMode.InGameText;
+
+        Assert.True(NativeUiPolicy.UsesRawComponents(configuration));
+        Assert.Equal(NativeUiPolicy.Rules.Count, NativeUiPolicy.EnabledRules(configuration).Count);
+
+        foreach (var component in Enum.GetValues<NativeComponent>())
+            Assert.True(NativeUiPolicy.PageRequested(configuration, component));
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed(Enum.GetValues<NativeComponent>());
+        try
+        {
+            foreach (var surface in Enum.GetValues<TranslationSurface>())
+            {
+                if (SurfaceRegistry.For(surface).SupportsPage)
+                    Assert.Equal(DisplayMode.NativePage, NativeUiPolicy.ModeFor(configuration, surface));
+            }
+        }
+        finally
+        {
+            NativeUiRuntime.Serving = false;
+            NativeUiRuntime.SetServed(null);
+        }
+    }
+
+    [Fact]
+    public void SettingsSnapshotDetectsPageAllSheetsChange()
+    {
+        var configuration = new Configuration { Enabled = true, PageAllSheets = false };
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.PageAllSheets = true;
+        var after = SettingsSnapshot.Capture(configuration);
+
+        Assert.True(after.Diff(before).PageSettingsChanged);
+    }
+
+    [Fact]
     public void EveryComponentHasAPrimarySheet()
         => Assert.All(
             Enum.GetValues<NativeComponent>(),
