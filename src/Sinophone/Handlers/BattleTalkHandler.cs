@@ -47,6 +47,7 @@ public sealed class BattleTalkHandler : IDisposable
     private readonly PluginLog _log;
     private readonly Configuration _configuration;
     private readonly Func<TranslationStore?> _getStore;
+    private readonly ChatLogRestorer? _chatLogRestorer;
     private readonly FailureRecorder? _failures;
 
     private readonly List<nint> _buffers = new(BuffersKept + 1);
@@ -90,6 +91,7 @@ public sealed class BattleTalkHandler : IDisposable
         IPluginLog log,
         Configuration configuration,
         Func<TranslationStore?> getStore,
+        ChatLogRestorer? chatLogRestorer = null,
         FailureRecorder? failures = null)
     {
         _addonLifecycle = addonLifecycle;
@@ -97,6 +99,7 @@ public sealed class BattleTalkHandler : IDisposable
         _log = new PluginLog(log, configuration, LogCategory.Dialogue);
         _configuration = configuration;
         _getStore = getStore;
+        _chatLogRestorer = chatLogRestorer;
         _failures = failures;
 
         InstallHooks();
@@ -376,6 +379,10 @@ public sealed class BattleTalkHandler : IDisposable
         }
 
         trace?.Finish(FailureOutcome.Hit);
+
+        _chatLogRestorer?.Remember(styled.ChineseText, english);
+        if (!string.IsNullOrWhiteSpace(englishName) && styled.ChineseName.Length > 0)
+            _chatLogRestorer?.Remember(styled.ChineseName, englishName);
 
         chineseText = Allocate(styled.ChineseText);
 

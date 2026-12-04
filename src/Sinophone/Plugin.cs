@@ -327,6 +327,7 @@ public sealed class Plugin : IDalamudPlugin
             Log,
             _configuration,
             () => _store,
+            _chatLogRestorer,
             _failures);
         _itemNameHandler = new ItemNameHandler(
             GameGui,

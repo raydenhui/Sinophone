@@ -80,16 +80,11 @@ public class NativeTextModeTests
             Config(c => c.NativeTextMode = true), "TalkSubtitle"));
 
     [Fact]
-    public void SharesTranslation_IsFalse_ByDefault()
-        => Assert.False(TalkHandler.SharesTranslation(Config(c => c.NativeTextMode = true)));
-
-    [Fact]
-    public void SharesTranslation_IsTrue_OnlyWhenNativeModeIsOn()
+    public void SharesTranslation_IsAlwaysFalse_SoOtherPluginsReadOriginalText()
     {
-        Assert.True(TalkHandler.SharesTranslation(
+        Assert.False(TalkHandler.SharesTranslation(Config(c => c.NativeTextMode = true)));
+        Assert.False(TalkHandler.SharesTranslation(
             Config(c => { c.NativeTextMode = true; c.NativeTextSharesTranslation = true; })));
-
-        // The overlay never writes the game's values, so the choice does not apply.
         Assert.False(TalkHandler.SharesTranslation(
             Config(c => { c.NativeTextMode = false; c.NativeTextSharesTranslation = true; })));
     }

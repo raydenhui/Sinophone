@@ -104,6 +104,40 @@ public class ItemNameHandlerTests
         => Assert.Equal("火之碎晶",
             ItemNameHandler.FormatItemName("火之碎晶", "Fire Crystal", false, twoLines: true));
 
+    [Fact]
+    public void ParseHoveredItem_IdentifiesEventItemsSeparatelyFromRegularItems()
+    {
+        Assert.Null(ItemNameHandler.ParseHoveredItem(0));
+        Assert.Equal(("Item", 4551u), ItemNameHandler.ParseHoveredItem(4551));
+        Assert.Equal(("Item", 4551u), ItemNameHandler.ParseHoveredItem(1_004_551));
+        Assert.Equal(("Item", 4551u), ItemNameHandler.ParseHoveredItem(504_551));
+        Assert.Equal(("EventItem", 2_000_123u), ItemNameHandler.ParseHoveredItem(2_000_123));
+    }
+
+    [Fact]
+    public void Resolve_FindsEventItemBySheetAndRowId()
+    {
+        var itemDescriptor = new FakeSheetDescriptor(SheetName, FieldName, true,
+            new Dictionary<uint, string[]> { [4551] = ["Fire Crystal"] });
+        var eventDescriptor = new FakeSheetDescriptor("EventItem", "Singular", true,
+            new Dictionary<uint, string[]> { [2_000_123] = ["Secret Note"] });
+
+        var json = Artifact(
+            (SheetName, FieldName, 4551, "火之碎晶"),
+            ("EventItem", "Singular", 2_000_123, "密函"));
+
+        var store = TranslationStore.Load(
+            [itemDescriptor, eventDescriptor],
+            ChineseVariant.Traditional,
+            false,
+            _ => ToGzipStream(json),
+            new FakePluginLog());
+
+        Assert.NotNull(store);
+        var content = ItemNameHandler.Resolve(store, "EventItem", 2_000_123, "Secret Note");
+        Assert.Equal(new ItemNameHandler.ItemNameContent("密函", "Secret Note"), content);
+    }
+
     private static TranslationStore CreateStore()
     {
         var descriptor = new FakeSheetDescriptor(SheetName, FieldName, true,

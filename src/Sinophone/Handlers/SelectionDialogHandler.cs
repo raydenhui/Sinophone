@@ -136,8 +136,7 @@ public sealed class SelectionDialogHandler : IDisposable
         {
             // Put the game's English back right after the draw, so other plugins reading
             // the addon between frames always see the original text.
-            if (!_configuration.SelectionSharesTranslation)
-                RestoreAfterDraw(addonName);
+            RestoreAfterDraw(addonName);
             return;
         }
 
