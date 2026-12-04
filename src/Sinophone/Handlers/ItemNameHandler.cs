@@ -1,4 +1,5 @@
 using Sinophone.Display;
+using System.Text;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Sinophone.Diagnostics;
 
@@ -47,7 +48,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private readonly Configuration _configuration;
     private readonly Func<TranslationStore?> _getStore;
     private readonly ItemNameWindow _window;
-    private readonly NativeTextWriter _nativeWriter;
     private readonly PluginLog _log;
     private readonly FailureRecorder? _failures;
     private readonly EventHandler<ulong> _onHoveredItemChanged;
@@ -57,10 +57,10 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private nint _tooltipNode;
 
     /// <summary>
-    /// Formatted tooltip name kept across draw frames, because PostDraw restores the
-    /// game's English text and PreDraw writes the Chinese text back before the next draw.
+    /// Cached byte buffers and node metrics so PreDraw/PostDraw swaps run with zero allocations
+    /// and zero per-frame debug logging.
     /// </summary>
-    private string? _pendingTooltipText;
+    private TooltipSwap? _tooltipSwap;
 
     /// <summary>Lines the current tooltip name uses. Two when both languages do not fit on one.</summary>
     private int _tooltipLines = 1;
@@ -84,7 +84,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _configuration = configuration;
         _getStore = getStore;
         _window = window;
-        _nativeWriter = nativeWriter;
+        _ = nativeWriter;
         _failures = failures;
         _log = new PluginLog(log, configuration, LogCategory.ItemNames);
         _onHoveredItemChanged = OnHoveredItemChanged;
@@ -172,7 +172,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private void ReapplyTooltip()
     {
         if (_tooltipNode == 0
-            || _pendingTooltipText is null
+            || _tooltipSwap is not { } swap
             || !_configuration.Enabled
             || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Items) != DisplayMode.InGameText)
         {
@@ -187,17 +187,16 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
-        if (_nativeWriter.WriteAt(ItemDetailAddon, _tooltipNode, _pendingTooltipText))
-            FitTooltipName(_tooltipNode);
+        ApplySwap((AtkTextNode*)_tooltipNode, swap);
     }
 
     private void RestoreAfterDraw()
     {
-        if (_tooltipNode == 0)
+        if (_tooltipNode == 0 || _tooltipSwap is not { } swap)
             return;
 
         if (CurrentNameNode() == _tooltipNode)
-            _nativeWriter.RestoreAt(ItemDetailAddon, _tooltipNode);
+            RestoreSwap((AtkTextNode*)_tooltipNode, swap);
         else
             ForgetTooltip();
     }
@@ -269,26 +268,69 @@ public sealed unsafe class ItemNameHandler : IDisposable
         }
 
         if (_tooltipNode != 0 && _tooltipNode != node)
-            _nativeWriter.ForgetAt(ItemDetailAddon, _tooltipNode);
+        {
+            _tooltipNode = 0;
+            _tooltipSwap = null;
+        }
 
-        var text = FormatItemName(content.ChineseName, content.EnglishName, _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish);
-        var (textWidth, _) = AtkTextMeasure.Measure((AtkTextNode*)node, text);
-        var available = AvailableWidth((AtkTextNode*)node);
+        var nameNode = (AtkTextNode*)node;
+        if (nameNode is null)
+            return false;
+
+        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish;
+        var text = FormatItemName(content.ChineseName, content.EnglishName, showEnglish);
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        var (textWidth, _) = AtkTextMeasure.Measure(nameNode, text);
+        var available = AvailableWidth(nameNode);
 
         // The tooltip is not wide enough for both languages on one line, so the
         // English name goes on a second line instead of running past the window.
         _tooltipLines = available > 0 && textWidth > available ? 2 : 1;
         if (_tooltipLines == 2)
-            text = FormatItemName(content.ChineseName, content.EnglishName, _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish, twoLines: true);
+            text = FormatItemName(content.ChineseName, content.EnglishName, showEnglish, twoLines: true);
 
-        if (!_nativeWriter.WriteAt(ItemDetailAddon, node, text))
-            return false;
+        if (_tooltipNode == node && _tooltipSwap is { } existing)
+        {
+            if (string.Equals(existing.ChineseText, text, StringComparison.Ordinal)
+                && nameNode->NodeText.AsSpan().SequenceEqual(existing.ChineseBytes))
+            {
+                ApplySwap(nameNode, existing);
+                return true;
+            }
+
+            if (nameNode->NodeText.AsSpan().SequenceEqual(existing.ChineseBytes))
+                RestoreSwap(nameNode, existing);
+        }
+
+        var originalUtf8 = CopyNullTerminated(nameNode->NodeText.AsSpan());
+        var originalFlags = nameNode->TextFlags;
+        var originalWidth = nameNode->Width;
+        var originalHeight = nameNode->Height;
+        var chineseUtf8 = ToNullTerminatedUtf8(text);
+
+        nameNode->SetText(chineseUtf8);
+        nameNode->ResizeNodeForCurrentText();
+        nameNode->TextFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
+
+        ushort measuredWidth = 0;
+        ushort measuredHeight = 0;
+        nameNode->GetTextDrawSize(&measuredWidth, &measuredHeight);
+        var fittedWidth = measuredWidth > originalWidth ? measuredWidth : originalWidth;
+        nameNode->Width = fittedWidth;
+        nameNode->Height = originalHeight;
 
         _tooltipNode = node;
-        _pendingTooltipText = text;
-        FitTooltipName(node);
+        _tooltipSwap = new TooltipSwap(
+            text,
+            originalUtf8,
+            chineseUtf8,
+            originalFlags,
+            originalWidth,
+            originalHeight,
+            fittedWidth);
 
-        var nameNode = (AtkTextNode*)node;
         _log.Debug(
             "Native item name: {English} -> {Text} (node at {X},{Y} {Width}x{Height}, flags {Flags}, {Lines} line(s), {Available} px).",
             content.EnglishName, text, nameNode->X, nameNode->Y, nameNode->Width,
@@ -296,40 +338,58 @@ public sealed unsafe class ItemNameHandler : IDisposable
         return true;
     }
 
-    /// <summary>
-    /// The tooltip sizes the name node to the English name, so a longer Chinese name
-    /// wraps into narrow lines of a few characters. The header draws one line, so the
-    /// wrap comes off and the node grows to the text.
-    /// </summary>
-    /// <remarks>
-    /// The height goes back to what the game gave the English name, and keeps it when
-    /// the English name is on a second line. The tooltip draws the line at the bottom of
-    /// the node, so the two-line name stacks upward into the header instead of pushing
-    /// the English line down over the item description.
-    /// </remarks>
-    private void FitTooltipName(nint address)
+    private static void ApplySwap(AtkTextNode* node, TooltipSwap swap)
     {
-        var node = (AtkTextNode*)address;
         if (node is null)
             return;
 
-        node->TextFlags &= ~(TextFlags.WordWrap | TextFlags.Ellipsis);
-
-        ushort width = 0;
-        ushort height = 0;
-        node->GetTextDrawSize(&width, &height);
-
-        if (!_nativeWriter.TryGetOriginalSize(ItemDetailAddon, address, out var originalWidth, out var originalHeight))
+        if (!node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
         {
-            originalWidth = node->Width;
-            originalHeight = node->Height;
+            node->SetText(swap.ChineseUtf8);
+            node->ResizeNodeForCurrentText();
         }
 
-        // The width only grows, so the name is never clipped.
-        if (width > originalWidth)
-            node->Width = width;
+        node->TextFlags = swap.OriginalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
+        node->Width = swap.FittedWidth;
+        node->Height = swap.OriginalHeight;
+    }
 
-        node->Height = originalHeight;
+    private static void RestoreSwap(AtkTextNode* node, TooltipSwap swap)
+    {
+        if (node is null || !node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
+            return;
+
+        node->TextFlags = swap.OriginalFlags;
+        node->Width = swap.OriginalWidth;
+        node->Height = swap.OriginalHeight;
+        node->SetText(swap.OriginalUtf8);
+    }
+
+    private static byte[] ToNullTerminatedUtf8(string text)
+    {
+        var count = Encoding.UTF8.GetByteCount(text);
+        var bytes = new byte[count + 1];
+        Encoding.UTF8.GetBytes(text, bytes);
+        return bytes;
+    }
+
+    private static byte[] CopyNullTerminated(ReadOnlySpan<byte> span)
+    {
+        var bytes = new byte[span.Length + 1];
+        span.CopyTo(bytes);
+        return bytes;
+    }
+
+    private sealed record TooltipSwap(
+        string ChineseText,
+        byte[] OriginalUtf8,
+        byte[] ChineseUtf8,
+        TextFlags OriginalFlags,
+        ushort OriginalWidth,
+        ushort OriginalHeight,
+        ushort FittedWidth)
+    {
+        public ReadOnlySpan<byte> ChineseBytes => ChineseUtf8.AsSpan(0, ChineseUtf8.Length - 1);
     }
 
     /// <summary>
@@ -354,24 +414,18 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         // The addon may have closed, and the freed node may hold another addon's
         // text now. Only write when the tooltip still points at the node we changed.
-        if (CurrentNameNode() == _tooltipNode)
-            _nativeWriter.RestoreAt(ItemDetailAddon, _tooltipNode);
-        else
-            _nativeWriter.ForgetAt(ItemDetailAddon, _tooltipNode);
+        if (_tooltipSwap is { } swap && CurrentNameNode() == _tooltipNode)
+            RestoreSwap((AtkTextNode*)_tooltipNode, swap);
 
         _tooltipNode = 0;
-        _pendingTooltipText = null;
+        _tooltipSwap = null;
     }
 
     /// <summary>Drops the saved name without writing it back, for a tooltip that closed.</summary>
     private void ForgetTooltip()
     {
-        if (_tooltipNode == 0)
-            return;
-
-        _nativeWriter.ForgetAt(ItemDetailAddon, _tooltipNode);
         _tooltipNode = 0;
-        _pendingTooltipText = null;
+        _tooltipSwap = null;
     }
 
     private nint CurrentNameNode()
