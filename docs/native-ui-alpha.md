@@ -207,7 +207,11 @@ Native pages must be ready before the game asks for them. The plugin prepares th
 game is running, then asks for a restart. Startup only reads prepared files.
 
 The cache key covers the game data version, variant, pack hash, pack format, and the enabled
-component set. A changed key is a rebuild, not a trusted cache.
+component set. Prepared `.exd` files live in a shared per-environment pool (`NativePagePool` under
+`native/pages/p_<hash>/z` and `.../b`, indexed by `pool.json`), with lightweight route manifests in
+`configs/`. Switching components or toggling **Use native pages** reuses already-built sheets from
+the pool and builds only newly enabled sheets instead of rebuilding everything from scratch. Pressing
+**Prepare pages** explicitly clears and rebuilds the active environment pool.
 
 The product cache is in `NativePageService` under `native/pages`. The development probe uses a
 separate directory under `native/probe`, so a probe never changes a user's display.

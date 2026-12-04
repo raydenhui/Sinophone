@@ -40,8 +40,7 @@ public sealed partial class ConfigWindow
         ImGui.TextDisabled(text.ModeLegend);
         ImGui.Separator();
 
-        foreach (var category in OrderedCategories)
-            DrawCategorySection(category);
+        DrawComponentsTable();
 
         var talkMode = EffectiveUiMode(TranslationSurface.Talk);
         var subtitleMode = EffectiveUiMode(TranslationSurface.Subtitle);
@@ -92,28 +91,13 @@ public sealed partial class ConfigWindow
             ImGui.SetTooltip(hint);
     }
 
-    private void DrawCategorySection(SurfaceCategory category)
+    private void DrawComponentsTable()
     {
         var text = Text;
-        var hasShowEnglish = category == SurfaceCategory.NamesWorld;
-        var descriptors = SurfaceRegistry.InCategory(category);
-        const float modeColumnWidth = 230f;
+        const float modeColumnWidth = 275f;
+        const float showEnglishColumnWidth = 100f;
 
-        ImGui.Spacing();
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextColored(SectionColor, CategoryLabel(category));
-
-        var comboRight = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - modeColumnWidth - (hasShowEnglish ? 108f : 0f);
-        if (comboRight > ImGui.GetCursorPosX() + 120f)
-            ImGui.SameLine(comboRight);
-        else
-            ImGui.SameLine();
-
-        ImGui.SetNextItemWidth(modeColumnWidth);
-        DrawCategoryMode(category);
-
-        var columns = hasShowEnglish ? 3 : 2;
-        if (!ImGui.BeginTable($"###cat_{category}", columns,
+        if (!ImGui.BeginTable("###componentsTable", 3,
                 ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
         {
             return;
@@ -121,36 +105,68 @@ public sealed partial class ConfigWindow
 
         ImGui.TableSetupColumn(string.Empty, ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn(text.SectionMode, ImGuiTableColumnFlags.WidthFixed, modeColumnWidth);
-        if (hasShowEnglish)
-            ImGui.TableSetupColumn(text.ShowEnglishColumn, ImGuiTableColumnFlags.WidthFixed, 100f);
-        if (hasShowEnglish)
-            ImGui.TableHeadersRow();
+        ImGui.TableSetupColumn(text.ShowEnglishColumn, ImGuiTableColumnFlags.WidthFixed, showEnglishColumnWidth);
+        ImGui.TableHeadersRow();
 
-        foreach (var descriptor in descriptors)
+        var categoryHeaderColor = ImGui.GetColorU32(new Vector4(0.20f, 0.22f, 0.27f, 0.55f));
+
+        foreach (var category in OrderedCategories)
         {
-            var surface = descriptor.Surface;
-            var preference = _configuration.SurfaceSettingsFor(surface);
-            var overriddenByAllSheets = _configuration.PageAllSheets && descriptor.SupportsPage;
+            var hasShowEnglish = category == SurfaceCategory.NamesWorld;
+            var descriptors = SurfaceRegistry.InCategory(category);
 
             ImGui.TableNextRow();
+            ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, categoryHeaderColor);
 
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(SurfaceLabel(surface));
+            ImGui.TextColored(SectionColor, CategoryLabel(category));
 
             ImGui.TableNextColumn();
             ImGui.SetNextItemWidth(-1f);
-            ImGui.BeginDisabled(overriddenByAllSheets);
-            DrawSurfaceMode(surface, ModesFor(surface), overriddenByAllSheets ? DisplayMode.NativePage : null);
-            ImGui.EndDisabled();
+            DrawCategoryMode(category);
 
+            ImGui.TableNextColumn();
             if (hasShowEnglish)
             {
-                ImGui.TableNextColumn();
-                ImGui.BeginDisabled(overriddenByAllSheets);
-                Checkbox($"###{surface}ShowEnglish", preference.ShowEnglish,
-                    value => preference.ShowEnglish = value);
+                var allShowEnglish = descriptors.All(d => _configuration.SurfaceSettingsFor(d.Surface).ShowEnglish);
+                ImGui.BeginDisabled(_configuration.PageAllSheets);
+                Checkbox($"###{category}AllShowEnglish", allShowEnglish, value =>
+                {
+                    foreach (var descriptor in descriptors)
+                        _configuration.SurfaceSettingsFor(descriptor.Surface).ShowEnglish = value;
+                });
                 ImGui.EndDisabled();
+            }
+
+            foreach (var descriptor in descriptors)
+            {
+                var surface = descriptor.Surface;
+                var preference = _configuration.SurfaceSettingsFor(surface);
+                var overriddenByAllSheets = _configuration.PageAllSheets && descriptor.SupportsPage;
+
+                ImGui.TableNextRow();
+
+                ImGui.TableNextColumn();
+                ImGui.Indent(14f);
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted(SurfaceLabel(surface));
+                ImGui.Unindent(14f);
+
+                ImGui.TableNextColumn();
+                ImGui.SetNextItemWidth(-1f);
+                ImGui.BeginDisabled(overriddenByAllSheets);
+                DrawSurfaceMode(surface, ModesFor(surface), overriddenByAllSheets ? DisplayMode.NativePage : null);
+                ImGui.EndDisabled();
+
+                ImGui.TableNextColumn();
+                if (hasShowEnglish)
+                {
+                    ImGui.BeginDisabled(overriddenByAllSheets);
+                    Checkbox($"###{surface}ShowEnglish", preference.ShowEnglish,
+                        value => preference.ShowEnglish = value);
+                    ImGui.EndDisabled();
+                }
             }
         }
 
