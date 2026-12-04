@@ -332,13 +332,16 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 
 ### Native text mode
 
-The Components tab lists every surface in one table, with per-row mode and **Show English**
-switches for nameplates, item names, actions, and place names. Changing one row does not change
-another.
+The Components tab provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
+**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 15 surfaces into three
+classes (**Story & Dialogue**, **Names & World**, **UI & Systems**) with per-class bulk mode
+combos, per-row mode selectors (`Full native (replaces data)`, `Compatible native (plugin-safe)`,
+`Overlay`, `Off`), and **Show English** switches on **Names & World** (nameplates, item names,
+actions, and place names). Changing one row does not change another.
 `TranslationSurface.Talk` mode `InGameText` writes into the Talk box; mode `Overlay` keeps the
 plugin window. `TranslationSurface.Subtitle`
-uses the same `InGameText`/`Overlay` choice for `TalkSubtitle`. The first-run **Native story**
-profile selects `NativePage` for story surfaces and `InGameText` for the sensitive UI surfaces.
+uses `NativePage`/`InGameText`/`Overlay` for `TalkSubtitle`. The first-run **Native story**
+profile selects `NativePage` for story surfaces and `InGameText` for compatible native surfaces.
 Native modes warn that a CJK game font is required. Subtitles also have their own overlay width and
 position settings, always anchored to the bottom line when text grows.
 
@@ -357,12 +360,11 @@ sees the English line. The Chinese is handed over as a plain `String` value poin
 ring of unmanaged buffers, so the game never owns the memory and a pointer it keeps stays valid for
 the last few lines.
 
-`Configuration.NativeTextSharesTranslation` decides what other readers see for a Talk line. Off
-(default) it restores the caller's values and rewrites the chat log message, so the game's log and
-other plugins read English. On it leaves the Chinese in the caller's values and records nothing for
-the chat restore, so the game's log and other readers get the translation too. The overlay is not
-affected either way. Changing the choice clears the chat restore history, so a line laid out under
-the old choice is not rewritten under the new one.
+Compatible native mode (`InGameText`) always restores the caller's original text so other plugins
+and the game's chat log continue to read the original language (`TalkHandler.SharesTranslation`
+always returns `false`, `SelectionDialogHandler` and `ItemNameHandler` restore on `PostDraw`, and
+`BattleTalkHandler` records lines in `ChatLogRestorer`). `NativeTextSharesTranslation` and
+`SelectionSharesTranslation` remain only as legacy configuration properties and have no UI toggle.
 
 The game sometimes logs the text it was given: the chat log's Story tab logs NPC dialogue, and a yell
 bubble with the print-to-log flag logs the yell. Restoring the caller's values does not cover a line
@@ -386,8 +388,8 @@ box. The `AtkValue` hook also skips the `PostRefresh` lookup: the values already
 second pass would miss.
 
 `TalkSubtitle` takes the same value swap but no node write. The band draws one line and scales it
-to `SubtitleMaxWidth`, so the Chinese is not pre-wrapped, the speaker name is not read, and the
-`NativeTextSharesTranslation` choice does not apply: a subtitle always gets the caller's values
+to `SubtitleMaxWidth`, so the Chinese is not pre-wrapped, the speaker name is not read, and
+a subtitle always gets the caller's values
 back. The overlay stays hidden only when the hook laid that English line out; with no hook, no
 data, or a line it left English, the overlay draws the line.
 
@@ -823,15 +825,18 @@ OpenCC (`NativeTextScript.ConvertLiterals`) without altering SeString macros. Wh
 being prepared, the active file hook stays live until the new cache swaps in. See
 [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and details.
 
-`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares what each surface can do
-and `DisplayModeResolver` picks Page, InGameText, Overlay, or Off. Configuration version 5 stores
-one `SurfacePreference` per surface and maps the old per-surface booleans in
-`ConfigurationMigration`. Turning on `PageAllSheets` (**Replace every sheet**) overrides all
-per-surface settings and serves every compatible sheet as a game page.
+`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 15 surfaces across 3
+categories (`StoryDialogue`, `NamesWorld`, `UiSystems`), `ComponentPresets` provides 4 presets and
+class-level bulk changes, and `DisplayModeResolver` picks Page, InGameText, Overlay, or Off.
+Configuration version 5 stores one `SurfacePreference` per surface and maps the old per-surface
+booleans in `ConfigurationMigration`. Turning on `PageAllSheets` (**Replace every sheet**, in the
+developer Testing → Native page sub-tab) overrides all per-surface settings and serves every
+compatible sheet as a game page; enabling all components including `Others` achieves the same
+localized coverage through the normal UI.
 
 `NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
-before preparing rules. The Components tab edits every surface in one table and hosts the
-game-pages bar; the Data tab hosts the raw EXD source downloads and technical paths. The first-run
+before preparing rules. The Components tab hosts the presets bar, game-pages bar, and 3 class
+tables; the Data tab hosts the raw EXD source downloads and technical paths. The first-run
 window applies the Native story, Native text, or Overlay profile. `ConfigurationMigration` maps a
 saved version 4 config once.

@@ -192,12 +192,14 @@ it only rebuilds when an upstream dump changes.
 
 ## Every-sheet override
 
-`PageAllSheets` (**Replace every sheet**) in the **Components** tab overrides all per-surface
-settings and serves the raw page for **every** compatible sheet the game has, filling missing rows
-and empty cells from the live game page so new windows stay readable. A sheet whose raw EXH does
-not match the game's EXH is skipped, because a page with another layout is worse than English.
-Because other plugins read these pages too, `PageAllSheets` is off by default in release builds.
-It belongs in the cache key, so switching it rebuilds the cache.
+`PageAllSheets` (**Replace every sheet**, moved to the developer **Testing → Native page** sub-tab)
+overrides all per-surface settings and serves the raw page for **every** compatible sheet the game
+has, filling missing rows and empty cells from the live game page so new windows stay readable.
+Enabling the `Others` component in the **Components** tab achieves equivalent coverage of remaining
+localized sheets without enabling the developer override. A sheet whose raw EXH does not match the
+game's EXH is skipped, because a page with another layout is worse than English. Because other
+plugins read these pages too, `PageAllSheets` is off by default in release builds. It belongs in
+the cache key, so switching it rebuilds the cache.
 
 ## Cache and restart
 
@@ -363,11 +365,14 @@ hash, so changing any of them rebuilds the cache.
 
 ## Display profiles
 
-The **Components** tab exposes explicit modes per surface (`Off`, `NativePage`, `InGameText`,
-`Overlay`) in a single table, with a **Show English** checkbox on the four name surfaces
-(nameplates, item names, actions, and place names) plus **Replace every sheet** (`PageAllSheets`)
-at the top. Legacy `Auto`, `StoryPages`, and `PageSensitiveSheets` fields remain in
-`Configuration` for version-5 migration compatibility.
+The **Components** tab provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
+**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 15 surfaces into three
+classes (**Story & Dialogue**, **Names & World**, **UI & Systems**) with per-class bulk mode
+combos and per-surface mode selectors (`Off`, `Full native (replaces data)`,
+`Compatible native (plugin-safe)`, `Overlay`), plus a **Show English** checkbox on the four name
+surfaces (nameplates, item names, actions, and place names). **Replace every sheet** (`PageAllSheets`)
+is available in the developer **Testing → Native page** sub-tab. Legacy `Auto`, `StoryPages`, and
+`PageSensitiveSheets` fields remain in `Configuration` for version-5 migration compatibility.
 
 `NativeUiPolicy.ModeFor` is the runtime decision, and the page service asks `PageRequested` before
 preparing a rule. When `PageAllSheets` is on, it overrides every per-surface mode. The restart

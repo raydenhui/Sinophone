@@ -2,7 +2,7 @@
 
 This document explains how Sinophone builds translation data, loads and caches it, searches for matches, applies fallbacks, and hooks each in-game dialogue and UI surface.
 
-Configuration version 5 uses one `SurfacePreference` mode per surface (`Off`, `NativePage`, `InGameText`, or `Overlay`; `Auto` is kept in config for migration compatibility). The old per-surface booleans in this document are migration inputs only. `PageAllSheets` overrides all per-surface modes to serve every compatible sheet as a game page. `NativeUiPolicy.ModeFor` is the runtime decision; `Claims` is true only while a page is serving.
+Configuration version 5 uses one `SurfacePreference` mode per surface (`Off`, `NativePage` / Full native, `InGameText` / Compatible native, or `Overlay`; `Auto` is kept in config for migration compatibility) across 15 components grouped into 3 classes (`StoryDialogue`, `NamesWorld`, `UiSystems`), with 4 presets in `ComponentPresets`. The old per-surface booleans in this document are migration inputs only. `PageAllSheets` (developer Testing tab override) overrides all per-surface modes to serve every compatible sheet as a game page. `NativeUiPolicy.ModeFor` is the runtime decision; `Claims` is true only while a page is serving.
 
 ## End-to-end architecture
 
@@ -252,11 +252,11 @@ sequenceDiagram
         Hook->>Store: TryGetDialogue + TryGetName
         alt Translation found
             Hook->>Wrap: WrapForTalkBox(addon, chineseText) (Talk only)
-            Hook->>Hook: Swap AtkValue[0] (and [1] on Talk) to unmanaged UTF-8 buffer (or ManagedString if NativeTextSharesTranslation)
+            Hook->>Hook: Swap AtkValue[0] (and [1] on Talk) to unmanaged UTF-8 buffer
             Hook->>Log: Remember(wrapped, english) and Remember(unwrapped, english) and Remember(chineseName, englishName) (Talk only)
             Hook->>Game: Call Original(addon, count, values) with Chinese
             Note over Game: Game measures & sizes the dialogue box or subtitle band for Chinese
-            Hook->>Game: RestoreValues() puts caller's original AtkValues back (unless sharing)
+            Hook->>Game: RestoreValues() puts caller's original AtkValues back
         else Miss
             Hook->>Game: Call Original() with English
         end
@@ -317,7 +317,7 @@ When native `Talk` or `ChatBubbleHandler` feeds Chinese to the game, the game ma
 - **Hook**: Subscribes to `IChatGui.ChatMessage`.
 - **History**: `ChatLogHistory` stores up to 64 recent `(Chinese, English)` pairs (both wrapped and unwrapped dialogue lines, plus speaker names) as an MRU linked list.
 - **Handling**: In `OnChatMessage`, checks `IMutableChatMessage.Message.TextValue` and `Sender.TextValue` independently against `ChatLogHistory` and replaces matched text with English `SeString`s.
-- **Bypass / reset**: Disabled for `Talk` when `NativeTextSharesTranslation` is on; toggling that setting calls `Clear()`. Unmatched `NPCDialogue`, `NPCDialogueAnnouncements`, and `SystemMessage` events log a debug line to aid diagnosis.
+- **Plugin-safe restoration**: Compatible native mode always restores the original English text (`TalkHandler`, `ChatBubbleHandler`, and `BattleTalkHandler` feed `ChatLogRestorer`; `SelectionDialogHandler` and `ItemNameHandler` restore after draw). Unmatched `NPCDialogue`, `NPCDialogueAnnouncements`, and `SystemMessage` events log a debug line to aid diagnosis.
 
 ---
 

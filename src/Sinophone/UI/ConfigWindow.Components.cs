@@ -1,5 +1,3 @@
-using Action = System.Action;
-using Dalamud.Utility;
 using Sinophone.Display;
 
 namespace Sinophone.UI;
@@ -15,23 +13,11 @@ public sealed partial class ConfigWindow
     private static readonly DisplayMode[] PageOnlyModes =
         [DisplayMode.Off, DisplayMode.NativePage];
 
-    private static readonly TranslationSurface[] OrderedSurfaces =
+    private static readonly SurfaceCategory[] OrderedCategories =
     [
-        TranslationSurface.Talk,
-        TranslationSurface.Subtitle,
-        TranslationSurface.ChatBubbles,
-        TranslationSurface.BattleTalk,
-        TranslationSurface.Selection,
-        TranslationSurface.Quests,
-        TranslationSurface.Nameplates,
-        TranslationSurface.Items,
-        TranslationSurface.Actions,
-        TranslationSurface.Map,
-        TranslationSurface.Menus,
-        TranslationSurface.Duties,
-        TranslationSurface.ChatLog,
-        TranslationSurface.Social,
-        TranslationSurface.Others,
+        SurfaceCategory.StoryDialogue,
+        SurfaceCategory.NamesWorld,
+        SurfaceCategory.UiSystems,
     ];
 
     private void DrawComponentsTab()
@@ -47,20 +33,15 @@ public sealed partial class ConfigWindow
             ImGui.Separator();
         }
 
-        Checkbox(text.PageAllSheets, _configuration.PageAllSheets,
-            value =>
-            {
-                _configuration.PageAllSheets = value;
-                if (value && !_configuration.NativeUiEnabled)
-                    _configuration.NativeUiEnabled = true;
-                _applySettings();
-            });
-        ImGui.TextDisabled(text.PageAllSheetsHint);
-
-        DrawGamePagesBar();
+        DrawPresetsBar();
         ImGui.Separator();
 
-        DrawSurfacesTable();
+        DrawGamePagesBar();
+        ImGui.TextDisabled(text.ModeLegend);
+        ImGui.Separator();
+
+        foreach (var category in OrderedCategories)
+            DrawCategorySection(category);
 
         var talkMode = EffectiveUiMode(TranslationSurface.Talk);
         var subtitleMode = EffectiveUiMode(TranslationSurface.Subtitle);
@@ -84,24 +65,70 @@ public sealed partial class ConfigWindow
         }
     }
 
-    private void DrawSurfacesTable()
+    private void DrawPresetsBar()
     {
         var text = Text;
+        Section(text.SectionPresets);
+        ImGui.TextDisabled(text.PresetsHint);
 
-        if (!ImGui.BeginTable("###allSurfaces", 3,
-                ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+        PresetButton(text.PresetFullChinese, text.PresetFullChineseHint, ComponentPreset.FullChinese);
+        ImGui.SameLine();
+        PresetButton(text.PresetPluginSafe, text.PresetPluginSafeHint, ComponentPreset.PluginSafe);
+        ImGui.SameLine();
+        PresetButton(text.PresetStoryOnly, text.PresetStoryOnlyHint, ComponentPreset.StoryOnly);
+        ImGui.SameLine();
+        PresetButton(text.PresetOverlayOnly, text.PresetOverlayOnlyHint, ComponentPreset.OverlayOnly);
+    }
+
+    private void PresetButton(string label, string hint, ComponentPreset preset)
+    {
+        if (ImGui.Button($"{label}###preset_{preset}"))
+        {
+            ComponentPresets.Apply(_configuration, preset);
+            _applySettings();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(hint);
+    }
+
+    private void DrawCategorySection(SurfaceCategory category)
+    {
+        var text = Text;
+        var hasShowEnglish = category == SurfaceCategory.NamesWorld;
+        var descriptors = SurfaceRegistry.InCategory(category);
+        const float modeColumnWidth = 230f;
+
+        ImGui.Spacing();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(SectionColor, CategoryLabel(category));
+
+        var comboRight = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - modeColumnWidth - (hasShowEnglish ? 108f : 0f);
+        if (comboRight > ImGui.GetCursorPosX() + 120f)
+            ImGui.SameLine(comboRight);
+        else
+            ImGui.SameLine();
+
+        ImGui.SetNextItemWidth(modeColumnWidth);
+        DrawCategoryMode(category);
+
+        var columns = hasShowEnglish ? 3 : 2;
+        if (!ImGui.BeginTable($"###cat_{category}", columns,
+                ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
         {
             return;
         }
 
         ImGui.TableSetupColumn(string.Empty, ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn(text.SectionMode, ImGuiTableColumnFlags.WidthFixed, 170f);
-        ImGui.TableSetupColumn(text.ShowEnglishColumn, ImGuiTableColumnFlags.WidthFixed, 100f);
-        ImGui.TableHeadersRow();
+        ImGui.TableSetupColumn(text.SectionMode, ImGuiTableColumnFlags.WidthFixed, modeColumnWidth);
+        if (hasShowEnglish)
+            ImGui.TableSetupColumn(text.ShowEnglishColumn, ImGuiTableColumnFlags.WidthFixed, 100f);
+        if (hasShowEnglish)
+            ImGui.TableHeadersRow();
 
-        foreach (var surface in OrderedSurfaces)
+        foreach (var descriptor in descriptors)
         {
-            var descriptor = SurfaceRegistry.For(surface);
+            var surface = descriptor.Surface;
             var preference = _configuration.SurfaceSettingsFor(surface);
             var overriddenByAllSheets = _configuration.PageAllSheets && descriptor.SupportsPage;
 
@@ -117,9 +144,9 @@ public sealed partial class ConfigWindow
             DrawSurfaceMode(surface, ModesFor(surface), overriddenByAllSheets ? DisplayMode.NativePage : null);
             ImGui.EndDisabled();
 
-            ImGui.TableNextColumn();
-            if (SurfaceRegistry.NameSurfaces.Any(d => d.Surface == surface))
+            if (hasShowEnglish)
             {
+                ImGui.TableNextColumn();
                 ImGui.BeginDisabled(overriddenByAllSheets);
                 Checkbox($"###{surface}ShowEnglish", preference.ShowEnglish,
                     value => preference.ShowEnglish = value);
@@ -130,6 +157,26 @@ public sealed partial class ConfigWindow
         ImGui.EndTable();
     }
 
+    private void DrawCategoryMode(SurfaceCategory category)
+    {
+        var current = ComponentPresets.GetCategoryMode(_configuration, category, EffectiveUiMode);
+        var label = current is { } mode ? ModeLabel(mode) : Text.ModeMixed;
+
+        if (!ImGui.BeginCombo($"###{category}BulkMode", label))
+            return;
+
+        foreach (var option in ComponentPresets.AvailableModesForCategory(category))
+        {
+            if (!ImGui.Selectable(ModeLabel(option), current == option))
+                continue;
+
+            ComponentPresets.SetCategoryMode(_configuration, category, option);
+            _applySettings();
+        }
+
+        ImGui.EndCombo();
+    }
+
     private void DrawTalkAndSubtitleOptions(DisplayMode talkMode, DisplayMode subtitleMode)
     {
         var text = Text;
@@ -138,12 +185,6 @@ public sealed partial class ConfigWindow
             value => _configuration.ShowSpeakerName = value);
         Checkbox(text.HideWhenNoTranslation, _configuration.HideWhenNoTranslation,
             value => _configuration.HideWhenNoTranslation = value);
-
-        if (talkMode == DisplayMode.InGameText)
-        {
-            Checkbox(text.ShareTranslation, _configuration.NativeTextSharesTranslation,
-                value => _configuration.NativeTextSharesTranslation = value);
-        }
 
         if (talkMode == DisplayMode.Overlay)
         {
@@ -180,8 +221,6 @@ public sealed partial class ConfigWindow
     {
         var text = Text;
 
-        Checkbox(text.ShareTranslation, _configuration.SelectionSharesTranslation,
-            value => _configuration.SelectionSharesTranslation = value);
         Checkbox(text.SelectionYesNo, _configuration.SelectionYesNo,
             value => _configuration.SelectionYesNo = value);
         Checkbox(text.SelectionString, _configuration.SelectionString,
@@ -240,10 +279,16 @@ public sealed partial class ConfigWindow
             TranslationSurface.Selection => PageOrTextModes,
             TranslationSurface.Nameplates => PageOrTextModes,
             TranslationSurface.Items => PageStoryModes,
-            TranslationSurface.Actions => PageOnlyModes,
-            TranslationSurface.Map => PageOnlyModes,
-            TranslationSurface.Menus => PageOnlyModes,
             _ => PageOnlyModes,
+        };
+
+    private string CategoryLabel(SurfaceCategory category)
+        => category switch
+        {
+            SurfaceCategory.StoryDialogue => Text.CategoryStoryDialogue,
+            SurfaceCategory.NamesWorld => Text.CategoryNamesWorld,
+            SurfaceCategory.UiSystems => Text.CategoryUiSystems,
+            _ => category.ToString(),
         };
 
     private string SurfaceLabel(TranslationSurface surface)
@@ -254,11 +299,16 @@ public sealed partial class ConfigWindow
             TranslationSurface.ChatBubbles => Text.TabChatBubbles,
             TranslationSurface.BattleTalk => Text.TabBattleTalk,
             TranslationSurface.Selection => Text.TabSelection,
+            TranslationSurface.Quests => Text.SurfaceQuests,
             TranslationSurface.Nameplates => Text.TabNameplates,
             TranslationSurface.Items => Text.TabItemName,
             TranslationSurface.Actions => Text.NativeActions,
             TranslationSurface.Map => Text.NativeMap,
             TranslationSurface.Menus => Text.NativeMenus,
+            TranslationSurface.Duties => Text.SurfaceDuties,
+            TranslationSurface.ChatLog => Text.SurfaceChatLog,
+            TranslationSurface.Social => Text.SurfaceSocial,
+            TranslationSurface.Others => Text.SurfaceOthers,
             _ => surface.ToString(),
         };
 

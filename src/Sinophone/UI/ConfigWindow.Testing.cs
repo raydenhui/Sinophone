@@ -676,6 +676,17 @@ public sealed partial class ConfigWindow
             "Serving needs a restart if the game already read the sheet. The hooks are off when " +
             "the plugin unloads.");
 
+        Section("Client override");
+        Checkbox(Text.PageAllSheets, _configuration.PageAllSheets,
+            value =>
+            {
+                _configuration.PageAllSheets = value;
+                if (value && !_configuration.NativeUiEnabled)
+                    _configuration.NativeUiEnabled = true;
+                _applySettings();
+            });
+        ImGui.TextDisabled(Text.PageAllSheetsHint);
+
         Section("Result");
         ImGui.TextWrapped(_nativePageProbe.LastResult);
         ImGui.TextDisabled($"{_nativePageProbe.BuiltPages} page(s) in the probe cache.");

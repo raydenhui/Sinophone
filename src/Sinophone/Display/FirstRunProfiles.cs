@@ -26,6 +26,11 @@ public static class FirstRunProfiles
         configuration.ActionSettings = new SurfacePreference { ShowEnglish = true };
         configuration.MapSettings = new SurfacePreference { ShowEnglish = true };
         configuration.MenuSettings = new SurfacePreference();
+        configuration.QuestSettings = new SurfacePreference { Mode = DisplayMode.Off };
+        configuration.DutySettings = new SurfacePreference { Mode = DisplayMode.Off };
+        configuration.ChatLogSettings = new SurfacePreference { Mode = DisplayMode.Off };
+        configuration.SocialSettings = new SurfacePreference { Mode = DisplayMode.Off };
+        configuration.OtherSettings = new SurfacePreference { Mode = DisplayMode.Off };
 
         configuration.StoryPages = StoryPagePolicy.None;
         configuration.PageSensitiveSheets = false;

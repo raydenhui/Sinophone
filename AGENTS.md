@@ -47,9 +47,8 @@ dialogue lookup, overlay behavior, native text mode, and runtime data updates.
 
 The native UI pipeline is part of `main`. Its library is `src/Sinophone.Native`; its product
 layer is `src/Sinophone/NativeUi`; its design and notes are in
-[docs/native-ui-alpha.md](docs/native-ui-alpha.md). The Components tab owns the game-pages
-controls, the `Replace every sheet` override (`PageAllSheets`), and the single per-surface mode
-table; the Data tab owns the raw EXD source downloads and technical paths. Each surface has one
+[docs/native-ui-alpha.md](docs/native-ui-alpha.md). The Components tab owns the presets bar (`ComponentPresets`),
+the game-pages controls, and the 3-class component groups (Story & Dialogue, Names & World, UI & Systems, covering 15 components including `Others`) with class-level bulk mode combos; the developer `Replace every sheet` override (`PageAllSheets`) lives in the Testing tab (`Native page` sub-tab), and the Data tab owns the raw EXD source downloads and technical paths. Each surface has one
 owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off (with `PageAllSheets`
 overriding all component settings), and a handler must check `NativeUiPolicy.Claims` before
 stopping. The first-run window applies Native story, Native text, or Overlay. With the General
@@ -499,9 +498,10 @@ premature interface.
   to the Story tab at once; a repeated line takes one slot. A story message that matches nothing is
   logged with its kind and first line, so a missed line can be traced.
   Do not remove either step: together they keep the display Chinese and every log line English.
-  `NativeTextSharesTranslation` turns both steps off for Talk, so other readers get Chinese instead;
-  changing it clears the chat restore history. The
-  line is wrapped to
+  Compatible native mode always restores the original English text for other plugins and the chat
+  log (including `BattleTalkHandler`, `ItemNameHandler`, and `SelectionDialogHandler`); the UI no
+  longer exposes a share-translation toggle, and `TalkHandler.SharesTranslation` always returns
+  false. The line is wrapped to
   the box width with `CjkLineWrapper` first, because the CJK glyphs are wider than the Chinese
   client's and the game would otherwise start a rendered line with a full stop or another closing
   mark. A node written after
