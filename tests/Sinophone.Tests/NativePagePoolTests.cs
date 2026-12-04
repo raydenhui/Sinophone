@@ -123,4 +123,57 @@ public sealed class NativePagePoolTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_root, "p_stale")));
         Assert.False(Directory.Exists(Path.Combine(_root, "legacyfullhashdirectory")));
     }
+
+    [Fact]
+    public void TryLoadManifest_SkipsFileCheckOnlyWhenVerifyFilesIsFalse_StillRejectsTraversal()
+    {
+        var pool = new NativePagePool(Path.Combine(_root, "p_env"));
+        var manifest = new ActivePageManifest
+        {
+            Key = "missing-file",
+            FormatVersion = 13,
+            Sheets = 1,
+            Pages = 1,
+            Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["exd/Item_0_en.exd"] = NativePagePool.RelativePoolPath(NativePagePool.BucketChinese, "exd/Item_0_en.exd"),
+            },
+        };
+        Assert.True(pool.SaveManifest("missing-file", manifest));
+
+        Assert.False(pool.TryLoadManifest("missing-file", 13, out _, out _, verifyFiles: true));
+        Assert.True(pool.TryLoadManifest("missing-file", 13, out _, out var routes, verifyFiles: false));
+        Assert.Single(routes);
+
+        var traversal = new ActivePageManifest
+        {
+            Key = "bad",
+            FormatVersion = 13,
+            Sheets = 1,
+            Pages = 1,
+            Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["exd/Item_0_en.exd"] = "../outside.exd",
+            },
+        };
+        Assert.True(pool.SaveManifest("bad", traversal));
+        Assert.False(pool.TryLoadManifest("bad", 13, out _, out _, verifyFiles: false));
+    }
+
+    [Fact]
+    public async Task MoveAsideAndDeleteAsync_HidesDirectoryImmediatelyAndDeletesInBackground()
+    {
+        var target = Path.Combine(_root, "p_clear");
+        var pool = new NativePagePool(target);
+        Assert.True(pool.ChineseCache.Write("exd/DefaultTalk_0_en.exd", [1, 2, 3]));
+
+        Assert.True(NativePagePool.MoveAsideAndDeleteAsync(target));
+        Assert.False(Directory.Exists(target));
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline && Directory.Exists(_root) && Directory.EnumerateDirectories(_root).Any())
+            await Task.Delay(25);
+
+        Assert.Empty(Directory.EnumerateDirectories(_root));
+    }
 }
