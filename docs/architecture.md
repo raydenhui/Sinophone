@@ -333,11 +333,14 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 ### Native text mode
 
 The Components tab provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
-**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 15 surfaces into three
-classes (**Story & Dialogue**, **Names & World**, **UI & Systems**) with per-class bulk mode
-combos, per-row mode selectors (`Full native (replaces data)`, `Compatible native (plugin-safe)`,
-`Overlay`, `Off`), and **Show English** switches on **Names & World** (nameplates, item names,
-actions, and place names). Changing one row does not change another.
+**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 15 surfaces into one
+aligned 3-column table organized under three classes (**Story & Dialogue**, **Names & World**,
+**UI & Systems**) with per-class bulk mode combos, per-row mode selectors (`Full native (replaces data)`,
+`Compatible native (plugin-safe)`, `Overlay`, `Off`), and **Show English** switches on **Names & World**
+(bulk header and per-row toggles for nameplates, item names, actions, and place names). Changing one
+row does not change another. Prepared `.exd` files are stored in a shared per-environment pool
+(`NativePagePool`), so toggling component modes reuses previously prepared pages instead of
+rebuilding every sheet from scratch.
 `TranslationSurface.Talk` mode `InGameText` writes into the Talk box; mode `Overlay` keeps the
 plugin window. `TranslationSurface.Subtitle`
 uses `NativePage`/`InGameText`/`Overlay` for `TalkSubtitle`. The first-run **Native story**

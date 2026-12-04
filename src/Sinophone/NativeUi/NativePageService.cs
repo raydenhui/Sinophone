@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Sinophone.Native;
 
@@ -35,7 +33,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 12;
+    private const int FormatVersion = 13;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -52,9 +50,10 @@ public sealed class NativePageService : IDisposable
     private GameFileRedirectHook? _hook;
     private Task<PrepareResult>? _prepareTask;
     private CancellationTokenSource? _prepareCancellation;
-    private NativePageCache? _servingCache;
-    private CacheManifest? _servingManifest;
+    private NativePagePool? _servingPool;
+    private ActivePageManifest? _servingManifest;
     private string _servingKey = string.Empty;
+    private string _servingEnvKey = string.Empty;
     private string _attemptedKey = string.Empty;
     private string _lastKey = string.Empty;
     private bool _autoPrepare = true;
@@ -214,7 +213,8 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
-        var key = BuildKey(rules);
+        var envKey = BuildEnvironmentKey();
+        var key = BuildKey(rules, envKey);
         _keyDirty = false;
 
         if (_packStore.Artifact is { } artifact)
@@ -236,14 +236,14 @@ public sealed class NativePageService : IDisposable
         if (_hook is not null && _servingKey == key)
             return;
 
-        var cache = new NativePageCache(CacheDirectory(key));
-        if (File.Exists(ManifestPath(cache)))
+        var pool = new NativePagePool(EnvironmentDirectory(envKey));
+        if (pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes))
         {
             if (_attemptedKey == key)
                 return;
 
             _attemptedKey = key;
-            Enable(key, cache, rules);
+            Enable(key, envKey, pool, manifest, routes, rules);
             return;
         }
 
@@ -257,7 +257,7 @@ public sealed class NativePageService : IDisposable
         if (_prepareTask is null && _attemptedKey != key && _autoPrepare)
         {
             _attemptedKey = key;
-            StartPreparation(key, rules);
+            StartPreparation(envKey, key, rules);
         }
         else if (_prepareTask is null && _attemptedKey != key)
         {
@@ -269,9 +269,9 @@ public sealed class NativePageService : IDisposable
                 false,
                 0,
                 0,
-                "Native pages need preparation. Open the Native UI tab and press Prepare.",
+                "Native pages need preparation. Press Prepare pages to build them.",
                 _packStore.PackPath,
-                CacheDirectory(key),
+                pool.Root,
                 null));
         }
     }
@@ -314,18 +314,19 @@ public sealed class NativePageService : IDisposable
         _keyDirty = false;
         _lastKey = string.Empty;
 
-        var key = BuildKey(rules, hash, _lastFallbackHash);
+        var envKey = BuildEnvironmentKey(hash, _lastFallbackHash);
+        var key = BuildKey(rules, envKey);
         _lastKey = key;
 
-        var cache = new NativePageCache(CacheDirectory(key));
-        if (!File.Exists(ManifestPath(cache)))
+        var pool = new NativePagePool(EnvironmentDirectory(envKey));
+        if (!pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes))
         {
             _log.Debug("Native pages: no prepared cache at load; the first tick will prepare one.");
             return;
         }
 
         _attemptedKey = key;
-        Enable(key, cache, rules);
+        Enable(key, envKey, pool, manifest, routes, rules);
         _log.Debug("Native pages: installed the early hook at plugin load from the prepared cache.");
     }
 
@@ -341,7 +342,15 @@ public sealed class NativePageService : IDisposable
         _keyDirty = true;
     }
 
-    /// <summary>Rebuilds the current preparation, for example after a pack change.</summary>
+    /// <summary>Re-enables automatic preparation from the existing pool without wiping it.</summary>
+    public void ResumeAutoPrepare()
+    {
+        _autoPrepare = true;
+        _keyDirty = true;
+        _nextPrepareAttempt = DateTime.MinValue;
+    }
+
+    /// <summary>Rebuilds the current environment pool from scratch, for example after a pack change.</summary>
     public void RequestPreparation()
     {
         _log.Info("Native pages: preparation requested; restart pending.");
@@ -350,20 +359,15 @@ public sealed class NativePageService : IDisposable
         _keyDirty = true;
         _nextPrepareAttempt = DateTime.MinValue;
         _packStore.Reload();
-        var key = _lastKey;
         _attemptedKey = string.Empty;
         _lastKey = string.Empty;
         CancelPreparation();
         DisposeHook();
 
-        if (key.Length == 0)
-            return;
-
         try
         {
-            var directory = CacheDirectory(key);
-            if (Directory.Exists(directory))
-                Directory.Delete(directory, recursive: true);
+            var pool = new NativePagePool(EnvironmentDirectory(BuildEnvironmentKey()));
+            pool.Clear();
         }
         catch (Exception ex)
         {
@@ -397,20 +401,20 @@ public sealed class NativePageService : IDisposable
         }
     }
 
-    private void StartPreparation(string key, IReadOnlyList<NativeSheetRule> rules)
+    private void StartPreparation(string envKey, string key, IReadOnlyList<NativeSheetRule> rules)
     {
         if (_prepareTask is not null)
             return;
 
         var cancellation = new CancellationTokenSource();
         _prepareCancellation = cancellation;
-        // Keep the current hook and NativeUiRuntime.Serving active while preparing a new key so
-        // handlers do not briefly fall back to InGameText and flash English->Chinese. Only dispose
-        // if we are about to overwrite the exact directory the active hook reads from.
-        if (string.Equals(_servingKey, key, StringComparison.Ordinal))
+        // Keep the current hook and NativeUiRuntime.Serving active while preparing a new config
+        // unless we are rebuilding in a different environment pool directory.
+        if (_hook is not null && !string.Equals(_servingEnvKey, envKey, StringComparison.Ordinal))
             DisposeHook();
         _log.Info("Native pages: preparing {Sheets} sheet(s).", rules.Count);
 
+        var poolRoot = EnvironmentDirectory(envKey);
         SetStatus(new NativePageStatus(
             true,
             true,
@@ -420,33 +424,35 @@ public sealed class NativePageService : IDisposable
             Status.Pages,
             "Preparing native pages...",
             _packStore.PackPath,
-            CacheDirectory(key),
+            poolRoot,
             null));
 
         _prepareTask = Task.Run(() =>
         {
             try
             {
-                return Prepare(key, rules, cancellation.Token);
+                return Prepare(envKey, key, rules, cancellation.Token);
             }
             catch (Exception ex)
             {
-                return new PrepareResult(key, 0, 0, ex.Message, [], []);
+                return new PrepareResult(envKey, key, 0, 0, ex.Message, [], []);
             }
         }, cancellation.Token);
     }
 
     private PrepareResult Prepare(
+        string envKey,
         string key,
         IReadOnlyList<NativeSheetRule> rules,
         CancellationToken token)
     {
         var artifact = _packStore.Artifact;
         if (artifact is null)
-            return new PrepareResult(key, 0, 0, "The native pack is not loaded.", [], []);
+            return new PrepareResult(envKey, key, 0, 0, "The native pack is not loaded.", [], []);
 
-        var cache = new NativePageCache(CacheDirectory(key));
-        cache.Clear();
+        var pool = new NativePagePool(EnvironmentDirectory(envKey));
+        var poolIndex = pool.LoadIndex(FormatVersion);
+        var indexDirty = false;
 
         var language = LanguageSuffix(_dataManager.Language);
         var rawSource = _rawStore.IsReadyFor(GameVersion()) ? _rawStore.Source : null;
@@ -459,212 +465,271 @@ public sealed class NativePageService : IDisposable
             ? ChineseConversion.SimplifiedToTraditional
             : ChineseConversion.TraditionalToSimplified;
         string ConvertFallback(string text) => ChineseConverter.Convert(text, fallbackConversion);
-        // Count the files that are really on disk. Two rules can name one page, and the filter
-        // below can delete a page again, so adding per-rule totals let the manifest promise more
-        // pages than the cache held, and the startup check refused a good cache.
-        var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        var written = new Dictionary<string, (string Sheet, string Bucket)>(StringComparer.OrdinalIgnoreCase);
         var skipped = new List<string>();
         var servedSheets = new HashSet<string>(StringComparer.Ordinal);
         var completeSheets = new HashSet<string>(StringComparer.Ordinal);
         var changedSheets = new HashSet<string>(StringComparer.Ordinal);
-        var rulePages = new List<(NativeSheetRule Rule, List<string> Paths)>();
+        var rulePages = new List<(NativeSheetRule Rule, string Bucket, List<string> Paths)>();
+        var otherSheetsWritten = 0;
 
-        foreach (var rule in rules)
+        try
         {
-            token.ThrowIfCancellationRequested();
-
-            var exh = _dataManager.GameData.GetFile($"exd/{rule.Sheet}.exh");
-            if (exh is null)
+            foreach (var rule in rules)
             {
-                skipped.Add($"{rule.Sheet}: no EXH");
-                continue;
-            }
+                token.ThrowIfCancellationRequested();
 
-            ExhSchema schema;
-            try
-            {
-                schema = ExhSchema.Parse(exh.Data);
-            }
-            catch (NativeFormatException ex)
-            {
-                skipped.Add($"{rule.Sheet}: {ex.Message}");
-                continue;
-            }
+                var mode = _configuration.PageAllSheets ? NativePageTextMode.Chinese : rule.Mode(_configuration);
+                var bucket = mode == NativePageTextMode.Bilingual
+                    ? NativePagePool.BucketBilingual
+                    : NativePagePool.BucketChinese;
+                var entryKey = NativePagePool.EntryKey(bucket, rule.Sheet);
 
-            var suffix = schema.PageSuffix(language);
-            var rulePaths = schema.Pages
-                .Select(page => $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd")
-                .ToList();
-
-            // A previous attempt may have left pages for this rule in the cache.
-            foreach (var path in rulePaths)
-                cache.Delete(path);
-
-            var rawSheet = artifact.Sheets.GetValueOrDefault(rule.Sheet);
-            var fallbackSheet = fallbackArtifact?.Sheets.GetValueOrDefault(rule.Sheet);
-            var mergedSheet = NativeSheetFallback.Merge(rawSheet, fallbackSheet, ConvertFallback);
-            var sheet = mergedSheet is null ? null : NativeSheetFilter.Filter(mergedSheet, rule.Columns);
-
-            // Serve exact raw EXD bytes whenever the rule does not need bilingual English text.
-            if (NativeUiPolicy.UsesRaw(rule, _configuration))
-            {
-                var primaryRawCompatible = rawSource is not null
-                                           && rawSource.TryGetSchema(rule.Sheet, out var sourceSchema)
-                                           && NativeRawPageSource.CompatibleLayout(schema, sourceSchema);
-                var fallbackRawCompatible = fallbackRawSource is not null
-                                            && fallbackRawSource.TryGetSchema(rule.Sheet, out var fallbackSchema)
-                                            && NativeRawPageSource.CompatibleLayout(schema, fallbackSchema);
-
-                if (primaryRawCompatible || fallbackRawCompatible)
+                if (poolIndex.Sheets.TryGetValue(entryKey, out var cached)
+                    && pool.HasAllPages(bucket, cached.Pages))
                 {
-                    var rawPages = PrepareRawRule(
-                        rule,
-                        schema,
-                        language,
-                        primaryRawCompatible ? rawSource : null,
-                        fallbackRawCompatible ? fallbackRawSource : null,
-                        ConvertFallback,
-                        cache,
-                        skipped,
-                        _configuration.UseFallbackVariant ? sheet : null);
+                    foreach (var path in cached.Pages)
+                        written[path] = (rule.Sheet, bucket);
 
-                    if (rulePaths.Count > 0 && rawPages == rulePaths.Count)
-                    {
-                        foreach (var path in rulePaths)
-                            written[path] = rule.Sheet;
-
-                        servedSheets.Add(rule.Sheet);
-                        completeSheets.Add(rule.Sheet);
+                    servedSheets.Add(rule.Sheet);
+                    completeSheets.Add(rule.Sheet);
+                    if (cached.Changed)
                         changedSheets.Add(rule.Sheet);
-                        rulePages.Add((rule, rulePaths));
+                    rulePages.Add((rule, bucket, cached.Pages));
+                    continue;
+                }
+
+                if (poolIndex.Skipped.TryGetValue(entryKey, out var cachedSkip))
+                {
+                    skipped.Add(cachedSkip);
+                    continue;
+                }
+
+                var exh = _dataManager.GameData.GetFile($"exd/{rule.Sheet}.exh");
+                if (exh is null)
+                {
+                    var reason = $"{rule.Sheet}: no EXH";
+                    skipped.Add(reason);
+                    poolIndex.Skipped[entryKey] = reason;
+                    indexDirty = true;
+                    continue;
+                }
+
+                ExhSchema schema;
+                try
+                {
+                    schema = ExhSchema.Parse(exh.Data);
+                }
+                catch (NativeFormatException ex)
+                {
+                    var reason = $"{rule.Sheet}: {ex.Message}";
+                    skipped.Add(reason);
+                    poolIndex.Skipped[entryKey] = reason;
+                    indexDirty = true;
+                    continue;
+                }
+
+                var suffix = schema.PageSuffix(language);
+                var rulePaths = schema.Pages
+                    .Select(page => $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd")
+                    .ToList();
+                var targetCache = pool.CacheFor(bucket);
+
+                var rawSheet = artifact.Sheets.GetValueOrDefault(rule.Sheet);
+                var fallbackSheet = fallbackArtifact?.Sheets.GetValueOrDefault(rule.Sheet);
+                var mergedSheet = NativeSheetFallback.Merge(rawSheet, fallbackSheet, ConvertFallback);
+                var sheet = mergedSheet is null ? null : NativeSheetFilter.Filter(mergedSheet, rule.Columns);
+
+                // Serve exact raw EXD bytes whenever the rule does not need bilingual English text.
+                if (_configuration.PageAllSheets || NativeUiPolicy.UsesRaw(rule, _configuration))
+                {
+                    var primaryRawCompatible = rawSource is not null
+                                               && rawSource.TryGetSchema(rule.Sheet, out var sourceSchema)
+                                               && NativeRawPageSource.CompatibleLayout(schema, sourceSchema);
+                    var fallbackRawCompatible = fallbackRawSource is not null
+                                                && fallbackRawSource.TryGetSchema(rule.Sheet, out var fallbackSchema)
+                                                && NativeRawPageSource.CompatibleLayout(schema, fallbackSchema);
+
+                    if (primaryRawCompatible || fallbackRawCompatible)
+                    {
+                        var rawPages = PrepareRawRule(
+                            rule,
+                            schema,
+                            language,
+                            primaryRawCompatible ? rawSource : null,
+                            fallbackRawCompatible ? fallbackRawSource : null,
+                            ConvertFallback,
+                            targetCache,
+                            skipped,
+                            _configuration.UseFallbackVariant ? sheet : null);
+
+                        if (rulePaths.Count > 0 && rawPages == rulePaths.Count)
+                        {
+                            foreach (var path in rulePaths)
+                                written[path] = (rule.Sheet, bucket);
+
+                            servedSheets.Add(rule.Sheet);
+                            completeSheets.Add(rule.Sheet);
+                            changedSheets.Add(rule.Sheet);
+                            poolIndex.Sheets[entryKey] = new PoolSheetEntry
+                            {
+                                Pages = rulePaths,
+                                Changed = true,
+                            };
+                            poolIndex.Skipped.Remove(entryKey);
+                            indexDirty = true;
+                            rulePages.Add((rule, bucket, rulePaths));
+                            continue;
+                        }
+
+                        // A partial raw write is not a page source. The text route replaces it.
+                        foreach (var path in rulePaths)
+                            targetCache.Delete(path);
+                    }
+                }
+
+                if (mergedSheet is null)
+                {
+                    var reason = $"{rule.Sheet}: not in pack";
+                    skipped.Add(reason);
+                    poolIndex.Skipped[entryKey] = reason;
+                    indexDirty = true;
+                    continue;
+                }
+
+                if (sheet is null)
+                {
+                    var reason = $"{rule.Sheet}: no matching column";
+                    skipped.Add(reason);
+                    poolIndex.Skipped[entryKey] = reason;
+                    indexDirty = true;
+                    continue;
+                }
+
+                var set = NativePageSetBuilder.Build(
+                    rule.Sheet,
+                    language,
+                    schema,
+                    sheet,
+                    page => _dataManager.GameData.GetFile($"exd/{rule.Sheet}_{page}{suffix}.exd")?.Data,
+                    mode,
+                    (string text, out byte[] bytes, out NativeTextEncodeError error) =>
+                        LuminaMacroEncoder.TryEncode(
+                            ChineseConverter.Convert(text, _configuration.Conversion),
+                            out bytes,
+                            out error),
+                    rule.BilingualColumnSet());
+
+                if (set.Pages.Count == 0)
+                {
+                    skipped.Add($"{rule.Sheet}: no page read");
+                    continue;
+                }
+
+                var writtenPaths = new List<string>(set.Pages.Count);
+                foreach (var page in set.Pages)
+                {
+                    if (page.Result.Error is not null)
+                    {
+                        skipped.Add($"{page.GamePath}: {page.Result.Error}");
                         continue;
                     }
 
-                    // A partial raw write is not a page source. The text route replaces it.
-                    foreach (var path in rulePaths)
-                        cache.Delete(path);
+                    if (!targetCache.Write(page.GamePath, page.Data))
+                    {
+                        skipped.Add($"{page.GamePath}: write failed");
+                        continue;
+                    }
+
+                    writtenPaths.Add(page.GamePath);
                 }
-            }
 
-            if (mergedSheet is null)
-            {
-                skipped.Add($"{rule.Sheet}: not in pack");
-                continue;
-            }
-
-            if (sheet is null)
-            {
-                skipped.Add($"{rule.Sheet}: no matching column");
-                continue;
-            }
-
-            var mode = rule.Mode(_configuration);
-            var set = NativePageSetBuilder.Build(
-                rule.Sheet,
-                language,
-                schema,
-                sheet,
-                page => _dataManager.GameData.GetFile($"exd/{rule.Sheet}_{page}{suffix}.exd")?.Data,
-                mode,
-                (string text, out byte[] bytes, out NativeTextEncodeError error) =>
-                    LuminaMacroEncoder.TryEncode(
-                        ChineseConverter.Convert(text, _configuration.Conversion),
-                        out bytes,
-                        out error),
-                rule.BilingualColumnSet());
-
-            if (set.Pages.Count == 0)
-            {
-                skipped.Add($"{rule.Sheet}: no page read");
-                continue;
-            }
-
-            var writtenPaths = new List<string>(set.Pages.Count);
-            foreach (var page in set.Pages)
-            {
-                if (page.Result.Error is not null)
+                var complete = set.MissingPages == 0 && writtenPaths.Count == set.Pages.Count;
+                if (!complete)
                 {
-                    skipped.Add($"{page.GamePath}: {page.Result.Error}");
+                    // A partially written sheet is not a safe page source. Drop it and let the
+                    // handler keep the surface, or let another component's complete pages win.
+                    foreach (var path in writtenPaths)
+                        targetCache.Delete(path);
+
+                    skipped.Add($"{rule.Sheet}: incomplete page set");
                     continue;
                 }
 
-                if (!cache.Write(page.GamePath, page.Data))
-                {
-                    skipped.Add($"{page.GamePath}: write failed");
-                    continue;
-                }
-
-                writtenPaths.Add(page.GamePath);
-            }
-
-            var complete = set.MissingPages == 0 && writtenPaths.Count == set.Pages.Count;
-            if (!complete)
-            {
-                // A partially written sheet is not a safe page source. Drop it and let the
-                // handler keep the surface, or let another component's complete pages win.
+                var sheetChanged = set.ChangedPages > 0;
                 foreach (var path in writtenPaths)
-                    cache.Delete(path);
+                    written[path] = (rule.Sheet, bucket);
 
-                skipped.Add($"{rule.Sheet}: incomplete page set");
-                continue;
+                servedSheets.Add(rule.Sheet);
+                completeSheets.Add(rule.Sheet);
+                if (sheetChanged)
+                    changedSheets.Add(rule.Sheet);
+
+                poolIndex.Sheets[entryKey] = new PoolSheetEntry
+                {
+                    Pages = writtenPaths,
+                    Changed = sheetChanged,
+                };
+                poolIndex.Skipped.Remove(entryKey);
+                indexDirty = true;
+                rulePages.Add((rule, bucket, writtenPaths));
             }
 
-            foreach (var path in writtenPaths)
-                written[path] = rule.Sheet;
-
-            servedSheets.Add(rule.Sheet);
-            completeSheets.Add(rule.Sheet);
-            if (set.ChangedPages > 0)
-                changedSheets.Add(rule.Sheet);
-
-            rulePages.Add((rule, writtenPaths));
-        }
-
-        // Also cover any localized script sheets or unassigned sheets from the raw source so turning
-        // on all components matches PageAllSheets without relying on the test switch.
-        var otherSheetsWritten = 0;
-        if (_configuration.PageAllSheets && (rawSource is not null || fallbackRawSource is not null))
-        {
-            var all = PrepareEverySheet(
-                cache,
-                language,
-                rawSource,
-                fallbackRawSource,
-                ConvertFallback,
-                token,
-                skipped,
-                written,
-                servedSheets,
-                completeSheets,
-                changedSheets);
-            _log.Info(
-                "Native pages: every-sheet mode wrote {Sheets} sheet(s), {Pages} page(s).",
-                all.Sheets,
-                all.Pages);
-        }
-        else if (rawSource is not null || fallbackRawSource is not null)
-        {
-            var extra = PrepareExtraRawSheets(
-                cache,
-                language,
-                rawSource,
-                fallbackRawSource,
-                ConvertFallback,
-                token,
-                skipped,
-                written,
-                servedSheets,
-                completeSheets,
-                changedSheets,
-                rulePages);
-            otherSheetsWritten = extra.OtherSheets;
-            if (extra.ScriptSheets > 0 || extra.OtherSheets > 0)
+            // Also cover any localized script sheets or unassigned sheets from the raw source so turning
+            // on all components matches PageAllSheets without relying on the test switch.
+            if (_configuration.PageAllSheets && (rawSource is not null || fallbackRawSource is not null))
             {
+                var all = PrepareEverySheet(
+                    pool,
+                    poolIndex,
+                    language,
+                    rawSource,
+                    fallbackRawSource,
+                    ConvertFallback,
+                    token,
+                    skipped,
+                    written,
+                    servedSheets,
+                    completeSheets,
+                    changedSheets);
+                indexDirty |= all.IndexDirty;
                 _log.Info(
-                    "Native pages: extra raw pass wrote {ScriptSheets} script sheet(s) and {OtherSheets} other sheet(s).",
-                    extra.ScriptSheets,
-                    extra.OtherSheets);
+                    "Native pages: every-sheet mode wrote {Sheets} sheet(s), {Pages} page(s).",
+                    all.Sheets,
+                    all.Pages);
             }
+            else if (rawSource is not null || fallbackRawSource is not null)
+            {
+                var extra = PrepareExtraRawSheets(
+                    pool,
+                    poolIndex,
+                    language,
+                    rawSource,
+                    fallbackRawSource,
+                    ConvertFallback,
+                    token,
+                    skipped,
+                    written,
+                    servedSheets,
+                    completeSheets,
+                    changedSheets,
+                    rulePages);
+                indexDirty |= extra.IndexDirty;
+                otherSheetsWritten = extra.OtherSheets;
+                if (extra.ScriptSheets > 0 || extra.OtherSheets > 0)
+                {
+                    _log.Info(
+                        "Native pages: extra raw pass wrote {ScriptSheets} script sheet(s) and {OtherSheets} other sheet(s).",
+                        extra.ScriptSheets,
+                        extra.OtherSheets);
+                }
+            }
+        }
+        finally
+        {
+            if (indexDirty)
+                pool.SaveIndex(poolIndex);
         }
 
         var served = Enum.GetValues<NativeComponent>()
@@ -677,32 +742,36 @@ public sealed class NativePageService : IDisposable
                 otherSheetsWritten))
             .ToArray();
 
-        // Keep pages only for a component the handler is about to stop for. Any other page
-        // would be served while its handler is still active, and the two could disagree. The
-        // every-sheet mode wants all of them, so it keeps every page it wrote.
+        // Keep every built file in the shared pool, and include only served components in this
+        // configuration's active route manifest so disabling one component takes zero rebuild time.
         if (!_configuration.PageAllSheets)
         {
             var servedSet = new HashSet<NativeComponent>(served);
-            foreach (var (rule, paths) in rulePages)
+            var activePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (rule, _, paths) in rulePages)
             {
-                if (rule.Components.Any(servedSet.Contains))
+                if (!rule.Components.Any(servedSet.Contains))
                     continue;
 
                 foreach (var path in paths)
-                {
-                    cache.Delete(path);
-                    written.Remove(path);
-                }
+                    activePaths.Add(path);
             }
+
+            foreach (var path in written.Keys.Where(path => !activePaths.Contains(path)).ToList())
+                written.Remove(path);
         }
 
+        var routes = new Dictionary<string, string>(written.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, (_, bucket)) in written)
+            routes[NativePagePool.NormalizeGamePath(path)] = NativePagePool.RelativePoolPath(bucket, path);
+
         var pages = written.Count;
-        var sheets = written.Values.Distinct(StringComparer.Ordinal).Count();
+        var sheets = written.Values.Select(v => v.Sheet).Distinct(StringComparer.Ordinal).Count();
 
         if (pages == 0)
-            return new PrepareResult(key, 0, 0, "No native page could be prepared.", skipped, []);
+            return new PrepareResult(envKey, key, 0, 0, "No native page could be prepared.", skipped, []);
 
-        var manifest = new CacheManifest
+        var manifest = new ActivePageManifest
         {
             Key = key,
             FormatVersion = FormatVersion,
@@ -710,14 +779,15 @@ public sealed class NativePageService : IDisposable
             Pages = pages,
             Skipped = skipped,
             Components = served.Select(component => component.ToString()).ToList(),
+            Routes = routes,
         };
 
-        Directory.CreateDirectory(CacheDirectory(key));
-        File.WriteAllText(ManifestPath(cache), JsonSerializer.Serialize(manifest));
+        pool.SaveManifest(key, manifest);
 
         var realError = FormatRealErrors(skipped);
 
         return new PrepareResult(
+            envKey,
             key,
             sheets,
             pages,
@@ -776,30 +846,58 @@ public sealed class NativePageService : IDisposable
     /// Writes every localized sheet the game can read from the exact raw source, under the game's
     /// own page names. A sheet whose raw EXH does not match the game's EXH is skipped.
     /// </summary>
-    private (int Sheets, int Pages) PrepareEverySheet(
-        NativePageCache cache,
+    private (int Sheets, int Pages, bool IndexDirty) PrepareEverySheet(
+        NativePagePool pool,
+        PoolIndex poolIndex,
         string language,
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
         Func<string, string> convertFallback,
         CancellationToken token,
         List<string> skipped,
-        Dictionary<string, string> written,
+        Dictionary<string, (string Sheet, string Bucket)> written,
         HashSet<string> servedSheets,
         HashSet<string> completeSheets,
         HashSet<string> changedSheets)
     {
         var sheets = 0;
         var pages = 0;
+        var indexDirty = false;
+        const string bucket = NativePagePool.BucketChinese;
 
         foreach (var name in _dataManager.GameData.Excel.SheetNames)
         {
             token.ThrowIfCancellationRequested();
 
+            if (servedSheets.Contains(name))
+                continue;
+
+            var entryKey = NativePagePool.EntryKey(bucket, name);
+            if (poolIndex.Sheets.TryGetValue(entryKey, out var cached)
+                && pool.HasAllPages(bucket, cached.Pages))
+            {
+                foreach (var path in cached.Pages)
+                    written[path] = (name, bucket);
+
+                servedSheets.Add(name);
+                completeSheets.Add(name);
+                if (cached.Changed)
+                    changedSheets.Add(name);
+                sheets++;
+                pages += cached.Pages.Count;
+                continue;
+            }
+
+            if (poolIndex.Skipped.TryGetValue(entryKey, out var cachedSkip))
+            {
+                skipped.Add(cachedSkip);
+                continue;
+            }
+
             if (!PrepareRawSheetFromSource(
-                    name, cache, language, raw, fallbackRaw, convertFallback,
+                    name, bucket, pool.ChineseCache, language, raw, fallbackRaw, convertFallback,
                     token, skipped, written, servedSheets, completeSheets, changedSheets,
-                    out var sheetPages, out _))
+                    poolIndex, entryKey, ref indexDirty, out var sheetPages, out _))
             {
                 continue;
             }
@@ -808,30 +906,33 @@ public sealed class NativePageService : IDisposable
             pages += sheetPages;
         }
 
-        return (sheets, pages);
+        return (sheets, pages, indexDirty);
     }
 
     /// <summary>
     /// Prepares any localized script sheets missing from the text pack and any localized sheets
     /// not assigned to a dedicated component when <see cref="NativeComponent.Others"/> is enabled.
     /// </summary>
-    private (int ScriptSheets, int OtherSheets) PrepareExtraRawSheets(
-        NativePageCache cache,
+    private (int ScriptSheets, int OtherSheets, bool IndexDirty) PrepareExtraRawSheets(
+        NativePagePool pool,
+        PoolIndex poolIndex,
         string language,
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
         Func<string, string> convertFallback,
         CancellationToken token,
         List<string> skipped,
-        Dictionary<string, string> written,
+        Dictionary<string, (string Sheet, string Bucket)> written,
         HashSet<string> servedSheets,
         HashSet<string> completeSheets,
         HashSet<string> changedSheets,
-        List<(NativeSheetRule Rule, List<string> Paths)> rulePages)
+        List<(NativeSheetRule Rule, string Bucket, List<string> Paths)> rulePages)
     {
         var othersEnabled = NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others);
         var scriptSheets = 0;
         var otherSheets = 0;
+        var indexDirty = false;
+        const string bucket = NativePagePool.BucketChinese;
 
         foreach (var name in _dataManager.GameData.Excel.SheetNames)
         {
@@ -858,26 +959,52 @@ public sealed class NativePageService : IDisposable
                 owners = [NativeComponent.Others];
             }
 
+            var entryKey = NativePagePool.EntryKey(bucket, name);
+            if (poolIndex.Sheets.TryGetValue(entryKey, out var cached)
+                && pool.HasAllPages(bucket, cached.Pages))
+            {
+                foreach (var path in cached.Pages)
+                    written[path] = (name, bucket);
+
+                servedSheets.Add(name);
+                completeSheets.Add(name);
+                if (cached.Changed)
+                    changedSheets.Add(name);
+                rulePages.Add((new NativeSheetRule(name, owners, [], false), bucket, cached.Pages));
+                if (isScript)
+                    scriptSheets++;
+                else
+                    otherSheets++;
+                continue;
+            }
+
+            if (poolIndex.Skipped.TryGetValue(entryKey, out var cachedSkip))
+            {
+                skipped.Add(cachedSkip);
+                continue;
+            }
+
             if (!PrepareRawSheetFromSource(
-                    name, cache, language, raw, fallbackRaw, convertFallback,
+                    name, bucket, pool.ChineseCache, language, raw, fallbackRaw, convertFallback,
                     token, skipped, written, servedSheets, completeSheets, changedSheets,
-                    out _, out var sheetPaths))
+                    poolIndex, entryKey, ref indexDirty, out _, out var sheetPaths))
             {
                 continue;
             }
 
-            rulePages.Add((new NativeSheetRule(name, owners, [], false), sheetPaths));
+            rulePages.Add((new NativeSheetRule(name, owners, [], false), bucket, sheetPaths));
             if (isScript)
                 scriptSheets++;
             else
                 otherSheets++;
         }
 
-        return (scriptSheets, otherSheets);
+        return (scriptSheets, otherSheets, indexDirty);
     }
 
     private bool PrepareRawSheetFromSource(
         string name,
+        string bucket,
         NativePageCache cache,
         string language,
         NativeRawPageSource? raw,
@@ -885,10 +1012,13 @@ public sealed class NativePageService : IDisposable
         Func<string, string> convertFallback,
         CancellationToken token,
         List<string> skipped,
-        Dictionary<string, string> written,
+        Dictionary<string, (string Sheet, string Bucket)> written,
         HashSet<string> servedSheets,
         HashSet<string> completeSheets,
         HashSet<string> changedSheets,
+        PoolIndex poolIndex,
+        string entryKey,
+        ref bool indexDirty,
         out int pageCount,
         out List<string> sheetPaths)
     {
@@ -906,7 +1036,10 @@ public sealed class NativePageService : IDisposable
         }
         catch (NativeFormatException ex)
         {
-            skipped.Add($"{name}: {ex.Message}");
+            var reason = $"{name}: {ex.Message}";
+            skipped.Add(reason);
+            poolIndex.Skipped[entryKey] = reason;
+            indexDirty = true;
             return false;
         }
 
@@ -926,7 +1059,10 @@ public sealed class NativePageService : IDisposable
 
         if (!primaryOk && !fallbackOk)
         {
-            skipped.Add($"{name}: raw row layout differs");
+            var reason = $"{name}: raw row layout differs";
+            skipped.Add(reason);
+            poolIndex.Skipped[entryKey] = reason;
+            indexDirty = true;
             return false;
         }
 
@@ -963,7 +1099,10 @@ public sealed class NativePageService : IDisposable
             {
                 // A sheet is served whole or not at all. A missing page must not leave the
                 // rest of the sheet in the cache.
-                skipped.Add($"{name}: raw page {page.StartId} missing");
+                var reason = $"{name}: raw page {page.StartId} missing";
+                skipped.Add(reason);
+                poolIndex.Skipped[entryKey] = reason;
+                indexDirty = true;
                 complete = false;
                 break;
             }
@@ -1003,11 +1142,18 @@ public sealed class NativePageService : IDisposable
         }
 
         foreach (var path in sheetPaths)
-            written[path] = name;
+            written[path] = (name, bucket);
 
         servedSheets.Add(name);
         completeSheets.Add(name);
         changedSheets.Add(name);
+        poolIndex.Sheets[entryKey] = new PoolSheetEntry
+        {
+            Pages = sheetPaths,
+            Changed = true,
+        };
+        poolIndex.Skipped.Remove(entryKey);
+        indexDirty = true;
 
         pageCount = sheetPaths.Count;
         return true;
@@ -1185,11 +1331,11 @@ public sealed class NativePageService : IDisposable
         {
             result = task.IsCompletedSuccessfully
                 ? task.Result
-                : new PrepareResult(string.Empty, 0, 0, task.Exception?.GetBaseException().Message ?? "preparation failed", [], []);
+                : new PrepareResult(string.Empty, string.Empty, 0, 0, task.Exception?.GetBaseException().Message ?? "preparation failed", [], []);
         }
         catch (Exception ex)
         {
-            result = new PrepareResult(string.Empty, 0, 0, ex.Message, [], []);
+            result = new PrepareResult(string.Empty, string.Empty, 0, 0, ex.Message, [], []);
         }
 
         if (result.Skipped.Count > 0)
@@ -1212,8 +1358,24 @@ public sealed class NativePageService : IDisposable
         }
 
         var rules = NativeUiPolicy.EnabledRules(_configuration);
-        var key = result.Key.Length == 0 ? BuildKey(rules) : result.Key;
-        if (!Enable(key, new NativePageCache(CacheDirectory(key)), rules))
+        var envKey = result.EnvKey.Length == 0 ? BuildEnvironmentKey() : result.EnvKey;
+        var key = result.Key.Length == 0 ? BuildKey(rules, envKey) : result.Key;
+        var pool = new NativePagePool(EnvironmentDirectory(envKey));
+        if (!pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes))
+        {
+            _log.Warning("Native pages: prepared manifest for {Key} could not be read.", key);
+            RetryPreparationLater();
+            SetStatus(Status with
+            {
+                Preparing = false,
+                Serving = false,
+                Message = "The prepared native page cache is incomplete. Prepare it again.",
+                Error = "The active native page manifest is missing or incomplete.",
+            });
+            return;
+        }
+
+        if (!Enable(key, envKey, pool, manifest, routes, rules))
             return;
 
         _log.Info("Native pages: prepared {Sheets} sheet(s), {Pages} page(s).", result.Sheets, result.Pages);
@@ -1228,15 +1390,21 @@ public sealed class NativePageService : IDisposable
                 ? "Game pages are active."
                 : "Game pages are prepared, but the file reader could not be hooked.",
             Error = result.Error.Length == 0 ? null : result.Error,
-            CachePath = CacheDirectory(key),
+            CachePath = pool.Root,
         });
     }
 
-    private bool Enable(string key, NativePageCache cache, IReadOnlyList<NativeSheetRule> rules)
+    private bool Enable(
+        string key,
+        string envKey,
+        NativePagePool pool,
+        ActivePageManifest manifest,
+        Dictionary<string, string> routes,
+        IReadOnlyList<NativeSheetRule> rules)
     {
         if (_hook is not null && _servingKey == key)
         {
-            PublishStatus(rules, cache, serving: true);
+            PublishStatus(rules, pool, serving: true);
             return true;
         }
 
@@ -1245,7 +1413,7 @@ public sealed class NativePageService : IDisposable
             _interop,
             _sigScanner,
             _log,
-            path => cache.TryGetPath(path, out var local) ? local : null,
+            path => routes.TryGetValue(NativePagePool.NormalizeGamePath(path), out var local) ? local : null,
             path =>
             {
                 if (_loggedReads.TryAdd(path, 0))
@@ -1262,63 +1430,29 @@ public sealed class NativePageService : IDisposable
                 Serving = false,
                 Message = "Native pages are prepared, but the file reader could not be hooked.",
                 Error = error,
-                CachePath = CacheDirectory(key),
+                CachePath = pool.Root,
             });
             return false;
         }
 
         _hook = hook;
-        _servingCache = cache;
-        _servingManifest = ReadManifest(cache);
+        _servingPool = pool;
+        _servingManifest = manifest;
         _servingKey = key;
+        _servingEnvKey = envKey;
 
-        // A manifest can outlive a page file. Serving it would disable the handler for
-        // text the game can no longer read from the cache.
-        if (_servingManifest is null)
-        {
-            _log.Warning("Native pages: the cache manifest could not be read.");
-            DisposeHook();
-            RetryPreparationLater();
-            SetStatus(Status with
-            {
-                Preparing = false,
-                Serving = false,
-                Message = "The prepared native page cache is incomplete. Prepare it again.",
-                Error = "The native page manifest is missing or unreadable.",
-            });
-            return false;
-        }
+        NativePagePool.PruneOtherEnvironments(_cacheRoot, Path.GetFileName(pool.Root));
 
-        if (cache.CountFiles() < _servingManifest.Pages + 1)
-        {
-            _log.Warning(
-                "Native pages: the prepared cache is incomplete ({Files} files, expected {Expected}).",
-                cache.CountFiles(),
-                _servingManifest.Pages + 1);
-            DisposeHook();
-            RetryPreparationLater();
-            SetStatus(Status with
-            {
-                Preparing = false,
-                Serving = false,
-                Message = "The prepared native page cache is incomplete. Prepare it again.",
-                Error = "A prepared page file is missing.",
-            });
-            return false;
-        }
-
-        var served = _servingManifest?.Components is { } names
-            ? names
-                .Select(name => Enum.TryParse<NativeComponent>(name, out var component) ? component : (NativeComponent?)null)
-                .Where(component => component is not null)
-                .Select(component => component!.Value)
-                .ToArray()
-            : rules.SelectMany(rule => rule.Components).Distinct().ToArray();
+        var served = manifest.Components
+            .Select(name => Enum.TryParse<NativeComponent>(name, out var component) ? component : (NativeComponent?)null)
+            .Where(component => component is not null)
+            .Select(component => component!.Value)
+            .ToArray();
 
         NativeUiRuntime.SetServed(served);
         NativeUiRuntime.Serving = true;
         _log.Info("Native pages: serving components {Components}.", string.Join(", ", served));
-        PublishStatus(rules, cache, serving: true);
+        PublishStatus(rules, pool, serving: true);
         return true;
     }
 
@@ -1329,9 +1463,9 @@ public sealed class NativePageService : IDisposable
         _nextPrepareAttempt = DateTime.UtcNow + TimeSpan.FromSeconds(30);
     }
 
-    private void PublishStatus(IReadOnlyList<NativeSheetRule> rules, NativePageCache? cache, bool serving)
+    private void PublishStatus(IReadOnlyList<NativeSheetRule> rules, NativePagePool? pool, bool serving)
     {
-        var manifest = _servingManifest ?? ReadManifest(cache);
+        var manifest = _servingManifest;
         SetStatus(new NativePageStatus(
             true,
             true,
@@ -1343,7 +1477,7 @@ public sealed class NativePageService : IDisposable
                 ? "Game pages are active."
                 : "Native pages are prepared but not serving.",
             _packStore.PackPath,
-            cache?.Root ?? string.Empty,
+            pool?.Root ?? string.Empty,
             FormatRealErrors(manifest?.Skipped)));
     }
 
@@ -1395,37 +1529,24 @@ public sealed class NativePageService : IDisposable
         NativeUiRuntime.SetServed(null);
         _hook?.Dispose();
         _hook = null;
-        _servingCache = null;
+        _servingPool = null;
         _servingManifest = null;
         _servingKey = string.Empty;
+        _servingEnvKey = string.Empty;
     }
 
     private bool GubalLoaded()
         => _pluginInterface.InstalledPlugins.Any(plugin =>
             plugin.IsLoaded && string.Equals(plugin.InternalName, "Gubal", StringComparison.OrdinalIgnoreCase));
 
-    private string BuildKey(
-        IReadOnlyList<NativeSheetRule> rules,
-        string? hash = null,
-        string? fallbackHash = null)
+    private string BuildEnvironmentKey(string? hash = null, string? fallbackHash = null)
     {
-        var parts = rules
-            .Select(rule => NativeSheetFilter.CachePart(rule, rule.Mode(_configuration)))
-            .ToArray();
-
         var baseKey = NativePageCacheKey.Build(
             GameVersion(),
             _configuration.Variant.ToString(),
             hash ?? _packStore.Hash,
             FormatVersion,
-            parts);
-
-        // Script pages are selected from the pack at preparation time. Markers keep the early
-        // hook's key equal to the prepared key without listing thousands of sheet names here.
-        var scripts = NativeUiPolicy.ScriptComponents(_configuration);
-        var scriptPart = scripts.Count == 0
-            ? string.Empty
-            : "|scripts:" + string.Join(",", scripts.OrderBy(component => component.ToString(), StringComparer.Ordinal));
+            []);
 
         var rawPart = _rawStore.IsReadyFor(GameVersion())
             ? "|raw:" + _rawStore.Version
@@ -1435,22 +1556,43 @@ public sealed class NativePageService : IDisposable
             ? "|rawfb:" + _rawStore.FallbackVersion
             : string.Empty;
 
-        var allPart = _configuration.PageAllSheets ? "|all:1" : string.Empty;
-        var othersPart = NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others) ? "|others:1" : string.Empty;
-
         var fallbackPart = _configuration.UseFallbackVariant
             ? "|fallback:" + (fallbackHash ?? _packStore.FallbackHash)
             : string.Empty;
 
         return baseKey
-               + scriptPart
                + rawPart
                + fallbackRawPart
-               + allPart
-               + othersPart
                + fallbackPart
                + "|conversion:" + _configuration.Conversion
                + "|language:" + _dataManager.Language;
+    }
+
+    private string BuildKey(
+        IReadOnlyList<NativeSheetRule> rules,
+        string environmentKey)
+    {
+        var parts = rules
+            .Select(rule => NativeSheetFilter.CachePart(rule, _configuration.PageAllSheets
+                ? NativePageTextMode.Chinese
+                : rule.Mode(_configuration)))
+            .OrderBy(static value => value, StringComparer.Ordinal);
+
+        // Script pages are selected from the pack at preparation time. Markers keep the early
+        // hook's key equal to the prepared key without listing thousands of sheet names here.
+        var scripts = NativeUiPolicy.ScriptComponents(_configuration);
+        var scriptPart = scripts.Count == 0
+            ? string.Empty
+            : "|scripts:" + string.Join(",", scripts.OrderBy(component => component.ToString(), StringComparer.Ordinal));
+
+        var allPart = _configuration.PageAllSheets ? "|all:1" : string.Empty;
+        var othersPart = NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others) ? "|others:1" : string.Empty;
+
+        return environmentKey
+               + "|rules:" + string.Join("|", parts)
+               + scriptPart
+               + allPart
+               + othersPart;
     }
 
     private string GameVersion()
@@ -1467,28 +1609,8 @@ public sealed class NativePageService : IDisposable
         }
     }
 
-    private string CacheDirectory(string key)
-        => Path.Combine(_cacheRoot, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant());
-
-    private static string ManifestPath(NativePageCache cache) => Path.Combine(cache.Root, "manifest.json");
-
-    private CacheManifest? ReadManifest(NativePageCache? cache)
-    {
-        if (cache is null)
-            return null;
-
-        try
-        {
-            var path = ManifestPath(cache);
-            return File.Exists(path)
-                ? JsonSerializer.Deserialize<CacheManifest>(File.ReadAllText(path))
-                : null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    private string EnvironmentDirectory(string envKey)
+        => Path.Combine(_cacheRoot, NativePagePool.EnvironmentDirectoryName(envKey));
 
     private static string LanguageSuffix(ClientLanguage language)
         => language switch
@@ -1519,20 +1641,11 @@ public sealed class NativePageService : IDisposable
     }
 
     private sealed record PrepareResult(
+        string EnvKey,
         string Key,
         int Sheets,
         int Pages,
         string Error,
         IReadOnlyList<string> Skipped,
         IReadOnlyList<NativeComponent> ServedComponents);
-
-    private sealed class CacheManifest
-    {
-        public string Key { get; set; } = string.Empty;
-        public int FormatVersion { get; set; }
-        public int Sheets { get; set; }
-        public int Pages { get; set; }
-        public List<string> Skipped { get; set; } = [];
-        public List<string>? Components { get; set; }
-    }
 }

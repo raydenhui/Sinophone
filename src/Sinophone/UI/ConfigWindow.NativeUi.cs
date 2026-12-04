@@ -15,7 +15,7 @@ public sealed partial class ConfigWindow
             _configuration.NativeUiEnabled = value;
             NativeUiRuntime.Serving = false;
             if (value)
-                _nativePageService.RequestPreparation();
+                _nativePageService.ResumeAutoPrepare();
         });
 
         ImGui.SameLine();
