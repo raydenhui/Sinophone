@@ -8,6 +8,11 @@ the published TC artifact (`Sinophone.tc.json.gz`, game version `TC 8adc04cbe4eb
 entries), and the English datamining dump. Re-run the numbers after a data update; see
 [How to reproduce](#how-to-reproduce).
 
+Historical status: the identity issues from this investigation were closed as the native page path
+replaced the text match for story. The current display design is in
+[architecture.md](architecture.md) and [native-ui-alpha.md](native-ui-alpha.md). The diagnosis
+below is kept as evidence for the text fallback and compatibility profile.
+
 ## 1. What "100%" means
 
 Some lines cannot be translated from the official data:

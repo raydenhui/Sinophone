@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -29,6 +30,7 @@ namespace Sinophone.Handlers;
 ///
 /// Alpha and off by default, because the game can only draw Chinese with a CJK font mod.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class BattleTalkHandler : IDisposable
 {
     /// <summary>How many replaced strings are kept alive. Only one line shows at a time.</summary>
@@ -109,22 +111,41 @@ public sealed class BattleTalkHandler : IDisposable
 
     private void OnBattleTalkSetup(AddonEvent type, AddonArgs args)
     {
-        if (!IsConfigured())
-            return;
+        try
+        {
+            if (!IsConfigured())
+                return;
 
-        var sinceShow = _lastShowTimestamp == 0
-            ? -1
-            : (int)Stopwatch.GetElapsedTime(_lastShowTimestamp).TotalMilliseconds;
+            var sinceShow = _lastShowTimestamp == 0
+                ? -1
+                : (int)Stopwatch.GetElapsedTime(_lastShowTimestamp).TotalMilliseconds;
 
-        _log.Debug(
-            "Battle talk: the box is up; hooks installed: {Hooked}, show call seen: {Seen} " +
-            "({Since} ms ago), translated so far: {Count}.",
-            _plainHook is not null, _lastShowTimestamp != 0, sinceShow, TranslatedLineCount);
+            _log.Debug(
+                "Battle talk: the box is up; hooks installed: {Hooked}, show call seen: {Seen} " +
+                "({Since} ms ago), translated so far: {Count}.",
+                _plainHook is not null, _lastShowTimestamp != 0, sinceShow, TranslatedLineCount);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Battle talk: the setup handler failed.");
+        }
     }
 
-    private void OnBattleTalkFinalize(AddonEvent type, AddonArgs args) => ForgetBuffers();
+    private void OnBattleTalkFinalize(AddonEvent type, AddonArgs args)
+    {
+        try
+        {
+            ForgetBuffers();
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Battle talk: the finalize handler failed.");
+        }
+    }
 
-    private bool IsConfigured() => _configuration.Enabled && _configuration.ShowInBattleTalk;
+    private bool IsConfigured()
+        => _configuration.Enabled
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText;
 
     /// <summary>Number of battle talk lines this handler replaced.</summary>
     public int TranslatedLineCount { get; private set; }
@@ -357,7 +378,12 @@ public sealed class BattleTalkHandler : IDisposable
         trace?.Finish(FailureOutcome.Hit);
 
         chineseText = Allocate(styled.ChineseText);
-        if (styled.ChineseName.Length > 0)
+
+        // An empty name here means "no Chinese name", which must keep the game's name.
+        // Hiding the speaker is a separate choice: the game must get an empty name.
+        if (!_configuration.ShowSpeakerName || yell.HideSpeakerName)
+            chineseName = Allocate(string.Empty);
+        else if (styled.ChineseName.Length > 0)
             chineseName = Allocate(styled.ChineseName);
 
         TranslatedLineCount++;
@@ -424,8 +450,11 @@ public sealed class BattleTalkHandler : IDisposable
         IReadOnlyList<int>? integerParameters = null,
         FailureTrace? trace = null)
     {
-        if (!configuration.Enabled || !configuration.ShowInBattleTalk)
+        if (!configuration.Enabled
+            || NativeUiPolicy.ModeFor(configuration, TranslationSurface.BattleTalk) != DisplayMode.InGameText)
+        {
             return null;
+        }
 
         if (string.IsNullOrWhiteSpace(englishText))
             return null;

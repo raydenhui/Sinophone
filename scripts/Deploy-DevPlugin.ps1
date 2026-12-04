@@ -58,7 +58,12 @@ if (-not (Test-Path -LiteralPath $DevPluginPath -PathType Container)) {
     throw "Dev plugin folder not found: $DevPluginPath. Add it in Dalamud settings under Experimental -> Dev Plugin Locations, or pass the correct path."
 }
 
-if (-not $NoBuild) {
+$build = -not $NoBuild
+if ($build -and -not $PSCmdlet.ShouldProcess($repoRoot, "Build Sinophone ($Configuration)")) {
+    $build = $false
+}
+
+if ($build) {
     $buildScript = Join-Path $PSScriptRoot 'Build.ps1'
     $buildArgs = @{ Configuration = $Configuration }
     if ($SkipArtifactCheck) { $buildArgs.SkipArtifactCheck = $true }
@@ -81,6 +86,11 @@ $dll = Get-ChildItem -LiteralPath $binDir -Recurse -Filter 'Sinophone.dll' -Erro
     Select-Object -First 1
 
 if (-not $dll) {
+    if ($WhatIfPreference) {
+        Write-Host "What if: link $linkPath to the Sinophone build output"
+        return
+    }
+
     throw "Sinophone.dll was not found under $binDir. Build first or check -Configuration."
 }
 

@@ -7,6 +7,7 @@ namespace Sinophone.UI;
 /// pick was, and the controls of a run being set up. Keeping it apart from the window means
 /// the tab's decisions are plain state a test can set up without ImGui.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class HarnessTabState
 {
     /// <summary>
@@ -21,6 +22,7 @@ public sealed class HarnessTabState
         "Native text",
         "Talk probe",
         "Identity probe",
+        "Native page",
         "Results",
     ];
 

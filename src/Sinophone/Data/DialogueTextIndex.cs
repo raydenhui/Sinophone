@@ -58,7 +58,9 @@ internal sealed class DialogueTextIndex
     public KanaTextAdd AddSheetText(string key, string display)
     {
         var result = KanaText.TryAddPreferred(_text, key, display);
-        if (result == KanaTextAdd.Added)
+        // A localised row that replaced a kana row owns the key too: the script
+        // index and the sheet sample both need to know.
+        if (result != KanaTextAdd.Unchanged)
             _sheetKeys.Add(key);
 
         return result;

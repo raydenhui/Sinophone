@@ -1,5 +1,6 @@
 using Dalamud.Configuration;
 using Dalamud.Plugin;
+using Sinophone.Display;
 
 namespace Sinophone;
 
@@ -68,6 +69,55 @@ public sealed class Configuration : IPluginConfiguration
     /// which keeps updates small but leaves the fallback variant without data.
     /// </summary>
     public bool DownloadBothVariants { get; set; } = true;
+
+    /// <summary>
+    /// Story page policy. The first release uses All; Auto is reserved for the later
+    /// compatibility profile.
+    /// </summary>
+    public StoryPagePolicy StoryPages { get; set; } = StoryPagePolicy.All;
+
+    /// <summary>
+    /// Advanced: allow page replacement for sheets the compatibility audit marks sensitive.
+    /// </summary>
+    public bool PageSensitiveSheets { get; set; }
+
+    /// <summary>
+    /// Experiment: serve the exact raw page for every sheet the game has, so the client shows the
+    /// Chinese data everywhere and no component or column rule takes part. Used to separate a page
+    /// that the game rejects from a surface whose text does not come from a page at all.
+    /// </summary>
+    public bool PageAllSheets { get; set; }
+
+    /// <summary>Set after the first-run setup is applied. A fresh config is false.</summary>
+    public bool FirstRunCompleted { get; set; }
+
+    /// <summary>
+    /// True when a font mod replaced the game font on the last run. The load-time check runs
+    /// before Penumbra registers its IPC, so the answer is kept for the next start, where it stops
+    /// a second replacement from mixing two font sets.
+    /// </summary>
+    public bool PenumbraSuppliesFonts { get; set; }
+
+    /// <summary>Saved preference for the Talk surface.</summary>
+    public SurfacePreference TalkSettings { get; set; } = new();
+
+    public SurfacePreference SubtitleSettings { get; set; } = new();
+
+    public SurfacePreference SelectionSettings { get; set; } = new();
+
+    public SurfacePreference BattleTalkSettings { get; set; } = new();
+
+    public SurfacePreference ChatBubblesSettings { get; set; } = new();
+
+    public SurfacePreference NameplateSettings { get; set; } = new() { ShowEnglish = true };
+
+    public SurfacePreference ItemNameSettings { get; set; } = new() { ShowEnglish = true };
+
+    public SurfacePreference ActionSettings { get; set; } = new() { ShowEnglish = true };
+
+    public SurfacePreference MapSettings { get; set; } = new() { ShowEnglish = true };
+
+    public SurfacePreference MenuSettings { get; set; } = new();
 
     public bool ShowInTalk { get; set; } = true;
 
@@ -173,6 +223,38 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public bool ShowInSelectionDialogs { get; set; }
 
+    /// <summary>Replaces null surface objects left by an older or hand-edited config.</summary>
+    public void NormalizeSurfaceSettings()
+    {
+        TalkSettings ??= new();
+        SubtitleSettings ??= new();
+        SelectionSettings ??= new();
+        BattleTalkSettings ??= new();
+        ChatBubblesSettings ??= new();
+        NameplateSettings ??= new() { ShowEnglish = true };
+        ItemNameSettings ??= new() { ShowEnglish = true };
+        ActionSettings ??= new() { ShowEnglish = true };
+        MapSettings ??= new() { ShowEnglish = true };
+        MenuSettings ??= new();
+    }
+
+    /// <summary>The saved preference for one surface.</summary>
+    public SurfacePreference SurfaceSettingsFor(TranslationSurface surface)
+        => surface switch
+        {
+            TranslationSurface.Talk => TalkSettings,
+            TranslationSurface.Subtitle => SubtitleSettings,
+            TranslationSurface.Selection => SelectionSettings,
+            TranslationSurface.BattleTalk => BattleTalkSettings,
+            TranslationSurface.ChatBubbles => ChatBubblesSettings,
+            TranslationSurface.Nameplates => NameplateSettings,
+            TranslationSurface.Items => ItemNameSettings,
+            TranslationSurface.Actions => ActionSettings,
+            TranslationSurface.Map => MapSettings,
+            TranslationSurface.Menus => MenuSettings,
+            _ => throw new ArgumentOutOfRangeException(nameof(surface), surface, null),
+        };
+
     /// <summary>
     /// Turns every component on. A dev build calls this once, so testing a new feature does not
     /// start from a mostly-off install; a release config keeps the off defaults.
@@ -187,6 +269,29 @@ public sealed class Configuration : IPluginConfiguration
         ShowInSelectionDialogs = true;
         ShowTargetName = true;
         ShowItemName = true;
+        NativeUiEnabled = true;
+        NativeTalk = true;
+        NativeSelection = true;
+        NativeBattleTalk = true;
+        NativeChatBubbles = true;
+        NativeNames = true;
+        NativeItems = true;
+        NativeActions = true;
+        NativeMap = true;
+        NativeMenus = true;
+
+        TalkSettings.Mode = DisplayMode.NativePage;
+        SubtitleSettings.Mode = DisplayMode.InGameText;
+        SelectionSettings.Mode = DisplayMode.NativePage;
+        BattleTalkSettings.Mode = DisplayMode.NativePage;
+        ChatBubblesSettings.Mode = DisplayMode.NativePage;
+        NameplateSettings.Mode = DisplayMode.NativePage;
+        ItemNameSettings.Mode = DisplayMode.NativePage;
+        ActionSettings.Mode = DisplayMode.NativePage;
+        MapSettings.Mode = DisplayMode.NativePage;
+        MenuSettings.Mode = DisplayMode.NativePage;
+        StoryPages = StoryPagePolicy.All;
+        PageSensitiveSheets = true;
     }
 
     /// <summary>Translate the Yes/No prompt and its buttons.</summary>
@@ -210,6 +315,44 @@ public sealed class Configuration : IPluginConfiguration
     /// see English. Turn it on to leave Chinese in the text nodes across frames.
     /// </summary>
     public bool SelectionSharesTranslation { get; set; }
+
+    /// <summary>
+    /// Alpha master switch for the native page service. Off by default in a release build; a
+    /// dev build turns it on with the other components. The service needs a native pack.
+    /// </summary>
+    public bool NativeUiEnabled { get; set; }
+
+    /// <summary>Let the native page service own the Talk window instead of the overlay.</summary>
+    public bool NativeTalk { get; set; } = true;
+
+    public bool NativeSelection { get; set; } = true;
+
+    public bool NativeBattleTalk { get; set; } = true;
+
+    /// <summary>
+    /// Off by default: the bubble text can come from a node the sheet does not expose, so this
+    /// stays a separate in-game check.
+    /// </summary>
+    public bool NativeChatBubbles { get; set; }
+
+    public bool NativeNames { get; set; } = true;
+
+    public bool NativeItems { get; set; } = true;
+
+    public bool NativeActions { get; set; } = true;
+
+    public bool NativeMap { get; set; } = true;
+
+    /// <summary>Off by default until the menu surfaces have been checked in game.</summary>
+    public bool NativeMenus { get; set; }
+
+    public bool NativeBilingualNames { get; set; } = true;
+
+    public bool NativeBilingualItems { get; set; } = true;
+
+    public bool NativeBilingualActions { get; set; } = true;
+
+    public bool NativeBilingualMap { get; set; } = true;
 
     /// <summary>
     /// Show the English name with the Chinese name in the item name surface. It follows

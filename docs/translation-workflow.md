@@ -2,6 +2,8 @@
 
 This document explains how Sinophone builds translation data, loads and caches it, searches for matches, applies fallbacks, and hooks each in-game dialogue and UI surface.
 
+Configuration version 5 uses one `SurfacePreference` mode per surface (`Off`, `NativePage`, `InGameText`, or `Overlay`; `Auto` is kept in config for migration compatibility). The old per-surface booleans in this document are migration inputs only. `PageAllSheets` overrides all per-surface modes to serve every compatible sheet as a game page. `NativeUiPolicy.ModeFor` is the runtime decision; `Claims` is true only while a page is serving.
+
 ## End-to-end architecture
 
 Sinophone translates the client's text (English, Japanese, German, or French) using pre-built CN/TC lookup tables. No external translation API is called at runtime. Sheet rows and script lines are matched by the game's ids where it exposes one, so the same data serves every client language.
@@ -50,12 +52,12 @@ flowchart LR
 
 | Component | In-game target | Hook mechanism | Search method | Display output | Fallback behavior |
 | --- | --- | --- | --- | --- | --- |
-| `TalkHandler` | `Talk`, `TalkSubtitle` | `IAddonLifecycle` + each addon's own `VirtualTable` (`OnSetup`, `OnRefresh`) | ID-first (`LuaTexts` key + row id / `EventFramework` row / cutscene sheet row), ambiguous script disambiguation, exact text, player placeholder, script template, branch-neutral | `OverlayWindow` (default) or native `AtkValue` / nodes (`NativeTextMode`): `Talk` writes nodes, `TalkSubtitle` is laid out from its values | Text-node segment retry with the same context; `NativeTextWriter.WriteFitted` node fallback; `OverlayWindow`; optional English when `HideWhenNoTranslation` is off |
+| `TalkHandler` | `Talk`, `TalkSubtitle` | `IAddonLifecycle` + each addon's own `VirtualTable` (`OnSetup`, `OnRefresh`) | ID-first (`LuaTexts` key + row id / `EventFramework` row / cutscene sheet row), ambiguous script disambiguation, exact text, player placeholder, script template, branch-neutral | `OverlayWindow`, native text (`AtkValue` / nodes), or native pages, from the Talk mode: `InGameText` writes nodes, `TalkSubtitle` is laid out from its values | Text-node segment retry with the same context; `NativeTextWriter.WriteFitted` node fallback; `OverlayWindow`; optional English when `HideWhenNoTranslation` is off |
 | `SelectionDialogHandler` | `SelectYesno`, `SelectString`, `SelectIconString`, `SelectOk`, `CutSceneSelectString` | `IAddonLifecycle` (`PostSetup`, `PostRefresh`, `PreDraw`, `PostDraw`, `PostHide`, `PostClose`, `PreFinalize`) | `Addon` label -> dialogue lookup with the live or sibling cutscene scene and event script hints -> `Addon` template (evaluated, or filled from the live line) -> punctuation trim -> short label `+ "."` | `AtkTextNode` swapped to Chinese on `PreDraw` and restored to English on `PostDraw` | Unresolved templates or misses leave original English; `FitPromptLines` keeps multi-line layout if single-line exceeds node bounds |
 | `ChatBubbleHandler` | `_MiniTalk` (yells & default balloons) | `NpcYellBalloon.OpenBalloon` detour + `IAddonLifecycle` on `_MiniTalk` | Yells: `NpcYell.YellInfo` row ID -> dialogue lookup; Default balloons: plain text -> dialogue lookup | Yells: pre-layout text replacement; Balloons: in-place `BubbleTextNode` + `BubbleLayout.FitTo` | Misses keep English and are hashed so they are not re-queried every frame; no overlay |
 | `BattleTalkHandler` | `UIModule` battle talk (`ShowBattleTalk`, `ShowBattleTalkImage`, `ShowBattleTalkSound`) | Virtual table hook at indices 198, 199, 201 | `NpcYell` row id -> dialogue lookup (id first), otherwise the normalized text; name via the line's dump alias, then `TryGetName` | UTF-8 name and text swapped before the game measures the box | A miss, a disabled setting, or a failed lookup passes the game's own pointers through; no overlay |
 | `NamePlateNameWriter` | Visible NPC / object nameplates | `INamePlateGui.OnNamePlateUpdate` | Case-insensitive `TryGetName` (with punctuation trim) | `NamePlateUpdateHandler.NameParts.Text` before game bakes plate | Skips players; misses keep English; no overlay |
-| `ItemNameHandler` | Hovered item (`ItemDetail`) | `IGameGui.HoveredItemChanged` + `IAddonLifecycle` on `ItemDetail` | Strips HQ/Collectible offsets -> `Item` sheet English name -> `TryGetName` | `ItemNameWindow` above cursor (default) or `ItemDetail.ItemNameText` (`ItemNameNativeMode`) | Skips `EventItem` (`>= 2,000,000`); missing `ItemNameText` node falls back to `ItemNameWindow` |
+| `ItemNameHandler` | Hovered item (`ItemDetail`) | `IGameGui.HoveredItemChanged` + `IAddonLifecycle` on `ItemDetail` | Strips HQ/Collectible offsets -> `Item` sheet English name -> `TryGetName` | `ItemNameWindow` or `ItemDetail.ItemNameText`, from the Items mode | Skips `EventItem` (`>= 2,000,000`); missing `ItemNameText` node falls back to `ItemNameWindow` |
 | `ChatLogRestorer` | Story tab & yell log lines | `IChatGui.ChatMessage` | Exact match against 64-entry MRU `(Chinese, English)` history | Rewrites `IMutableChatMessage.Message` and `Sender` to English | Unmatched story messages stay as-is and log at debug level |
 
 ---
@@ -209,7 +211,7 @@ When returning a translation for display:
    - `PlayerParameter(52/53/54)` -> Grand Company row ID (1/2/3) and rank (`GreaterThan(...,0)` / `LessThan(...,127)`)
    - Unknown conditions default to true / first `<Case>`.
 3. `MacroNormalizer.CleanForDisplay` substitutes `ObjectParameter(1)` with `PlayerState.CharacterName`, drops `<UIForeground>`, `<UIGlow>`, and `<UnknownXX>` tag+payload pairs (saving `UIForeground`/`UIGlow` keys separately in `_styleLookup` for native nodes), strips remaining `<...>` tags, and normalizes line endings.
-4. `ChineseConverter.Convert` applies OpenCC longest-match conversion (`s2t` or `t2s`) only when `IsMostlySourceScript` confirms the text is not already in the target script.
+4. `ChineseConverter.Convert` applies OpenCC longest-match conversion (`s2t` or `t2s`) only when `IsMostlySourceScript` confirms the text is not already in the target script. Addon prompt templates are converted too, after their runtime values are filled; labels and dialogue are converted by the store's display resolver.
 
 ---
 
@@ -244,7 +246,7 @@ sequenceDiagram
     participant Event as TalkHandler (OnAddonEvent)
 
     Game->>Hook: Call OnSetup / OnRefresh (AtkValue* values)
-    alt NativeTextMode ON & (Talk or TalkSubtitle) & Store ready
+    alt Talk/Subtitle mode InGameText & Store ready
         Hook->>Reader: ReadContext(englishText, Target.Address)
         Reader-->>Hook: DialogueContext (Row, ScriptKeys, CutsceneId, TaxiUnlocked)
         Hook->>Store: TryGetDialogue + TryGetName
@@ -269,12 +271,12 @@ sequenceDiagram
         opt Miss on Talk AtkValue[0]
             Event->>Event: GetTextNodeCandidates() reads AtkTextNode220..248 and retries Resolve
         end
-        alt NativeTextMode ON, Talk (hook fallback)
+        alt Talk mode InGameText (hook fallback)
             Event->>Event: NativeTextWriter.WriteFitted (shrinks FontSize down to 10)
             alt Cannot fit
                 Event->>Event: Restore node & show OverlayWindow
             end
-        else NativeTextMode ON, TalkSubtitle, line laid out by the hook
+        else Subtitle mode InGameText, line laid out by the hook
             Event->>Event: Overlay.Hide (the band already draws the Chinese)
         else Overlay mode, or a TalkSubtitle the hook did not lay out
             Event->>Event: OverlayWindow.SetContent()
@@ -443,7 +445,7 @@ Native only; off by default and needs a Chinese font.
 ```mermaid
 flowchart TD
     Game["UIModule.ShowBattleTalk / ShowBattleTalkImage / ShowBattleTalkSound"] --> Hook["BattleTalkHandler detour"]
-    Hook --> Enabled{"Enabled && ShowInBattleTalk?"}
+    Hook --> Enabled{"Enabled && BattleTalk mode InGameText?"}
     Enabled -- No --> Orig["Call the original with the game's pointers"]
     Enabled -- Yes --> Read["Read NpcYell.Instance().YellInfo for a row with ShowBattleTalk"]
     Read --> Resolve["Resolve (store, config, text, name, context, MessageParams)"]
@@ -456,7 +458,7 @@ flowchart TD
 - **Hook**: the three virtual functions come from `UIModule.Instance()`'s virtual table (indices 198,
   199, 201, from `UIModuleInterface`). Each hook body is wrapped in try/catch and calls the original on
   failure, because throwing inside the game's own call is not allowed.
-- **Lookup**: `Resolve` checks `Enabled` and `ShowInBattleTalk`, looks the line up by `NpcYell` row id
+- **Lookup**: `Resolve` checks `Enabled` and `BattleTalk mode InGameText`, looks the line up by `NpcYell` row id
   first and by text second, substitutes `MessageParams` through `ResolveIntegerParameters`, and formats
   the name through `TalkHandler.FormatSpeakerName` when `ShowSpeakerName` is on.
 - **Name source**: `NpcYellInfo.Name`, unless the `HideSpeakerName` flag is set. A masked `???` stays
@@ -475,7 +477,7 @@ Translates visible NPC and object nameplates in place (native only; no overlay).
 
 - **Hook**: Subscribes to `INamePlateGui.OnNamePlateUpdate`. `Enable()`, `Disable()`, and `Reset()` call `INamePlateGui.RequestRedraw()` to immediately redraw all visible plates when toggled or when the store reloads.
 - **Handling**: Fires only for plates with new or changed names (not per frame). Skips any plate where `handler.PlayerCharacter is not null`.
-- **Search & output**: Looks up `handler.Name.TextValue` via `store.TryGetName`. If found, formats `{chinese} ({english})` (when `TargetNameShowEnglish` is on) or `{chinese}` and sets `handler.NameParts.Text` before the game measures and bakes the nameplate into its shared atlas.
+- **Search & output**: Looks up `handler.Name.TextValue` via `store.TryGetName`. If found, formats `{chinese} ({english})` (when Nameplates Show English is on) or `{chinese}` and sets `handler.NameParts.Text` before the game measures and bakes the nameplate into its shared atlas.
 - **Fallback**: Misses leave the original English `NameParts` intact.
 
 ---
@@ -491,12 +493,12 @@ flowchart TD
     BaseId -- "Subtract 1,000,000 (HQ) or 500,000 (Collectible)" --> Sheet["Read Item sheet English Name"]
     Sheet --> Lookup["store.TryGetName(englishName)"]
     Lookup -- Miss --> Hide
-    Lookup -- Hit --> Mode{"ItemNameNativeMode ON?"}
+    Lookup -- Hit --> Mode{"Items mode InGameText?"}
 
     Mode -- No --> Overlay["RestoreTooltip() & ItemNameWindow.SetName() (above cursor)"]
     Mode -- Yes --> FindNode["Find AddonItemDetail.ItemNameText"]
     FindNode -- "Node missing" --> Overlay
-    FindNode -- "Node found" --> WidthCheck{"ShowOriginal && textWidth > AvailableWidth?"}
+    FindNode -- "Node found" --> WidthCheck{"Items Show English && textWidth > AvailableWidth?"}
     WidthCheck -- Yes --> TwoLine["Format: two lines — chinese then (english)"]
     WidthCheck -- No --> OneLine["Format: chinese (english) or chinese"]
     TwoLine --> Write["NativeTextWriter.WriteAt() + FitTooltipName()"]
@@ -518,6 +520,12 @@ user adds a pack. The overlay is unaffected. The setting
 is on **General → Game font**, because the replacement changes the font of the whole game. The
 General tab is split into **Translation**, **Appearance**, and **Game font** sub-tabs.
 
+**Download Sinophone CJK font** fetches a pack built from Source Han Sans. The pack is generated
+by `tools/fontpack` locally (not CI), includes the required and lobby files, and carries the SIL
+Open Font License in the zip and in the imported pack folder.
+`FontPackDownload` downloads the variant the user selected, extracts the `.ttmp2`, and imports it
+through `FontPackStore`. No font data is embedded in the plugin.
+
 1. **Add the pack once.** **Add a .ttmp2 font pack** copies the pack's files into
    `<plugin config>/fontPacks/<id>` (`FontPackStore`) and records the manifest name. After that the
    downloaded `.ttmp2` can be deleted; nothing reads it again. The pack list shows every added pack,
@@ -531,10 +539,13 @@ General tab is split into **Translation**, **Appearance**, and **Game font** sub
    compressed span. The extractor reads each entry with `Lumina.Data.SqPackStream` and writes the
    decompressed bytes. Copying the `ModOffset`/`ModSize` span instead stores SqPack data where the
    game expects a `.fdt` or `.tex`, and every glyph disappears in game. It writes the 25 required
-   font files (plus any optional `*_lobby.fdt` / `font_lobby*.tex` files) and refuses a pack that
-   lacks any of the 25 required files. A Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused
-   with a message that names the pack's `(Global)` version, because the global client would keep its
-   original font.
+   font files (plus any extra in-game `font<N>.tex` atlas textures and optional `*_lobby.fdt` /
+   `font_lobby<N>.tex` files) and refuses a pack that lacks any of the 25 required files. A
+   Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused with a message that names the pack's
+   `(Global)` version, because the global client would keep its original font. `FontPackCoverage`
+   checks the extracted text tables (skipping the five digit-only tables `jupiter_45`, `jupiter_90`,
+   and `meidinger_16/20/40`) and warns in **General → Game font** and the log when a selected pack
+   leaves in-game text families Latin-only.
 3. **Apply on restart.** Selecting a pack in-game only checks that it is present and asks the user
    to restart; it does not hot-reload fonts mid-world. At startup the service reads the selected
    pack's folder, refuses an incomplete one, and installs the redirection. A dev reload that happens
@@ -560,10 +571,11 @@ General tab is split into **Translation**, **Appearance**, and **Game font** sub
 7. **Be loaded before the game reads its fonts.** The manifest sets `LoadRequiredState: 2` and
    `LoadSync: true`. At the default stage the plugin loads about ten seconds after boot, long after
    the client has read its fonts.
-8. **Check in a dev build.** `GlyphProbe` asks the game's font manager whether it has a glyph for
-   each character. The Testing tab has a button that names the missing characters for the loaded
-   font. A chat bubble case reads the `_MiniTalk` text node's font type, so it reports the bubble's
-   own missing glyphs instead of skipping the check.
+8. **Check the font.** `GlyphProbe` asks the game's font manager whether it has a glyph for each
+   character. The Testing tab names the missing characters in a dev build. A release build does not
+   test the font: the first-run setup leaves the profile choice to the user, because a font mod can
+   supply the glyphs after the game builds its font sets. A chat bubble case reads the `_MiniTalk`
+   text node's font type.
 
 The plugin ships no font data: the pack stays the user's file. The file redirection follows the MIT
 VFXEditor code at commit `8be61a5` and Penumbra's resource loader; the texture path follows

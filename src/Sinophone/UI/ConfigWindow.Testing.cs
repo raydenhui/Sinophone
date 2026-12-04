@@ -1,5 +1,6 @@
 using Action = System.Action;
 using Dalamud.Utility;
+using Sinophone.Display;
 
 namespace Sinophone.UI;
 
@@ -80,6 +81,9 @@ public sealed partial class ConfigWindow
                     break;
                 case "Identity probe":
                     DrawIdentityProbeTab();
+                    break;
+                case "Native page":
+                    DrawNativePageProbeTab();
                     break;
                 case "Results":
                     DrawHarnessResultsTab();
@@ -213,13 +217,14 @@ public sealed partial class ConfigWindow
             var cases = talkHost.BuildCases(HarnessSurface.Talk, _harness.CaseLimit, _harness.UseStoreCases);
             DrawHarnessCaseList(cases);
 
-            if (!_configuration.Enabled || !_configuration.ShowInTalk)
+            if (!_configuration.Enabled
+                || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Talk) == DisplayMode.Off)
             {
                 ImGui.TextColored(WarningColor,
                     "Talk translation is off in the components, so a run will draw the English line.");
             }
 
-            if (!_configuration.NativeTextMode)
+            if (NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Talk) != DisplayMode.InGameText)
             {
                 ImGui.TextColored(WarningColor,
                     "Native text mode is off, so this reads the game's own node, which stays English. " +
@@ -301,7 +306,8 @@ public sealed partial class ConfigWindow
             var cases = bubbleHost.BuildCases(HarnessSurface.ChatBubble, _harness.CaseLimit, _harness.UseStoreCases);
             DrawHarnessCaseList(cases);
 
-            if (!_configuration.Enabled || !_configuration.ShowInChatBubbles)
+            if (!_configuration.Enabled
+                || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ChatBubbles) == DisplayMode.Off)
             {
                 ImGui.TextColored(WarningColor,
                     "Chat bubble translation is off in the components, so a run will draw the English line.");
@@ -624,6 +630,55 @@ public sealed partial class ConfigWindow
     {
         var flat = text.Replace('\n', ' ').Replace('\r', ' ').Trim();
         return flat.Length <= 48 ? flat : string.Concat(flat.AsSpan(0, 48), "...");
+    }
+#endif
+
+#if SINOPHONE_TESTING
+    /// <summary>
+    /// Builds one sheet's native pages from the live target data and the native pack. The hooks
+    /// are a probe: serving is off by default and only reads files under native/probe.
+    /// </summary>
+    private void DrawNativePageProbeTab()
+    {
+        ImGui.TextWrapped(
+            "Builds one sheet's pages from the live target EXH/EXD and the native pack in the " +
+            "plugin config folder. Serving uses the same file redirect as the font service. " +
+            "This is a probe, not the product path.");
+
+        Section("Sheet");
+        var sheet = _nativePageProbe.SheetName;
+        ImGui.SetNextItemWidth(-1f);
+        if (ImGui.InputText("##nativePageSheet", ref sheet, 128))
+            _nativePageProbe.SheetName = sheet;
+
+        ImGui.TextDisabled("A root sheet name, for example DefaultTalk.");
+
+        if (ImGui.Button("Build pages"))
+            _nativePageProbe.Build();
+        ImGui.SameLine();
+        if (ImGui.Button("Clear probe pages"))
+            _nativePageProbe.Clear();
+
+        Section("Hooks");
+        var serve = _nativePageProbe.IsServing;
+        var logReads = _nativePageProbe.IsLogging;
+        var changed = ImGui.Checkbox("Serve the built pages", ref serve);
+        changed |= ImGui.Checkbox("Log the game's .exd reads", ref logReads);
+        var archive = _nativePageProbe.LogArchiveReads;
+        changed |= ImGui.Checkbox("Log archive reads (ReadSqPack)", ref archive);
+        if (changed)
+        {
+            _nativePageProbe.LogArchiveReads = archive;
+            _nativePageProbe.ApplyHooks(serve, logReads);
+        }
+
+        ImGui.TextDisabled(
+            "Serving needs a restart if the game already read the sheet. The hooks are off when " +
+            "the plugin unloads.");
+
+        Section("Result");
+        ImGui.TextWrapped(_nativePageProbe.LastResult);
+        ImGui.TextDisabled($"{_nativePageProbe.BuiltPages} page(s) in the probe cache.");
     }
 #endif
 }

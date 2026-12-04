@@ -175,9 +175,14 @@ public sealed partial class TranslationStore
             ? new PluginLog(log)
             : new PluginLog(log, configuration, LogCategory.Dialogue);
 
+        // When the configured artifact is missing, the other variant is the only data,
+        // not a fallback layered over a primary.
+        var primaryVariant = primary is null ? Other(variant) : variant;
+        var usedFallback = primary is not null && fallback is not null;
+
         var store = new TranslationStore(
-            variant,
-            fallback is not null,
+            primaryVariant,
+            usedFallback,
             descriptors,
             displayResolver ?? (static text => MacroNormalizer.CleanForDisplay(text)),
             indexResolver,

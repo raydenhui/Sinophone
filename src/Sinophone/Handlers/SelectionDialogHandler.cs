@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using Dalamud.Game.Text.Evaluator;
 
 using FFXIVClientStructs.FFXIV.Client.UI;
@@ -16,6 +17,7 @@ namespace Sinophone.Handlers;
 /// tree, looks each visible string up in the translation store, and writes the
 /// result back into the same node. A miss leaves the English text alone.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class SelectionDialogHandler : IDisposable
 {
     private static readonly string[] AddonNames =
@@ -290,7 +292,8 @@ public sealed class SelectionDialogHandler : IDisposable
                     trace.Input("scriptKeys", string.Join(", ", keys));
             }
 
-            if (!SelectionPromptText.TryTranslate(store, source, context, _evaluator, out var chinese, trace))
+            if (!SelectionPromptText.TryTranslate(
+                    store, source, context, _evaluator, out var chinese, trace, _configuration.Conversion))
             {
                 trace?.Finish(FailureOutcome.Miss, "no-translation");
 
@@ -545,7 +548,7 @@ public sealed class SelectionDialogHandler : IDisposable
 
     private bool IsEnabled(string addonName)
         => _configuration.Enabled
-           && _configuration.ShowInSelectionDialogs
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Selection) == DisplayMode.InGameText
            && _configuration.IsSelectionDialogEnabled(addonName);
 
     private void TranslateLate(string addonName)

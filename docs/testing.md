@@ -158,6 +158,55 @@ enumerate; `Runner.RuntimeCases` is the empty hook for it. And the run pairs the
 was built from, so it measures the matcher, not the live client's version skew: the report prints
 the artifact's game version, and a dump newer than the artifact will show up as misses.
 
+### C# code coverage
+
+Code coverage is separate from the translation coverage suite. It measures the plugin assemblies,
+not how much game text has a translation.
+
+Current measured scope:
+
+- `Sinophone` + `Sinophone.Native`: **81.3% line / 72.7% branch**.
+- `Sinophone` alone: **80.6% line / 73.5% branch**.
+- `Sinophone.Native` alone: **86.3% line / 69.6% branch**.
+- The new display model: **99.0% line / 95.4% branch**.
+
+Run it with the .NET coverage collector:
+
+```sh
+dotnet test Sinophone.sln -c Release --no-build --collect:"Code Coverage"
+dotnet-coverage collect -f cobertura -o coverage.xml   "dotnet test Sinophone.sln -c Release --no-build"
+```
+
+Classes marked `[ExcludeFromCodeCoverage]` are outside the gate. They are the ImGui windows, the
+Dalamud plugin entrypoint, the game file hook, the raw source reader/downloader, and the live
+addon writers. Those paths need a game client and are covered by the in-game checklist.
+
+The coverage gate is 70% line coverage for the measured core. Do not lower it to make a change pass.
+Prefer extracting a pure decision method and testing it.
+
+### Dev session log
+
+A dev build writes every Sinophone log line to a separate file:
+
+```text
+<plugin config>/logs/sinophone-YYYYMMDD-HHMMSS.log
+```
+
+No other plugin writes this file. The startup log prints the exact path. The file includes Debug,
+Info, Warning, and Error lines from every log group, even groups turned off in the Logs tab, so a
+manual test can be replayed from one file.
+
+For a manual test:
+
+1. Start the game with the dev plugin loaded.
+2. Reproduce the case.
+3. Read the newest file under the plugin `logs` folder.
+4. Attach the relevant section or the whole file to the issue or pull request.
+
+First-run choices, font checks, data/native-pack updates, page preparation, surface-mode changes,
+restart-pending decisions, lookup misses, and handler fallbacks all appear in this file. Release
+builds do not write it and use the normal Dalamud log.
+
 ### Coverage of the release
 
 [docs/release-1.0-checklist.md](release-1.0-checklist.md) holds the gates 1.0.0 has to pass, and
@@ -169,7 +218,7 @@ measures the release is judged against.
 The settings window has a **Testing** tab, shown only when the build defines `SINOPHONE_TESTING`
 and Dalamud loaded the plugin as a dev plugin. It replaces the two debug probes with one tab of
 sub-tabs: **Runs**, **Talk**, **Chat bubbles**, **Native text**, **Talk probe**, **Identity probe**,
-and **Results**.
+**Native page**, and **Results**.
 
 The **Identity probe** logs a selection prompt or a battle talk line with the raw
 `TextId`/`SheetType` offsets, the addon's `AtkValues`, the Addon rows whose English template
@@ -180,6 +229,18 @@ The **Talk probe** logs the event ids, scene data, Lua text keys, and the last e
 Talk addon is open. For each yield it marks whether `LuaTexts[yieldId]` is the line on screen. That
 is the Phase 0 check for #249: it proves the yield id names the displayed script line before the
 lookup uses it.
+
+The **Native page** probe builds one sheet's pages from the live target EXH/EXD and the native pack
+under `native/` in the plugin config folder. It writes them under `native/probe`, can log the
+game's `.exd` reads, and can serve the built pages while the toggle is on. It is a development
+path for the alpha; see [native-ui-alpha.md](native-ui-alpha.md).
+
+The **Components** tab owns the game-pages bar (master switch, Prepare/Clear buttons, status),
+the `Replace every sheet` override, and the per-surface mode and **Show English** table. The
+**Data** tab holds the raw EXD source downloads and technical paths. The page service prepares on a
+worker task, keeps any already-serving hook live until the new cache swaps in, and sets
+`NativeUiRuntime.Serving` only after a complete cache is ready. The in-game checklist for every
+group is on issue #261.
 
 A run sends a list of English lines through one surface and records what the game drew. A run is
 frame-driven, so the game keeps drawing between cases. Each case waits for the text to stop
@@ -205,8 +266,9 @@ Results sub-tab draws the last run as a table; hover a detail cell to see every 
 
 **What is compiled where.** The harness core is always compiled, so `Test.ps1` covers it: the
 case model, the settle rule, the checks, the run schedule, the session, the report, the revert
-tracker, and the tab's own state. The engine half — the drivers, the bubble and Talk surfaces, the
-glyph probe, and the screenshot capture — is behind `SINOPHONE_TESTING`. A Debug build defines it
+tracker, and the tab's own state. `GlyphProbe` is also always compiled, but only the tab and the harnesses call it.
+The engine half — the drivers, the bubble and Talk surfaces, and the screenshot capture — is behind
+`SINOPHONE_TESTING`. A Debug build defines it
 and a release build does not, so a released DLL holds none of that code. A release build can opt
 in with `dotnet build -c Release -p:IncludeTesting=true`. CI runs that build after the tests, so
 the engine half is at least compiled on every pull request even though a run needs the game.
@@ -257,6 +319,20 @@ Writing is guarded: a broken folder turns recording off with one warning and lea
 translation alone. The trace is built from values a handler already has; nothing new is read from
 game memory.
 
+### Font pack check
+
+A built CJK font pack is checked by hand, on the machine that builds it:
+
+```sh
+pwsh -File scripts/Test-FontPack.ps1 -Path <pack>.ttmp2
+```
+
+The script runs `tools/Sinophone.FontPackCheck`, which uses the plugin's own extractor and
+`FontPackCoverage`. It skips the five digit-only tables (`jupiter_45`, `jupiter_90`,
+`meidinger_16/20/40`) unless they are empty, flags any text table below 100 KB, and prints the
+families left Latin-only. This check is local only; no workflow builds or checks a pack. See
+[tools/fontpack/README.md](../tools/fontpack/README.md).
+
 ### In-game testing
 
 Some behavior can only be checked in the game: overlay position, font rendering, and how the
@@ -286,7 +362,8 @@ When a change needs in-game testing, put a checklist in the pull request body:
 
 **Expected**
 - Overlay appears above the Talk window, centered.
-- Chinese line on top, English line below in grey.
+- Chinese line only. If the line has no translation and HideWhenNoTranslation is off, the
+  English line shows instead. The overlay never shows both languages at once.
 - Speaker name in yellow above the Chinese line.
 
 **If it fails**

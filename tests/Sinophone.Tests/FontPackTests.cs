@@ -37,6 +37,55 @@ public class FontPackTests
     public void IsRequired_IsFalseForAnotherFile()
         => Assert.False(FontPackFiles.IsRequired("common/font/font_lobby1.tex"));
 
+    [Theory]
+    [InlineData("common/font/font3.tex", true)]
+    [InlineData("common/font/font7.tex", true)]
+    [InlineData("common/font/font8.tex", false)]
+    [InlineData("common/font/font14.tex", false)]
+    [InlineData("common/font/font_lobby3.tex", true)]
+    [InlineData("common/font/font_lobby7.tex", true)]
+    [InlineData("common/font/font_lobby8.tex", false)]
+    [InlineData("common/font/axis_12_lobby.fdt", true)]
+    [InlineData("common/font/font.tex", false)]
+    [InlineData("common/font/font_chn_1.tex", false)]
+    [InlineData("common/font/unrelated.tex", false)]
+    public void IsSupported_AcceptsExtraAtlasAndLobbyFilesOnly(string path, bool expected)
+        => Assert.Equal(expected, FontPackFiles.IsSupported(path));
+
+    [Fact]
+    public void ExceedsAtlasLimit_FlagsTexturesAboveSeven()
+    {
+        Assert.False(FontPackFiles.ExceedsAtlasLimit(["common/font/font1.tex", "common/font/font7.tex"], out var okMax));
+        Assert.Equal(7, okMax);
+
+        Assert.True(FontPackFiles.ExceedsAtlasLimit(["common/font/font1.tex", "common/font/font8.tex"], out var badMax));
+        Assert.Equal(8, badMax);
+    }
+
+    [Fact]
+    public void Extract_RefusesAPackWithMoreThanSevenAtlasTextures()
+    {
+        var source = TempDirectory();
+        var destination = TempDirectory();
+        try
+        {
+            var files = ToyFiles().Append(("common/font/font8.tex", [1, 2, 3])).ToArray();
+            var pack = Path.Combine(source, "pack.ttmp2");
+            WritePack(pack, files);
+
+            var result = FontPackExtractor.Extract(pack, destination);
+
+            Assert.False(result.Success);
+            Assert.Contains("8 atlas textures", result.Message);
+            Assert.Contains("7", result.Message);
+        }
+        finally
+        {
+            Delete(source);
+            Delete(destination);
+        }
+    }
+
     [Fact]
     public void NameOf_ReturnsTheFileName()
         => Assert.Equal("axis_12.fdt", FontPackFiles.NameOf("common/font/axis_12.fdt"));

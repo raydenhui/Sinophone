@@ -10,6 +10,7 @@ public class CommandTests
     [InlineData("update", "Update")]
     [InlineData(" Update ", "Update")]
     [InlineData("status", "Status")]
+    [InlineData("setup", "Setup")]
     [InlineData("reload", "Unknown")]
     public void ParseCommand_MapsArguments(string arguments, string expected)
         => Assert.Equal(expected, Plugin.ParseCommand(arguments).ToString());
@@ -43,6 +44,7 @@ public class CommandTests
         var advertises = Sinophone.Diagnostics.HarnessBuild.IsTesting;
 
         Assert.Equal(advertises, Plugin.UsageText.Contains("native"));
+        Assert.Contains("setup", Plugin.UsageText);
         Assert.Contains("/sinophone", Plugin.UsageText);
     }
 }

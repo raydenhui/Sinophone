@@ -19,6 +19,7 @@ namespace Sinophone.Handlers;
 /// caller keeps the Chinese on screen by calling <see cref="Reapply"/> on every draw.
 /// </para>
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class NativeTextWriter
 {
     /// <summary>
@@ -241,9 +242,9 @@ public sealed unsafe class NativeTextWriter
     /// Writes into one exact text node. Selection dialogs can have several nodes with
     /// the same node id, so writing by id can change the wrong node.
     /// </summary>
-    public bool WriteAt(string addonName, nint address, string? text)
+    public bool WriteAt(string addonName, nint address, string? text, bool allowEmpty = false)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        if (text is null || (!allowEmpty && string.IsNullOrWhiteSpace(text)))
             return false;
 
         var node = (AtkTextNode*)address;
@@ -251,11 +252,23 @@ public sealed unsafe class NativeTextWriter
             return false;
 
         var current = node->NodeText.ToString();
-        if (string.Equals(current, text, StringComparison.Ordinal))
-            return true;
-
         var writtenUtf8 = Encoding.UTF8.GetBytes(text);
         var key = (addonName, address);
+
+        if (string.Equals(current, text, StringComparison.Ordinal))
+        {
+            // The text is already right, but a caller can still change the node's flags or
+            // size afterwards. Keep an original so RestoreAt can put those back.
+            if (!_savedAt.ContainsKey(key))
+            {
+                _savedAt[key] = new SavedText(current, text, writtenUtf8, default,
+                    node->TextColor, node->EdgeColor, node->TextFlags, node->Width, node->Height,
+                    node->FontSize, node->LineSpacing);
+            }
+
+            return true;
+        }
+
         _savedAt[key] = _savedAt.TryGetValue(key, out var saved)
                         && string.Equals(current, saved.Written, StringComparison.Ordinal)
             ? saved with { Written = text, WrittenUtf8 = writtenUtf8, Reapplied = false }
@@ -269,6 +282,16 @@ public sealed unsafe class NativeTextWriter
         _log.Debug("Native text: wrote {Length} chars into {Addon} node {NodeId} at {Address:X}.",
             text.Length, addonName, node->NodeId, address);
         return true;
+    }
+
+    /// <summary>
+    /// Empties one node by id, saving the game's text so it can be put back. Used when
+    /// the speaker name is hidden rather than untranslated.
+    /// </summary>
+    public bool Blank(string addonName, uint nodeId)
+    {
+        var node = GetNode(addonName, nodeId);
+        return node is not null && WriteAt(addonName, (nint)node, string.Empty, allowEmpty: true);
     }
 
     /// <summary>Drops the saved text for an exact node without writing it back.</summary>

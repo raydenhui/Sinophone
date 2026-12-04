@@ -45,6 +45,22 @@ a new lookup collection in the index that owns that kind of text, not in the fac
 Read [docs/architecture.md](docs/architecture.md) for the file map, data flow, id-first
 dialogue lookup, overlay behavior, native text mode, and runtime data updates.
 
+The native UI pipeline is part of `main`. Its library is `src/Sinophone.Native`; its product
+layer is `src/Sinophone/NativeUi`; its design and notes are in
+[docs/native-ui-alpha.md](docs/native-ui-alpha.md). The Components tab owns the game-pages
+controls, the `Replace every sheet` override (`PageAllSheets`), and the single per-surface mode
+table; the Data tab owns the raw EXD source downloads and technical paths. Each surface has one
+owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off (with `PageAllSheets`
+overriding all component settings), and a handler must check `NativeUiPolicy.Claims` before
+stopping. The first-run window applies Native story, Native text, or Overlay. With the General
+tab's fallback variant on, `NativeRawDataStore` downloads both primary and fallback raw EXD
+archives, and `NativePageService` fills empty or non-Han cells from the fallback raw archive
+first and then the fallback native pack, converting fallback text to the selected script with
+OpenCC while leaving SeString macros untouched.
+
+Built-in font packs must stay within FFXIV's 7-atlas-texture limit (`FontPackFiles.MaxAtlasTextures
+= 7`) and include the `*_lobby` font mappings so title and lobby text render properly.
+
 Before researching a new game surface, read [docs/clientstructs.md](docs/clientstructs.md). It
 records the hooks already in use, the addon fields and node ids, the Lua text map, the dead ends,
 and the protocol for probing an addon in the Testing tab.
@@ -98,12 +114,24 @@ pwsh -File scripts/Get-DalamudLib.ps1
 # Build the CN and TC artifacts from the datamining dumps
 pwsh -File scripts/New-TranslationData.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv> -GameVersion <patch>
 
+# Build the native page packs for one sheet (alpha)
+pwsh -File scripts/New-NativePack.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -Preset talk -OutputDirectory <dir> -GameVersion <patch>
+
+# Build a CJK font pack locally (needs FontEditor and Source Han Sans)
+pwsh -File tools/fontpack/Build-FontPack.ps1 -FontEditor <FontEditor.exe> -Preset tools/fontpack/SinophoneCJK-SC.json -Output <dir>/SinophoneCJK-SC.ttmp2
+
+# Check a built CJK font pack (needs DALAMUD_HOME)
+pwsh -File scripts/Test-FontPack.ps1 -Path <dir>/SinophoneCJK-SC.ttmp2
+
 # Regenerate the test fixture (rarely needed)
 pwsh -File scripts/Update-TestFixture.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv>
 
 # Regenerate the simplified/traditional conversion tables from OpenCC
 pwsh -File scripts/New-ConversionData.ps1
 ```
+
+The font pack build and check are local only. No workflow builds or tests the pack; upload the
+zips to the `font` release by hand. See [tools/fontpack/README.md](tools/fontpack/README.md).
 
 The underlying commands, if you need to run one step by hand:
 
@@ -116,9 +144,15 @@ dotnet run --project tools/Sinophone.DataPrep -- \
   --script-source <cn-dump-root> --en-source <en-dump-root> \
   --output src/Sinophone/Resources/Sinophone.cn.json.gz --game-version <patch>
 
+dotnet run --project tools/Sinophone.DataPrep -- \
+  --native --source <csv-dir> --language CN \
+  --native-preset talk \
+  --output <dir>/Sinophone.native.cn.json.gz --game-version <patch>
+
 # Print the sheet and script folder names the tool expects (the data workflow uses these)
 dotnet run --project tools/Sinophone.DataPrep -- --list-sheets
 dotnet run --project tools/Sinophone.DataPrep -- --list-scripts
+dotnet run --project tools/Sinophone.DataPrep -- --list-native-sheets
 ```
 
 The plugin finds artifacts by filename suffix (`Sinophone.cn.json.gz`, `Sinophone.tc.json.gz`).
@@ -197,8 +231,9 @@ The bump pull request body must name every change users get, not only the ones f
 
 `pluginmaster.json` is the custom repository manifest users add in Dalamud. It must stay a
 JSON array, even when it has one plugin, or Dalamud cannot load the repository. Its download
-links point at `releases/latest/download/latest.zip`, so they do not change per release. Keep the `data` release
-separate and out of "latest": it holds translation data, not plugin builds.
+links point at `releases/latest/download/latest.zip`, so they do not change per release. Keep the
+`data` and `font` releases separate and out of "latest": they hold translation data and font
+packs, not plugin builds. The `font` release is uploaded by hand from a local pack build.
 
 ## Testing
 
@@ -437,16 +472,21 @@ premature interface.
   (`LoadRequiredState: 2`, `LoadSync: true`) so the hooks exist before the client reads its fonts.
   The selection applies on the next game start; a mid-session font reload crashes in the game's font
   builder, and a dev reload that happens in the world installs no hooks at all. The old single-path
-  setting is migrated into a pack folder once. It ships no font data. A pack missing any of the 25
+  setting is migrated into a pack folder once. It ships no font data in the DLL. The optional
+  Sinophone CJK pack is built from Source Han Sans (SIL Open Font License) by `tools/fontpack`
+  locally, not in CI, and published to the `font` release as `SinophoneCJK-SC.zip` and
+  `SinophoneCJK-TC.zip`. **General → Game font → Download Sinophone CJK font** downloads the
+  selected variant and imports it; the license travels in the zip and in the pack folder. The
+  presets use no game font file, so the pack is not derived from Square Enix font data. A pack missing any of the 25
   files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A
   pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` and is refused with a hint to
   use its `(Global)` version;
   the global client loads none of those files. When Penumbra already resolves a font path, the
   plugin leaves the font to Penumbra; the early load can run that IPC check before Penumbra
   registers, so it can miss. Without a font, native mode shows the missing-glyph
-  character. A release build cannot tell, but a dev build's Testing tab reads the game's font
-  manager through `GlyphProbe` and names the missing characters; a chat bubble run uses the
-  `_MiniTalk` text node's own font type. See [README](README.en.md#font-setup). The redirection follows the MIT VFXEditor code at commit
+  character. `GlyphProbe` is release-safe and the first-run setup reads the game's font manager
+  to recommend Native story or Overlay; the Testing tab can still name the missing characters,
+  and a chat bubble run uses the `_MiniTalk` text node's own font type. See [README](README.en.md#font-setup). The redirection follows the MIT VFXEditor code at commit
   `8be61a5`; see `THIRD-PARTY-NOTICES.md`. The Chinese goes into the addon's `AtkValue` strings before
   the game lays the box out, so the game sizes the box for the translation, and the caller's own
   values are put back right after the refresh returns, so other readers of those values see English.
@@ -472,9 +512,9 @@ premature interface.
   prints both once per line so an in-game run can see what a long line does.
 - **Display language.** The Talk overlay shows Chinese only. When a line has no translation and
   `HideWhenNoTranslation` is off, it shows the English line instead. It never shows both languages
-  at once. Nameplates follow `TargetNameShowEnglish` and the item name surface follows
-  `ShowOriginal`; both put the English name with the Chinese name, in brackets on one line.
-  Selection dialogs have their own switch, `ShowInSelectionDialogs`, independent of Talk native mode.
+  at once. The Nameplates surface has Show English and the Items surface has Show English; both put
+  the English name with the Chinese name, in brackets on one line. Selection dialogs have their own
+  Selection mode, independent of Talk.
   The native Talk name field shows the Chinese name with the English name in brackets, the same
   string the overlay uses. A masked name such as `???` stays masked.
 - **Selection dialog layout.** A selection dialog is laid out for the line count of the English
@@ -482,7 +522,7 @@ premature interface.
   and writes it only when the joined line measures no wider or taller than the node the game sized
   for the English text. Otherwise the extra line can reach over whatever sits below the prompt,
   such as the item icon in an exchange dialog.
-- **Native item names.** `ItemNameNativeMode` writes the Chinese name into the game's own item
+- **Native item names.** The Items surface mode `InGameText` writes the Chinese name into the game's own item
   tooltip (`ItemDetail`, field `ItemNameText`) instead of drawing the overlay. It needs a CJK game
   font.
   The name is written on `HoveredItemChanged` and again on the tooltip addon's `PostSetup` and
@@ -499,7 +539,7 @@ premature interface.
   and the restore puts them back, so the English name returns to the exact place it was drawn
   before. The saved English name goes back when the setting is turned off; `PostHide` and
   `PreFinalize` drop it instead, because the node may already belong to another addon.
-- **Chat bubbles.** `ShowInChatBubbles` puts Chinese into the game's own bubbles above NPCs. It needs
+- **Chat bubbles.** The Chat bubbles surface mode `InGameText` puts Chinese into the game's own bubbles above NPCs. It needs
   a CJK game font and is off by default while the bubble layout is checked in game. A yell bubble
   (`NpcYell` with the balloon flag) is translated before the game measures it, by hooking
   `NpcYellBalloon.OpenBalloon`, so the game sizes the bubble; `RecentBubbleTexts` lets the
@@ -523,7 +563,7 @@ premature interface.
   restore plus the rewrite that follows rebuilds the node's font cache, which hitches every time a
   bubble appears or vanishes. Bubbles have no speaker name, so nothing here uses the name lookup. A yell with only the battle talk flag is left alone,
   so the bubble and battle talk surfaces never both write one line.
-- **Battle talk.** `ShowInBattleTalk` puts Chinese into the game's own battle talk box: boss shouts
+- **Battle talk.** The Battle talk surface mode `InGameText` puts Chinese into the game's own battle talk box: boss shouts
   from `NpcYell` with the battle talk flag, dungeon narration from `InstanceContentTextData`, and duty
   NPC lines from `ContentTalk`. It needs a CJK game font and is off by default. The three `UIModule` show
   functions are hooked through the virtual table (indices 198, 199, 201) and the name and text pointers
@@ -532,7 +572,7 @@ premature interface.
   game copies the strings, but a late copy must not read freed memory. A yell with both the balloon and
   the battle talk flag is written by both handlers, once per surface, so keep the two flag checks apart.
   Turning the switch off mid-line leaves that line Chinese until its box hides.
-- **Native nameplates.** `ShowTargetName` puts Chinese names into the game's own nameplates above
+- **Native nameplates.** The Nameplates surface mode `InGameText` puts Chinese names into the game's own nameplates above
   every visible NPC or object, such as a summoning bell, company chest, or door, not only the
   target. It needs a CJK game font and nameplates visible in the game settings. The names change
   through Dalamud's nameplate API
@@ -560,6 +600,8 @@ premature interface.
 - [ffxiv-datamining-tc](https://github.com/thewakingsands/ffxiv-datamining-tc)
 - [xivapi/ffxiv-datamining](https://github.com/xivapi/ffxiv-datamining) — English CSVs and script
   dumps under `csv/en`
+- [ixion](https://github.com/thewakingsands/ixion) — automatic CN/TC/global raw SqPack releases.
+  The native page source uses its `sdo`/`userjoy` `0a0000` Excel archive for exact page bytes.
 - [AGENTS.md format](https://agents.md/)
 - [docs/architecture.md](docs/architecture.md) — file map, data flow, id matching, native mode.
 - [docs/clientstructs.md](docs/clientstructs.md) — hooks, addon fields, Lua text keys, ATK rules,
@@ -570,6 +612,12 @@ premature interface.
 - [docs/logging-and-performance.md](docs/logging-and-performance.md) — log levels and per-frame rules.
 - [docs/text-coverage.md](docs/text-coverage.md) — which game sheets carry text, which are indexed,
   and the order to add the rest.
+- [docs/sheet-compatibility.md](docs/sheet-compatibility.md) — which plugins read which sheets, and
+  which sheets are safe for native page replacement.
+- [docs/exd-metadata-research.md](docs/exd-metadata-research.md) — why translation metadata stays in
+  the sidecar pack, not in EXD cells.
+- [docs/font-detection-research.md](docs/font-detection-research.md) — release-safe CJK glyph
+  checks and the native sample.
 
 When you find a source that explains something this file does not, add it here with one line
 saying what it covers.

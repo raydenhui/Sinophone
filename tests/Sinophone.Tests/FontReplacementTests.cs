@@ -270,6 +270,36 @@ public class FontReplacementTests
     }
 
     [Fact]
+    public unsafe void WriteUnpackedPath_KeepsTheInterfaceAndItsSizeWriteOutsideTheDescriptor()
+    {
+        // The game's loose-file branch writes the loaded size at FileInterface + 8 and reads the
+        // path at FileInterface + 0x21. An interface placed inside the descriptor, at FilePath -
+        // 0x21, put that write on the resource handle at +0x50 and corrupted its pointer.
+        const string localPath = @"C:\fonts\axis_12.fdt";
+        var descriptor = new FontReplacementService.SeFileDescriptor
+        {
+            FileMode = FileMode.LoadSqPackResource,
+            ResourceHandle = (ResourceHandle*)0x1122334455667788,
+        };
+        var interfaceChars = stackalloc char[FontReplacementService.InterfaceCharLength];
+
+        FontReplacementService.WriteUnpackedPath(
+            &descriptor, localPath, interfaceChars, FontReplacementService.InterfaceCharLength);
+
+        var descriptorStart = (byte*)&descriptor;
+        var descriptorEnd = descriptorStart + sizeof(FontReplacementService.SeFileDescriptor);
+        var interfacePointer = (byte*)descriptor.FileInterface;
+
+        Assert.True(interfacePointer >= (byte*)interfaceChars);
+        Assert.True(interfacePointer + 8 < (byte*)interfaceChars + sizeof(char) * FontReplacementService.InterfaceCharLength);
+        Assert.True(interfacePointer < descriptorStart || interfacePointer >= descriptorEnd);
+
+        // The size write the game does must not reach the handle.
+        *(ulong*)(interfacePointer + 8) = 0xDEADBEEF;
+        Assert.Equal((nint)0x1122334455667788, (nint)descriptor.ResourceHandle);
+    }
+
+    [Fact]
     public unsafe void CaptureAndRestoreDescriptor_PutsEveryFieldBackWithoutThrowing()
     {
         const string original = "common/font/axis_12.fdt";

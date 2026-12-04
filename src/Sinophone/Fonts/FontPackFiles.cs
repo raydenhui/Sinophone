@@ -14,6 +14,13 @@ public static class FontPackFiles
     public const int MaxLocalPathLength = 260;
 
     /// <summary>
+    /// The highest numbered atlas texture the global client loads (<c>font1.tex</c>–<c>font7.tex</c>).
+    /// A pack that spills into <c>font8.tex</c> or higher leaves glyphs pointing at an unloaded
+    /// texture slot and crashes <c>AtkFontAnalyzerRenderer</c>.
+    /// </summary>
+    public const int MaxAtlasTextures = 7;
+
+    /// <summary>
     /// Every font file the global client loads, in the order the font pack lists them.
     /// </summary>
     public static IReadOnlyList<string> Required { get; } =
@@ -59,8 +66,8 @@ public static class FontPackFiles
         => RequiredSet.Contains(Normalize(gamePath));
 
     /// <summary>
-    /// True when a game path is a required font file or an optional lobby font file from a
-    /// global pack.
+    /// True when a game path is a required font file, an extra in-game atlas texture
+    /// (<c>font3.tex</c>–<c>font7.tex</c>), or an optional lobby font file from a global pack.
     /// </summary>
     public static bool IsSupported(string gamePath)
     {
@@ -68,10 +75,63 @@ public static class FontPackFiles
         if (RequiredSet.Contains(normalized))
             return true;
 
-        return normalized.StartsWith("common/font/", StringComparison.Ordinal)
-               && (normalized.EndsWith("_lobby.fdt", StringComparison.Ordinal)
-                   || (normalized.StartsWith("common/font/font_lobby", StringComparison.Ordinal)
-                       && normalized.EndsWith(".tex", StringComparison.Ordinal)));
+        if (!normalized.StartsWith("common/font/", StringComparison.Ordinal))
+            return false;
+
+        if (normalized.EndsWith("_lobby.fdt", StringComparison.Ordinal))
+            return true;
+
+        var atlasIndex = TryGetAtlasIndex(normalized);
+        return atlasIndex is >= 1 and <= MaxAtlasTextures;
+    }
+
+    /// <summary>
+    /// Returns the 1-based atlas index for <c>common/font/font{N}.tex</c> or
+    /// <c>common/font/font_lobby{N}.tex</c>, or null for any other path.
+    /// </summary>
+    public static int? TryGetAtlasIndex(string gamePath)
+    {
+        var normalized = Normalize(gamePath);
+        return TryParseNumberedTexture(normalized, "common/font/font")
+               ?? TryParseNumberedTexture(normalized, "common/font/font_lobby");
+    }
+
+    /// <summary>
+    /// True when any path in <paramref name="gamePaths"/> references an atlas texture beyond
+    /// <see cref="MaxAtlasTextures"/>.
+    /// </summary>
+    public static bool ExceedsAtlasLimit(IEnumerable<string> gamePaths, out int maxAtlasIndex)
+    {
+        maxAtlasIndex = 0;
+        foreach (var path in gamePaths)
+        {
+            var index = TryGetAtlasIndex(path);
+            if (index is not null && index.Value > maxAtlasIndex)
+                maxAtlasIndex = index.Value;
+        }
+
+        return maxAtlasIndex > MaxAtlasTextures;
+    }
+
+    private static int? TryParseNumberedTexture(string normalized, string prefix)
+    {
+        if (!normalized.StartsWith(prefix, StringComparison.Ordinal)
+            || !normalized.EndsWith(".tex", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var digits = normalized.AsSpan(prefix.Length, normalized.Length - prefix.Length - ".tex".Length);
+        if (digits.IsEmpty)
+            return null;
+
+        foreach (var ch in digits)
+        {
+            if (ch is < '0' or > '9')
+                return null;
+        }
+
+        return int.TryParse(digits, out var index) && index > 0 ? index : null;
     }
 
     /// <summary>The file name of a game path, without its folders.</summary>

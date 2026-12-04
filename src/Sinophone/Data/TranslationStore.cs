@@ -147,8 +147,7 @@ public sealed partial class TranslationStore
         if (_dialogue.TryGetExact(key, out var stored))
         {
             trace?.Step("text.exact", "hit");
-            chineseText = ResolveDisplay(stored);
-            return true;
+            return TryResolveDisplay(stored, out chineseText);
         }
 
         trace?.Step("text.exact", "miss");
@@ -179,8 +178,7 @@ public sealed partial class TranslationStore
         }
 
         trace?.Step("text.branchNeutral", "hit", approximate: true);
-        chineseText = ResolveDisplay(match);
-        return true;
+        return TryResolveDisplay(match, out chineseText);
     }
 
     /// <summary>
@@ -232,8 +230,7 @@ public sealed partial class TranslationStore
             return false;
         }
 
-        chineseText = ResolveDisplay(stored);
-        return true;
+        return TryResolveDisplay(stored, out chineseText);
     }
 
     /// <summary>The cutscene number in a <c>VOICEMAN</c> dump key. Zero for any other key.</summary>
@@ -281,6 +278,51 @@ public sealed partial class TranslationStore
 
             var replaced = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(source, name);
             return ReferenceEquals(replaced, source) ? string.Empty : replaced;
+        }
+    }
+
+    /// <summary>
+    /// The live line with every player-name placeholder shape a script dump can use. A script
+    /// writes <c>Player Player</c> for the full name, <c>Player</c> for one name, and can use
+    /// both in one line. The sheet comparison only needs the single form, so it has its own
+    /// helper above.
+    /// </summary>
+    private List<string> ScriptKeyComparisonForms(string key)
+    {
+        var forms = new List<string>(4) { key };
+
+        var fullName = _playerName?.Invoke()?.Trim();
+        if (string.IsNullOrEmpty(fullName))
+            return forms;
+
+        AddForms(fullName);
+
+        var separator = fullName.IndexOf(' ');
+        if (separator > 0)
+        {
+            var firstName = fullName[..separator];
+            AddForms(firstName);
+
+            // A line can hold both forms: the full name in one slot and the given name in
+            // another. Put both back before comparing.
+            var combined = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(
+                MacroNormalizer.RestorePlayerNamePlaceholder(key, fullName),
+                firstName);
+            if (!ReferenceEquals(combined, key) && !forms.Contains(combined))
+                forms.Add(combined);
+        }
+
+        return forms;
+
+        void AddForms(string name)
+        {
+            var single = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(key, name);
+            if (!ReferenceEquals(single, key) && !forms.Contains(single))
+                forms.Add(single);
+
+            var doubled = MacroNormalizer.RestorePlayerNamePlaceholder(key, name);
+            if (!ReferenceEquals(doubled, key) && !forms.Contains(doubled))
+                forms.Add(doubled);
         }
     }
 
@@ -359,16 +401,12 @@ public sealed partial class TranslationStore
             return true;
 
         if (_dialogue.TryGetExact(key, out var stored))
-        {
-            chineseText = ResolveDisplay(stored);
-            return true;
-        }
+            return TryResolveDisplay(stored, out chineseText);
 
         if (!TryLookupBranchNeutral(key, speakerName, out var match))
             return false;
 
-        chineseText = ResolveDisplay(match);
-        return true;
+        return TryResolveDisplay(match, out chineseText);
     }
 
     /// <summary>
@@ -411,11 +449,11 @@ public sealed partial class TranslationStore
         // A cutscene subtitle or another script line the game names by sheet row.
         if (context.ScriptRow is { } scriptRow)
         {
-            if (_scripts.TryGetRowText(scriptRow.Sheet, scriptRow.RowId, out var rowText))
+            if (_scripts.TryGetRowText(scriptRow.Sheet, scriptRow.RowId, out var rowText)
+                && TryResolveDisplay(rowText, out chineseText))
             {
                 if (trace is not null)
                     trace.Step("id.scriptRow", "hit", $"{scriptRow.Sheet} row {scriptRow.RowId}");
-                chineseText = ResolveDisplay(rowText);
                 _log.Debug(
                     "Dialogue matched by {Sheet} row {RowId}.",
                     scriptRow.Sheet, scriptRow.RowId);
@@ -464,13 +502,15 @@ public sealed partial class TranslationStore
                         continue;
                     }
 
-                    if (trace is not null)
-                        trace.Step("id.scriptKey", "hit", $"{trimmed} row {liveRowId}");
-                    chineseText = ResolveDisplay(script);
-                    _log.Debug(
-                        "Dialogue matched by script key {ScriptKey} and row {RowId}.",
-                        scriptKey, liveRowId);
-                    return true;
+                    if (TryResolveDisplay(script, out chineseText))
+                    {
+                        if (trace is not null)
+                            trace.Step("id.scriptKey", "hit", $"{trimmed} row {liveRowId}");
+                        _log.Debug(
+                            "Dialogue matched by script key {ScriptKey} and row {RowId}.",
+                            scriptKey, liveRowId);
+                        return true;
+                    }
                 }
 
                 // Without a live row id, trust the key only when the dump paired it with
@@ -478,15 +518,23 @@ public sealed partial class TranslationStore
                 // wording first, because those differences are expected.
                 if (_scripts.TryGetPairedEnglish(trimmed, out var pairedKey))
                 {
-                    var liveForCompare = PlayerNamePlaceholderKey(liveKey);
-                    if (liveForCompare.Length == 0)
-                        liveForCompare = liveKey;
+                    var liveForms = ScriptKeyComparisonForms(liveKey);
+                    var liveForCompare = liveForms[0];
+                    var pairedCollapsed = CollapseBranchWords(pairedKey);
+                    var sameLine = false;
 
-                    var sameLine = string.Equals(
-                                       CollapseBranchWords(liveForCompare),
-                                       CollapseBranchWords(pairedKey),
-                                       StringComparison.Ordinal)
-                                   || IsCloseEnough(liveForCompare, pairedKey);
+                    foreach (var form in liveForms)
+                    {
+                        if (!string.Equals(CollapseBranchWords(form), pairedCollapsed, StringComparison.Ordinal)
+                            && !IsCloseEnough(form, pairedKey))
+                        {
+                            continue;
+                        }
+
+                        sameLine = true;
+                        liveForCompare = form;
+                        break;
+                    }
 
                     // The game's own Lua value marks the spans that vary, such as a gender
                     // branch. When the live template could have drawn the dump's wording,
@@ -498,16 +546,29 @@ public sealed partial class TranslationStore
                     if (!sameLine
                         && context.ScriptTemplates is { } templates
                         && templates.TryGetValue(trimmed, out var template)
-                        && ScriptTextTemplate.CanIdentify(template)
-                        && ScriptTextTemplate.Matches(template, liveForCompare)
-                        && ScriptTextTemplate.Matches(template, pairedKey))
+                        && ScriptTextTemplate.CanIdentify(template))
                     {
-                        sameLine = true;
-                        trace?.Step("id.scriptKey", "template", trimmed);
-                        _log.Debug(
-                            "Dialogue accepted script key {ScriptKey} through the live template; " +
-                            "the dump says {Paired}.",
-                            trimmed, pairedKey);
+                        foreach (var form in liveForms)
+                        {
+                            if (!ScriptTextTemplate.Matches(template, form)
+                                || !ScriptTextTemplate.Matches(template, pairedKey))
+                            {
+                                continue;
+                            }
+
+                            sameLine = true;
+                            liveForCompare = form;
+                            break;
+                        }
+
+                        if (sameLine)
+                        {
+                            trace?.Step("id.scriptKey", "template", trimmed);
+                            _log.Debug(
+                                "Dialogue accepted script key {ScriptKey} through the live template; " +
+                                "the dump says {Paired}.",
+                                trimmed, pairedKey);
+                        }
                     }
 
                     if (!sameLine)
@@ -527,10 +588,12 @@ public sealed partial class TranslationStore
                     }
                 }
 
-                trace?.Step("id.scriptKey", "hit", trimmed);
-                chineseText = ResolveDisplay(script);
-                _log.Debug("Dialogue matched by script key {ScriptKey}.", scriptKey);
-                return true;
+                if (TryResolveDisplay(script, out chineseText))
+                {
+                    trace?.Step("id.scriptKey", "hit", trimmed);
+                    _log.Debug("Dialogue matched by script key {ScriptKey}.", scriptKey);
+                    return true;
+                }
             }
         }
 
@@ -556,8 +619,10 @@ public sealed partial class TranslationStore
                 return false;
             }
 
+            if (!TryResolveDisplay(slots[row.Slot], out chineseText))
+                return false;
+
             trace?.Step("id.sheetRow", "hit", $"{row.Sheet} row {row.RowId} slot {row.Slot}");
-            chineseText = ResolveDisplay(slots[row.Slot]);
             _log.Debug("Dialogue matched by {Sheet} row {RowId} slot {Slot}.",
                 row.Sheet, row.RowId, row.Slot);
             return true;
@@ -565,9 +630,11 @@ public sealed partial class TranslationStore
 
         if (TrySelectRowSlot(row, englishText, slots, out var selected, out var compared, trace))
         {
+            if (!TryResolveDisplay(slots[selected], out chineseText))
+                return false;
+
             if (trace is not null)
                 trace.Step("id.sheetRow", "hit", $"{row.Sheet} row {row.RowId} slot {selected}");
-            chineseText = ResolveDisplay(slots[selected]);
             _log.Debug("Dialogue matched by {Sheet} row {RowId} after selecting slot {Slot}.",
                 row.Sheet, row.RowId, selected);
             return true;
@@ -615,8 +682,10 @@ public sealed partial class TranslationStore
             return false;
         }
 
+        if (!TryResolveDisplay(slots[onlySlot], out chineseText))
+            return false;
+
         trace?.Step("id.sheetRow", "only-slot", $"{row.Sheet} row {row.RowId} slot {onlySlot}", approximate: true);
-        chineseText = ResolveDisplay(slots[onlySlot]);
         _log.Debug("Dialogue matched by {Sheet} row {RowId}, the only translated slot.",
             row.Sheet, row.RowId);
         return true;
@@ -725,8 +794,7 @@ public sealed partial class TranslationStore
         }
 
         trace?.Step("addon.label", "hit");
-        chineseText = ResolveDisplay(stored);
-        return true;
+        return TryResolveDisplay(stored, out chineseText);
     }
 
     /// <summary>
@@ -836,8 +904,7 @@ public sealed partial class TranslationStore
         if (match == NameMatch.Exact)
         {
             trace?.Step("name.exact", "hit");
-            chineseName = ResolveDisplay(stored);
-            return true;
+            return TryResolveDisplay(stored, out chineseName);
         }
 
         if (match == NameMatch.None)
@@ -847,8 +914,7 @@ public sealed partial class TranslationStore
         }
 
         trace?.Step("name.trimmed", "hit", matchedKey, approximate: true);
-        chineseName = ResolveDisplay(stored);
-        return true;
+        return TryResolveDisplay(stored, out chineseName);
     }
 
     /// <summary>
@@ -880,6 +946,17 @@ public sealed partial class TranslationStore
 
     private string ResolveDisplay(string stored)
         => NeedsLateResolution(stored) ? ResolveWith(_displayResolver, stored) : stored;
+
+    /// <summary>
+    /// Resolves a stored line and rejects an empty result. A line that only held a player
+    /// parameter can resolve to nothing when no character name is available. Reporting it as
+    /// a hit would blank the overlay instead of leaving the English line up.
+    /// </summary>
+    private bool TryResolveDisplay(string stored, out string display)
+    {
+        display = ResolveDisplay(stored);
+        return display.Length > 0;
+    }
 
     private string ResolveWith(Func<string, string> resolver, string text)
         => resolver(ResolveSheetMacros(text));

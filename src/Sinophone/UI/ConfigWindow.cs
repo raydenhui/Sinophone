@@ -1,12 +1,14 @@
 using Action = System.Action;
 using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Utility;
+using Sinophone.Display;
 
 namespace Sinophone.UI;
 
 /// <summary>
 /// Settings window for Sinophone. Every change is applied and persisted immediately.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed partial class ConfigWindow : Window
 {
     private static readonly Vector4 SectionColor = new(1f, 0.82f, 0.38f, 1f);
@@ -26,6 +28,8 @@ public sealed partial class ConfigWindow : Window
     private readonly Func<string> _dataSourceText;
     private readonly Func<string> _aboutText;
     private readonly FontReplacementService _fontReplacement;
+    private readonly NativePageService _nativePageService;
+    private readonly Action _openFirstRun;
     private readonly FileDialogManager _fileDialog = new();
 
     private InterfaceStrings Text => _text.Strings;
@@ -34,6 +38,7 @@ public sealed partial class ConfigWindow : Window
     private readonly NativeTextProbe _nativeProbe = null!;
     private readonly TalkContextProbe _talkContextProbe = null!;
     private readonly IdentityProbe _identityProbe = null!;
+    private readonly NativePageProbe _nativePageProbe = null!;
     private readonly HarnessHost? _harnessHost;
     private readonly IObjectTable? _objectTable;
     private readonly HarnessTabState _harness = new();
@@ -57,17 +62,21 @@ public sealed partial class ConfigWindow : Window
         Func<string> dataSourceText,
         Func<string> aboutText,
         FontReplacementService fontReplacement,
+        NativePageService nativePageService,
+        Action openFirstRun,
         NativeTextProbe nativeProbe,
         TalkContextProbe talkContextProbe,
         IdentityProbe identityProbe,
+        NativePageProbe nativePageProbe,
         HarnessHost? harnessHost,
         IObjectTable objectTable)
         : this(configuration, text, fontManager, applySettings, showPreview, statusText, dataUpdater,
-            dataSourceText, aboutText, fontReplacement)
+            dataSourceText, aboutText, fontReplacement, nativePageService, openFirstRun)
     {
         _nativeProbe = nativeProbe;
         _talkContextProbe = talkContextProbe;
         _identityProbe = identityProbe;
+        _nativePageProbe = nativePageProbe;
         _harnessHost = harnessHost;
         _objectTable = objectTable;
     }
@@ -83,7 +92,9 @@ public sealed partial class ConfigWindow : Window
         TranslationDataUpdater dataUpdater,
         Func<string> dataSourceText,
         Func<string> aboutText,
-        FontReplacementService fontReplacement)
+        FontReplacementService fontReplacement,
+        NativePageService nativePageService,
+        Action openFirstRun)
         : base("Sinophone###SinophoneConfig", ImGuiWindowFlags.NoCollapse)
     {
         _configuration = configuration;
@@ -96,6 +107,8 @@ public sealed partial class ConfigWindow : Window
         _dataSourceText = dataSourceText;
         _aboutText = aboutText;
         _fontReplacement = fontReplacement;
+        _nativePageService = nativePageService;
+        _openFirstRun = openFirstRun;
 
         Size = new Vector2(540f, 680f);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -276,6 +289,10 @@ public sealed partial class ConfigWindow : Window
             _configuration.Conversion = ChineseConversion.TraditionalToSimplified;
             _applySettings();
         }
+
+        ImGui.Spacing();
+        if (ImGui.Button(text.OpenSetup))
+            _openFirstRun();
     }
 
     private void DrawAppearanceSettings()
@@ -380,9 +397,13 @@ public sealed partial class ConfigWindow : Window
             ImGui.TextDisabled(text.FontPacksEmpty);
 
         ConsumeImport();
-        ImGui.BeginDisabled(_importTask is not null);
+        ConsumeFontDownload();
+        ImGui.BeginDisabled(_importTask is not null || _downloadTask is not null);
         if (ImGui.Button(text.AddFontPack))
             ChooseFontPack();
+        ImGui.SameLine();
+        if (ImGui.Button(text.DownloadCjkFont))
+            StartFontDownload();
         ImGui.EndDisabled();
 
         if (_importTask is not null)
@@ -390,12 +411,75 @@ public sealed partial class ConfigWindow : Window
             ImGui.SameLine();
             ImGui.TextDisabled(text.AddingFontPack);
         }
+        else if (_downloadTask is not null)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled($"{text.DownloadingCjkFont} {_downloadProgress:P0}");
+        }
+
+        ImGui.TextWrapped(text.CjkFontHint);
+        if (ImGui.Selectable($"{text.CjkFontLicense}###fontLicense"))
+            Util.OpenLink(FontPackDownload.LicenseUrl);
+
+        if (_downloadError is not null)
+            ImGui.TextWrapped(_downloadError);
 
         ImGui.TextWrapped(_fontReplacement.Status);
+
+        var selectedPack = shown.Length > 0
+            ? _fontPacks!.FirstOrDefault(pack => string.Equals(pack.Id, shown, StringComparison.Ordinal))
+            : null;
+        if (selectedPack is not null && selectedPack.SmallInGameFamilyList.Count > 0)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
+            ImGui.TextWrapped(string.Format(
+                text.FontPackPartialCoverage,
+                string.Join(", ", selectedPack.SmallInGameFamilyList)));
+            ImGui.PopStyleColor();
+        }
     }
 
     private List<FontPackInfo>? _fontPacks;
     private Task<FontPackImport>? _importTask;
+    private Task<FontPackImport>? _downloadTask;
+    private float _downloadProgress;
+    private string? _downloadError;
+
+    private void StartFontDownload()
+    {
+        if (_downloadTask is not null)
+            return;
+
+        _downloadError = null;
+        _downloadProgress = 0;
+        var variant = _configuration.Variant;
+        _downloadTask = Task.Run(() => FontPackDownload.DownloadAndImportAsync(
+            _fontReplacement.Packs,
+            variant,
+            progress => _downloadProgress = progress));
+    }
+
+    private void ConsumeFontDownload()
+    {
+        if (_downloadTask is not { IsCompleted: true } task)
+            return;
+
+        _downloadTask = null;
+        var result = task.Result;
+        _fontPacks = null;
+
+        if (result is { Success: true, Pack: not null })
+        {
+            if (_fontReplacement.ActivePackId.Length == 0)
+                SelectFontPack(result.Pack.Id);
+            else
+                EnsureFontPackList();
+        }
+        else
+        {
+            _downloadError = result.Message;
+        }
+    }
 
     private void EnsureFontPackList() => _fontPacks ??= _fontReplacement.Packs.List().ToList();
 
@@ -485,6 +569,8 @@ public sealed partial class ConfigWindow : Window
 
         if (!string.IsNullOrEmpty(state.LastError))
             ImGui.TextColored(ErrorColor, state.LastError);
+
+        DrawGamePagesDataSection();
     }
 
     /// <summary>
@@ -653,6 +739,22 @@ public sealed partial class ConfigWindow : Window
         _configuration.Conversion = defaults.Conversion;
         _configuration.UseFallbackVariant = defaults.UseFallbackVariant;
         _configuration.DownloadBothVariants = defaults.DownloadBothVariants;
+        _configuration.StoryPages = defaults.StoryPages;
+        _configuration.PageSensitiveSheets = defaults.PageSensitiveSheets;
+        _configuration.NativeUiEnabled = defaults.NativeUiEnabled;
+        _configuration.NativeTalk = defaults.NativeTalk;
+        _configuration.NativeSelection = defaults.NativeSelection;
+        _configuration.NativeBattleTalk = defaults.NativeBattleTalk;
+        _configuration.NativeChatBubbles = defaults.NativeChatBubbles;
+        _configuration.NativeNames = defaults.NativeNames;
+        _configuration.NativeItems = defaults.NativeItems;
+        _configuration.NativeActions = defaults.NativeActions;
+        _configuration.NativeMap = defaults.NativeMap;
+        _configuration.NativeMenus = defaults.NativeMenus;
+        _configuration.NativeBilingualNames = defaults.NativeBilingualNames;
+        _configuration.NativeBilingualItems = defaults.NativeBilingualItems;
+        _configuration.NativeBilingualActions = defaults.NativeBilingualActions;
+        _configuration.NativeBilingualMap = defaults.NativeBilingualMap;
         _configuration.ShowInTalk = defaults.ShowInTalk;
         _configuration.ShowInTalkSubtitle = defaults.ShowInTalkSubtitle;
         _configuration.ShowInChatBubbles = defaults.ShowInChatBubbles;
@@ -676,6 +778,11 @@ public sealed partial class ConfigWindow : Window
         _configuration.SelectionCutScene = defaults.SelectionCutScene;
         _configuration.SelectionSharesTranslation = defaults.SelectionSharesTranslation;
         _configuration.ShowOriginal = defaults.ShowOriginal;
+
+        // Rebuild the per-surface preferences from the legacy defaults. Using
+        // SurfacePreference's own defaults would leave every surface on Auto, which
+        // resolves to native text when no page is serving.
+        ConfigurationMigration.SyncLegacySurfaceSettings(_configuration);
         _configuration.HideWhenNoTranslation = defaults.HideWhenNoTranslation;
         _configuration.LockOverlay = defaults.LockOverlay;
         _configuration.Clickthrough = defaults.Clickthrough;

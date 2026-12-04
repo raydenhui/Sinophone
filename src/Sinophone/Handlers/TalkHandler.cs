@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using System.Runtime.InteropServices;
 
 using Dalamud.Hooking;
@@ -12,6 +13,7 @@ namespace Sinophone.Handlers;
 /// Watches the <c>Talk</c> and <c>TalkSubtitle</c> addons, looks up the Chinese
 /// translation for the English text in their AtkValues, and feeds it to the overlay.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class TalkHandler : IDisposable
 {
     private const string TalkAddonName = "Talk";
@@ -108,7 +110,19 @@ public sealed class TalkHandler : IDisposable
         _chatLogRestorer = chatLogRestorer;
         _failures = failures;
         _eventReader = new TalkEventReader(log, configuration, LogCategory.Dialogue, dataManager);
-        _onAddonEvent = OnAddonEvent;
+        _onAddonEvent = (type, args) =>
+        {
+            try
+            {
+                OnAddonEvent(type, args);
+            }
+            catch (Exception ex)
+            {
+                // This runs inside the game's frame. A throw here would reach the game.
+                _log.Warning(ex, "{Addon} {Event}: the handler failed; leaving the game text.",
+                    args.AddonName, type);
+            }
+        };
 
         Register(TalkAddonName);
         Register(TalkSubtitleAddonName);
@@ -319,9 +333,11 @@ public sealed class TalkHandler : IDisposable
             return default;
 
         var isSubtitle = IsSubtitle(addonName);
-        var shown = isSubtitle ? _configuration.ShowInTalkSubtitle : _configuration.ShowInTalk;
-        var nativeMode = isSubtitle ? _configuration.SubtitleNativeTextMode : _configuration.NativeTextMode;
-        if (!_configuration.Enabled || !nativeMode || !shown)
+        var surface = isSubtitle ? TranslationSurface.Subtitle : TranslationSurface.Talk;
+        if (!_configuration.Enabled || NativeUiPolicy.ModeFor(_configuration, surface) != DisplayMode.InGameText)
+            return default;
+
+        if (!isSubtitle && NativeUiPolicy.Claims(_configuration, NativeComponent.Talk))
             return default;
 
         var store = _getStore();
@@ -371,8 +387,10 @@ public sealed class TalkHandler : IDisposable
         var chineseText = isSubtitle
             ? content.Value.ChineseText
             : WrapForTalkBox((AddonTalk*)addon, content.Value.ChineseText);
-        var chineseName = isSubtitle ? string.Empty : content.Value.ChineseName;
-        var hasName = !isSubtitle && NameValueIndex < count && !string.IsNullOrWhiteSpace(chineseName);
+        var hideName = !isSubtitle && !_configuration.ShowSpeakerName;
+        var chineseName = isSubtitle || hideName ? string.Empty : content.Value.ChineseName;
+        var hasName = !isSubtitle && NameValueIndex < count
+                      && (hideName || !string.IsNullOrWhiteSpace(chineseName));
 
         // The shares setting is about the Story tab, which the game fills from the Talk addon.
         // A subtitle always gets the caller's values back, so nothing downstream sees Chinese.
@@ -466,7 +484,8 @@ public sealed class TalkHandler : IDisposable
     /// see the translation instead of the English line.
     /// </summary>
     internal static bool SharesTranslation(Configuration configuration)
-        => configuration.NativeTextMode && configuration.NativeTextSharesTranslation;
+        => NativeUiPolicy.ModeFor(configuration, TranslationSurface.Talk) == DisplayMode.InGameText
+           && configuration.NativeTextSharesTranslation;
 
     /// <summary>
     /// Wraps the Chinese line to the width of the Talk text area before the game lays it out.
@@ -669,6 +688,9 @@ public sealed class TalkHandler : IDisposable
         if (ShouldHideOverlay(eventType))
         {
             _laidOutLines.Remove(addonName);
+            // A conversation ends by hiding the addon, not by closing it. The scene
+            // memory must not leak into the next NPC's line.
+            _dialogScenes.Remove(addonName);
             _subtitleLogPending = false;
             _overlay.Hide();
             _log.Debug("{Addon} {Event}; overlay hidden.", addonName, eventType);
@@ -687,16 +709,23 @@ public sealed class TalkHandler : IDisposable
         }
 
         var isSubtitle = IsSubtitle(addonName);
-
-        if (isSubtitle && !_configuration.ShowInTalkSubtitle)
+        var surface = isSubtitle ? TranslationSurface.Subtitle : TranslationSurface.Talk;
+        var mode = NativeUiPolicy.ModeFor(_configuration, surface);
+        _log.Debug(
+            "Talk surface: serving={Serving}, claims Talk={Claims}, mode={Mode}.",
+            NativeUiRuntime.Serving,
+            NativeUiPolicy.Claims(_configuration, NativeComponent.Talk),
+            mode);
+        if (mode == DisplayMode.Off)
         {
-            _log.Debug("{Addon} overlay disabled in settings.", addonName);
+            _log.Debug("{Addon} is off in settings.", addonName);
             return;
         }
 
-        if (!isSubtitle && !_configuration.ShowInTalk)
+        if (!isSubtitle && mode == DisplayMode.NativePage)
         {
-            _log.Debug("{Addon} overlay disabled in settings.", addonName);
+            _overlay.Hide();
+            LogPageText(addonName, args);
             return;
         }
 
@@ -851,8 +880,14 @@ public sealed class TalkHandler : IDisposable
     /// <c>Talk</c> and <c>TalkSubtitle</c>. A failed write falls back to the overlay.
     /// </summary>
     internal static bool ShouldUseNativeText(Configuration configuration, string addonName)
-        => (IsTalk(addonName) && configuration.NativeTextMode)
-           || (IsSubtitle(addonName) && configuration.SubtitleNativeTextMode);
+    {
+        if (!IsTalk(addonName) && !IsSubtitle(addonName))
+            return false;
+
+        var surface = IsSubtitle(addonName) ? TranslationSurface.Subtitle : TranslationSurface.Talk;
+        return NativeUiPolicy.ModeFor(configuration, surface) == DisplayMode.InGameText
+               && (IsSubtitle(addonName) || !NativeUiPolicy.Claims(configuration, NativeComponent.Talk));
+    }
 
     /// <summary>
     /// True when the addon's Chinese can be drawn natively. A subtitle is laid out from its
@@ -905,9 +940,13 @@ public sealed class TalkHandler : IDisposable
     /// </summary>
     private bool WriteNativeText(OverlayContent content)
     {
-        var wroteName = !string.IsNullOrWhiteSpace(content.ChineseName)
-            ? _nativeWriter.WriteFitted(TalkAddonName, NativeTextWriter.TalkNameNodeId, content.ChineseName)
-            : ClearName();
+        // "Show speaker name" off must hide the game's name too, not leave the English
+        // name in the box. Writing an empty node is different from having no translation.
+        var wroteName = !_configuration.ShowSpeakerName
+            ? _nativeWriter.Blank(TalkAddonName, NativeTextWriter.TalkNameNodeId)
+            : !string.IsNullOrWhiteSpace(content.ChineseName)
+                ? _nativeWriter.WriteFitted(TalkAddonName, NativeTextWriter.TalkNameNodeId, content.ChineseName)
+                : ClearName();
 
         var wroteLine = _nativeWriter.WriteFitted(
             TalkAddonName, NativeTextWriter.TalkTextNodeId, content.ChineseText, content.Style);
@@ -1177,6 +1216,35 @@ public sealed class TalkHandler : IDisposable
     /// </summary>
     internal static bool IsStringValue(AtkValueType type)
         => type == AtkValueType.String || type == AtkValueType.ManagedString;
+
+    /// <summary>
+    /// Logs what a page-mode addon actually holds. A served page should be Chinese by the time the
+    /// game lays the box out; when it is not, the log names the line and the count of Han
+    /// characters, so a run can tell a page the game did not take from a page that never served.
+    /// </summary>
+    private unsafe void LogPageText(string addonName, AddonArgs args)
+    {
+        if (!TryGetAtkValues(args, out var values, out var count))
+            return;
+
+        var text = ReadStringValue(values, TextValueIndex, count);
+        if (string.IsNullOrEmpty(text))
+            return;
+
+        var han = 0;
+        foreach (var character in text)
+        {
+            if (character is >= '\u3400' and <= '\u9fff')
+                han++;
+        }
+
+        _log.Debug(
+            "{Addon} page text: {Han} Han of {Length} chars, text: {Text}",
+            addonName,
+            han,
+            text.Length,
+            text);
+    }
 
     private static unsafe bool TryGetAtkValues(AddonArgs args, out AtkValue* values, out uint count)
     {

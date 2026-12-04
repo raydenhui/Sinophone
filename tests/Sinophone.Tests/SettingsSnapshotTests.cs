@@ -1,3 +1,5 @@
+using Sinophone.Display;
+
 namespace Sinophone.Tests;
 
 public class SettingsSnapshotTests
@@ -86,7 +88,7 @@ public class SettingsSnapshotTests
     [Fact]
     public void Diff_ReportsTheEnglishTargetNameChange()
     {
-        var changes = Change(configuration => configuration.TargetNameShowEnglish = false);
+        var changes = Change(configuration => configuration.NameplateSettings.ShowEnglish = false);
 
         Assert.True(changes.TargetNameEnglishChanged);
         Assert.True(changes.TargetRefresh);
@@ -95,7 +97,7 @@ public class SettingsSnapshotTests
     [Fact]
     public void Diff_RefreshesTheTargetName_WhenTheSurfaceIsSwitched()
     {
-        var changes = Change(configuration => configuration.ShowTargetName = true);
+        var changes = Change(configuration => configuration.NameplateSettings.Mode = DisplayMode.InGameText);
 
         Assert.True(changes.TargetRefresh);
         Assert.False(changes.TargetNameEnglishChanged);
@@ -113,13 +115,13 @@ public class SettingsSnapshotTests
             switch (setting)
             {
                 case nameof(Configuration.ShowItemName):
-                    configuration.ShowItemName = true;
+                    configuration.ItemNameSettings.Mode = DisplayMode.Overlay;
                     break;
                 case nameof(Configuration.ItemNameNativeMode):
-                    configuration.ItemNameNativeMode = true;
+                    configuration.ItemNameSettings.Mode = DisplayMode.InGameText;
                     break;
                 default:
-                    configuration.ShowOriginal = false;
+                    configuration.ItemNameSettings.ShowEnglish = false;
                     break;
             }
         });
@@ -136,13 +138,77 @@ public class SettingsSnapshotTests
         var changes = Change(configuration =>
         {
             if (setting == nameof(Configuration.SubtitleNativeTextMode))
-                configuration.SubtitleNativeTextMode = true;
+                configuration.SubtitleSettings.Mode = DisplayMode.InGameText;
             else
-                configuration.NativeTextMode = true;
+                configuration.TalkSettings.Mode = DisplayMode.InGameText;
         });
 
         Assert.True(changes.NativeTextModeChanged);
         Assert.False(changes.SharesTranslationChanged);
+    }
+
+    [Fact]
+    public void Diff_DoesNotFlagPageSettingsChanged_WhenSwitchingBetweenNonPageModes()
+    {
+        var configuration = new Configuration { NativeUiEnabled = true };
+        configuration.TalkSettings.Mode = DisplayMode.Overlay;
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.TalkSettings.Mode = DisplayMode.InGameText;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.False(changes.PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_FlagsPageSettingsChanged_WhenSwitchingBetweenNativePageAndOtherMode()
+    {
+        var configuration = new Configuration { NativeUiEnabled = true };
+        configuration.TalkSettings.Mode = DisplayMode.NativePage;
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.TalkSettings.Mode = DisplayMode.Overlay;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.True(changes.PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_DoesNotFlagPageSettingsChanged_WhenShowEnglishChangesOutsideNativePage()
+    {
+        var configuration = new Configuration { NativeUiEnabled = true };
+        configuration.ItemNameSettings.Mode = DisplayMode.Overlay;
+        configuration.ItemNameSettings.ShowEnglish = true;
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.ItemNameSettings.ShowEnglish = false;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.False(changes.PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_FlagsPageSettingsChanged_WhenUseFallbackVariantChangesWithNativeUiOn()
+    {
+        var configuration = new Configuration { NativeUiEnabled = true, UseFallbackVariant = false };
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.UseFallbackVariant = true;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.True(changes.PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_DoesNotFlagPageSettingsChanged_WhenUseFallbackVariantChangesWithNativeUiOff()
+    {
+        var configuration = new Configuration { NativeUiEnabled = false, PageAllSheets = false, UseFallbackVariant = false };
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.UseFallbackVariant = true;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.False(changes.PageSettingsChanged);
     }
 
     [Fact]
@@ -156,7 +222,7 @@ public class SettingsSnapshotTests
     [Fact]
     public void Diff_ReportsAChatBubbleChange()
     {
-        var changes = Change(configuration => configuration.ShowInChatBubbles = true);
+        var changes = Change(configuration => configuration.ChatBubblesSettings.Mode = DisplayMode.InGameText);
 
         Assert.True(changes.ChatBubbleSettingsChanged);
     }
@@ -176,7 +242,7 @@ public class SettingsSnapshotTests
             switch (setting)
             {
                 case nameof(Configuration.ShowInSelectionDialogs):
-                    configuration.ShowInSelectionDialogs = true;
+                    configuration.SelectionSettings.Mode = DisplayMode.InGameText;
                     break;
                 case nameof(Configuration.SelectionYesNo):
                     configuration.SelectionYesNo = false;
@@ -280,5 +346,41 @@ public class SettingsSnapshotTests
         mutate(configuration);
 
         return SettingsSnapshot.Capture(configuration).Diff(before);
+    }
+}
+
+public class SettingsSnapshotPageTests
+{
+    [Fact]
+    public void Diff_ReportsAStoryPolicyChange()
+    {
+        var configuration = new Configuration { StoryPages = StoryPagePolicy.All };
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.StoryPages = StoryPagePolicy.None;
+
+        Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_ReportsANativePageModeChange()
+    {
+        var configuration = new Configuration();
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.TalkSettings.Mode = DisplayMode.NativePage;
+
+        Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_DoesNotReportATextModeChangeAsAPageChange()
+    {
+        var configuration = new Configuration();
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.TalkSettings.Mode = DisplayMode.InGameText;
+
+        Assert.False(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
     }
 }

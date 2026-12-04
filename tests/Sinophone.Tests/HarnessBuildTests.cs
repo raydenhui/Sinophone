@@ -30,10 +30,13 @@ public class HarnessBuildTests
     [InlineData("Sinophone.Diagnostics.NativeTextProbe")]
     [InlineData("Sinophone.Diagnostics.TalkContextProbe")]
     [InlineData("Sinophone.Diagnostics.ChatBubbleHarness")]
-    [InlineData("Sinophone.Diagnostics.GlyphProbe")]
     [InlineData("Sinophone.Diagnostics.HarnessHost")]
     public void EngineCode_IsPresent_ExactlyWhenTheSwitchIsSet(string typeName)
         => Assert.Equal(HarnessBuild.IsTesting, Assembly.GetType(typeName) is not null);
+
+    [Fact]
+    public void GlyphProbe_IsAlwaysPresent()
+        => Assert.NotNull(Assembly.GetType("Sinophone.Diagnostics.GlyphProbe"));
 
     [Fact]
     public void TestingTabConstructor_Exists_ExactlyWhenTheSwitchIsSet()

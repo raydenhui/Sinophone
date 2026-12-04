@@ -1,3 +1,4 @@
+using Sinophone.Display;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
@@ -26,6 +27,7 @@ namespace Sinophone.Handlers;
 /// </list>
 /// Alpha and off by default, because native output needs the CJK font mod.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class ChatBubbleHandler : IDisposable
 {
     private const string AddonName = "_MiniTalk";
@@ -84,7 +86,19 @@ public sealed class ChatBubbleHandler : IDisposable
         _nativeWriter = nativeWriter;
         _chatLogRestorer = chatLogRestorer;
         _failures = failures;
-        _onAddonEvent = OnAddonEvent;
+        _onAddonEvent = (type, args) =>
+        {
+            try
+            {
+                OnAddonEvent(type, args);
+            }
+            catch (Exception ex)
+            {
+                // This runs inside the game's frame. A throw here would reach the game.
+                _log.Warning(ex, "{Addon} {Event}: the handler failed; leaving the game text.",
+                    args.AddonName, type);
+            }
+        };
 
         _addonLifecycle.RegisterListener(AddonEvent.PostSetup, AddonName, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, AddonName, _onAddonEvent);
@@ -256,8 +270,11 @@ public sealed class ChatBubbleHandler : IDisposable
         IReadOnlyList<int>? integerParameters = null,
         FailureTrace? trace = null)
     {
-        if (!configuration.Enabled || !configuration.ShowInChatBubbles)
+        if (!configuration.Enabled
+            || NativeUiPolicy.ModeFor(configuration, TranslationSurface.ChatBubbles) != DisplayMode.InGameText)
+        {
             return null;
+        }
 
         if (string.IsNullOrWhiteSpace(englishText))
             return null;
@@ -275,7 +292,9 @@ public sealed class ChatBubbleHandler : IDisposable
     }
 
     private bool IsEnabled()
-        => !_disposed && _configuration.Enabled && _configuration.ShowInChatBubbles;
+        => !_disposed
+           && _configuration.Enabled
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ChatBubbles) == DisplayMode.InGameText;
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
     {
@@ -291,13 +310,11 @@ public sealed class ChatBubbleHandler : IDisposable
                 return;
 
             case AddonEvent.PostHide:
-                // A bubble stream hides and shows the addon between lines. Restoring here put the
-                // English back and the next show translated it again, and every one of those
-                // writes rebuilds the node's font cache, which showed up as a hitch each time a
-                // bubble appeared or vanished. Keep the translation: the same bubble reuses it,
-                // and a new line's English text replaces it by itself.
-                _log.Debug("Chat bubbles: {Addon} hidden; keeping the translation for its next show.",
-                    AddonName);
+                if (IsEnabled())
+                {
+                    _log.Debug("Chat bubbles: {Addon} hidden; keeping the translation for its next show.",
+                        AddonName);
+                }
                 return;
 
             case AddonEvent.PreDraw:

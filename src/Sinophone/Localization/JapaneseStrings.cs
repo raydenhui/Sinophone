@@ -9,6 +9,65 @@ internal static class JapaneseStrings
         TabData = "データ",
         TabLogs = "ログ",
         TabStatus = "ステータス",
+        TabNativeUi = "ネイティブUI",
+        NativeIntro =
+            "Alpha。プラグインがネイティブパックからゲームのシートページを準備し、" +
+            "ゲーム自身が中国語を描画します。ネイティブパックが必要です。" +
+            "他のプラグインが読むゲームデータは英語のままです。",
+        NativeMaster = "ネイティブページを使う",
+        NativeMasterHint = "オフのときは各コンポーネントが従来の経路を使います。オンにするにはパックと再起動が必要です。",
+        NativeActions = "アクションとステータス",
+        NativeMap = "地名",
+        NativeMenus = "メニューとUI文字",
+        NativeBilingual = "短い名前は英語も表示",
+        NativeBilingualHint = "名前、アイテム名、アクション名、地名を「中文 (English)」で表示します。会話は中国語のみです。",
+        NativePrepare = "ページを準備",
+        NativeClear = "準備したページを消去",
+        NativePackMissing =
+            "ネイティブパックがありません。Sinophone.native.cn.json.gz または " +
+            "Sinophone.native.tc.json.gz をプラグイン設定の native フォルダに置いてください。",
+        NativeStatus = "ステータス",
+        NativeRestart = "新しい設定を適用するにはゲームを再起動してください。",
+        NativeSummary = "{0} シート、{1} ページ。",
+        NativeRawTitle = "生のEXDページ",
+        NativeRawHint =
+            "任意。起動時にixionの新しいCN/TCの元Excelページを確認し、あればバックグラウンドで" +
+            "ダウンロードします。テキストパックでエンコードできないマクロも含むため、会話と" +
+            "メニューが100%になります。完了まではテキストパックを使います。",
+        NativeRawDownload = "生のEXDページをダウンロード",
+        NativeRawClear = "生のEXDページを削除",
+        NativeRawStatus = "生のEXDの状態",
+        NativeRawVersion = "バージョン：{0}",
+
+        SectionStoryPages = "ストーリーと会話ページ",
+        StoryPagesAuto = "自動",
+        StoryPagesAll = "すべてのストーリーと会話ページ",
+        StoryPagesNone = "ストーリーページなし",
+        StoryPagesHint = "メインストーリーだけでなく、すべての固定会話シートとスクリプトをゲーム自身のページで翻訳します。自動となしは後の互換モード用です。",
+        PageSensitiveSheets = "互換性に影響するUIシートも置換（上級者向け）",
+        PageSensitiveSheetsHint = "選択、アイテム、名前、アクション、マップ、メニューのシートも置換します。他のプラグインは中国語を読みます。",
+        PageAllSheets = "すべてのシートを置換（中国語クライアントのテスト）",
+        PageAllSheetsHint = "ゲームが読むすべてのシートに生の中国語ページを渡すので、クライアントは全体が中国語になります。テスト専用です。他のプラグインもこのページを読みます。",
+        ModeOff = "オフ",
+        ModeAuto = "自動",
+        ModeNativePage = "ゲームページ",
+        TabOtherSurfaces = "その他の画面",
+        OtherSurfacesHint = "これらの画面にはまだオーバーレイがありません。オフはゲームの原文、ゲームページはネイティブページを使います。",
+
+        OpenSetup = "セットアップを再実行",
+        FirstRunTitle = "Sinophone セットアップ",
+        FirstRunIntro = "Sinophone が中国語を表示する方法を選んでください。後で変更できます。",
+        FirstRunFontHint = "ネイティブ表示はゲームフォントで中国語を描画します。先に中国語フォント MOD を入れるか、オーバーレイを選んでください。",
+        FirstRunNativeStory = "ネイティブストーリー（推奨）",
+        FirstRunNativeStoryHint = "ストーリー会話はゲーム自身のページを使います。敏感な UI、名前、アイテム、アクション、マップはテキストまたはオーバーレイを使います。",
+        FirstRunNativeText = "ネイティブテキスト",
+        FirstRunNativeTextHint = "ゲームデータを元のままにし、ゲーム自身のウィンドウに中国語を書き込みます。",
+        FirstRunOverlay = "オーバーレイ",
+        FirstRunOverlayHint = "プラグインのオーバーレイを使います。Talk 以外のストーリー会話は英語のままです。",
+        FirstRunApply = "適用",
+        FirstRunLater = "後で",
+        FirstRunWarning = "Questionable、AutoDuty、TextAdvance は翻訳されたスクリプトページを読む場合があります。互換プロファイルは後で追加します。",
+        FirstRunRestart = "ネイティブページを適用した後、ゲームを再起動してください。",
 
         TabTranslation = "翻訳",
         TabAppearance = "外観",
@@ -52,7 +111,7 @@ internal static class JapaneseStrings
         ColorTranslatedText = "翻訳テキスト",
         ColorOriginalText = "原文",
         GeneralColorHint =
-            "アイテム名の言語は別のタブにあります。ネームプレートのスイッチも別のタブです。",
+            "各名前画面の言語スイッチは「コンポーネント → 名前」タブにあります。",
         SectionSharedActions = "共通の操作",
         UseDefaultColorsAll = "すべてのコンポーネントに既定の色を使う",
         ResetAll = "すべての設定をリセット",
@@ -64,6 +123,7 @@ internal static class JapaneseStrings
         TabSelection = "選択",
         TabNameplates = "ネームプレート",
         TabItemName = "アイテム名",
+        TabNames = "名前",
 
         TalkEnable = "会話ウィンドウの翻訳を有効にする",
         SectionMode = "モード",
@@ -91,6 +151,17 @@ internal static class JapaneseStrings
         AddingFontPack = "フォントパックを追加しています...",
         RemoveFontPack = "削除",
         FontPacksEmpty = "追加したフォントパックはまだありません。",
+        DownloadCjkFont = "Sinophone CJK フォントをダウンロード",
+        DownloadingCjkFont = "フォントパックをダウンロードしています...",
+        CjkFontHint =
+            "Sinophone CJK フォントパックは Source Han Sans を基に SIL Open Font License で提供されます。" +
+            "会話、ウィンドウのタイトル、タブ、名前、ツールチップをカバーします。" +
+            "一度ダウンロードすれば、追加したパックと同じように選択できます。",
+        CjkFontLicense = "フォントライセンス（SIL OFL）",
+        FontPackPartialCoverage =
+            "このパックはゲーム内の一部フォントファミリーが英数字のみです（{0}）。" +
+            "ウィンドウのタイトル、タブ、一部の HUD 表示に欠字記号が出る場合があります。" +
+            "すべて表示するには Sinophone CJK フォントをダウンロードしてください。",
         SectionDisplay = "表示",
         ShowSpeakerName = "話者名を表示",
         ShowSpeakerNameHint = "中国語名は英語名とともに括弧内に表示されます。",
@@ -166,6 +237,12 @@ internal static class JapaneseStrings
             "プレイヤー名は翻訳されません。",
         NameplateShowEnglish = "英語名も表示",
         BilingualHint = "英語名は中国語名の後に括弧でくくられ、同じ行に表示されます。",
+        NamesHint = "名前を表示するすべての画面です。行ごとにモードと英語表示のスイッチがあります。",
+        NamesNativeWarning =
+            "ネイティブモードはゲーム自身のウィンドウに中国語を書き込みます。ゲームのフォントには" +
+            "中国語の字形がないため、先に CJK フォント（フォント MOD、または設定で追加した" +
+            "フォントパック）を導入してください。",
+        ShowEnglishColumn = "英語名も表示",
 
         ItemEnable = "マウスを合わせたアイテムの中国語名を表示",
         ItemNative = "ネイティブのアイテムツールチップ",

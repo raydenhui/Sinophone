@@ -10,6 +10,7 @@ namespace Sinophone.Handlers;
 /// optional: a missing or changed game structure only costs the id-first lookup and
 /// leaves the text fallback in place.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 internal sealed partial class TalkEventReader
 {
     private readonly PluginLog _log;

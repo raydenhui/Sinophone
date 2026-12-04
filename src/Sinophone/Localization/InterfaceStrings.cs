@@ -12,6 +12,56 @@ public sealed class InterfaceStrings
     public required string TabData { get; init; }
     public required string TabLogs { get; init; }
     public required string TabStatus { get; init; }
+    public required string TabNativeUi { get; init; }
+    public required string NativeIntro { get; init; }
+    public required string NativeMaster { get; init; }
+    public required string NativeMasterHint { get; init; }
+    public required string NativeActions { get; init; }
+    public required string NativeMap { get; init; }
+    public required string NativeMenus { get; init; }
+    public required string NativeBilingual { get; init; }
+    public required string NativeBilingualHint { get; init; }
+    public required string NativePrepare { get; init; }
+    public required string NativeClear { get; init; }
+    public required string NativePackMissing { get; init; }
+    public required string NativeStatus { get; init; }
+    public required string NativeRestart { get; init; }
+    public required string NativeSummary { get; init; }
+    public required string NativeRawTitle { get; init; }
+    public required string NativeRawHint { get; init; }
+    public required string NativeRawDownload { get; init; }
+    public required string NativeRawClear { get; init; }
+    public required string NativeRawStatus { get; init; }
+    public required string NativeRawVersion { get; init; }
+
+    public required string SectionStoryPages { get; init; }
+    public required string StoryPagesAuto { get; init; }
+    public required string StoryPagesAll { get; init; }
+    public required string StoryPagesNone { get; init; }
+    public required string StoryPagesHint { get; init; }
+    public required string PageSensitiveSheets { get; init; }
+    public required string PageAllSheets { get; init; }
+    public required string PageSensitiveSheetsHint { get; init; }
+    public required string PageAllSheetsHint { get; init; }
+    public required string ModeOff { get; init; }
+    public required string ModeAuto { get; init; }
+    public required string ModeNativePage { get; init; }
+    public required string TabOtherSurfaces { get; init; }
+    public required string OtherSurfacesHint { get; init; }
+    public required string OpenSetup { get; init; }
+    public required string FirstRunTitle { get; init; }
+    public required string FirstRunIntro { get; init; }
+    public required string FirstRunFontHint { get; init; }
+    public required string FirstRunNativeStory { get; init; }
+    public required string FirstRunNativeStoryHint { get; init; }
+    public required string FirstRunNativeText { get; init; }
+    public required string FirstRunNativeTextHint { get; init; }
+    public required string FirstRunOverlay { get; init; }
+    public required string FirstRunOverlayHint { get; init; }
+    public required string FirstRunApply { get; init; }
+    public required string FirstRunLater { get; init; }
+    public required string FirstRunWarning { get; init; }
+    public required string FirstRunRestart { get; init; }
 
     public required string TabTranslation { get; init; }
     public required string TabAppearance { get; init; }
@@ -60,6 +110,7 @@ public sealed class InterfaceStrings
     public required string TabSelection { get; init; }
     public required string TabNameplates { get; init; }
     public required string TabItemName { get; init; }
+    public required string TabNames { get; init; }
 
     public required string TalkEnable { get; init; }
     public required string SectionMode { get; init; }
@@ -76,6 +127,11 @@ public sealed class InterfaceStrings
     public required string AddingFontPack { get; init; }
     public required string RemoveFontPack { get; init; }
     public required string FontPacksEmpty { get; init; }
+    public required string DownloadCjkFont { get; init; }
+    public required string DownloadingCjkFont { get; init; }
+    public required string CjkFontHint { get; init; }
+    public required string CjkFontLicense { get; init; }
+    public required string FontPackPartialCoverage { get; init; }
     public required string SectionDisplay { get; init; }
     public required string ShowSpeakerName { get; init; }
     public required string ShowSpeakerNameHint { get; init; }
@@ -128,6 +184,9 @@ public sealed class InterfaceStrings
     public required string NameplateHint { get; init; }
     public required string NameplateShowEnglish { get; init; }
     public required string BilingualHint { get; init; }
+    public required string NamesHint { get; init; }
+    public required string NamesNativeWarning { get; init; }
+    public required string ShowEnglishColumn { get; init; }
 
     public required string ItemEnable { get; init; }
     public required string ItemNative { get; init; }

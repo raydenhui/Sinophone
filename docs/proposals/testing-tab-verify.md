@@ -30,11 +30,11 @@ Then, in a decompiler or with `strings`, look for any of these in `Sinophone.dll
 - `HarnessHost`
 - `ChatBubbleHarness`
 - `TalkHarnessSurface`
-- `GlyphProbe`
 - `HarnessCapture`
 
 Expected: no matches. These are under `#if SINOPHONE_TESTING`, which a Release build does not
-define.
+define. `GlyphProbe` is the exception: it is always compiled because the first-run font check
+uses it, so expect to find it.
 
 Also expect to **find** `HarnessCase`, `HarnessSession`, `HarnessReport`, and `HarnessAssertions`.
 Those are the always-compiled core the unit tests exercise.
@@ -58,7 +58,8 @@ In game, `/sinophone` → **Testing**. Expected:
 
 - The tab is present in this build; the run controls are enabled only because Dalamud loaded a
   dev plugin. Loading the same DLL as a normal plugin shows the tab with runs off.
-- Sub-tabs: Runs, Talk, Chat bubbles, Native text, Talk probe, Results.
+- Sub-tabs: Runs, Talk, Chat bubbles, Native text, Talk probe, Identity probe, Native page,
+  Results.
 - Native text and Talk probe behave as they did before.
 
 ## 5. Chat bubble run

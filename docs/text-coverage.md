@@ -3,8 +3,9 @@
 Which sheets Sinophone translates today, which ones are missing, and what to add next.
 
 The data comes from the CN and TC CSV dumps in the two datamining repositories. The dump has 1,235
-root CSVs, and 402 of them contain Chinese text. Sinophone indexes 30; 372 are left. Issue #38
-records the measured totals.
+root CSVs, and 402 of them contain Chinese text. The native page review records the page totals.
+The compatibility audit in [sheet-compatibility.md](sheet-compatibility.md) records which sheets
+are safe to replace for other plugins.
 
 The reference for "all text" is
 [FFXIVChnTextPatch-GP](https://github.com/GpointChen/FFXIVChnTextPatch-GP). It ships 444 top-level
@@ -33,7 +34,9 @@ how much text a sheet adds. They do not predict how many lines the game will hit
 | `PartyContentTextData` | `Data` | Dialogue | Party content text |
 | `GimmickTalk` | `Message` | Dialogue | Object interaction text |
 | `GimmickBill` | `Text` | Dialogue | Signboards and world text |
+| `Warp` | `Question` | Dialogue | Aetheryte and warp prompts |
 | `GimmickYesNo` | `Message`, `YesButton`, `NoButton` | Dialogue | Prompt, yes label, no label |
+| `Addon` | `Text` | Dialogue | Selection prompts and button labels |
 | `GoldSaucerTalk` | `Message`, `ChoicesText` | Dialogue | Message, then choice labels |
 | `MassivePcContentTextData` | `Text` | Dialogue | Large-scale content text |
 | `WKSMissionText` | `Text` | Dialogue | Cosmic Exploration missions |
@@ -48,6 +51,7 @@ how much text a sheet adds. They do not predict how many lines the game will hit
 | `SnipeTalkName` | `Name` | Name | Snipe event names |
 | `EObjName` | `Singular` | Name | Names of objects you interact with |
 | `Item` | `Name` | Name | Item names, shown on the item tooltip |
+| `EventItem` | `Singular` | Name | Event and key item names |
 
 Both files must change together: `SheetCatalog.Create` and the `Sheets` array in
 `tools/Sinophone.DataPrep/Program.cs`. `FixtureBuilder` keeps its own smaller list on purpose; it
@@ -159,7 +163,7 @@ Items, actors, and places. These feed the name lookups and any new surface that 
 
 ### UI and system
 
-- `Addon`, `AddonTransient`, `Hud`, `MainCommand`, `MainCommandCategory`.
+- `Addon` fields beyond `Text`, `AddonTransient`, `Hud`, `MainCommand`, `MainCommandCategory`.
 - `LogMessage`, `Error`, `LogKind`, `LogFilter`, `OnlineStatus`.
 - `HowTo`, `HowToPage`, `Guide*`, `MultipleHelp*`, `ContentsTutorial*`, `EventTutorial*`.
 - `TextCommand`, `TextCommandParam`.
@@ -177,23 +181,24 @@ display text at all.
 
 ## How text reaches the screen
 
-The overlay only covers the Talk window. More sheets alone will not show more text.
+More sheets alone will not show more text. The surface mode decides how text reaches the screen.
 
 | Surface | Route | Status |
 | --- | --- | --- |
-| Talk, subtitles | Overlay (default), or native: `Talk` writes its text nodes, `TalkSubtitle` puts the Chinese into its `AtkValues` before layout | Works, native needs a CJK game font |
-| NPC chat bubbles | `ChatBubbleHandler` changes the game's own bubble (yells before layout, default balloons in place) | Works, needs a CJK game font, off by default |
-| Battle talk | `BattleTalkHandler` swaps the name and text before the game measures its box; rows come from `NpcYell` (`ShowBattleTalk`), `InstanceContentTextData`, and `ContentTalk` | Works, needs a CJK game font, off by default |
-| Nameplates | `NamePlateNameWriter` replaces each name in the game's own nameplate above every visible NPC or object | Works, needs a CJK game font |
-| Item tooltip | `ItemNameHandler` reads the hovered item, draws above the cursor | Works |
-| Inventory, shops, menus, chat | Native text replacement, then a Chinese font (pack or mod) | Planned as separate items |
+| Story dialogue, subtitles | Native pages, native text (`AtkValue`/nodes), or overlay | Works; native page and text modes need a CJK game font |
+| NPC chat bubbles | Native text: the game's own bubble, yells before layout and default balloons in place | Works, needs a CJK game font |
+| Battle talk | Native text: name and text swapped before the game measures the box | Works, needs a CJK game font |
+| Nameplates | Native text through the nameplate API | Works, needs a CJK game font |
+| Item tooltip | Native text in the game's tooltip, or the plugin overlay | Works |
+| Selection, menus, inventory, chat | Native text or overlay where implemented; native pages for story/menu sheets; otherwise the game text | Partial; the compatibility profile is later |
 
 A CJK game font comes from a font mod (Penumbra or TexTools) or from a font pack added in
 **General → Game font**.
 
-Full parity with FFXIVChnTextPatch-GP is not reachable with an overlay. That patch rewrites the game
+An overlay alone cannot reach full parity with FFXIVChnTextPatch-GP. That patch rewrites the game
 files, so it also changes text inside lists and strings assembled at runtime ("You obtained 3 ×
-..."). A dictionary matches whole strings, so runtime-built text stays English.
+..."). Native pages can cover more sheets, but runtime-built text and a value the sheet does not
+carry still stay English.
 
 ## Category filtering
 
@@ -251,8 +256,9 @@ sheet set gets there.
 1. Add an entry to `Sheets` in `tools/Sinophone.DataPrep/Program.cs` with the CSV column names, or
    with the positional fallback when the dump has no names.
 2. Add the matching descriptor in `SheetCatalog.Create`, using the Lumina property.
-3. If the sheet should be in the test fixture, add it to `FixtureSheets` and `EnglishColumns` in
-   `tools/Sinophone.DataPrep/FixtureBuilder.cs`, regenerate with `scripts/Update-TestFixture.ps1`,
+3. If the sheet should be in the test fixture, add it to `FixtureSheets` with its
+   `FixtureSheet.EnglishColumn` in `tools/Sinophone.DataPrep/FixtureBuilder.cs`, regenerate with
+   `scripts/Update-TestFixture.ps1`,
    and add a unit test that a fixture row resolves.
 4. Build the artifact and check the entry count in the Status section.
 5. Check it in game. A sheet can index fine and still never reach a surface.

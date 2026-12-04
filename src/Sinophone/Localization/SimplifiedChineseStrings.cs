@@ -9,6 +9,64 @@ internal static class SimplifiedChineseStrings
         TabData = "数据",
         TabLogs = "日志",
         TabStatus = "状态",
+        TabNativeUi = "原生界面",
+        NativeIntro =
+            "Alpha。插件用原生数据包准备好游戏自己的表格页面，让游戏直接绘制中文，而不是覆盖窗口。" +
+            "需要原生数据包。其他插件读取的仍是英文游戏数据。",
+        NativeMaster = "使用原生页面",
+        NativeMasterHint = "关闭时所有组件保持原有路径。开启需要原生数据包，准备页面后重启一次游戏。",
+        NativeActions = "技能与状态",
+        NativeMap = "地名",
+        NativeMenus = "菜单与界面文字",
+        NativeBilingual = "短名称同时显示英文",
+        NativeBilingualHint = "名称、道具名、技能名和地名显示为“中文 (English)”。剧情台词仍只显示中文。",
+        NativePrepare = "准备页面",
+        NativeClear = "清除已准备页面",
+        NativePackMissing =
+            "未找到原生数据包。请把 Sinophone.native.cn.json.gz 或 " +
+            "Sinophone.native.tc.json.gz 放到插件配置目录的 native 文件夹。",
+        NativeStatus = "状态",
+        NativeRestart = "请重启游戏以应用新设置。",
+        NativeSummary = "{0} 个表格，{1} 个页面。",
+        NativeRawTitle = "原始 EXD 页面",
+        NativeRawHint =
+            "可选。启动时检查 ixion 是否有更新的 CN/TC 原始表格页，并在后台下载。" +
+            "原始页包含文本包无法编码的宏，因此对话和菜单可以达到 100%。" +
+            "下载完成前继续使用文本包。",
+        NativeRawDownload = "下载原始 EXD 页面",
+        NativeRawClear = "删除原始 EXD 页面",
+        NativeRawStatus = "原始 EXD 状态",
+        NativeRawVersion = "版本：{0}",
+
+        SectionStoryPages = "剧情与对话页面",
+        StoryPagesAuto = "自动",
+        StoryPagesAll = "所有剧情与对话页面",
+        StoryPagesNone = "不使用剧情页面",
+        StoryPagesHint = "使用游戏自己的表格页面翻译所有静态对话表格与脚本页面，不只主线剧情。自动与不使用保留给之后的兼容模式。",
+        PageSensitiveSheets = "同时替换敏感界面表格（高级）",
+        PageSensitiveSheetsHint = "选择、道具、名称、技能、地图与菜单表格也会被替换，其他插件会读到中文。",
+        PageAllSheets = "替换所有表格（中文客户端测试）",
+        PageAllSheetsHint = "游戏读取的每个表格都提供原始中文页面，客户端会全部显示中文。仅供测试：其他插件也会读到这些页面。",
+        ModeOff = "关闭",
+        ModeAuto = "自动",
+        ModeNativePage = "游戏页面",
+        TabOtherSurfaces = "其他界面",
+        OtherSurfacesHint = "这些界面目前没有覆盖窗口。关闭时保持游戏原文；游戏页面会使用原生页面。",
+
+        OpenSetup = "再次运行设置",
+        FirstRunTitle = "Sinophone 设置",
+        FirstRunIntro = "选择 Sinophone 显示中文的方式。之后可以随时更改。",
+        FirstRunFontHint = "原生模式使用游戏字体绘制中文。请先安装中文字体模组，或选择覆盖窗口。",
+        FirstRunNativeStory = "原生剧情（推荐）",
+        FirstRunNativeStoryHint = "剧情对话使用游戏自己的页面。敏感界面、名称、道具、技能与地图使用文字或覆盖窗口。",
+        FirstRunNativeText = "原生文字",
+        FirstRunNativeTextHint = "保留游戏原始数据，把中文写入游戏自己的窗口。",
+        FirstRunOverlay = "覆盖窗口",
+        FirstRunOverlayHint = "使用插件自己的覆盖窗口。Talk 以外的剧情对话会保持英文。",
+        FirstRunApply = "应用",
+        FirstRunLater = "稍后",
+        FirstRunWarning = "Questionable、AutoDuty 或 TextAdvance 可能读取翻译后的脚本页面。兼容模式会在之后加入。",
+        FirstRunRestart = "应用原生页面模式后请重启游戏。",
 
         TabTranslation = "翻译",
         TabAppearance = "外观",
@@ -49,7 +107,7 @@ internal static class SimplifiedChineseStrings
         ColorNpcName = "NPC 名称",
         ColorTranslatedText = "翻译文字",
         ColorOriginalText = "原文",
-        GeneralColorHint = "道具名称的语言在单独的标签页，姓名板开关也在单独的标签页。",
+        GeneralColorHint = "每个名称界面的语言开关都在“组件 → 名称”标签页。",
         SectionSharedActions = "共用操作",
         UseDefaultColorsAll = "所有组件使用默认颜色",
         ResetAll = "重置所有设置",
@@ -61,6 +119,7 @@ internal static class SimplifiedChineseStrings
         TabSelection = "选择",
         TabNameplates = "姓名板",
         TabItemName = "道具名称",
+        TabNames = "名称",
 
         TalkEnable = "在对话窗口中启用翻译",
         SectionMode = "模式",
@@ -86,6 +145,17 @@ internal static class SimplifiedChineseStrings
         AddingFontPack = "正在添加字体包...",
         RemoveFontPack = "移除",
         FontPacksEmpty = "还没有添加字体包。",
+        DownloadCjkFont = "下载 Sinophone 中文字体",
+        DownloadingCjkFont = "正在下载字体包...",
+        CjkFontHint =
+            "Sinophone 中文字体包基于 Source Han Sans 制作，采用 SIL 开放字体许可证。" +
+            "它覆盖对话、窗口标题、分页标签、名称和提示文字。" +
+            "字体包下载一次后会像其他字体包一样供选择。",
+        CjkFontLicense = "字体许可证（SIL OFL）",
+        FontPackPartialCoverage =
+            "此字体包有部分游戏内字体族仅含拉丁字符（{0}）。" +
+            "窗口标题、分页标签和部分界面文字可能显示缺字符号。" +
+            "如需完整覆盖，请下载 Sinophone 中文字体。",
         SectionDisplay = "显示",
         ShowSpeakerName = "显示说话者名称",
         ShowSpeakerNameHint = "中文名称会和英文名称一起显示在括号中。",
@@ -152,6 +222,11 @@ internal static class SimplifiedChineseStrings
         NameplateHint = "每个可见的姓名板都会翻译，不只是目标。玩家名称不翻译。",
         NameplateShowEnglish = "同时显示英文名称",
         BilingualHint = "英文名称跟在中文名称后面，放在括号中，同一行显示。",
+        NamesHint = "所有显示名称的界面。每一行都有各自的模式和英文开关。",
+        NamesNativeWarning =
+            "原生模式会把中文写入游戏自己的窗口。游戏字体没有中文字形，请先安装 CJK 字体：" +
+            "字体模组，或设置中添加的字体包。",
+        ShowEnglishColumn = "显示英文",
 
         ItemEnable = "显示鼠标所指道具的中文名称",
         ItemNative = "原生道具提示",

@@ -1,3 +1,5 @@
+using Sinophone.NativeUi;
+using Sinophone.Display;
 namespace Sinophone.UI;
 
 /// <summary>
@@ -5,6 +7,7 @@ namespace Sinophone.UI;
 /// mouse cursor. The game cannot draw the characters, so this uses the same
 /// font atlas as the dialogue overlay.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class ItemNameWindow : Window
 {
     /// <summary>Distance from the cursor to the window, in unscaled pixels.</summary>
@@ -47,7 +50,7 @@ public sealed class ItemNameWindow : Window
     }
 
     public override bool DrawConditions()
-        => _hasContent && _configuration.Enabled && _configuration.ShowItemName;
+        => _hasContent && _configuration.Enabled && NativeUiPolicy.IsOverlay(_configuration, TranslationSurface.Items);
 
     public override void PreDraw()
     {
@@ -104,7 +107,7 @@ public sealed class ItemNameWindow : Window
     }
 
     private bool ShowEnglish
-        => _configuration.ShowOriginal && !string.IsNullOrWhiteSpace(_englishName);
+        => _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish && !string.IsNullOrWhiteSpace(_englishName);
 
     private string EnglishText => $"({_englishName})";
 

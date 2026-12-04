@@ -16,6 +16,7 @@ namespace Sinophone.Handlers;
 /// be matched and the English text put back before the game writes it, so the display stays Chinese
 /// and everything else keeps reading English.
 /// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class ChatLogRestorer : IDisposable
 {
     /// <summary>

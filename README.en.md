@@ -5,7 +5,7 @@
 A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for **Final Fantasy XIV** that shows the
 official Simplified (CN) or Traditional (TC) Chinese translation of the game's text. It covers:
 
-- Dialogue above the Talk window, or written into the game's own dialogue box.
+- Story dialogue served directly to the game's own sheet pages, or shown in the overlay or native text.
 - Cutscene subtitles above the game's subtitle band, or written into the band itself.
 - Battle talk, the large line a boss, dungeon narration, or a duty NPC shows near the top of the
   screen.
@@ -13,6 +13,10 @@ official Simplified (CN) or Traditional (TC) Chinese translation of the game's t
 - Selection dialogs, such as yes/no, string, and icon prompts.
 - Nameplates above NPCs and objects.
 - The name in the item tooltip.
+
+Every surface — dialogue, subtitles, battle talk, chat bubbles, selection dialogs, nameplates, item
+names, actions, place names, and menus — lives in one **Components** tab table, with per-row display
+mode and **Show English** switches for the name surfaces, plus a **Replace every sheet** override.
 
 The overlay needs no font mod: it draws its own window and loads a Chinese font from Windows. Only
 the native modes, which write Chinese into the game's own windows, need one (see
@@ -34,8 +38,11 @@ want the window in another language.
 
 ## Compatibility
 
-Sinophone only changes what is drawn on screen. It does not change the game's files on disk or the
-text other plugins read, so other plugins still see the game's own text. It works alongside them.
+Overlay and native-text modes keep the game's sheet data original, so other plugins still read the
+game's own text. Native page mode replaces the game's sheet pages; other plugins reading those
+sheets see Chinese. Sensitive UI, names, items, actions, and map stay on text or overlay in the
+first-release profile. A compatibility profile for script pages is planned after full story
+coverage is verified.
 
 ## Requirements
 
@@ -51,9 +58,9 @@ Sinophone is not in the official Dalamud plugin list. Add it as a custom reposit
 2. Add `https://raw.githubusercontent.com/raydenhui/Sinophone/main/pluginmaster.json` and save.
 3. Open the plugin installer, search for **Sinophone**, and install it.
 
-The first load downloads the translation data (about 60 MB) automatically, so it can be updated
-without a new plugin build. If the download fails, run `/sinophone` and click **Download / update
-data**.
+The first load opens a setup window. Native story downloads the translation data and native page
+pack, about 60 MB, and applies the recommended profile. If the download fails, run `/sinophone`
+and click **Download / update data**.
 
 ## Font setup
 
@@ -61,14 +68,36 @@ The overlay does not need this: it loads a Chinese font from Windows (or the fon
 plugin settings). This is only for the native modes, which write the translation into the game's
 own windows and need the game to draw Chinese itself.
 
-The game's font files have no Chinese glyphs, so replace them with a font that has them. Pick one
-from [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts): the repository has several
-fonts and each folder holds one as a `.ttmp2` modpack. Install it with TexTools or Penumbra, or
-add the pack in the plugin settings (see below).
+The game's font files have no Chinese glyphs, so replace them with a font pack that covers every
+in-game text slot.
 
-Some folders hold two packs. Use the one ending in `(Global)` on the global client. The other pack
-replaces the Chinese client's `chnaxis_*` and `font_chn_*` files, which the global client never
-loads, so it leaves the game font unchanged.
+### Sinophone CJK pack (recommended)
+
+The plugin can download a pack built from Source Han Sans, a font published under the SIL Open Font
+License. Open **General → Game font** and click **Download Sinophone CJK font**. Both Simplified
+and Traditional variants are available, and both cover dialogue, window titles, tabs, names, and
+tooltips. The pack is downloaded once into the plugin folder and selected like any other pack;
+restart the game to apply it. The license is included with the pack.
+
+### Other font packs (AtmoOmen/FFXIVFonts)
+
+You can also supply your own `.ttmp2` pack through TexTools, Penumbra, or the plugin's built-in
+replacement (see below).
+
+Packs from [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts) have two limits on the
+global client:
+
+- Only four folders include a `(Global)` pack (`FangZhengHeiTi Bold`, `Sarasa Mono SC Bold`,
+  `SimHei Bold`, `Source Han Sans SC Bold`). The other packs replace the Chinese client's
+  `chnaxis_*` and `font_chn_*` files, which the global client never loads, so they leave the game
+  font unchanged.
+- All four `(Global)` packs are Simplified Chinese only, and they only carry CJK glyphs in
+  `axis_*` and the `_lobby` tables. Their in-game decorative tables (`jupiter_*`,
+  `miedingermid_*`, `trumpgothic_*`) stay Latin-only, so dialogue and the title screen render
+  Chinese while window titles, tabs, and some HUD labels draw the missing-glyph mark (`--`).
+
+To check whether any `.ttmp2` pack covers every text table before installing it, run
+`pwsh -File scripts/Test-FontPack.ps1 -Path <pack>.ttmp2`.
 
 ### TexTools
 
@@ -86,8 +115,10 @@ check the collection the current character uses.
 
 ### Either way
 
-Native modes are off by default. Turn on the ones you want in `/sinophone`. Without a font pack or
-a mod, every native-mode line shows the missing-glyph character instead of Chinese.
+Native modes are off by default. The first-run setup asks you to pick a profile: Native story,
+Native text, or Overlay. The plugin cannot tell whether your font mod is installed, so the choice is
+yours; you can change every surface later in `/sinophone`. Without a font pack or a mod, native
+lines show the missing-glyph character instead of Chinese.
 
 ### Built-in replacement
 

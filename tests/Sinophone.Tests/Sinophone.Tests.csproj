@@ -9,6 +9,7 @@
     <ProjectReference Include="..\..\src\Sinophone\Sinophone.csproj" />
     <ProjectReference Include="..\..\tools\Sinophone.DataPrep\Sinophone.DataPrep.csproj" />
     <ProjectReference Include="..\..\tools\Sinophone.Coverage\Sinophone.Coverage.csproj" Aliases="Coverage" />
+    <ProjectReference Include="..\..\src\Sinophone.Native\Sinophone.Native.csproj" />
   </ItemGroup>
 
   <ItemGroup>

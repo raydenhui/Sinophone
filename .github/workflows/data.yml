@@ -132,6 +132,22 @@ jobs:
           printf '%s\n' "${scripts[@]}" > scripts.txt
           echo "Script folders: ${scripts[*]}"
 
+          # Native page sheets are a separate list in the plugin. Add them to the
+          # download set so the native pack build has its CSVs.
+          mapfile -t native_sheets < <(
+            dotnet run --project tools/Sinophone.DataPrep -c Release -- --list-native-sheets \
+              | sed -n 's/^native-sheet://p'
+          )
+
+          if (( ${#native_sheets[@]} == 0 )); then
+            echo "::error::DataPrep reported no native sheets."
+            exit 1
+          fi
+
+          { printf '%s\n' "${sheets[@]}"; printf '%s\n' "${native_sheets[@]}"; } \
+            | sort -u > sheets.txt
+          echo "Native sheets: ${native_sheets[*]}"
+
       - name: Download datamining CSVs
         shell: bash
         run: |
@@ -198,6 +214,16 @@ jobs:
             --script-source dumps/tc --en-source dumps/en/csv/en \
             --output out/Sinophone.tc.json.gz --game-version "TC $tc_commit"
 
+          # Native pages are a separate download. Missing sheets in a dump are
+          # skipped by the preset.
+          dotnet run --project tools/Sinophone.DataPrep -c Release -- \
+            --native --source csv/cn --script-source dumps/cn --language CN --native-preset talk \
+            --output out/Sinophone.native.cn.json.gz --game-version "CN $cn_commit"
+
+          dotnet run --project tools/Sinophone.DataPrep -c Release -- \
+            --native --source csv/tc --script-source dumps/tc --language TC --native-preset talk \
+            --output out/Sinophone.native.tc.json.gz --game-version "TC $tc_commit"
+
           echo "CN_COMMIT=$cn_commit" >> "$GITHUB_ENV"
           echo "TC_COMMIT=$tc_commit" >> "$GITHUB_ENV"
           echo "EN_COMMIT=$en_commit" >> "$GITHUB_ENV"
@@ -209,8 +235,10 @@ jobs:
 
           cn_sha=$(sha256sum out/Sinophone.cn.json.gz | cut -d' ' -f1)
           tc_sha=$(sha256sum out/Sinophone.tc.json.gz | cut -d' ' -f1)
+          native_cn_sha=$(sha256sum out/Sinophone.native.cn.json.gz | cut -d' ' -f1)
+          native_tc_sha=$(sha256sum out/Sinophone.native.tc.json.gz | cut -d' ' -f1)
 
-          python3 - "$cn_sha" "$tc_sha" <<'PY'
+          python3 - "$cn_sha" "$tc_sha" "$native_cn_sha" "$native_tc_sha" <<'PY'
           import datetime
           import gzip
           import hashlib
@@ -218,7 +246,7 @@ jobs:
           import os
           import sys
 
-          cn_sha, tc_sha = sys.argv[1:3]
+          cn_sha, tc_sha, native_cn_sha, native_tc_sha = sys.argv[1:5]
 
           def sheets_digest(path):
               with gzip.open(path, "rt", encoding="utf-8") as file:
@@ -236,9 +264,23 @@ jobs:
               )
               return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+          def native_digest(path):
+              with gzip.open(path, "rt", encoding="utf-8") as file:
+                  artifact = json.load(file)
+
+              # Native packs also carry GeneratedAt, so hash only the content.
+              canonical = json.dumps(
+                  artifact["Sheets"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+              )
+              return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
           cn_digest = sheets_digest("out/Sinophone.cn.json.gz")
           tc_digest = sheets_digest("out/Sinophone.tc.json.gz")
-          version = hashlib.sha256((cn_digest + tc_digest).encode("utf-8")).hexdigest()[:16]
+          native_cn_digest = native_digest("out/Sinophone.native.cn.json.gz")
+          native_tc_digest = native_digest("out/Sinophone.native.tc.json.gz")
+          version = hashlib.sha256(
+              (cn_digest + tc_digest + native_cn_digest + native_tc_digest).encode("utf-8")
+          ).hexdigest()[:16]
 
           manifest = {
               "formatVersion": 1,
@@ -246,6 +288,8 @@ jobs:
               "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "cnSha256": cn_sha,
               "tcSha256": tc_sha,
+              "nativeCnSha256": native_cn_sha,
+              "nativeTcSha256": native_tc_sha,
               "cnSourceCommit": os.environ["CN_COMMIT"],
               "tcSourceCommit": os.environ["TC_COMMIT"],
               "enSourceCommit": os.environ["EN_COMMIT"],
@@ -311,7 +355,7 @@ jobs:
 
           # The content is the same, so the version and the checksums of the files on the
           # release stay as they are. Only the source commits are new.
-          for field in ("version", "formatVersion", "cnSha256", "tcSha256"):
+          for field in ("version", "formatVersion", "cnSha256", "tcSha256", "nativeCnSha256", "nativeTcSha256"):
               if field in published:
                   built[field] = published[field]
 
@@ -330,6 +374,8 @@ jobs:
               out/manifest.json
               out/Sinophone.cn.json.gz
               out/Sinophone.tc.json.gz
+              out/Sinophone.native.cn.json.gz
+              out/Sinophone.native.tc.json.gz
             )
           else
             assets=(out/manifest.json)

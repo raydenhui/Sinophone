@@ -122,6 +122,7 @@ public class HarnessTabStateTests
         Assert.Contains("Native text", HarnessTabState.SubTabs);
         Assert.Contains("Talk probe", HarnessTabState.SubTabs);
         Assert.Contains("Identity probe", HarnessTabState.SubTabs);
+        Assert.Contains("Native page", HarnessTabState.SubTabs);
     }
 
     [Fact]

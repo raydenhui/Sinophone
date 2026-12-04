@@ -1,3 +1,5 @@
+using Sinophone.Display;
+
 namespace Sinophone;
 
 /// <summary>
@@ -33,7 +35,25 @@ internal readonly record struct SettingsSnapshot(
     bool SelectionCutScene,
     bool SelectionSharesTranslation,
     float FontSize,
-    string CustomFontPath)
+    string CustomFontPath,
+    StoryPagePolicy StoryPages,
+    bool PageSensitiveSheets,
+    bool PageAllSheets,
+    bool NativeUiEnabled,
+    DisplayMode TalkMode,
+    DisplayMode SubtitleMode,
+    DisplayMode SelectionMode,
+    DisplayMode BattleTalkMode,
+    DisplayMode ChatBubblesMode,
+    DisplayMode NameplatesMode,
+    DisplayMode ItemsMode,
+    DisplayMode ActionsMode,
+    DisplayMode MapMode,
+    DisplayMode MenusMode,
+    bool NameplatesShowEnglish,
+    bool ItemsShowEnglish,
+    bool ActionsShowEnglish,
+    bool MapShowEnglish)
 {
     public static SettingsSnapshot Capture(Configuration configuration) => new(
         configuration.Variant,
@@ -59,7 +79,25 @@ internal readonly record struct SettingsSnapshot(
         configuration.SelectionCutScene,
         configuration.SelectionSharesTranslation,
         configuration.FontSize,
-        configuration.CustomFontPath ?? string.Empty);
+        configuration.CustomFontPath ?? string.Empty,
+        configuration.StoryPages,
+        configuration.PageSensitiveSheets,
+        configuration.PageAllSheets,
+        configuration.NativeUiEnabled,
+        configuration.SurfaceSettingsFor(TranslationSurface.Talk).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Subtitle).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Selection).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.BattleTalk).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.ChatBubbles).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Items).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Actions).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Map).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Menus).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish,
+        configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish,
+        configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish,
+        configuration.SurfaceSettingsFor(TranslationSurface.Map).ShowEnglish);
 
     /// <summary>What changed between <paramref name="previous"/> and this snapshot.</summary>
     public SettingsChanges Diff(SettingsSnapshot previous)
@@ -72,29 +110,47 @@ internal readonly record struct SettingsSnapshot(
                           || Math.Abs(FontSize - previous.FontSize) > 0.01f
                           || PathChanged(CustomFontPath, previous.CustomFontPath);
 
-        var targetNameEnglishChanged = TargetNameShowEnglish != previous.TargetNameShowEnglish;
+        var targetNameEnglishChanged = NameplatesShowEnglish != previous.NameplatesShowEnglish;
         var targetRefresh = storeReload
                             || Enabled != previous.Enabled
-                            || ShowTargetName != previous.ShowTargetName
+                            || NameplatesMode != previous.NameplatesMode
                             || targetNameEnglishChanged;
 
         var itemRefresh = storeReload
                           || Enabled != previous.Enabled
-                          || ShowItemName != previous.ShowItemName
-                          || ItemNameNativeMode != previous.ItemNameNativeMode
-                          || ShowOriginal != previous.ShowOriginal;
+                          || ItemsMode != previous.ItemsMode
+                          || ItemsShowEnglish != previous.ItemsShowEnglish;
+
+        var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
+                                  || StoryPages != previous.StoryPages
+                                  || PageSensitiveSheets != previous.PageSensitiveSheets
+                                  || PageAllSheets != previous.PageAllSheets
+                                  || ((NativeUiEnabled || PageAllSheets) && UseFallbackVariant != previous.UseFallbackVariant)
+                                  || IsPageMode(TalkMode) != previous.IsPageMode(previous.TalkMode)
+                                  || IsPageMode(BattleTalkMode) != previous.IsPageMode(previous.BattleTalkMode)
+                                  || IsPageMode(ChatBubblesMode) != previous.IsPageMode(previous.ChatBubblesMode)
+                                  || IsPageMode(SelectionMode) != previous.IsPageMode(previous.SelectionMode)
+                                  || IsPageMode(NameplatesMode) != previous.IsPageMode(previous.NameplatesMode)
+                                  || IsPageMode(ItemsMode) != previous.IsPageMode(previous.ItemsMode)
+                                  || IsPageMode(ActionsMode) != previous.IsPageMode(previous.ActionsMode)
+                                  || IsPageMode(MapMode) != previous.IsPageMode(previous.MapMode)
+                                  || IsPageMode(MenusMode) != previous.IsPageMode(previous.MenusMode)
+                                  || (IsPageMode(NameplatesMode) && NameplatesShowEnglish != previous.NameplatesShowEnglish)
+                                  || (IsPageMode(ItemsMode) && ItemsShowEnglish != previous.ItemsShowEnglish)
+                                  || (IsPageMode(ActionsMode) && ActionsShowEnglish != previous.ActionsShowEnglish)
+                                  || (IsPageMode(MapMode) && MapShowEnglish != previous.MapShowEnglish);
 
         return new SettingsChanges(
             StoreReload: storeReload,
+            PageSettingsChanged: pageSettingsChanged,
             DownloadCheck: DownloadBothVariants != previous.DownloadBothVariants,
             FontRebuild: fontRebuild,
             TargetNameEnglishChanged: targetNameEnglishChanged,
             TargetRefresh: targetRefresh,
             ItemRefresh: itemRefresh,
-            NativeTextModeChanged: NativeTextMode != previous.NativeTextMode
-                                   || SubtitleNativeTextMode != previous.SubtitleNativeTextMode,
+            NativeTextModeChanged: TalkMode != previous.TalkMode || SubtitleMode != previous.SubtitleMode,
             SharesTranslationChanged: NativeTextSharesTranslation != previous.NativeTextSharesTranslation,
-            ChatBubbleSettingsChanged: ShowInChatBubbles != previous.ShowInChatBubbles,
+            ChatBubbleSettingsChanged: ChatBubblesMode != previous.ChatBubblesMode,
             SelectionSettingsChanged: SelectionSettingsChanged(previous),
             PluginDisabled: previous.Enabled && !Enabled,
             PluginPowerChanged: Enabled != previous.Enabled,
@@ -102,13 +158,17 @@ internal readonly record struct SettingsSnapshot(
     }
 
     private bool SelectionSettingsChanged(SettingsSnapshot previous)
-        => ShowInSelectionDialogs != previous.ShowInSelectionDialogs
+        => SelectionMode != previous.SelectionMode
            || SelectionYesNo != previous.SelectionYesNo
            || SelectionString != previous.SelectionString
            || SelectionIconString != previous.SelectionIconString
            || SelectionOk != previous.SelectionOk
            || SelectionCutScene != previous.SelectionCutScene
            || SelectionSharesTranslation != previous.SelectionSharesTranslation;
+
+    private bool IsPageMode(DisplayMode mode)
+        => mode == DisplayMode.NativePage
+           || (mode == DisplayMode.Auto && NativeUiEnabled);
 
     private static bool PathChanged(string current, string previous)
         => !string.Equals(current, previous, StringComparison.OrdinalIgnoreCase);
@@ -117,6 +177,7 @@ internal readonly record struct SettingsSnapshot(
 /// <summary>The work a settings change needs, worked out once per comparison.</summary>
 internal readonly record struct SettingsChanges(
     bool StoreReload,
+    bool PageSettingsChanged,
     bool DownloadCheck,
     bool FontRebuild,
     bool TargetNameEnglishChanged,

@@ -112,4 +112,26 @@ public class SeStringVariantsTests
         target.Add((byte)(utf8.Length + 1));   // length, as a SeString integer
         target.AddRange(utf8);
     }
+
+    [Fact]
+    public void Extract_ReturnsOneVariantPerSwitchCase()
+    {
+        var body = new List<byte> { 0x01 }; // condition
+        AppendStringExpression(body, "One");
+        AppendStringExpression(body, "Two");
+        AppendStringExpression(body, "Three");
+
+        var bytes = new List<byte>
+        {
+            0x02,
+            (byte)MacroCode.Switch,
+            (byte)(body.Count + 1),
+        };
+        bytes.AddRange(body);
+        bytes.Add(0x03);
+
+        var variants = SeStringVariants.Extract(new ReadOnlySeString(bytes.ToArray()));
+
+        Assert.Equal(new[] { "One", "Two", "Three" }, variants);
+    }
 }

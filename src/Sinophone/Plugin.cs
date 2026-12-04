@@ -1,4 +1,6 @@
 using Sinophone.Diagnostics;
+using Sinophone.Display;
+using Sinophone.NativeUi;
 
 namespace Sinophone;
 
@@ -6,6 +8,7 @@ namespace Sinophone;
 /// Displays official Chinese (Traditional / Simplified) translations for FFXIV
 /// dialogue in an overlay above the game's Talk dialog.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class Plugin : IDalamudPlugin
 {
     private const string CommandName = "/sinophone";
@@ -39,6 +42,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly NativeTextWriter _nativeTextWriter;
     private readonly NamePlateNameWriter _namePlateNameWriter;
     private readonly ItemNameWindow _itemNameWindow;
+    private readonly FirstRunWindow _firstRunWindow;
     private readonly ConfigWindow _configWindow;
     private readonly TalkHandler _talkHandler;
     private readonly SelectionDialogHandler _selectionDialogHandler;
@@ -48,10 +52,14 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ItemNameHandler _itemNameHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly TranslationDataUpdater _dataUpdater;
+    private readonly NativePackStore _nativePackStore;
+    private readonly NativeRawDataStore _nativeRawStore;
+    private readonly NativePageService _nativePageService;
     private readonly FailureRecorder? _failures;
 #if SINOPHONE_TESTING
     private readonly NativeTextProbe _nativeProbe;
     private readonly TalkContextProbe _talkContextProbe;
+    private readonly NativePageProbe _nativePageProbe;
     private readonly IdentityProbe _identityProbe;
 
     /// <summary>The testing tab's run host. Null when the build is not a dev plugin.</summary>
@@ -92,6 +100,8 @@ public sealed class Plugin : IDalamudPlugin
 
     private bool _announceUpdate;
     private bool _updateWasBusy;
+    private bool _nativeWasServing;
+    private string _devLogPath = string.Empty;
 
     public Plugin()
     {
@@ -100,19 +110,23 @@ public sealed class Plugin : IDalamudPlugin
         _configuration.CustomFontPath ??= string.Empty;
         _configuration.BuiltInFontPackPath ??= string.Empty;
         _configuration.ActiveFontPack ??= string.Empty;
-        _log = new PluginLog(Log, _configuration, LogCategory.Plugin);
+        _configuration.NormalizeSurfaceSettings();
 
-        if (PluginInterface.IsDev && _configuration.Version < 3)
+        if (PluginInterface.IsDev)
         {
-            // A dev load turns every component on once. Release configs keep the off defaults,
-            // and a component turned off afterwards stays off because this runs once.
-            _configuration.EnableEveryComponent();
-            _configuration.Version = 3;
-            PluginInterface.SavePluginConfig(_configuration);
-            _log.Debug("Dev build: every component is on.");
+            var logPath = SinophoneLogFile.Start(
+                Path.Combine(PluginInterface.GetPluginConfigDirectory(), "logs"),
+                $"Sinophone dev session; variant={_configuration.Variant}; config={PluginInterface.GetPluginConfigDirectory()}");
+            _devLogPath = logPath;
         }
 
-        if (_configuration.Version < 2)
+        _log = new PluginLog(Log, _configuration, LogCategory.Plugin);
+
+        // Each step tests the version the config was saved with. The dev all-on step runs
+        // last: it used to run first and set Version 3, which skipped the v2 and v4 steps.
+        var savedVersion = _configuration.Version;
+
+        if (savedVersion < 2)
         {
             // Selection dialogs used to be tied to the Talk native text switch.
             // Keep them on for anyone who already had native text enabled.
@@ -123,12 +137,29 @@ public sealed class Plugin : IDalamudPlugin
                 _configuration.ShowInSelectionDialogs);
         }
 
-        if (_configuration.Version < 4)
+        if (savedVersion < 4)
         {
             // Subtitles used to share Talk's NativeTextMode switch. Preserve that choice once.
             _configuration.SubtitleNativeTextMode = _configuration.NativeTextMode;
             _configuration.Version = 4;
             PluginInterface.SavePluginConfig(_configuration);
+        }
+
+        if (savedVersion < 5)
+        {
+            ConfigurationMigration.MigrateToV5(_configuration);
+            PluginInterface.SavePluginConfig(_configuration);
+            _log.Debug("Migrated configuration to version 5; story pages: {StoryPages}.", _configuration.StoryPages);
+        }
+
+        if (PluginInterface.IsDev && savedVersion < 3)
+        {
+            // A dev load turns every component on once. Release configs keep the off defaults,
+            // and a component turned off afterwards stays off because this runs once. It runs
+            // after the migrations so the surface preferences it sets are not recomputed.
+            _configuration.EnableEveryComponent();
+            PluginInterface.SavePluginConfig(_configuration);
+            _log.Debug("Dev build: every component is on.");
         }
 
         // Every value compared by ApplySettings must start at the saved value. A field left at its
@@ -141,6 +172,27 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             PluginInterface.GetPluginConfigDirectory(),
             Log);
+        _nativePackStore = new NativePackStore(
+            _configuration,
+            PluginInterface.GetPluginConfigDirectory(),
+            Log);
+        _nativeRawStore = new NativeRawDataStore(
+            _configuration,
+            PluginInterface.GetPluginConfigDirectory(),
+            Log);
+        _nativePageService = new NativePageService(
+            _configuration,
+            PluginInterface,
+            DataManager,
+            GameInteropProvider,
+            SigScanner,
+            _nativePackStore,
+            _nativeRawStore,
+            Log);
+
+        // First: the game reads Excel pages during boot, before a later constructor step or the
+        // first tick. The font pack extraction below can take long enough to miss those reads.
+        _nativePageService.InstallEarly();
 
         _failures = CreateFailureRecorder();
         _fontReplacement = new FontReplacementService(
@@ -152,6 +204,7 @@ public sealed class Plugin : IDalamudPlugin
             Log);
 
         _fontManager = new FontManager(PluginInterface.UiBuilder, _configuration, _interfaceText, _log);
+        _firstRunWindow = new FirstRunWindow(_configuration, _interfaceText, _fontManager, _log, ApplyFirstRunProfile);
         _overlay = new OverlayWindow(_configuration, _fontManager);
         _nativeTextWriter = new NativeTextWriter(GameGui, DataManager, _configuration, Log);
         _chatLogRestorer = new ChatLogRestorer(ChatGui, _configuration, Log);
@@ -162,6 +215,13 @@ public sealed class Plugin : IDalamudPlugin
         _talkContextProbe = new TalkContextProbe(AddonLifecycle, TargetManager, GameInteropProvider, _configuration, Log);
         _identityProbe = new IdentityProbe(
             AddonLifecycle, DataManager, GameGui, TargetManager, _configuration, Log);
+        _nativePageProbe = new NativePageProbe(
+            DataManager,
+            PluginInterface,
+            GameInteropProvider,
+            SigScanner,
+            _configuration,
+            Log);
 
         // A dev-batch build compiles the testing tab in, so gate it on the dev flag too:
         // a Debug build copied into a normal plugin folder should not show it.
@@ -188,9 +248,12 @@ public sealed class Plugin : IDalamudPlugin
             BuildDataSourceText,
             BuildAboutText,
             _fontReplacement,
+            _nativePageService,
+            _firstRunWindow.Open,
             _nativeProbe,
             _talkContextProbe,
             _identityProbe,
+            _nativePageProbe,
             _harnessHost,
             ObjectTable);
 #else
@@ -204,12 +267,21 @@ public sealed class Plugin : IDalamudPlugin
             _dataUpdater,
             BuildDataSourceText,
             BuildAboutText,
-            _fontReplacement);
+            _fontReplacement,
+            _nativePageService,
+            _firstRunWindow.Open);
 #endif
 
         _windowSystem.AddWindow(_overlay);
         _windowSystem.AddWindow(_itemNameWindow);
+        _windowSystem.AddWindow(_firstRunWindow);
         _windowSystem.AddWindow(_configWindow);
+
+        if (!_configuration.FirstRunCompleted)
+            _firstRunWindow.Open();
+
+        if (_devLogPath.Length > 0)
+            _log.Info("Dev log file: {Path}", _devLogPath);
 
         _talkHandler = new TalkHandler(
             AddonLifecycle,
@@ -276,7 +348,7 @@ public sealed class Plugin : IDalamudPlugin
 
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open the settings window. Use /sinophone update or /sinophone status.",
+            HelpMessage = "Open the settings window. Use /sinophone setup or /sinophone status.",
         });
 
         PluginInterface.UiBuilder.Draw += _windowSystem.Draw;
@@ -340,6 +412,10 @@ public sealed class Plugin : IDalamudPlugin
                 ChatGui.Print($"[Sinophone] {BuildStatusText().Replace('\n', ' ')} {BuildDataSourceText()}");
                 break;
 
+            case CommandAction.Setup:
+                _firstRunWindow.Open();
+                break;
+
 #if SINOPHONE_TESTING
             case CommandAction.NativeTest:
                 _nativeProbe.Write();
@@ -364,9 +440,9 @@ public sealed class Plugin : IDalamudPlugin
     /// </summary>
     internal const string UsageText =
 #if SINOPHONE_TESTING
-        "[Sinophone] Usage: /sinophone [update|status|native|native restore]";
+        "[Sinophone] Usage: /sinophone [update|status|setup|native|native restore]";
 #else
-        "[Sinophone] Usage: /sinophone [update|status]";
+        "[Sinophone] Usage: /sinophone [update|status|setup]";
 #endif
 
     internal enum CommandAction
@@ -374,6 +450,7 @@ public sealed class Plugin : IDalamudPlugin
         Toggle,
         Update,
         Status,
+        Setup,
 #if SINOPHONE_TESTING
         NativeTest,
         NativeRestore,
@@ -390,6 +467,7 @@ public sealed class Plugin : IDalamudPlugin
             "" or "toggle" => CommandAction.Toggle,
             "update" => CommandAction.Update,
             "status" => CommandAction.Status,
+            "setup" => CommandAction.Setup,
 #if SINOPHONE_TESTING
             "native" => CommandAction.NativeTest,
             "native restore" => CommandAction.NativeRestore,
@@ -550,6 +628,17 @@ public sealed class Plugin : IDalamudPlugin
     {
         AdvanceStoreLoad();
         AnnounceUpdateResult();
+        _nativePageService.Tick();
+        _fontReplacement.WatchPenumbra();
+
+        var nativeServing = NativeUiRuntime.Serving;
+        if (nativeServing != _nativeWasServing)
+        {
+            _nativeWasServing = nativeServing;
+            _overlay.Hide();
+            _itemNameHandler.Refresh();
+            RefreshNamePlates();
+        }
 
 #if SINOPHONE_TESTING
         // A testing run is frame-driven so the game keeps drawing between cases.
@@ -559,7 +648,7 @@ public sealed class Plugin : IDalamudPlugin
         // The plugin can load before the UI module exists, and nothing else retries. A battle talk
         // line that arrives first would stay English for the whole session otherwise.
         if (_configuration.Enabled
-            && _configuration.ShowInBattleTalk
+            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText
             && DateTime.UtcNow - _lastBattleTalkHookAttempt > TimeSpan.FromSeconds(5))
         {
             _lastBattleTalkHookAttempt = DateTime.UtcNow;
@@ -571,6 +660,7 @@ public sealed class Plugin : IDalamudPlugin
 
         SaveConfiguration();
         StartStoreLoad();
+        _nativePageService.RequestPreparation();
     }
 
     /// <summary>
@@ -631,8 +721,9 @@ public sealed class Plugin : IDalamudPlugin
     /// Ties a cached index to the inputs it was built from. A game patch changes the
     /// text the index is keyed on, a new download changes the artifact, and a launcher
     /// language change changes the text on every sheet, so any of them makes the cache
-    /// stale. The plugin build is part of the key because an index change, such as a
-    /// new match rule, only ships in a new build.
+    /// stale. IndexFormatVersion is part of the key because an index change, such as a
+    /// new match rule, only ships in a new build. The assembly identity is deliberately
+    /// left out: it changes on every build and would force a full reindex.
     /// </summary>
     private string BuildStoreCacheKey()
         => StoreCacheKey.Build(
@@ -912,8 +1003,11 @@ public sealed class Plugin : IDalamudPlugin
         if (namesChanged)
             _namePlateNameWriter.Reset();
 
-        if (_configuration.Enabled && _configuration.ShowTargetName)
+        if (_configuration.Enabled
+            && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates))
+        {
             _namePlateNameWriter.Enable();
+        }
         else
             _namePlateNameWriter.Disable();
     }
@@ -921,11 +1015,53 @@ public sealed class Plugin : IDalamudPlugin
     private void SaveConfiguration()
         => PluginInterface.SavePluginConfig(_configuration);
 
+    private void ApplyFirstRunProfile()
+    {
+        var pagesRequested = _configuration.NativeUiEnabled
+                             && NativeUiPolicy.EnabledRules(_configuration).Count > 0;
+
+        if (pagesRequested)
+        {
+            _log.Info("First-run profile applied; page preparation requested.");
+            _nativePageService.RequestPreparation();
+        }
+        else
+        {
+            _log.Info("First-run profile applied; no native page is requested.");
+        }
+
+        ApplySettings();
+        SaveConfiguration();
+
+        if (_configuration.NativeUiEnabled && _configuration.CheckForDataUpdates)
+            _dataUpdater.StartUpdate();
+    }
+
     private void ApplySettings()
     {
         var current = SettingsSnapshot.Capture(_configuration);
         var changes = current.Diff(_settings);
         _settings = current;
+
+        if (changes.PageSettingsChanged)
+            _log.Info("Page settings changed; a game restart is needed.");
+
+        if (changes.NativeTextModeChanged
+            || changes.ChatBubbleSettingsChanged
+            || changes.SelectionSettingsChanged
+            || changes.TargetRefresh
+            || changes.ItemRefresh)
+        {
+            _log.Info(
+                "Surface modes: Talk={Talk}, Selection={Selection}, BattleTalk={BattleTalk}, " +
+                "Bubbles={Bubbles}, Nameplates={Nameplates}, Items={Items}.",
+                _configuration.SurfaceSettingsFor(TranslationSurface.Talk).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.Selection).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.BattleTalk).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.ChatBubbles).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).Mode,
+                _configuration.SurfaceSettingsFor(TranslationSurface.Items).Mode);
+        }
 
         if (changes.SharesTranslationChanged)
         {
@@ -952,7 +1088,8 @@ public sealed class Plugin : IDalamudPlugin
             _log.Debug("Chat bubble settings changed; restored the game's text.");
         }
 
-        if (_configuration.ShowInBattleTalk && !changes.PluginDisabled)
+        if (!changes.PluginDisabled
+            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText)
         {
             // The plugin can load before the UI module is up, so a load that found none retries
             // here rather than staying English until the next reload.
@@ -1001,6 +1138,8 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.ItemRefresh)
             _itemNameHandler.Refresh();
 
+        _nativePageService.ApplySettings(changes.PageSettingsChanged);
+        RefreshNamePlates();
         SaveConfiguration();
     }
 
@@ -1022,10 +1161,14 @@ public sealed class Plugin : IDalamudPlugin
         CommandManager.RemoveHandler(CommandName);
 
         _dataUpdater.Dispose();
+        _nativePageService.Dispose();
+        _nativeRawStore.Dispose();
+        _nativePackStore.Dispose();
 #if SINOPHONE_TESTING
         _nativeProbe.Dispose();
         _talkContextProbe.Dispose();
         _identityProbe.Dispose();
+        _nativePageProbe.Dispose();
         _harnessHost?.Dispose();
 #endif
         _chatLogRestorer.Dispose();
@@ -1039,6 +1182,8 @@ public sealed class Plugin : IDalamudPlugin
         _fontReplacement.Dispose();
         _windowSystem.RemoveAllWindows();
         _fontManager.Dispose();
+        _log.Info("Sinophone dev session ending.");
+        SinophoneLogFile.Stop();
     }
 
     /// <summary>

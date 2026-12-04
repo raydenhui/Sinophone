@@ -142,17 +142,28 @@ internal sealed class Runner
                 if (!HasWords(english))
                     continue;
 
-                // The Addon sheet writes UNKNOWN where the game fills a value. The store's template
-                // matches any value there, so the probe asks with one in place.
-                if (source.Kind == SourceKind.SelectionAddon)
-                    english = Dynamic.FillUnknownPlaceholders(english);
-
                 foreach (var variant in Variants(english))
                 {
                     if (string.IsNullOrWhiteSpace(variant))
                         continue;
 
-                    Record(tally, source, rowId, slot, variant, !string.IsNullOrWhiteSpace(chineseSlots[slot]));
+                    // The Addon sheet writes UNKNOWN where the game fills a value. The store's
+                    // template matches any value there, so the probe asks with one in place.
+                    // A placeholder-only label stays skipped: the client builds it, not the
+                    // dictionary. Decide that from the original text, before the fill.
+                    var runtimeLabel = Dynamic.IsRuntimeLabel(variant);
+                    var probe = source.Kind == SourceKind.SelectionAddon
+                        ? Dynamic.FillUnknownPlaceholders(variant)
+                        : variant;
+
+                    Record(
+                        tally,
+                        source,
+                        rowId,
+                        slot,
+                        probe,
+                        !string.IsNullOrWhiteSpace(chineseSlots[slot]),
+                        runtimeLabel);
                 }
             }
         }
@@ -184,9 +195,16 @@ internal sealed class Runner
         return string.Equals(first, second, StringComparison.Ordinal) ? [first] : [first, second];
     }
 
-    private void Record(Tally tally, Source source, uint rowId, int slot, string english, bool hasChinese)
+    private void Record(
+        Tally tally,
+        Source source,
+        uint rowId,
+        int slot,
+        string english,
+        bool hasChinese,
+        bool runtimeLabel)
     {
-        if (Dynamic.IsRuntimeLabel(english))
+        if (runtimeLabel)
         {
             tally.Skipped++;
             return;
@@ -365,9 +383,6 @@ internal sealed class Runner
 
     private static void AddGap(Tally tally, Source source, uint rowId, int slot, string english)
     {
-        if (tally.Gaps.Count >= 500)
-            return;
-
         tally.Gaps.Add(new DialogueGap(
             source.Component,
             source.Sheet,
@@ -610,11 +625,8 @@ internal sealed class Runner
 
         if (!runtimeCase.MustTranslate)
         {
-            // A label the client builds itself: English is the expected answer, so this is not a
-            // miss either way, but it still counts as covered when it does translate.
-            if (translated)
-                component.Resolved++;
-
+            // A label the client builds itself: English is the expected answer. It is neither
+            // a miss nor part of the translatable denominator, so it only counts as skipped.
             component.Skipped++;
             return;
         }

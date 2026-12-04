@@ -34,6 +34,7 @@ public readonly struct PluginLog
     /// <summary>Per-event detail. Hidden when the group is off.</summary>
     public void Debug(string messageTemplate, params object[] propertyValues)
     {
+        SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, propertyValues);
         if (IsEnabled)
             _log.Debug(messageTemplate, propertyValues);
     }
@@ -41,6 +42,7 @@ public readonly struct PluginLog
     /// <summary>Per-event detail. Hidden when the group is off.</summary>
     public void Debug(Exception? exception, string messageTemplate, params object[] propertyValues)
     {
+        SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, propertyValues, exception);
         if (IsEnabled)
             _log.Debug(exception, messageTemplate, propertyValues);
     }
@@ -48,23 +50,36 @@ public readonly struct PluginLog
     /// <summary>Once-per-load detail. Hidden when the group is off.</summary>
     public void Info(string messageTemplate, params object[] propertyValues)
     {
+        SinophoneLogFile.Write(_category, "INFO", messageTemplate, propertyValues);
         if (IsEnabled)
             _log.Info(messageTemplate, propertyValues);
     }
 
     /// <summary>Something missing that the plugin works around. Always shown.</summary>
     public void Warning(string messageTemplate, params object[] propertyValues)
-        => _log.Warning(messageTemplate, propertyValues);
+    {
+        SinophoneLogFile.Write(_category, "WARN", messageTemplate, propertyValues);
+        _log.Warning(messageTemplate, propertyValues);
+    }
 
     /// <summary>Something missing that the plugin works around. Always shown.</summary>
     public void Warning(Exception? exception, string messageTemplate, params object[] propertyValues)
-        => _log.Warning(exception, messageTemplate, propertyValues);
+    {
+        SinophoneLogFile.Write(_category, "WARN", messageTemplate, propertyValues, exception);
+        _log.Warning(exception, messageTemplate, propertyValues);
+    }
 
     /// <summary>A feature is broken and the user will notice it. Always shown.</summary>
     public void Error(string messageTemplate, params object[] propertyValues)
-        => _log.Error(messageTemplate, propertyValues);
+    {
+        SinophoneLogFile.Write(_category, "ERROR", messageTemplate, propertyValues);
+        _log.Error(messageTemplate, propertyValues);
+    }
 
     /// <summary>A feature is broken and the user will notice it. Always shown.</summary>
     public void Error(Exception? exception, string messageTemplate, params object[] propertyValues)
-        => _log.Error(exception, messageTemplate, propertyValues);
+    {
+        SinophoneLogFile.Write(_category, "ERROR", messageTemplate, propertyValues, exception);
+        _log.Error(exception, messageTemplate, propertyValues);
+    }
 }
