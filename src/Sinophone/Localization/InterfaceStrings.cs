@@ -46,6 +46,26 @@ public sealed class InterfaceStrings
     public required string ModeOff { get; init; }
     public required string ModeAuto { get; init; }
     public required string ModeNativePage { get; init; }
+    public required string ModeMixed { get; init; }
+    public required string ModeLegend { get; init; }
+    public required string SectionPresets { get; init; }
+    public required string PresetsHint { get; init; }
+    public required string PresetFullChinese { get; init; }
+    public required string PresetFullChineseHint { get; init; }
+    public required string PresetPluginSafe { get; init; }
+    public required string PresetPluginSafeHint { get; init; }
+    public required string PresetStoryOnly { get; init; }
+    public required string PresetStoryOnlyHint { get; init; }
+    public required string PresetOverlayOnly { get; init; }
+    public required string PresetOverlayOnlyHint { get; init; }
+    public required string CategoryStoryDialogue { get; init; }
+    public required string CategoryNamesWorld { get; init; }
+    public required string CategoryUiSystems { get; init; }
+    public required string SurfaceQuests { get; init; }
+    public required string SurfaceDuties { get; init; }
+    public required string SurfaceChatLog { get; init; }
+    public required string SurfaceSocial { get; init; }
+    public required string SurfaceOthers { get; init; }
     public required string TabOtherSurfaces { get; init; }
     public required string OtherSurfacesHint { get; init; }
     public required string OpenSetup { get; init; }

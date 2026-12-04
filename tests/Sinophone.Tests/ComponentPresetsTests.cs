@@ -1,0 +1,103 @@
+using Sinophone.Display;
+
+namespace Sinophone.Tests;
+
+public class ComponentPresetsTests
+{
+    [Fact]
+    public void Apply_FullChinese_SetsEverySurfaceToNativePage_AndDisablesShowEnglish()
+    {
+        var config = new Configuration();
+        config.NameplateSettings.ShowEnglish = true;
+        config.ItemNameSettings.ShowEnglish = true;
+
+        ComponentPresets.Apply(config, ComponentPreset.FullChinese);
+
+        Assert.True(config.Enabled);
+        Assert.True(config.NativeUiEnabled);
+        Assert.False(config.PageAllSheets);
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            var preference = config.SurfaceSettingsFor(descriptor.Surface);
+            Assert.Equal(DisplayMode.NativePage, preference.Mode);
+            if (descriptor.Category == SurfaceCategory.NamesWorld)
+                Assert.False(preference.ShowEnglish);
+        }
+    }
+
+    [Fact]
+    public void Apply_PluginSafe_UsesCompatibleNativeWhereSupported_AndOffOtherwise()
+    {
+        var config = new Configuration { NativeUiEnabled = true, PageAllSheets = true };
+
+        ComponentPresets.Apply(config, ComponentPreset.PluginSafe);
+
+        Assert.False(config.NativeUiEnabled);
+        Assert.False(config.PageAllSheets);
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            var expected = descriptor.SupportsInGameText ? DisplayMode.InGameText : DisplayMode.Off;
+            Assert.Equal(expected, config.SurfaceSettingsFor(descriptor.Surface).Mode);
+        }
+    }
+
+    [Fact]
+    public void Apply_StoryOnly_EnablesNativePageOnlyForStoryDialogue()
+    {
+        var config = new Configuration();
+
+        ComponentPresets.Apply(config, ComponentPreset.StoryOnly);
+
+        Assert.True(config.NativeUiEnabled);
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            var expected = descriptor.Category == SurfaceCategory.StoryDialogue
+                ? DisplayMode.NativePage
+                : DisplayMode.Off;
+            Assert.Equal(expected, config.SurfaceSettingsFor(descriptor.Surface).Mode);
+        }
+    }
+
+    [Fact]
+    public void Apply_OverlayOnly_UsesOverlayWhereSupported_AndDisablesNativePages()
+    {
+        var config = new Configuration { NativeUiEnabled = true, PageAllSheets = true };
+
+        ComponentPresets.Apply(config, ComponentPreset.OverlayOnly);
+
+        Assert.False(config.NativeUiEnabled);
+        Assert.False(config.PageAllSheets);
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            var expected = descriptor.SupportsOverlay ? DisplayMode.Overlay : DisplayMode.Off;
+            Assert.Equal(expected, config.SurfaceSettingsFor(descriptor.Surface).Mode);
+        }
+    }
+
+    [Fact]
+    public void SetCategoryMode_AppliesToSupportedSurfacesAndLeavesUnsupportedOff()
+    {
+        var config = new Configuration { NativeUiEnabled = false };
+
+        ComponentPresets.SetCategoryMode(config, SurfaceCategory.UiSystems, DisplayMode.NativePage);
+        Assert.True(config.NativeUiEnabled);
+        Assert.Equal(DisplayMode.NativePage,
+            ComponentPresets.GetCategoryMode(config, SurfaceCategory.UiSystems, s => config.SurfaceSettingsFor(s).Mode));
+
+        ComponentPresets.SetCategoryMode(config, SurfaceCategory.StoryDialogue, DisplayMode.InGameText);
+        Assert.Equal(DisplayMode.InGameText, config.TalkSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.SelectionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.QuestSettings.Mode);
+        Assert.Null(ComponentPresets.GetCategoryMode(config, SurfaceCategory.StoryDialogue, s => config.SurfaceSettingsFor(s).Mode));
+    }
+
+    [Fact]
+    public void AvailableModesForCategory_ListsSupportedModesWithoutDuplicates()
+    {
+        var storyModes = ComponentPresets.AvailableModesForCategory(SurfaceCategory.StoryDialogue);
+        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText, DisplayMode.Overlay], storyModes);
+
+        var uiModes = ComponentPresets.AvailableModesForCategory(SurfaceCategory.UiSystems);
+        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], uiModes);
+    }
+}
