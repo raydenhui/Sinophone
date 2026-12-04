@@ -2,6 +2,14 @@ using Sinophone.NativeUi;
 
 namespace Sinophone.Display;
 
+/// <summary>Top-level component groups in the Components tab.</summary>
+public enum SurfaceCategory
+{
+    StoryDialogue,
+    NamesWorld,
+    UiSystems,
+}
+
 /// <summary>One user-visible place where translated text can appear.</summary>
 public enum TranslationSurface
 {
@@ -10,11 +18,16 @@ public enum TranslationSurface
     Selection,
     BattleTalk,
     ChatBubbles,
+    Quests,
     Nameplates,
     Items,
     Actions,
     Map,
     Menus,
+    Duties,
+    ChatLog,
+    Social,
+    Others,
 }
 
 /// <summary>How one surface gets its text.</summary>
@@ -47,6 +60,7 @@ public sealed class SurfacePreference
 /// <summary>What one surface can do and how much page replacement affects other plugins.</summary>
 public sealed record SurfaceDescriptor(
     TranslationSurface Surface,
+    SurfaceCategory Category,
     NativeComponent? PageComponent,
     bool SupportsPage,
     bool SupportsInGameText,

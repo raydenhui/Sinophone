@@ -119,6 +119,16 @@ public sealed class Configuration : IPluginConfiguration
 
     public SurfacePreference MenuSettings { get; set; } = new();
 
+    public SurfacePreference QuestSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference DutySettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference ChatLogSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference SocialSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference OtherSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
     public bool ShowInTalk { get; set; } = true;
 
     public bool ShowInTalkSubtitle { get; set; } = true;
@@ -236,6 +246,11 @@ public sealed class Configuration : IPluginConfiguration
         ActionSettings ??= new() { ShowEnglish = true };
         MapSettings ??= new() { ShowEnglish = true };
         MenuSettings ??= new();
+        QuestSettings ??= new() { Mode = DisplayMode.Off };
+        DutySettings ??= new() { Mode = DisplayMode.Off };
+        ChatLogSettings ??= new() { Mode = DisplayMode.Off };
+        SocialSettings ??= new() { Mode = DisplayMode.Off };
+        OtherSettings ??= new() { Mode = DisplayMode.Off };
     }
 
     /// <summary>The saved preference for one surface.</summary>
@@ -247,11 +262,16 @@ public sealed class Configuration : IPluginConfiguration
             TranslationSurface.Selection => SelectionSettings,
             TranslationSurface.BattleTalk => BattleTalkSettings,
             TranslationSurface.ChatBubbles => ChatBubblesSettings,
+            TranslationSurface.Quests => QuestSettings,
             TranslationSurface.Nameplates => NameplateSettings,
             TranslationSurface.Items => ItemNameSettings,
             TranslationSurface.Actions => ActionSettings,
             TranslationSurface.Map => MapSettings,
             TranslationSurface.Menus => MenuSettings,
+            TranslationSurface.Duties => DutySettings,
+            TranslationSurface.ChatLog => ChatLogSettings,
+            TranslationSurface.Social => SocialSettings,
+            TranslationSurface.Others => OtherSettings,
             _ => throw new ArgumentOutOfRangeException(nameof(surface), surface, null),
         };
 
@@ -281,15 +301,20 @@ public sealed class Configuration : IPluginConfiguration
         NativeMenus = true;
 
         TalkSettings.Mode = DisplayMode.NativePage;
-        SubtitleSettings.Mode = DisplayMode.InGameText;
+        SubtitleSettings.Mode = DisplayMode.NativePage;
         SelectionSettings.Mode = DisplayMode.NativePage;
         BattleTalkSettings.Mode = DisplayMode.NativePage;
         ChatBubblesSettings.Mode = DisplayMode.NativePage;
+        QuestSettings.Mode = DisplayMode.NativePage;
         NameplateSettings.Mode = DisplayMode.NativePage;
         ItemNameSettings.Mode = DisplayMode.NativePage;
         ActionSettings.Mode = DisplayMode.NativePage;
         MapSettings.Mode = DisplayMode.NativePage;
         MenuSettings.Mode = DisplayMode.NativePage;
+        DutySettings.Mode = DisplayMode.NativePage;
+        ChatLogSettings.Mode = DisplayMode.NativePage;
+        SocialSettings.Mode = DisplayMode.NativePage;
+        OtherSettings.Mode = DisplayMode.NativePage;
         StoryPages = StoryPagePolicy.All;
         PageSensitiveSheets = true;
     }

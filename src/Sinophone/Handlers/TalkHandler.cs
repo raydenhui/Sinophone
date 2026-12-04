@@ -722,7 +722,8 @@ public sealed class TalkHandler : IDisposable
             return;
         }
 
-        if (!isSubtitle && mode == DisplayMode.NativePage)
+        if ((!isSubtitle && mode == DisplayMode.NativePage)
+            || (isSubtitle && mode == DisplayMode.NativePage))
         {
             _overlay.Hide();
             LogPageText(addonName, args);
