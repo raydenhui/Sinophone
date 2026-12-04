@@ -10,10 +10,10 @@ The 1.0.0 definition, in the project's own words:
 - The configuration is complete and lets a player shape the display.
 - The major text that carries quest and game-story content has a translation component.
 
-Status: in progress. Scope reviewed 2026-12-02 against the code. Coverage numbers below come from
+Status: in progress. Scope reviewed 2026-12-04 against the code. Coverage numbers below come from
 the TC artifact and the coverage run of 2026-11-30 against the current `data` release. The native
-display pipeline is on `probe/native-ui`; the first release pages all story content and keeps
-sensitive UI, name, item, action, and map sheets on text or overlay.
+display pipeline is merged on `main`; the default Native story profile pages story content and
+keeps sensitive UI, name, item, action, and map sheets on text or overlay.
 
 ## 1. Story coverage
 
@@ -80,13 +80,12 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
 
 ## 3. Configuration
 
-- [ ] Every surface has an Off/Auto/Game pages/Native text/Overlay choice where the mode exists.
-- [ ] Story pages: Auto, All, None, with the first release defaulting to All.
-- [ ] First-run setup: Native story, Native text, and Overlay profiles; the user picks one. The
+- [x] Every surface has an Off/Game pages/Native text/Overlay choice where the mode exists, in one
+      Components table, plus a **Replace every sheet** override.
+- [x] First-run setup: Native story, Native text, and Overlay profiles; the user picks one. The
       setup does not test the font.
-- [ ] Sensitive sheets: Selection, Item, Nameplates, Action, and Map stay on text or overlay unless
-      the user enables the advanced page warning.
-- [ ] Restart notice appears for story/page changes and not for text/overlay changes.
+- [x] Restart notice appears only when a surface switches into or out of game pages, not for text
+      or overlay changes.
 - [ ] Overlay: position, lock, click-through, width, font size, custom font path, per-component
       appearance overrides.
 - [ ] Game font: download the Sinophone CJK pack, add a `.ttmp2`, list/select/remove packs,

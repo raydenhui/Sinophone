@@ -82,8 +82,8 @@ src/Sinophone/
     ItemNameWindow.cs     Small window above the cursor with the hovered item's Chinese name.
     FirstRunWindow.cs     First-run profile and setup entry point.
     ConfigWindow.cs       Settings window: tabs that are not a surface, and small widgets.
-    ConfigWindow.Components.cs  Per-surface mode selectors and story policy.
-    ConfigWindow.NativeUi.cs    The page service, pack, and raw-source tab.
+    ConfigWindow.Components.cs  Per-surface mode table, Replace every sheet override, and surface options.
+    ConfigWindow.NativeUi.cs    Game-pages bar (Components tab) and raw-source section (Data tab).
     ConfigWindow.Testing.cs     The dev-only testing tab and its run controls.
     FontManager.cs        CJK font loading and font atlas rebuilds.
   NativeUi/
@@ -332,9 +332,9 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 
 ### Native text mode
 
-The Components tab sets a mode for each surface. Its Names tab groups the four surfaces that show
-a short name: nameplates, item names, actions, and place names. Each row keeps its own mode and
-**Show English** switch, so changing one row does not change another.
+The Components tab lists every surface in one table, with per-row mode and **Show English**
+switches for nameplates, item names, actions, and place names. Changing one row does not change
+another.
 `TranslationSurface.Talk` mode `InGameText` writes into the Talk box; mode `Overlay` keeps the
 plugin window. `TranslationSurface.Subtitle`
 uses the same `InGameText`/`Overlay` choice for `TalkSubtitle`. The first-run **Native story**
@@ -800,39 +800,38 @@ same commit. A mismatch is silent: the artifact loads but rows are skipped. The 
 Script folders have one list, `ScriptDump.Directories`. `--list-scripts` exposes it, and the data
 workflow uses that output for its sparse checkouts.
 
-## Native UI alpha
+## Native UI
 
-The native UI alpha lives on `probe/native-ui` and in `src/Sinophone.Native`, a plain `net10.0`
-library with no Dalamud types. The library builds a row-id pack, reads the target EXH/EXD pages,
-patches string cells, and writes a prepared page cache. `Sinophone.DataPrep --native` builds the
-pack from the CN/TC CSVs; `--native-preset alpha` selects the product sheet set.
+The native UI pipeline lives in `src/Sinophone.Native`, a plain `net10.0` library with no Dalamud
+types. The library builds a row-id pack, reads the target EXH/EXD pages, patches string cells,
+merges raw pages with live and fallback rows, and writes a prepared page cache.
+`Sinophone.DataPrep --native` builds the pack from the CN/TC CSVs; `--native-preset talk` selects
+the product sheet set.
 
 `src/Sinophone/NativeUi` is the product path. `NativePageService` prepares the enabled sheets,
 serves them through the game file reader, and keeps the cache keyed by game version, variant,
-pack hash, conversion, client language, and the enabled rules. The data workflow publishes the
-native packs next to the dialogue artifacts, and `TranslationDataUpdater` downloads them into
-`native/`. `NativeUiPolicy` maps the settings
-groups to sheets and tells a handler when the native page owns a surface. Existing handlers still
-work when the pack is missing or preparation fails. `NativeRawDataStore` keeps the exact ixion raw
-pages. On start it checks the latest ixion asset for the selected variant and downloads it in the
-background when it is newer than the installed source. When the General tab's fallback variant
-setting is on, `NativeSheetFallback` fills empty cells from the other native pack, and
-`NativeTextScript` lets a raw page fill a cell whose visible text has no Han characters. The page
-builder converts fallback text to the selected script. See
-[docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.
+pack hash, raw version, fallback state, conversion, client language, and the enabled rules. The
+data workflow publishes the native packs next to the dialogue artifacts, and
+`TranslationDataUpdater` downloads them into `native/`. `NativeUiPolicy` maps the settings groups
+to sheets and tells a handler when the native page owns a surface. Existing handlers still work
+when the pack is missing or preparation fails. `NativeRawDataStore` keeps the exact ixion raw
+pages. On start it checks the latest ixion asset for the selected variant (and the other variant
+when **Use fallback variant** is on) and downloads updates in the background. When fallback is on,
+`NativePageService` fills empty or non-Han cells from the fallback raw archive first and then the
+fallback native pack (`NativeSheetFallback`), converting fallback text to the selected script with
+OpenCC (`NativeTextScript.ConvertLiterals`) without altering SeString macros. While a new cache is
+being prepared, the active file hook stays live until the new cache swaps in. See
+[docs/native-ui-alpha.md](native-ui-alpha.md) for the design and details.
 
-`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares what each surface can do,
-`DisplayModeResolver` picks Page, InGameText, Overlay, or Off, and `StoryPagePolicy` decides whether
-story pages may be replaced. Configuration version 5 stores one `SurfacePreference` per surface and
-maps the old per-surface booleans in `ConfigurationMigration`. The first release uses
-`StoryPages = All`: every Talk sheet and script root is replaced, while sensitive UI, name, item,
-action, and map sheets stay on text or overlay. The Compatibility profile is a later option.
+`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares what each surface can do
+and `DisplayModeResolver` picks Page, InGameText, Overlay, or Off. Configuration version 5 stores
+one `SurfacePreference` per surface and maps the old per-surface booleans in
+`ConfigurationMigration`. Turning on `PageAllSheets` (**Replace every sheet**) overrides all
+per-surface settings and serves every compatible sheet as a game page.
 
 `NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
-before preparing rules. The Components tab edits the surface preferences; its Names tab holds the
-four name surfaces, and `NativeUiPolicy.NameComponents` is the shared bilingual rule. The first-run
+before preparing rules. The Components tab edits every surface in one table and hosts the
+game-pages bar; the Data tab hosts the raw EXD source downloads and technical paths. The first-run
 window applies the Native story, Native text, or Overlay profile. `ConfigurationMigration` maps a
 saved version 4 config once.
-
-See [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and the in-game checklist.

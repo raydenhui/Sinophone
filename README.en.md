@@ -14,8 +14,9 @@ official Simplified (CN) or Traditional (TC) Chinese translation of the game's t
 - Nameplates above NPCs and objects.
 - The name in the item tooltip.
 
-All names — nameplates, item names, actions, and place names — share one **Names** tab in the
-settings, with its own mode and **Show English** switch for each surface.
+Every surface — dialogue, subtitles, battle talk, chat bubbles, selection dialogs, nameplates, item
+names, actions, place names, and menus — lives in one **Components** tab table, with per-row display
+mode and **Show English** switches for the name surfaces, plus a **Replace every sheet** override.
 
 The overlay needs no font mod: it draws its own window and loads a Chinese font from Windows. Only
 the native modes, which write Chinese into the game's own windows, need one (see

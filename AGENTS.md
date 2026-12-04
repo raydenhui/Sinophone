@@ -45,17 +45,21 @@ a new lookup collection in the index that owns that kind of text, not in the fac
 Read [docs/architecture.md](docs/architecture.md) for the file map, data flow, id-first
 dialogue lookup, overlay behavior, native text mode, and runtime data updates.
 
-The native UI alpha is separate from the current product path. Its library is
-`src/Sinophone.Native`; its product layer is `src/Sinophone/NativeUi`; its design and in-game
-checklist are in [docs/native-ui-alpha.md](docs/native-ui-alpha.md). It stays on the
-`probe/native-ui` branch until the gate passes. The Components tab owns the per-surface modes and
-the story-page policy; the Native UI tab owns the page service, pack, and raw-source status. Each
-surface has one owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off, and a
-handler must check `NativeUiPolicy.Claims` before stopping. The first-run window applies Native
-story, Native text, or Overlay. Do not wire it into `main` without the in-game check.
-With the General tab's fallback variant on, native text pages fill empty cells from the other
-pack, and a raw page fills a cell whose visible text has no Han characters. Fallback cells are
-converted to the selected script with OpenCC.
+The native UI pipeline is part of `main`. Its library is `src/Sinophone.Native`; its product
+layer is `src/Sinophone/NativeUi`; its design and notes are in
+[docs/native-ui-alpha.md](docs/native-ui-alpha.md). The Components tab owns the game-pages
+controls, the `Replace every sheet` override (`PageAllSheets`), and the single per-surface mode
+table; the Data tab owns the raw EXD source downloads and technical paths. Each surface has one
+owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off (with `PageAllSheets`
+overriding all component settings), and a handler must check `NativeUiPolicy.Claims` before
+stopping. The first-run window applies Native story, Native text, or Overlay. With the General
+tab's fallback variant on, `NativeRawDataStore` downloads both primary and fallback raw EXD
+archives, and `NativePageService` fills empty or non-Han cells from the fallback raw archive
+first and then the fallback native pack, converting fallback text to the selected script with
+OpenCC while leaving SeString macros untouched.
+
+Built-in font packs must stay within FFXIV's 7-atlas-texture limit (`FontPackFiles.MaxAtlasTextures
+= 7`) and include the `*_lobby` font mappings so title and lobby text render properly.
 
 Before researching a new game surface, read [docs/clientstructs.md](docs/clientstructs.md). It
 records the hooks already in use, the addon fields and node ids, the Lua text map, the dead ends,

@@ -235,9 +235,10 @@ under `native/` in the plugin config folder. It writes them under `native/probe`
 game's `.exd` reads, and can serve the built pages while the toggle is on. It is a development
 path for the alpha; see [native-ui-alpha.md](native-ui-alpha.md).
 
-The settings window also has a **Native UI** tab. It owns the master switch, the pack path, the
-raw-source status, and the prepare/clear buttons. Per-surface modes and the bilingual short-name
-switch live on the **Components** tab. The page service prepares on a worker task and sets
+The **Components** tab owns the game-pages bar (master switch, Prepare/Clear buttons, status),
+the `Replace every sheet` override, and the per-surface mode and **Show English** table. The
+**Data** tab holds the raw EXD source downloads and technical paths. The page service prepares on a
+worker task, keeps any already-serving hook live until the new cache swaps in, and sets
 `NativeUiRuntime.Serving` only after a complete cache is ready. The in-game checklist for every
 group is on issue #261.
 

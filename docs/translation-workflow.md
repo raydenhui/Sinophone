@@ -2,7 +2,7 @@
 
 This document explains how Sinophone builds translation data, loads and caches it, searches for matches, applies fallbacks, and hooks each in-game dialogue and UI surface.
 
-Configuration version 5 uses one `SurfacePreference` mode per surface: `Off`, `Auto`, `NativePage`, `InGameText`, or `Overlay`. The old per-surface booleans in this document are migration inputs only. `NativeUiPolicy.ModeFor` is the runtime decision; `Claims` is true only while a page is serving.
+Configuration version 5 uses one `SurfacePreference` mode per surface (`Off`, `NativePage`, `InGameText`, or `Overlay`; `Auto` is kept in config for migration compatibility). The old per-surface booleans in this document are migration inputs only. `PageAllSheets` overrides all per-surface modes to serve every compatible sheet as a game page. `NativeUiPolicy.ModeFor` is the runtime decision; `Claims` is true only while a page is serving.
 
 ## End-to-end architecture
 

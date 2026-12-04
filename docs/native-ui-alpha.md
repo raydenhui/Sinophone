@@ -1,8 +1,8 @@
-# Native UI alpha
+# Native UI
 
-Status: implementation on `probe/native-ui`, which only accepts pull requests. Nothing here ships
-on `main` until the alpha gates pass. The first release pages all story content and keeps sensitive
-UI, name, item, action, and map sheets on text or overlay.
+Status: merged into `main`. The default Native story profile pages story content and keeps
+sensitive UI, name, item, action, and map sheets on text or overlay; users can also switch any
+surface individually or turn on **Replace every sheet** (`PageAllSheets`) in the **Components** tab.
 
 This feature moves translation from the Sinophone overlay into the game's own UI. The game draws
 Chinese because it reads a patched sheet page, not because a handler wrote over a node. Overlays
@@ -178,27 +178,26 @@ keeps its owner: the page redirect does not serve on top of it.
 
 ## Building the native pack
 
-The native pack is built by the Data workflow's `--native-preset talk` steps, which need the
-DataPrep tool and `NativeSheetCatalog`. Both live on `probe/native-ui` only, so the scheduled run on
-`main` publishes the dialogue artifacts and no native pack. Dispatch the workflow against the probe
-branch instead:
+The native pack is built by the Data workflow's `--native-preset talk` steps using `Sinophone.DataPrep`
+and `NativeSheetCatalog`. On `main`, the scheduled and manual runs publish both the dialogue
+artifacts and the native packs. Dispatch the workflow by hand after adding a sheet to the catalog:
 
 ```sh
-gh workflow run data.yml --ref probe/native-ui
+gh workflow run data.yml
 ```
 
-A sheet the catalog gained after the last published build is missing from the pack, and the Native
-UI tab reports it as *not in pack*. The schedule alone never fixes that, because it only rebuilds
-when an upstream dump changes.
+A sheet the catalog gained after the last published build is missing from the pack, and the
+**Components** tab status reports it as *not in pack*. The schedule alone never fixes that, because
+it only rebuilds when an upstream dump changes.
 
-## Every-sheet test switch
+## Every-sheet override
 
-`PageAllSheets` in the Components tab serves the exact raw page for **every** sheet the game has,
-with no component, pack, or column rule. It exists to separate two failures that look the same: a
-page the game refuses, and a surface whose text does not come from a page at all. A sheet whose raw
-EXH does not match the game's EXH is skipped, because a page with another layout is worse than
-English. The switch is a test: other plugins read these pages too, and it replaces sheets this
-plugin never translates. It belongs in the cache key, so switching it rebuilds the cache.
+`PageAllSheets` (**Replace every sheet**) in the **Components** tab overrides all per-surface
+settings and serves the raw page for **every** compatible sheet the game has, filling missing rows
+and empty cells from the live game page so new windows stay readable. A sheet whose raw EXH does
+not match the game's EXH is skipped, because a page with another layout is worse than English.
+Because other plugins read these pages too, `PageAllSheets` is off by default in release builds.
+It belongs in the cache key, so switching it rebuilds the cache.
 
 ## Cache and restart
 
@@ -276,8 +275,9 @@ The probe path grew into the product path on the same branch:
 - Existing handlers check `NativeUiPolicy.Claims`. When the native page is serving, the handler
   stops, so one line is never written twice. A missing pack or a failed preparation leaves
   `NativeUiRuntime.Serving` false and the old handler keeps working.
-- The **Native UI** settings tab has the master switch, per-group switches, one bilingual switch,
-  the pack path, the prepare and clear buttons, and the restart note.
+- The **Components** tab has the game-pages bar (master switch, Prepare/Clear buttons, status),
+  the `Replace every sheet` override, and the per-surface mode and **Show English** table; the
+  **Data** tab holds the raw EXD source downloads and technical paths.
 - Textual macros are converted through `NativeMacroText` and Lumina. The checked-in CN samples and
   real `DefaultTalk` macro rows encode and validate.
 - The Talk preset now includes every script page under `content/`, `custom/`, `cut_scene/`,
@@ -294,7 +294,8 @@ The alpha still has deliberate gaps:
   page with no script page, such as the quest journal view itself, remains out.
 - The data workflow builds and publishes `Sinophone.native.cn.json.gz` and
   `Sinophone.native.tc.json.gz` next to the dialogue artifacts. The updater downloads them into
-  `native/` when the master switch is on; the Native UI tab also has a download button. A local
+  `native/` when the master switch is on; the **Components** and **Data** tabs also offer a
+  download button. A local
   pack built with `--native-preset talk` can be copied in by hand.
 - The page cache is prepared ahead of time; a page the game already read needs a restart.
 - ULD/layout work is not done. A long Chinese line can overflow a window laid out for English.
@@ -336,47 +337,43 @@ Rules:
 - CN `sdo-2026.11.03` matches the target and reaches 100% for the included components. TC's
   available raw asset is `userjoy-2026.11.05` against a `2026.11.03` target; a few sheets and
   pages still fall back until an exact TC archive or a CN-to-TC page conversion is added.
-- The download is large. It runs in the background; the Native UI tab shows its status and can
-  start it by hand.
+- The download is large. It runs in the background; the **Data** tab shows its status and can
+  start or clear it by hand.
 
 With a matching raw source, the 494 macro cells that the text pack skips are served exactly.
 
 ## Variant fallback
 
-The General tab's **Use fallback variant** setting also applies to native pages. When it is on,
-the native pack store loads the other variant's pack next to the selected one. The page builder
-fills an empty cell or a missing row from that pack, then converts the fallback text with OpenCC
-to the selected variant before encoding it. The selected variant's own text always wins, and only
-the fallback cells are converted.
+The General tab's **Use fallback variant** setting also applies to native pages. When it is on:
 
-Fallback applies to the text page route: script pages, short names, and any sheet whose raw page is
-missing or layout-incompatible. A raw page that is present and compatible keeps its official
-bytes, except a string cell whose visible text has no Han characters. That cell is filled from the
-fallback pack and converted, so an English line the TC client has not translated yet still shows
-Chinese. A cell that already holds Han text, including the TC client's own wording, is left alone.
-The page cache key includes the fallback setting and the fallback pack hash, so changing either
-rebuilds the cache.
+1. `NativeRawDataStore` downloads both the selected variant's and the other variant's ixion raw EXD
+   archives, and `NativePackStore` loads both native packs.
+2. On the raw route, `NativePageService` merges in three tiers: primary raw page first, then the
+   fallback raw page (converted to the selected script with `NativeTextScript.ConvertLiterals` so
+   SeString macros stay intact), and then the fallback native pack for any remaining empty or
+   non-Han cell. When a sheet is missing or layout-incompatible in the primary raw archive, the
+   converted fallback raw archive can serve it directly.
+3. On the text page route (script pages, short names, and sheets without a compatible raw page),
+   `NativeSheetFallback` fills empty cells and missing rows from the fallback native pack and
+   converts only those fallback cells with OpenCC.
+
+The selected variant's own text always wins, and a cell that already holds Han text is left alone.
+The page cache key includes the fallback setting, the fallback raw version, and the fallback pack
+hash, so changing any of them rebuilds the cache.
 
 ## Display profiles
 
-The display model has one preference per surface and one story policy:
+The **Components** tab exposes explicit modes per surface (`Off`, `NativePage`, `InGameText`,
+`Overlay`) in a single table, with a **Show English** checkbox on the four name surfaces
+(nameplates, item names, actions, and place names) plus **Replace every sheet** (`PageAllSheets`)
+at the top. Legacy `Auto`, `StoryPages`, and `PageSensitiveSheets` fields remain in
+`Configuration` for version-5 migration compatibility.
 
-```text
-StoryPages = Auto | All | None
-PageSensitiveSheets = false | true
-SurfacePreference = Auto | Off | NativePage | InGameText | Overlay
-```
-
-`Auto` resolves in this order: Page, InGameText, Overlay, Off. The first release uses
-`StoryPages = All`: every story surface may page, including every static Talk sheet and every script root (not only main story). Compatibility is a later profile and sets
-`StoryPages = None`; `StoryPages = Auto` is reserved for its automation detection. Sensitive UI,
-name, item, action, and map sheets require `PageSensitiveSheets` before page mode is allowed.
-
-Configuration version 5 migrates the old booleans into these preferences. `NativeUiPolicy.ModeFor`
-is the runtime decision, and the page service asks `PageRequested` before it prepares a rule. The
-Components tab edits the preferences; its Names tab lists nameplates, item names, actions, and place
-names, each with its own mode and Show English switch. The first-run window applies Native story,
-Native text, or Overlay; `/sinophone setup` and the General tab button reopen it.
+`NativeUiPolicy.ModeFor` is the runtime decision, and the page service asks `PageRequested` before
+preparing a rule. When `PageAllSheets` is on, it overrides every per-surface mode. The restart
+notice appears only when settings switch a surface into or out of game pages. The first-run window
+applies Native story, Native text, or Overlay; `/sinophone setup` and the General tab button reopen
+it.
 
 ## Phase A gate
 
@@ -400,8 +397,8 @@ The product path above implements the native page part of Phase B:
 
 - Row-id lookup is in `NativeSheetIndex`; the native page path uses it through the pack.
 - The textual macro encoder is `NativeMacroText` plus `LuminaMacroEncoder`.
-- The product cache, prepare-and-restart flow, and component settings are in `NativePageService`
-  and the Native UI tab.
+- The product cache, prepare-and-restart flow, and component settings are in `NativePageService`,
+  `ConfigWindow.Components.cs`, and `ConfigWindow.NativeUi.cs`.
 - Story sheets are in the alpha preset. Journal and objective text stay out because they have no
   sheet page.
 
@@ -432,25 +429,26 @@ src/Sinophone/NativeUi/
   NativePageService.cs       prepare, cache, serve, status
   GameFileRedirectHook.cs    the game file reader redirect
 src/Sinophone/Data/LuminaMacroEncoder.cs       macro string -> SeString bytes
-src/Sinophone/UI/ConfigWindow.NativeUi.cs      Native UI settings tab
+src/Sinophone/UI/ConfigWindow.NativeUi.cs      game-pages bar and Data-tab raw section
 src/Sinophone/Diagnostics/NativePageProbe.cs   dev-only build and serve probe
 tools/Sinophone.DataPrep/NativePackCommand.cs  --native command
 tests/Sinophone.Tests/Native*.cs               tests
 ```
 
 A prepared page can crash the client during startup, before any handler runs: the game loads every
-sheet at boot and sizes its page row resolver from its own EXH. So a raw page is served only when
-its bytes hold exactly the rows that EXH promises (same start id, same row count), and a sheet is
-served whole or not at all. When a check like that changes, bump `NativePageService.FormatVersion`;
-the key changes, the early hook finds no cache, and the game reads its own pages instead of a set
-the new rules would no longer write.
+sheet at boot and sizes its page row resolver from its own EXH. So `NativeRawPageSource.CarriesExpectedRows`
+checks that every row in a raw page falls within the range the live EXH promises (`[StartId,
+StartId + RowCount)`), accepting sparse sheets (such as `Addon` and `NpcYell`) whose row count is
+below `RowCount`, and a sheet is served whole or not at all. When a check like that changes, bump
+`NativePageService.FormatVersion`; the key changes, the early hook finds no cache, and the game
+reads its own pages instead of a set the new rules would no longer write.
 
-The CN/TC client trails the live game, so a raw page can leave a cell empty or lack a row the live
-client has. A window added after the CN/TC version then draws nothing at all, because the game's
-lookup cannot find a row the page does not hold. `PrepareEverySheet` and `PrepareRawRule` pass each
-raw page through `ExdPageBuilder.FillEmptyCells`, which keeps every Chinese cell byte for byte,
-takes the live page's text only where the raw cell is empty, and adds a missing row from the live
-page in key order. The merge is refused when it would carry more rows than the live EXH promises,
-because the game sizes its page row resolver from that count. Both paths log the rows and cells
-taken from the live page, per sheet. The configuration sharing window came out blank this way
-before the fill.
+The CN/TC client trails the live game, so a raw page can leave a cell empty, lack a row the live
+client has, or contain extra CN/TC-only rows. A window added after the CN/TC version then draws
+nothing at all, because the game's lookup cannot find a row the page does not hold.
+`PrepareEverySheet` and `PrepareRawRule` pass each raw page through `ExdPageBuilder.FillEmptyCells`,
+which iterates the live game's rows: it keeps every non-empty Chinese cell byte for byte, fills
+empty cells and missing rows from the live page, and drops rows absent from the live page. The
+output therefore matches the live game's exact row set, including sparse sheets. Both paths log the
+rows and cells taken from the live page, per sheet. The configuration sharing window came out blank
+this way before the fill.

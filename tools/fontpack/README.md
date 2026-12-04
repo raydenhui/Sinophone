@@ -7,8 +7,9 @@ which Adobe publishes under the SIL Open Font License 1.1.
 
 ## Files
 
-- `SinophoneCJK-SC.json` and `SinophoneCJK-TC.json` are FontEditor presets. They use only the
-  installed Source Han Sans font. The face names and sizes come from the preset format.
+- `SinophoneCJK-SC.json` and `SinophoneCJK-TC.json` are FontEditor presets. They combine the local
+  game install's official fonts for Latin, numbers, and UI icons with Source Han Sans for CJK
+  glyphs, fit within FFXIV's 7-atlas-texture limit, and map all `*_lobby` fonts.
 - `Build-FontPack.ps1` opens a preset in Soreepeong's FontEditor and exports a `.ttmp2`.
 - `LICENSE-SourceHanSans.txt` is the font license. It must travel with every pack.
 - `LICENSE-FontChanger.txt` covers the preset format and the tool that writes the pack.
