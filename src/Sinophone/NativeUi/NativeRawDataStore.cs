@@ -91,11 +91,21 @@ public sealed class NativeRawDataStore : IDisposable
            && (string.Equals(Version, targetVersion, StringComparison.OrdinalIgnoreCase)
                || SameMajorMinor(Version, targetVersion));
 
+    /// <summary>True when a compatible raw archive is present on disk, even before async load finishes.</summary>
+    public bool IsInstalledReadyFor(string targetVersion)
+        => IsInstalledFor(targetVersion, _variant);
+
     /// <summary>
     /// True when the fallback variant's raw pages are loaded. Every sheet is still checked for
     /// EXH layout compatibility before use, so minor date differences between CN and TC are safe.
     /// </summary>
     public bool IsFallbackReady() => _configuration.UseFallbackVariant && FallbackSource is not null;
+
+    /// <summary>True when a fallback raw archive is present on disk, even before async load finishes.</summary>
+    public bool IsFallbackInstalledReady()
+        => _configuration.UseFallbackVariant
+           && RequiredFilesExist(OppositeVariant(_variant))
+           && ReadInstalledVersion(OppositeVariant(_variant)).Length > 0;
 
     /// <summary>Starts the ixion download. Downloads both variants when fallback is enabled.</summary>
     public void StartDownload(string targetVersion)
@@ -287,12 +297,12 @@ public sealed class NativeRawDataStore : IDisposable
             ApplyFallbackResult(fallbackResult, targetVersion);
 
         // A user may have placed an extracted archive in the config folder. Check at most every
-        // five seconds so a missing raw source does not touch version.txt every frame.
+        // five seconds and load the Lumina SqPack archive on a worker task instead of the game thread.
         if (Source is null && DateTime.UtcNow >= _nextLocalCheck)
         {
             _nextLocalCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
             if (IsInstalledFor(targetVersion, _variant))
-                LoadLocal(targetVersion);
+                StartLocalLoad(_variant, isFallback: false);
         }
 
         if (_configuration.UseFallbackVariant && FallbackSource is null && DateTime.UtcNow >= _nextFallbackLocalCheck)
@@ -300,7 +310,7 @@ public sealed class NativeRawDataStore : IDisposable
             _nextFallbackLocalCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
             var fallbackVariant = OppositeVariant(_variant);
             if (RequiredFilesExist(fallbackVariant) && ReadInstalledVersion(fallbackVariant).Length > 0)
-                LoadFallbackLocal(targetVersion);
+                StartLocalLoad(fallbackVariant, isFallback: true);
         }
     }
 
@@ -341,9 +351,12 @@ public sealed class NativeRawDataStore : IDisposable
         Volatile.Write(ref _source, result.Source);
         Volatile.Write(ref _version, result.Version);
         _error = null;
-        _autoAttemptedForTarget = targetVersion + "|" + result.Version;
-        _autoCheckedVersion = result.Version;
-        _autoCheckedTarget = targetVersion;
+        if (!result.LocalOnly)
+        {
+            _autoAttemptedForTarget = targetVersion + "|" + result.Version;
+            _autoCheckedVersion = result.Version;
+            _autoCheckedTarget = targetVersion;
+        }
         RefreshReadyStatus(targetVersion);
         _log.Info("Raw EXD: {Status}", _status);
     }
@@ -372,9 +385,12 @@ public sealed class NativeRawDataStore : IDisposable
         DisposeFallbackSource();
         Volatile.Write(ref _fallbackSource, result.Source);
         Volatile.Write(ref _fallbackVersion, result.Version);
-        _fallbackAutoAttemptedForTarget = targetVersion + "|" + result.Version;
-        _fallbackAutoCheckedVersion = result.Version;
-        _fallbackAutoCheckedTarget = targetVersion;
+        if (!result.LocalOnly)
+        {
+            _fallbackAutoAttemptedForTarget = targetVersion + "|" + result.Version;
+            _fallbackAutoCheckedVersion = result.Version;
+            _fallbackAutoCheckedTarget = targetVersion;
+        }
         RefreshReadyStatus(targetVersion);
         _log.Info("Raw EXD (fallback): {Version} is ready.", result.Version);
     }
@@ -413,14 +429,9 @@ public sealed class NativeRawDataStore : IDisposable
         _autoSuppressed = true;
         DisposeSource();
         DisposeFallbackSource();
-        try
+        if (!NativePagePool.MoveAsideAndDeleteAsync(_directory))
         {
-            if (Directory.Exists(_directory))
-                Directory.Delete(_directory, recursive: true);
-        }
-        catch (Exception ex)
-        {
-            _error = ex.Message;
+            _error = "Raw EXD files are in use and could not be removed.";
             return;
         }
 
@@ -430,48 +441,43 @@ public sealed class NativeRawDataStore : IDisposable
         _status = "Raw EXD source removed.";
     }
 
-    private void LoadLocal(string targetVersion)
+    private void StartLocalLoad(ChineseVariant variant, bool isFallback)
     {
-        try
+        lock (_gate)
         {
-            var root = VariantRoot(_variant);
-            var installedVersion = ReadInstalledVersion(_variant);
-            var source = new NativeRawPageSource(
-                Path.Combine(root, "sqpack"),
-                LanguageSuffix(_variant));
-            DisposeSource();
-            Volatile.Write(ref _source, source);
-            Volatile.Write(ref _version, installedVersion);
-            _error = null;
-            RefreshReadyStatus(targetVersion);
-            _log.Info("Raw EXD: loaded the local archive at {Root}.", root);
-        }
-        catch (Exception ex)
-        {
-            _error = ex.Message;
-            _status = $"Raw EXD could not be loaded: {ex.Message}";
+            if (isFallback ? _fallbackDownload is not null : _download is not null)
+                return;
+
+            var task = Task.Run(() => LoadLocalWorker(variant));
+            if (isFallback)
+                _fallbackDownload = task;
+            else
+                _download = task;
         }
     }
 
-    private void LoadFallbackLocal(string targetVersion)
+    private RawLoad LoadLocalWorker(ChineseVariant variant)
     {
         try
         {
-            var fallbackVariant = OppositeVariant(_variant);
-            var root = VariantRoot(fallbackVariant);
-            var installedVersion = ReadInstalledVersion(fallbackVariant);
+            var root = VariantRoot(variant);
+            var installedVersion = ReadInstalledVersion(variant);
             var source = new NativeRawPageSource(
                 Path.Combine(root, "sqpack"),
-                LanguageSuffix(fallbackVariant));
-            DisposeFallbackSource();
-            Volatile.Write(ref _fallbackSource, source);
-            Volatile.Write(ref _fallbackVersion, installedVersion);
-            RefreshReadyStatus(targetVersion);
-            _log.Info("Raw EXD (fallback): loaded the local archive at {Root}.", root);
+                LanguageSuffix(variant));
+            return new RawLoad(source, installedVersion, string.Empty)
+            {
+                Variant = variant,
+                LocalOnly = true,
+            };
         }
         catch (Exception ex)
         {
-            _log.Warning(ex, "Raw EXD (fallback): could not load local archive.");
+            return new RawLoad(null, string.Empty, ex.Message)
+            {
+                Variant = variant,
+                LocalOnly = true,
+            };
         }
     }
 
@@ -760,5 +766,7 @@ public sealed class NativeRawDataStore : IDisposable
         public bool Auto { get; init; }
 
         public ChineseVariant Variant { get; init; }
+
+        public bool LocalOnly { get; init; }
     }
 }

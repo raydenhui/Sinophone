@@ -125,7 +125,8 @@ public sealed class NativePagePool
         string configKey,
         int expectedFormatVersion,
         out ActivePageManifest manifest,
-        out Dictionary<string, string> routeMap)
+        out Dictionary<string, string> routeMap,
+        bool verifyFiles = true)
     {
         manifest = new ActivePageManifest();
         routeMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -148,7 +149,10 @@ public sealed class NativePagePool
             var resolvedRoutes = new Dictionary<string, string>(loaded.Routes.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (gamePath, relativePoolPath) in loaded.Routes)
             {
-                if (!TryResolveUnderRoot(relativePoolPath, out var localPath) || !File.Exists(localPath))
+                if (!TryResolveUnderRoot(relativePoolPath, out var localPath))
+                    return false;
+
+                if (verifyFiles && !File.Exists(localPath))
                     return false;
 
                 resolvedRoutes[NormalizeGamePath(gamePath)] = localPath;
@@ -168,11 +172,44 @@ public sealed class NativePagePool
         => WriteAtomic(Path.Combine(_configsRoot, ConfigFileName(configKey)), JsonSerializer.Serialize(manifest));
 
     public bool Clear()
+        => DeleteDirectoryQuietly(Root);
+
+    public bool ClearAsync()
+        => MoveAsideAndDeleteAsync(Root);
+
+    /// <summary>
+    /// Moves a directory aside with an O(1) rename and deletes the moved copy on a background task
+    /// so callers on the game thread never block on recursive file deletion.
+    /// </summary>
+    public static bool MoveAsideAndDeleteAsync(string directory)
+    {
+        var trimmed = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (trimmed.Length == 0 || !Directory.Exists(trimmed))
+            return true;
+
+        var trash = $"{trimmed}.deleting.{Guid.NewGuid():N}";
+        try
+        {
+            Directory.Move(trimmed, trash);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        _ = Task.Run(() => DeleteDirectoryQuietly(trash));
+        return true;
+    }
+
+    public static void PruneOtherEnvironmentsAsync(string cacheRoot, string activeEnvironmentDirectoryName)
+        => _ = Task.Run(() => PruneOtherEnvironments(cacheRoot, activeEnvironmentDirectoryName));
+
+    private static bool DeleteDirectoryQuietly(string directory)
     {
         try
         {
-            if (Directory.Exists(Root))
-                Directory.Delete(Root, recursive: true);
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
             return true;
         }
         catch (IOException)

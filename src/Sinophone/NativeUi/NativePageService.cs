@@ -217,35 +217,21 @@ public sealed class NativePageService : IDisposable
         var key = BuildKey(rules, envKey);
         _keyDirty = false;
 
-        if (_packStore.Artifact is { } artifact)
-        {
-            rules = NativeUiPolicy.ExpandScripts(
-                _configuration,
-                rules,
-                artifact,
-                _configuration.UseFallbackVariant ? _packStore.FallbackArtifact : null);
-        }
-
         if (key != _lastKey)
         {
             _lastKey = key;
             _attemptedKey = string.Empty;
             _nextPrepareAttempt = DateTime.MinValue;
+            if (_prepareTask is not null)
+            {
+                CancelPreparation();
+                _keyDirty = true;
+                return;
+            }
         }
 
         if (_hook is not null && _servingKey == key)
             return;
-
-        var pool = new NativePagePool(EnvironmentDirectory(envKey));
-        if (pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes))
-        {
-            if (_attemptedKey == key)
-                return;
-
-            _attemptedKey = key;
-            Enable(key, envKey, pool, manifest, routes, rules);
-            return;
-        }
 
         if (DateTime.UtcNow < _nextPrepareAttempt)
         {
@@ -271,7 +257,7 @@ public sealed class NativePageService : IDisposable
                 0,
                 "Native pages need preparation. Press Prepare pages to build them.",
                 _packStore.PackPath,
-                pool.Root,
+                EnvironmentDirectory(envKey),
                 null));
         }
     }
@@ -298,7 +284,6 @@ public sealed class NativePageService : IDisposable
         if (_packStore.Artifact is not null)
             return;
 
-        _rawStore.Poll(GameVersion());
         var rules = NativeUiPolicy.EnabledRules(_configuration);
         if (rules.Count == 0 && !NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others))
             return;
@@ -309,8 +294,8 @@ public sealed class NativePageService : IDisposable
 
         _lastPackHash = hash;
         _lastFallbackHash = _configuration.UseFallbackVariant ? _packStore.FallbackHashOfFile() : string.Empty;
-        _lastRawVersion = _rawStore.IsReadyFor(GameVersion()) ? _rawStore.Version : string.Empty;
-        _lastFallbackRawVersion = _rawStore.IsFallbackReady() ? _rawStore.FallbackVersion : string.Empty;
+        _lastRawVersion = _rawStore.IsInstalledReadyFor(GameVersion()) ? _rawStore.Version : string.Empty;
+        _lastFallbackRawVersion = _rawStore.IsFallbackInstalledReady() ? _rawStore.FallbackVersion : string.Empty;
         _keyDirty = false;
         _lastKey = string.Empty;
 
@@ -319,7 +304,7 @@ public sealed class NativePageService : IDisposable
         _lastKey = key;
 
         var pool = new NativePagePool(EnvironmentDirectory(envKey));
-        if (!pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes))
+        if (!pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes, verifyFiles: false))
         {
             _log.Debug("Native pages: no prepared cache at load; the first tick will prepare one.");
             return;
@@ -367,7 +352,8 @@ public sealed class NativePageService : IDisposable
         try
         {
             var pool = new NativePagePool(EnvironmentDirectory(BuildEnvironmentKey()));
-            pool.Clear();
+            if (!pool.ClearAsync())
+                _log.Warning("Native pages: could not move the old cache aside for removal.");
         }
         catch (Exception ex)
         {
@@ -384,7 +370,10 @@ public sealed class NativePageService : IDisposable
         try
         {
             if (Directory.Exists(_cacheRoot))
-                Directory.Delete(_cacheRoot, recursive: true);
+            {
+                foreach (var directory in Directory.EnumerateDirectories(_cacheRoot).ToArray())
+                    NativePagePool.MoveAsideAndDeleteAsync(directory);
+            }
             _lastKey = string.Empty;
             _attemptedKey = string.Empty;
             SetStatus(Status with
@@ -443,21 +432,43 @@ public sealed class NativePageService : IDisposable
     private PrepareResult Prepare(
         string envKey,
         string key,
-        IReadOnlyList<NativeSheetRule> rules,
+        IReadOnlyList<NativeSheetRule> baseRules,
         CancellationToken token)
     {
+        var pool = new NativePagePool(EnvironmentDirectory(envKey));
+        if (pool.TryLoadManifest(key, FormatVersion, out var existingManifest, out var existingRoutes, verifyFiles: true))
+        {
+            var existingServed = existingManifest.Components
+                .Select(name => Enum.TryParse<NativeComponent>(name, out var component) ? component : (NativeComponent?)null)
+                .Where(component => component is not null)
+                .Select(component => component!.Value)
+                .ToArray();
+
+            return new PrepareResult(
+                envKey,
+                key,
+                existingManifest.Sheets,
+                existingManifest.Pages,
+                FormatRealErrors(existingManifest.Skipped) ?? string.Empty,
+                existingManifest.Skipped,
+                existingServed,
+                existingManifest,
+                existingRoutes);
+        }
+
         var artifact = _packStore.Artifact;
         if (artifact is null)
             return new PrepareResult(envKey, key, 0, 0, "The native pack is not loaded.", [], []);
 
-        var pool = new NativePagePool(EnvironmentDirectory(envKey));
+        var fallbackArtifact = _configuration.UseFallbackVariant ? _packStore.FallbackArtifact : null;
+        var rules = NativeUiPolicy.ExpandScripts(_configuration, baseRules, artifact, fallbackArtifact);
+
         var poolIndex = pool.LoadIndex(FormatVersion);
         var indexDirty = false;
 
         var language = LanguageSuffix(_dataManager.Language);
         var rawSource = _rawStore.IsReadyFor(GameVersion()) ? _rawStore.Source : null;
         var fallbackRawSource = _rawStore.IsFallbackReady() ? _rawStore.FallbackSource : null;
-        var fallbackArtifact = _configuration.UseFallbackVariant ? _packStore.FallbackArtifact : null;
         var fallbackVariant = _configuration.Variant == ChineseVariant.Traditional
             ? ChineseVariant.Simplified
             : ChineseVariant.Traditional;
@@ -783,6 +794,9 @@ public sealed class NativePageService : IDisposable
         };
 
         pool.SaveManifest(key, manifest);
+        var savedRoutes = pool.TryLoadManifest(key, FormatVersion, out _, out var resolvedRoutes, verifyFiles: false)
+            ? resolvedRoutes
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         var realError = FormatRealErrors(skipped);
 
@@ -793,7 +807,9 @@ public sealed class NativePageService : IDisposable
             pages,
             realError ?? string.Empty,
             skipped,
-            served);
+            served,
+            manifest,
+            savedRoutes);
     }
 
     internal static string? FormatRealErrors(IEnumerable<string>? skipped)
@@ -1341,7 +1357,7 @@ public sealed class NativePageService : IDisposable
         if (result.Skipped.Count > 0)
             _log.Info("Native pages: skipped {Count}: {Skipped}", result.Skipped.Count, string.Join("; ", result.Skipped.Take(12)));
 
-        if (result.Pages == 0)
+        if (result.Pages == 0 || result.Manifest is null || result.Routes is null)
         {
             _log.Warning("Native pages: {Error}", result.Error);
             _attemptedKey = string.Empty;
@@ -1352,7 +1368,7 @@ public sealed class NativePageService : IDisposable
                 Preparing = false,
                 Serving = false,
                 Message = "Native page preparation failed.",
-                Error = result.Error,
+                Error = result.Error.Length == 0 ? "The active native page manifest is missing or incomplete." : result.Error,
             });
             return;
         }
@@ -1361,21 +1377,8 @@ public sealed class NativePageService : IDisposable
         var envKey = result.EnvKey.Length == 0 ? BuildEnvironmentKey() : result.EnvKey;
         var key = result.Key.Length == 0 ? BuildKey(rules, envKey) : result.Key;
         var pool = new NativePagePool(EnvironmentDirectory(envKey));
-        if (!pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes))
-        {
-            _log.Warning("Native pages: prepared manifest for {Key} could not be read.", key);
-            RetryPreparationLater();
-            SetStatus(Status with
-            {
-                Preparing = false,
-                Serving = false,
-                Message = "The prepared native page cache is incomplete. Prepare it again.",
-                Error = "The active native page manifest is missing or incomplete.",
-            });
-            return;
-        }
 
-        if (!Enable(key, envKey, pool, manifest, routes, rules))
+        if (!Enable(key, envKey, pool, result.Manifest, result.Routes, rules))
             return;
 
         _log.Info("Native pages: prepared {Sheets} sheet(s), {Pages} page(s).", result.Sheets, result.Pages);
@@ -1441,7 +1444,7 @@ public sealed class NativePageService : IDisposable
         _servingKey = key;
         _servingEnvKey = envKey;
 
-        NativePagePool.PruneOtherEnvironments(_cacheRoot, Path.GetFileName(pool.Root));
+        NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, Path.GetFileName(pool.Root));
 
         var served = manifest.Components
             .Select(name => Enum.TryParse<NativeComponent>(name, out var component) ? component : (NativeComponent?)null)
@@ -1647,5 +1650,7 @@ public sealed class NativePageService : IDisposable
         int Pages,
         string Error,
         IReadOnlyList<string> Skipped,
-        IReadOnlyList<NativeComponent> ServedComponents);
+        IReadOnlyList<NativeComponent> ServedComponents,
+        ActivePageManifest? Manifest = null,
+        Dictionary<string, string>? Routes = null);
 }
