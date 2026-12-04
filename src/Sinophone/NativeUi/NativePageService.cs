@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 10;
+    private const int FormatVersion = 11;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -689,18 +689,28 @@ public sealed class NativePageService : IDisposable
         Directory.CreateDirectory(CacheDirectory(key));
         File.WriteAllText(ManifestPath(cache), JsonSerializer.Serialize(manifest));
 
-        var realErrors = skipped
-            .Where(static entry => !IsExpectedCrossVersionSkip(entry))
-            .Take(6)
-            .ToArray();
+        var realError = FormatRealErrors(skipped);
 
         return new PrepareResult(
             key,
             sheets,
             pages,
-            realErrors.Length == 0 ? string.Empty : string.Join("; ", realErrors),
+            realError ?? string.Empty,
             skipped,
             served);
+    }
+
+    internal static string? FormatRealErrors(IEnumerable<string>? skipped)
+    {
+        if (skipped is null)
+            return null;
+
+        var realErrors = skipped
+            .Where(static entry => !IsExpectedCrossVersionSkip(entry))
+            .Take(6)
+            .ToArray();
+
+        return realErrors.Length == 0 ? null : string.Join("; ", realErrors);
     }
 
     private static bool IsExpectedCrossVersionSkip(string entry)
@@ -750,6 +760,10 @@ public sealed class NativePageService : IDisposable
                 skipped.Add($"{name}: {ex.Message}");
                 continue;
             }
+
+            // Skip binary/identifier-only sheets with no localized strings.
+            if (!schema.HasLanguages || schema.StringColumns.Length == 0)
+                continue;
 
             // The two clients split some sheets into different pages, so the page table is not
             // part of the layout here. The row layout is, and a page the source does not have
@@ -1182,7 +1196,7 @@ public sealed class NativePageService : IDisposable
                 : "Native pages are prepared but not serving.",
             _packStore.PackPath,
             cache?.Root ?? string.Empty,
-            manifest?.Skipped.Count > 0 ? string.Join("; ", manifest.Skipped.Take(6)) : null));
+            FormatRealErrors(manifest?.Skipped)));
     }
 
     private void Stop(string message)
