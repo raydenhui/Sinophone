@@ -388,14 +388,16 @@ public sealed unsafe class FontReplacementService : IDisposable
             ? Directory.EnumerateFiles(folder)
                 .Select(static file => $"common/font/{Path.GetFileName(file).ToLowerInvariant()}")
             : [];
-        if (FontPackFiles.ExceedsAtlasLimit(folderGamePaths, out var maxAtlas))
+        if (FontPackFiles.ExceedsAtlasLimit(folderGamePaths, out var maxAtlas, out var atlasLimit, out var isLobby))
         {
+            var prefix = isLobby ? "font_lobby" : "font";
+            var scope = isLobby ? "lobby atlas textures" : "atlas textures";
             Disable(
-                $"The selected font pack needs {maxAtlas} atlas textures, above the game's limit of " +
-                $"{FontPackFiles.MaxAtlasTextures}. Re-download or replace it.");
+                $"The selected font pack needs {maxAtlas} {scope}, above the game's limit of " +
+                $"{atlasLimit}. Re-download or replace it.");
             _log.Warning(
-                "Font pack {Id} exceeds the game's {Limit}-texture atlas limit (found font{Max}.tex); disabled to prevent a crash.",
-                id, FontPackFiles.MaxAtlasTextures, maxAtlas);
+                "Font pack {Id} exceeds the game's {Limit}-texture limit (found {Prefix}{Max}.tex); disabled to prevent a crash.",
+                id, atlasLimit, prefix, maxAtlas);
             return;
         }
 
@@ -427,13 +429,27 @@ public sealed unsafe class FontReplacementService : IDisposable
             return;
         }
 
-        SetEntries(localPaths);
+        var redirectPaths = FontPackFiles.WithLobbyFallback(localPaths, out var aliasedLobby);
+        SetEntries(redirectPaths);
         _activePackId = id;
         _watchingPenumbra = true;
         _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
         var name = _packs.GetName(id) ?? id;
-        Status = $"Active: {localPaths.Count} files from {name}.";
+        Status = $"Active: {redirectPaths.Count} files from {name}.";
         _log.Info("Font pack active at startup: {Status}", Status);
+
+        if (aliasedLobby)
+        {
+            _log.Info(
+                "Font pack {Name} had no lobby files; mapped {Count} in-game files to title/lobby paths.",
+                name, redirectPaths.Count - localPaths.Count);
+        }
+        else if (!FontPackFiles.HasLobbyFiles(redirectPaths.Keys))
+        {
+            _log.Warning(
+                "Font pack {Name} has no lobby files and exceeds the {Limit}-texture lobby limit; title screen text stays on the original font. Re-download the Sinophone CJK pack to cover the title screen.",
+                name, FontPackFiles.MaxLobbyAtlasTextures);
+        }
 
         var coverage = FontPackCoverage.AnalyzePaths(localPaths);
         if (coverage.HasSmallInGameTables)
@@ -685,13 +701,14 @@ public sealed unsafe class FontReplacementService : IDisposable
         if (hook is null)
             return null;
 
-        if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var localPath))
+        if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var gamePath, out var localPath))
         {
             var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, unkDebugPtr, unkDebugInt);
-            if (_loggedRedirects.TryAdd("res:" + localPath, 0))
+            if (_loggedRedirects.TryAdd("res:" + gamePath, 0))
             {
                 _log.Debug(
-                    "Font: GetResourceSync {LocalPath} -> handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}.",
+                    "Font: GetResourceSync {GamePath} -> {LocalPath} (handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}).",
+                    gamePath,
                     localPath,
                     (nint)handle,
                     handle is not null ? (int)handle->LoadState : -1,
@@ -719,13 +736,14 @@ public sealed unsafe class FontReplacementService : IDisposable
         if (hook is null)
             return null;
 
-        if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var localPath))
+        if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var gamePath, out var localPath))
         {
             var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
-            if (_loggedRedirects.TryAdd("res:" + localPath, 0))
+            if (_loggedRedirects.TryAdd("res:" + gamePath, 0))
             {
                 _log.Debug(
-                    "Font: GetResourceAsync {LocalPath} -> handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}, lock {Lock}.",
+                    "Font: GetResourceAsync {GamePath} -> {LocalPath} (handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}, lock {Lock}).",
+                    gamePath,
                     localPath,
                     (nint)handle,
                     handle is not null ? (int)handle->LoadState : -1,
@@ -743,18 +761,22 @@ public sealed unsafe class FontReplacementService : IDisposable
         ref byte* path,
         GetResourceParameters* parameters,
         out uint redirectedHash,
+        out string gamePath,
         out string localPath)
     {
         redirectedHash = 0;
+        gamePath = string.Empty;
         localPath = string.Empty;
         try
         {
             // A partial read keys the resource by segment as well as path. A font is never read in
             // parts, so a partial font request keeps the game's file instead of a wrong key.
             var isPartialRead = parameters is not null && parameters->SegmentLength != 0;
+            var originalPath = path;
             if (!Volatile.Read(ref _redirectMap).TryRedirect(ref path, isPartialRead, out redirectedHash))
                 return false;
 
+            gamePath = Marshal.PtrToStringUTF8((nint)originalPath) ?? string.Empty;
             localPath = Marshal.PtrToStringUTF8((nint)path) ?? string.Empty;
             return true;
         }
@@ -1141,23 +1163,27 @@ public sealed unsafe class FontReplacementService : IDisposable
                 if (!FontPackFiles.FitsDescriptor(rootedPath))
                     continue;
 
-                var utf8 = Encoding.UTF8.GetBytes(rootedPath);
-                var pointer = Marshal.AllocHGlobal(utf8.Length + 1);
-                Marshal.Copy(utf8, 0, pointer, utf8.Length);
-                Marshal.WriteByte(pointer, utf8.Length, 0);
-                allocated.Add(pointer);
-
                 var isTexture = gamePath.EndsWith(".tex", StringComparison.OrdinalIgnoreCase);
-                var entry = new FontEntry(
-                    windowsPath,
-                    rootedPath,
-                    pointer,
-                    ComputePathHash(rootedPath),
-                    isTexture ? ComputeFileCrc64(rootedPath) : 0);
+                if (!byRootedPath.TryGetValue(rootedPath, out var entry))
+                {
+                    var utf8 = Encoding.UTF8.GetBytes(rootedPath);
+                    var pointer = Marshal.AllocHGlobal(utf8.Length + 1);
+                    Marshal.Copy(utf8, 0, pointer, utf8.Length);
+                    Marshal.WriteByte(pointer, utf8.Length, 0);
+                    allocated.Add(pointer);
+
+                    entry = new FontEntry(
+                        windowsPath,
+                        rootedPath,
+                        pointer,
+                        ComputePathHash(rootedPath),
+                        isTexture ? ComputeFileCrc64(rootedPath) : 0);
+
+                    byRootedPath[rootedPath] = entry;
+                }
 
                 entries[gamePath] = entry;
-                byRootedPath[rootedPath] = entry;
-                if (isTexture)
+                if (isTexture && entry.TextureCrc64 != 0)
                     textureCrc64s.Add(entry.TextureCrc64);
             }
 

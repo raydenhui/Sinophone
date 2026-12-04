@@ -43,7 +43,8 @@ public class FontPackTests
     [InlineData("common/font/font8.tex", false)]
     [InlineData("common/font/font14.tex", false)]
     [InlineData("common/font/font_lobby3.tex", true)]
-    [InlineData("common/font/font_lobby7.tex", true)]
+    [InlineData("common/font/font_lobby6.tex", true)]
+    [InlineData("common/font/font_lobby7.tex", false)]
     [InlineData("common/font/font_lobby8.tex", false)]
     [InlineData("common/font/axis_12_lobby.fdt", true)]
     [InlineData("common/font/font.tex", false)]
@@ -53,13 +54,101 @@ public class FontPackTests
         => Assert.Equal(expected, FontPackFiles.IsSupported(path));
 
     [Fact]
-    public void ExceedsAtlasLimit_FlagsTexturesAboveSeven()
+    public void ExceedsAtlasLimit_FlagsInGameAboveSevenAndLobbyAboveSix()
     {
         Assert.False(FontPackFiles.ExceedsAtlasLimit(["common/font/font1.tex", "common/font/font7.tex"], out var okMax));
         Assert.Equal(7, okMax);
 
-        Assert.True(FontPackFiles.ExceedsAtlasLimit(["common/font/font1.tex", "common/font/font8.tex"], out var badMax));
+        Assert.True(FontPackFiles.ExceedsAtlasLimit(["common/font/font1.tex", "common/font/font8.tex"], out var badMax, out var inGameLimit, out var inGameIsLobby));
         Assert.Equal(8, badMax);
+        Assert.Equal(FontPackFiles.MaxAtlasTextures, inGameLimit);
+        Assert.False(inGameIsLobby);
+
+        Assert.False(FontPackFiles.ExceedsAtlasLimit(["common/font/font_lobby1.tex", "common/font/font_lobby6.tex"], out var okLobby));
+        Assert.Equal(6, okLobby);
+
+        Assert.True(FontPackFiles.ExceedsAtlasLimit(["common/font/font_lobby1.tex", "common/font/font_lobby7.tex"], out var badLobby, out var lobbyLimit, out var isLobby));
+        Assert.Equal(7, badLobby);
+        Assert.Equal(FontPackFiles.MaxLobbyAtlasTextures, lobbyLimit);
+        Assert.True(isLobby);
+    }
+
+    [Fact]
+    public void Extract_RefusesAPackWithMoreThanSixLobbyAtlasTextures()
+    {
+        var source = TempDirectory();
+        var destination = TempDirectory();
+        try
+        {
+            var files = ToyFiles().Append(("common/font/font_lobby7.tex", [1, 2, 3])).ToArray();
+            var pack = Path.Combine(source, "pack.ttmp2");
+            WritePack(pack, files);
+
+            var result = FontPackExtractor.Extract(pack, destination);
+
+            Assert.False(result.Success);
+            Assert.Contains("7 lobby atlas textures", result.Message);
+            Assert.Contains("6", result.Message);
+        }
+        finally
+        {
+            Delete(source);
+            Delete(destination);
+        }
+    }
+
+    [Fact]
+    public void WithLobbyFallback_MirrorsInGamePackWhenItFitsWithinSixTextures()
+    {
+        var localPaths = FontPackFiles.Required
+            .Concat(["common/font/font3.tex", "common/font/font6.tex"])
+            .ToDictionary(
+                static gamePath => gamePath,
+                static gamePath => Path.Combine(@"C:\fonts", FontPackFiles.NameOf(gamePath)),
+                StringComparer.OrdinalIgnoreCase);
+
+        var merged = FontPackFiles.WithLobbyFallback(localPaths, out var aliased);
+
+        Assert.True(aliased);
+        Assert.Equal(localPaths.Count * 2, merged.Count);
+        Assert.Equal(localPaths["common/font/axis_12.fdt"], merged["common/font/axis_12_lobby.fdt"]);
+        Assert.Equal(localPaths["common/font/miedingermid_18.fdt"], merged["common/font/miedingermid_18_lobby.fdt"]);
+        Assert.Equal(localPaths["common/font/font1.tex"], merged["common/font/font_lobby1.tex"]);
+        Assert.Equal(localPaths["common/font/font6.tex"], merged["common/font/font_lobby6.tex"]);
+    }
+
+    [Fact]
+    public void WithLobbyFallback_SkipsAliasingWhenInGamePackUsesSevenTextures()
+    {
+        var localPaths = FontPackFiles.Required
+            .Concat(["common/font/font7.tex"])
+            .ToDictionary(
+                static gamePath => gamePath,
+                static gamePath => Path.Combine(@"C:\fonts", FontPackFiles.NameOf(gamePath)),
+                StringComparer.OrdinalIgnoreCase);
+
+        var merged = FontPackFiles.WithLobbyFallback(localPaths, out var aliased);
+
+        Assert.False(aliased);
+        Assert.Same(localPaths, merged);
+        Assert.False(merged.ContainsKey("common/font/axis_12_lobby.fdt"));
+    }
+
+    [Fact]
+    public void WithLobbyFallback_LeavesExplicitLobbyPackUntouched()
+    {
+        var localPaths = FontPackFiles.Required
+            .Concat(["common/font/font_lobby1.tex", "common/font/axis_12_lobby.fdt"])
+            .ToDictionary(
+                static gamePath => gamePath,
+                static gamePath => Path.Combine(@"C:\fonts", FontPackFiles.NameOf(gamePath)),
+                StringComparer.OrdinalIgnoreCase);
+
+        var merged = FontPackFiles.WithLobbyFallback(localPaths, out var aliased);
+
+        Assert.False(aliased);
+        Assert.Same(localPaths, merged);
+        Assert.False(merged.ContainsKey("common/font/miedingermid_18_lobby.fdt"));
     }
 
     [Fact]

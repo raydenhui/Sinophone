@@ -67,8 +67,8 @@ public static class FontPackExtractor
             return hint is null ? MissingResult(missing) : FontPackResult.Failure(hint);
         }
 
-        if (FontPackFiles.ExceedsAtlasLimit(seenPaths, out var maxAtlas))
-            return ExceedsAtlasLimitResult(maxAtlas);
+        if (FontPackFiles.ExceedsAtlasLimit(seenPaths, out var maxAtlas, out var limit, out var isLobby))
+            return ExceedsAtlasLimitResult(maxAtlas, limit, isLobby);
 
         var data = FindEntry(archive, DataEntryName);
         if (data is null)
@@ -192,8 +192,8 @@ public static class FontPackExtractor
 
         var folderGamePaths = filesByName.Keys
             .Select(static name => $"common/font/{name.ToLowerInvariant()}");
-        if (FontPackFiles.ExceedsAtlasLimit(folderGamePaths, out var maxAtlas))
-            return ExceedsAtlasLimitResult(maxAtlas);
+        if (FontPackFiles.ExceedsAtlasLimit(folderGamePaths, out var maxAtlas, out var limit, out var isLobby))
+            return ExceedsAtlasLimitResult(maxAtlas, limit, isLobby);
 
         Directory.CreateDirectory(destinationDirectory);
         var localPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -311,11 +311,14 @@ public static class FontPackExtractor
             $"files the game loads. A partial pack garbles the fonts it leaves out. Missing: " +
             string.Join(", ", missing) + ".");
 
-    private static FontPackResult ExceedsAtlasLimitResult(int maxAtlas)
-        => FontPackResult.Failure(
-            $"The font pack needs {maxAtlas} atlas textures, but the game only loads " +
-            $"{FontPackFiles.MaxAtlasTextures} (font1.tex–font{FontPackFiles.MaxAtlasTextures}.tex). " +
-            "Loading it would crash the game.");
+    private static FontPackResult ExceedsAtlasLimitResult(int maxAtlas, int limit, bool isLobby)
+    {
+        var prefix = isLobby ? "font_lobby" : "font";
+        var scope = isLobby ? "lobby atlas textures" : "atlas textures";
+        return FontPackResult.Failure(
+            $"The font pack needs {maxAtlas} {scope}, but the game only loads " +
+            $"{limit} ({prefix}1.tex–{prefix}{limit}.tex). Loading it would crash the game.");
+    }
 
     /// <summary>
     /// A pack for the Chinese client replaces different font files, so on the global client it

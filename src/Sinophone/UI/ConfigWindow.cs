@@ -470,10 +470,21 @@ public sealed partial class ConfigWindow : Window
 
         if (result is { Success: true, Pack: not null })
         {
-            if (_fontReplacement.ActivePackId.Length == 0)
-                SelectFontPack(result.Pack.Id);
-            else
+            var previousId = _fontReplacement.ActivePackId;
+            var previousName = previousId.Length > 0 ? _fontReplacement.Packs.GetName(previousId) : null;
+
+            SelectFontPack(result.Pack.Id);
+
+            // Replace an older download of the same Sinophone CJK pack so the list does not keep
+            // duplicate entries with the same name.
+            if (previousId.Length > 0
+                && !string.Equals(previousId, result.Pack.Id, StringComparison.Ordinal)
+                && string.Equals(previousName, result.Pack.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                _fontReplacement.Remove(previousId);
+                _fontPacks = null;
                 EnsureFontPackList();
+            }
         }
         else
         {
