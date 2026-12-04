@@ -100,4 +100,49 @@ public class ComponentPresetsTests
         var uiModes = ComponentPresets.AvailableModesForCategory(SurfaceCategory.UiSystems);
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], uiModes);
     }
+
+    [Fact]
+    public void CanShowEnglish_ReturnsFalse_WhenOffInapplicableOrOverridden()
+    {
+        var config = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            PageAllSheets = false,
+        };
+        config.NameplateSettings.Mode = DisplayMode.Off;
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        config.ActionSettings.Mode = DisplayMode.NativePage;
+        config.MapSettings.Mode = DisplayMode.Auto;
+
+        // Surfaces without bilingual English toggle always return false.
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Talk));
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Menus));
+
+        // Explicit Off disables the toggle.
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Nameplates));
+
+        // Active modes allow the toggle when translation and pages are enabled.
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Actions));
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Map));
+
+        // With Use native pages off, page-only surfaces disable while InGameText/Overlay remain enabled.
+        config.NativeUiEnabled = false;
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Actions));
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Map));
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));
+
+        config.ItemNameSettings.Mode = DisplayMode.Overlay;
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));
+
+        // PageAllSheets and global Enabled=false disable every Show English toggle.
+        config.NativeUiEnabled = true;
+        config.PageAllSheets = true;
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));
+
+        config.PageAllSheets = false;
+        config.Enabled = false;
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));
+    }
 }
