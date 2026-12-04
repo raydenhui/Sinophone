@@ -129,11 +129,16 @@ public sealed partial class ConfigWindow
             ImGui.TableNextColumn();
             if (hasShowEnglish)
             {
-                var allShowEnglish = descriptors.All(d => _configuration.SurfaceSettingsFor(d.Surface).ShowEnglish);
-                ImGui.BeginDisabled(_configuration.PageAllSheets);
+                var applicable = descriptors
+                    .Where(d => ComponentPresets.CanShowEnglish(_configuration, d.Surface))
+                    .ToArray();
+                var anyApplicable = applicable.Length > 0;
+                var allShowEnglish = anyApplicable
+                                     && applicable.All(d => _configuration.SurfaceSettingsFor(d.Surface).ShowEnglish);
+                ImGui.BeginDisabled(!anyApplicable);
                 Checkbox($"###{category}AllShowEnglish", allShowEnglish, value =>
                 {
-                    foreach (var descriptor in descriptors)
+                    foreach (var descriptor in applicable)
                         _configuration.SurfaceSettingsFor(descriptor.Surface).ShowEnglish = value;
                 });
                 ImGui.EndDisabled();
@@ -162,7 +167,8 @@ public sealed partial class ConfigWindow
                 ImGui.TableNextColumn();
                 if (hasShowEnglish)
                 {
-                    ImGui.BeginDisabled(overriddenByAllSheets);
+                    var canShowEnglish = ComponentPresets.CanShowEnglish(_configuration, surface);
+                    ImGui.BeginDisabled(!canShowEnglish);
                     Checkbox($"###{surface}ShowEnglish", preference.ShowEnglish,
                         value => preference.ShowEnglish = value);
                     ImGui.EndDisabled();

@@ -123,4 +123,31 @@ public static class ComponentPresets
 
         return shared;
     }
+
+    /// <summary>
+    /// True when the <c>Show English</c> toggle has an active effect for <paramref name="surface"/>.
+    /// Disabled when the surface does not support bilingual names, translation is off, the surface
+    /// resolves to Off (including page-only surfaces when game pages are off), or every-sheet raw
+    /// override is active.
+    /// </summary>
+    public static bool CanShowEnglish(Configuration configuration, TranslationSurface surface)
+    {
+        var descriptor = SurfaceRegistry.For(surface);
+        if (!descriptor.SupportsShowEnglish || !configuration.Enabled || configuration.PageAllSheets)
+            return false;
+
+        var mode = configuration.SurfaceSettingsFor(surface).Mode;
+        if (mode == DisplayMode.Off)
+            return false;
+
+        if (mode == DisplayMode.NativePage && !configuration.NativeUiEnabled)
+            return descriptor.SupportsInGameText || descriptor.SupportsOverlay;
+
+        if (mode == DisplayMode.Auto)
+            return (descriptor.SupportsPage && configuration.NativeUiEnabled)
+                   || descriptor.SupportsInGameText
+                   || descriptor.SupportsOverlay;
+
+        return true;
+    }
 }
