@@ -158,14 +158,20 @@ public class NativeUiPolicyTests
     public void SurfaceForMapsEveryPageComponent()
     {
         Assert.Equal(TranslationSurface.Talk, NativeUiPolicy.SurfaceFor(NativeComponent.Talk));
+        Assert.Equal(TranslationSurface.Subtitle, NativeUiPolicy.SurfaceFor(NativeComponent.Subtitles));
         Assert.Equal(TranslationSurface.Selection, NativeUiPolicy.SurfaceFor(NativeComponent.Selection));
         Assert.Equal(TranslationSurface.BattleTalk, NativeUiPolicy.SurfaceFor(NativeComponent.BattleTalk));
         Assert.Equal(TranslationSurface.ChatBubbles, NativeUiPolicy.SurfaceFor(NativeComponent.ChatBubbles));
+        Assert.Equal(TranslationSurface.Quests, NativeUiPolicy.SurfaceFor(NativeComponent.Quests));
         Assert.Equal(TranslationSurface.Nameplates, NativeUiPolicy.SurfaceFor(NativeComponent.Names));
         Assert.Equal(TranslationSurface.Items, NativeUiPolicy.SurfaceFor(NativeComponent.Items));
         Assert.Equal(TranslationSurface.Actions, NativeUiPolicy.SurfaceFor(NativeComponent.Actions));
         Assert.Equal(TranslationSurface.Map, NativeUiPolicy.SurfaceFor(NativeComponent.Map));
         Assert.Equal(TranslationSurface.Menus, NativeUiPolicy.SurfaceFor(NativeComponent.Menus));
+        Assert.Equal(TranslationSurface.Duties, NativeUiPolicy.SurfaceFor(NativeComponent.Duties));
+        Assert.Equal(TranslationSurface.ChatLog, NativeUiPolicy.SurfaceFor(NativeComponent.ChatLog));
+        Assert.Equal(TranslationSurface.Social, NativeUiPolicy.SurfaceFor(NativeComponent.Social));
+        Assert.Equal(TranslationSurface.Others, NativeUiPolicy.SurfaceFor(NativeComponent.Others));
     }
 
     [Fact]
@@ -195,20 +201,23 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void StoryPolicyCanTurnAConfiguredTalkPageOff()
+    public void StoryPolicyGatesAutoTalkPageWhileExplicitNativePageStaysOn()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var autoConfig = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-        });
+            StoryPages = StoryPagePolicy.All,
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.Auto },
+        };
 
-        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Talk));
+        Assert.True(NativeUiPolicy.PageRequested(autoConfig, NativeComponent.Talk));
 
-        configuration.StoryPages = StoryPagePolicy.None;
+        autoConfig.StoryPages = StoryPagePolicy.None;
+        Assert.False(NativeUiPolicy.PageRequested(autoConfig, NativeComponent.Talk));
 
-        Assert.False(NativeUiPolicy.PageRequested(configuration, NativeComponent.Talk));
+        autoConfig.TalkSettings.Mode = DisplayMode.NativePage;
+        Assert.True(NativeUiPolicy.PageRequested(autoConfig, NativeComponent.Talk));
     }
 
     [Fact]
@@ -284,10 +293,67 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void EveryComponentHasAPrimarySheet()
+    public void EveryDedicatedComponentHasAPrimarySheet()
         => Assert.All(
-            Enum.GetValues<NativeComponent>(),
+            Enum.GetValues<NativeComponent>().Where(static c => c != NativeComponent.Others),
             component => Assert.False(string.IsNullOrEmpty(NativeUiPolicy.PrimarySheet(component))));
+
+    [Fact]
+    public void UsesRaw_UsesRawWhenShowEnglishIsOffOrRuleIsNotBilingual()
+    {
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+        };
+        configuration.ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true };
+        var itemRule = NativeUiPolicy.RuleFor("Item")!;
+        Assert.False(NativeUiPolicy.UsesRaw(itemRule, configuration));
+
+        configuration.ItemNameSettings.ShowEnglish = false;
+        Assert.True(NativeUiPolicy.UsesRaw(itemRule, configuration));
+        Assert.True(NativeUiPolicy.UsesRaw(NativeUiPolicy.RuleFor("DefaultTalk")!, configuration));
+    }
+
+    [Fact]
+    public void SubtitlesClaimCutsceneScriptsAndMovieSubtitle()
+    {
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+        };
+        configuration.SubtitleSettings.Mode = DisplayMode.NativePage;
+
+        Assert.Contains(NativeComponent.Subtitles, NativeUiPolicy.ScriptOwnersFor("cut_scene/060/VoiceMan_06000"));
+        Assert.Contains(NativeComponent.Subtitles, NativeUiPolicy.ScriptComponents(configuration));
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Subtitles]);
+        try
+        {
+            Assert.True(NativeUiPolicy.Claims(configuration, NativeComponent.Subtitles));
+            Assert.Equal(DisplayMode.NativePage, NativeUiPolicy.ModeFor(configuration, TranslationSurface.Subtitle));
+        }
+        finally
+        {
+            NativeUiRuntime.Serving = false;
+            NativeUiRuntime.SetServed(null);
+        }
+    }
+
+    [Fact]
+    public void CategoriesContainAll15SurfacesWithoutDuplicates()
+    {
+        var story = SurfaceRegistry.InCategory(SurfaceCategory.StoryDialogue);
+        var names = SurfaceRegistry.InCategory(SurfaceCategory.NamesWorld);
+        var ui = SurfaceRegistry.InCategory(SurfaceCategory.UiSystems);
+
+        Assert.Equal(6, story.Count);
+        Assert.Equal(4, names.Count);
+        Assert.Equal(5, ui.Count);
+        Assert.Equal(15, story.Concat(names).Concat(ui).Select(d => d.Surface).Distinct().Count());
+    }
 
     [Fact]
     public void TalkScriptRulesSkipTheTextKeyColumn()
@@ -559,5 +625,20 @@ public class NativeTalkPageCoverageTests
 
         Assert.Equal(NativeSheetCatalog.ScriptRoots.Count, scriptRules.Count);
         Assert.All(scriptRules, rule => Assert.Contains(NativeComponent.Talk, rule.Components));
+    }
+
+    [Fact]
+    public void All15ComponentsOnUsesRawForNonBilingualAndAllowsOthers()
+    {
+        var configuration = new Configuration { Enabled = true };
+        configuration.EnableEveryComponent();
+
+        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Others));
+        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Subtitles));
+        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Quests));
+        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Duties));
+        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.ChatLog));
+        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Social));
+        Assert.True(NativeUiPolicy.UsesRawComponents(configuration));
     }
 }

@@ -9,9 +9,6 @@ public sealed partial class ConfigWindow
     private static readonly DisplayMode[] PageStoryModes =
         [DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText, DisplayMode.Overlay];
 
-    private static readonly DisplayMode[] SubtitleModes =
-        [DisplayMode.Off, DisplayMode.InGameText, DisplayMode.Overlay];
-
     private static readonly DisplayMode[] PageOrTextModes =
         [DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText];
 
@@ -25,11 +22,16 @@ public sealed partial class ConfigWindow
         TranslationSurface.ChatBubbles,
         TranslationSurface.BattleTalk,
         TranslationSurface.Selection,
+        TranslationSurface.Quests,
         TranslationSurface.Nameplates,
         TranslationSurface.Items,
         TranslationSurface.Actions,
         TranslationSurface.Map,
         TranslationSurface.Menus,
+        TranslationSurface.Duties,
+        TranslationSurface.ChatLog,
+        TranslationSurface.Social,
+        TranslationSurface.Others,
     ];
 
     private void DrawComponentsTab()
@@ -232,7 +234,7 @@ public sealed partial class ConfigWindow
         => surface switch
         {
             TranslationSurface.Talk => PageStoryModes,
-            TranslationSurface.Subtitle => SubtitleModes,
+            TranslationSurface.Subtitle => PageStoryModes,
             TranslationSurface.ChatBubbles => PageOrTextModes,
             TranslationSurface.BattleTalk => PageOrTextModes,
             TranslationSurface.Selection => PageOrTextModes,

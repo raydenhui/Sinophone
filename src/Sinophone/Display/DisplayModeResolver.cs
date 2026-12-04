@@ -25,9 +25,9 @@ public static class DisplayModeResolver
 
         if (preference.Mode == DisplayMode.NativePage)
         {
-            return pageAllowed && pageServed
+            return descriptor.SupportsPage && pageServed
                 ? new DisplayDecision(DisplayMode.NativePage, "explicit page")
-                : Fallback(descriptor, pageAllowed && pageServed, fontAvailable, "page unavailable");
+                : Fallback(descriptor, descriptor.SupportsPage && pageServed, fontAvailable, "page unavailable");
         }
 
         if (preference.Mode == DisplayMode.InGameText)

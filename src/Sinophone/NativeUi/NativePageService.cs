@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 11;
+    private const int FormatVersion = 12;
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -208,7 +208,7 @@ public sealed class NativePageService : IDisposable
             return;
 
         var rules = NativeUiPolicy.EnabledRules(_configuration);
-        if (rules.Count == 0)
+        if (rules.Count == 0 && !NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others))
         {
             Stop("No native component is enabled.");
             return;
@@ -300,7 +300,7 @@ public sealed class NativePageService : IDisposable
 
         _rawStore.Poll(GameVersion());
         var rules = NativeUiPolicy.EnabledRules(_configuration);
-        if (rules.Count == 0)
+        if (rules.Count == 0 && !NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others))
             return;
 
         var hash = _packStore.HashOfFile();
@@ -505,16 +505,15 @@ public sealed class NativePageService : IDisposable
             var mergedSheet = NativeSheetFallback.Merge(rawSheet, fallbackSheet, ConvertFallback);
             var sheet = mergedSheet is null ? null : NativeSheetFilter.Filter(mergedSheet, rule.Columns);
 
-            // Chinese-only components use the exact page bytes from ixion. Bilingual short
-            // names stay on the text builder, where the target English cell is available.
-            if (NativeUiPolicy.UsesRaw(rule))
+            // Serve exact raw EXD bytes whenever the rule does not need bilingual English text.
+            if (NativeUiPolicy.UsesRaw(rule, _configuration))
             {
                 var primaryRawCompatible = rawSource is not null
                                            && rawSource.TryGetSchema(rule.Sheet, out var sourceSchema)
-                                           && NativeRawPageSource.Compatible(schema, sourceSchema);
+                                           && NativeRawPageSource.CompatibleLayout(schema, sourceSchema);
                 var fallbackRawCompatible = fallbackRawSource is not null
                                             && fallbackRawSource.TryGetSchema(rule.Sheet, out var fallbackSchema)
-                                            && NativeRawPageSource.Compatible(schema, fallbackSchema);
+                                            && NativeRawPageSource.CompatibleLayout(schema, fallbackSchema);
 
                 if (primaryRawCompatible || fallbackRawCompatible)
                 {
@@ -621,9 +620,9 @@ public sealed class NativePageService : IDisposable
             rulePages.Add((rule, writtenPaths));
         }
 
-        // The experiment switch serves every sheet the game has, from the raw source, with no
-        // component and no column rule. It answers one question: does a page this plugin hands
-        // the game reach the client at all? Keep it out of the normal path.
+        // Also cover any localized script sheets or unassigned sheets from the raw source so turning
+        // on all components matches PageAllSheets without relying on the test switch.
+        var otherSheetsWritten = 0;
         if (_configuration.PageAllSheets && (rawSource is not null || fallbackRawSource is not null))
         {
             var all = PrepareEverySheet(
@@ -643,12 +642,39 @@ public sealed class NativePageService : IDisposable
                 all.Sheets,
                 all.Pages);
         }
+        else if (rawSource is not null || fallbackRawSource is not null)
+        {
+            var extra = PrepareExtraRawSheets(
+                cache,
+                language,
+                rawSource,
+                fallbackRawSource,
+                ConvertFallback,
+                token,
+                skipped,
+                written,
+                servedSheets,
+                completeSheets,
+                changedSheets,
+                rulePages);
+            otherSheetsWritten = extra.OtherSheets;
+            if (extra.ScriptSheets > 0 || extra.OtherSheets > 0)
+            {
+                _log.Info(
+                    "Native pages: extra raw pass wrote {ScriptSheets} script sheet(s) and {OtherSheets} other sheet(s).",
+                    extra.ScriptSheets,
+                    extra.OtherSheets);
+            }
+        }
 
         var served = Enum.GetValues<NativeComponent>()
-            .Where(component => NativeUiPolicy.IsComponentEnabled(_configuration, component)
-                                && servedSheets.Contains(NativeUiPolicy.PrimarySheet(component))
-                                && completeSheets.Contains(NativeUiPolicy.PrimarySheet(component))
-                                && changedSheets.Contains(NativeUiPolicy.PrimarySheet(component)))
+            .Where(component => IsComponentServed(
+                component,
+                _configuration,
+                servedSheets,
+                completeSheets,
+                changedSheets,
+                otherSheetsWritten))
             .ToArray();
 
         // Keep pages only for a component the handler is about to stop for. Any other page
@@ -720,11 +746,35 @@ public sealed class NativePageService : IDisposable
            || entry.EndsWith(" missing", StringComparison.Ordinal)
            || entry.EndsWith(" carries other rows", StringComparison.Ordinal);
 
+    private static bool IsComponentServed(
+        NativeComponent component,
+        Configuration configuration,
+        HashSet<string> servedSheets,
+        HashSet<string> completeSheets,
+        HashSet<string> changedSheets,
+        int otherSheetsWritten)
+    {
+        if (!NativeUiPolicy.IsComponentEnabled(configuration, component))
+            return false;
+
+        if (component == NativeComponent.Others)
+            return otherSheetsWritten > 0;
+
+        var primary = NativeUiPolicy.PrimarySheet(component);
+        if (servedSheets.Contains(primary)
+            && completeSheets.Contains(primary)
+            && changedSheets.Contains(primary))
+        {
+            return true;
+        }
+
+        return component == NativeComponent.Subtitles
+               && servedSheets.Any(static sheet => sheet.StartsWith("cut_scene/", StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>
-    /// Writes every page the game can read from the exact raw source, under the game's own page
-    /// names. The game then shows the Chinese data everywhere, which is what the Chinese client
-    /// does. A sheet whose raw EXH does not match the game's EXH is skipped: a page with another
-    /// layout is worse than English.
+    /// Writes every localized sheet the game can read from the exact raw source, under the game's
+    /// own page names. A sheet whose raw EXH does not match the game's EXH is skipped.
     /// </summary>
     private (int Sheets, int Pages) PrepareEverySheet(
         NativePageCache cache,
@@ -746,127 +796,221 @@ public sealed class NativePageService : IDisposable
         {
             token.ThrowIfCancellationRequested();
 
-            var exh = _dataManager.GameData.GetFile($"exd/{name}.exh");
-            if (exh is null)
-                continue;
-
-            ExhSchema schema;
-            try
+            if (!PrepareRawSheetFromSource(
+                    name, cache, language, raw, fallbackRaw, convertFallback,
+                    token, skipped, written, servedSheets, completeSheets, changedSheets,
+                    out var sheetPages, out _))
             {
-                schema = ExhSchema.Parse(exh.Data);
-            }
-            catch (NativeFormatException ex)
-            {
-                skipped.Add($"{name}: {ex.Message}");
                 continue;
             }
-
-            // Skip binary/identifier-only sheets with no localized strings.
-            if (!schema.HasLanguages || schema.StringColumns.Length == 0)
-                continue;
-
-            // The two clients split some sheets into different pages, so the page table is not
-            // part of the layout here. The row layout is, and a page the source does not have
-            // stays unserved because TryRead looks it up by the game's own start id.
-            var primaryOk = raw is not null
-                            && raw.TryGetSchema(name, out var primarySchema)
-                            && NativeRawPageSource.CompatibleLayout(schema, primarySchema);
-            var fallbackOk = fallbackRaw is not null
-                             && fallbackRaw.TryGetSchema(name, out var fallbackSchema)
-                             && NativeRawPageSource.CompatibleLayout(schema, fallbackSchema);
-
-            if (!primaryOk && !fallbackOk)
-            {
-                skipped.Add($"{name}: raw row layout differs");
-                continue;
-            }
-
-            var suffix = schema.PageSuffix(language);
-            var sheetPaths = new List<string>();
-            var complete = true;
-            var filledCells = 0;
-            var addedRows = 0;
-            foreach (var page in schema.Pages)
-            {
-                token.ThrowIfCancellationRequested();
-                byte[]? data = null;
-
-                if (primaryOk
-                    && raw!.TryRead(name, page.StartId, out var primaryBytes)
-                    && NativeRawPageSource.CarriesExpectedRows(primaryBytes, page))
-                {
-                    data = primaryBytes;
-                    if (fallbackOk && fallbackRaw!.TryRead(name, page.StartId, out var fbBytes))
-                    {
-                        var mergedFb = ExdPageBuilder.MergeFallbackRaw(data, fbBytes, schema, convertFallback);
-                        if (mergedFb.Error is null)
-                            data = mergedFb.Data;
-                    }
-                }
-                else if (fallbackOk
-                         && fallbackRaw!.TryRead(name, page.StartId, out var fbOnlyBytes)
-                         && NativeRawPageSource.CarriesExpectedRows(fbOnlyBytes, page))
-                {
-                    var converted = ExdPageBuilder.ConvertRawPage(fbOnlyBytes, schema, convertFallback);
-                    data = converted.Error is null ? converted.Data : fbOnlyBytes;
-                }
-
-                if (data is null)
-                {
-                    // A sheet is served whole or not at all. A missing page must not leave the
-                    // rest of the sheet in the cache.
-                    skipped.Add($"{name}: raw page {page.StartId} missing");
-                    complete = false;
-                    break;
-                }
-
-                var path = $"exd/{name}_{page.StartId}{suffix}.exd";
-                var merged = FillEmptyCellsFromGame(path, schema, page, data, skipped);
-                filledCells += merged.PatchedCells;
-                addedRows += merged.AddedRows;
-                if (cache.Write(path, merged.Data))
-                    sheetPaths.Add(path);
-            }
-
-            if (!complete)
-            {
-                // A sheet is served whole or not at all: half a set leaves the game reading pages
-                // from two different data versions.
-                foreach (var path in sheetPaths)
-                {
-                    cache.Delete(path);
-                    written.Remove(path);
-                }
-
-                continue;
-            }
-
-            if (sheetPaths.Count == 0)
-                continue;
-
-            if (filledCells > 0 || addedRows > 0)
-            {
-                _log.Info(
-                    "Native pages: {Sheet} took {Rows} row(s) and filled {Cells} cell(s) from the live page.",
-                    name,
-                    addedRows,
-                    filledCells);
-            }
-
-            foreach (var path in sheetPaths)
-                written[path] = name;
-
-            servedSheets.Add(name);
-            completeSheets.Add(name);
-            changedSheets.Add(name);
-
-            var sheetPages = sheetPaths.Count;
 
             sheets++;
             pages += sheetPages;
         }
 
         return (sheets, pages);
+    }
+
+    /// <summary>
+    /// Prepares any localized script sheets missing from the text pack and any localized sheets
+    /// not assigned to a dedicated component when <see cref="NativeComponent.Others"/> is enabled.
+    /// </summary>
+    private (int ScriptSheets, int OtherSheets) PrepareExtraRawSheets(
+        NativePageCache cache,
+        string language,
+        NativeRawPageSource? raw,
+        NativeRawPageSource? fallbackRaw,
+        Func<string, string> convertFallback,
+        CancellationToken token,
+        List<string> skipped,
+        Dictionary<string, string> written,
+        HashSet<string> servedSheets,
+        HashSet<string> completeSheets,
+        HashSet<string> changedSheets,
+        List<(NativeSheetRule Rule, List<string> Paths)> rulePages)
+    {
+        var othersEnabled = NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others);
+        var scriptSheets = 0;
+        var otherSheets = 0;
+
+        foreach (var name in _dataManager.GameData.Excel.SheetNames)
+        {
+            token.ThrowIfCancellationRequested();
+
+            if (servedSheets.Contains(name))
+                continue;
+
+            var isScript = NativeSheetCatalog.IsScriptSheet(name);
+            NativeComponent[] owners;
+            if (isScript)
+            {
+                owners = NativeUiPolicy.ScriptOwnersFor(name)
+                    .Where(component => NativeUiPolicy.IsComponentEnabled(_configuration, component))
+                    .ToArray();
+                if (owners.Length == 0)
+                    continue;
+            }
+            else
+            {
+                if (!othersEnabled || NativeUiPolicy.RuleFor(name) is not null)
+                    continue;
+
+                owners = [NativeComponent.Others];
+            }
+
+            if (!PrepareRawSheetFromSource(
+                    name, cache, language, raw, fallbackRaw, convertFallback,
+                    token, skipped, written, servedSheets, completeSheets, changedSheets,
+                    out _, out var sheetPaths))
+            {
+                continue;
+            }
+
+            rulePages.Add((new NativeSheetRule(name, owners, [], false), sheetPaths));
+            if (isScript)
+                scriptSheets++;
+            else
+                otherSheets++;
+        }
+
+        return (scriptSheets, otherSheets);
+    }
+
+    private bool PrepareRawSheetFromSource(
+        string name,
+        NativePageCache cache,
+        string language,
+        NativeRawPageSource? raw,
+        NativeRawPageSource? fallbackRaw,
+        Func<string, string> convertFallback,
+        CancellationToken token,
+        List<string> skipped,
+        Dictionary<string, string> written,
+        HashSet<string> servedSheets,
+        HashSet<string> completeSheets,
+        HashSet<string> changedSheets,
+        out int pageCount,
+        out List<string> sheetPaths)
+    {
+        pageCount = 0;
+        sheetPaths = [];
+
+        var exh = _dataManager.GameData.GetFile($"exd/{name}.exh");
+        if (exh is null)
+            return false;
+
+        ExhSchema schema;
+        try
+        {
+            schema = ExhSchema.Parse(exh.Data);
+        }
+        catch (NativeFormatException ex)
+        {
+            skipped.Add($"{name}: {ex.Message}");
+            return false;
+        }
+
+        // Skip binary/identifier-only sheets with no localized strings.
+        if (!schema.HasLanguages || schema.StringColumns.Length == 0)
+            return false;
+
+        // The two clients split some sheets into different pages, so the page table is not
+        // part of the layout here. The row layout is, and a page the source does not have
+        // stays unserved because TryRead looks it up by the game's own start id.
+        var primaryOk = raw is not null
+                        && raw.TryGetSchema(name, out var primarySchema)
+                        && NativeRawPageSource.CompatibleLayout(schema, primarySchema);
+        var fallbackOk = fallbackRaw is not null
+                         && fallbackRaw.TryGetSchema(name, out var fallbackSchema)
+                         && NativeRawPageSource.CompatibleLayout(schema, fallbackSchema);
+
+        if (!primaryOk && !fallbackOk)
+        {
+            skipped.Add($"{name}: raw row layout differs");
+            return false;
+        }
+
+        var suffix = schema.PageSuffix(language);
+        var complete = true;
+        var filledCells = 0;
+        var addedRows = 0;
+        foreach (var page in schema.Pages)
+        {
+            token.ThrowIfCancellationRequested();
+            byte[]? data = null;
+
+            if (primaryOk
+                && raw!.TryRead(name, page.StartId, out var primaryBytes)
+                && NativeRawPageSource.CarriesExpectedRows(primaryBytes, page))
+            {
+                data = primaryBytes;
+                if (fallbackOk && fallbackRaw!.TryRead(name, page.StartId, out var fbBytes))
+                {
+                    var mergedFb = ExdPageBuilder.MergeFallbackRaw(data, fbBytes, schema, convertFallback);
+                    if (mergedFb.Error is null)
+                        data = mergedFb.Data;
+                }
+            }
+            else if (fallbackOk
+                     && fallbackRaw!.TryRead(name, page.StartId, out var fbOnlyBytes)
+                     && NativeRawPageSource.CarriesExpectedRows(fbOnlyBytes, page))
+            {
+                var converted = ExdPageBuilder.ConvertRawPage(fbOnlyBytes, schema, convertFallback);
+                data = converted.Error is null ? converted.Data : fbOnlyBytes;
+            }
+
+            if (data is null)
+            {
+                // A sheet is served whole or not at all. A missing page must not leave the
+                // rest of the sheet in the cache.
+                skipped.Add($"{name}: raw page {page.StartId} missing");
+                complete = false;
+                break;
+            }
+
+            var path = $"exd/{name}_{page.StartId}{suffix}.exd";
+            var merged = FillEmptyCellsFromGame(path, schema, page, data, skipped);
+            filledCells += merged.PatchedCells;
+            addedRows += merged.AddedRows;
+            if (cache.Write(path, merged.Data))
+                sheetPaths.Add(path);
+        }
+
+        if (!complete)
+        {
+            // A sheet is served whole or not at all: half a set leaves the game reading pages
+            // from two different data versions.
+            foreach (var path in sheetPaths)
+            {
+                cache.Delete(path);
+                written.Remove(path);
+            }
+
+            sheetPaths.Clear();
+            return false;
+        }
+
+        if (sheetPaths.Count == 0)
+            return false;
+
+        if (filledCells > 0 || addedRows > 0)
+        {
+            _log.Info(
+                "Native pages: {Sheet} took {Rows} row(s) and filled {Cells} cell(s) from the live page.",
+                name,
+                addedRows,
+                filledCells);
+        }
+
+        foreach (var path in sheetPaths)
+            written[path] = name;
+
+        servedSheets.Add(name);
+        completeSheets.Add(name);
+        changedSheets.Add(name);
+
+        pageCount = sheetPaths.Count;
+        return true;
     }
 
     /// <summary>
@@ -930,7 +1074,9 @@ public sealed class NativePageService : IDisposable
         foreach (var page in schema.Pages)
         {
             byte[]? data = null;
-            if (raw is not null && raw.TryRead(rule.Sheet, page.StartId, out var primaryBytes))
+            if (raw is not null
+                && raw.TryRead(rule.Sheet, page.StartId, out var primaryBytes)
+                && NativeRawPageSource.CarriesExpectedRows(primaryBytes, page))
             {
                 data = primaryBytes;
                 if (fallbackRaw is not null && fallbackRaw.TryRead(rule.Sheet, page.StartId, out var fbBytes))
@@ -940,7 +1086,9 @@ public sealed class NativePageService : IDisposable
                         data = mergedFb.Data;
                 }
             }
-            else if (fallbackRaw is not null && fallbackRaw.TryRead(rule.Sheet, page.StartId, out var fbOnlyBytes))
+            else if (fallbackRaw is not null
+                     && fallbackRaw.TryRead(rule.Sheet, page.StartId, out var fbOnlyBytes)
+                     && NativeRawPageSource.CarriesExpectedRows(fbOnlyBytes, page))
             {
                 var converted = ExdPageBuilder.ConvertRawPage(fbOnlyBytes, schema, convertFallback);
                 data = converted.Error is null ? converted.Data : fbOnlyBytes;
@@ -1288,6 +1436,7 @@ public sealed class NativePageService : IDisposable
             : string.Empty;
 
         var allPart = _configuration.PageAllSheets ? "|all:1" : string.Empty;
+        var othersPart = NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others) ? "|others:1" : string.Empty;
 
         var fallbackPart = _configuration.UseFallbackVariant
             ? "|fallback:" + (fallbackHash ?? _packStore.FallbackHash)
@@ -1298,6 +1447,7 @@ public sealed class NativePageService : IDisposable
                + rawPart
                + fallbackRawPart
                + allPart
+               + othersPart
                + fallbackPart
                + "|conversion:" + _configuration.Conversion
                + "|language:" + _dataManager.Language;

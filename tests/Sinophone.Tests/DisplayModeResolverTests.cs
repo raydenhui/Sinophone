@@ -59,6 +59,9 @@ public class DisplayModeResolverTests
 
         Assert.Equal(DisplayMode.InGameText, Resolve(compatibility, TranslationSurface.Selection, pageServed: true).Mode);
         Assert.Equal(DisplayMode.NativePage, Resolve(compatibility, TranslationSurface.Selection, pageServed: true, sensitivePages: true).Mode);
+
+        compatibility.SelectionSettings.Mode = DisplayMode.NativePage;
+        Assert.Equal(DisplayMode.NativePage, Resolve(compatibility, TranslationSurface.Selection, pageServed: true, sensitivePages: false).Mode);
     }
 
     [Fact]
@@ -175,7 +178,7 @@ public class DisplayModeResolverEdgeTests
     }
 
     [Fact]
-    public void SubtitleNeverUsesAPage()
+    public void SubtitleCanUseNativePageWhenEnabled()
     {
         var configuration = new Configuration
         {
@@ -183,7 +186,8 @@ public class DisplayModeResolverEdgeTests
             SubtitleSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
         };
 
-        Assert.Equal(DisplayMode.InGameText, Resolve(configuration, TranslationSurface.Subtitle, pageServed: true).Mode);
+        Assert.Equal(DisplayMode.NativePage, Resolve(configuration, TranslationSurface.Subtitle, pageServed: true).Mode);
+        Assert.Equal(DisplayMode.InGameText, Resolve(configuration, TranslationSurface.Subtitle, pageServed: false).Mode);
     }
 
     [Fact]

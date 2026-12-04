@@ -50,6 +50,11 @@ internal readonly record struct SettingsSnapshot(
     DisplayMode ActionsMode,
     DisplayMode MapMode,
     DisplayMode MenusMode,
+    DisplayMode QuestsMode,
+    DisplayMode DutiesMode,
+    DisplayMode ChatLogMode,
+    DisplayMode SocialMode,
+    DisplayMode OthersMode,
     bool NameplatesShowEnglish,
     bool ItemsShowEnglish,
     bool ActionsShowEnglish,
@@ -94,6 +99,11 @@ internal readonly record struct SettingsSnapshot(
         configuration.SurfaceSettingsFor(TranslationSurface.Actions).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Map).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Menus).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Quests).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Duties).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.ChatLog).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Social).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.Others).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish,
         configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish,
         configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish,
@@ -127,6 +137,7 @@ internal readonly record struct SettingsSnapshot(
                                   || PageAllSheets != previous.PageAllSheets
                                   || ((NativeUiEnabled || PageAllSheets) && UseFallbackVariant != previous.UseFallbackVariant)
                                   || IsPageMode(TalkMode) != previous.IsPageMode(previous.TalkMode)
+                                  || IsPageMode(SubtitleMode) != previous.IsPageMode(previous.SubtitleMode)
                                   || IsPageMode(BattleTalkMode) != previous.IsPageMode(previous.BattleTalkMode)
                                   || IsPageMode(ChatBubblesMode) != previous.IsPageMode(previous.ChatBubblesMode)
                                   || IsPageMode(SelectionMode) != previous.IsPageMode(previous.SelectionMode)
@@ -135,6 +146,11 @@ internal readonly record struct SettingsSnapshot(
                                   || IsPageMode(ActionsMode) != previous.IsPageMode(previous.ActionsMode)
                                   || IsPageMode(MapMode) != previous.IsPageMode(previous.MapMode)
                                   || IsPageMode(MenusMode) != previous.IsPageMode(previous.MenusMode)
+                                  || IsPageMode(QuestsMode) != previous.IsPageMode(previous.QuestsMode)
+                                  || IsPageMode(DutiesMode) != previous.IsPageMode(previous.DutiesMode)
+                                  || IsPageMode(ChatLogMode) != previous.IsPageMode(previous.ChatLogMode)
+                                  || IsPageMode(SocialMode) != previous.IsPageMode(previous.SocialMode)
+                                  || IsPageMode(OthersMode) != previous.IsPageMode(previous.OthersMode)
                                   || (IsPageMode(NameplatesMode) && NameplatesShowEnglish != previous.NameplatesShowEnglish)
                                   || (IsPageMode(ItemsMode) && ItemsShowEnglish != previous.ItemsShowEnglish)
                                   || (IsPageMode(ActionsMode) && ActionsShowEnglish != previous.ActionsShowEnglish)
