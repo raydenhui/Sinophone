@@ -74,6 +74,13 @@ public sealed class ExhSchema
     public bool IsLanguageAgnostic => Languages.Length == 1 && Languages[0] == 0;
 
     /// <summary>
+    /// True when the sheet carries localized language variants rather than only <c>none</c>.
+    /// Non-localized sheets contain binary data or internal identifiers and are skipped by
+    /// every-sheet raw preparation.
+    /// </summary>
+    public bool HasLanguages => Languages.Length > 0 && !IsLanguageAgnostic;
+
+    /// <summary>
     /// The suffix the game puts after the page's first row id: empty for a language-agnostic
     /// sheet, otherwise <c>_&lt;language&gt;</c>.
     /// </summary>
