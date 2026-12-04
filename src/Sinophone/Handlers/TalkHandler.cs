@@ -483,9 +483,8 @@ public sealed class TalkHandler : IDisposable
     /// True when the Chinese is left in the caller's values, so the game's log and other readers
     /// see the translation instead of the English line.
     /// </summary>
-    internal static bool SharesTranslation(Configuration configuration)
-        => NativeUiPolicy.ModeFor(configuration, TranslationSurface.Talk) == DisplayMode.InGameText
-           && configuration.NativeTextSharesTranslation;
+    // Always restore English so other plugins and tools reading Talk keep the original text.
+    internal static bool SharesTranslation(Configuration configuration) => false;
 
     /// <summary>
     /// Wraps the Chinese line to the width of the Talk text area before the game lays it out.

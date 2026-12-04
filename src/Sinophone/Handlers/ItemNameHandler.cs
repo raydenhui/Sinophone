@@ -37,8 +37,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private const ulong CollectibleOffset = 500_000;
 
     /// <summary>
-    /// Ids from here up are event items, which live in another sheet and are not
-    /// translated yet.
+    /// Ids from here up are event items, which live in the EventItem sheet.
     /// </summary>
     private const ulong EventItemStart = 2_000_000;
 
@@ -56,6 +55,12 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     /// <summary>The tooltip name node this handler changed, or 0 when it changed none.</summary>
     private nint _tooltipNode;
+
+    /// <summary>
+    /// Formatted tooltip name kept across draw frames, because PostDraw restores the
+    /// game's English text and PreDraw writes the Chinese text back before the next draw.
+    /// </summary>
+    private string? _pendingTooltipText;
 
     /// <summary>Lines the current tooltip name uses. Two when both languages do not fit on one.</summary>
     private int _tooltipLines = 1;
@@ -89,6 +94,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _addonLifecycle.RegisterListener(AddonEvent.PostSetup, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PreDraw, ItemDetailAddon, _onAddonEvent);
+        _addonLifecycle.RegisterListener(AddonEvent.PostDraw, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostHide, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, ItemDetailAddon, _onAddonEvent);
     }
@@ -127,6 +133,14 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
+        if (eventType == AddonEvent.PostDraw)
+        {
+            // Restore the original English text after drawing so other plugins reading the
+            // tooltip between frames always see the game's own item name.
+            TryRestoreAfterDraw();
+            return;
+        }
+
         if (eventType is AddonEvent.PostHide or AddonEvent.PreFinalize)
         {
             ForgetTooltip();
@@ -147,14 +161,18 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private void TryReapplyTooltip()
         => HookGuard.Run(_log, "Item name", ReapplyTooltip);
 
+    /// <summary>The post-draw restore, wrapped so a throw cannot reach the game's frame.</summary>
+    private void TryRestoreAfterDraw()
+        => HookGuard.Run(_log, "Item name", RestoreAfterDraw);
+
     /// <summary>
-    /// The tooltip writes its own name again while it is open, so a write from an addon
-    /// event lasts one frame. Runs on every tooltip draw, the same way the Talk window
-    /// keeps its line: matching text costs a byte compare and no allocation.
+    /// Writes the pending Chinese name back before draw. Restored English nodes on PostDraw
+    /// let other plugins read the original name between frames while the user still sees Chinese.
     /// </summary>
     private void ReapplyTooltip()
     {
         if (_tooltipNode == 0
+            || _pendingTooltipText is null
             || !_configuration.Enabled
             || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Items) != DisplayMode.InGameText)
         {
@@ -169,8 +187,19 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
-        _nativeWriter.ReapplyAt(ItemDetailAddon, _tooltipNode);
-        FitTooltipName(_tooltipNode);
+        if (_nativeWriter.WriteAt(ItemDetailAddon, _tooltipNode, _pendingTooltipText))
+            FitTooltipName(_tooltipNode);
+    }
+
+    private void RestoreAfterDraw()
+    {
+        if (_tooltipNode == 0)
+            return;
+
+        if (CurrentNameNode() == _tooltipNode)
+            _nativeWriter.RestoreAt(ItemDetailAddon, _tooltipNode);
+        else
+            ForgetTooltip();
     }
 
     private void Show(ulong hoveredItem)
@@ -182,22 +211,25 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
-        var itemId = GetBaseItemId(hoveredItem);
-        var englishName = GetEnglishName(itemId);
+        var parsed = ParseHoveredItem(hoveredItem);
+        var sheet = parsed?.Sheet ?? "Item";
+        var rowId = parsed?.RowId ?? 0;
+        var englishName = parsed is { } p ? GetEnglishName(p.Sheet, p.RowId) : null;
         var trace = _failures?.Begin(
             "item",
             nameof(ItemNameHandler),
-            string.IsNullOrEmpty(englishName) ? $"item {itemId}" : englishName);
-        trace?.Input("itemId", itemId.ToString());
+            string.IsNullOrEmpty(englishName) ? $"{sheet} {rowId}" : englishName);
+        trace?.Input("sheet", sheet);
+        trace?.Input("itemId", rowId.ToString());
 
-        var content = Resolve(_getStore(), itemId, englishName, trace);
+        var content = Resolve(_getStore(), sheet, rowId, englishName, trace);
 
         if (content is null)
         {
             trace?.Finish(FailureOutcome.Miss, "no-translation");
 
-            if (itemId != 0 && !string.IsNullOrEmpty(englishName))
-                _log.Debug("No Chinese name for item {ItemId} ({Name}).", itemId, englishName);
+            if (rowId != 0 && !string.IsNullOrEmpty(englishName))
+                _log.Debug("No Chinese name for item {Sheet} {ItemId} ({Name}).", sheet, rowId, englishName);
 
             HideAll();
             return;
@@ -253,6 +285,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return false;
 
         _tooltipNode = node;
+        _pendingTooltipText = text;
         FitTooltipName(node);
 
         var nameNode = (AtkTextNode*)node;
@@ -327,6 +360,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
             _nativeWriter.ForgetAt(ItemDetailAddon, _tooltipNode);
 
         _tooltipNode = 0;
+        _pendingTooltipText = null;
     }
 
     /// <summary>Drops the saved name without writing it back, for a tooltip that closed.</summary>
@@ -337,6 +371,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         _nativeWriter.ForgetAt(ItemDetailAddon, _tooltipNode);
         _tooltipNode = 0;
+        _pendingTooltipText = null;
     }
 
     private nint CurrentNameNode()
@@ -367,13 +402,32 @@ public sealed unsafe class ItemNameHandler : IDisposable
             : $"{chineseName} ({englishName})";
     }
 
-    private string? GetEnglishName(uint itemId)
+    private string? GetEnglishName(string sheet, uint rowId)
     {
-        if (itemId == 0)
+        if (rowId == 0)
             return null;
 
-        var item = _dataManager.GetExcelSheet<Item>().GetRowOrDefault(itemId);
-        return item?.Name.ExtractText();
+        if (sheet == "EventItem")
+            return _dataManager.GetExcelSheet<EventItem>().GetRowOrDefault(rowId)?.Singular.ExtractText();
+
+        return _dataManager.GetExcelSheet<Item>().GetRowOrDefault(rowId)?.Name.ExtractText();
+    }
+
+    /// <summary>
+    /// Parses the raw hovered id into its Lumina sheet and base row id. Event items keep their
+    /// un-offset ids starting at <see cref="EventItemStart"/>; normal items strip HQ and
+    /// collectible offsets.
+    /// </summary>
+    internal static (string Sheet, uint RowId)? ParseHoveredItem(ulong hoveredItem)
+    {
+        if (hoveredItem == 0)
+            return null;
+
+        if (hoveredItem >= EventItemStart)
+            return ("EventItem", (uint)hoveredItem);
+
+        var baseId = GetBaseItemId(hoveredItem);
+        return baseId == 0 ? null : ("Item", baseId);
     }
 
     /// <summary>
@@ -410,8 +464,16 @@ public sealed unsafe class ItemNameHandler : IDisposable
         uint itemId,
         string? englishName,
         FailureTrace? trace = null)
+        => Resolve(store, "Item", itemId, englishName, trace);
+
+    internal static ItemNameContent? Resolve(
+        TranslationStore? store,
+        string sheet,
+        uint rowId,
+        string? englishName,
+        FailureTrace? trace = null)
     {
-        if (store is null || itemId == 0)
+        if (store is null || rowId == 0)
         {
             trace?.Step("item", "no-store-or-id");
             return null;
@@ -419,7 +481,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         var shownEnglish = string.IsNullOrWhiteSpace(englishName) ? string.Empty : englishName;
 
-        if (store.TryGetNameById("Item", itemId, out var chineseName, trace))
+        if (store.TryGetNameById(sheet, rowId, out var chineseName, trace))
         {
             trace?.Step("item.id", "hit");
             return new ItemNameContent(chineseName, shownEnglish);
@@ -456,6 +518,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, ItemDetailAddon, _onAddonEvent);
+        _addonLifecycle.UnregisterListener(AddonEvent.PostDraw, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PostHide, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, ItemDetailAddon, _onAddonEvent);
 

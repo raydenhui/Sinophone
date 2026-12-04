@@ -1,4 +1,6 @@
 using Sinophone.Display;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Game.Gui.NamePlate;
 using Dalamud.Game.Text.SeStringHandling;
 using Sinophone.Diagnostics;
@@ -119,6 +121,12 @@ public sealed class NamePlateNameWriter
 
     private void UpdatePlates(IReadOnlyList<INamePlateUpdateHandler> handlers)
     {
+        var store = _getStore();
+        if (store is null)
+            return;
+
+        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish;
+
         foreach (var handler in handlers)
         {
             // Player names are chosen by the player and are never translated.
@@ -126,28 +134,69 @@ public sealed class NamePlateNameWriter
                 continue;
 
             var englishName = handler.Name.TextValue;
-            if (englishName.Length == 0)
-                continue;
+            if (englishName.Length > 0)
+            {
+                var (sheet, rowId) = IdentifyNameSource(handler.GameObject);
+                var chineseName = Translate(store, sheet, rowId, englishName);
+                if (chineseName is not null)
+                {
+                    var text = FormatNamePlateText(chineseName, englishName, showEnglish);
+                    handler.NameParts.Text = new SeStringBuilder().AddText(text).Build();
+                    _log.Debug("Native name: {English} -> {Chinese}.", englishName, text);
+                }
+            }
 
-            var chineseName = Translate(englishName);
-            if (chineseName is null)
-                continue;
-
-            var text = FormatNamePlateText(chineseName, englishName, _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish);
-            handler.NameParts.Text = new SeStringBuilder().AddText(text).Build();
-
-            _log.Debug("Native name: {English} -> {Chinese}.", englishName, text);
+            var englishTitle = handler.Title.TextValue;
+            if (englishTitle.Length > 0 && store.TryGetName(englishTitle, out var chineseTitle))
+            {
+                var titleText = FormatNamePlateText(chineseTitle, englishTitle, showEnglish);
+                handler.TitleParts.Text = new SeStringBuilder().AddText(titleText).Build();
+                _log.Debug("Native nameplate title: {English} -> {Chinese}.", englishTitle, titleText);
+            }
         }
     }
 
-    private string? Translate(string englishName)
+    internal static (string? Sheet, uint RowId) IdentifyNameSource(IGameObject? gameObject)
     {
-        var store = _getStore();
-        if (store is null)
-            return null;
+        if (gameObject is null)
+            return (null, 0);
 
+        return gameObject.ObjectKind switch
+        {
+            ObjectKind.BattleNpc when gameObject is IBattleNpc bnpc && bnpc.NameId != 0
+                => ("BNpcName", bnpc.NameId),
+            ObjectKind.EventNpc when gameObject.BaseId != 0
+                => ("ENpcResident", gameObject.BaseId),
+            ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte when gameObject.BaseId != 0
+                => ("EObjName", gameObject.BaseId),
+            _ => (null, 0),
+        };
+    }
+
+    internal static string? ResolveName(
+        TranslationStore store,
+        string? sheet,
+        uint rowId,
+        string englishName,
+        FailureTrace? trace = null)
+    {
+        if (sheet is not null && rowId != 0 && store.TryGetNameById(sheet, rowId, out var idName, trace))
+            return idName;
+
+        return store.TryGetName(englishName, out var textName, trace) ? textName : null;
+    }
+
+    private string? Translate(TranslationStore store, string? sheet, uint rowId, string englishName)
+    {
         var trace = _failures?.Begin("nameplate", nameof(NamePlateNameWriter), englishName);
-        if (!store.TryGetName(englishName, out var chineseName, trace))
+        if (sheet is not null && rowId != 0)
+        {
+            trace?.Input("sheet", sheet);
+            trace?.Input("row", rowId.ToString());
+        }
+
+        var chineseName = ResolveName(store, sheet, rowId, englishName, trace);
+        if (chineseName is null)
         {
             trace?.Finish(FailureOutcome.Miss, "no-translation");
             return null;
