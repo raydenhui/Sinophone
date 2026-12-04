@@ -41,6 +41,10 @@ if (-not (Test-Path -LiteralPath $Preset -PathType Leaf)) {
     throw "Preset not found: $Preset"
 }
 
+$FontEditor = (Resolve-Path -LiteralPath $FontEditor).Path
+$Preset = (Resolve-Path -LiteralPath $Preset).Path
+$Output = [System.IO.Path]::GetFullPath($Output)
+
 if (-not $PSCmdlet.ShouldProcess($Output, "Export the font pack with FontEditor")) {
     Stop-Transcript | Out-Null
     return

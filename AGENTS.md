@@ -58,8 +58,11 @@ archives, and `NativePageService` fills empty or non-Han cells from the fallback
 first and then the fallback native pack, converting fallback text to the selected script with
 OpenCC while leaving SeString macros untouched.
 
-Built-in font packs must stay within FFXIV's 7-atlas-texture limit (`FontPackFiles.MaxAtlasTextures
-= 7`) and include the `*_lobby` font mappings so title and lobby text render properly.
+Built-in font packs must stay within FFXIV's atlas texture limits (`FontPackFiles.MaxAtlasTextures
+= 7` for in-game `font1..7.tex`, and `FontPackFiles.MaxLobbyAtlasTextures = 6` for title/lobby
+`font_lobby1..6.tex`) and include the `*_lobby` font mappings so title and lobby text render
+properly. Packs without explicit `*_lobby` files automatically alias to lobby when their in-game
+set fits within 6 textures.
 
 Before researching a new game surface, read [docs/clientstructs.md](docs/clientstructs.md). It
 records the hooks already in use, the addon fields and node ids, the Lua text map, the dead ends,

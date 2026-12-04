@@ -203,6 +203,13 @@ public sealed class Plugin : IDalamudPlugin
             ClientState,
             Log);
 
+        // Install the built-in font redirect right after native pages so title/lobby font reads
+        // during boot are caught before handlers and windows finish constructing.
+        if (_fontReplacement.MigrateLegacySelection())
+            SaveConfiguration();
+
+        _fontReplacement.ApplyAtStartup(_configuration.Enabled);
+
         _fontManager = new FontManager(PluginInterface.UiBuilder, _configuration, _interfaceText, _log);
         _firstRunWindow = new FirstRunWindow(_configuration, _interfaceText, _fontManager, _log, ApplyFirstRunProfile);
         _overlay = new OverlayWindow(_configuration, _fontManager);
@@ -331,16 +338,6 @@ public sealed class Plugin : IDalamudPlugin
             _nativeTextWriter,
             Log,
             _failures);
-
-        // The built-in font replacement is a normal setting now. With the game's original font
-        // selected it installs nothing, so a release install pays nothing until the user adds a
-        // pack.
-        // The old single-path setting is moved into the pack list once, so an upgrade keeps
-        // the chosen font and no longer depends on the downloaded pack staying where it was.
-        if (_fontReplacement.MigrateLegacySelection())
-            SaveConfiguration();
-
-        _fontReplacement.ApplyAtStartup(_configuration.Enabled);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.

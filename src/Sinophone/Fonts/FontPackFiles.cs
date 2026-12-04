@@ -14,11 +14,18 @@ public static class FontPackFiles
     public const int MaxLocalPathLength = 260;
 
     /// <summary>
-    /// The highest numbered atlas texture the global client loads (<c>font1.tex</c>–<c>font7.tex</c>).
+    /// The highest numbered atlas texture the global client loads in-game (<c>font1.tex</c>–<c>font7.tex</c>).
     /// A pack that spills into <c>font8.tex</c> or higher leaves glyphs pointing at an unloaded
     /// texture slot and crashes <c>AtkFontAnalyzerRenderer</c>.
     /// </summary>
     public const int MaxAtlasTextures = 7;
+
+    /// <summary>
+    /// The highest numbered atlas texture the global client loads on the title screen and character
+    /// select lobby (<c>font_lobby1.tex</c>–<c>font_lobby6.tex</c>). Lobby fonts have one fewer
+    /// texture slot than in-game fonts.
+    /// </summary>
+    public const int MaxLobbyAtlasTextures = 6;
 
     /// <summary>
     /// Every font file the global client loads, in the order the font pack lists them.
@@ -81,9 +88,25 @@ public static class FontPackFiles
         if (normalized.EndsWith("_lobby.fdt", StringComparison.Ordinal))
             return true;
 
-        var atlasIndex = TryGetAtlasIndex(normalized);
-        return atlasIndex is >= 1 and <= MaxAtlasTextures;
+        var inGameAtlas = TryGetInGameAtlasIndex(normalized);
+        if (inGameAtlas is >= 1 and <= MaxAtlasTextures)
+            return true;
+
+        var lobbyAtlas = TryGetLobbyAtlasIndex(normalized);
+        return lobbyAtlas is >= 1 and <= MaxLobbyAtlasTextures;
     }
+
+    /// <summary>
+    /// Returns the 1-based atlas index for <c>common/font/font{N}.tex</c>, or null for any other path.
+    /// </summary>
+    public static int? TryGetInGameAtlasIndex(string gamePath)
+        => TryParseNumberedTexture(Normalize(gamePath), "common/font/font");
+
+    /// <summary>
+    /// Returns the 1-based atlas index for <c>common/font/font_lobby{N}.tex</c>, or null for any other path.
+    /// </summary>
+    public static int? TryGetLobbyAtlasIndex(string gamePath)
+        => TryParseNumberedTexture(Normalize(gamePath), "common/font/font_lobby");
 
     /// <summary>
     /// Returns the 1-based atlas index for <c>common/font/font{N}.tex</c> or
@@ -97,20 +120,138 @@ public static class FontPackFiles
     }
 
     /// <summary>
-    /// True when any path in <paramref name="gamePaths"/> references an atlas texture beyond
-    /// <see cref="MaxAtlasTextures"/>.
+    /// True when any path in <paramref name="gamePaths"/> references an atlas texture beyond the
+    /// game's limit (7 for <c>font{N}.tex</c>, 6 for <c>font_lobby{N}.tex</c>).
     /// </summary>
     public static bool ExceedsAtlasLimit(IEnumerable<string> gamePaths, out int maxAtlasIndex)
+        => ExceedsAtlasLimit(gamePaths, out maxAtlasIndex, out _, out _);
+
+    /// <summary>
+    /// True when any path in <paramref name="gamePaths"/> exceeds the in-game or lobby atlas limit,
+    /// returning the offending index, the limit that was exceeded, and whether it was a lobby atlas.
+    /// </summary>
+    public static bool ExceedsAtlasLimit(
+        IEnumerable<string> gamePaths,
+        out int maxAtlasIndex,
+        out int limit,
+        out bool isLobby)
     {
-        maxAtlasIndex = 0;
+        var maxInGame = 0;
+        var maxLobby = 0;
         foreach (var path in gamePaths)
         {
-            var index = TryGetAtlasIndex(path);
-            if (index is not null && index.Value > maxAtlasIndex)
-                maxAtlasIndex = index.Value;
+            var normalized = Normalize(path);
+            var inGame = TryParseNumberedTexture(normalized, "common/font/font");
+            if (inGame is not null && inGame.Value > maxInGame)
+                maxInGame = inGame.Value;
+
+            var lobby = TryParseNumberedTexture(normalized, "common/font/font_lobby");
+            if (lobby is not null && lobby.Value > maxLobby)
+                maxLobby = lobby.Value;
         }
 
-        return maxAtlasIndex > MaxAtlasTextures;
+        if (maxInGame > MaxAtlasTextures)
+        {
+            maxAtlasIndex = maxInGame;
+            limit = MaxAtlasTextures;
+            isLobby = false;
+            return true;
+        }
+
+        if (maxLobby > MaxLobbyAtlasTextures)
+        {
+            maxAtlasIndex = maxLobby;
+            limit = MaxLobbyAtlasTextures;
+            isLobby = true;
+            return true;
+        }
+
+        maxAtlasIndex = Math.Max(maxInGame, maxLobby);
+        limit = MaxAtlasTextures;
+        isLobby = false;
+        return false;
+    }
+
+    /// <summary>True when <paramref name="gamePaths"/> already contains any title/lobby font file.</summary>
+    public static bool HasLobbyFiles(IEnumerable<string> gamePaths)
+    {
+        foreach (var path in gamePaths)
+        {
+            var normalized = Normalize(path);
+            if (!normalized.StartsWith("common/font/", StringComparison.Ordinal))
+                continue;
+
+            if (normalized.EndsWith("_lobby.fdt", StringComparison.Ordinal)
+                || TryParseNumberedTexture(normalized, "common/font/font_lobby") is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Maps an in-game font path (<c>axis_12.fdt</c>, <c>font1.tex</c>) to its title/lobby
+    /// counterpart (<c>axis_12_lobby.fdt</c>, <c>font_lobby1.tex</c>), or null when the path is
+    /// already a lobby path or not a supported in-game font file.
+    /// </summary>
+    public static string? ToLobbyGamePath(string inGamePath)
+    {
+        var normalized = Normalize(inGamePath);
+        if (!normalized.StartsWith("common/font/", StringComparison.Ordinal))
+            return null;
+
+        if (normalized.EndsWith(".fdt", StringComparison.Ordinal)
+            && !normalized.EndsWith("_lobby.fdt", StringComparison.Ordinal))
+        {
+            return normalized[..^".fdt".Length] + "_lobby.fdt";
+        }
+
+        var inGameAtlas = TryParseNumberedTexture(normalized, "common/font/font");
+        return inGameAtlas is >= 1 and <= MaxLobbyAtlasTextures
+            ? $"common/font/font_lobby{inGameAtlas.Value}.tex"
+            : null;
+    }
+
+    /// <summary>
+    /// When a pack replaces only the in-game font set and fits within the lobby's
+    /// <see cref="MaxLobbyAtlasTextures"/>-texture limit, adds redirect aliases for the matching
+    /// <c>*_lobby.fdt</c> and <c>font_lobby{N}.tex</c> paths so title screen and lobby text use the
+    /// same CJK font. A pack that already ships lobby files is left untouched so two different atlas
+    /// layouts are never mixed.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> WithLobbyFallback(
+        IReadOnlyDictionary<string, string> localPaths,
+        out bool aliasedLobby)
+    {
+        aliasedLobby = false;
+        if (localPaths.Count == 0 || HasLobbyFiles(localPaths.Keys))
+            return localPaths;
+
+        var maxInGameAtlas = 0;
+        foreach (var path in localPaths.Keys)
+        {
+            var index = TryGetInGameAtlasIndex(path);
+            if (index is not null && index.Value > maxInGameAtlas)
+                maxInGameAtlas = index.Value;
+        }
+
+        if (maxInGameAtlas == 0 || maxInGameAtlas > MaxLobbyAtlasTextures)
+            return localPaths;
+
+        var merged = new Dictionary<string, string>(localPaths.Count * 2, StringComparer.OrdinalIgnoreCase);
+        foreach (var (gamePath, localPath) in localPaths)
+            merged[gamePath] = localPath;
+
+        foreach (var (gamePath, localPath) in localPaths)
+        {
+            var lobbyPath = ToLobbyGamePath(gamePath);
+            if (lobbyPath is not null && merged.TryAdd(lobbyPath, localPath))
+                aliasedLobby = true;
+        }
+
+        return merged;
     }
 
     private static int? TryParseNumberedTexture(string normalized, string prefix)

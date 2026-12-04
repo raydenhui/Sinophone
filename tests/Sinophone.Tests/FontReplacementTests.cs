@@ -171,6 +171,36 @@ public class FontReplacementTests
     }
 
     [Fact]
+    public unsafe void FontRedirectMap_SharesRootedEntryAcrossAliasedLobbyAndInGamePaths()
+    {
+        var aliased = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["common/font/font1.tex"] = @"C:\fonts\font1.tex",
+            ["common/font/font_lobby1.tex"] = @"C:\fonts\font1.tex",
+            ["common/font/axis_12.fdt"] = @"C:\fonts\axis_12.fdt",
+            ["common/font/axis_12_lobby.fdt"] = @"C:\fonts\axis_12.fdt",
+        };
+
+        using var map = FontReplacementService.FontRedirectMap.Create(aliased);
+        Assert.Equal(4, map.Count);
+        Assert.True(map.ContainsTexture(FontReplacementService.ComputeFileCrc64("C:/fonts/font1.tex")));
+
+        var inGameTex = Encoding.UTF8.GetBytes("common/font/font1.tex\0");
+        var lobbyTex = Encoding.UTF8.GetBytes("common/font/font_lobby1.tex\0");
+        fixed (byte* inGamePtr = inGameTex)
+        fixed (byte* lobbyPtr = lobbyTex)
+        {
+            var p1 = inGamePtr;
+            var p2 = lobbyPtr;
+            Assert.True(map.TryRedirect(ref p1, isPartialRead: false, out var hash1));
+            Assert.True(map.TryRedirect(ref p2, isPartialRead: false, out var hash2));
+            Assert.Equal((nint)p1, (nint)p2);
+            Assert.Equal(hash1, hash2);
+            Assert.Equal("C:/fonts/font1.tex", Marshal.PtrToStringUTF8((nint)p1));
+        }
+    }
+
+    [Fact]
     public void FontRedirectMap_SkipsPathsThatExceedDescriptorBuffer()
     {
         var tooLong = @"C:\" + new string('a', FontPackFiles.MaxLocalPathLength - 3);
