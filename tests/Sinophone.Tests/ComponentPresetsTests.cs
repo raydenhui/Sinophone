@@ -127,11 +127,21 @@ public class ComponentPresetsTests
         Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Actions));
         Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Map));
 
-        // With Use native pages off, page-only surfaces disable while InGameText/Overlay remain enabled.
+        // With Use native pages off, surfaces with InGameText/Overlay fallback keep Show English enabled.
         config.NativeUiEnabled = false;
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Actions));
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Map));
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));
+
+        config.ActionSettings.Mode = DisplayMode.Off;
+        config.MapSettings.Mode = DisplayMode.Off;
         Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Actions));
         Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Map));
-        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));
+
+        config.ActionSettings.Mode = DisplayMode.InGameText;
+        config.MapSettings.Mode = DisplayMode.InGameText;
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Actions));
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Map));
 
         config.ItemNameSettings.Mode = DisplayMode.Overlay;
         Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));

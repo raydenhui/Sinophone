@@ -131,6 +131,16 @@ internal readonly record struct SettingsSnapshot(
                           || ItemsMode != previous.ItemsMode
                           || ItemsShowEnglish != previous.ItemsShowEnglish;
 
+        var actionsRefresh = storeReload
+                             || Enabled != previous.Enabled
+                             || ActionsMode != previous.ActionsMode
+                             || ActionsShowEnglish != previous.ActionsShowEnglish;
+
+        var mapRefresh = storeReload
+                         || Enabled != previous.Enabled
+                         || MapMode != previous.MapMode
+                         || MapShowEnglish != previous.MapShowEnglish;
+
         var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
                                   || StoryPages != previous.StoryPages
                                   || PageSensitiveSheets != previous.PageSensitiveSheets
@@ -164,6 +174,8 @@ internal readonly record struct SettingsSnapshot(
             TargetNameEnglishChanged: targetNameEnglishChanged,
             TargetRefresh: targetRefresh,
             ItemRefresh: itemRefresh,
+            ActionsRefresh: actionsRefresh,
+            MapRefresh: mapRefresh,
             NativeTextModeChanged: TalkMode != previous.TalkMode || SubtitleMode != previous.SubtitleMode,
             SharesTranslationChanged: NativeTextSharesTranslation != previous.NativeTextSharesTranslation,
             ChatBubbleSettingsChanged: ChatBubblesMode != previous.ChatBubblesMode,
@@ -199,6 +211,8 @@ internal readonly record struct SettingsChanges(
     bool TargetNameEnglishChanged,
     bool TargetRefresh,
     bool ItemRefresh,
+    bool ActionsRefresh,
+    bool MapRefresh,
     bool NativeTextModeChanged,
     bool SharesTranslationChanged,
     bool ChatBubbleSettingsChanged,

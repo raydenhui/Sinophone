@@ -511,7 +511,13 @@ flowchart TD
 - **Per-frame reapply**: `ItemDetail` overwrites its own name while open, so `PreDraw` calls `ReapplyAt` + `FitTooltipName` (zero-allocation byte compare when unchanged).
 - **Restore safety**: `RestoreTooltip` checks `CurrentNameNode() == _tooltipNode` before writing back; `PostHide` and `PreFinalize` call `ForgetTooltip` without writing to avoid touching recycled addon nodes.
 
-### 8. Game font (`FontReplacementService`)
+### 8. Actions/Status & Place Names (Compatible native)
+
+When **Actions and status** or **Place names** uses **Compatible native (plugin-safe)** (`InGameText`), `Plugin.AdvanceSurfaceLookup` builds a `NativeSurfaceLookup` snapshot off the game thread from `NativePackStore` (`Action`, `ActionTransient`, `Trait`, `MainCommand`, `Status`, `PlaceName`, `Aetheryte`). `ActionStatusHandler` (`ActionDetail` via `IGameGui.HoveredActionChanged`, `Tooltip`, `ActionMenu`) and `PlaceNameHandler` (`AreaMap`, `_NaviMap`, `_LocationTitle`, `_LocationTitleShort`, `_DTR`, `Teleport`) share `DrawNodeSwapper` to swap cached UTF-8 buffers on `PreDraw` and restore original English text, flags, and bounds immediately on `PostDraw` with zero per-frame allocations or logging.
+
+---
+
+### 9. Game font (`FontReplacementService`)
 
 The native surfaces write Chinese into the game's own windows, which draw with the game's font.
 `FontReplacementService` can supply the font itself as an added `.ttmp2` pack, with no mod

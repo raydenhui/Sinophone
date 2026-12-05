@@ -62,6 +62,9 @@ src/Sinophone/
     SelectionPromptText.cs  The dialog's lookup, template fill, date, and line fitting.
     NamePlateNameWriter.cs Translates the game's nameplates through Dalamud's nameplate API.
     ItemNameHandler.cs    Watches the hovered item. Feeds the item name window or the game tooltip.
+    ActionStatusHandler.cs Translates ActionDetail, Tooltip (statuses), and ActionMenu in compatible native mode.
+    PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, and Teleport in compatible native mode.
+    DrawNodeSwapper.cs    Shared PreDraw/PostDraw byte-buffer swapper that restores original English after draw.
     HookGuard.cs          Runs a hook callback so a throw does not reach the game's frame.
   Localization/
     InterfaceLanguageResolver.cs Maps Dalamud's UI language code to the four settings languages.
@@ -92,6 +95,7 @@ src/Sinophone/
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
     NativeSheetFilter.cs  Keeps only the columns a native sheet rule owns.
+    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Action/Status and PlaceName handlers.
     NativeUiPolicy.cs     Page requests, runtime claims, and sheet rules.
     GameFileRedirectHook.cs Points the game's file reader at prepared pages.
 tools/Sinophone.DataPrep/

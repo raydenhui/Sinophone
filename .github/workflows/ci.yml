@@ -52,7 +52,7 @@ jobs:
         # counts the results and fails when fewer tests ran than the floor, so a pull
         # request that deletes or silently skips tests cannot pass on a smaller suite.
         env:
-          MINIMUM_VALIDATION_TESTS: 1455
+          MINIMUM_VALIDATION_TESTS: 1465
         run: |
           $results = Get-ChildItem TestResults -Recurse -Filter *.trx
           if (-not $results) {

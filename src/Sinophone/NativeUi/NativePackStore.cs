@@ -20,6 +20,7 @@ public sealed class NativePackStore : IDisposable
     private NativeArtifact? _artifact;
     private NativeArtifact? _fallbackArtifact;
     private NativeSheetIndex? _index;
+    private NativeSheetIndex? _fallbackIndex;
     private string _hash = string.Empty;
     private string _fallbackHash = string.Empty;
     private string _status = "Native pack not loaded.";
@@ -44,6 +45,8 @@ public sealed class NativePackStore : IDisposable
     public NativeArtifact? FallbackArtifact => Volatile.Read(ref _fallbackArtifact);
 
     public NativeSheetIndex? Index => Volatile.Read(ref _index);
+
+    public NativeSheetIndex? FallbackIndex => Volatile.Read(ref _fallbackIndex);
 
     public string Hash => Volatile.Read(ref _hash);
 
@@ -136,6 +139,7 @@ public sealed class NativePackStore : IDisposable
             _artifact = null;
             _fallbackArtifact = null;
             _index = null;
+            _fallbackIndex = null;
             _hash = string.Empty;
             _fallbackHash = string.Empty;
             _loadedFallback = false;
@@ -169,6 +173,7 @@ public sealed class NativePackStore : IDisposable
             Volatile.Write(ref _artifact, null);
             Volatile.Write(ref _fallbackArtifact, null);
             Volatile.Write(ref _index, null);
+            Volatile.Write(ref _fallbackIndex, null);
             Volatile.Write(ref _hash, string.Empty);
             Volatile.Write(ref _fallbackHash, string.Empty);
             Volatile.Write(ref _status, load.Error);
@@ -189,6 +194,7 @@ public sealed class NativePackStore : IDisposable
         Volatile.Write(ref _artifact, load.Artifact);
         Volatile.Write(ref _fallbackArtifact, load.FallbackArtifact);
         Volatile.Write(ref _index, load.Index);
+        Volatile.Write(ref _fallbackIndex, load.FallbackIndex);
         Volatile.Write(ref _hash, load.Hash);
         Volatile.Write(ref _fallbackHash, load.FallbackHash);
         _loadedVariant = load.Variant;
@@ -210,6 +216,7 @@ public sealed class NativePackStore : IDisposable
             _artifact = null;
             _fallbackArtifact = null;
             _index = null;
+            _fallbackIndex = null;
             _hash = string.Empty;
             _fallbackHash = string.Empty;
         }
@@ -228,6 +235,7 @@ public sealed class NativePackStore : IDisposable
             var hash = NativePack.ComputeHash(bytes);
 
             NativeArtifact? fallback = null;
+            NativeSheetIndex? fallbackIndex = null;
             var fallbackHash = string.Empty;
             if (useFallback)
             {
@@ -241,6 +249,7 @@ public sealed class NativePackStore : IDisposable
                     {
                         var fallbackBytes = File.ReadAllBytes(fallbackPath);
                         fallback = NativePack.LoadBytes(fallbackBytes);
+                        fallbackIndex = NativeSheetIndex.Build(fallback);
                         fallbackHash = NativePack.ComputeHash(fallbackBytes);
                     }
                     catch (Exception ex)
@@ -256,6 +265,7 @@ public sealed class NativePackStore : IDisposable
                 Variant = variant,
                 UsedFallback = useFallback,
                 FallbackArtifact = fallback,
+                FallbackIndex = fallbackIndex,
                 FallbackHash = fallbackHash,
             };
         }
@@ -276,6 +286,8 @@ public sealed class NativePackStore : IDisposable
         public bool UsedFallback { get; init; }
 
         public NativeArtifact? FallbackArtifact { get; init; }
+
+        public NativeSheetIndex? FallbackIndex { get; init; }
 
         public string FallbackHash { get; init; } = string.Empty;
     }

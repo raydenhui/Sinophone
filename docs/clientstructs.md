@@ -86,6 +86,8 @@ Notes:
 | `INamePlateGui.RequestRedraw` | Apply or drop names at once | same |
 | `IChatGui.ChatMessage` | Put English back into the Story tab | `Handlers/ChatLogRestorer.cs` |
 | `IGameGui.HoveredItemChanged` | Item tooltip name | `Handlers/ItemNameHandler.cs` |
+| `IGameGui.HoveredActionChanged` | Action/Trait/MainCommand tooltip (`ActionDetail`) | `Handlers/ActionStatusHandler.cs` |
+| `IAddonLifecycle` (`ActionDetail`, `Tooltip`, `ActionMenu`, `AreaMap`, `_LocationTitle*`, `_DTR`, `Teleport`) | Plugin-safe compatible native draw swaps | `Handlers/DrawNodeSwapper.cs`, `ActionStatusHandler.cs`, `PlaceNameHandler.cs` |
 | `ITargetManager.Target` | Link the Talk line to the NPC's event handler | `Handlers/TalkEventReader.cs` |
 | `IGameGui.GetAddonByName<AtkUnitBase>(name, 1)` | Reach an addon outside a lifecycle event | several |
 | `AddonArgs.GetAddonPointer<AtkUnitBase>()` | Reach the addon inside a lifecycle event | several |

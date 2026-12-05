@@ -65,9 +65,9 @@ public class DisplayModeResolverTests
     }
 
     [Fact]
-    public void SensitiveSurfaceWithoutTextOrOverlayFallsOff()
+    public void PageOnlySurfaceWithoutTextOrOverlayFallsOff()
     {
-        var decision = Resolve(new Configuration(), TranslationSurface.Actions, pageServed: false);
+        var decision = Resolve(new Configuration(), TranslationSurface.Menus, pageServed: false);
 
         Assert.Equal(DisplayMode.Off, decision.Mode);
     }
@@ -191,9 +191,17 @@ public class DisplayModeResolverEdgeTests
     }
 
     [Fact]
-    public void ActionSurfaceHasNoTextOrOverlayFallback()
+    public void ActionAndMapSurfacesSupportCompatibleNativeMode()
     {
-        Assert.Equal(DisplayMode.Off, Resolve(new Configuration(), TranslationSurface.Actions).Mode);
+        var config = new Configuration
+        {
+            ActionSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+            MapSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+        };
+
+        Assert.Equal(DisplayMode.InGameText, Resolve(config, TranslationSurface.Actions, pageServed: false, font: true).Mode);
+        Assert.Equal(DisplayMode.InGameText, Resolve(config, TranslationSurface.Map, pageServed: false, font: true).Mode);
+        Assert.Equal(DisplayMode.Off, Resolve(new Configuration(), TranslationSurface.Menus, pageServed: false).Mode);
     }
 
     private static DisplayDecision Resolve(

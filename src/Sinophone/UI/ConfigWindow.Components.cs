@@ -301,6 +301,8 @@ public sealed partial class ConfigWindow
             TranslationSurface.Selection => PageOrTextModes,
             TranslationSurface.Nameplates => PageOrTextModes,
             TranslationSurface.Items => PageStoryModes,
+            TranslationSurface.Actions => PageOrTextModes,
+            TranslationSurface.Map => PageOrTextModes,
             _ => PageOnlyModes,
         };
 
