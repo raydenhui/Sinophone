@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Lumina;
 using Sinophone.Native;
 
@@ -48,6 +49,67 @@ public sealed class NativeRawPageSource : IDisposable
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Reads every single-row entry's raw string-column payloads from the installed raw archive,
+    /// indexed by row id and ordered to match <see cref="ExhSchema.StringColumns"/>.
+    /// </summary>
+    public Dictionary<uint, byte[][]>? ReadSheetStrings(string sheet)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(sheet))
+            return null;
+
+        if (!TryGetSchema(sheet, out var schema) || schema.StringColumns.Length == 0)
+            return null;
+
+        var result = new Dictionary<uint, byte[][]>();
+        foreach (var page in schema.Pages)
+        {
+            if (!TryRead(sheet, page.StartId, out var pageBytes))
+                continue;
+
+            try
+            {
+                var exd = ExdFile.Parse(pageBytes);
+                foreach (var row in exd.Rows)
+                {
+                    if (row.SubRowCount != 1 || row.Payload.Length < schema.FixedSize)
+                        continue;
+
+                    var pool = row.Payload.AsSpan(schema.FixedSize);
+                    var cells = new byte[schema.StringColumns.Length][];
+                    for (var col = 0; col < schema.StringColumns.Length; col++)
+                    {
+                        var offset = schema.StringColumns[col].Offset;
+                        if (offset + 4 > schema.FixedSize)
+                        {
+                            cells[col] = [];
+                            continue;
+                        }
+
+                        var pointer = BinaryPrimitives.ReadUInt32BigEndian(row.Payload.AsSpan(offset, 4));
+                        if (pointer >= (uint)pool.Length)
+                        {
+                            cells[col] = [];
+                            continue;
+                        }
+
+                        var slice = pool[(int)pointer..];
+                        var terminator = slice.IndexOf((byte)0);
+                        cells[col] = terminator <= 0 ? [] : slice[..terminator].ToArray();
+                    }
+
+                    result[row.Key] = cells;
+                }
+            }
+            catch (NativeFormatException)
+            {
+                // Skip unreadable pages so partial raw archives degrade cleanly to other sources.
+            }
+        }
+
+        return result.Count > 0 ? result : null;
     }
 
     /// <summary>Reads the source EXH so the target and source row layouts can be compared.</summary>

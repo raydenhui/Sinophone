@@ -318,4 +318,163 @@ public class ActionStatusAndPlaceNameTests
         flyZoneMacro.CopyTo(unknownWithMacro, unknown.Length);
         Assert.False(lookup.TryResolvePlaceNameSeString(unknownWithMacro, showEnglish: true, null, out _, out _));
     }
+
+    [Fact]
+    public void TryResolveHoveredAction_UsesBaseActionIdForGeneralAction_BuddyOrderForBuddyAction_AndRejectsUnknownDetailKind()
+    {
+        var primary = NativeSheetIndex.Build(new NativeArtifact
+        {
+            Sheets = new Dictionary<string, NativeSheet>(StringComparer.Ordinal)
+            {
+                ["Action"] = Sheet(
+                    [(0, "Name")],
+                    new()
+                    {
+                        ["2"] = ["任務指令"],
+                        ["3"] = ["衝刺"],
+                        ["4"] = ["極限技"],
+                        ["900"] = ["吸引"],
+                    }),
+                ["ActionTransient"] = Sheet(
+                    [(0, "Description")],
+                    new()
+                    {
+                        ["2"] = ["進行互動。"],
+                        ["3"] = ["提高自身的移動速度"],
+                    }),
+                ["MainCommand"] = Sheet(
+                    [(0, "Name"), (1, "Description")],
+                    new()
+                    {
+                        ["1"] = ["角色", "查看目前角色的裝備與屬性"],
+                        ["10"] = ["技能選單", "管理技能與共通技能"],
+                    }),
+                ["Trait"] = Sheet(
+                    [(0, "Name")],
+                    new() { ["5"] = ["魔法與修養"] }),
+            },
+        });
+
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["GeneralAction"] = new()
+            {
+                [3] = [System.Text.Encoding.UTF8.GetBytes("極限技"), System.Text.Encoding.UTF8.GetBytes("發動極限技")],
+                [4] = [System.Text.Encoding.UTF8.GetBytes("衝刺"), System.Text.Encoding.UTF8.GetBytes("大幅提高移動速度")],
+            },
+            ["BuddyAction"] = new()
+            {
+                [2] = [System.Text.Encoding.UTF8.GetBytes("撤回"), System.Text.Encoding.UTF8.GetBytes("讓搭檔返回")],
+            },
+            ["TraitTransient"] = new()
+            {
+                [5] = [System.Text.Encoding.UTF8.GetBytes("攻擊與恢復魔法的威力提高10%")],
+            },
+            ["CraftAction"] = new()
+            {
+                [100001] = [System.Text.Encoding.UTF8.GetBytes("製作作業"), System.Text.Encoding.UTF8.GetBytes("推進作業進度\n成功率：100%")],
+            },
+            ["Perform"] = new()
+            {
+                [1] = [System.Text.Encoding.UTF8.GetBytes("047harp"), System.Text.Encoding.UTF8.GetBytes("豎琴")],
+            },
+        };
+
+        var extras = new NativeSurfaceExtraSheets(
+            PlayerActionIds: new HashSet<uint>([3]),
+            BuddyActions: [(2, "Withdraw")],
+            CraftActions: [(100001, "Basic Synthesis")],
+            Performs: [(1, "Harp", "047harp")],
+            PrimaryRawSheets: rawSheets);
+
+        var lookup = NativeSurfaceLookup.Build(
+            primary,
+            fallback: null,
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [(2, "Interaction"), (3, "Sprint"), (4, "Limit Break"), (900, "Withdraw")],
+            [(5, "Maim and Mend")],
+            [(1, "Character"), (10, "Actions & Traits")],
+            [],
+            [],
+            [(3, 0, "Limit Break"), (4, 3, "Sprint")],
+            null,
+            extras);
+
+        // GeneralAction Sprint passes ActionId=3, BaseActionId=4: BaseActionId=4 must win over GeneralAction[3] (Limit Break)
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.GeneralAction, actionId: 3, baseActionId: 4, "Sprint", showEnglish: true, out var sprint));
+        Assert.Equal("衝刺 (Sprint)", sprint.FormattedName);
+        Assert.Contains("大幅提高移動速度", System.Text.Encoding.UTF8.GetString(sprint.EncodedDescriptionUtf8!));
+
+        // BuddyOrder Withdraw (id=2) must resolve BuddyAction[2], not Action[2] (Interaction)
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.BuddyOrder, actionId: 2, baseActionId: 0, "Withdraw", showEnglish: true, out var withdraw));
+        Assert.Equal("撤回 (Withdraw)", withdraw.FormattedName);
+        Assert.Contains("讓搭檔返回", System.Text.Encoding.UTF8.GetString(withdraw.EncodedDescriptionUtf8!));
+
+        // BuddyAction text priority beats monster Action[900] ("Withdraw" -> "吸引")
+        Assert.True(lookup.TryResolveActionName("Withdraw", showEnglish: true, out var actionListWithdraw));
+        Assert.Equal("撤回 (Withdraw)", actionListWithdraw);
+
+        // MainCommand names never appear in ActionNameByText
+        Assert.False(lookup.TryResolveActionName("Actions & Traits", showEnglish: true, out _));
+        Assert.False(lookup.TryResolveActionName("Character", showEnglish: true, out _));
+
+        // Unknown DetailKind returns false cleanly instead of falling back to ActionById
+        Assert.False(lookup.TryResolveHoveredAction(DetailKind.Mount, actionId: 2, baseActionId: 2, "Company Chocobo", showEnglish: true, out _));
+
+        // Raw EXD sheets resolve CraftAction, TraitTransient, and Perform (skipping internal name "047harp")
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.CraftingAction, actionId: 100001, baseActionId: 0, "Basic Synthesis", showEnglish: false, out var craft));
+        Assert.Equal("製作作業", craft.FormattedName);
+        Assert.Contains("推進作業進度", System.Text.Encoding.UTF8.GetString(craft.EncodedDescriptionUtf8!));
+
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.Trait, actionId: 5, baseActionId: 0, "Maim and Mend", showEnglish: false, out var trait));
+        Assert.Equal("魔法與修養", trait.FormattedName);
+        Assert.Contains("攻擊與恢復魔法的威力提高10%", System.Text.Encoding.UTF8.GetString(trait.EncodedDescriptionUtf8!));
+
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.Perform, actionId: 1, baseActionId: 0, "Harp", showEnglish: true, out var perform));
+        Assert.Equal("豎琴 (Harp)", perform.FormattedName);
+    }
+
+    [Fact]
+    public void SeStringCompact_AndLuminaIfEvaluator_HandleMacrosAndCollapseNewLines()
+    {
+        // Color macro (0x48 = UIForeground) + NewLine macro (0x10) + text
+        byte[] colorMacro = [0x02, 0x48, 0x02, 0x01, 0x03];
+        byte[] newLineMacro = [0x02, 0x10, 0x01, 0x03];
+        byte[] ifMacro = [0x02, 0x08, 0x02, 0x01, 0x03];
+        var part1 = System.Text.Encoding.UTF8.GetBytes("Line1");
+        var part2 = System.Text.Encoding.UTF8.GetBytes("Line2\nLine3");
+
+        var raw = new byte[colorMacro.Length + part1.Length + newLineMacro.Length + part2.Length + 1];
+        var cursor = 0;
+        colorMacro.CopyTo(raw, cursor); cursor += colorMacro.Length;
+        part1.CopyTo(raw, cursor); cursor += part1.Length;
+        newLineMacro.CopyTo(raw, cursor); cursor += newLineMacro.Length;
+        part2.CopyTo(raw, cursor); cursor += part2.Length;
+        raw[cursor] = 0;
+
+        Assert.False(SeStringCompact.HasDynamicMacro(raw));
+        Assert.False(SeStringCompact.HasIfMacro(raw));
+
+        var collapsed = SeStringCompact.CollapseNewLines(raw);
+        Assert.Equal(0, collapsed[^1]);
+        // Color macro stays intact at start
+        Assert.True(collapsed.AsSpan(0, colorMacro.Length).SequenceEqual(colorMacro));
+        var collapsedText = new Lumina.Text.ReadOnly.ReadOnlySeStringSpan(collapsed.AsSpan(0, collapsed.Length - 1)).ExtractText();
+        Assert.Equal("Line1　Line2　Line3", collapsedText);
+
+        // Dynamic macro detection
+        var withIf = new byte[ifMacro.Length + part1.Length + 1];
+        ifMacro.CopyTo(withIf, 0);
+        part1.CopyTo(withIf, ifMacro.Length);
+        Assert.True(SeStringCompact.HasIfMacro(withIf));
+        Assert.True(SeStringCompact.HasDynamicMacro(withIf));
+
+        // Lumina <if([gnum...])> evaluator
+        const string luminaTemplate = "效率：<if([gnum68==8],<if([gnum69>=31],120,100)>,100)>";
+        Assert.Equal("效率：120", ActionDescriptionEvaluator.TryEvaluateLumina(luminaTemplate, new PlayerParameterContext(8, 40, 40)));
+        Assert.Equal("效率：100", ActionDescriptionEvaluator.TryEvaluateLumina(luminaTemplate, new PlayerParameterContext(8, 20, 20)));
+        Assert.Equal("效率：100", ActionDescriptionEvaluator.TryEvaluateLumina(luminaTemplate, new PlayerParameterContext(22, 90, 90)));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum99==1],A,B)>", new PlayerParameterContext(8, 40, 40)));
+    }
 }
