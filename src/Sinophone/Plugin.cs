@@ -74,6 +74,8 @@ public sealed class Plugin : IDalamudPlugin
     private bool _surfaceLookupBuilt;
     private string _surfaceLookupPackHash = string.Empty;
     private string _surfaceLookupFallbackHash = string.Empty;
+    private string _surfaceLookupRawVersion = string.Empty;
+    private string _surfaceLookupFallbackRawVersion = string.Empty;
     private ChineseVariant _surfaceLookupVariant;
     private bool _surfaceLookupUseFallback;
     private ChineseConversion _surfaceLookupConversion;
@@ -81,6 +83,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly record struct SurfaceLookupBuild(
         string PackHash,
         string FallbackHash,
+        string RawVersion,
+        string FallbackRawVersion,
         ChineseVariant Variant,
         bool UseFallback,
         ChineseConversion Conversion,
@@ -704,6 +708,8 @@ public sealed class Plugin : IDalamudPlugin
                 Volatile.Write(ref _surfaceLookup, built.Lookup);
                 _surfaceLookupPackHash = built.PackHash;
                 _surfaceLookupFallbackHash = built.FallbackHash;
+                _surfaceLookupRawVersion = built.RawVersion;
+                _surfaceLookupFallbackRawVersion = built.FallbackRawVersion;
                 _surfaceLookupVariant = built.Variant;
                 _surfaceLookupUseFallback = built.UseFallback;
                 _surfaceLookupConversion = built.Conversion;
@@ -727,6 +733,10 @@ public sealed class Plugin : IDalamudPlugin
         var packHash = _nativePackStore.Hash;
         var useFallback = _configuration.UseFallbackVariant;
         var fallbackHash = _nativePackStore.FallbackHash;
+        var primaryRaw = _nativeRawStore.Source;
+        var fallbackRaw = useFallback ? _nativeRawStore.FallbackSource : null;
+        var rawVersion = primaryRaw is not null ? _nativeRawStore.Version : string.Empty;
+        var fallbackRawVersion = fallbackRaw is not null ? _nativeRawStore.FallbackVersion : string.Empty;
         var variant = _configuration.Variant;
         var conversion = _configuration.Conversion;
 
@@ -734,6 +744,8 @@ public sealed class Plugin : IDalamudPlugin
             || (_surfaceLookupBuilt
                 && string.Equals(_surfaceLookupPackHash, packHash, StringComparison.Ordinal)
                 && string.Equals(_surfaceLookupFallbackHash, fallbackHash, StringComparison.Ordinal)
+                && string.Equals(_surfaceLookupRawVersion, rawVersion, StringComparison.Ordinal)
+                && string.Equals(_surfaceLookupFallbackRawVersion, fallbackRawVersion, StringComparison.Ordinal)
                 && _surfaceLookupVariant == variant
                 && _surfaceLookupUseFallback == useFallback
                 && _surfaceLookupConversion == conversion))
@@ -750,8 +762,10 @@ public sealed class Plugin : IDalamudPlugin
                 primaryIndex,
                 fallbackIndex,
                 variant,
-                conversion);
-            return new SurfaceLookupBuild(packHash, fallbackHash, variant, useFallback, conversion, lookup);
+                conversion,
+                primaryRaw,
+                fallbackRaw);
+            return new SurfaceLookupBuild(packHash, fallbackHash, rawVersion, fallbackRawVersion, variant, useFallback, conversion, lookup);
         });
     }
 

@@ -144,6 +144,11 @@ public sealed class NativePageService : IDisposable
                     || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Map)))
             {
                 _packStore.EnsureLoaded();
+                if (NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Actions)
+                    || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.ActionDescriptions))
+                {
+                    _rawStore.EnsureAutomaticUpdate(GameVersion());
+                }
             }
             return;
         }
@@ -160,8 +165,12 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
-        if (NativeUiPolicy.UsesRawComponents(_configuration))
+        if (NativeUiPolicy.UsesRawComponents(_configuration)
+            || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Actions)
+            || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.ActionDescriptions))
+        {
             _rawStore.EnsureAutomaticUpdate(GameVersion());
+        }
 
         _packStore.EnsureLoaded();
         if (!_packStore.IsLoaded)

@@ -1,5 +1,7 @@
 using Dalamud.Game.Gui;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using Lumina.Excel.Sheets;
 using Sinophone.Display;
 
 namespace Sinophone.Handlers;
@@ -216,8 +218,6 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         var translateNames = IsNameEnabled();
         var translateDescriptions = IsDescriptionEnabled();
-        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish;
-        var nodes = _swapper.CollectTextNodes(addon);
         var isTooltip = string.Equals(addonName, TooltipAddon, StringComparison.Ordinal);
 
         if (!isTooltip && !translateNames)
@@ -225,6 +225,28 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             _swapper.MarkScanned(addonName, clearDirty: true);
             return;
         }
+
+        List<nint> nodes;
+        if (string.Equals(addonName, ActionMenuAddon, StringComparison.Ordinal))
+        {
+            var actionMenu = (AddonActionMenu*)addon;
+            var scopeRoot = actionMenu->ContentsContainer is not null
+                ? actionMenu->ContentsContainer
+                : actionMenu->ActionContentsContainer;
+            if (scopeRoot is null)
+            {
+                _swapper.MarkScanned(addonName, clearDirty: false);
+                return;
+            }
+
+            nodes = _swapper.CollectTextNodesFrom(scopeRoot);
+        }
+        else
+        {
+            nodes = _swapper.CollectTextNodes(addon);
+        }
+
+        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish;
 
         foreach (var address in nodes)
         {
@@ -269,16 +291,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             return;
 
         var (englishPrimary, englishSecondary) = ReadEnglishHoveredNames(hovered);
-        var playerContext = ReadPlayerParameterContext();
-        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish;
-        if (!lookup.TryResolveHoveredAction(
-                hovered.DetailKind,
-                hovered.ActionId,
-                hovered.BaseActionId,
-                englishPrimary ?? englishSecondary,
-                showEnglish,
-                out var resolved,
-                playerContext))
+        if (string.IsNullOrWhiteSpace(englishPrimary) && string.IsNullOrWhiteSpace(englishSecondary))
         {
             _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
             _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
@@ -287,7 +300,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         var nodes = _swapper.CollectTextNodes(addon);
         AtkTextNode* titleCandidate = null;
-        AtkTextNode* fallbackTitleNode = null;
+        string? titleMatchedText = null;
         AtkTextNode* descriptionCandidate = null;
         var longestDescriptionLength = 0;
 
@@ -299,22 +312,14 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 continue;
 
             var trimmed = text.Trim();
-            if (MatchesAnyTitle(trimmed, englishPrimary, englishSecondary))
+            if (titleCandidate is null && MatchesAnyTitle(trimmed, englishPrimary, englishSecondary))
             {
                 titleCandidate = node;
+                titleMatchedText = trimmed;
                 continue;
             }
 
-            if (fallbackTitleNode is null
-                && trimmed.Length <= 64
-                && !IsMetadataLabel(trimmed)
-                && lookup.TryResolveActionName(trimmed, showEnglish, out _))
-            {
-                fallbackTitleNode = node;
-            }
-
-            if (resolved.EncodedDescriptionUtf8 is not null
-                && trimmed.Length > longestDescriptionLength
+            if (trimmed.Length > longestDescriptionLength
                 && trimmed.Length >= 20
                 && !IsMetadataLabel(trimmed))
             {
@@ -323,11 +328,25 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             }
         }
 
+        var playerContext = ReadPlayerParameterContext();
+        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish;
+        if (!lookup.TryResolveHoveredAction(
+                hovered.DetailKind,
+                hovered.ActionId,
+                hovered.BaseActionId,
+                titleMatchedText ?? englishPrimary ?? englishSecondary,
+                showEnglish,
+                out var resolved,
+                playerContext))
+        {
+            _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
+            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
+            return;
+        }
+
         var translateNames = IsNameEnabled();
         var translateDescriptions = IsDescriptionEnabled();
 
-        if (titleCandidate is null)
-            titleCandidate = fallbackTitleNode;
         if (translateNames && titleCandidate is not null)
             _swapper.SwapText(ActionDetailAddon, titleCandidate, resolved.FormattedName, NodeFitMode.GrowSingleLine);
 
@@ -340,7 +359,8 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 key,
                 descBytes,
                 NodeFitMode.WrapMultiLine,
-                maxWrapExtraHeight: 96);
+                maxWrapExtraHeight: 8,
+                compactFallbackUtf8: SeStringCompact.CollapseNewLines(descBytes));
         }
 
         // If the addon hasn't updated its text nodes for this hover yet, keep Dirty true so the
@@ -348,7 +368,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         var matchedAnything = (translateNames && titleCandidate is not null)
                               || (translateDescriptions && descriptionCandidate is not null)
                               || (translateDescriptions && resolved.EncodedDescriptionUtf8 is null && titleCandidate is not null);
-        if (matchedAnything || string.IsNullOrWhiteSpace(englishPrimary ?? englishSecondary))
+        if (matchedAnything)
         {
             _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
             _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
@@ -398,26 +418,35 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     {
         return hovered.DetailKind switch
         {
+            DetailKind.Action or DetailKind.PhantomAction => ReadSheetNames(
+                _dataManager.GetExcelSheet<Lumina.Excel.Sheets.Action>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
+            DetailKind.GeneralAction => ReadSheetNames(
+                _dataManager.GetExcelSheet<GeneralAction>(), hovered.BaseActionId, hovered.ActionId, static r => r.Name.ExtractText()),
+            DetailKind.BuddyOrder or DetailKind.BuddyAction => ReadSheetNames(
+                _dataManager.GetExcelSheet<BuddyAction>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
             DetailKind.Trait => ReadSheetNames(
                 _dataManager.GetExcelSheet<Trait>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
             DetailKind.MainCommand => ReadSheetNames(
                 _dataManager.GetExcelSheet<MainCommand>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
-            DetailKind.GeneralAction => ReadSheetNames(
-                _dataManager.GetExcelSheet<GeneralAction>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
             DetailKind.CraftingAction => ReadSheetNames(
                 _dataManager.GetExcelSheet<CraftAction>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
             DetailKind.ExtraCommand => ReadSheetNames(
                 _dataManager.GetExcelSheet<ExtraCommand>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
             DetailKind.CompanyAction => ReadSheetNames(
                 _dataManager.GetExcelSheet<CompanyAction>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
-            DetailKind.BuddyAction => ReadSheetNames(
-                _dataManager.GetExcelSheet<BuddyAction>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
             DetailKind.PetOrder => ReadSheetNames(
                 _dataManager.GetExcelSheet<PetAction>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
             DetailKind.ActionComboRoute => ReadSheetNames(
                 _dataManager.GetExcelSheet<ActionComboRoute>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
-            _ => ReadSheetNames(
-                _dataManager.GetExcelSheet<Lumina.Excel.Sheets.Action>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
+            DetailKind.PvPSelectTrait => ReadSheetNames(
+                _dataManager.GetExcelSheet<PvPSelectTrait>(), hovered.ActionId, hovered.BaseActionId, static r => r.Effect.ExtractText()),
+            DetailKind.BgcArmyAction => ReadSheetNames(
+                _dataManager.GetExcelSheet<BgcArmyAction>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
+            DetailKind.Perform => ReadSheetNames(
+                _dataManager.GetExcelSheet<Perform>(), hovered.ActionId, hovered.BaseActionId, static r => r.Instrument.ExtractText()),
+            DetailKind.MKDTrait => ReadSheetNames(
+                _dataManager.GetExcelSheet<MKDTrait>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
+            _ => default,
         };
     }
 

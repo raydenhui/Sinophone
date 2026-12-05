@@ -1,4 +1,10 @@
 using Dalamud.Game.Gui;
+using Lumina.Excel.Sheets;
+using Lumina.Text;
+using Lumina.Text.Parse;
+using Lumina.Text.Payloads;
+using Lumina.Text.ReadOnly;
+using Sinophone.Data;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -220,6 +226,184 @@ public static class ActionDescriptionEvaluator
         return null;
     }
 
+    public static string? TryEvaluateLumina(string macroString, PlayerParameterContext context)
+    {
+        if (string.IsNullOrEmpty(macroString)
+            || !macroString.Contains("<if(", StringComparison.OrdinalIgnoreCase))
+        {
+            return macroString;
+        }
+
+        var builder = new StringBuilder(macroString.Length);
+        return EvaluateLuminaSpan(macroString.AsSpan(), context, builder) ? builder.ToString() : null;
+    }
+
+    private static bool EvaluateLuminaSpan(ReadOnlySpan<char> input, PlayerParameterContext context, StringBuilder output)
+    {
+        var pos = 0;
+        while (pos < input.Length)
+        {
+            var remaining = input[pos..];
+            var ifRel = remaining.IndexOf("<if(".AsSpan(), StringComparison.OrdinalIgnoreCase);
+            if (ifRel < 0)
+            {
+                output.Append(remaining);
+                return true;
+            }
+
+            if (ifRel > 0)
+                output.Append(remaining[..ifRel]);
+
+            var bodyStart = pos + ifRel + 4;
+            if (!TryFindMatchingTagParenClose(input, bodyStart, out var closeParenIdx)
+                || closeParenIdx + 1 >= input.Length
+                || input[closeParenIdx + 1] != '>')
+            {
+                return false;
+            }
+
+            var args = input[bodyStart..closeParenIdx];
+            if (!TrySplitLuminaIfArgs(args, out var cond, out var trueBranch, out var falseBranch))
+                return false;
+
+            var matched = EvaluateLuminaCondition(cond, context);
+            if (matched is null)
+                return false;
+
+            var selected = matched.Value ? trueBranch : falseBranch;
+            if (!EvaluateLuminaSpan(selected, context, output))
+                return false;
+
+            pos = closeParenIdx + 2;
+        }
+
+        return true;
+    }
+
+    private static bool TryFindMatchingTagParenClose(ReadOnlySpan<char> input, int start, out int closeIdx)
+    {
+        var depth = 1;
+        for (var i = start; i < input.Length; i++)
+        {
+            if (input[i] == '(')
+                depth++;
+            else if (input[i] == ')')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    closeIdx = i;
+                    return true;
+                }
+            }
+        }
+
+        closeIdx = -1;
+        return false;
+    }
+
+    private static bool TrySplitLuminaIfArgs(
+        ReadOnlySpan<char> args,
+        out ReadOnlySpan<char> cond,
+        out ReadOnlySpan<char> trueBranch,
+        out ReadOnlySpan<char> falseBranch)
+    {
+        cond = default;
+        trueBranch = default;
+        falseBranch = default;
+
+        var firstComma = -1;
+        var secondComma = -1;
+        var parenDepth = 0;
+        var bracketDepth = 0;
+        var angleDepth = 0;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case '(':
+                    parenDepth++;
+                    break;
+                case ')':
+                    parenDepth--;
+                    break;
+                case '[':
+                    bracketDepth++;
+                    break;
+                case ']':
+                    bracketDepth--;
+                    break;
+                case '<':
+                    angleDepth++;
+                    break;
+                case '>':
+                    if (angleDepth > 0)
+                        angleDepth--;
+                    break;
+                case ',' when parenDepth == 0 && bracketDepth == 0 && angleDepth == 0:
+                    if (firstComma < 0)
+                        firstComma = i;
+                    else if (secondComma < 0)
+                        secondComma = i;
+                    else
+                        return false;
+                    break;
+            }
+        }
+
+        if (firstComma < 0 || secondComma < 0)
+            return false;
+
+        cond = args[..firstComma];
+        trueBranch = args[(firstComma + 1)..secondComma];
+        falseBranch = args[(secondComma + 1)..];
+        return true;
+    }
+
+    private static bool? EvaluateLuminaCondition(ReadOnlySpan<char> cond, PlayerParameterContext context)
+    {
+        cond = cond.Trim();
+        if (!cond.StartsWith("[gnum", StringComparison.OrdinalIgnoreCase) || !cond.EndsWith("]"))
+            return null;
+
+        var inner = cond[5..^1];
+        ReadOnlySpan<string> ops = ["==", "!=", ">=", "<=", ">", "<"];
+        string? matchedOp = null;
+        var opIndex = -1;
+        foreach (var op in ops)
+        {
+            var idx = inner.IndexOf(op.AsSpan(), StringComparison.Ordinal);
+            if (idx > 0)
+            {
+                matchedOp = op;
+                opIndex = idx;
+                break;
+            }
+        }
+
+        if (matchedOp is null)
+            return null;
+
+        if (!int.TryParse(inner[..opIndex].Trim(), System.Globalization.CultureInfo.InvariantCulture, out var paramId)
+            || !int.TryParse(inner[(opIndex + matchedOp.Length)..].Trim(), System.Globalization.CultureInfo.InvariantCulture, out var rightVal)
+            || !TryGetContextParameter(paramId, context, out var leftVal))
+        {
+            return null;
+        }
+
+        return matchedOp switch
+        {
+            "==" => leftVal == rightVal,
+            "!=" => leftVal != rightVal,
+            ">=" => leftVal >= rightVal,
+            ">" => leftVal > rightVal,
+            "<=" => leftVal <= rightVal,
+            "<" => leftVal < rightVal,
+            _ => null,
+        };
+    }
+
     private static bool TryReadParameter(ReadOnlySpan<char> expr, PlayerParameterContext context, out int value)
     {
         value = 0;
@@ -228,9 +412,13 @@ public static class ActionDescriptionEvaluator
             return false;
 
         var idSpan = expr[prefix.Length..^1].Trim();
-        if (!int.TryParse(idSpan, System.Globalization.CultureInfo.InvariantCulture, out var id))
-            return false;
+        return int.TryParse(idSpan, System.Globalization.CultureInfo.InvariantCulture, out var id)
+               && TryGetContextParameter(id, context, out value);
+    }
 
+    private static bool TryGetContextParameter(int id, PlayerParameterContext context, out int value)
+    {
+        value = 0;
         switch (id)
         {
             case 68:
@@ -249,12 +437,172 @@ public static class ActionDescriptionEvaluator
 }
 
 /// <summary>
+/// Inspects and compacts SeString descriptions while preserving color/edge macro envelopes verbatim.
+/// </summary>
+public static class SeStringCompact
+{
+    private static readonly byte[] FullWidthSpaceUtf8 = Encoding.UTF8.GetBytes("　");
+
+    public static bool HasDynamicMacro(ReadOnlySpan<byte> utf8Bytes)
+    {
+        var span = TrimTrailingNull(utf8Bytes);
+        if (span.IsEmpty || !NativeSeString.TryValidate(span, out _))
+            return false;
+
+        foreach (var payload in new ReadOnlySeStringSpan(span))
+        {
+            if (payload.Type != ReadOnlySePayloadType.Macro)
+                continue;
+
+            if (payload.MacroCode is MacroCode.If
+                or MacroCode.IfPcGender
+                or MacroCode.IfPcName
+                or MacroCode.IfSelf
+                or MacroCode.Sheet
+                or MacroCode.SheetSub)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool HasIfMacro(ReadOnlySpan<byte> utf8Bytes)
+    {
+        var span = TrimTrailingNull(utf8Bytes);
+        if (span.IsEmpty || !NativeSeString.TryValidate(span, out _))
+            return false;
+
+        foreach (var payload in new ReadOnlySeStringSpan(span))
+        {
+            if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.If)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Collapses line breaks (<see cref="MacroCode.NewLine"/> and literal CR/LF) into full-width spaces
+    /// while keeping all other SeString macro payloads intact. Always returns a null-terminated buffer.
+    /// </summary>
+    public static byte[] CollapseNewLines(ReadOnlySpan<byte> utf8Bytes)
+    {
+        var span = TrimTrailingNull(utf8Bytes);
+        if (span.IsEmpty)
+            return [0];
+
+        if (!NativeSeString.TryValidate(span, out _))
+        {
+            var plain = Encoding.UTF8.GetString(span)
+                .Replace("\r\n", "　", StringComparison.Ordinal)
+                .Replace("\r", "　", StringComparison.Ordinal)
+                .Replace("\n", "　", StringComparison.Ordinal);
+            var count = Encoding.UTF8.GetByteCount(plain);
+            var buf = new byte[count + 1];
+            Encoding.UTF8.GetBytes(plain, buf);
+            return buf;
+        }
+
+        var output = new List<byte>(span.Length + 16);
+        Span<byte> envelopeBuf = stackalloc byte[256];
+        Span<byte> textBuf = stackalloc byte[512];
+        foreach (var payload in new ReadOnlySeStringSpan(span))
+        {
+            if (payload.Type == ReadOnlySePayloadType.Macro)
+            {
+                if (payload.MacroCode == MacroCode.NewLine)
+                {
+                    AppendSeparatorIfNeeded(output);
+                }
+                else
+                {
+                    var envLen = payload.EnvelopeByteLength;
+                    var dest = envLen <= envelopeBuf.Length ? envelopeBuf : new byte[envLen];
+                    var written = payload.WriteEnvelopeTo(dest);
+                    for (var i = 0; i < written; i++)
+                        output.Add(dest[i]);
+                }
+
+                continue;
+            }
+
+            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
+            {
+                var text = Encoding.UTF8.GetString(payload.Body);
+                if (text.IndexOfAny(['\r', '\n']) >= 0)
+                {
+                    text = text.Replace("\r\n", "　", StringComparison.Ordinal)
+                               .Replace("\r", "　", StringComparison.Ordinal)
+                               .Replace("\n", "　", StringComparison.Ordinal);
+                }
+
+                var byteLen = Encoding.UTF8.GetByteCount(text);
+                var dest = byteLen <= textBuf.Length ? textBuf : new byte[byteLen];
+                Encoding.UTF8.GetBytes(text, dest);
+                for (var i = 0; i < byteLen; i++)
+                    output.Add(dest[i]);
+            }
+        }
+
+        output.Add(0);
+        return output.ToArray();
+    }
+
+    private static ReadOnlySpan<byte> TrimTrailingNull(ReadOnlySpan<byte> bytes)
+        => bytes.Length > 0 && bytes[^1] == 0 ? bytes[..^1] : bytes;
+
+    private static void AppendSeparatorIfNeeded(List<byte> output)
+    {
+        if (output.Count == 0)
+            return;
+
+        if (output.Count >= FullWidthSpaceUtf8.Length)
+        {
+            var start = output.Count - FullWidthSpaceUtf8.Length;
+            if (output[start] == FullWidthSpaceUtf8[0]
+                && output[start + 1] == FullWidthSpaceUtf8[1]
+                && output[start + 2] == FullWidthSpaceUtf8[2])
+            {
+                return;
+            }
+        }
+
+        output.AddRange(FullWidthSpaceUtf8);
+    }
+}
+
+public sealed record NativeSurfaceExtraSheets(
+    IReadOnlySet<uint>? PlayerActionIds = null,
+    IReadOnlyList<(uint Id, string Name)>? BuddyActions = null,
+    IReadOnlyList<(uint Id, string Name)>? CraftActions = null,
+    IReadOnlyList<(uint Id, string Name)>? ExtraCommands = null,
+    IReadOnlyList<(uint Id, string Name)>? CompanyActions = null,
+    IReadOnlyList<(uint Id, string Name)>? BgcArmyActions = null,
+    IReadOnlyList<(uint Id, string Name, string InternalName)>? Performs = null,
+    IReadOnlyList<(uint Id, string Name)>? ActionComboRoutes = null,
+    IReadOnlyList<(uint Id, string Name)>? PvPSelectTraits = null,
+    IReadOnlyList<(uint Id, string Name)>? MkdTraits = null,
+    IReadOnlyDictionary<uint, uint>? AozActionToActionId = null,
+    IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? PrimaryRawSheets = null,
+    IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? FallbackRawSheets = null);
+
+/// <summary>
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
 /// actions, traits, main commands, status tooltips, and place/aetheryte names.
 /// </summary>
 public sealed class NativeSurfaceLookup
 {
     private static readonly IReadOnlyDictionary<uint, string> EmptyUintMap = new Dictionary<uint, string>();
+
+    internal readonly record struct DescSource(
+        string? PackTemplate,
+        string? LuminaTemplate,
+        byte[]? PreEncodedNullTerminatedUtf8);
+
+    private readonly IReadOnlyDictionary<DetailKind, Dictionary<uint, string>> _extraNamesByKind;
+    private readonly IReadOnlyDictionary<DetailKind, Dictionary<uint, DescSource>> _descSourcesByKind;
 
     public NativeSurfaceLookup(
         IReadOnlyDictionary<uint, string> actionById,
@@ -269,6 +617,39 @@ public sealed class NativeSurfaceLookup
         IReadOnlyDictionary<uint, string>? generalActionDescById = null,
         IReadOnlyDictionary<uint, string>? petActionById = null,
         IReadOnlyDictionary<uint, string>? petActionDescById = null)
+        : this(
+            actionById,
+            actionDescById,
+            traitById,
+            mainCommandById,
+            mainCommandDescById,
+            actionNameByText,
+            statusByName,
+            placeNameByText,
+            generalActionById,
+            generalActionDescById,
+            petActionById,
+            petActionDescById,
+            extraNamesByKind: null,
+            descSourcesByKind: null)
+    {
+    }
+
+    internal NativeSurfaceLookup(
+        IReadOnlyDictionary<uint, string> actionById,
+        IReadOnlyDictionary<uint, string> actionDescById,
+        IReadOnlyDictionary<uint, string> traitById,
+        IReadOnlyDictionary<uint, string> mainCommandById,
+        IReadOnlyDictionary<uint, string> mainCommandDescById,
+        IReadOnlyDictionary<string, string> actionNameByText,
+        IReadOnlyDictionary<string, StatusLookupEntry> statusByName,
+        IReadOnlyDictionary<string, string> placeNameByText,
+        IReadOnlyDictionary<uint, string>? generalActionById,
+        IReadOnlyDictionary<uint, string>? generalActionDescById,
+        IReadOnlyDictionary<uint, string>? petActionById,
+        IReadOnlyDictionary<uint, string>? petActionDescById,
+        IReadOnlyDictionary<DetailKind, Dictionary<uint, string>>? extraNamesByKind,
+        IReadOnlyDictionary<DetailKind, Dictionary<uint, DescSource>>? descSourcesByKind)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -282,6 +663,26 @@ public sealed class NativeSurfaceLookup
         GeneralActionDescById = generalActionDescById ?? EmptyUintMap;
         PetActionById = petActionById ?? EmptyUintMap;
         PetActionDescById = petActionDescById ?? EmptyUintMap;
+        _extraNamesByKind = extraNamesByKind ?? new Dictionary<DetailKind, Dictionary<uint, string>>();
+        _descSourcesByKind = descSourcesByKind ?? new Dictionary<DetailKind, Dictionary<uint, DescSource>>
+        {
+            [DetailKind.Action] = SeedPackDescs(actionDescById),
+            [DetailKind.MainCommand] = SeedPackDescs(mainCommandDescById),
+            [DetailKind.GeneralAction] = SeedPackDescs(GeneralActionDescById),
+            [DetailKind.PetOrder] = SeedPackDescs(PetActionDescById),
+        };
+    }
+
+    private static Dictionary<uint, DescSource> SeedPackDescs(IReadOnlyDictionary<uint, string> map)
+    {
+        var result = new Dictionary<uint, DescSource>(map.Count);
+        foreach (var (id, desc) in map)
+        {
+            if (!string.IsNullOrEmpty(desc))
+                result[id] = new DescSource(desc, null, null);
+        }
+
+        return result;
     }
 
     public IReadOnlyDictionary<uint, string> ActionById { get; }
@@ -323,48 +724,83 @@ public sealed class NativeSurfaceLookup
             return false;
 
         string? chineseName = null;
-        string? rawDesc = null;
+        DescSource descSource = default;
 
         switch (kind)
         {
+            case DetailKind.Action:
+            case DetailKind.PhantomAction:
+                if (TryGetFirst(ActionById, actionId, baseActionId, out chineseName))
+                    TryGetFirstDesc(DetailKind.Action, actionId, baseActionId, out descSource);
+                break;
+            case DetailKind.GeneralAction:
+                // GeneralAction puts its own row id in BaseActionId (e.g. Sprint = 4) and the linked Action in ActionId (3).
+                if (TryGetFirst(GeneralActionById, baseActionId, actionId, out chineseName))
+                    TryGetFirstDesc(DetailKind.GeneralAction, baseActionId, actionId, out descSource);
+                else if (actionId != 0 && ActionById.TryGetValue(actionId, out chineseName))
+                    TryGetFirstDesc(DetailKind.Action, actionId, 0, out descSource);
+                break;
             case DetailKind.Trait:
-                TryGetFirst(TraitById, actionId, baseActionId, out chineseName);
+                if (TryGetFirst(TraitById, actionId, baseActionId, out chineseName))
+                    TryGetFirstDesc(DetailKind.Trait, actionId, baseActionId, out descSource);
                 break;
             case DetailKind.MainCommand:
                 if (TryGetFirst(MainCommandById, actionId, baseActionId, out chineseName))
-                    TryGetFirst(MainCommandDescById, actionId, baseActionId, out rawDesc);
-                break;
-            case DetailKind.GeneralAction:
-                if (TryGetFirst(GeneralActionById, actionId, baseActionId, out chineseName))
-                    TryGetFirst(GeneralActionDescById, actionId, baseActionId, out rawDesc);
+                    TryGetFirstDesc(DetailKind.MainCommand, actionId, baseActionId, out descSource);
                 break;
             case DetailKind.PetOrder:
                 if (TryGetFirst(PetActionById, actionId, baseActionId, out chineseName))
-                    TryGetFirst(PetActionDescById, actionId, baseActionId, out rawDesc);
+                    TryGetFirstDesc(DetailKind.PetOrder, actionId, baseActionId, out descSource);
+                break;
+            case DetailKind.BuddyOrder:
+            case DetailKind.BuddyAction:
+            case DetailKind.CraftingAction:
+            case DetailKind.ExtraCommand:
+            case DetailKind.CompanyAction:
+            case DetailKind.ActionComboRoute:
+            case DetailKind.PvPSelectTrait:
+            case DetailKind.BgcArmyAction:
+            case DetailKind.Perform:
+            case DetailKind.MKDTrait:
+                var normalizedKind = kind == DetailKind.BuddyOrder ? DetailKind.BuddyAction : kind;
+                if (_extraNamesByKind.TryGetValue(normalizedKind, out var kindNames)
+                    && TryGetFirst(kindNames, actionId, baseActionId, out chineseName))
+                {
+                    TryGetFirstDesc(normalizedKind, actionId, baseActionId, out descSource);
+                }
                 break;
             default:
-                if (TryGetFirst(ActionById, actionId, baseActionId, out chineseName))
-                    TryGetFirst(ActionDescById, actionId, baseActionId, out rawDesc);
-                break;
+                return false;
         }
 
-        if (string.IsNullOrEmpty(chineseName) && !string.IsNullOrWhiteSpace(englishName))
+        if (string.IsNullOrEmpty(chineseName) && kind != DetailKind.MainCommand && !string.IsNullOrWhiteSpace(englishName))
             ActionNameByText.TryGetValue(englishName.Trim(), out chineseName);
 
         if (string.IsNullOrEmpty(chineseName))
             return false;
 
         byte[]? encodedDesc = null;
-        var evaluatedDesc = rawDesc is null
-            ? null
-            : ActionDescriptionEvaluator.TryEvaluate(rawDesc, playerContext);
-        if (!string.IsNullOrWhiteSpace(evaluatedDesc)
-            && LuminaMacroEncoder.TryEncode(evaluatedDesc, out var bytes, out _)
-            && bytes.Length > 0)
+        if (descSource.PreEncodedNullTerminatedUtf8 is { } rawUtf8)
         {
-            var nullTerminated = new byte[bytes.Length + 1];
-            Buffer.BlockCopy(bytes, 0, nullTerminated, 0, bytes.Length);
-            encodedDesc = nullTerminated;
+            encodedDesc = rawUtf8;
+        }
+        else if (descSource.LuminaTemplate is { } lumina)
+        {
+            var evaluated = ActionDescriptionEvaluator.TryEvaluateLumina(lumina, playerContext);
+            if (!string.IsNullOrWhiteSpace(evaluated) && TryEncodeLuminaMacro(evaluated, out var bytes))
+                encodedDesc = bytes;
+        }
+        else if (descSource.PackTemplate is { } pack)
+        {
+            var evaluated = ActionDescriptionEvaluator.TryEvaluate(pack, playerContext);
+            if (!string.IsNullOrWhiteSpace(evaluated)
+                && LuminaMacroEncoder.TryEncode(evaluated, out var bytes, out _)
+                && bytes.Length > 0)
+            {
+                var nullTerminated = new byte[bytes.Length + 1];
+                Buffer.BlockCopy(bytes, 0, nullTerminated, 0, bytes.Length);
+                encodedDesc = nullTerminated;
+            }
         }
 
         result = new ActionTooltipResult(
@@ -583,86 +1019,151 @@ public sealed class NativeSurfaceLookup
         NativeSheetIndex primary,
         NativeSheetIndex? fallback,
         ChineseVariant primaryVariant,
-        ChineseConversion conversion)
+        ChineseConversion conversion,
+        NativeRawPageSource? primaryRaw = null,
+        NativeRawPageSource? fallbackRaw = null)
     {
-        var actions = dataManager.GetExcelSheet<Lumina.Excel.Sheets.Action>();
-        var traits = dataManager.GetExcelSheet<Trait>();
-        var commands = dataManager.GetExcelSheet<MainCommand>();
-        var generalActions = dataManager.GetExcelSheet<GeneralAction>();
-        var petActions = dataManager.GetExcelSheet<PetAction>();
-        var statuses = dataManager.GetExcelSheet<Status>();
-        var places = dataManager.GetExcelSheet<PlaceName>();
-        var aetherytes = dataManager.GetExcelSheet<Aetheryte>();
-
-        var englishActions = new List<(uint Id, string Name)>(actions.Count);
-        foreach (var row in actions)
+        static List<(uint Id, string Name)> ReadSheetList<T>(
+            IDataManager dm,
+            Func<T, string> selector)
+            where T : struct, IExcelRow<T>
         {
-            var name = row.Name.ExtractText();
-            if (!string.IsNullOrWhiteSpace(name))
-                englishActions.Add((row.RowId, name));
-        }
+            var sheet = dm.GetExcelSheet<T>();
+            if (sheet is null)
+                return [];
 
-        var englishTraits = new List<(uint Id, string Name)>(traits.Count);
-        foreach (var row in traits)
-        {
-            var name = row.Name.ExtractText();
-            if (!string.IsNullOrWhiteSpace(name))
-                englishTraits.Add((row.RowId, name));
-        }
-
-        var englishCommands = new List<(uint Id, string Name)>(commands.Count);
-        foreach (var row in commands)
-        {
-            var name = row.Name.ExtractText();
-            if (!string.IsNullOrWhiteSpace(name))
-                englishCommands.Add((row.RowId, name));
-        }
-
-        var linkedGeneralActions = new List<(uint Id, uint ActionId, string Name)>(generalActions.Count);
-        foreach (var row in generalActions)
-        {
-            var name = row.Name.ExtractText();
-            if (!string.IsNullOrWhiteSpace(name) && row.Action.RowId != 0)
-                linkedGeneralActions.Add((row.RowId, row.Action.RowId, name));
-        }
-
-        var linkedPetActions = new List<(uint Id, uint ActionId, string Name)>(petActions.Count);
-        foreach (var row in petActions)
-        {
-            var name = row.Name.ExtractText();
-            if (!string.IsNullOrWhiteSpace(name) && row.Action.RowId != 0)
-                linkedPetActions.Add((row.RowId, row.Action.RowId, name));
-        }
-
-        var englishStatuses = new List<(uint Id, string Name)>(statuses.Count);
-        foreach (var row in statuses)
-        {
-            var name = row.Name.ExtractText();
-            if (!string.IsNullOrWhiteSpace(name))
-                englishStatuses.Add((row.RowId, name));
-        }
-
-        var englishPlaces = new List<(uint Id, string Sheet, string Name)>(places.Count + aetherytes.Count);
-        foreach (var row in places)
-        {
-            var name = row.Name.ExtractText();
-            if (!string.IsNullOrWhiteSpace(name))
-                englishPlaces.Add((row.RowId, "PlaceName", name));
-
-            var noArticle = row.NameNoArticle.ExtractText();
-            if (!string.IsNullOrWhiteSpace(noArticle)
-                && !string.Equals(noArticle, name, StringComparison.Ordinal))
+            var list = new List<(uint Id, string Name)>(sheet.Count);
+            foreach (var row in sheet)
             {
-                englishPlaces.Add((row.RowId, "PlaceName", noArticle));
+                var name = selector(row);
+                if (!string.IsNullOrWhiteSpace(name))
+                    list.Add((row.RowId, name));
+            }
+
+            return list;
+        }
+
+        var actions = dataManager.GetExcelSheet<Lumina.Excel.Sheets.Action>();
+        var englishActions = new List<(uint Id, string Name)>(actions?.Count ?? 0);
+        var playerActionIds = new HashSet<uint>();
+        if (actions is not null)
+        {
+            foreach (var row in actions)
+            {
+                var name = row.Name.ExtractText();
+                if (!string.IsNullOrWhiteSpace(name))
+                    englishActions.Add((row.RowId, name));
+
+                if (row.IsPlayerAction || row.IsPvP)
+                    playerActionIds.Add(row.RowId);
             }
         }
 
-        foreach (var row in aetherytes)
+        var englishTraits = ReadSheetList<Trait>(dataManager, static r => r.Name.ExtractText());
+        var englishCommands = ReadSheetList<MainCommand>(dataManager, static r => r.Name.ExtractText());
+
+        var generalActions = dataManager.GetExcelSheet<GeneralAction>();
+        var linkedGeneralActions = new List<(uint Id, uint ActionId, string Name)>(generalActions?.Count ?? 0);
+        if (generalActions is not null)
         {
-            var singular = row.Singular.ExtractText();
-            if (!string.IsNullOrWhiteSpace(singular))
-                englishPlaces.Add((row.RowId, "Aetheryte", singular));
+            foreach (var row in generalActions)
+            {
+                var name = row.Name.ExtractText();
+                if (!string.IsNullOrWhiteSpace(name))
+                    linkedGeneralActions.Add((row.RowId, row.Action.RowId, name));
+            }
         }
+
+        var petActions = dataManager.GetExcelSheet<PetAction>();
+        var linkedPetActions = new List<(uint Id, uint ActionId, string Name)>(petActions?.Count ?? 0);
+        if (petActions is not null)
+        {
+            foreach (var row in petActions)
+            {
+                var name = row.Name.ExtractText();
+                if (!string.IsNullOrWhiteSpace(name))
+                    linkedPetActions.Add((row.RowId, row.Action.RowId, name));
+            }
+        }
+
+        var buddyActions = ReadSheetList<BuddyAction>(dataManager, static r => r.Name.ExtractText());
+        var craftActions = ReadSheetList<CraftAction>(dataManager, static r => r.Name.ExtractText());
+        var extraCommands = ReadSheetList<ExtraCommand>(dataManager, static r => r.Name.ExtractText());
+        var companyActions = ReadSheetList<CompanyAction>(dataManager, static r => r.Name.ExtractText());
+        var bgcArmyActions = ReadSheetList<BgcArmyAction>(dataManager, static r => r.Name.ExtractText());
+        var actionComboRoutes = ReadSheetList<ActionComboRoute>(dataManager, static r => r.Name.ExtractText());
+        var pvpSelectTraits = ReadSheetList<PvPSelectTrait>(dataManager, static r => r.Effect.ExtractText());
+        var mkdTraits = ReadSheetList<MKDTrait>(dataManager, static r => r.Name.ExtractText());
+
+        var performSheet = dataManager.GetExcelSheet<Perform>();
+        var performs = new List<(uint Id, string Name, string InternalName)>(performSheet?.Count ?? 0);
+        if (performSheet is not null)
+        {
+            foreach (var row in performSheet)
+            {
+                var name = row.Instrument.ExtractText();
+                if (!string.IsNullOrWhiteSpace(name))
+                    performs.Add((row.RowId, name, row.Name.ExtractText()));
+            }
+        }
+
+        var aozActionSheet = dataManager.GetExcelSheet<AozAction>();
+        var aozActionToActionId = new Dictionary<uint, uint>();
+        if (aozActionSheet is not null)
+        {
+            foreach (var row in aozActionSheet)
+            {
+                if (row.Action.RowId != 0)
+                    aozActionToActionId[row.RowId] = row.Action.RowId;
+            }
+        }
+
+        var englishStatuses = ReadSheetList<Status>(dataManager, static r => r.Name.ExtractText());
+
+        var places = dataManager.GetExcelSheet<PlaceName>();
+        var aetherytes = dataManager.GetExcelSheet<Aetheryte>();
+        var englishPlaces = new List<(uint Id, string Sheet, string Name)>((places?.Count ?? 0) + (aetherytes?.Count ?? 0));
+        if (places is not null)
+        {
+            foreach (var row in places)
+            {
+                var name = row.Name.ExtractText();
+                if (!string.IsNullOrWhiteSpace(name))
+                    englishPlaces.Add((row.RowId, "PlaceName", name));
+
+                var noArticle = row.NameNoArticle.ExtractText();
+                if (!string.IsNullOrWhiteSpace(noArticle)
+                    && !string.Equals(noArticle, name, StringComparison.Ordinal))
+                {
+                    englishPlaces.Add((row.RowId, "PlaceName", noArticle));
+                }
+            }
+        }
+
+        if (aetherytes is not null)
+        {
+            foreach (var row in aetherytes)
+            {
+                var singular = row.Singular.ExtractText();
+                if (!string.IsNullOrWhiteSpace(singular))
+                    englishPlaces.Add((row.RowId, "Aetheryte", singular));
+            }
+        }
+
+        var extras = new NativeSurfaceExtraSheets(
+            PlayerActionIds: playerActionIds,
+            BuddyActions: buddyActions,
+            CraftActions: craftActions,
+            ExtraCommands: extraCommands,
+            CompanyActions: companyActions,
+            BgcArmyActions: bgcArmyActions,
+            Performs: performs,
+            ActionComboRoutes: actionComboRoutes,
+            PvPSelectTraits: pvpSelectTraits,
+            MkdTraits: mkdTraits,
+            AozActionToActionId: aozActionToActionId,
+            PrimaryRawSheets: ReadRawActionSheets(primaryRaw),
+            FallbackRawSheets: ReadRawActionSheets(fallbackRaw));
 
         return Build(
             primary,
@@ -675,7 +1176,8 @@ public sealed class NativeSurfaceLookup
             englishStatuses,
             englishPlaces,
             linkedGeneralActions,
-            linkedPetActions);
+            linkedPetActions,
+            extras);
     }
 
     public static NativeSurfaceLookup Build(
@@ -689,11 +1191,14 @@ public sealed class NativeSurfaceLookup
         IReadOnlyList<(uint Id, string Name)> englishStatuses,
         IReadOnlyList<(uint Id, string Sheet, string Name)> englishPlaces,
         IReadOnlyList<(uint Id, uint ActionId, string Name)>? linkedGeneralActions = null,
-        IReadOnlyList<(uint Id, uint ActionId, string Name)>? linkedPetActions = null)
+        IReadOnlyList<(uint Id, uint ActionId, string Name)>? linkedPetActions = null,
+        NativeSurfaceExtraSheets? extras = null)
     {
         var fallbackConversion = primaryVariant == ChineseVariant.Traditional
             ? ChineseConversion.SimplifiedToTraditional
             : ChineseConversion.TraditionalToSimplified;
+        var primaryRaw = extras?.PrimaryRawSheets;
+        var fallbackRaw = extras?.FallbackRawSheets;
 
         string? ResolveCell(string sheet, uint rowId, string column)
         {
@@ -712,83 +1217,263 @@ public sealed class NativeSurfaceLookup
             return text is null ? null : ChineseConverter.Convert(text, conversion);
         }
 
+        string? ResolveRawName(string sheet, uint rowId, int colIndex)
+        {
+            if (TryReadRawCellBytes(primaryRaw, fallbackRaw, sheet, rowId, colIndex, fallbackConversion, conversion, out var converted))
+            {
+                var plain = ExtractPlainText(converted).Trim();
+                if (!IsReservedOrEmpty(plain) && !NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(plain)))
+                    return plain;
+            }
+
+            return null;
+        }
+
+        DescSource ResolveRawDesc(string sheet, uint rowId, int colIndex)
+        {
+            if (!TryReadRawCellBytes(primaryRaw, fallbackRaw, sheet, rowId, colIndex, fallbackConversion, conversion, out var converted))
+                return default;
+
+            if (SeStringCompact.HasIfMacro(converted))
+            {
+                var macroString = new ReadOnlySeString(converted).ToMacroString();
+                return string.IsNullOrWhiteSpace(macroString)
+                    ? default
+                    : new DescSource(null, macroString, null);
+            }
+
+            if (SeStringCompact.HasDynamicMacro(converted))
+                return default;
+
+            var nullTerminated = new byte[converted.Length + 1];
+            Buffer.BlockCopy(converted, 0, nullTerminated, 0, converted.Length);
+            return new DescSource(null, null, nullTerminated);
+        }
+
         var actionById = new Dictionary<uint, string>(englishActions.Count);
         var actionDescById = new Dictionary<uint, string>();
+        var actionDescSources = new Dictionary<uint, DescSource>();
         var actionNameByText = new Dictionary<string, string>(StringComparer.Ordinal);
+        var playerActionIds = extras?.PlayerActionIds;
+        var deferredMonsterActionNames = new List<(string English, string Chinese)>();
+
         foreach (var (id, en) in englishActions)
         {
-            var cn = ResolveCell("Action", id, "Name");
+            var cn = ResolveCell("Action", id, "Name") ?? ResolveRawName("Action", id, 0);
             if (cn is not null)
             {
                 actionById[id] = cn;
-                actionNameByText.TryAdd(en.Trim(), cn);
+                var trimmed = en.Trim();
+                if (playerActionIds is null || playerActionIds.Contains(id))
+                    actionNameByText.TryAdd(trimmed, cn);
+                else
+                    deferredMonsterActionNames.Add((trimmed, cn));
             }
 
-            var desc = ResolveCell("ActionTransient", id, "Description");
-            if (desc is not null)
-                actionDescById[id] = desc;
+            var packDesc = ResolveCell("ActionTransient", id, "Description");
+            if (packDesc is not null)
+            {
+                actionDescById[id] = packDesc;
+                actionDescSources[id] = new DescSource(packDesc, null, null);
+            }
+            else
+            {
+                var rawDesc = ResolveRawDesc("ActionTransient", id, 0);
+                if (rawDesc != default)
+                    actionDescSources[id] = rawDesc;
+            }
         }
+
+        if (extras?.AozActionToActionId is { } aozMap)
+        {
+            foreach (var (aozId, actionId) in aozMap)
+            {
+                if (actionDescSources.ContainsKey(actionId))
+                    continue;
+
+                var aozDesc = ResolveRawDesc("AozActionTransient", aozId, 1);
+                if (aozDesc != default)
+                    actionDescSources[actionId] = aozDesc;
+            }
+        }
+
+        var descSourcesByKind = new Dictionary<DetailKind, Dictionary<uint, DescSource>>
+        {
+            [DetailKind.Action] = actionDescSources,
+        };
+        var extraNamesByKind = new Dictionary<DetailKind, Dictionary<uint, string>>();
 
         var generalActionById = new Dictionary<uint, string>();
         var generalActionDescById = new Dictionary<uint, string>();
+        var generalDescSources = new Dictionary<uint, DescSource>();
         if (linkedGeneralActions is not null)
         {
             foreach (var (id, actionId, en) in linkedGeneralActions)
             {
-                if (actionById.TryGetValue(actionId, out var cn))
+                var cn = ResolveRawName("GeneralAction", id, 0)
+                         ?? (actionId != 0 && actionById.TryGetValue(actionId, out var linkedCn) ? linkedCn : null);
+                if (cn is not null)
                 {
                     generalActionById[id] = cn;
                     actionNameByText.TryAdd(en.Trim(), cn);
                 }
 
-                if (actionDescById.TryGetValue(actionId, out var desc))
-                    generalActionDescById[id] = desc;
+                var rawDesc = ResolveRawDesc("GeneralAction", id, 1);
+                if (rawDesc != default)
+                {
+                    generalDescSources[id] = rawDesc;
+                }
+                else if (actionId != 0 && actionDescSources.TryGetValue(actionId, out var linkedDesc))
+                {
+                    generalDescSources[id] = linkedDesc;
+                    if (linkedDesc.PackTemplate is not null)
+                        generalActionDescById[id] = linkedDesc.PackTemplate;
+                }
             }
         }
+        descSourcesByKind[DetailKind.GeneralAction] = generalDescSources;
 
         var petActionById = new Dictionary<uint, string>();
         var petActionDescById = new Dictionary<uint, string>();
+        var petDescSources = new Dictionary<uint, DescSource>();
         if (linkedPetActions is not null)
         {
             foreach (var (id, actionId, en) in linkedPetActions)
             {
-                if (actionById.TryGetValue(actionId, out var cn))
+                var cn = ResolveRawName("PetAction", id, 0)
+                         ?? (actionId != 0 && actionById.TryGetValue(actionId, out var linkedCn) ? linkedCn : null);
+                if (cn is not null)
                 {
                     petActionById[id] = cn;
                     actionNameByText.TryAdd(en.Trim(), cn);
                 }
 
-                if (actionDescById.TryGetValue(actionId, out var desc))
-                    petActionDescById[id] = desc;
+                var rawDesc = ResolveRawDesc("PetAction", id, 1);
+                if (rawDesc != default)
+                {
+                    petDescSources[id] = rawDesc;
+                }
+                else if (actionId != 0 && actionDescSources.TryGetValue(actionId, out var linkedDesc))
+                {
+                    petDescSources[id] = linkedDesc;
+                    if (linkedDesc.PackTemplate is not null)
+                        petActionDescById[id] = linkedDesc.PackTemplate;
+                }
             }
         }
+        descSourcesByKind[DetailKind.PetOrder] = petDescSources;
 
         var traitById = new Dictionary<uint, string>(englishTraits.Count);
+        var traitDescSources = new Dictionary<uint, DescSource>();
         foreach (var (id, en) in englishTraits)
         {
-            var cn = ResolveCell("Trait", id, "Name");
+            var cn = ResolveCell("Trait", id, "Name") ?? ResolveRawName("Trait", id, 0);
             if (cn is not null)
             {
                 traitById[id] = cn;
                 actionNameByText.TryAdd(en.Trim(), cn);
             }
+
+            var rawDesc = ResolveRawDesc("TraitTransient", id, 0);
+            if (rawDesc != default)
+                traitDescSources[id] = rawDesc;
+        }
+        descSourcesByKind[DetailKind.Trait] = traitDescSources;
+
+        void PopulateKind(
+            DetailKind kind,
+            IReadOnlyList<(uint Id, string Name)>? rows,
+            string nameSheet,
+            int nameCol,
+            string? descSheet,
+            int descCol)
+        {
+            if (rows is null || rows.Count == 0)
+                return;
+
+            var names = new Dictionary<uint, string>(rows.Count);
+            var descs = new Dictionary<uint, DescSource>();
+            foreach (var (id, en) in rows)
+            {
+                var cn = ResolveRawName(nameSheet, id, nameCol);
+                if (cn is not null)
+                {
+                    names[id] = cn;
+                    actionNameByText.TryAdd(en.Trim(), cn);
+                }
+
+                if (descSheet is not null && descCol >= 0)
+                {
+                    var rawDesc = ResolveRawDesc(descSheet, id, descCol);
+                    if (rawDesc != default)
+                        descs[id] = rawDesc;
+                }
+            }
+
+            extraNamesByKind[kind] = names;
+            descSourcesByKind[kind] = descs;
         }
 
+        PopulateKind(DetailKind.BuddyAction, extras?.BuddyActions, "BuddyAction", 0, "BuddyAction", 1);
+        PopulateKind(DetailKind.CraftingAction, extras?.CraftActions, "CraftAction", 0, "CraftAction", 1);
+        PopulateKind(DetailKind.ExtraCommand, extras?.ExtraCommands, "ExtraCommand", 0, "ExtraCommand", 1);
+        PopulateKind(DetailKind.CompanyAction, extras?.CompanyActions, "CompanyAction", 0, "CompanyAction", 1);
+        PopulateKind(DetailKind.BgcArmyAction, extras?.BgcArmyActions, "BgcArmyAction", 0, "BgcArmyActionTransient", 0);
+        PopulateKind(DetailKind.ActionComboRoute, extras?.ActionComboRoutes, "ActionComboRoute", 0, "ActionComboRouteTransient", 0);
+        PopulateKind(DetailKind.PvPSelectTrait, extras?.PvPSelectTraits, "PvPSelectTrait", 0, "PvPSelectTraitTransient", 0);
+        PopulateKind(DetailKind.MKDTrait, extras?.MkdTraits, "MKDTrait", 0, "MKDTrait", 1);
+
+        if (extras?.Performs is { Count: > 0 } performs)
+        {
+            var names = new Dictionary<uint, string>(performs.Count);
+            var descs = new Dictionary<uint, DescSource>();
+            foreach (var (id, en, internalName) in performs)
+            {
+                var col0 = ResolveRawName("Perform", id, 0);
+                var col1 = ResolveRawName("Perform", id, 1);
+                var cn = col0 is not null && !string.Equals(col0, internalName, StringComparison.Ordinal)
+                    ? col0
+                    : col1 is not null && !string.Equals(col1, internalName, StringComparison.Ordinal)
+                        ? col1
+                        : col0 ?? col1;
+                if (cn is not null)
+                {
+                    names[id] = cn;
+                    actionNameByText.TryAdd(en.Trim(), cn);
+                }
+
+                var rawDesc = ResolveRawDesc("PerformTransient", id, 0);
+                if (rawDesc != default)
+                    descs[id] = rawDesc;
+            }
+
+            extraNamesByKind[DetailKind.Perform] = names;
+            descSourcesByKind[DetailKind.Perform] = descs;
+        }
+
+        // Monster/NPC actions fill any remaining text keys only after all player/UI sheets have registered.
+        foreach (var (en, cn) in deferredMonsterActionNames)
+            actionNameByText.TryAdd(en, cn);
+
+        // MainCommand names resolve only via DetailKind.MainCommand; keeping them out of ActionNameByText
+        // prevents window titles such as "Actions & Traits" from being translated on the Actions surface.
         var mainCommandById = new Dictionary<uint, string>(englishCommands.Count);
         var mainCommandDescById = new Dictionary<uint, string>();
-        foreach (var (id, en) in englishCommands)
+        var mainCommandDescSources = new Dictionary<uint, DescSource>();
+        foreach (var (id, _) in englishCommands)
         {
             var cn = ResolveCell("MainCommand", id, "Name");
             if (cn is not null)
-            {
                 mainCommandById[id] = cn;
-                actionNameByText.TryAdd(en.Trim(), cn);
-            }
 
             var desc = ResolveCell("MainCommand", id, "Description");
             if (desc is not null)
+            {
                 mainCommandDescById[id] = desc;
+                mainCommandDescSources[id] = new DescSource(desc, null, null);
+            }
         }
+        descSourcesByKind[DetailKind.MainCommand] = mainCommandDescSources;
 
         var statusByName = new Dictionary<string, StatusLookupEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var (id, en) in englishStatuses)
@@ -825,7 +1510,165 @@ public sealed class NativeSurfaceLookup
             generalActionById,
             generalActionDescById,
             petActionById,
-            petActionDescById);
+            petActionDescById,
+            extraNamesByKind,
+            descSourcesByKind);
+    }
+
+    private bool TryGetFirstDesc(
+        DetailKind kind,
+        uint primaryId,
+        uint secondaryId,
+        out DescSource desc)
+    {
+        if (_descSourcesByKind.TryGetValue(kind, out var map))
+        {
+            if (primaryId != 0 && map.TryGetValue(primaryId, out desc) && desc != default)
+                return true;
+
+            if (secondaryId != 0 && secondaryId != primaryId && map.TryGetValue(secondaryId, out desc) && desc != default)
+                return true;
+        }
+
+        desc = default;
+        return false;
+    }
+
+    private static bool TryEncodeLuminaMacro(string macroString, out byte[] nullTerminated)
+    {
+        nullTerminated = [];
+        try
+        {
+            var builder = new SeStringBuilder();
+            builder.AppendMacroString(macroString, default(MacroStringParseOptions));
+            var data = builder.ToArray();
+            if (data.Length == 0 || Array.IndexOf(data, (byte)0) >= 0 || !NativeSeString.TryValidate(data, out _))
+                return false;
+
+            nullTerminated = new byte[data.Length + 1];
+            Buffer.BlockCopy(data, 0, nullTerminated, 0, data.Length);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static Dictionary<string, Dictionary<uint, byte[][]>>? ReadRawActionSheets(NativeRawPageSource? source)
+    {
+        if (source is null)
+            return null;
+
+        ReadOnlySpan<string> sheetNames =
+        [
+            "Action",
+            "ActionTransient",
+            "Trait",
+            "TraitTransient",
+            "GeneralAction",
+            "BuddyAction",
+            "PetAction",
+            "CraftAction",
+            "ExtraCommand",
+            "CompanyAction",
+            "BgcArmyAction",
+            "BgcArmyActionTransient",
+            "Perform",
+            "PerformTransient",
+            "ActionComboRoute",
+            "ActionComboRouteTransient",
+            "AozActionTransient",
+            "PvPSelectTrait",
+            "PvPSelectTraitTransient",
+            "MKDTrait",
+        ];
+
+        var map = new Dictionary<string, Dictionary<uint, byte[][]>>(sheetNames.Length, StringComparer.Ordinal);
+        foreach (var sheetName in sheetNames)
+        {
+            var rows = source.ReadSheetStrings(sheetName);
+            if (rows is not null && rows.Count > 0)
+                map[sheetName] = rows;
+        }
+
+        return map.Count > 0 ? map : null;
+    }
+
+    private static bool TryReadRawCellBytes(
+        IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? primaryRaw,
+        IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? fallbackRaw,
+        string sheet,
+        uint rowId,
+        int colIndex,
+        ChineseConversion fallbackConversion,
+        ChineseConversion outputConversion,
+        out byte[] converted)
+    {
+        converted = [];
+        byte[]? rawCell = null;
+        var fromFallback = false;
+
+        if (primaryRaw is not null
+            && primaryRaw.TryGetValue(sheet, out var primarySheet)
+            && primarySheet.TryGetValue(rowId, out var primaryCols)
+            && (uint)colIndex < (uint)primaryCols.Length
+            && primaryCols[colIndex].Length > 0)
+        {
+            var candidate = primaryCols[colIndex];
+            if (!NativeTextScript.IsProbablyUntranslated(candidate))
+                rawCell = candidate;
+        }
+
+        if (rawCell is null
+            && fallbackRaw is not null
+            && fallbackRaw.TryGetValue(sheet, out var fallbackSheet)
+            && fallbackSheet.TryGetValue(rowId, out var fallbackCols)
+            && (uint)colIndex < (uint)fallbackCols.Length
+            && fallbackCols[colIndex].Length > 0)
+        {
+            var candidate = fallbackCols[colIndex];
+            if (!NativeTextScript.IsProbablyUntranslated(candidate))
+            {
+                rawCell = candidate;
+                fromFallback = true;
+            }
+        }
+
+        if (rawCell is null)
+            return false;
+
+        var bytes = rawCell;
+        if (fromFallback && fallbackConversion != ChineseConversion.None)
+            bytes = ConvertRawBytes(bytes, fallbackConversion);
+
+        if (outputConversion != ChineseConversion.None)
+            bytes = ConvertRawBytes(bytes, outputConversion);
+
+        if (bytes.Length == 0 || !NativeSeString.TryValidate(bytes, out _))
+            return false;
+
+        converted = bytes;
+        return true;
+    }
+
+    private static byte[] ConvertRawBytes(byte[] bytes, ChineseConversion conversion)
+    {
+        if (Array.IndexOf(bytes, (byte)0x02) < 0)
+            return Encoding.UTF8.GetBytes(ChineseConverter.Convert(Encoding.UTF8.GetString(bytes), conversion));
+
+        return NativeTextScript.ConvertLiterals(bytes, s => ChineseConverter.Convert(s, conversion));
+    }
+
+    private static string ExtractPlainText(ReadOnlySpan<byte> seStringBytes)
+    {
+        if (seStringBytes.IsEmpty)
+            return string.Empty;
+
+        if (!seStringBytes.Contains((byte)0x02))
+            return Encoding.UTF8.GetString(seStringBytes);
+
+        return new ReadOnlySeStringSpan(seStringBytes).ExtractText();
     }
 
     private static bool TryGetFirst(

@@ -39,6 +39,20 @@ internal sealed unsafe class DrawNodeSwapper
         return _scratchNodes;
     }
 
+    /// <summary>
+    /// Collects text nodes under a single container subtree without walking sibling trees.
+    /// </summary>
+    public List<nint> CollectTextNodesFrom(AtkResNode* rootNode)
+    {
+        _scratchNodes.Clear();
+        _visitedTextNodes.Clear();
+        _visitedResNodes.Clear();
+        if (rootNode is not null)
+            VisitNodeAndChildren(rootNode, 0);
+
+        return _scratchNodes;
+    }
+
     public void AddNode(AtkTextNode* node)
     {
         if (node is null)
@@ -118,8 +132,9 @@ internal sealed unsafe class DrawNodeSwapper
         byte[] chineseUtf8,
         NodeFitMode fitMode = NodeFitMode.GrowSingleLine,
         ushort maxWrapExtraHeight = 32,
-        ushort explicitFitWidth = 0)
-        => SwapUtf8Core(addonName, node, displayKey, chineseUtf8, fitMode, maxWrapExtraHeight, explicitFitWidth);
+        ushort explicitFitWidth = 0,
+        byte[]? compactFallbackUtf8 = null)
+        => SwapUtf8Core(addonName, node, displayKey, chineseUtf8, fitMode, maxWrapExtraHeight, explicitFitWidth, compactFallbackUtf8);
 
     private void SwapUtf8Core(
         string addonName,
@@ -128,7 +143,8 @@ internal sealed unsafe class DrawNodeSwapper
         byte[] chineseUtf8,
         NodeFitMode fitMode,
         ushort maxWrapExtraHeight,
-        ushort explicitFitWidth)
+        ushort explicitFitWidth,
+        byte[]? compactFallbackUtf8 = null)
     {
         if (node is null || chineseUtf8.Length <= 1)
             return;
@@ -159,10 +175,15 @@ internal sealed unsafe class DrawNodeSwapper
         var originalFlags = node->TextFlags;
         var originalWidth = node->Width;
         var originalHeight = node->Height;
+        var originalFontSize = node->FontSize;
+        var originalLineSpacing = node->LineSpacing;
 
+        var chosenUtf8 = chineseUtf8;
         ushort fittedWidth = originalWidth;
         ushort fittedHeight = originalHeight;
         TextFlags fittedFlags = originalFlags;
+        byte fittedFontSize = originalFontSize;
+        byte fittedLineSpacing = originalLineSpacing;
         var skipResize = fitMode == NodeFitMode.FitColumnEllipsis;
 
         if (fitMode == NodeFitMode.FitColumnEllipsis)
@@ -171,7 +192,7 @@ internal sealed unsafe class DrawNodeSwapper
                           | TextFlags.Ellipsis
                           | TextFlags.OverflowHidden;
 
-            node->SetText(chineseUtf8);
+            node->SetText(chosenUtf8);
             node->TextFlags = fittedFlags;
 
             if (explicitFitWidth > 0)
@@ -192,7 +213,7 @@ internal sealed unsafe class DrawNodeSwapper
         }
         else if (fitMode == NodeFitMode.GrowSingleLine)
         {
-            node->SetText(chineseUtf8);
+            node->SetText(chosenUtf8);
             node->ResizeNodeForCurrentText();
             fittedFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
             node->TextFlags = fittedFlags;
@@ -205,11 +226,41 @@ internal sealed unsafe class DrawNodeSwapper
         }
         else
         {
-            node->SetText(chineseUtf8);
-            node->ResizeNodeForCurrentText();
-            if (node->Height > originalHeight + maxWrapExtraHeight)
+            var maxHeight = originalHeight + maxWrapExtraHeight;
+            var fitSucceeded = TryFitWrap(
+                node,
+                chosenUtf8,
+                originalWidth,
+                maxHeight,
+                originalFontSize,
+                originalLineSpacing,
+                out fittedFontSize,
+                out fittedLineSpacing,
+                out fittedHeight);
+
+            if (!fitSucceeded && compactFallbackUtf8 is { Length: > 1 })
+            {
+                if (TryFitWrap(
+                        node,
+                        compactFallbackUtf8,
+                        originalWidth,
+                        maxHeight,
+                        originalFontSize,
+                        originalLineSpacing,
+                        out fittedFontSize,
+                        out fittedLineSpacing,
+                        out fittedHeight))
+                {
+                    chosenUtf8 = compactFallbackUtf8;
+                    fitSucceeded = true;
+                }
+            }
+
+            if (!fitSucceeded)
             {
                 // Multi-line text would overflow the panel; leave original English intact.
+                node->FontSize = originalFontSize;
+                node->LineSpacing = originalLineSpacing;
                 node->TextFlags = originalFlags;
                 node->Width = originalWidth;
                 node->Height = originalHeight;
@@ -218,7 +269,7 @@ internal sealed unsafe class DrawNodeSwapper
                 return;
             }
 
-            fittedHeight = node->Height > originalHeight ? node->Height : originalHeight;
+            fittedHeight = fittedHeight > originalHeight ? fittedHeight : originalHeight;
             node->Width = originalWidth;
             node->Height = fittedHeight;
         }
@@ -226,14 +277,58 @@ internal sealed unsafe class DrawNodeSwapper
         entries[address] = new NodeSwap(
             displayKey,
             originalUtf8,
-            chineseUtf8,
+            chosenUtf8,
             originalFlags,
             fittedFlags,
             originalWidth,
             originalHeight,
             fittedWidth,
             fittedHeight,
+            originalFontSize,
+            fittedFontSize,
+            originalLineSpacing,
+            fittedLineSpacing,
             skipResize);
+    }
+
+    private static bool TryFitWrap(
+        AtkTextNode* node,
+        byte[] candidateUtf8,
+        ushort originalWidth,
+        int maxHeight,
+        byte originalFontSize,
+        byte originalLineSpacing,
+        out byte fittedFontSize,
+        out byte fittedLineSpacing,
+        out ushort fittedHeight)
+    {
+        var startSize = originalFontSize > 0 ? originalFontSize : (byte)12;
+        var minSize = (byte)Math.Min(startSize, (byte)10);
+
+        for (int size = startSize; size >= minSize; size--)
+        {
+            var spacing = size == startSize || originalLineSpacing == 0
+                ? originalLineSpacing
+                : (byte)Math.Max(size + 2, (int)Math.Round(originalLineSpacing * (size / (double)startSize)));
+
+            node->FontSize = (byte)size;
+            node->LineSpacing = spacing;
+            node->Width = originalWidth;
+            node->SetText(candidateUtf8);
+            node->ResizeNodeForCurrentText();
+            if (node->Height <= maxHeight)
+            {
+                fittedFontSize = (byte)size;
+                fittedLineSpacing = spacing;
+                fittedHeight = node->Height;
+                return true;
+            }
+        }
+
+        fittedFontSize = originalFontSize;
+        fittedLineSpacing = originalLineSpacing;
+        fittedHeight = node->Height;
+        return false;
     }
 
     /// <summary>
@@ -398,6 +493,8 @@ internal sealed unsafe class DrawNodeSwapper
 
     private static void ApplySwap(AtkTextNode* node, NodeSwap swap)
     {
+        node->FontSize = swap.FittedFontSize;
+        node->LineSpacing = swap.FittedLineSpacing;
         if (!node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
         {
             node->SetText(swap.ChineseUtf8);
@@ -415,6 +512,8 @@ internal sealed unsafe class DrawNodeSwapper
         if (!node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
             return;
 
+        node->FontSize = swap.OriginalFontSize;
+        node->LineSpacing = swap.OriginalLineSpacing;
         node->TextFlags = swap.OriginalFlags;
         node->Width = swap.OriginalWidth;
         node->Height = swap.OriginalHeight;
@@ -453,6 +552,10 @@ internal sealed unsafe class DrawNodeSwapper
         ushort OriginalHeight,
         ushort FittedWidth,
         ushort FittedHeight,
+        byte OriginalFontSize,
+        byte FittedFontSize,
+        byte OriginalLineSpacing,
+        byte FittedLineSpacing,
         bool SkipResize)
     {
         public ReadOnlySpan<byte> OriginalBytes => OriginalUtf8.AsSpan(0, OriginalUtf8.Length - 1);
