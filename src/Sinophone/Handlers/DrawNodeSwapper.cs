@@ -108,14 +108,18 @@ internal sealed unsafe class DrawNodeSwapper
         SwapUtf8Core(addonName, node, displayKey, ToNullTerminatedUtf8(fittedText), fitMode, maxWrapExtraHeight, explicitFitWidth);
     }
 
+    public int GetColumnMaxWidth(AtkTextNode* node)
+        => node is null ? 0 : ComputeColumnMaxWidth(node, node->Width, node->TextFlags);
+
     public void SwapUtf8(
         string addonName,
         AtkTextNode* node,
         string displayKey,
         byte[] chineseUtf8,
         NodeFitMode fitMode = NodeFitMode.GrowSingleLine,
-        ushort maxWrapExtraHeight = 32)
-        => SwapUtf8Core(addonName, node, displayKey, chineseUtf8, fitMode, maxWrapExtraHeight, explicitFitWidth: 0);
+        ushort maxWrapExtraHeight = 32,
+        ushort explicitFitWidth = 0)
+        => SwapUtf8Core(addonName, node, displayKey, chineseUtf8, fitMode, maxWrapExtraHeight, explicitFitWidth);
 
     private void SwapUtf8Core(
         string addonName,

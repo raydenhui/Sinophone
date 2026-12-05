@@ -444,6 +444,140 @@ public sealed class NativeSurfaceLookup
         return !string.Equals(formatted, englishText, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Resolves a place name inside raw SeString bytes while preserving surrounding macros
+    /// (such as inline flight wing <c>BitmapFontIcon.FlyZone</c> or color tags) and Private
+    /// Use Area icon glyphs verbatim.
+    /// </summary>
+    public bool TryResolvePlaceNameSeString(
+        ReadOnlySpan<byte> rawBytes,
+        bool showEnglish,
+        Func<string, bool, string>? fitPlainText,
+        out string displayKey,
+        out byte[] translatedUtf8)
+    {
+        displayKey = string.Empty;
+        translatedUtf8 = [];
+        if (rawBytes.IsEmpty)
+            return false;
+
+        var seString = new ReadOnlySeStringSpan(rawBytes);
+        var hasDecorIcon = false;
+        var matchedIndex = -1;
+        var totalPayloadCount = 0;
+        var prefix = string.Empty;
+        var suffix = string.Empty;
+        var fullTranslated = string.Empty;
+
+        foreach (var payload in seString)
+        {
+            var currentIndex = totalPayloadCount++;
+            if (payload.Type == ReadOnlySePayloadType.Macro)
+            {
+                hasDecorIcon = true;
+                continue;
+            }
+
+            if (payload.Type != ReadOnlySePayloadType.Text || matchedIndex >= 0 || payload.Body.IsEmpty)
+                continue;
+
+            var text = Encoding.UTF8.GetString(payload.Body);
+            if (!TrySplitPlaceCore(text, out var pPrefix, out var core, out var pSuffix, out var textHasPua))
+                continue;
+
+            if (TryResolvePlaceName(core, showEnglish, out var resolved))
+            {
+                matchedIndex = currentIndex;
+                prefix = pPrefix;
+                suffix = pSuffix;
+                fullTranslated = resolved;
+                if (textHasPua)
+                    hasDecorIcon = true;
+            }
+        }
+
+        if (matchedIndex < 0)
+            return false;
+
+        var fittedCore = fitPlainText is not null ? fitPlainText(fullTranslated, hasDecorIcon) : fullTranslated;
+        var replacementText = string.Concat(prefix, fittedCore, suffix);
+        var replacementByteCount = Encoding.UTF8.GetByteCount(replacementText);
+
+        var outputByteCount = 0;
+        var idx = 0;
+        foreach (var payload in seString)
+        {
+            outputByteCount += idx == matchedIndex ? replacementByteCount : payload.EnvelopeByteLength;
+            idx++;
+        }
+
+        var output = new byte[outputByteCount + 1];
+        var cursor = 0;
+        idx = 0;
+        foreach (var payload in seString)
+        {
+            if (idx == matchedIndex)
+            {
+                Encoding.UTF8.GetBytes(replacementText, output.AsSpan(cursor, replacementByteCount));
+                cursor += replacementByteCount;
+            }
+            else
+            {
+                cursor += payload.WriteEnvelopeTo(output.AsSpan(cursor));
+            }
+
+            idx++;
+        }
+
+        if (output.AsSpan(0, cursor).SequenceEqual(rawBytes))
+            return false;
+
+        displayKey = fullTranslated;
+        translatedUtf8 = output;
+        return true;
+    }
+
+    private static bool TrySplitPlaceCore(
+        string text,
+        out string prefix,
+        out string core,
+        out string suffix,
+        out bool hasPua)
+    {
+        var start = 0;
+        hasPua = false;
+        while (start < text.Length && IsEdgeDecorOrSpace(text[start], ref hasPua))
+            start++;
+
+        var end = text.Length - 1;
+        while (end >= start && IsEdgeDecorOrSpace(text[end], ref hasPua))
+            end--;
+
+        if (end < start)
+        {
+            prefix = string.Empty;
+            core = string.Empty;
+            suffix = string.Empty;
+            return false;
+        }
+
+        prefix = text[..start];
+        core = text[start..(end + 1)];
+        suffix = text[(end + 1)..];
+        return true;
+    }
+
+    private static bool IsEdgeDecorOrSpace(char c, ref bool hasPua)
+    {
+        if (c is >= '\uE000' and <= '\uF8FF')
+        {
+            hasPua = true;
+            return true;
+        }
+
+        return char.IsWhiteSpace(c);
+    }
+
     public static NativeSurfaceLookup BuildFromDataManager(
         IDataManager dataManager,
         NativeSheetIndex primary,

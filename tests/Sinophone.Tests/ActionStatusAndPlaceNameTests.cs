@@ -251,4 +251,71 @@ public class ActionStatusAndPlaceNameTests
         Assert.EndsWith("…", plainTrimmed);
         Assert.True(MonospaceMeasure(plainTrimmed) <= 100);
     }
+
+    [Fact]
+    public void TryResolvePlaceNameSeString_PreservesTrailingFlyZoneMacroAndPuaGlyphs()
+    {
+        var lookup = CreateSampleLookup();
+        byte[] flyZoneMacro = [0x02, 0x12, 0x02, 0x42, 0x03];
+        byte[] prefixColorMacro = [0x02, 0x48, 0x02, 0x01, 0x03];
+
+        // 1. Place name + trailing BitmapFontIcon macro ("Limsa Lominsa Upper Decks <FlyZone>")
+        var textBytes = System.Text.Encoding.UTF8.GetBytes("Limsa Lominsa Upper Decks ");
+        var withMacro = new byte[textBytes.Length + flyZoneMacro.Length];
+        textBytes.CopyTo(withMacro, 0);
+        flyZoneMacro.CopyTo(withMacro, textBytes.Length);
+
+        var seenDecor = false;
+        Assert.True(lookup.TryResolvePlaceNameSeString(
+            withMacro,
+            showEnglish: false,
+            (plain, hasDecor) =>
+            {
+                seenDecor = hasDecor;
+                return plain;
+            },
+            out var displayKey,
+            out var translatedUtf8));
+
+        Assert.True(seenDecor);
+        Assert.Equal("利姆薩·羅敏薩上層甲板", displayKey);
+        Assert.Equal(0, translatedUtf8[^1]);
+        var expectedBody = System.Text.Encoding.UTF8.GetBytes("利姆薩·羅敏薩上層甲板 ");
+        Assert.Equal(expectedBody.Length + flyZoneMacro.Length + 1, translatedUtf8.Length);
+        Assert.True(translatedUtf8.AsSpan(0, expectedBody.Length).SequenceEqual(expectedBody));
+        Assert.True(translatedUtf8.AsSpan(expectedBody.Length, flyZoneMacro.Length).SequenceEqual(flyZoneMacro));
+
+        // 2. Place name + trailing PUA icon glyph ("Limsa Lominsa Lower Decks \uE03B")
+        var withPua = System.Text.Encoding.UTF8.GetBytes("Limsa Lominsa Lower Decks \uE03B");
+        var seenPua = false;
+        Assert.True(lookup.TryResolvePlaceNameSeString(
+            withPua,
+            showEnglish: true,
+            (plain, hasDecor) =>
+            {
+                seenPua = hasDecor;
+                return plain;
+            },
+            out _,
+            out var translatedPua));
+        Assert.True(seenPua);
+        var puaText = System.Text.Encoding.UTF8.GetString(translatedPua, 0, translatedPua.Length - 1);
+        Assert.Equal("利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks) \uE03B", puaText);
+
+        // 3. Wrapped in leading color macro + trailing wing macro preserves both verbatim
+        var wrapped = new byte[prefixColorMacro.Length + textBytes.Length + flyZoneMacro.Length];
+        prefixColorMacro.CopyTo(wrapped, 0);
+        textBytes.CopyTo(wrapped, prefixColorMacro.Length);
+        flyZoneMacro.CopyTo(wrapped, prefixColorMacro.Length + textBytes.Length);
+        Assert.True(lookup.TryResolvePlaceNameSeString(wrapped, showEnglish: false, null, out _, out var translatedWrapped));
+        Assert.True(translatedWrapped.AsSpan(0, prefixColorMacro.Length).SequenceEqual(prefixColorMacro));
+        Assert.True(translatedWrapped.AsSpan(translatedWrapped.Length - 1 - flyZoneMacro.Length, flyZoneMacro.Length).SequenceEqual(flyZoneMacro));
+
+        // 4. Unmatched text with macro returns false
+        var unknown = System.Text.Encoding.UTF8.GetBytes("Unknown Zone ");
+        var unknownWithMacro = new byte[unknown.Length + flyZoneMacro.Length];
+        unknown.CopyTo(unknownWithMacro, 0);
+        flyZoneMacro.CopyTo(unknownWithMacro, unknown.Length);
+        Assert.False(lookup.TryResolvePlaceNameSeString(unknownWithMacro, showEnglish: true, null, out _, out _));
+    }
 }

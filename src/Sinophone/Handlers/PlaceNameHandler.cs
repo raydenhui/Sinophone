@@ -191,15 +191,43 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            var text = node->NodeText.ToString();
-            if (!lookup.TryResolvePlaceName(text, showEnglish, out var chinese))
+            var rawSpan = node->NodeText.AsSpan();
+            if (rawSpan.IsEmpty)
                 continue;
 
             var fitMode = isLocationBanner
                 || (isAreaMap && (address == areaHeaderNode || address == subAreaHeaderNode || address == titleHeaderNode))
                 ? NodeFitMode.GrowSingleLine
                 : NodeFitMode.FitColumnEllipsis;
-            _swapper.SwapText(addonName, node, chinese, fitMode);
+
+            Func<string, bool, string>? fitPlainText = null;
+            if (fitMode == NodeFitMode.FitColumnEllipsis)
+            {
+                var maxWidth = _swapper.GetColumnMaxWidth(node);
+                if (maxWidth > 0)
+                {
+                    fitPlainText = (text, hasDecorIcon) =>
+                    {
+                        var budget = hasDecorIcon ? Math.Max(32, maxWidth - 22) : maxWidth;
+                        return TextFitter.TruncateToFit(
+                            text,
+                            budget,
+                            candidate => AtkTextMeasure.Measure(node, candidate).Width);
+                    };
+                }
+            }
+
+            if (!lookup.TryResolvePlaceNameSeString(
+                    rawSpan,
+                    showEnglish,
+                    fitPlainText,
+                    out var displayKey,
+                    out var translatedBytes))
+            {
+                continue;
+            }
+
+            _swapper.SwapUtf8(addonName, node, displayKey, translatedBytes, fitMode);
             swappedAny = true;
         }
 
