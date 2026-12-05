@@ -44,11 +44,11 @@ public sealed unsafe class NativeTextWriter
     private readonly Dictionary<(string Addon, nint Address), SavedText> _savedAt = [];
 
     /// <summary>
-    /// The font size and leading the game first gave each node. The game applies them
-    /// from the addon template, so it may not reset them after a fitted line. Keeping
-    /// the first values stops each line from shrinking from the previous line's size.
+    /// The layout defaults the game first gave each node. The game applies them from the
+    /// addon template and may not reset them after a fitted or empty line. Keeping the first
+    /// values stops a later line from inheriting a shrunk width, font size, or wrap flag.
     /// </summary>
-    private readonly Dictionary<(string Addon, uint NodeId), (byte FontSize, byte LineSpacing)> _gameSizes = [];
+    private readonly Dictionary<(string Addon, uint NodeId), GameNodeDefaults> _gameDefaults = [];
 
     public NativeTextWriter(IGameGui gameGui, IDataManager dataManager, Configuration configuration, IPluginLog log)
     {
@@ -83,33 +83,51 @@ public sealed unsafe class NativeTextWriter
 
         var writtenUtf8 = Encoding.UTF8.GetBytes(text);
 
-        // Save the game's text only when the node does not already hold our own text.
+        // Save the game's layout only when the node does not already hold our own text.
         // Otherwise a second write would save Chinese as the original.
         var key = (addonName, nodeId);
-        if (!_gameSizes.TryGetValue(key, out var gameSize))
+        if (!_gameDefaults.TryGetValue(key, out var defaults))
         {
-            gameSize = (node->FontSize, node->LineSpacing);
-            _gameSizes[key] = gameSize;
+            defaults = new GameNodeDefaults(
+                node->Width, node->Height, node->TextFlags, node->FontSize, node->LineSpacing);
+            _gameDefaults[key] = defaults;
         }
+        else if (nodeId == TalkTextNodeId && defaults.Width < 120 && node->Width >= 120)
+        {
+            defaults = defaults with { Width = node->Width };
+            _gameDefaults[key] = defaults;
+        }
+
+        var originalWidth = Math.Max(node->Width, defaults.Width);
+        var originalHeight = Math.Max(node->Height, defaults.Height);
 
         _saved[key] = _saved.TryGetValue(key, out var saved)
                       && string.Equals(current, saved.Written, StringComparison.Ordinal)
             ? saved with
             {
                 Written = text, WrittenUtf8 = writtenUtf8, Style = style, Reapplied = false,
-                FitFontSize = null, FitLineSpacing = null,
+                FitFontSize = null, FitLineSpacing = null, FitWidth = null,
             }
             : new SavedText(current, text, writtenUtf8, style,
-                node->TextColor, node->EdgeColor, node->TextFlags, node->Width, node->Height,
-                gameSize.FontSize, gameSize.LineSpacing);
+                node->TextColor, node->EdgeColor, defaults.Flags, originalWidth, originalHeight,
+                defaults.FontSize, defaults.LineSpacing);
 
         node->SetText(text);
         ApplyStyle(node, style);
         node->ResizeNodeForCurrentText();
+        if (nodeId == TalkTextNodeId && originalWidth >= 120 && node->Width < originalWidth)
+            node->Width = originalWidth;
 
         _log.Debug("Native text: wrote {Length} chars into {Addon} node {NodeId}.",
             text.Length, addonName, nodeId);
         return true;
+    }
+
+    /// <summary>Drops template defaults captured for an addon when it finalizes.</summary>
+    public void ForgetDefaults(string addonName)
+    {
+        foreach (var key in _gameDefaults.Keys.Where(k => string.Equals(k.Addon, addonName, StringComparison.Ordinal)).ToArray())
+            _gameDefaults.Remove(key);
     }
 
     /// <summary>
@@ -156,7 +174,11 @@ public sealed unsafe class NativeTextWriter
             maxHeight = panelHeight;
 
         // A node without wrapping measures a long line as one line, while the game still wraps
-        // it inside the box. Wrapping is needed for the height to be the height the text needs.
+        // it inside the box. Keep the box width before measuring so wrapping uses the real box.
+        var boxWidth = Math.Max(saved.OriginalWidth, node->Width);
+        if (boxWidth > 0)
+            node->Width = boxWidth;
+
         node->TextFlags |= TextFlags.WordWrap;
 
         // Measure from the size the game gave the node, not from a size a previous
@@ -168,6 +190,8 @@ public sealed unsafe class NativeTextWriter
         var fitted = ChooseFittingFontSize(node->FontSize, MinimumFitFontSize, maxHeight, size =>
         {
             var current = (AtkTextNode*)address;
+            if (boxWidth > 0)
+                current->Width = boxWidth;
             current->FontSize = size;
             current->ResizeNodeForCurrentText();
             return current->Height;
@@ -182,9 +206,19 @@ public sealed unsafe class NativeTextWriter
             return false;
         }
 
+        if (boxWidth > 0)
+            node->Width = boxWidth;
         node->FontSize = fontSize;
         node->ResizeNodeForCurrentText();
-        _saved[key] = saved with { FitFontSize = fontSize, FitLineSpacing = node->LineSpacing };
+        if (boxWidth > 0 && node->Width < boxWidth)
+            node->Width = boxWidth;
+
+        _saved[key] = saved with
+        {
+            FitFontSize = fontSize,
+            FitLineSpacing = node->LineSpacing,
+            FitWidth = boxWidth > 0 ? boxWidth : null,
+        };
 
         if (fontSize < saved.OriginalFontSize || node->LineSpacing != saved.OriginalLineSpacing)
         {
@@ -403,7 +437,13 @@ public sealed unsafe class NativeTextWriter
         node->SetText(saved.Written);
         ApplyStyle(node, saved.Style);
         ApplyFit(node, saved);
+        if (saved.FitFontSize.HasValue && saved.FitWidth is > 0)
+            node->TextFlags |= TextFlags.WordWrap;
         node->ResizeNodeForCurrentText();
+        if (saved.FitWidth is ushort fitWidth && fitWidth > 0 && node->Width < fitWidth)
+            node->Width = fitWidth;
+        else if (nodeId == TalkTextNodeId && saved.OriginalWidth >= 120 && node->Width < saved.OriginalWidth)
+            node->Width = saved.OriginalWidth;
 
         if (!saved.Reapplied)
         {
@@ -458,7 +498,13 @@ public sealed unsafe class NativeTextWriter
             return true;
 
         node->SetText(string.Empty);
-        node->ResizeNodeForCurrentText();
+        node->TextColor = saved.OriginalTextColor;
+        node->EdgeColor = saved.OriginalEdgeColor;
+        node->TextFlags = saved.OriginalFlags;
+        node->FontSize = saved.OriginalFontSize;
+        node->LineSpacing = saved.OriginalLineSpacing;
+        node->Width = saved.OriginalWidth;
+        node->Height = saved.OriginalHeight;
         _log.Debug("Native text: cleared stale text in {Addon} node {NodeId}.",
             addonName, nodeId);
         return true;
@@ -550,6 +596,9 @@ public sealed unsafe class NativeTextWriter
     /// <summary>Puts back the size and leading a fitted line needed, after the game redrew the node.</summary>
     private static void ApplyFit(AtkTextNode* node, SavedText saved)
     {
+        if (saved.FitWidth is ushort fitWidth && fitWidth > 0)
+            node->Width = fitWidth;
+
         if (saved.FitFontSize is byte fontSize)
             node->FontSize = fontSize;
 
@@ -592,6 +641,13 @@ public sealed unsafe class NativeTextWriter
             A = (byte)rgba,
         };
 
+    private readonly record struct GameNodeDefaults(
+        ushort Width,
+        ushort Height,
+        TextFlags Flags,
+        byte FontSize,
+        byte LineSpacing);
+
     private readonly record struct SavedText(
         string Original,
         string Written,
@@ -606,5 +662,6 @@ public sealed unsafe class NativeTextWriter
         byte OriginalLineSpacing,
         bool Reapplied = false,
         byte? FitFontSize = null,
-        byte? FitLineSpacing = null);
+        byte? FitLineSpacing = null,
+        ushort? FitWidth = null);
 }

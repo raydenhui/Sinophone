@@ -170,7 +170,7 @@ public sealed class TalkHandler : IDisposable
     /// </remarks>
     private unsafe void EnsureValueHook(string addonName, AddonArgs args)
     {
-        if (_valueHooks.ContainsKey(addonName) || _valueHookUnavailable.Contains(addonName))
+        if (_valueHookUnavailable.Contains(addonName))
             return;
 
         Hook<AddonRefreshDelegate>? refreshHook = null;
@@ -187,12 +187,25 @@ public sealed class TalkHandler : IDisposable
             var table = addon is null ? null : addon->VirtualTable;
             if (table is null)
             {
-                _log.Debug("{Addon} layout hook: the addon is not reachable yet; will try again.", addonName);
+                if (!_valueHooks.ContainsKey(addonName))
+                    _log.Debug("{Addon} layout hook: the addon is not reachable yet; will try again.", addonName);
                 return;
             }
 
             var refreshAddress = (nint)table->OnRefresh;
             var setupAddress = (nint)table->OnSetup;
+            if (_valueHooks.TryGetValue(addonName, out var existing))
+            {
+                if (existing.RefreshAddress == refreshAddress && existing.SetupAddress == setupAddress)
+                    return;
+
+                // After PreFinalize the game or Dalamud can recreate the addon with a fresh vtable.
+                existing.Dispose();
+                _valueHooks.Remove(addonName);
+                _log.Debug("{Addon} layout hook: vtable moved ({Old:X} -> {New:X}); re-hooking.",
+                    addonName, existing.RefreshAddress, refreshAddress);
+            }
+
             if (refreshAddress == 0 || setupAddress == 0)
             {
                 _valueHookUnavailable.Add(addonName);
@@ -211,7 +224,7 @@ public sealed class TalkHandler : IDisposable
                 (pointer, valueCount, values) => OnAddonSetup(name, pointer, valueCount, values));
             refreshHook.Enable();
             setupHook.Enable();
-            _valueHooks[name] = new AddonValueHooks(refreshHook, setupHook);
+            _valueHooks[name] = new AddonValueHooks(refreshHook, setupHook, refreshAddress, setupAddress);
             _log.Debug("{Addon} layout hook: replaced the AtkValue text before layout at {Address:X}.",
                 name, refreshAddress);
         }
@@ -258,11 +271,19 @@ public sealed class TalkHandler : IDisposable
     }
 
     /// <summary>The two hooks one addon's vtable exposes.</summary>
-    private sealed class AddonValueHooks(Hook<AddonRefreshDelegate> refresh, Hook<AddonSetupDelegate> setup)
+    private sealed class AddonValueHooks(
+        Hook<AddonRefreshDelegate> refresh,
+        Hook<AddonSetupDelegate> setup,
+        nint refreshAddress,
+        nint setupAddress)
     {
         public Hook<AddonRefreshDelegate> Refresh { get; } = refresh;
 
         public Hook<AddonSetupDelegate> Setup { get; } = setup;
+
+        public nint RefreshAddress { get; } = refreshAddress;
+
+        public nint SetupAddress { get; } = setupAddress;
 
         public void Dispose()
         {
@@ -502,6 +523,8 @@ public sealed class TalkHandler : IDisposable
         if (addon is null || chineseText.Length == 0)
             return chineseText;
 
+        RepairNarrowTalkTextNode(addon);
+
         var node = addon->AtkTextNode228;
         if (node is null)
             return chineseText;
@@ -549,6 +572,42 @@ public sealed class TalkHandler : IDisposable
         return line.Length > 24 ? string.Concat(line.AsSpan(0, 24), "...") : line;
     }
 
+    internal static ushort ComputeRepairedTalkWidth(ushort currentWidth, ushort containerWidth, float nodeX)
+    {
+        if (currentWidth >= 120 || containerWidth < 240)
+            return 0;
+
+        var leftMargin = nodeX > 0 && nodeX < containerWidth / 3f ? (int)MathF.Round(nodeX) : 64;
+        var rightMargin = Math.Max(leftMargin, 64);
+        var repaired = containerWidth - leftMargin - rightMargin;
+        return repaired >= 120 ? (ushort)repaired : (ushort)0;
+    }
+
+    private unsafe void RepairNarrowTalkTextNode(AddonTalk* addon)
+    {
+        if (addon is null || addon->AtkTextNode228 is null)
+            return;
+
+        var node = addon->AtkTextNode228;
+        if (node->Width >= 120)
+            return;
+
+        var containerWidth = node->ParentNode is not null ? node->ParentNode->Width : (ushort)0;
+        if (containerWidth < 240 && addon->AtkUnitBase.WindowNode is not null)
+            containerWidth = addon->AtkUnitBase.WindowNode->AtkResNode.Width;
+        if (containerWidth < 240 && addon->AtkUnitBase.RootNode is not null)
+            containerWidth = addon->AtkUnitBase.RootNode->Width;
+
+        var repaired = ComputeRepairedTalkWidth(node->Width, containerWidth, node->X);
+        if (repaired == 0)
+            return;
+
+        _log.Debug(
+            "Talk layout: repaired narrow text node width from {Old}px to {New}px (container {Container}px, x {X}).",
+            node->Width, repaired, containerWidth, node->X);
+        node->Width = repaired;
+    }
+
     /// <summary>
     /// Logs the size of the name and text nodes next to the size of the dialogue box,
     /// once for the line that was just laid out. A box much taller than its text leaves
@@ -569,9 +628,10 @@ public sealed class TalkHandler : IDisposable
 
             var talk = (AddonTalk*)addon;
             _log.Debug(
-                "Talk layout: name {NameHeight}px, text {TextHeight}px, text background {BackgroundHeight}px, " +
+                "Talk layout: name {NameHeight}px, text {TextWidth}x{TextHeight}px, text background {BackgroundHeight}px, " +
                 "window {WindowHeight}px, root {RootHeight}px.",
                 talk->AtkTextNode220 is null ? 0 : talk->AtkTextNode220->Height,
+                talk->AtkTextNode228 is null ? 0 : talk->AtkTextNode228->Width,
                 talk->AtkTextNode228 is null ? 0 : talk->AtkTextNode228->Height,
                 talk->AtkResNode230 is null ? 0 : talk->AtkResNode230->Height,
                 addon->WindowNode is null ? 0 : addon->WindowNode->AtkResNode.Height,
@@ -652,6 +712,15 @@ public sealed class TalkHandler : IDisposable
             || eventType is AddonEvent.PostClose or AddonEvent.PreFinalize)
         {
             _dialogScenes.Remove(addonName);
+        }
+
+        if (eventType == AddonEvent.PreFinalize)
+        {
+            if (_valueHooks.Remove(addonName, out var finalizedHooks))
+                finalizedHooks.Dispose();
+
+            _valueHookUnavailable.Remove(addonName);
+            _nativeWriter.ForgetDefaults(addonName);
         }
 
         // Install only while the addon is alive. A closing addon can already be freed,
@@ -938,8 +1007,10 @@ public sealed class TalkHandler : IDisposable
     /// Writes the Chinese line, and the Chinese speaker name when the name is shown, into
     /// the Talk addon's text nodes. Returns true when the dialogue line was written.
     /// </summary>
-    private bool WriteNativeText(OverlayContent content)
+    private unsafe bool WriteNativeText(OverlayContent content)
     {
+        RepairNarrowTalkTextNode((AddonTalk*)_gameGui.GetAddonByName<AtkUnitBase>(TalkAddonName, 1));
+
         // "Show speaker name" off must hide the game's name too, not leave the English
         // name in the box. Writing an empty node is different from having no translation.
         var wroteName = !_configuration.ShowSpeakerName
