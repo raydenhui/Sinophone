@@ -37,6 +37,7 @@ public sealed class FontManager : IDisposable
         UnicodeRanges.HalfwidthandFullwidthForms,
     ];
 
+    private readonly IUiBuilder _uiBuilder;
     private readonly IFontAtlas _atlas;
     private readonly Configuration _configuration;
     private readonly InterfaceText _text;
@@ -54,11 +55,10 @@ public sealed class FontManager : IDisposable
 
     public FontManager(IUiBuilder uiBuilder, Configuration configuration, InterfaceText text, PluginLog log)
     {
+        _uiBuilder = uiBuilder;
         _configuration = configuration;
         _text = text;
         _log = log;
-        IconHandle = uiBuilder.IconFontHandle;
-        IconFixedHandle = uiBuilder.IconFontFixedWidthHandle;
 
         // A private atlas in async mode builds on a worker task. The plugin-private
         // UiBuilder atlas rebuilds on the draw thread, where rasterizing the CJK
@@ -70,11 +70,11 @@ public sealed class FontManager : IDisposable
     /// <summary>Font handle to push while drawing Chinese text. Null when no usable font was found.</summary>
     public IFontHandle? Handle => _handle;
 
-    /// <summary>Proportional FontAwesome icon handle provided by Dalamud.</summary>
-    public IFontHandle IconHandle { get; }
+    /// <summary>Proportional FontAwesome icon handle provided by Dalamud (resolved lazily during Draw after Scene init).</summary>
+    public IFontHandle IconHandle => _uiBuilder.IconFontHandle;
 
-    /// <summary>Fixed-width FontAwesome icon handle for aligned sidebar/card headers.</summary>
-    public IFontHandle IconFixedHandle { get; }
+    /// <summary>Fixed-width FontAwesome icon handle for aligned sidebar/card headers (resolved lazily during Draw after Scene init).</summary>
+    public IFontHandle IconFixedHandle => _uiBuilder.IconFontFixedWidthHandle;
 
     /// <summary>
     /// Font for the settings window when its language is Chinese. Null for English and
