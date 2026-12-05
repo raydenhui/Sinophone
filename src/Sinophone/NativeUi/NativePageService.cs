@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Sinophone.Display;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -136,6 +137,12 @@ public sealed class NativePageService : IDisposable
         if (!_configuration.Enabled || (!_configuration.NativeUiEnabled && !_configuration.PageAllSheets))
         {
             Stop("Native pages are off.");
+            if (_configuration.Enabled
+                && (NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Actions)
+                    || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Map)))
+            {
+                _packStore.EnsureLoaded();
+            }
             return;
         }
 

@@ -50,6 +50,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly BattleTalkHandler _battleTalkHandler;
     private readonly ChatLogRestorer _chatLogRestorer;
     private readonly ItemNameHandler _itemNameHandler;
+    private readonly ActionStatusHandler _actionStatusHandler;
+    private readonly PlaceNameHandler _placeNameHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly TranslationDataUpdater _dataUpdater;
     private readonly NativePackStore _nativePackStore;
@@ -67,6 +69,9 @@ public sealed class Plugin : IDalamudPlugin
 #endif
 
     private TranslationStore? _store;
+    private NativeSurfaceLookup? _surfaceLookup;
+    private Task<(string Key, NativeSurfaceLookup Lookup)>? _pendingSurfaceLookup;
+    private string _surfaceLookupKey = string.Empty;
 
     /// <summary>
     /// A load started on a worker task. It reads the index cache or parses the
@@ -339,6 +344,19 @@ public sealed class Plugin : IDalamudPlugin
             _nativeTextWriter,
             Log,
             _failures);
+        _actionStatusHandler = new ActionStatusHandler(
+            GameGui,
+            DataManager,
+            AddonLifecycle,
+            _configuration,
+            () => Volatile.Read(ref _surfaceLookup),
+            Log);
+        _placeNameHandler = new PlaceNameHandler(
+            GameGui,
+            AddonLifecycle,
+            _configuration,
+            () => Volatile.Read(ref _surfaceLookup),
+            Log);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.
@@ -625,6 +643,7 @@ public sealed class Plugin : IDalamudPlugin
     private void OnTick()
     {
         AdvanceStoreLoad();
+        AdvanceSurfaceLookup();
         AnnounceUpdateResult();
         _nativePageService.Tick();
         _fontReplacement.WatchPenumbra();
@@ -659,6 +678,51 @@ public sealed class Plugin : IDalamudPlugin
         SaveConfiguration();
         StartStoreLoad();
         _nativePageService.RequestPreparation();
+    }
+
+    private void AdvanceSurfaceLookup()
+    {
+        if (_pendingSurfaceLookup is { IsCompleted: true } pending)
+        {
+            _pendingSurfaceLookup = null;
+            if (pending.IsCompletedSuccessfully)
+            {
+                var (builtKey, lookup) = pending.Result;
+                Volatile.Write(ref _surfaceLookup, lookup);
+                _surfaceLookupKey = builtKey;
+                _actionStatusHandler.Refresh();
+                _placeNameHandler.Refresh();
+            }
+        }
+
+        if (!_configuration.Enabled
+            || (NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Actions) != DisplayMode.InGameText
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Map) != DisplayMode.InGameText))
+        {
+            return;
+        }
+
+        if (!_nativePackStore.IsLoaded || _nativePackStore.Index is not { } primaryIndex)
+            return;
+
+        var fallbackIndex = _configuration.UseFallbackVariant ? _nativePackStore.FallbackIndex : null;
+        var key = $"{_nativePackStore.Hash}|{_nativePackStore.FallbackHash}|{_configuration.Variant}|{_configuration.UseFallbackVariant}|{_configuration.Conversion}";
+        if (_pendingSurfaceLookup is not null || string.Equals(_surfaceLookupKey, key, StringComparison.Ordinal))
+            return;
+
+        var dataManager = DataManager;
+        var variant = _configuration.Variant;
+        var conversion = _configuration.Conversion;
+        _pendingSurfaceLookup = Task.Run(() =>
+        {
+            var lookup = NativeSurfaceLookup.BuildFromDataManager(
+                dataManager,
+                primaryIndex,
+                fallbackIndex,
+                variant,
+                conversion);
+            return (key, lookup);
+        });
     }
 
     /// <summary>
@@ -1136,6 +1200,12 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.ItemRefresh)
             _itemNameHandler.Refresh();
 
+        if (changes.ActionsRefresh || changes.PluginDisabled)
+            _actionStatusHandler.Refresh();
+
+        if (changes.MapRefresh || changes.PluginDisabled)
+            _placeNameHandler.Refresh();
+
         _nativePageService.ApplySettings(changes.PageSettingsChanged);
         RefreshNamePlates();
         SaveConfiguration();
@@ -1146,6 +1216,7 @@ public sealed class Plugin : IDalamudPlugin
         // Drop a load in flight so it is never built into a disposed plugin.
         _disposed = true;
         _pendingParse = null;
+        _pendingSurfaceLookup = null;
         _parsedForLoad = null;
         _loadExtraction = null;
         _loadDescriptors = null;
@@ -1176,6 +1247,8 @@ public sealed class Plugin : IDalamudPlugin
         _talkHandler.Dispose();
         _namePlateNameWriter.Disable();
         _itemNameHandler.Dispose();
+        _actionStatusHandler.Dispose();
+        _placeNameHandler.Dispose();
         _failures?.Dispose();
         _fontReplacement.Dispose();
         _windowSystem.RemoveAllWindows();
