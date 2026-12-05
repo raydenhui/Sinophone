@@ -84,10 +84,10 @@ src/Sinophone/
     OverlayWindow.cs      The translation overlay.
     ItemNameWindow.cs     Small window above the cursor with the hovered item's Chinese name.
     FirstRunWindow.cs     First-run profile and setup entry point.
-    ConfigWindow.cs       Settings window: tabs that are not a surface, and small widgets.
-    ConfigWindow.Components.cs  Per-surface mode table, Replace every sheet override, and surface options.
-    ConfigWindow.NativeUi.cs    Game-pages bar (Components tab) and raw-source section (Data tab).
-    ConfigWindow.Testing.cs     The dev-only testing tab and its run controls.
+    ConfigWindow.cs       Settings window: sidebar navigation shell, cards, General, Game font, Appearance, Data, Logs, and Status sections.
+    ConfigWindow.Components.cs  Presets card, per-surface mode table, and surface options.
+    ConfigWindow.NativeUi.cs    Game-pages card (Components) and raw-source card (Data).
+    ConfigWindow.Testing.cs     The dev-only testing view and its run controls.
     FontManager.cs        CJK font loading and font atlas rebuilds.
   NativeUi/
     NativePageService.cs  Prepares and serves page caches; owns the file redirect.
@@ -506,16 +506,14 @@ section records how it works when one is selected.
 The plugin can also download a Sinophone CJK pack. It is built from Source Han Sans under the SIL
 Open Font License by `tools/fontpack` locally, not in CI, with no game font file as an input. The
 pack covers the 25 required files, any extra in-game atlas textures (`font3.tex`..), and the lobby
-aliases; the license travels in the release zip and in the imported pack folder. **General → Game
-font** downloads the variant the user selected and imports it through `FontPackStore`, so the DLL
-still carries no font data. `FontPackCoverage` inspects added packs and warns in settings and logs
-when an active pack leaves in-game text families Latin-only.
+aliases; the license travels in the release zip and in the imported pack folder. **Game font** downloads
+the variant the user selected and imports it through `FontPackStore`, so the DLL still carries no
+font data. `FontPackCoverage` inspects added packs and warns in settings and logs when an active pack
+leaves in-game text families Latin-only.
 
 `FontReplacementService` can supply the Chinese font itself, so native mode does not need a mod
-manager. The game's original font is selected until a pack is added. The setting is on
-**General → Game font**, because the game font is shared by every surface and by the rest of the
-game. The General tab is split into **Translation**, **Appearance**, and **Game font** sub-tabs so
-one long column does not hold every setting.
+manager. The game's original font is selected until a pack is added. **Game font** and **Appearance**
+have their own top-level navigation entries in the sidebar alongside **General**.
 
 - A pack is added once with **Add a .ttmp2 font pack**, like a mod. `FontPackStore` copies the
   pack's files into `<plugin config>/fontPacks/<id>` and records the pack's manifest name. The

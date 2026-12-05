@@ -14,6 +14,29 @@ public sealed partial class ConfigWindow : Window
     private static readonly Vector4 SectionColor = new(1f, 0.82f, 0.38f, 1f);
     private static readonly Vector4 ErrorColor = new(1f, 0.45f, 0.45f, 1f);
     private static readonly Vector4 WarningColor = new(1f, 0.72f, 0.35f, 1f);
+    private static readonly Vector4 ActiveGreenColor = new(0.36f, 0.84f, 0.48f, 1f);
+    private static readonly Vector4 MutedTextColor = new(0.65f, 0.67f, 0.72f, 1f);
+    private static readonly Vector4 CardHeaderBg = new(0.16f, 0.18f, 0.23f, 0.92f);
+    private static readonly Vector4 CardBodyBg = new(0.11f, 0.12f, 0.15f, 0.60f);
+    private static readonly Vector4 SidebarNavActiveBg = new(0.24f, 0.42f, 0.64f, 0.65f);
+    private static readonly Vector4 AccentButtonBg = new(0.24f, 0.48f, 0.74f, 0.90f);
+    private static readonly Vector4 AccentButtonHoverBg = new(0.30f, 0.56f, 0.84f, 0.95f);
+
+    private const float SidebarWidth = 194f;
+
+    private enum ConfigSection
+    {
+        General,
+        Components,
+        GameFont,
+        Appearance,
+        Data,
+        Logs,
+        Status,
+#if SINOPHONE_TESTING
+        Testing,
+#endif
+    }
 
     private const string FontSetupUrl =
         "https://github.com/raydenhui/Sinophone/blob/main/README.en.md#font-setup";
@@ -31,6 +54,7 @@ public sealed partial class ConfigWindow : Window
     private readonly NativePageService _nativePageService;
     private readonly Action _openFirstRun;
     private readonly FileDialogManager _fileDialog = new();
+    private ConfigSection _selectedSection = ConfigSection.General;
 
     private InterfaceStrings Text => _text.Strings;
 #if SINOPHONE_TESTING
@@ -110,8 +134,13 @@ public sealed partial class ConfigWindow : Window
         _nativePageService = nativePageService;
         _openFirstRun = openFirstRun;
 
-        Size = new Vector2(540f, 680f);
+        Size = new Vector2(860f, 680f);
         SizeCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = new Vector2(680f, 480f),
+            MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
+        };
         AllowPinning = false;
         ShowCloseButton = true;
         RespectCloseHotkey = true;
@@ -126,85 +155,147 @@ public sealed partial class ConfigWindow : Window
 
         _fileDialog.Draw();
 
-        if (!ImGui.BeginTabBar("SinophoneTabs"))
-            return;
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4f);
+        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 5f);
+        try
+        {
+            DrawSidebar();
+            ImGui.SameLine();
+            DrawContentArea();
+        }
+        finally
+        {
+            ImGui.PopStyleVar(2);
+        }
+    }
 
+    private void DrawSidebar()
+    {
         var text = Text;
-
-        if (ImGui.BeginTabItem($"{text.TabGeneral}###General"))
+        if (!ImGui.BeginChild("###sinophoneSidebar", new Vector2(SidebarWidth, 0f), true, ImGuiWindowFlags.NoScrollbar))
         {
-            DrawGeneralTab();
-            ImGui.EndTabItem();
+            ImGui.EndChild();
+            return;
         }
 
-        if (ImGui.BeginTabItem($"{text.TabComponents}###Components"))
-        {
-            DrawComponentsTab();
-            ImGui.EndTabItem();
-        }
+        ImGui.TextColored(SectionColor, "Sinophone");
+        DrawStatusPill(
+            _configuration.Enabled ? ActiveGreenColor : MutedTextColor,
+            _configuration.Enabled ? text.StatusActive : text.StatusPaused);
 
-        if (ImGui.BeginTabItem($"{text.TabData}###Data"))
-        {
-            DrawDataTab();
-            ImGui.EndTabItem();
-        }
+        Checkbox(text.GeneralEnable, _configuration.Enabled, v => _configuration.Enabled = v);
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
 
-        if (ImGui.BeginTabItem($"{text.TabLogs}###Logs"))
-        {
-            DrawLogsTab();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem($"{text.TabStatus}###Status"))
-        {
-            DrawStatusTab();
-            ImGui.EndTabItem();
-        }
-
+        DrawSidebarNavItem(ConfigSection.General, FontAwesomeIcon.SlidersH, text.TabGeneral);
+        DrawSidebarNavItem(ConfigSection.Components, FontAwesomeIcon.ThLarge, text.TabComponents);
+        DrawSidebarNavItem(ConfigSection.GameFont, FontAwesomeIcon.Font, text.TabGameFont);
+        DrawSidebarNavItem(ConfigSection.Appearance, FontAwesomeIcon.Palette, text.TabAppearance);
+        DrawSidebarNavItem(ConfigSection.Data, FontAwesomeIcon.Database, text.TabData);
+        DrawSidebarNavItem(ConfigSection.Logs, FontAwesomeIcon.FileAlt, text.TabLogs);
+        DrawSidebarNavItem(ConfigSection.Status, FontAwesomeIcon.InfoCircle, text.TabStatus);
 #if SINOPHONE_TESTING
-        if (ImGui.BeginTabItem("Testing"))
-        {
-            DrawTestingTab();
-            ImGui.EndTabItem();
-        }
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+        DrawSidebarNavItem(ConfigSection.Testing, FontAwesomeIcon.Flask, "Testing");
 #endif
 
-        ImGui.EndTabBar();
+        // Anchor quick setup and restart notice to the bottom of the sidebar.
+        var footerHeight = ImGui.GetFrameHeightWithSpacing() * 2f + 12f;
+        var remaining = ImGui.GetContentRegionAvail().Y - footerHeight;
+        if (remaining > 0f)
+            ImGui.Dummy(new Vector2(0f, remaining));
+
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        var variantLabel = _configuration.Variant == ChineseVariant.Simplified
+            ? text.StatusVariantSimplified
+            : text.StatusVariantTraditional;
+        if (_configuration.UseFallbackVariant)
+            variantLabel = $"{variantLabel}{text.StatusFallbackSuffix}";
+        ImGui.TextDisabled(variantLabel);
+
+        if (ImGui.Button($"{text.OpenSetup}###sidebarSetup", new Vector2(-1f, 0f)))
+            _openFirstRun();
+
+        ImGui.EndChild();
     }
 
-    private void DrawGeneralTab()
+    private void DrawSidebarNavItem(ConfigSection section, FontAwesomeIcon icon, string label)
     {
-        if (!ImGui.BeginTabBar("SinophoneGeneralTabs"))
-            return;
+        var selected = _selectedSection == section;
+        if (selected)
+            ImGui.PushStyleColor(ImGuiCol.Header, SidebarNavActiveBg);
 
+        var clicked = ImGui.Selectable($"###nav_{section}", selected, ImGuiSelectableFlags.None,
+            new Vector2(0f, ImGui.GetFrameHeight()));
+        if (selected)
+            ImGui.PopStyleColor();
+
+        if (clicked)
+            _selectedSection = section;
+
+        // Draw fixed-width icon + label over the selectable row so alignment stays crisp.
+        var rowMin = ImGui.GetItemRectMin();
+        var textY = rowMin.Y + ImGui.GetStyle().FramePadding.Y;
+
+        ImGui.SetCursorScreenPos(new Vector2(rowMin.X + 8f, textY));
+        using (_fontManager.IconFixedHandle.Push())
+        {
+            ImGui.TextColored(selected ? SectionColor : MutedTextColor, icon.ToIconString());
+        }
+
+        ImGui.SetCursorScreenPos(new Vector2(rowMin.X + 34f, textY));
+        ImGui.TextUnformatted(label);
+
+        // Advance cursor cleanly below the selectable row for the next sidebar item.
+        ImGui.SetCursorScreenPos(new Vector2(rowMin.X, rowMin.Y + ImGui.GetFrameHeightWithSpacing()));
+    }
+
+    private void DrawContentArea()
+    {
         var text = Text;
-
-        if (ImGui.BeginTabItem($"{text.TabTranslation}###GeneralTranslation"))
+        if (!ImGui.BeginChild("###sinophoneContent", Vector2.Zero, false))
         {
-            DrawScrolled("###generalTranslationScroll", DrawTranslationSettings);
-            ImGui.EndTabItem();
+            ImGui.EndChild();
+            return;
         }
 
-        if (ImGui.BeginTabItem($"{text.TabAppearance}###GeneralAppearance"))
+        if (_nativePageService.RestartPending)
+            DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.NativeRestart);
+
+        switch (_selectedSection)
         {
-            DrawScrolled("###generalAppearanceScroll", DrawAppearanceSettings);
-            ImGui.EndTabItem();
+            case ConfigSection.General:
+                DrawTranslationSettings();
+                break;
+            case ConfigSection.Components:
+                DrawComponentsContent();
+                break;
+            case ConfigSection.GameFont:
+                DrawGameFontSettings();
+                break;
+            case ConfigSection.Appearance:
+                DrawAppearanceSettings();
+                break;
+            case ConfigSection.Data:
+                DrawDataTab();
+                break;
+            case ConfigSection.Logs:
+                DrawLogsTab();
+                break;
+            case ConfigSection.Status:
+                DrawStatusTab();
+                break;
+#if SINOPHONE_TESTING
+            case ConfigSection.Testing:
+                DrawTestingTab();
+                break;
+#endif
         }
-
-        if (ImGui.BeginTabItem($"{text.TabGameFont}###GeneralGameFont"))
-        {
-            DrawScrolled("###generalGameFontScroll", DrawGameFontSettings);
-            ImGui.EndTabItem();
-        }
-
-        ImGui.EndTabBar();
-    }
-
-    /// <summary>A sub-tab's content, scrolling when the window is too short for it.</summary>
-    private static void DrawScrolled(string id, Action draw)
-    {
-        if (ImGui.BeginChild(id))
-            draw();
 
         ImGui.EndChild();
     }
@@ -213,124 +304,154 @@ public sealed partial class ConfigWindow : Window
     {
         var text = Text;
 
-        Section(text.SectionInterface);
-        ImGui.TextUnformatted(text.InterfaceLanguageLabel);
-        ImGui.SetNextItemWidth(-1f);
-        if (ImGui.BeginCombo("##interfaceLanguage", LanguageName(_configuration.InterfaceLanguage)))
+        DrawCard("generalInterface", text.SectionInterface, () =>
         {
-            foreach (var option in InterfaceLanguageOptions)
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(text.InterfaceLanguageLabel);
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(220f);
+            if (ImGui.BeginCombo("##interfaceLanguage", LanguageName(_configuration.InterfaceLanguage)))
             {
-                var selected = _configuration.InterfaceLanguage == option;
-                if (ImGui.Selectable(LanguageName(option), selected) && !selected)
+                foreach (var option in InterfaceLanguageOptions)
                 {
-                    _configuration.InterfaceLanguage = option;
-                    _applySettings();
+                    var selected = _configuration.InterfaceLanguage == option;
+                    if (ImGui.Selectable(LanguageName(option), selected) && !selected)
+                    {
+                        _configuration.InterfaceLanguage = option;
+                        _applySettings();
+                    }
                 }
+
+                ImGui.EndCombo();
             }
 
-            ImGui.EndCombo();
-        }
-
-        ImGui.TextDisabled(text.InterfaceLanguageHint);
-
-        Checkbox(text.GeneralEnable, _configuration.Enabled, v => _configuration.Enabled = v);
-
-        Section(text.SectionChineseSource);
-        ImGui.TextWrapped(text.GeneralSourceHelp);
-
-        if (ImGui.RadioButton(text.VariantTraditional,
-                _configuration.Variant == ChineseVariant.Traditional))
-        {
-            _configuration.Variant = ChineseVariant.Traditional;
-            _applySettings();
-        }
-
-        ImGui.Indent();
-        ImGui.TextDisabled(text.VariantTraditionalHint);
-        ImGui.Unindent();
-
-        if (ImGui.RadioButton(text.VariantSimplified,
-                _configuration.Variant == ChineseVariant.Simplified))
-        {
-            _configuration.Variant = ChineseVariant.Simplified;
-            _applySettings();
-        }
-
-        ImGui.Indent();
-        ImGui.TextDisabled(text.VariantSimplifiedHint);
-        ImGui.Unindent();
-
-        Checkbox(text.GeneralFallback, _configuration.UseFallbackVariant,
-            v => _configuration.UseFallbackVariant = v);
-        ImGui.Indent();
-        ImGui.TextDisabled(text.GeneralFallbackHint);
-        ImGui.Unindent();
-
-        Section(text.SectionConversion);
-        ImGui.TextWrapped(text.GeneralConversionHelp);
-
-        if (ImGui.RadioButton(text.ConversionNone,
-                _configuration.Conversion == ChineseConversion.None))
-        {
-            _configuration.Conversion = ChineseConversion.None;
-            _applySettings();
-        }
-
-        if (ImGui.RadioButton(text.ConversionToTraditional,
-                _configuration.Conversion == ChineseConversion.SimplifiedToTraditional))
-        {
-            _configuration.Conversion = ChineseConversion.SimplifiedToTraditional;
-            _applySettings();
-        }
-
-        if (ImGui.RadioButton(text.ConversionToSimplified,
-                _configuration.Conversion == ChineseConversion.TraditionalToSimplified))
-        {
-            _configuration.Conversion = ChineseConversion.TraditionalToSimplified;
-            _applySettings();
-        }
+            HelpMarker(text.InterfaceLanguageHint);
+            Checkbox(text.GeneralEnable, _configuration.Enabled, v => _configuration.Enabled = v);
+        }, FontAwesomeIcon.SlidersH);
 
         ImGui.Spacing();
-        if (ImGui.Button(text.OpenSetup))
-            _openFirstRun();
+
+        DrawCard("generalSource", text.SectionChineseSource, () =>
+        {
+            ImGui.TextWrapped(text.GeneralSourceHelp);
+            ImGui.Spacing();
+
+            if (ImGui.RadioButton(text.VariantTraditional,
+                    _configuration.Variant == ChineseVariant.Traditional))
+            {
+                _configuration.Variant = ChineseVariant.Traditional;
+                _applySettings();
+            }
+
+            HelpMarker(text.VariantTraditionalHint);
+
+            if (ImGui.RadioButton(text.VariantSimplified,
+                    _configuration.Variant == ChineseVariant.Simplified))
+            {
+                _configuration.Variant = ChineseVariant.Simplified;
+                _applySettings();
+            }
+
+            HelpMarker(text.VariantSimplifiedHint);
+
+            ImGui.Spacing();
+            Checkbox(text.GeneralFallback, _configuration.UseFallbackVariant,
+                v => _configuration.UseFallbackVariant = v);
+            HelpMarker(text.GeneralFallbackHint);
+        }, FontAwesomeIcon.List);
+
+        ImGui.Spacing();
+
+        DrawCard("generalConversion", text.SectionConversion, () =>
+        {
+            ImGui.TextWrapped(text.GeneralConversionHelp);
+            ImGui.Spacing();
+
+            var currentLabel = ConversionLabel(_configuration.Conversion);
+            ImGui.SetNextItemWidth(260f);
+            if (ImGui.BeginCombo("##scriptConversion", currentLabel))
+            {
+                DrawConversionOption(ChineseConversion.None);
+                DrawConversionOption(ChineseConversion.SimplifiedToTraditional);
+                DrawConversionOption(ChineseConversion.TraditionalToSimplified);
+                ImGui.EndCombo();
+            }
+        }, FontAwesomeIcon.Sync);
     }
+
+    private void DrawConversionOption(ChineseConversion conversion)
+    {
+        var selected = _configuration.Conversion == conversion;
+        if (ImGui.Selectable(ConversionLabel(conversion), selected) && !selected)
+        {
+            _configuration.Conversion = conversion;
+            _applySettings();
+        }
+    }
+
+    private string ConversionLabel(ChineseConversion conversion)
+        => conversion switch
+        {
+            ChineseConversion.SimplifiedToTraditional => Text.ConversionToTraditional,
+            ChineseConversion.TraditionalToSimplified => Text.ConversionToSimplified,
+            _ => Text.ConversionNone,
+        };
 
     private void DrawAppearanceSettings()
     {
         var text = Text;
 
-        Section(text.SectionFontOverlay);
-        SliderFloat(text.FontSize, _configuration.FontSize, 12f, 42f, "%.0f px",
-            v => _configuration.FontSize = v);
-        SliderFloat(text.OverlayOpacityDefault, _configuration.OverlayOpacity, 0f, 1f, "%.2f",
-            v => _configuration.OverlayOpacity = v);
-
-        ImGui.TextUnformatted(text.CustomFontPath);
-        var fontPath = _configuration.CustomFontPath ?? string.Empty;
-        ImGui.SetNextItemWidth(-1f);
-        if (ImGui.InputText("##customFontPath", ref fontPath, 512))
+        DrawCard("appearanceFontOverlay", text.SectionFontOverlay, () =>
         {
-            _configuration.CustomFontPath = fontPath;
-            _applySettings();
-        }
+            ImGui.SetNextItemWidth(240f);
+            SliderFloat(text.FontSize, _configuration.FontSize, 12f, 42f, "%.0f px",
+                v => _configuration.FontSize = v);
 
-        Section(text.SectionColors);
-        ColorEdit(text.ColorNpcName, _configuration.SpeakerNameColor,
-            v => _configuration.SpeakerNameColor = v);
-        ColorEdit(text.ColorTranslatedText, _configuration.TranslatedTextColor,
-            v => _configuration.TranslatedTextColor = v);
-        ColorEdit(text.ColorOriginalText, _configuration.OriginalTextColor,
-            v => _configuration.OriginalTextColor = v);
+            ImGui.SetNextItemWidth(240f);
+            SliderFloat(text.OverlayOpacityDefault, _configuration.OverlayOpacity, 0f, 1f, "%.2f",
+                v => _configuration.OverlayOpacity = v);
 
-        ImGui.TextDisabled(text.GeneralColorHint);
+            ImGui.Spacing();
+            ImGui.TextUnformatted(text.CustomFontPath);
+            var fontPath = _configuration.CustomFontPath ?? string.Empty;
+            ImGui.SetNextItemWidth(-1f);
+            if (ImGui.InputText("##customFontPath", ref fontPath, 512))
+            {
+                _configuration.CustomFontPath = fontPath;
+                _applySettings();
+            }
+        }, FontAwesomeIcon.SlidersH);
 
-        Section(text.SectionSharedActions);
-        if (ImGui.Button(text.UseDefaultColorsAll))
-            UseGlobalAppearanceForAll();
+        ImGui.Spacing();
 
-        ImGui.SameLine();
-        if (ImGui.Button(text.ResetAll))
-            ResetAll();
+        DrawCard("appearanceColors", text.SectionColors, () =>
+        {
+            ImGui.SetNextItemWidth(260f);
+            ColorEdit(text.ColorNpcName, _configuration.SpeakerNameColor,
+                v => _configuration.SpeakerNameColor = v);
+
+            ImGui.SetNextItemWidth(260f);
+            ColorEdit(text.ColorTranslatedText, _configuration.TranslatedTextColor,
+                v => _configuration.TranslatedTextColor = v);
+
+            ImGui.SetNextItemWidth(260f);
+            ColorEdit(text.ColorOriginalText, _configuration.OriginalTextColor,
+                v => _configuration.OriginalTextColor = v);
+
+            ImGui.TextDisabled(text.GeneralColorHint);
+        }, FontAwesomeIcon.Palette);
+
+        ImGui.Spacing();
+
+        DrawCard("appearanceActions", text.SectionSharedActions, () =>
+        {
+            if (ImGui.Button(text.UseDefaultColorsAll))
+                UseGlobalAppearanceForAll();
+
+            ImGui.SameLine();
+            if (ImGui.Button(text.ResetAll))
+                ResetAll();
+        });
     }
 
     private static readonly InterfaceLanguage[] InterfaceLanguageOptions =
@@ -362,16 +483,6 @@ public sealed partial class ConfigWindow : Window
     {
         var text = Text;
 
-        ImGui.TextWrapped(text.GameFontHint);
-
-        if (ImGui.Selectable($"{text.OpenFontGuide}###generalFontGuide"))
-            Util.OpenLink(FontSetupUrl);
-
-        ImGui.TextDisabled(FontSetupUrl);
-
-        Section(text.SectionFontPacks);
-        ImGui.TextWrapped(text.FontPackHint);
-
         EnsureFontPackList();
         var active = _fontReplacement.ActivePackId;
         // A pack that was deleted outside the settings leaves its id in the config. The game then
@@ -380,63 +491,108 @@ public sealed partial class ConfigWindow : Window
             ? active
             : string.Empty;
 
-        if (ImGui.RadioButton($"{text.UseOriginalFont}###fontPackOriginal", shown.Length == 0))
-            SelectFontPack(string.Empty);
-
-        foreach (var pack in _fontPacks!)
+        DrawCard("gameFontGuide", text.TabGameFont, () =>
         {
-            if (ImGui.RadioButton($"{pack.Name}###fontPack{pack.Id}", shown == pack.Id))
-                SelectFontPack(pack.Id);
+            ImGui.TextWrapped(text.GameFontHint);
+            ImGui.Spacing();
 
+            if (ImGui.Button($"{text.OpenFontGuide}###generalFontGuide"))
+                Util.OpenLink(FontSetupUrl);
+
+            ImGui.Spacing();
+            ImGui.TextWrapped(_fontReplacement.Status);
+
+            var selectedPack = shown.Length > 0
+                ? _fontPacks!.FirstOrDefault(pack => string.Equals(pack.Id, shown, StringComparison.Ordinal))
+                : null;
+            if (selectedPack is not null && selectedPack.SmallInGameFamilyList.Count > 0)
+            {
+                ImGui.Spacing();
+                DrawAlertBanner(
+                    WarningColor,
+                    FontAwesomeIcon.ExclamationTriangle,
+                    string.Format(
+                        text.FontPackPartialCoverage,
+                        string.Join(", ", selectedPack.SmallInGameFamilyList)));
+            }
+        }, FontAwesomeIcon.InfoCircle);
+
+        ImGui.Spacing();
+
+        DrawCard("gameFontPacks", text.SectionFontPacks, () =>
+        {
+            ImGui.TextWrapped(text.FontPackHint);
+            ImGui.Spacing();
+
+            if (ImGui.BeginTable("###fontPacksTable", 2,
+                    ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            {
+                ImGui.TableSetupColumn("Pack", ImGuiTableColumnFlags.WidthStretch);
+                ImGui.TableSetupColumn("Action", ImGuiTableColumnFlags.WidthFixed, 96f);
+
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                if (ImGui.RadioButton($"{text.UseOriginalFont}###fontPackOriginal", shown.Length == 0))
+                    SelectFontPack(string.Empty);
+                ImGui.TableNextColumn();
+
+                foreach (var pack in _fontPacks!)
+                {
+                    ImGui.TableNextRow();
+                    ImGui.TableNextColumn();
+                    if (ImGui.RadioButton($"{pack.Name}###fontPack{pack.Id}", shown == pack.Id))
+                        SelectFontPack(pack.Id);
+
+                    ImGui.TableNextColumn();
+                    if (ImGui.SmallButton($"{text.RemoveFontPack}###fontPackRemove{pack.Id}"))
+                        RemoveFontPack(pack);
+                }
+
+                ImGui.EndTable();
+            }
+
+            if (_fontPacks!.Count == 0)
+                ImGui.TextDisabled(text.FontPacksEmpty);
+        }, FontAwesomeIcon.Font);
+
+        ImGui.Spacing();
+
+        DrawCard("gameFontAdd", text.DownloadCjkFont, () =>
+        {
+            ConsumeImport();
+            ConsumeFontDownload();
+
+            ImGui.BeginDisabled(_importTask is not null || _downloadTask is not null);
+            if (ImGui.Button(text.AddFontPack))
+                ChooseFontPack();
             ImGui.SameLine();
-            if (ImGui.SmallButton($"{text.RemoveFontPack}###fontPackRemove{pack.Id}"))
-                RemoveFontPack(pack);
-        }
+            if (ImGui.Button(text.DownloadCjkFont))
+                StartFontDownload();
+            ImGui.EndDisabled();
 
-        if (_fontPacks!.Count == 0)
-            ImGui.TextDisabled(text.FontPacksEmpty);
+            if (_importTask is not null)
+            {
+                ImGui.Spacing();
+                ImGui.TextDisabled(text.AddingFontPack);
+            }
+            else if (_downloadTask is not null)
+            {
+                ImGui.Spacing();
+                ImGui.ProgressBar(_downloadProgress, new Vector2(-1f, 0f),
+                    $"{text.DownloadingCjkFont} {_downloadProgress:P0}");
+            }
 
-        ConsumeImport();
-        ConsumeFontDownload();
-        ImGui.BeginDisabled(_importTask is not null || _downloadTask is not null);
-        if (ImGui.Button(text.AddFontPack))
-            ChooseFontPack();
-        ImGui.SameLine();
-        if (ImGui.Button(text.DownloadCjkFont))
-            StartFontDownload();
-        ImGui.EndDisabled();
+            if (_downloadError is not null)
+            {
+                ImGui.Spacing();
+                ImGui.TextColored(ErrorColor, _downloadError);
+            }
 
-        if (_importTask is not null)
-        {
-            ImGui.SameLine();
-            ImGui.TextDisabled(text.AddingFontPack);
-        }
-        else if (_downloadTask is not null)
-        {
-            ImGui.SameLine();
-            ImGui.TextDisabled($"{text.DownloadingCjkFont} {_downloadProgress:P0}");
-        }
-
-        ImGui.TextWrapped(text.CjkFontHint);
-        if (ImGui.Selectable($"{text.CjkFontLicense}###fontLicense"))
-            Util.OpenLink(FontPackDownload.LicenseUrl);
-
-        if (_downloadError is not null)
-            ImGui.TextWrapped(_downloadError);
-
-        ImGui.TextWrapped(_fontReplacement.Status);
-
-        var selectedPack = shown.Length > 0
-            ? _fontPacks!.FirstOrDefault(pack => string.Equals(pack.Id, shown, StringComparison.Ordinal))
-            : null;
-        if (selectedPack is not null && selectedPack.SmallInGameFamilyList.Count > 0)
-        {
-            ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
-            ImGui.TextWrapped(string.Format(
-                text.FontPackPartialCoverage,
-                string.Join(", ", selectedPack.SmallInGameFamilyList)));
-            ImGui.PopStyleColor();
-        }
+            ImGui.Spacing();
+            ImGui.TextWrapped(text.CjkFontHint);
+            if (ImGui.SmallButton($"{text.CjkFontLicense}###fontLicense"))
+                Util.OpenLink(FontPackDownload.LicenseUrl);
+        }, FontAwesomeIcon.Download);
     }
 
     private List<FontPackInfo>? _fontPacks;
@@ -546,41 +702,51 @@ public sealed partial class ConfigWindow : Window
     {
         var text = Text;
 
-        ImGui.TextWrapped(_dataSourceText());
-
-        Checkbox(text.DataDownloadOnLoad, _configuration.CheckForDataUpdates,
-            v => _configuration.CheckForDataUpdates = v);
-        ImGui.TextDisabled(text.DataDownloadOnLoadHint);
-
-        Checkbox(text.DataDownloadBoth, _configuration.DownloadBothVariants,
-            v => _configuration.DownloadBothVariants = v);
-        ImGui.TextDisabled(text.DataDownloadBothHint);
-
-        var state = _dataUpdater.State;
-
-        if (state.IsBusy)
+        DrawCard("dataArtifacts", text.TabData, () =>
         {
-            if (ImGui.Button(text.Cancel))
-                _dataUpdater.Cancel();
-        }
-        else
-        {
-            if (ImGui.Button(state.HasUpdate ? text.DownloadUpdate : text.DownloadOrUpdate))
-                _dataUpdater.StartUpdate();
+            ImGui.TextWrapped(_dataSourceText());
+            ImGui.Spacing();
 
-            ImGui.SameLine();
-            if (ImGui.Button(text.CheckForUpdates))
-                _dataUpdater.StartCheck();
-        }
+            Checkbox(text.DataDownloadOnLoad, _configuration.CheckForDataUpdates,
+                v => _configuration.CheckForDataUpdates = v);
+            HelpMarker(text.DataDownloadOnLoadHint);
 
-        if (state.IsBusy)
-            ImGui.ProgressBar(state.Progress, new Vector2(-1f, 0f));
+            Checkbox(text.DataDownloadBoth, _configuration.DownloadBothVariants,
+                v => _configuration.DownloadBothVariants = v);
+            HelpMarker(text.DataDownloadBothHint);
 
-        ImGui.TextWrapped(state.Status);
+            ImGui.Spacing();
+            var state = _dataUpdater.State;
 
-        if (!string.IsNullOrEmpty(state.LastError))
-            ImGui.TextColored(ErrorColor, state.LastError);
+            if (state.IsBusy)
+            {
+                if (ImGui.Button(text.Cancel))
+                    _dataUpdater.Cancel();
+            }
+            else
+            {
+                if (ImGui.Button(state.HasUpdate ? text.DownloadUpdate : text.DownloadOrUpdate))
+                    _dataUpdater.StartUpdate();
 
+                ImGui.SameLine();
+                if (ImGui.Button(text.CheckForUpdates))
+                    _dataUpdater.StartCheck();
+            }
+
+            if (state.IsBusy)
+                ImGui.ProgressBar(state.Progress, new Vector2(-1f, 0f));
+
+            if (!string.IsNullOrEmpty(state.Status))
+            {
+                ImGui.Spacing();
+                ImGui.TextWrapped(state.Status);
+            }
+
+            if (!string.IsNullOrEmpty(state.LastError))
+                ImGui.TextColored(ErrorColor, state.LastError);
+        }, FontAwesomeIcon.Database);
+
+        ImGui.Spacing();
         DrawGamePagesDataSection();
     }
 
@@ -593,58 +759,75 @@ public sealed partial class ConfigWindow : Window
     {
         var text = Text;
 
-        ImGui.TextWrapped(text.LogsIntro);
+        DrawCard("logsGroups", text.SectionGroups, () =>
+        {
+            ImGui.TextWrapped(text.LogsIntro);
+            ImGui.Spacing();
 
-        ImGui.Spacing();
-        if (ImGui.Button(text.ShowEveryGroup))
-            SetAllLogGroups(true);
+            if (ImGui.Button(text.ShowEveryGroup))
+                SetAllLogGroups(true);
 
-        ImGui.SameLine();
-        if (ImGui.Button(text.HideEveryDetail))
-            SetAllLogGroups(false);
+            ImGui.SameLine();
+            if (ImGui.Button(text.HideEveryDetail))
+                SetAllLogGroups(false);
 
-        Section(text.SectionGroups);
-        LogGroup(text.LogDialogue, _configuration.LogDialogue,
-            v => _configuration.LogDialogue = v,
-            text.LogDialogueHint);
+            ImGui.Spacing();
+            if (!ImGui.BeginTable("###logsTable", 2,
+                    ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            {
+                return;
+            }
 
-        LogGroup(text.LogNativeText, _configuration.LogNativeText,
-            v => _configuration.LogNativeText = v,
-            text.LogNativeTextHint);
+            ImGui.TableSetupColumn("Group", ImGuiTableColumnFlags.WidthFixed, 190f);
+            ImGui.TableSetupColumn("Details", ImGuiTableColumnFlags.WidthStretch);
 
-        LogGroup(text.LogSelection, _configuration.LogSelectionDialogs,
-            v => _configuration.LogSelectionDialogs = v,
-            text.LogSelectionHint);
+            LogGroupRow(text.LogDialogue, _configuration.LogDialogue,
+                v => _configuration.LogDialogue = v,
+                text.LogDialogueHint);
 
-        LogGroup(text.LogNameplates, _configuration.LogNamePlates,
-            v => _configuration.LogNamePlates = v,
-            text.LogNameplatesHint);
+            LogGroupRow(text.LogNativeText, _configuration.LogNativeText,
+                v => _configuration.LogNativeText = v,
+                text.LogNativeTextHint);
 
-        LogGroup(text.LogItemNames, _configuration.LogItemNames,
-            v => _configuration.LogItemNames = v,
-            text.LogItemNamesHint);
+            LogGroupRow(text.LogSelection, _configuration.LogSelectionDialogs,
+                v => _configuration.LogSelectionDialogs = v,
+                text.LogSelectionHint);
 
-        LogGroup(text.LogData, _configuration.LogData,
-            v => _configuration.LogData = v,
-            text.LogDataHint);
+            LogGroupRow(text.LogNameplates, _configuration.LogNamePlates,
+                v => _configuration.LogNamePlates = v,
+                text.LogNameplatesHint);
 
-        LogGroup(text.LogPlugin, _configuration.LogPlugin,
-            v => _configuration.LogPlugin = v,
-            text.LogPluginHint);
+            LogGroupRow(text.LogItemNames, _configuration.LogItemNames,
+                v => _configuration.LogItemNames = v,
+                text.LogItemNamesHint);
+
+            LogGroupRow(text.LogData, _configuration.LogData,
+                v => _configuration.LogData = v,
+                text.LogDataHint);
+
+            LogGroupRow(text.LogPlugin, _configuration.LogPlugin,
+                v => _configuration.LogPlugin = v,
+                text.LogPluginHint);
 
 #if SINOPHONE_TESTING
-        LogGroup("Debug probes", _configuration.LogDiagnostics,
-            v => _configuration.LogDiagnostics = v,
-            "The testing tab's own messages in developer builds.");
+            LogGroupRow("Debug probes", _configuration.LogDiagnostics,
+                v => _configuration.LogDiagnostics = v,
+                "The testing tab's own messages in developer builds.");
 #endif
+
+            ImGui.EndTable();
+        }, FontAwesomeIcon.FileAlt);
     }
 
-    private void LogGroup(string label, bool current, Action<bool> setter, string hint)
+    private void LogGroupRow(string label, bool current, Action<bool> setter, string hint)
     {
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
         Checkbox(label, current, setter);
-        ImGui.Indent();
+
+        ImGui.TableNextColumn();
+        ImGui.AlignTextToFramePadding();
         ImGui.TextDisabled(hint);
-        ImGui.Unindent();
     }
 
     private void SetAllLogGroups(bool enabled)
@@ -662,18 +845,111 @@ public sealed partial class ConfigWindow : Window
 
     private void DrawStatusTab()
     {
-        ImGui.TextColored(SectionColor, _aboutText());
+        var text = Text;
 
-        ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
-        ImGui.TextWrapped(Text.StatusWarning);
+        DrawCard("statusOverview", _aboutText(), () =>
+        {
+            DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.StatusWarning);
+
+            var status = _statusText();
+            if (!string.IsNullOrEmpty(status))
+            {
+                ImGui.Spacing();
+                ImGui.TextWrapped(status);
+            }
+        }, FontAwesomeIcon.InfoCircle);
+    }
+
+    private void DrawCard(string id, string title, Action drawBody, FontAwesomeIcon? icon = null)
+    {
+        if (!ImGui.BeginTable($"###card_{id}", 1,
+                ImGuiTableFlags.BordersOuter | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.PadOuterX))
+        {
+            return;
+        }
+
+        ImGui.TableNextRow();
+        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(CardHeaderBg));
+        ImGui.TableNextColumn();
+
+        if (icon is { } cardIcon)
+        {
+            using (_fontManager.IconFixedHandle.Push())
+            {
+                ImGui.TextColored(SectionColor, cardIcon.ToIconString());
+            }
+
+            ImGui.SameLine(0f, 8f);
+        }
+
+        ImGui.TextColored(SectionColor, title);
+
+        ImGui.TableNextRow();
+        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(CardBodyBg));
+        ImGui.TableNextColumn();
+        drawBody();
+
+        ImGui.EndTable();
+    }
+
+    private void HelpMarker(string tooltip)
+    {
+        if (string.IsNullOrEmpty(tooltip))
+            return;
+
+        ImGui.SameLine();
+        using (_fontManager.IconHandle.Push())
+        {
+            ImGui.TextColored(MutedTextColor, FontAwesomeIcon.QuestionCircle.ToIconString());
+        }
+
+        if (!ImGui.IsItemHovered())
+            return;
+
+        ImGui.BeginTooltip();
+        ImGui.PushTextWrapPos(380f);
+        ImGui.TextUnformatted(tooltip);
+        ImGui.PopTextWrapPos();
+        ImGui.EndTooltip();
+    }
+
+    private static void DrawStatusPill(Vector4 color, string label)
+    {
+        var drawList = ImGui.GetWindowDrawList();
+        var cursor = ImGui.GetCursorScreenPos();
+        var radius = 4.5f;
+        var center = new Vector2(cursor.X + radius, cursor.Y + ImGui.GetTextLineHeight() * 0.5f);
+        drawList.AddCircleFilled(center, radius, ImGui.GetColorU32(color));
+
+        ImGui.Dummy(new Vector2(radius * 2f + 2f, ImGui.GetTextLineHeight()));
+        ImGui.SameLine(0f, 4f);
+        ImGui.TextColored(color, label);
+    }
+
+    private void DrawAlertBanner(Vector4 color, FontAwesomeIcon icon, string message)
+    {
+        var bg = new Vector4(color.X, color.Y, color.Z, 0.12f);
+        if (!ImGui.BeginTable($"###banner_{message.GetHashCode()}", 1,
+                ImGuiTableFlags.BordersOuter | ImGuiTableFlags.PadOuterX))
+        {
+            return;
+        }
+
+        ImGui.TableNextRow();
+        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(bg));
+        ImGui.TableNextColumn();
+
+        using (_fontManager.IconFixedHandle.Push())
+        {
+            ImGui.TextColored(color, icon.ToIconString());
+        }
+
+        ImGui.SameLine(0f, 8f);
+        ImGui.PushStyleColor(ImGuiCol.Text, color);
+        ImGui.TextWrapped(message);
         ImGui.PopStyleColor();
 
-        ImGui.Spacing();
-        ImGui.Separator();
-
-        var status = _statusText();
-        if (!string.IsNullOrEmpty(status))
-            ImGui.TextWrapped(status);
+        ImGui.EndTable();
     }
 
     private static void Section(string label)

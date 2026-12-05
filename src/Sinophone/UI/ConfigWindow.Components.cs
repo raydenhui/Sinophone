@@ -20,27 +20,17 @@ public sealed partial class ConfigWindow
         SurfaceCategory.UiSystems,
     ];
 
-    private void DrawComponentsTab()
-        => DrawScrolled("###componentsScroll", DrawComponentsContent);
-
     private void DrawComponentsContent()
     {
         var text = Text;
 
-        if (_nativePageService.RestartPending)
-        {
-            ImGui.TextColored(WarningColor, text.NativeRestart);
-            ImGui.Separator();
-        }
-
-        DrawPresetsBar();
-        ImGui.Separator();
+        DrawCard("componentsPresets", text.SectionPresets, DrawPresetsBar, FontAwesomeIcon.Cog);
+        ImGui.Spacing();
 
         DrawGamePagesBar();
-        ImGui.TextDisabled(text.ModeLegend);
-        ImGui.Separator();
+        ImGui.Spacing();
 
-        DrawComponentsTable();
+        DrawCard("componentsMatrix", text.TabComponents, DrawComponentsTable, FontAwesomeIcon.List);
 
         var talkMode = EffectiveUiMode(TranslationSurface.Talk);
         var subtitleMode = EffectiveUiMode(TranslationSurface.Subtitle);
@@ -67,35 +57,60 @@ public sealed partial class ConfigWindow
     private void DrawPresetsBar()
     {
         var text = Text;
-        Section(text.SectionPresets);
         ImGui.TextDisabled(text.PresetsHint);
+        ImGui.Spacing();
 
-        PresetButton(text.PresetFullChinese, text.PresetFullChineseHint, ComponentPreset.FullChinese);
-        ImGui.SameLine();
-        PresetButton(text.PresetPluginSafe, text.PresetPluginSafeHint, ComponentPreset.PluginSafe);
-        ImGui.SameLine();
-        PresetButton(text.PresetStoryOnly, text.PresetStoryOnlyHint, ComponentPreset.StoryOnly);
-        ImGui.SameLine();
-        PresetButton(text.PresetOverlayOnly, text.PresetOverlayOnlyHint, ComponentPreset.OverlayOnly);
+        var active = ComponentPresets.DetectActivePreset(_configuration);
+
+        if (!ImGui.BeginTable("###presetsGrid", 4, ImGuiTableFlags.SizingStretchSame))
+            return;
+
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        PresetButton(text.PresetFullChinese, text.PresetFullChineseHint, ComponentPreset.FullChinese, active);
+        ImGui.TableNextColumn();
+        PresetButton(text.PresetPluginSafe, text.PresetPluginSafeHint, ComponentPreset.PluginSafe, active);
+        ImGui.TableNextColumn();
+        PresetButton(text.PresetStoryOnly, text.PresetStoryOnlyHint, ComponentPreset.StoryOnly, active);
+        ImGui.TableNextColumn();
+        PresetButton(text.PresetOverlayOnly, text.PresetOverlayOnlyHint, ComponentPreset.OverlayOnly, active);
+
+        ImGui.EndTable();
     }
 
-    private void PresetButton(string label, string hint, ComponentPreset preset)
+    private void PresetButton(string label, string hint, ComponentPreset preset, ComponentPreset? active)
     {
-        if (ImGui.Button($"{label}###preset_{preset}"))
+        var isActive = active == preset;
+        if (isActive)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Button, AccentButtonBg);
+            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, AccentButtonHoverBg);
+        }
+
+        if (ImGui.Button($"{label}###preset_{preset}", new Vector2(-1f, 0f)))
         {
             ComponentPresets.Apply(_configuration, preset);
             _applySettings();
         }
 
+        if (isActive)
+            ImGui.PopStyleColor(2);
+
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(hint);
+        {
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(360f);
+            ImGui.TextUnformatted(hint);
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
     }
 
     private void DrawComponentsTable()
     {
         var text = Text;
-        const float modeColumnWidth = 275f;
-        const float showEnglishColumnWidth = 100f;
+        const float modeColumnWidth = 250f;
+        const float showEnglishColumnWidth = 90f;
 
         if (!ImGui.BeginTable("###componentsTable", 3,
                 ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
