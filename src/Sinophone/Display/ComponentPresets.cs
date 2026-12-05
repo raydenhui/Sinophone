@@ -150,4 +150,66 @@ public static class ComponentPresets
 
         return true;
     }
+
+    /// <summary>
+    /// Returns the preset whose effective surface configuration matches <paramref name="configuration"/>,
+    /// or <see langword="null"/> when the user has customized modes or disabled translation.
+    /// </summary>
+    public static ComponentPreset? DetectActivePreset(Configuration configuration)
+    {
+        if (!configuration.Enabled || configuration.PageAllSheets)
+            return null;
+
+        foreach (var preset in Enum.GetValues<ComponentPreset>())
+        {
+            if (MatchesPreset(configuration, preset))
+                return preset;
+        }
+
+        return null;
+    }
+
+    private static bool MatchesPreset(Configuration configuration, ComponentPreset preset)
+    {
+        var requiresNativeUi = preset is ComponentPreset.FullChinese or ComponentPreset.StoryOnly;
+        if (configuration.NativeUiEnabled != requiresNativeUi)
+            return false;
+
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            var expected = ExpectedModeFor(preset, descriptor);
+            var actual = EffectivePresetMode(configuration, descriptor);
+            if (actual != expected)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static DisplayMode ExpectedModeFor(ComponentPreset preset, SurfaceDescriptor descriptor)
+        => preset switch
+        {
+            ComponentPreset.FullChinese => descriptor.SupportsPage ? DisplayMode.NativePage : DisplayMode.Off,
+            ComponentPreset.PluginSafe => descriptor.SupportsInGameText ? DisplayMode.InGameText : DisplayMode.Off,
+            ComponentPreset.StoryOnly => descriptor.Category == SurfaceCategory.StoryDialogue
+                ? DisplayMode.NativePage
+                : DisplayMode.Off,
+            ComponentPreset.OverlayOnly => descriptor.SupportsOverlay ? DisplayMode.Overlay : DisplayMode.Off,
+            _ => DisplayMode.Off,
+        };
+
+    private static DisplayMode EffectivePresetMode(Configuration configuration, SurfaceDescriptor descriptor)
+    {
+        var mode = configuration.SurfaceSettingsFor(descriptor.Surface).Mode;
+        if (mode != DisplayMode.Auto)
+            return mode;
+
+        if (descriptor.SupportsPage && configuration.NativeUiEnabled)
+            return DisplayMode.NativePage;
+        if (descriptor.SupportsInGameText)
+            return DisplayMode.InGameText;
+        if (descriptor.SupportsOverlay)
+            return DisplayMode.Overlay;
+        return DisplayMode.Off;
+    }
 }

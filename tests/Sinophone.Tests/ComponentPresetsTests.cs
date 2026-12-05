@@ -155,4 +155,35 @@ public class ComponentPresetsTests
         config.Enabled = false;
         Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));
     }
+
+    [Theory]
+    [InlineData(ComponentPreset.FullChinese)]
+    [InlineData(ComponentPreset.PluginSafe)]
+    [InlineData(ComponentPreset.StoryOnly)]
+    [InlineData(ComponentPreset.OverlayOnly)]
+    public void DetectActivePreset_ReturnsAppliedPreset(ComponentPreset preset)
+    {
+        var config = new Configuration();
+        ComponentPresets.Apply(config, preset);
+
+        Assert.Equal(preset, ComponentPresets.DetectActivePreset(config));
+    }
+
+    [Fact]
+    public void DetectActivePreset_ReturnsNull_WhenCustomizedOrDisabled()
+    {
+        var config = new Configuration();
+        ComponentPresets.Apply(config, ComponentPreset.FullChinese);
+
+        config.MenuSettings.Mode = DisplayMode.Off;
+        Assert.Null(ComponentPresets.DetectActivePreset(config));
+
+        ComponentPresets.Apply(config, ComponentPreset.PluginSafe);
+        config.Enabled = false;
+        Assert.Null(ComponentPresets.DetectActivePreset(config));
+
+        config.Enabled = true;
+        config.PageAllSheets = true;
+        Assert.Null(ComponentPresets.DetectActivePreset(config));
+    }
 }

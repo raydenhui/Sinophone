@@ -249,6 +249,8 @@ public sealed class InterfaceStrings
     public required string LogPluginHint { get; init; }
 
     public required string StatusWarning { get; init; }
+    public required string StatusActive { get; init; }
+    public required string StatusPaused { get; init; }
 
     public required string StatusNoData { get; init; }
     public required string StatusFont { get; init; }

@@ -297,6 +297,8 @@ internal static class TraditionalChineseStrings
         StatusWarning =
             "早期開發階段。部分 NPC 對話無法辨識，" +
             "任何遊戲資料匯出中都不存在的文字保持未翻譯。",
+        StatusActive = "已啟用",
+        StatusPaused = "已暫停",
 
         StatusNoData = "沒有載入翻譯資料。請在設定中使用「下載 / 更新資料」。",
         StatusFont = "字型：{0}",

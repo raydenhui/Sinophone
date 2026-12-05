@@ -328,6 +328,8 @@ internal static class EnglishStrings
         StatusWarning =
             "Early development. Some NPC dialogue is not detected, " +
             "and text that exists in no game dump stays untranslated.",
+        StatusActive = "Active",
+        StatusPaused = "Paused",
 
         StatusNoData = "No translation data loaded. Use \"Download / update data\" in the settings.",
         StatusFont = "Font: {0}",

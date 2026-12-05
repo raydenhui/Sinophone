@@ -297,6 +297,8 @@ internal static class SimplifiedChineseStrings
         StatusWarning =
             "早期开发阶段。部分 NPC 对话无法识别，" +
             "任何游戏数据导出中都不存在的文字保持未翻译。",
+        StatusActive = "已启用",
+        StatusPaused = "已暂停",
 
         StatusNoData = "没有加载翻译数据。请在设置中使用“下载 / 更新数据”。",
         StatusFont = "字体：{0}",

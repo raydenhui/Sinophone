@@ -14,45 +14,54 @@ public sealed partial class ConfigWindow
     /// </summary>
     private void DrawTestingTab()
     {
-        ImGui.PushStyleColor(ImGuiCol.Text, WarningColor);
-        ImGui.TextWrapped(
-            "Test code. These tabs write into the game's own windows to check the display. " +
-            "Reload the plugin to undo everything.");
-        ImGui.PopStyleColor();
-
-        ImGui.Spacing();
-        Checkbox(
-            "Log the path of each failure case file",
-            _configuration.LogFailureFiles,
-            value => _configuration.LogFailureFiles = value);
-
-        Section("Game font");
-        ImGui.TextWrapped(
-            "Reads the game's loaded font. Penumbra and the built-in replacement both work by " +
-            "replacing the game's font files, so reload the font after changing either one. If " +
-            "the Chinese characters are missing, check that the pack is the (Global) version.");
-        if (ImGui.Button("Check the Chinese font"))
-            _gameFontCheck = GlyphProbe.Describe(FontType.Axis);
-
-        ImGui.SameLine();
-        if (ImGui.Button("Check every font"))
-        {
-            _gameFontCheck = string.Join(
-                "\n",
-                Enum.GetValues<FontType>().Select(static font => GlyphProbe.Describe(font)));
-        }
-
-        ImGui.TextWrapped(_gameFontCheck);
+        DrawAlertBanner(
+            WarningColor,
+            FontAwesomeIcon.ExclamationTriangle,
+            "Test code. These tabs write into the game's own windows to check the display. Reload the plugin to undo everything.");
 
         if (_harnessHost is null)
         {
             ImGui.Spacing();
-            ImGui.TextColored(WarningColor,
+            DrawAlertBanner(
+                WarningColor,
+                FontAwesomeIcon.InfoCircle,
                 "Runs are off: this build has the testing tab but is not loaded as a dev plugin.");
         }
 
         ImGui.Spacing();
-        ImGui.Separator();
+        if (ImGui.CollapsingHeader("Diagnostics & Font Probe###testingTools"))
+        {
+            DrawCard("testingToolsCard", "Game font", () =>
+            {
+                Checkbox(
+                    "Log the path of each failure case file",
+                    _configuration.LogFailureFiles,
+                    value => _configuration.LogFailureFiles = value);
+
+                ImGui.Spacing();
+                ImGui.TextWrapped(
+                    "Reads the game's loaded font. Penumbra and the built-in replacement both work by " +
+                    "replacing the game's font files, so reload the font after changing either one. If " +
+                    "the Chinese characters are missing, check that the pack is the (Global) version.");
+                ImGui.Spacing();
+
+                if (ImGui.Button("Check the Chinese font"))
+                    _gameFontCheck = GlyphProbe.Describe(FontType.Axis);
+
+                ImGui.SameLine();
+                if (ImGui.Button("Check every font"))
+                {
+                    _gameFontCheck = string.Join(
+                        "\n",
+                        Enum.GetValues<FontType>().Select(static font => GlyphProbe.Describe(font)));
+                }
+
+                ImGui.Spacing();
+                ImGui.TextWrapped(_gameFontCheck);
+            }, FontAwesomeIcon.Flask);
+        }
+
+        ImGui.Spacing();
 
         if (!ImGui.BeginTabBar("SinophoneTestingTabs"))
             return;

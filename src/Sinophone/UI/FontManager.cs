@@ -57,6 +57,8 @@ public sealed class FontManager : IDisposable
         _configuration = configuration;
         _text = text;
         _log = log;
+        IconHandle = uiBuilder.IconFontHandle;
+        IconFixedHandle = uiBuilder.IconFontFixedWidthHandle;
 
         // A private atlas in async mode builds on a worker task. The plugin-private
         // UiBuilder atlas rebuilds on the draw thread, where rasterizing the CJK
@@ -67,6 +69,12 @@ public sealed class FontManager : IDisposable
 
     /// <summary>Font handle to push while drawing Chinese text. Null when no usable font was found.</summary>
     public IFontHandle? Handle => _handle;
+
+    /// <summary>Proportional FontAwesome icon handle provided by Dalamud.</summary>
+    public IFontHandle IconHandle { get; }
+
+    /// <summary>Fixed-width FontAwesome icon handle for aligned sidebar/card headers.</summary>
+    public IFontHandle IconFixedHandle { get; }
 
     /// <summary>
     /// Font for the settings window when its language is Chinese. Null for English and

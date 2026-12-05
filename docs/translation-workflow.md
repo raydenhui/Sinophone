@@ -522,9 +522,8 @@ When **Actions and status** or **Place names** uses **Compatible native (plugin-
 The native surfaces write Chinese into the game's own windows, which draw with the game's font.
 `FontReplacementService` can supply the font itself as an added `.ttmp2` pack, with no mod
 manager. With the game's original font selected it installs no hooks, so it costs nothing until the
-user adds a pack. The overlay is unaffected. The setting
-is on **General → Game font**, because the replacement changes the font of the whole game. The
-General tab is split into **Translation**, **Appearance**, and **Game font** sub-tabs.
+user adds a pack. The overlay is unaffected. The setting is in the top-level **Game font** section
+of the sidebar, because the replacement changes the font of the whole game.
 
 **Download Sinophone CJK font** fetches a pack built from Source Han Sans. The pack is generated
 by `tools/fontpack` locally (not CI), includes the required and lobby files, and carries the SIL
@@ -550,8 +549,8 @@ through `FontPackStore`. No font data is embedded in the plugin.
    Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused with a message that names the pack's
    `(Global)` version, because the global client would keep its original font. `FontPackCoverage`
    checks the extracted text tables (skipping the five digit-only tables `jupiter_45`, `jupiter_90`,
-   and `meidinger_16/20/40`) and warns in **General → Game font** and the log when a selected pack
-   leaves in-game text families Latin-only.
+   and `meidinger_16/20/40`) and warns in **Game font** and the log when a selected pack leaves
+   in-game text families Latin-only.
 3. **Apply on restart.** Selecting a pack in-game only checks that it is present and asks the user
    to restart; it does not hot-reload fonts mid-world. At startup the service reads the selected
    pack's folder, refuses an incomplete one, and installs the redirection. A dev reload that happens

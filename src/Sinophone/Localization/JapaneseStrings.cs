@@ -316,6 +316,8 @@ internal static class JapaneseStrings
         StatusWarning =
             "早期開発中です。一部の NPC 会話は検出されず、" +
             "どのゲームデータにもないテキストは翻訳されません。",
+        StatusActive = "有効",
+        StatusPaused = "停止中",
 
         StatusNoData =
             "翻訳データが読み込まれていません。設定で「データをダウンロード / 更新」を" +
