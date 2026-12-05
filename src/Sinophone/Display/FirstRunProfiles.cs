@@ -24,6 +24,7 @@ public static class FirstRunProfiles
         configuration.NameplateSettings = new SurfacePreference { ShowEnglish = true };
         configuration.ItemNameSettings = new SurfacePreference { ShowEnglish = true };
         configuration.ActionSettings = new SurfacePreference { ShowEnglish = true };
+        configuration.ActionDescriptionSettings = new SurfacePreference();
         configuration.MapSettings = new SurfacePreference { ShowEnglish = true };
         configuration.MenuSettings = new SurfacePreference();
         configuration.QuestSettings = new SurfacePreference { Mode = DisplayMode.Off };
@@ -64,6 +65,7 @@ public static class FirstRunProfiles
         configuration.NameplateSettings.Mode = DisplayMode.InGameText;
         configuration.ItemNameSettings.Mode = DisplayMode.InGameText;
         configuration.ActionSettings.Mode = DisplayMode.Off;
+        configuration.ActionDescriptionSettings.Mode = DisplayMode.Off;
         configuration.MapSettings.Mode = DisplayMode.Off;
         configuration.MenuSettings.Mode = DisplayMode.Off;
     }
@@ -78,6 +80,7 @@ public static class FirstRunProfiles
         configuration.NameplateSettings.Mode = DisplayMode.InGameText;
         configuration.ItemNameSettings.Mode = DisplayMode.InGameText;
         configuration.ActionSettings.Mode = DisplayMode.Off;
+        configuration.ActionDescriptionSettings.Mode = DisplayMode.Off;
         configuration.MapSettings.Mode = DisplayMode.Off;
         configuration.MenuSettings.Mode = DisplayMode.Off;
     }
@@ -92,6 +95,7 @@ public static class FirstRunProfiles
         configuration.ChatBubblesSettings.Mode = DisplayMode.Off;
         configuration.NameplateSettings.Mode = DisplayMode.Off;
         configuration.ActionSettings.Mode = DisplayMode.Off;
+        configuration.ActionDescriptionSettings.Mode = DisplayMode.Off;
         configuration.MapSettings.Mode = DisplayMode.Off;
         configuration.MenuSettings.Mode = DisplayMode.Off;
     }

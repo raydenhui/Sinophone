@@ -97,9 +97,16 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         _swapper.RestoreAll();
     }
 
-    private bool IsEnabled()
+    private bool IsNameEnabled()
         => _configuration.Enabled
            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Actions) == DisplayMode.InGameText;
+
+    private bool IsDescriptionEnabled()
+        => _configuration.Enabled
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ActionDescriptions) == DisplayMode.InGameText;
+
+    private bool IsEnabled()
+        => IsNameEnabled() || IsDescriptionEnabled();
 
     private void OnHoveredActionChanged(object? sender, HoveredAction hovered)
     {
@@ -217,9 +224,17 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (addon is null || !addon->IsVisible)
             return;
 
+        var translateNames = IsNameEnabled();
+        var translateDescriptions = IsDescriptionEnabled();
         var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish;
         var nodes = _swapper.CollectTextNodes(addon);
         var isTooltip = string.Equals(addonName, TooltipAddon, StringComparison.Ordinal);
+
+        if (!isTooltip && !translateNames)
+        {
+            _swapper.MarkScanned(addonName, clearDirty: true);
+            return;
+        }
 
         foreach (var address in nodes)
         {
@@ -230,7 +245,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
             if (isTooltip)
             {
-                if (lookup.TryResolveStatusTooltip(text, showEnglish, out var translated))
+                if (lookup.TryResolveStatusTooltip(text, translateNames, translateDescriptions, showEnglish, out var translated))
                 {
                     var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0;
                     _swapper.SwapText(
@@ -318,12 +333,15 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             }
         }
 
+        var translateNames = IsNameEnabled();
+        var translateDescriptions = IsDescriptionEnabled();
+
         if (titleCandidate is null)
             titleCandidate = fallbackTitleNode;
-        if (titleCandidate is not null)
+        if (translateNames && titleCandidate is not null)
             _swapper.SwapText(ActionDetailAddon, titleCandidate, resolved.FormattedName, NodeFitMode.GrowSingleLine);
 
-        if (descriptionCandidate is not null && resolved.EncodedDescriptionUtf8 is { } descBytes)
+        if (translateDescriptions && descriptionCandidate is not null && resolved.EncodedDescriptionUtf8 is { } descBytes)
         {
             var key = $"{hovered.DetailKind}:{hovered.ActionId}:{hovered.BaseActionId}:{playerContext.ClassJobId}:{playerContext.EffectiveLevel}";
             _swapper.SwapUtf8(
@@ -337,7 +355,9 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         // If the addon hasn't updated its text nodes for this hover yet, keep Dirty true so the
         // next PreDraw retries instead of caching an empty result on a stale frame.
-        var matchedAnything = titleCandidate is not null || descriptionCandidate is not null;
+        var matchedAnything = (translateNames && titleCandidate is not null)
+                              || (translateDescriptions && descriptionCandidate is not null)
+                              || (translateDescriptions && resolved.EncodedDescriptionUtf8 is null && titleCandidate is not null);
         if (matchedAnything || string.IsNullOrWhiteSpace(englishPrimary ?? englishSecondary))
         {
             _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);

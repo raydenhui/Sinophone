@@ -139,6 +139,7 @@ public sealed class NativePageService : IDisposable
             Stop("Native pages are off.");
             if (_configuration.Enabled
                 && (NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Actions)
+                    || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.ActionDescriptions)
                     || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Map)))
             {
                 _packStore.EnsureLoaded();

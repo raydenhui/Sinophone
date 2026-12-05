@@ -18,7 +18,8 @@ internal static class EnglishStrings
         NativeMasterHint =
             "Off leaves every existing component on its normal path. Turning it on needs a " +
             "native pack and one restart after the pages are prepared.",
-        NativeActions = "Actions and status",
+        NativeActions = "Action & status names",
+        NativeActionDescriptions = "Action descriptions",
         NativeMap = "Place names",
         NativeMenus = "Menus and UI labels",
         NativeBilingual = "Show English for short names",

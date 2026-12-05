@@ -15,6 +15,7 @@ public enum NativeComponent
     Names,
     Items,
     Actions,
+    ActionDescriptions,
     Map,
     Menus,
     Duties,
@@ -283,26 +284,26 @@ public static class NativeUiPolicy
 
         // Names & World: Actions, Jobs & Status
         new("Action", [NativeComponent.Actions], ["Name"], true),
-        new("ActionTransient", [NativeComponent.Actions], ["Description"], false),
+        new("ActionTransient", [NativeComponent.ActionDescriptions], ["Description"], false),
         new("Status", [NativeComponent.Actions], ["Name", "Description"], true, ["Name"]),
         new("Trait", [NativeComponent.Actions], ["Name"], true),
         new("ClassJob", [NativeComponent.Actions], ["Name"], true),
         new("ActionCategory", [NativeComponent.Actions], [], false),
         new("ActionComboRoute", [NativeComponent.Actions], [], false),
-        new("ActionComboRouteTransient", [NativeComponent.Actions], [], false),
+        new("ActionComboRouteTransient", [NativeComponent.ActionDescriptions], [], false),
         new("CraftAction", [NativeComponent.Actions], [], false),
         new("GeneralAction", [NativeComponent.Actions], [], false),
         new("BuddyAction", [NativeComponent.Actions], [], false),
         new("PetAction", [NativeComponent.Actions], [], false),
         new("CompanyAction", [NativeComponent.Actions], [], false),
         new("BgcArmyAction", [NativeComponent.Actions], [], false),
-        new("BgcArmyActionTransient", [NativeComponent.Actions], [], false),
-        new("AozActionTransient", [NativeComponent.Actions], [], false),
+        new("BgcArmyActionTransient", [NativeComponent.ActionDescriptions], [], false),
+        new("AozActionTransient", [NativeComponent.ActionDescriptions], [], false),
         new("EventAction", [NativeComponent.Actions], [], false),
         new("ExtraCommand", [NativeComponent.Actions], [], false),
-        new("TraitTransient", [NativeComponent.Actions], [], false),
+        new("TraitTransient", [NativeComponent.ActionDescriptions], [], false),
         new("PvPSelectTrait", [NativeComponent.Actions], [], false),
-        new("PvPSelectTraitTransient", [NativeComponent.Actions], [], false),
+        new("PvPSelectTraitTransient", [NativeComponent.ActionDescriptions], [], false),
         new("ClassJobActionUICategory", [NativeComponent.Actions], [], false),
         new("ClassJobCategory", [NativeComponent.Actions], [], false),
         new("BaseParam", [NativeComponent.Actions], [], false),
@@ -317,7 +318,7 @@ public static class NativeUiPolicy
         new("MiniGameTurnBreakAction", [NativeComponent.Actions], [], false),
         new("MiniGameTurnBreakStatus", [NativeComponent.Actions], [], false),
         new("DeepDungeon", [NativeComponent.Actions], [], false),
-        new("DeepDungeon4GimmickEffectTransient", [NativeComponent.Actions], [], false),
+        new("DeepDungeon4GimmickEffectTransient", [NativeComponent.ActionDescriptions], [], false),
         new("DeepDungeonDemiclone", [NativeComponent.Actions], [], false),
         new("DeepDungeonFloorEffectUI", [NativeComponent.Actions], [], false),
         new("DeepDungeonMagicStone", [NativeComponent.Actions], [], false),
@@ -325,7 +326,7 @@ public static class NativeUiPolicy
         new("Relic6Magicite", [NativeComponent.Actions], [], false),
         new("Perform", [NativeComponent.Actions], [], false),
         new("PerformGuideScore", [NativeComponent.Actions], [], false),
-        new("PerformTransient", [NativeComponent.Actions], [], false),
+        new("PerformTransient", [NativeComponent.ActionDescriptions], [], false),
 
         // Names & World: Map & Places
         new("PlaceName", [NativeComponent.Map], ["Name", "Name{NoArticle}"], true, ["Name", "Name{NoArticle}"]),
@@ -685,6 +686,7 @@ public static class NativeUiPolicy
             NativeComponent.Names => TranslationSurface.Nameplates,
             NativeComponent.Items => TranslationSurface.Items,
             NativeComponent.Actions => TranslationSurface.Actions,
+            NativeComponent.ActionDescriptions => TranslationSurface.ActionDescriptions,
             NativeComponent.Map => TranslationSurface.Map,
             NativeComponent.Menus => TranslationSurface.Menus,
             NativeComponent.Duties => TranslationSurface.Duties,
@@ -768,6 +770,7 @@ public static class NativeUiPolicy
             NativeComponent.Names => "ENpcResident",
             NativeComponent.Items => "Item",
             NativeComponent.Actions => "Action",
+            NativeComponent.ActionDescriptions => "ActionTransient",
             NativeComponent.Map => "PlaceName",
             NativeComponent.Menus => "Addon",
             NativeComponent.Duties => "ContentFinderCondition",
@@ -790,6 +793,7 @@ public static class NativeUiPolicy
            || IsComponentEnabled(configuration, NativeComponent.ChatLog)
            || IsComponentEnabled(configuration, NativeComponent.Social)
            || IsComponentEnabled(configuration, NativeComponent.Others)
+           || IsComponentEnabled(configuration, NativeComponent.ActionDescriptions)
            || (IsComponentEnabled(configuration, NativeComponent.Names) && !IsBilingual(configuration, NativeComponent.Names))
            || (IsComponentEnabled(configuration, NativeComponent.Items) && !IsBilingual(configuration, NativeComponent.Items))
            || (IsComponentEnabled(configuration, NativeComponent.Actions) && !IsBilingual(configuration, NativeComponent.Actions))

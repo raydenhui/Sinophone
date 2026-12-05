@@ -2,7 +2,7 @@
 
 This document explains how Sinophone builds translation data, loads and caches it, searches for matches, applies fallbacks, and hooks each in-game dialogue and UI surface.
 
-Configuration version 5 uses one `SurfacePreference` mode per surface (`Off`, `NativePage` / Full native, `InGameText` / Compatible native, or `Overlay`; `Auto` is kept in config for migration compatibility) across 15 components grouped into 3 classes (`StoryDialogue`, `NamesWorld`, `UiSystems`), with 4 presets in `ComponentPresets`. The old per-surface booleans in this document are migration inputs only. `PageAllSheets` (developer Testing tab override) overrides all per-surface modes to serve every compatible sheet as a game page. `NativeUiPolicy.ModeFor` is the runtime decision; `Claims` is true only while a page is serving.
+Configuration version 5 uses one `SurfacePreference` mode per surface (`Off`, `NativePage` / Full native, `InGameText` / Compatible native, or `Overlay`; `Auto` is kept in config for migration compatibility) across 16 components grouped into 3 classes (`StoryDialogue`, `NamesWorld`, `UiSystems`), with 4 presets in `ComponentPresets`. The old per-surface booleans in this document are migration inputs only. `PageAllSheets` (developer Testing tab override) overrides all per-surface modes to serve every compatible sheet as a game page. `NativeUiPolicy.ModeFor` is the runtime decision; `Claims` is true only while a page is serving.
 
 ## End-to-end architecture
 
@@ -513,7 +513,7 @@ flowchart TD
 
 ### 8. Actions/Status & Place Names (Compatible native)
 
-When **Actions and status** or **Place names** uses **Compatible native (plugin-safe)** (`InGameText`), `Plugin.AdvanceSurfaceLookup` builds a `NativeSurfaceLookup` snapshot off the game thread from `NativePackStore` (`Action`, `ActionTransient`, `Trait`, `MainCommand`, `Status`, `PlaceName`, `Aetheryte`). `ActionStatusHandler` (`ActionDetail` via `IGameGui.HoveredActionChanged`, `Tooltip`, `ActionMenu`) and `PlaceNameHandler` (`AreaMap`, `_NaviMap`, `_LocationTitle`, `_LocationTitleShort`, `_DTR`, `Teleport`) share `DrawNodeSwapper` to swap cached UTF-8 buffers on `PreDraw` and restore original English text, flags, and bounds immediately on `PostDraw` with zero per-frame allocations or logging.
+When **Action & status names**, **Action descriptions**, or **Place names** uses **Compatible native (plugin-safe)** (`InGameText`), `Plugin.AdvanceSurfaceLookup` builds a `NativeSurfaceLookup` snapshot off the game thread from `NativePackStore` (`Action`, `ActionTransient`, `Trait`, `MainCommand`, `Status`, `PlaceName`, `Aetheryte`, plus linked `GeneralAction` and `PetAction` rows). `ActionStatusHandler` (`ActionDetail` via `IGameGui.HoveredActionChanged` with `ActionDescriptionEvaluator` evaluating `<If(PlayerParameter(68|69|72))>` branches against live job/level state, `Tooltip`, `ActionMenu`) and `PlaceNameHandler` (`AreaMap`, `_NaviMap`, `_LocationTitle`, `_LocationTitleShort`, `_DTR`, `Teleport`) share `DrawNodeSwapper` to mark newly opened/updated addons dirty, retry empty frames, clip column nodes (`Teleport`, `_DTR`, `_NaviMap`, `ActionMenu`) with ellipsis truncation, swap cached UTF-8 buffers on `PreDraw`, and restore original English text, flags, and bounds immediately on `PostDraw` with zero per-frame allocations or logging.
 
 ---
 

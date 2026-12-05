@@ -17,6 +17,7 @@ public sealed class InterfaceStrings
     public required string NativeMaster { get; init; }
     public required string NativeMasterHint { get; init; }
     public required string NativeActions { get; init; }
+    public required string NativeActionDescriptions { get; init; }
     public required string NativeMap { get; init; }
     public required string NativeMenus { get; init; }
     public required string NativeBilingual { get; init; }

@@ -166,6 +166,7 @@ public class NativeUiPolicyTests
         Assert.Equal(TranslationSurface.Nameplates, NativeUiPolicy.SurfaceFor(NativeComponent.Names));
         Assert.Equal(TranslationSurface.Items, NativeUiPolicy.SurfaceFor(NativeComponent.Items));
         Assert.Equal(TranslationSurface.Actions, NativeUiPolicy.SurfaceFor(NativeComponent.Actions));
+        Assert.Equal(TranslationSurface.ActionDescriptions, NativeUiPolicy.SurfaceFor(NativeComponent.ActionDescriptions));
         Assert.Equal(TranslationSurface.Map, NativeUiPolicy.SurfaceFor(NativeComponent.Map));
         Assert.Equal(TranslationSurface.Menus, NativeUiPolicy.SurfaceFor(NativeComponent.Menus));
         Assert.Equal(TranslationSurface.Duties, NativeUiPolicy.SurfaceFor(NativeComponent.Duties));
@@ -395,16 +396,36 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void CategoriesContainAll15SurfacesWithoutDuplicates()
+    public void CategoriesContainAll16SurfacesWithoutDuplicates()
     {
         var story = SurfaceRegistry.InCategory(SurfaceCategory.StoryDialogue);
         var names = SurfaceRegistry.InCategory(SurfaceCategory.NamesWorld);
         var ui = SurfaceRegistry.InCategory(SurfaceCategory.UiSystems);
 
         Assert.Equal(6, story.Count);
-        Assert.Equal(4, names.Count);
+        Assert.Equal(5, names.Count);
         Assert.Equal(5, ui.Count);
-        Assert.Equal(15, story.Concat(names).Concat(ui).Select(d => d.Surface).Distinct().Count());
+        Assert.Equal(16, story.Concat(names).Concat(ui).Select(d => d.Surface).Distinct().Count());
+    }
+
+    [Fact]
+    public void ActionDescriptionsCanUseNativePageWhileActionsUsesCompatibleNative()
+    {
+        var config = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            ActionSettings = new SurfacePreference { Mode = DisplayMode.InGameText, ShowEnglish = true },
+            ActionDescriptionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
+
+        Assert.False(NativeUiPolicy.PageRequested(config, NativeComponent.Actions));
+        Assert.True(NativeUiPolicy.PageRequested(config, NativeComponent.ActionDescriptions));
+        Assert.False(NativeUiPolicy.RuleFor("Action")!.IsEnabled(config));
+        Assert.False(NativeUiPolicy.RuleFor("Status")!.IsEnabled(config));
+        Assert.True(NativeUiPolicy.RuleFor("ActionTransient")!.IsEnabled(config));
+        Assert.True(NativeUiPolicy.RuleFor("TraitTransient")!.IsEnabled(config));
+        Assert.True(NativeUiPolicy.UsesRawComponents(config));
     }
 
     [Fact]
@@ -612,6 +633,7 @@ public class NativeRawComponentTests
             NativeActions = true,
             NativeMap = true,
         });
+        configuration.ActionDescriptionSettings.Mode = DisplayMode.Off;
 
         Assert.False(NativeUiPolicy.UsesRawComponents(configuration));
     }
@@ -680,10 +702,12 @@ public class NativeTalkPageCoverageTests
     }
 
     [Fact]
-    public void All15ComponentsOnUsesRawForNonBilingualAndAllowsOthers()
+    public void All16ComponentsOnUsesRawForNonBilingualAndAllowsOthers()
     {
         var configuration = new Configuration { Enabled = true };
         configuration.EnableEveryComponent();
+
+        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.ActionDescriptions));
 
         Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Others));
         Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Subtitles));

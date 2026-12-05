@@ -337,7 +337,7 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 ### Native text mode
 
 The Components tab provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
-**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 15 surfaces into one
+**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 16 surfaces into one
 aligned 3-column table organized under three classes (**Story & Dialogue**, **Names & World**,
 **UI & Systems**) with per-class bulk mode combos, per-row mode selectors (`Full native (replaces data)`,
 `Compatible native (plugin-safe)`, `Overlay`, `Off`), and **Show English** switches on **Names & World**
@@ -830,9 +830,10 @@ OpenCC (`NativeTextScript.ConvertLiterals`) without altering SeString macros. Wh
 being prepared, the active file hook stays live until the new cache swaps in. See
 [docs/native-ui-alpha.md](native-ui-alpha.md) for the design and details.
 
-`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 15 surfaces across 3
-categories (`StoryDialogue`, `NamesWorld`, `UiSystems`), `ComponentPresets` provides 4 presets and
-class-level bulk changes, and `DisplayModeResolver` picks Page, InGameText, Overlay, or Off.
+`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 16 surfaces across 3
+categories (`StoryDialogue`, `NamesWorld`, `UiSystems`), including separate **Action & status names**
+(`Actions`) and **Action descriptions** (`ActionDescriptions`) surfaces, `ComponentPresets` provides
+4 presets and class-level bulk changes, and `DisplayModeResolver` picks Page, InGameText, Overlay, or Off.
 Configuration version 5 stores one `SurfacePreference` per surface and maps the old per-surface
 booleans in `ConfigurationMigration`. Turning on `PageAllSheets` (**Replace every sheet**, in the
 developer Testing → Native page sub-tab) overrides all per-surface settings and serves every
