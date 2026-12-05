@@ -19,6 +19,8 @@ public class ActionStatusAndPlaceNameTests
                     [(0, "Name")],
                     new()
                     {
+                        ["4"] = ["衝刺"],
+                        ["75"] = ["精準刺"],
                         ["149"] = ["猛擊"],
                         ["200"] = ["英文回退技能"],
                     }),
@@ -26,6 +28,8 @@ public class ActionStatusAndPlaceNameTests
                     [(0, "Description")],
                     new()
                     {
+                        ["4"] = ["移動速度提高"],
+                        ["75"] = ["威力：<If(Equal(PlayerParameter(68),22))><If(GreaterThanOrEqualTo(PlayerParameter(72),76))>230<Else/>170</If><Else/>170</If>"],
                         ["149"] = ["對目標發動物理攻擊"],
                         ["200"] = ["<If(Equal(PlayerParameter(4),1))>A</If>conditional"],
                     }),
@@ -73,11 +77,12 @@ public class ActionStatusAndPlaceNameTests
             fallback,
             variant,
             conversion,
-            [(149, "Heavy Swing"), (200, "Conditional Action"), (300, "Fallback Action")],
+            [(4, "Sprint"), (75, "True Thrust"), (149, "Heavy Swing"), (200, "Conditional Action"), (300, "Fallback Action")],
             [(5, "Maim and Mend")],
             [(1, "Character")],
             [(42, "Regen"), (99, "_rsv_99"), (101, "Protect")],
-            [(27, "PlaceName", "Limsa Lominsa Upper Decks"), (28, "PlaceName", "Limsa Lominsa Lower Decks"), (8, "Aetheryte", "Limsa Lominsa Aetheryte Plaza")]);
+            [(27, "PlaceName", "Limsa Lominsa Upper Decks"), (28, "PlaceName", "Limsa Lominsa Lower Decks"), (8, "Aetheryte", "Limsa Lominsa Aetheryte Plaza")],
+            [(4, 4, "Sprint")]);
     }
 
     private static NativeSheet Sheet((int Index, string Name)[] columns, Dictionary<string, string[]> rows)
@@ -154,5 +159,65 @@ public class ActionStatusAndPlaceNameTests
 
         Assert.False(lookup.TryResolveActionName("Nonexistent Action", true, out _));
         Assert.Equal("相同", NativeSurfaceLookup.FormatBilingual("相同", "相同", showEnglish: true));
+    }
+
+    [Fact]
+    public void ActionDescriptionEvaluator_EvaluatesNestedJobAndLevelBranches_AndFailsOpenOnUnknownParam()
+    {
+        const string template =
+            "威力：<If(Equal(PlayerParameter(68),22))><If(GreaterThanOrEqualTo(PlayerParameter(72),76))>230<Else/>170</If><Else/>170</If>";
+
+        // Dragoon at Lv.96 (unsynced) and synced to Lv.50
+        Assert.Equal("威力：230", ActionDescriptionEvaluator.TryEvaluate(template, new PlayerParameterContext(22, 96, 96)));
+        Assert.Equal("威力：170", ActionDescriptionEvaluator.TryEvaluate(template, new PlayerParameterContext(22, 96, 50)));
+
+        // Non-dragoon job hits outer <Else/>
+        Assert.Equal("威力：170", ActionDescriptionEvaluator.TryEvaluate(template, new PlayerParameterContext(4, 90, 90)));
+
+        // Actual level parameter 69
+        Assert.Equal(
+            "Level OK",
+            ActionDescriptionEvaluator.TryEvaluate(
+                "<If(GreaterThanOrEqualTo(PlayerParameter(69),50))>Level OK<Else/>Low</If>",
+                new PlayerParameterContext(22, 50, 40)));
+
+        // Unknown parameter fails open to null
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluate(
+            "<If(GreaterThanOrEqualTo(PlayerParameter(108),3))>A<Else/>B</If>",
+            new PlayerParameterContext(22, 90, 90)));
+    }
+
+    [Fact]
+    public void TryResolveHoveredAction_EvaluatesConditionalDescription_AndResolvesGeneralActionAndSplitStatus()
+    {
+        var lookup = CreateSampleLookup();
+
+        Assert.True(lookup.TryResolveHoveredAction(
+            DetailKind.Action,
+            75,
+            75,
+            "True Thrust",
+            showEnglish: false,
+            out var trueThrust,
+            new PlayerParameterContext(22, 96, 96)));
+        Assert.Equal("精準刺", trueThrust.FormattedName);
+        Assert.NotNull(trueThrust.EncodedDescriptionUtf8);
+        Assert.Contains("230", System.Text.Encoding.UTF8.GetString(trueThrust.EncodedDescriptionUtf8));
+
+        Assert.True(lookup.TryResolveHoveredAction(
+            DetailKind.GeneralAction,
+            4,
+            0,
+            "Sprint",
+            showEnglish: true,
+            out var sprint));
+        Assert.Equal("衝刺 (Sprint)", sprint.FormattedName);
+        Assert.NotNull(sprint.EncodedDescriptionUtf8);
+
+        Assert.True(lookup.TryResolveStatusTooltip("Regen\nRestores HP over time.", translateName: true, translateDescription: false, showEnglish: false, out var statusNameOnly));
+        Assert.Equal("再生\nRestores HP over time.", statusNameOnly);
+
+        Assert.True(lookup.TryResolveStatusTooltip("Regen\nRestores HP over time.", translateName: false, translateDescription: true, showEnglish: false, out var statusDescOnly));
+        Assert.Equal("Regen\n持續恢復體力", statusDescOnly);
     }
 }
