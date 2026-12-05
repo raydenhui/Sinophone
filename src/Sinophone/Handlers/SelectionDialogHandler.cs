@@ -50,6 +50,8 @@ public sealed class SelectionDialogHandler : IDisposable
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
     private readonly List<nint> _nodes = [];
+    private readonly HashSet<nint> _nodeSet = [];
+    private readonly HashSet<nint> _visitedResNodes = [];
     private readonly Dictionary<string, Dictionary<nint, NodeTranslation>> _translations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _lateAttempts = new(StringComparer.Ordinal);
 
@@ -206,6 +208,8 @@ public sealed class SelectionDialogHandler : IDisposable
         LogAtkValues(addonName, addon);
 
         _nodes.Clear();
+        _nodeSet.Clear();
+        _visitedResNodes.Clear();
 
         // Most addons expose their text under RootNode, but the cutscene selection
         // addon can have its nodes only in UldManager's list. Walk both.
@@ -215,7 +219,7 @@ public sealed class SelectionDialogHandler : IDisposable
         if (addon->UldManager.NodeList is not null)
         {
             for (var i = 0; i < addon->UldManager.NodeListCount; i++)
-                CollectTextNodes(addon->UldManager.NodeList[i], 0);
+                VisitSingleResNode(addon->UldManager.NodeList[i], 0);
         }
 
         CollectTypedTextNodes(addonName, addon);
@@ -508,7 +512,7 @@ public sealed class SelectionDialogHandler : IDisposable
     private unsafe void AddNode(AtkTextNode* textNode)
     {
         var address = (nint)textNode;
-        if (!_nodes.Contains(address))
+        if (_nodeSet.Add(address))
             _nodes.Add(address);
     }
 
@@ -518,31 +522,37 @@ public sealed class SelectionDialogHandler : IDisposable
             return;
 
         for (var current = node; current is not null; current = current->NextSiblingNode)
+            VisitSingleResNode(current, depth);
+    }
+
+    private unsafe void VisitSingleResNode(AtkResNode* current, int depth)
+    {
+        if (current is null || depth > MaxTreeDepth || !_visitedResNodes.Add((nint)current))
+            return;
+
+        if (current->Type == NodeType.Text)
         {
-            if (current->Type == NodeType.Text)
-            {
-                var textNode = current->GetAsAtkTextNode();
-                if (textNode is not null)
-                    AddNode(textNode);
-            }
-
-            // Some addons, such as the SelectString popup, keep their entries in a
-            // component's own node list. Walk that list as well as the normal child
-            // tree so those entries are not missed.
-            if ((ushort)current->Type >= 1000)
-            {
-                var componentNode = (AtkComponentNode*)current;
-                var component = componentNode->Component;
-                if (component is not null && component->UldManager.NodeList is not null)
-                {
-                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                        CollectTextNodes(component->UldManager.NodeList[i], depth + 1);
-                }
-            }
-
-            if (current->ChildNode is not null)
-                CollectTextNodes(current->ChildNode, depth + 1);
+            var textNode = current->GetAsAtkTextNode();
+            if (textNode is not null)
+                AddNode(textNode);
         }
+
+        // Some addons, such as the SelectString popup, keep their entries in a
+        // component's own node list. Walk that list as well as the normal child
+        // tree so those entries are not missed.
+        if ((ushort)current->Type >= 1000)
+        {
+            var componentNode = (AtkComponentNode*)current;
+            var component = componentNode->Component;
+            if (component is not null && component->UldManager.NodeList is not null)
+            {
+                for (var i = 0; i < component->UldManager.NodeListCount; i++)
+                    VisitSingleResNode(component->UldManager.NodeList[i], depth + 1);
+            }
+        }
+
+        if (current->ChildNode is not null)
+            CollectTextNodes(current->ChildNode, depth + 1);
     }
 
     private bool IsEnabled(string addonName)
@@ -618,6 +628,9 @@ public sealed class SelectionDialogHandler : IDisposable
         if (string.IsNullOrWhiteSpace(chinese))
             return null;
 
+        var originalWidth = node->Width;
+        var originalHeight = node->Height;
+
         var originalUtf8 = new byte[originalBytes.Length + 1];
         originalBytes.CopyTo(originalUtf8);
 
@@ -625,7 +638,15 @@ public sealed class SelectionDialogHandler : IDisposable
         var chineseUtf8 = new byte[chineseByteCount + 1];
         Encoding.UTF8.GetBytes(chinese, chineseUtf8);
 
-        return new NodeTranslation(originalUtf8, chineseUtf8, node->Width, node->Height);
+        node->SetText(chineseUtf8);
+        node->ResizeNodeForCurrentText();
+        var fittedWidth = node->Width;
+        var fittedHeight = node->Height;
+        node->Width = originalWidth;
+        node->Height = originalHeight;
+        node->SetText(originalUtf8);
+
+        return new NodeTranslation(originalUtf8, chineseUtf8, originalWidth, originalHeight, fittedWidth, fittedHeight);
     }
 
     private unsafe void ApplyForDraw(string addonName, bool allowRetranslate = true)
@@ -651,7 +672,8 @@ public sealed class SelectionDialogHandler : IDisposable
             }
 
             node->SetText(entry.ChineseUtf8);
-            node->ResizeNodeForCurrentText();
+            node->Width = entry.FittedWidth;
+            node->Height = entry.FittedHeight;
         }
 
         if (changed && allowRetranslate)
@@ -691,7 +713,9 @@ public sealed class SelectionDialogHandler : IDisposable
         byte[] OriginalUtf8,
         byte[] ChineseUtf8,
         ushort OriginalWidth,
-        ushort OriginalHeight)
+        ushort OriginalHeight,
+        ushort FittedWidth,
+        ushort FittedHeight)
     {
         public ReadOnlySpan<byte> OriginalBytes => OriginalUtf8.AsSpan(0, OriginalUtf8.Length - 1);
 

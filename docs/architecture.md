@@ -64,7 +64,8 @@ src/Sinophone/
     ItemNameHandler.cs    Watches the hovered item. Feeds the item name window or the game tooltip.
     ActionStatusHandler.cs Translates ActionDetail, Tooltip (statuses), and ActionMenu in compatible native mode.
     PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, and Teleport in compatible native mode.
-    DrawNodeSwapper.cs    Shared PreDraw/PostDraw byte-buffer swapper that restores original English after draw.
+    DrawNodeSwapper.cs    Shared PreDraw byte-buffer swapper with linear visited-node walk and TextFitter column truncation; restores original English on hide/close/disable/dispose.
+    TextFitter.cs         Binary-search text truncation helper for fixed-width column labels.
     HookGuard.cs          Runs a hook callback so a throw does not reach the game's frame.
   Localization/
     InterfaceLanguageResolver.cs Maps Dalamud's UI language code to the four settings languages.
@@ -369,7 +370,7 @@ the last few lines.
 
 Compatible native mode (`InGameText`) always restores the caller's original text so other plugins
 and the game's chat log continue to read the original language (`TalkHandler.SharesTranslation`
-always returns `false`, `SelectionDialogHandler` and `ItemNameHandler` restore on `PostDraw`, and
+always returns `false`, `SelectionDialogHandler` restores on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
 `BattleTalkHandler` records lines in `ChatLogRestorer`). `NativeTextSharesTranslation` and
 `SelectionSharesTranslation` remain only as legacy configuration properties and have no UI toggle.
 
