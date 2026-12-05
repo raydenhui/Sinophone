@@ -172,7 +172,7 @@ public sealed partial class ConfigWindow : Window
     private void DrawSidebar()
     {
         var text = Text;
-        if (!ImGui.BeginChild("###sinophoneSidebar", new Vector2(SidebarWidth, 0f), true, ImGuiWindowFlags.NoScrollbar))
+        if (!ImGui.BeginChild("###sinophoneSidebar", new Vector2(SidebarWidth, 0f), true))
         {
             ImGui.EndChild();
             return;
@@ -227,32 +227,38 @@ public sealed partial class ConfigWindow : Window
     private void DrawSidebarNavItem(ConfigSection section, FontAwesomeIcon icon, string label)
     {
         var selected = _selectedSection == section;
+        var startPos = ImGui.GetCursorScreenPos();
+        var rowHeight = ImGui.GetFrameHeight() + 2f;
+
         if (selected)
             ImGui.PushStyleColor(ImGuiCol.Header, SidebarNavActiveBg);
 
         var clicked = ImGui.Selectable($"###nav_{section}", selected, ImGuiSelectableFlags.None,
-            new Vector2(0f, ImGui.GetFrameHeight()));
+            new Vector2(0f, rowHeight));
         if (selected)
             ImGui.PopStyleColor();
 
         if (clicked)
             _selectedSection = section;
 
-        // Draw fixed-width icon + label over the selectable row so alignment stays crisp.
-        var rowMin = ImGui.GetItemRectMin();
-        var textY = rowMin.Y + ImGui.GetStyle().FramePadding.Y;
+        // ImGui Selectable shifts GetItemRectMin().X left by WindowPadding.X * 0.5, so anchor
+        // text/icons from startPos.X and restore ImGui's own nextCursor to prevent horizontal drift.
+        var rectMin = ImGui.GetItemRectMin();
+        var rectMax = ImGui.GetItemRectMax();
+        var nextCursor = ImGui.GetCursorScreenPos();
 
-        ImGui.SetCursorScreenPos(new Vector2(rowMin.X + 8f, textY));
         using (_fontManager.IconFixedHandle.Push())
         {
+            var iconY = rectMin.Y + (rectMax.Y - rectMin.Y - ImGui.GetTextLineHeight()) * 0.5f;
+            ImGui.SetCursorScreenPos(new Vector2(startPos.X + 4f, iconY));
             ImGui.TextColored(selected ? SectionColor : MutedTextColor, icon.ToIconString());
         }
 
-        ImGui.SetCursorScreenPos(new Vector2(rowMin.X + 34f, textY));
+        var labelY = rectMin.Y + (rectMax.Y - rectMin.Y - ImGui.GetTextLineHeight()) * 0.5f;
+        ImGui.SetCursorScreenPos(new Vector2(startPos.X + 30f, labelY));
         ImGui.TextUnformatted(label);
 
-        // Advance cursor cleanly below the selectable row for the next sidebar item.
-        ImGui.SetCursorScreenPos(new Vector2(rowMin.X, rowMin.Y + ImGui.GetFrameHeightWithSpacing()));
+        ImGui.SetCursorScreenPos(nextCursor);
     }
 
     private void DrawContentArea()
