@@ -108,21 +108,25 @@ public sealed class NativePackStore : IDisposable
             var fallbackVariant = _configuration.Variant == ChineseVariant.Traditional
                 ? ChineseVariant.Simplified
                 : ChineseVariant.Traditional;
-            var fallbackAppeared = useFallback
-                                   && _fallbackArtifact is null
-                                   && File.Exists(Path.Combine(_directory, FileName(fallbackVariant)));
-            if (IsLoaded
-                && _loadedVariant == _configuration.Variant
-                && _loadedFallback == useFallback
-                && !fallbackAppeared)
+            var now = DateTime.UtcNow;
+            var fallbackAppeared = false;
+            if (IsLoaded && _loadedVariant == _configuration.Variant && _loadedFallback == useFallback)
             {
-                return;
+                if (!useFallback || _fallbackArtifact is not null || now < _nextAttempt)
+                    return;
+
+                fallbackAppeared = File.Exists(Path.Combine(_directory, FileName(fallbackVariant)));
+                if (!fallbackAppeared)
+                {
+                    _nextAttempt = now + TimeSpan.FromSeconds(5);
+                    return;
+                }
             }
 
-            if (DateTime.UtcNow < _nextAttempt)
+            if (!fallbackAppeared && now < _nextAttempt)
                 return;
 
-            _nextAttempt = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            _nextAttempt = now + TimeSpan.FromSeconds(5);
             var variant = _configuration.Variant;
             var path = Path.Combine(_directory, FileName(variant));
             Volatile.Write(ref _status, $"Loading {FileName(variant)}...");

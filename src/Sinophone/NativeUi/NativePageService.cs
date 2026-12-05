@@ -67,6 +67,7 @@ public sealed class NativePageService : IDisposable
     private DateTime _nextPrepareAttempt;
     private bool _gubalLoaded;
     private NativePageStatus _status;
+    private string? _cachedGameVersion;
     private bool _disposed;
     private bool _restartPending;
 
@@ -1499,6 +1500,9 @@ public sealed class NativePageService : IDisposable
                         || Status.Enabled
                         || Status.Preparing;
 
+        if (!wasActive && _prepareTask is null)
+            return;
+
         DisposeHook();
         lock (_gate)
         {
@@ -1608,11 +1612,18 @@ public sealed class NativePageService : IDisposable
 
     private string GameVersion()
     {
+        if (_cachedGameVersion is not null)
+            return _cachedGameVersion;
+
         try
         {
-            return _dataManager.GameData.Repositories.TryGetValue("ffxiv", out var repository)
-                ? repository.Version
-                : "unknown";
+            if (_dataManager.GameData.Repositories.TryGetValue("ffxiv", out var repository))
+            {
+                _cachedGameVersion = repository.Version;
+                return _cachedGameVersion;
+            }
+
+            return "unknown";
         }
         catch
         {

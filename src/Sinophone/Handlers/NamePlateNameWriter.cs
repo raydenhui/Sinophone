@@ -29,12 +29,15 @@ namespace Sinophone.Handlers;
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NamePlateNameWriter
 {
+    private const int MaxSeStringCacheSize = 2048;
+
     private readonly INamePlateGui _namePlateGui;
     private readonly Configuration _configuration;
     private readonly Func<TranslationStore?> _getStore;
     private readonly PluginLog _log;
     private readonly FailureRecorder? _failures;
     private readonly INamePlateGui.OnPlateUpdateDelegate _onPlateUpdate;
+    private readonly Dictionary<(string Text, bool ShowEnglish), SeString> _seStringCache = new();
 
     private bool _enabled;
 
@@ -76,6 +79,7 @@ public sealed class NamePlateNameWriter
 
         _enabled = false;
         _namePlateGui.OnNamePlateUpdate -= _onPlateUpdate;
+        _seStringCache.Clear();
 
         // The game rewrites every name from its own data on a full update, which puts the
         // English names back on screen.
@@ -89,6 +93,7 @@ public sealed class NamePlateNameWriter
     /// </summary>
     public void Reset()
     {
+        _seStringCache.Clear();
         if (_enabled)
             _namePlateGui.RequestRedraw();
     }
@@ -141,7 +146,7 @@ public sealed class NamePlateNameWriter
                 if (chineseName is not null)
                 {
                     var text = FormatNamePlateText(chineseName, englishName, showEnglish);
-                    handler.NameParts.Text = new SeStringBuilder().AddText(text).Build();
+                    handler.NameParts.Text = GetOrBuildSeString(text, showEnglish);
                     _log.Debug("Native name: {English} -> {Chinese}.", englishName, text);
                 }
             }
@@ -150,10 +155,22 @@ public sealed class NamePlateNameWriter
             if (englishTitle.Length > 0 && store.TryGetName(englishTitle, out var chineseTitle))
             {
                 var titleText = FormatNamePlateText(chineseTitle, englishTitle, showEnglish);
-                handler.TitleParts.Text = new SeStringBuilder().AddText(titleText).Build();
+                handler.TitleParts.Text = GetOrBuildSeString(titleText, showEnglish);
                 _log.Debug("Native nameplate title: {English} -> {Chinese}.", englishTitle, titleText);
             }
         }
+    }
+
+    private SeString GetOrBuildSeString(string text, bool showEnglish)
+    {
+        var key = (text, showEnglish);
+        if (_seStringCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var built = new SeStringBuilder().AddText(text).Build();
+        if (_seStringCache.Count < MaxSeStringCacheSize)
+            _seStringCache[key] = built;
+        return built;
     }
 
     internal static (string? Sheet, uint RowId) IdentifyNameSource(IGameObject? gameObject)

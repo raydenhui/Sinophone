@@ -94,7 +94,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _addonLifecycle.RegisterListener(AddonEvent.PostSetup, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PreDraw, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.RegisterListener(AddonEvent.PostDraw, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostHide, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, ItemDetailAddon, _onAddonEvent);
     }
@@ -133,14 +132,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
-        if (eventType == AddonEvent.PostDraw)
-        {
-            // Restore the original English text after drawing so other plugins reading the
-            // tooltip between frames always see the game's own item name.
-            TryRestoreAfterDraw();
-            return;
-        }
-
         if (eventType is AddonEvent.PostHide or AddonEvent.PreFinalize)
         {
             ForgetTooltip();
@@ -161,13 +152,10 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private void TryReapplyTooltip()
         => HookGuard.Run(_log, "Item name", ReapplyTooltip);
 
-    /// <summary>The post-draw restore, wrapped so a throw cannot reach the game's frame.</summary>
-    private void TryRestoreAfterDraw()
-        => HookGuard.Run(_log, "Item name", RestoreAfterDraw);
-
     /// <summary>
-    /// Writes the pending Chinese name back before draw. Restored English nodes on PostDraw
-    /// let other plugins read the original name between frames while the user still sees Chinese.
+    /// Persistent PreDraw check: when the tooltip node still holds our Chinese bytes, does nothing
+    /// (zero <c>GetAddonByName</c>, zero <c>SetText</c>, zero <c>ResizeNodeForCurrentText</c>).
+    /// Restored cleanly when hidden, finalized, disabled, or disposed.
     /// </summary>
     private void ReapplyTooltip()
     {
@@ -179,6 +167,10 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
+        var node = (AtkTextNode*)_tooltipNode;
+        if (node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
+            return;
+
         // The tooltip can replace its name node while it is open. Writing the old address
         // would touch another addon's memory.
         if (CurrentNameNode() != _tooltipNode)
@@ -187,18 +179,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
-        ApplySwap((AtkTextNode*)_tooltipNode, swap);
-    }
-
-    private void RestoreAfterDraw()
-    {
-        if (_tooltipNode == 0 || _tooltipSwap is not { } swap)
-            return;
-
-        if (CurrentNameNode() == _tooltipNode)
-            RestoreSwap((AtkTextNode*)_tooltipNode, swap);
-        else
-            ForgetTooltip();
+        ApplySwap(node, swap);
     }
 
     private void Show(ulong hoveredItem)
@@ -572,7 +553,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.UnregisterListener(AddonEvent.PostDraw, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PostHide, ItemDetailAddon, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, ItemDetailAddon, _onAddonEvent);
 

@@ -16,22 +16,24 @@ internal sealed unsafe class DrawNodeSwapper
 {
     private readonly Dictionary<string, AddonState> _addons = new(StringComparer.Ordinal);
     private readonly List<nint> _scratchNodes = [];
-    private readonly HashSet<nint> _visited = [];
+    private readonly HashSet<nint> _visitedTextNodes = [];
+    private readonly HashSet<nint> _visitedResNodes = [];
 
     public List<nint> CollectTextNodes(AtkUnitBase* addon)
     {
         _scratchNodes.Clear();
-        _visited.Clear();
+        _visitedTextNodes.Clear();
+        _visitedResNodes.Clear();
         if (addon is null)
             return _scratchNodes;
 
         if (addon->RootNode is not null)
-            Walk(addon->RootNode, 0);
+            WalkTree(addon->RootNode, 0);
 
         if (addon->UldManager.NodeList is not null)
         {
             for (var i = 0; i < addon->UldManager.NodeListCount; i++)
-                Walk(addon->UldManager.NodeList[i], 0);
+                VisitNodeAndChildren(addon->UldManager.NodeList[i], 0);
         }
 
         return _scratchNodes;
@@ -43,7 +45,7 @@ internal sealed unsafe class DrawNodeSwapper
             return;
 
         var address = (nint)node;
-        if (_visited.Add(address))
+        if (_visitedTextNodes.Add(address))
             _scratchNodes.Add(address);
     }
 
@@ -81,7 +83,30 @@ internal sealed unsafe class DrawNodeSwapper
         string text,
         NodeFitMode fitMode = NodeFitMode.GrowSingleLine,
         ushort maxWrapExtraHeight = 32)
-        => SwapUtf8(addonName, node, text, ToNullTerminatedUtf8(text), fitMode, maxWrapExtraHeight);
+    {
+        if (node is null || string.IsNullOrEmpty(text))
+            return;
+
+        var displayKey = text;
+        var fittedText = text;
+        ushort explicitFitWidth = 0;
+
+        if (fitMode == NodeFitMode.FitColumnEllipsis)
+        {
+            var maxWidth = ComputeColumnMaxWidth(node, node->Width, node->TextFlags);
+            if (maxWidth > 0)
+            {
+                fittedText = TextFitter.TruncateToFit(
+                    text,
+                    maxWidth,
+                    candidate => AtkTextMeasure.Measure(node, candidate).Width);
+                var (measuredW, _) = AtkTextMeasure.Measure(node, fittedText);
+                explicitFitWidth = (ushort)Math.Clamp(measuredW, Math.Min((int)node->Width, maxWidth), maxWidth);
+            }
+        }
+
+        SwapUtf8Core(addonName, node, displayKey, ToNullTerminatedUtf8(fittedText), fitMode, maxWrapExtraHeight, explicitFitWidth);
+    }
 
     public void SwapUtf8(
         string addonName,
@@ -90,6 +115,16 @@ internal sealed unsafe class DrawNodeSwapper
         byte[] chineseUtf8,
         NodeFitMode fitMode = NodeFitMode.GrowSingleLine,
         ushort maxWrapExtraHeight = 32)
+        => SwapUtf8Core(addonName, node, displayKey, chineseUtf8, fitMode, maxWrapExtraHeight, explicitFitWidth: 0);
+
+    private void SwapUtf8Core(
+        string addonName,
+        AtkTextNode* node,
+        string displayKey,
+        byte[] chineseUtf8,
+        NodeFitMode fitMode,
+        ushort maxWrapExtraHeight,
+        ushort explicitFitWidth)
     {
         if (node is null || chineseUtf8.Length <= 1)
             return;
@@ -135,9 +170,13 @@ internal sealed unsafe class DrawNodeSwapper
             node->SetText(chineseUtf8);
             node->TextFlags = fittedFlags;
 
-            if ((originalFlags & TextFlags.AutoAdjustNodeSize) != 0)
+            if (explicitFitWidth > 0)
             {
-                var maxWidth = ComputeSiblingSafeMaxWidth(node, originalWidth);
+                fittedWidth = explicitFitWidth;
+            }
+            else if ((originalFlags & TextFlags.AutoAdjustNodeSize) != 0)
+            {
+                var maxWidth = ComputeColumnMaxWidth(node, originalWidth, originalFlags);
                 ushort w = 0;
                 ushort h = 0;
                 node->GetTextDrawSize(&w, &h);
@@ -193,7 +232,12 @@ internal sealed unsafe class DrawNodeSwapper
             skipResize);
     }
 
-    public bool ApplyForDraw(string addonName)
+    /// <summary>
+    /// Persistent PreDraw check: when the node already holds our Chinese bytes, does nothing
+    /// (zero <c>SetText</c>, zero glyph-cache invalidation). Re-applies only if the game
+    /// rewrote the same English bytes, and signals <see langword="true"/> when new text appeared.
+    /// </summary>
+    public bool SyncForDraw(string addonName)
     {
         if (!_addons.TryGetValue(addonName, out var state) || state.Swaps.Count == 0)
             return false;
@@ -207,12 +251,7 @@ internal sealed unsafe class DrawNodeSwapper
 
             var current = node->NodeText.AsSpan();
             if (current.SequenceEqual(swap.ChineseBytes))
-            {
-                node->TextFlags = swap.FittedFlags;
-                node->Width = swap.FittedWidth;
-                node->Height = swap.FittedHeight;
                 continue;
-            }
 
             if (!current.SequenceEqual(swap.OriginalBytes))
             {
@@ -225,6 +264,9 @@ internal sealed unsafe class DrawNodeSwapper
 
         return changedByGame;
     }
+
+    public bool ApplyForDraw(string addonName)
+        => SyncForDraw(addonName);
 
     public void RestoreAfterDraw(string addonName)
     {
@@ -269,55 +311,85 @@ internal sealed unsafe class DrawNodeSwapper
         return state;
     }
 
-    private static ushort ComputeSiblingSafeMaxWidth(AtkTextNode* node, ushort originalWidth)
+    private static int ComputeColumnMaxWidth(AtkTextNode* node, ushort originalWidth, TextFlags originalFlags)
     {
         var rightLimit = float.MaxValue;
         var parent = node->ParentNode;
         if (parent is not null && parent->Width > node->X + 8f)
             rightLimit = parent->Width;
 
+        var nodeTop = node->Y;
+        var nodeBottom = nodeTop + MathF.Max(node->Height, 16f);
+
         for (var sib = node->PrevSiblingNode; sib is not null; sib = sib->PrevSiblingNode)
         {
-            if (sib != (AtkResNode*)node && sib->IsVisible() && sib->X > node->X + 4f && sib->X < rightLimit)
+            if (IsBlockingRightSibling(node, sib, nodeTop, nodeBottom) && sib->X < rightLimit)
                 rightLimit = sib->X;
         }
 
         for (var sib = node->NextSiblingNode; sib is not null; sib = sib->NextSiblingNode)
         {
-            if (sib != (AtkResNode*)node && sib->IsVisible() && sib->X > node->X + 4f && sib->X < rightLimit)
+            if (IsBlockingRightSibling(node, sib, nodeTop, nodeBottom) && sib->X < rightLimit)
                 rightLimit = sib->X;
         }
 
-        if (rightLimit == float.MaxValue)
-            return ushort.MaxValue;
+        var siblingBudget = rightLimit < float.MaxValue
+            ? (int)Math.Floor(rightLimit - node->X - 8f)
+            : 0;
 
-        var computed = (int)Math.Floor(rightLimit - node->X - 6f);
-        return (ushort)Math.Clamp(computed, originalWidth, ushort.MaxValue);
+        if ((originalFlags & TextFlags.AutoAdjustNodeSize) == 0 && originalWidth >= 32)
+        {
+            return siblingBudget >= 32
+                ? Math.Min(originalWidth, siblingBudget)
+                : originalWidth;
+        }
+
+        return siblingBudget >= 32
+            ? Math.Max(originalWidth, siblingBudget)
+            : originalWidth >= 32
+                ? originalWidth
+                : ushort.MaxValue;
     }
 
-    private void Walk(AtkResNode* node, int depth)
+    private static bool IsBlockingRightSibling(AtkTextNode* node, AtkResNode* sib, float nodeTop, float nodeBottom)
+    {
+        if (sib == (AtkResNode*)node || !sib->IsVisible() || sib->X <= node->X + 8f || sib->Width == 0)
+            return false;
+
+        var sibTop = sib->Y;
+        var sibBottom = sibTop + MathF.Max(sib->Height, 16f);
+        return sibTop < nodeBottom && nodeTop < sibBottom;
+    }
+
+    private void WalkTree(AtkResNode* node, int depth)
     {
         if (node is null || depth > 24)
             return;
 
         for (var current = node; current is not null; current = current->NextSiblingNode)
+            VisitNodeAndChildren(current, depth);
+    }
+
+    private void VisitNodeAndChildren(AtkResNode* node, int depth)
+    {
+        if (node is null || depth > 24 || !_visitedResNodes.Add((nint)node))
+            return;
+
+        if (node->Type == NodeType.Text)
+            AddNode(node->GetAsAtkTextNode());
+
+        if ((ushort)node->Type >= 1000)
         {
-            if (current->Type == NodeType.Text)
-                AddNode(current->GetAsAtkTextNode());
-
-            if ((ushort)current->Type >= 1000)
+            var component = ((AtkComponentNode*)node)->Component;
+            if (component is not null && component->UldManager.NodeList is not null)
             {
-                var component = ((AtkComponentNode*)current)->Component;
-                if (component is not null && component->UldManager.NodeList is not null)
-                {
-                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                        Walk(component->UldManager.NodeList[i], depth + 1);
-                }
+                for (var i = 0; i < component->UldManager.NodeListCount; i++)
+                    VisitNodeAndChildren(component->UldManager.NodeList[i], depth + 1);
             }
-
-            if (current->ChildNode is not null)
-                Walk(current->ChildNode, depth + 1);
         }
+
+        if (node->ChildNode is not null)
+            WalkTree(node->ChildNode, depth + 1);
     }
 
     private static void ApplySwap(AtkTextNode* node, NodeSwap swap)

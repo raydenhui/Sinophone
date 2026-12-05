@@ -1,5 +1,6 @@
 using Dalamud.Game.Gui;
 using Sinophone.Data;
+using Sinophone.Handlers;
 using Sinophone.Native;
 using Sinophone.NativeUi;
 
@@ -219,5 +220,35 @@ public class ActionStatusAndPlaceNameTests
 
         Assert.True(lookup.TryResolveStatusTooltip("Regen\nRestores HP over time.", translateName: false, translateDescription: true, showEnglish: false, out var statusDescOnly));
         Assert.Equal("Regen\n持續恢復體力", statusDescOnly);
+    }
+
+    [Fact]
+    public void TextFitter_TruncatesBilingualAndPlainTextToFitColumnBudget()
+    {
+        static int MonospaceMeasure(string s) => s.Length * 10;
+
+        // Already fits within budget
+        Assert.Equal("沙都", TextFitter.TruncateToFit("沙都", 100, MonospaceMeasure));
+
+        // Bilingual "Chinese (English)": trims English inside parentheses first with ellipsis
+        var trimmedBilingual = TextFitter.TruncateToFit(
+            "利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks)",
+            220,
+            MonospaceMeasure);
+        Assert.EndsWith("…)", trimmedBilingual);
+        Assert.StartsWith("利姆薩·羅敏薩下層甲板 (", trimmedBilingual);
+        Assert.True(MonospaceMeasure(trimmedBilingual) <= 220);
+
+        // When English would have < 3 chars, falls back cleanly to Chinese alone when Chinese fits
+        var chineseOnly = TextFitter.TruncateToFit(
+            "利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks)",
+            120,
+            MonospaceMeasure);
+        Assert.Equal("利姆薩·羅敏薩下層甲板", chineseOnly);
+
+        // Plain long string truncates cleanly with ellipsis
+        var plainTrimmed = TextFitter.TruncateToFit("Estate Hall (Free Company)", 100, MonospaceMeasure);
+        Assert.EndsWith("…", plainTrimmed);
+        Assert.True(MonospaceMeasure(plainTrimmed) <= 100);
     }
 }

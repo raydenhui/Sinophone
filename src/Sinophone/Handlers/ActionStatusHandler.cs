@@ -58,10 +58,8 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         {
             _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostRequestedUpdate, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
@@ -139,12 +137,6 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     {
         var addonName = args.AddonName;
 
-        if (eventType == AddonEvent.PostDraw)
-        {
-            _swapper.RestoreAfterDraw(addonName);
-            return;
-        }
-
         if (eventType == AddonEvent.PreDraw)
         {
             if (!IsEnabled())
@@ -161,28 +153,26 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                     ? (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId)
                     : default;
 
-                var changedByGame = _swapper.ApplyForDraw(ActionDetailAddon);
+                var changedByGame = _swapper.SyncForDraw(ActionDetailAddon);
                 if (hoverKey != _lastTranslatedHoverKey
                     || changedByGame
                     || _swapper.IsDirty(ActionDetailAddon)
-                    || (hoverKey.Item1 != DetailKind.None && _swapper.ShouldRetryEmptyScan(ActionDetailAddon, 50)))
+                    || (hoverKey.Item1 != DetailKind.None && _swapper.ShouldRetryEmptyScan(ActionDetailAddon, 100)))
                 {
                     _swapper.ClearAddon(ActionDetailAddon);
                     TranslateActionDetail(hovered);
-                    _swapper.ApplyForDraw(ActionDetailAddon);
                 }
 
                 return;
             }
 
-            var otherChanged = _swapper.ApplyForDraw(addonName);
+            var otherChanged = _swapper.SyncForDraw(addonName);
             if (otherChanged
                 || _swapper.IsDirty(addonName)
-                || _swapper.ShouldRetryEmptyScan(addonName, 120))
+                || _swapper.ShouldRetryEmptyScan(addonName, 250))
             {
                 _swapper.ClearAddon(addonName);
                 TranslateAddon(addonName);
-                _swapper.ApplyForDraw(addonName);
             }
 
             return;
@@ -471,10 +461,8 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         {
             _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostRequestedUpdate, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);

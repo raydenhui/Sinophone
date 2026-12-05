@@ -70,8 +70,21 @@ public sealed class Plugin : IDalamudPlugin
 
     private TranslationStore? _store;
     private NativeSurfaceLookup? _surfaceLookup;
-    private Task<(string Key, NativeSurfaceLookup Lookup)>? _pendingSurfaceLookup;
-    private string _surfaceLookupKey = string.Empty;
+    private Task<SurfaceLookupBuild>? _pendingSurfaceLookup;
+    private bool _surfaceLookupBuilt;
+    private string _surfaceLookupPackHash = string.Empty;
+    private string _surfaceLookupFallbackHash = string.Empty;
+    private ChineseVariant _surfaceLookupVariant;
+    private bool _surfaceLookupUseFallback;
+    private ChineseConversion _surfaceLookupConversion;
+
+    private readonly record struct SurfaceLookupBuild(
+        string PackHash,
+        string FallbackHash,
+        ChineseVariant Variant,
+        bool UseFallback,
+        ChineseConversion Conversion,
+        NativeSurfaceLookup Lookup);
 
     /// <summary>
     /// A load started on a worker task. It reads the index cache or parses the
@@ -687,9 +700,14 @@ public sealed class Plugin : IDalamudPlugin
             _pendingSurfaceLookup = null;
             if (pending.IsCompletedSuccessfully)
             {
-                var (builtKey, lookup) = pending.Result;
-                Volatile.Write(ref _surfaceLookup, lookup);
-                _surfaceLookupKey = builtKey;
+                var built = pending.Result;
+                Volatile.Write(ref _surfaceLookup, built.Lookup);
+                _surfaceLookupPackHash = built.PackHash;
+                _surfaceLookupFallbackHash = built.FallbackHash;
+                _surfaceLookupVariant = built.Variant;
+                _surfaceLookupUseFallback = built.UseFallback;
+                _surfaceLookupConversion = built.Conversion;
+                _surfaceLookupBuilt = true;
                 _actionStatusHandler.Refresh();
                 _placeNameHandler.Refresh();
             }
@@ -706,14 +724,25 @@ public sealed class Plugin : IDalamudPlugin
         if (!_nativePackStore.IsLoaded || _nativePackStore.Index is not { } primaryIndex)
             return;
 
-        var fallbackIndex = _configuration.UseFallbackVariant ? _nativePackStore.FallbackIndex : null;
-        var key = $"{_nativePackStore.Hash}|{_nativePackStore.FallbackHash}|{_configuration.Variant}|{_configuration.UseFallbackVariant}|{_configuration.Conversion}";
-        if (_pendingSurfaceLookup is not null || string.Equals(_surfaceLookupKey, key, StringComparison.Ordinal))
-            return;
-
-        var dataManager = DataManager;
+        var packHash = _nativePackStore.Hash;
+        var useFallback = _configuration.UseFallbackVariant;
+        var fallbackHash = _nativePackStore.FallbackHash;
         var variant = _configuration.Variant;
         var conversion = _configuration.Conversion;
+
+        if (_pendingSurfaceLookup is not null
+            || (_surfaceLookupBuilt
+                && string.Equals(_surfaceLookupPackHash, packHash, StringComparison.Ordinal)
+                && string.Equals(_surfaceLookupFallbackHash, fallbackHash, StringComparison.Ordinal)
+                && _surfaceLookupVariant == variant
+                && _surfaceLookupUseFallback == useFallback
+                && _surfaceLookupConversion == conversion))
+        {
+            return;
+        }
+
+        var fallbackIndex = useFallback ? _nativePackStore.FallbackIndex : null;
+        var dataManager = DataManager;
         _pendingSurfaceLookup = Task.Run(() =>
         {
             var lookup = NativeSurfaceLookup.BuildFromDataManager(
@@ -722,7 +751,7 @@ public sealed class Plugin : IDalamudPlugin
                 fallbackIndex,
                 variant,
                 conversion);
-            return (key, lookup);
+            return new SurfaceLookupBuild(packHash, fallbackHash, variant, useFallback, conversion, lookup);
         });
     }
 
