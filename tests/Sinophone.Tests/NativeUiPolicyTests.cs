@@ -221,6 +221,58 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
+    public void QuestsComponentOwnsQuestAndStoryScriptSheetsEvenWhenTalkIsOff()
+    {
+        var config = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+        };
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+            config.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+        config.QuestSettings.Mode = DisplayMode.NativePage;
+
+        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptComponents(config));
+        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("quest/000/ClsAcn001_00001"));
+        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("story/000/Prologue_00001"));
+        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("opening/000/Opening_00001"));
+        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("leve/000/Leve_00001"));
+        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("guild_order/000/Order_00001"));
+
+        var artifact = new Sinophone.Native.NativeArtifact
+        {
+            Sheets = new Dictionary<string, Sinophone.Native.NativeSheet>(StringComparer.Ordinal)
+            {
+                ["quest/000/ClsAcn001_00001"] = new Sinophone.Native.NativeSheet
+                {
+                    Columns =
+                    [
+                        new Sinophone.Native.NativeColumn { Index = 0, Name = "Key" },
+                        new Sinophone.Native.NativeColumn { Index = 1, Name = "Value" },
+                    ],
+                    Rows = new Dictionary<string, string[]>(),
+                },
+                ["custom/000/CmnDef_00001"] = new Sinophone.Native.NativeSheet
+                {
+                    Columns =
+                    [
+                        new Sinophone.Native.NativeColumn { Index = 0, Name = "Key" },
+                        new Sinophone.Native.NativeColumn { Index = 1, Name = "Value" },
+                    ],
+                    Rows = new Dictionary<string, string[]>(),
+                },
+            },
+        };
+
+        var expanded = NativeUiPolicy.ExpandScripts(config, NativeUiPolicy.EnabledRules(config), artifact);
+        Assert.Contains(expanded, r => r.Sheet == "quest/000/ClsAcn001_00001");
+        Assert.DoesNotContain(expanded, r => r.Sheet == "custom/000/CmnDef_00001");
+        Assert.Contains(expanded, r => r.Sheet == "ScenarioTree");
+        Assert.Contains(expanded, r => r.Sheet == "QuestChapter");
+        Assert.Contains(expanded, r => r.Sheet == "ContentTodo");
+    }
+
+    [Fact]
     public void PageAllSheetsOverridesEveryComponentSetting()
     {
         var configuration = new Configuration

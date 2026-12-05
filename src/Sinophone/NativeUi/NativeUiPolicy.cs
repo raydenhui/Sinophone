@@ -132,6 +132,17 @@ public static class NativeUiPolicy
         // Story & Dialogue: Quests & Journal
         new("Quest", [NativeComponent.Quests], ["Name"], false),
         new("CompleteJournal", [NativeComponent.Quests], ["Name"], false),
+        new("CompleteJournalCategory", [NativeComponent.Quests], [], false),
+        new("QuestChapter", [NativeComponent.Quests], [], false),
+        new("ScenarioTree", [NativeComponent.Quests], [], false),
+        new("ScenarioTreeTips", [NativeComponent.Quests], [], false),
+        new("ScenarioTreeTipsClassQuest", [NativeComponent.Quests], [], false),
+        new("ContentTodo", [NativeComponent.Quests], [], false),
+        new("MassivePcContentTodo", [NativeComponent.Quests], [], false),
+        new("QuestCustomTodo", [NativeComponent.Quests], [], false),
+        new("QuestSelectTitle", [NativeComponent.Quests], [], false),
+        new("WKSMissionToDo", [NativeComponent.Quests], [], false),
+        new("DeliveryQuest", [NativeComponent.Quests], [], false),
         new("LegacyQuest", [NativeComponent.Quests], [], false),
         new("JournalCategory", [NativeComponent.Quests], [], false),
         new("JournalGenre", [NativeComponent.Quests], [], false),
@@ -623,6 +634,9 @@ public static class NativeUiPolicy
         return root switch
         {
             "cut_scene" => [NativeComponent.Talk, NativeComponent.Subtitles],
+            "quest" or "story" or "opening" or "leve" => [NativeComponent.Talk, NativeComponent.Quests],
+            "guild_order" => [NativeComponent.Talk, NativeComponent.Quests, NativeComponent.Duties],
+            "content" or "dungeon" or "raid" => [NativeComponent.Talk, NativeComponent.Duties],
             "custom" or "shop" or "system" =>
             [
                 NativeComponent.Talk,
@@ -646,6 +660,8 @@ public static class NativeUiPolicy
                 NativeComponent.Talk,
                 NativeComponent.Subtitles,
                 NativeComponent.Selection,
+                NativeComponent.Quests,
+                NativeComponent.Duties,
                 NativeComponent.Menus,
                 NativeComponent.Map,
             }
