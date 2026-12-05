@@ -50,6 +50,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         foreach (var addonName in AddonNames)
         {
             _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostRequestedUpdate, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
@@ -115,7 +117,10 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 return;
             }
 
-            if (_swapper.ApplyForDraw(addonName))
+            var changedByGame = _swapper.ApplyForDraw(addonName);
+            if (changedByGame
+                || _swapper.IsDirty(addonName)
+                || _swapper.ShouldRetryEmptyScan(addonName, 120))
             {
                 _swapper.ClearAddon(addonName);
                 TranslateAddon(addonName);
@@ -125,17 +130,19 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             return;
         }
 
-        if (eventType is AddonEvent.PostHide or AddonEvent.PostClose or AddonEvent.PreFinalize)
+        if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
         {
             _swapper.ClearAddon(addonName);
-            if (eventType == AddonEvent.PreFinalize)
-                _swapper.DropAddon(addonName);
             return;
         }
 
-        _swapper.ClearAddon(addonName);
-        if (IsEnabled())
-            TranslateAddon(addonName);
+        if (eventType == AddonEvent.PreFinalize)
+        {
+            _swapper.DropAddon(addonName);
+            return;
+        }
+
+        _swapper.MarkDirty(addonName);
     }
 
     private void TranslateAddon(string addonName)
@@ -148,23 +155,43 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         if (addon is null || !addon->IsVisible)
             return;
 
+        var isAreaMap = string.Equals(addonName, AreaMapAddon, StringComparison.Ordinal);
+        var isLocationBanner = string.Equals(addonName, "_LocationTitle", StringComparison.Ordinal)
+                               || string.Equals(addonName, "_LocationTitleShort", StringComparison.Ordinal);
+
         var nodes = _swapper.CollectTextNodes(addon);
-        if (string.Equals(addonName, AreaMapAddon, StringComparison.Ordinal))
+        nint areaHeaderNode = 0;
+        nint subAreaHeaderNode = 0;
+        nint titleHeaderNode = 0;
+        if (isAreaMap)
         {
             var areaMap = (AddonAreaMap*)addon;
+            areaHeaderNode = (nint)areaMap->AreaTextNode;
+            subAreaHeaderNode = (nint)areaMap->SubAreaTextNode;
+            titleHeaderNode = (nint)areaMap->TitleTextNode;
             _swapper.AddNode(areaMap->AreaTextNode);
             _swapper.AddNode(areaMap->SubAreaTextNode);
             _swapper.AddNode(areaMap->TitleTextNode);
         }
 
         var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Map).ShowEnglish;
+        var swappedAny = false;
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
             var text = node->NodeText.ToString();
-            if (lookup.TryResolvePlaceName(text, showEnglish, out var chinese))
-                _swapper.SwapText(addonName, node, chinese, singleLineGrowWidth: true);
+            if (!lookup.TryResolvePlaceName(text, showEnglish, out var chinese))
+                continue;
+
+            var fitMode = isLocationBanner
+                || (isAreaMap && (address == areaHeaderNode || address == subAreaHeaderNode || address == titleHeaderNode))
+                ? NodeFitMode.GrowSingleLine
+                : NodeFitMode.FitColumnEllipsis;
+            _swapper.SwapText(addonName, node, chinese, fitMode);
+            swappedAny = true;
         }
+
+        _swapper.MarkScanned(addonName, clearDirty: swappedAny);
     }
 
     public void Dispose()
@@ -176,6 +203,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         foreach (var addonName in AddonNames)
         {
             _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostRequestedUpdate, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
             _addonLifecycle.UnregisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);

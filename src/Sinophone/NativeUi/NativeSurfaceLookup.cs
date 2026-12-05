@@ -11,12 +11,251 @@ public readonly record struct StatusLookupEntry(
     string ChineseName,
     string CleanDescription);
 
+public readonly record struct PlayerParameterContext(
+    byte ClassJobId,
+    int ActualLevel,
+    int EffectiveLevel);
+
+/// <summary>
+/// Evaluates <c>&lt;If(...)&gt;</c> conditional expressions in raw <c>ActionTransient</c>
+/// descriptions against the live player job and level parameters so tooltips show the active
+/// branch instead of staying English.
+/// </summary>
+public static class ActionDescriptionEvaluator
+{
+    public static string? TryEvaluate(string rawDescription, PlayerParameterContext context)
+    {
+        if (string.IsNullOrEmpty(rawDescription)
+            || !rawDescription.Contains("<If(", StringComparison.OrdinalIgnoreCase))
+        {
+            return rawDescription;
+        }
+
+        var builder = new StringBuilder(rawDescription.Length);
+        return EvaluateSpan(rawDescription.AsSpan(), context, builder) ? builder.ToString() : null;
+    }
+
+    private static bool EvaluateSpan(ReadOnlySpan<char> input, PlayerParameterContext context, StringBuilder output)
+    {
+        var pos = 0;
+        while (pos < input.Length)
+        {
+            var remaining = input[pos..];
+            var ifRel = remaining.IndexOf("<If(".AsSpan(), StringComparison.OrdinalIgnoreCase);
+            if (ifRel < 0)
+            {
+                output.Append(remaining);
+                return true;
+            }
+
+            if (ifRel > 0)
+                output.Append(remaining[..ifRel]);
+
+            var condStart = pos + ifRel + 4;
+            if (!TryReadCondition(input, condStart, out var condEndAfterGt, out var condition))
+                return false;
+
+            var matched = EvaluateCondition(condition, context);
+            if (matched is null)
+                return false;
+
+            if (!TrySplitBranches(input, condEndAfterGt, out var trueBranch, out var falseBranch, out var endAfterClose))
+                return false;
+
+            var selected = matched.Value ? trueBranch : falseBranch;
+            if (!EvaluateSpan(selected, context, output))
+                return false;
+
+            pos = endAfterClose;
+        }
+
+        return true;
+    }
+
+    private static bool TryReadCondition(
+        ReadOnlySpan<char> input,
+        int condStart,
+        out int afterCloseGt,
+        out ReadOnlySpan<char> condition)
+    {
+        afterCloseGt = 0;
+        condition = default;
+        var depth = 1;
+        for (var i = condStart; i < input.Length; i++)
+        {
+            var c = input[i];
+            if (c == '(')
+                depth++;
+            else if (c == ')')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    if (i + 1 >= input.Length || input[i + 1] != '>')
+                        return false;
+
+                    condition = input[condStart..i];
+                    afterCloseGt = i + 2;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TrySplitBranches(
+        ReadOnlySpan<char> input,
+        int bodyStart,
+        out ReadOnlySpan<char> trueBranch,
+        out ReadOnlySpan<char> falseBranch,
+        out int afterClose)
+    {
+        trueBranch = default;
+        falseBranch = default;
+        afterClose = 0;
+
+        var depth = 0;
+        var elsePos = -1;
+        var i = bodyStart;
+        while (i < input.Length)
+        {
+            var rem = input[i..];
+            var nextIf = rem.IndexOf("<If(".AsSpan(), StringComparison.OrdinalIgnoreCase);
+            var nextElse = rem.IndexOf("<Else/>".AsSpan(), StringComparison.OrdinalIgnoreCase);
+            var nextEnd = rem.IndexOf("</If>".AsSpan(), StringComparison.OrdinalIgnoreCase);
+
+            if (nextEnd < 0)
+                return false;
+
+            var minRel = nextEnd;
+            var kind = 2; // 0 = If, 1 = Else, 2 = End
+            if (nextIf >= 0 && nextIf < minRel)
+            {
+                minRel = nextIf;
+                kind = 0;
+            }
+
+            if (nextElse >= 0 && nextElse < minRel)
+            {
+                minRel = nextElse;
+                kind = 1;
+            }
+
+            if (kind == 0)
+            {
+                depth++;
+                i += minRel + 4;
+            }
+            else if (kind == 1)
+            {
+                if (depth == 0 && elsePos < 0)
+                    elsePos = i + minRel;
+                i += minRel + 7;
+            }
+            else
+            {
+                if (depth == 0)
+                {
+                    var closeStart = i + minRel;
+                    if (elsePos >= 0)
+                    {
+                        trueBranch = input[bodyStart..elsePos];
+                        falseBranch = input[(elsePos + 7)..closeStart];
+                    }
+                    else
+                    {
+                        trueBranch = input[bodyStart..closeStart];
+                        falseBranch = ReadOnlySpan<char>.Empty;
+                    }
+
+                    afterClose = closeStart + 5;
+                    return true;
+                }
+
+                depth--;
+                i += minRel + 5;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool? EvaluateCondition(ReadOnlySpan<char> condition, PlayerParameterContext context)
+    {
+        condition = condition.Trim();
+        var openParen = condition.IndexOf('(');
+        if (openParen <= 0 || !condition.EndsWith(")"))
+            return null;
+
+        var op = condition[..openParen].Trim();
+        var args = condition[(openParen + 1)..^1];
+
+        var comma = args.LastIndexOf(',');
+        if (comma <= 0)
+            return null;
+
+        var leftText = args[..comma].Trim();
+        var rightText = args[(comma + 1)..].Trim();
+
+        if (!TryReadParameter(leftText, context, out var leftVal)
+            || !int.TryParse(rightText, System.Globalization.CultureInfo.InvariantCulture, out var rightVal))
+        {
+            return null;
+        }
+
+        if (op.Equals("Equal", StringComparison.OrdinalIgnoreCase))
+            return leftVal == rightVal;
+        if (op.Equals("NotEqual", StringComparison.OrdinalIgnoreCase))
+            return leftVal != rightVal;
+        if (op.Equals("GreaterThanOrEqualTo", StringComparison.OrdinalIgnoreCase))
+            return leftVal >= rightVal;
+        if (op.Equals("GreaterThan", StringComparison.OrdinalIgnoreCase))
+            return leftVal > rightVal;
+        if (op.Equals("LessThanOrEqualTo", StringComparison.OrdinalIgnoreCase))
+            return leftVal <= rightVal;
+        if (op.Equals("LessThan", StringComparison.OrdinalIgnoreCase))
+            return leftVal < rightVal;
+
+        return null;
+    }
+
+    private static bool TryReadParameter(ReadOnlySpan<char> expr, PlayerParameterContext context, out int value)
+    {
+        value = 0;
+        const string prefix = "PlayerParameter(";
+        if (!expr.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !expr.EndsWith(")"))
+            return false;
+
+        var idSpan = expr[prefix.Length..^1].Trim();
+        if (!int.TryParse(idSpan, System.Globalization.CultureInfo.InvariantCulture, out var id))
+            return false;
+
+        switch (id)
+        {
+            case 68:
+                value = context.ClassJobId;
+                return true;
+            case 69:
+                value = context.ActualLevel;
+                return true;
+            case 72:
+                value = context.EffectiveLevel;
+                return true;
+            default:
+                return false;
+        }
+    }
+}
+
 /// <summary>
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
 /// actions, traits, main commands, status tooltips, and place/aetheryte names.
 /// </summary>
 public sealed class NativeSurfaceLookup
 {
+    private static readonly IReadOnlyDictionary<uint, string> EmptyUintMap = new Dictionary<uint, string>();
+
     public NativeSurfaceLookup(
         IReadOnlyDictionary<uint, string> actionById,
         IReadOnlyDictionary<uint, string> actionDescById,
@@ -25,7 +264,11 @@ public sealed class NativeSurfaceLookup
         IReadOnlyDictionary<uint, string> mainCommandDescById,
         IReadOnlyDictionary<string, string> actionNameByText,
         IReadOnlyDictionary<string, StatusLookupEntry> statusByName,
-        IReadOnlyDictionary<string, string> placeNameByText)
+        IReadOnlyDictionary<string, string> placeNameByText,
+        IReadOnlyDictionary<uint, string>? generalActionById = null,
+        IReadOnlyDictionary<uint, string>? generalActionDescById = null,
+        IReadOnlyDictionary<uint, string>? petActionById = null,
+        IReadOnlyDictionary<uint, string>? petActionDescById = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -35,6 +278,10 @@ public sealed class NativeSurfaceLookup
         ActionNameByText = actionNameByText;
         StatusByName = statusByName;
         PlaceNameByText = placeNameByText;
+        GeneralActionById = generalActionById ?? EmptyUintMap;
+        GeneralActionDescById = generalActionDescById ?? EmptyUintMap;
+        PetActionById = petActionById ?? EmptyUintMap;
+        PetActionDescById = petActionDescById ?? EmptyUintMap;
     }
 
     public IReadOnlyDictionary<uint, string> ActionById { get; }
@@ -45,6 +292,10 @@ public sealed class NativeSurfaceLookup
     public IReadOnlyDictionary<string, string> ActionNameByText { get; }
     public IReadOnlyDictionary<string, StatusLookupEntry> StatusByName { get; }
     public IReadOnlyDictionary<string, string> PlaceNameByText { get; }
+    public IReadOnlyDictionary<uint, string> GeneralActionById { get; }
+    public IReadOnlyDictionary<uint, string> GeneralActionDescById { get; }
+    public IReadOnlyDictionary<uint, string> PetActionById { get; }
+    public IReadOnlyDictionary<uint, string> PetActionDescById { get; }
 
     public static string FormatBilingual(string chinese, string? english, bool showEnglish)
     {
@@ -64,7 +315,8 @@ public sealed class NativeSurfaceLookup
         uint baseActionId,
         string? englishName,
         bool showEnglish,
-        out ActionTooltipResult result)
+        out ActionTooltipResult result,
+        PlayerParameterContext playerContext = default)
     {
         result = default;
         if (actionId == 0 && baseActionId == 0 && string.IsNullOrWhiteSpace(englishName))
@@ -82,6 +334,14 @@ public sealed class NativeSurfaceLookup
                 if (TryGetFirst(MainCommandById, actionId, baseActionId, out chineseName))
                     TryGetFirst(MainCommandDescById, actionId, baseActionId, out rawDesc);
                 break;
+            case DetailKind.GeneralAction:
+                if (TryGetFirst(GeneralActionById, actionId, baseActionId, out chineseName))
+                    TryGetFirst(GeneralActionDescById, actionId, baseActionId, out rawDesc);
+                break;
+            case DetailKind.PetOrder:
+                if (TryGetFirst(PetActionById, actionId, baseActionId, out chineseName))
+                    TryGetFirst(PetActionDescById, actionId, baseActionId, out rawDesc);
+                break;
             default:
                 if (TryGetFirst(ActionById, actionId, baseActionId, out chineseName))
                     TryGetFirst(ActionDescById, actionId, baseActionId, out rawDesc);
@@ -95,9 +355,11 @@ public sealed class NativeSurfaceLookup
             return false;
 
         byte[]? encodedDesc = null;
-        if (!string.IsNullOrWhiteSpace(rawDesc)
-            && !rawDesc.Contains("<If(", StringComparison.OrdinalIgnoreCase)
-            && LuminaMacroEncoder.TryEncode(rawDesc, out var bytes, out _)
+        var evaluatedDesc = rawDesc is null
+            ? null
+            : ActionDescriptionEvaluator.TryEvaluate(rawDesc, playerContext);
+        if (!string.IsNullOrWhiteSpace(evaluatedDesc)
+            && LuminaMacroEncoder.TryEncode(evaluatedDesc, out var bytes, out _)
             && bytes.Length > 0)
         {
             var nullTerminated = new byte[bytes.Length + 1];
@@ -126,9 +388,17 @@ public sealed class NativeSurfaceLookup
     }
 
     public bool TryResolveStatusTooltip(string? englishText, bool showEnglish, out string formatted)
+        => TryResolveStatusTooltip(englishText, translateName: true, translateDescription: true, showEnglish, out formatted);
+
+    public bool TryResolveStatusTooltip(
+        string? englishText,
+        bool translateName,
+        bool translateDescription,
+        bool showEnglish,
+        out string formatted)
     {
         formatted = string.Empty;
-        if (string.IsNullOrWhiteSpace(englishText))
+        if (string.IsNullOrWhiteSpace(englishText) || (!translateName && !translateDescription))
             return false;
 
         var newlineIndex = englishText.IndexOfAny(['\r', '\n']);
@@ -136,21 +406,24 @@ public sealed class NativeSurfaceLookup
         if (title.Length == 0 || !StatusByName.TryGetValue(title, out var entry))
             return false;
 
-        var translatedTitle = FormatBilingual(entry.ChineseName, title, showEnglish);
+        var titleText = translateName
+            ? FormatBilingual(entry.ChineseName, title, showEnglish)
+            : title;
+
         if (newlineIndex < 0)
         {
-            formatted = translatedTitle;
+            formatted = titleText;
             return !string.Equals(formatted, englishText, StringComparison.Ordinal);
         }
 
-        if (!string.IsNullOrWhiteSpace(entry.CleanDescription))
+        if (translateDescription && !string.IsNullOrWhiteSpace(entry.CleanDescription))
         {
-            formatted = $"{translatedTitle}\n{entry.CleanDescription}";
+            formatted = $"{titleText}\n{entry.CleanDescription}";
             return !string.Equals(formatted, englishText, StringComparison.Ordinal);
         }
 
         var rest = englishText[newlineIndex..];
-        formatted = translatedTitle + rest;
+        formatted = titleText + rest;
         return !string.Equals(formatted, englishText, StringComparison.Ordinal);
     }
 
@@ -181,6 +454,8 @@ public sealed class NativeSurfaceLookup
         var actions = dataManager.GetExcelSheet<Lumina.Excel.Sheets.Action>();
         var traits = dataManager.GetExcelSheet<Trait>();
         var commands = dataManager.GetExcelSheet<MainCommand>();
+        var generalActions = dataManager.GetExcelSheet<GeneralAction>();
+        var petActions = dataManager.GetExcelSheet<PetAction>();
         var statuses = dataManager.GetExcelSheet<Status>();
         var places = dataManager.GetExcelSheet<PlaceName>();
         var aetherytes = dataManager.GetExcelSheet<Aetheryte>();
@@ -207,6 +482,22 @@ public sealed class NativeSurfaceLookup
             var name = row.Name.ExtractText();
             if (!string.IsNullOrWhiteSpace(name))
                 englishCommands.Add((row.RowId, name));
+        }
+
+        var linkedGeneralActions = new List<(uint Id, uint ActionId, string Name)>(generalActions.Count);
+        foreach (var row in generalActions)
+        {
+            var name = row.Name.ExtractText();
+            if (!string.IsNullOrWhiteSpace(name) && row.Action.RowId != 0)
+                linkedGeneralActions.Add((row.RowId, row.Action.RowId, name));
+        }
+
+        var linkedPetActions = new List<(uint Id, uint ActionId, string Name)>(petActions.Count);
+        foreach (var row in petActions)
+        {
+            var name = row.Name.ExtractText();
+            if (!string.IsNullOrWhiteSpace(name) && row.Action.RowId != 0)
+                linkedPetActions.Add((row.RowId, row.Action.RowId, name));
         }
 
         var englishStatuses = new List<(uint Id, string Name)>(statuses.Count);
@@ -248,7 +539,9 @@ public sealed class NativeSurfaceLookup
             englishTraits,
             englishCommands,
             englishStatuses,
-            englishPlaces);
+            englishPlaces,
+            linkedGeneralActions,
+            linkedPetActions);
     }
 
     public static NativeSurfaceLookup Build(
@@ -260,7 +553,9 @@ public sealed class NativeSurfaceLookup
         IReadOnlyList<(uint Id, string Name)> englishTraits,
         IReadOnlyList<(uint Id, string Name)> englishCommands,
         IReadOnlyList<(uint Id, string Name)> englishStatuses,
-        IReadOnlyList<(uint Id, string Sheet, string Name)> englishPlaces)
+        IReadOnlyList<(uint Id, string Sheet, string Name)> englishPlaces,
+        IReadOnlyList<(uint Id, uint ActionId, string Name)>? linkedGeneralActions = null,
+        IReadOnlyList<(uint Id, uint ActionId, string Name)>? linkedPetActions = null)
     {
         var fallbackConversion = primaryVariant == ChineseVariant.Traditional
             ? ChineseConversion.SimplifiedToTraditional
@@ -298,6 +593,40 @@ public sealed class NativeSurfaceLookup
             var desc = ResolveCell("ActionTransient", id, "Description");
             if (desc is not null)
                 actionDescById[id] = desc;
+        }
+
+        var generalActionById = new Dictionary<uint, string>();
+        var generalActionDescById = new Dictionary<uint, string>();
+        if (linkedGeneralActions is not null)
+        {
+            foreach (var (id, actionId, en) in linkedGeneralActions)
+            {
+                if (actionById.TryGetValue(actionId, out var cn))
+                {
+                    generalActionById[id] = cn;
+                    actionNameByText.TryAdd(en.Trim(), cn);
+                }
+
+                if (actionDescById.TryGetValue(actionId, out var desc))
+                    generalActionDescById[id] = desc;
+            }
+        }
+
+        var petActionById = new Dictionary<uint, string>();
+        var petActionDescById = new Dictionary<uint, string>();
+        if (linkedPetActions is not null)
+        {
+            foreach (var (id, actionId, en) in linkedPetActions)
+            {
+                if (actionById.TryGetValue(actionId, out var cn))
+                {
+                    petActionById[id] = cn;
+                    actionNameByText.TryAdd(en.Trim(), cn);
+                }
+
+                if (actionDescById.TryGetValue(actionId, out var desc))
+                    petActionDescById[id] = desc;
+            }
         }
 
         var traitById = new Dictionary<uint, string>(englishTraits.Count);
@@ -358,7 +687,11 @@ public sealed class NativeSurfaceLookup
             mainCommandDescById,
             actionNameByText,
             statusByName,
-            placeNameByText);
+            placeNameByText,
+            generalActionById,
+            generalActionDescById,
+            petActionById,
+            petActionDescById);
     }
 
     private static bool TryGetFirst(
