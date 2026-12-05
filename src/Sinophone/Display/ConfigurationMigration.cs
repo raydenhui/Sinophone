@@ -23,6 +23,7 @@ internal static class ConfigurationMigration
         configuration.NameplateSettings = Nameplates(configuration);
         configuration.ItemNameSettings = ItemName(configuration);
         configuration.ActionSettings = Actions(configuration);
+        configuration.ActionDescriptionSettings = new SurfacePreference { Mode = configuration.ActionSettings.Mode };
         configuration.MapSettings = Map(configuration);
         configuration.MenuSettings = Menus(configuration);
 

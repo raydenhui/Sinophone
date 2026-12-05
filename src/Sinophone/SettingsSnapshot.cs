@@ -48,6 +48,7 @@ internal readonly record struct SettingsSnapshot(
     DisplayMode NameplatesMode,
     DisplayMode ItemsMode,
     DisplayMode ActionsMode,
+    DisplayMode ActionDescriptionsMode,
     DisplayMode MapMode,
     DisplayMode MenusMode,
     DisplayMode QuestsMode,
@@ -97,6 +98,7 @@ internal readonly record struct SettingsSnapshot(
         configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Items).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Actions).Mode,
+        configuration.SurfaceSettingsFor(TranslationSurface.ActionDescriptions).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Map).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Menus).Mode,
         configuration.SurfaceSettingsFor(TranslationSurface.Quests).Mode,
@@ -134,6 +136,7 @@ internal readonly record struct SettingsSnapshot(
         var actionsRefresh = storeReload
                              || Enabled != previous.Enabled
                              || ActionsMode != previous.ActionsMode
+                             || ActionDescriptionsMode != previous.ActionDescriptionsMode
                              || ActionsShowEnglish != previous.ActionsShowEnglish;
 
         var mapRefresh = storeReload
@@ -154,6 +157,7 @@ internal readonly record struct SettingsSnapshot(
                                   || IsPageMode(NameplatesMode) != previous.IsPageMode(previous.NameplatesMode)
                                   || IsPageMode(ItemsMode) != previous.IsPageMode(previous.ItemsMode)
                                   || IsPageMode(ActionsMode) != previous.IsPageMode(previous.ActionsMode)
+                                  || IsPageMode(ActionDescriptionsMode) != previous.IsPageMode(previous.ActionDescriptionsMode)
                                   || IsPageMode(MapMode) != previous.IsPageMode(previous.MapMode)
                                   || IsPageMode(MenusMode) != previous.IsPageMode(previous.MenusMode)
                                   || IsPageMode(QuestsMode) != previous.IsPageMode(previous.QuestsMode)

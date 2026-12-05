@@ -98,6 +98,16 @@ public static class SurfaceRegistry
             IsCompatibilitySensitive: true,
             SupportsShowEnglish: true),
         new(
+            TranslationSurface.ActionDescriptions,
+            SurfaceCategory.NamesWorld,
+            NativeComponent.ActionDescriptions,
+            SupportsPage: true,
+            SupportsInGameText: true,
+            SupportsOverlay: false,
+            IsStoryPage: false,
+            IsCompatibilitySensitive: false,
+            SupportsShowEnglish: false),
+        new(
             TranslationSurface.Map,
             SurfaceCategory.NamesWorld,
             NativeComponent.Map,

@@ -117,6 +117,7 @@ public class ComponentPresetsTests
 
         // Surfaces without bilingual English toggle always return false.
         Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Talk));
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.ActionDescriptions));
         Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Menus));
 
         // Explicit Off disables the toggle.

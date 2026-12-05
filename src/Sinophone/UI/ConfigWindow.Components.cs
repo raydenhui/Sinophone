@@ -180,7 +180,7 @@ public sealed partial class ConfigWindow
                 ImGui.EndDisabled();
 
                 ImGui.TableNextColumn();
-                if (hasShowEnglish)
+                if (hasShowEnglish && descriptor.SupportsShowEnglish)
                 {
                     var canShowEnglish = ComponentPresets.CanShowEnglish(_configuration, surface);
                     ImGui.BeginDisabled(!canShowEnglish);
@@ -317,6 +317,7 @@ public sealed partial class ConfigWindow
             TranslationSurface.Nameplates => PageOrTextModes,
             TranslationSurface.Items => PageStoryModes,
             TranslationSurface.Actions => PageOrTextModes,
+            TranslationSurface.ActionDescriptions => PageOrTextModes,
             TranslationSurface.Map => PageOrTextModes,
             _ => PageOnlyModes,
         };
@@ -342,6 +343,7 @@ public sealed partial class ConfigWindow
             TranslationSurface.Nameplates => Text.TabNameplates,
             TranslationSurface.Items => Text.TabItemName,
             TranslationSurface.Actions => Text.NativeActions,
+            TranslationSurface.ActionDescriptions => Text.NativeActionDescriptions,
             TranslationSurface.Map => Text.NativeMap,
             TranslationSurface.Menus => Text.NativeMenus,
             TranslationSurface.Duties => Text.SurfaceDuties,

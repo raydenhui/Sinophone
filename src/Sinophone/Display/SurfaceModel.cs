@@ -22,6 +22,7 @@ public enum TranslationSurface
     Nameplates,
     Items,
     Actions,
+    ActionDescriptions,
     Map,
     Menus,
     Duties,

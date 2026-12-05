@@ -115,6 +115,8 @@ public sealed class Configuration : IPluginConfiguration
 
     public SurfacePreference ActionSettings { get; set; } = new() { ShowEnglish = true };
 
+    public SurfacePreference ActionDescriptionSettings { get; set; } = new();
+
     public SurfacePreference MapSettings { get; set; } = new() { ShowEnglish = true };
 
     public SurfacePreference MenuSettings { get; set; } = new();
@@ -244,6 +246,7 @@ public sealed class Configuration : IPluginConfiguration
         NameplateSettings ??= new() { ShowEnglish = true };
         ItemNameSettings ??= new() { ShowEnglish = true };
         ActionSettings ??= new() { ShowEnglish = true };
+        ActionDescriptionSettings ??= new() { Mode = ActionSettings.Mode };
         MapSettings ??= new() { ShowEnglish = true };
         MenuSettings ??= new();
         QuestSettings ??= new() { Mode = DisplayMode.Off };
@@ -266,6 +269,7 @@ public sealed class Configuration : IPluginConfiguration
             TranslationSurface.Nameplates => NameplateSettings,
             TranslationSurface.Items => ItemNameSettings,
             TranslationSurface.Actions => ActionSettings,
+            TranslationSurface.ActionDescriptions => ActionDescriptionSettings,
             TranslationSurface.Map => MapSettings,
             TranslationSurface.Menus => MenuSettings,
             TranslationSurface.Duties => DutySettings,
@@ -309,6 +313,7 @@ public sealed class Configuration : IPluginConfiguration
         NameplateSettings.Mode = DisplayMode.NativePage;
         ItemNameSettings.Mode = DisplayMode.NativePage;
         ActionSettings.Mode = DisplayMode.NativePage;
+        ActionDescriptionSettings.Mode = DisplayMode.NativePage;
         MapSettings.Mode = DisplayMode.NativePage;
         MenuSettings.Mode = DisplayMode.NativePage;
         DutySettings.Mode = DisplayMode.NativePage;

@@ -697,6 +697,7 @@ public sealed class Plugin : IDalamudPlugin
 
         if (!_configuration.Enabled
             || (NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Actions) != DisplayMode.InGameText
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ActionDescriptions) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Map) != DisplayMode.InGameText))
         {
             return;
