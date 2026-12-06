@@ -113,7 +113,12 @@ mean its fields are named or stable; check the assembly before relying on a fiel
   values back after. The game measures and sizes the box for the Chinese. `SwappedValues` in
   `TalkHandler.cs:259`.
 - Node write is the fallback: `NativeTextWriter.WriteFitted`, then reapply on every `PreDraw`
-  because the game rewrites the node while the text stream runs.
+  because the game rewrites the node while the text stream runs. `NativeTextWriter` records the
+  first template width, height, flags, font size, and leading per node so empty/short clears do not
+  leave node 3 (`AtkTextNode228`) shrunk to zero width with `WordWrap` stuck on across lines.
+- On `PreFinalize`, `TalkHandler` disposes its vtable hooks and clears `_gameDefaults` so a recreated
+  addon gets fresh hooks instead of keeping stale hook addresses; `RepairNarrowTalkTextNode` widens
+  a `< 120px` dialogue text node from its container width before wrapping or fitting.
 - The line is wrapped with `CjkLineWrapper` to the width of node 228 minus one glyph, because the
   CJK glyphs are wider than the Chinese client's and the game would start a new line with a closing
   mark (`TalkHandler.WrapForTalkBox`).

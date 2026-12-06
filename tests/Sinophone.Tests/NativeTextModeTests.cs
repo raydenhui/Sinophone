@@ -144,6 +144,15 @@ public class NativeTextModeTests
     [Fact]
     public void ChooseFittingFontSize_ReturnsNull_WhenTheMinimumIsAboveTheStart()
         => Assert.Null(NativeTextWriter.ChooseFittingFontSize(10, 14, 100, static _ => 10));
+
+    [Fact]
+    public void ComputeRepairedTalkWidth_RepairsNarrowNodesAndLeavesHealthyNodesAlone()
+    {
+        Assert.Equal((ushort)740, TalkHandler.ComputeRepairedTalkWidth(20, 900, 80f));
+        Assert.Equal((ushort)772, TalkHandler.ComputeRepairedTalkWidth(0, 900, -10f));
+        Assert.Equal((ushort)0, TalkHandler.ComputeRepairedTalkWidth(720, 900, 80f));
+        Assert.Equal((ushort)0, TalkHandler.ComputeRepairedTalkWidth(20, 200, 10f));
+    }
 }
 
 [Collection("NativeUiRuntime")]
