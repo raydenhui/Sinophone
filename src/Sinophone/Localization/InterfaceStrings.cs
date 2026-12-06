@@ -104,9 +104,6 @@ public sealed class InterfaceStrings
     public required string SetupFontShowNative { get; init; }
     public required string SetupFontTestNative { get; init; }
     public required string SetupFontLoginRequired { get; init; }
-    public required string SetupFontProbeOk { get; init; }
-    public required string SetupFontProbeMissing { get; init; }
-    public required string SetupFontProbeUnavailable { get; init; }
     public required string SetupFontQuestion { get; init; }
     public required string SetupFontYes { get; init; }
     public required string SetupFontYesHint { get; init; }

@@ -1,6 +1,5 @@
 using Action = System.Action;
 using Dalamud.Interface.ImGuiFileDialog;
-using Sinophone.Diagnostics;
 using Sinophone.Display;
 
 namespace Sinophone.UI;
@@ -44,8 +43,6 @@ public sealed class FirstRunWindow : Window
     private readonly SetupWizardState _state = new();
 
     private SetupStep _lastRenderedStep = SetupStep.Language;
-    private int _glyphMissing = -1;
-    private int _glyphTotal;
     private List<FontPackInfo>? _fontPacks;
     private Task<FontPackImport>? _fontDownloadTask;
     private Task<FontPackImport>? _fontImportTask;
@@ -88,8 +85,7 @@ public sealed class FirstRunWindow : Window
 
     public void Open()
     {
-        RefreshGlyphCheck();
-        _state.ResetFrom(_configuration, _glyphMissing);
+        _state.ResetFrom(_configuration);
         _lastRenderedStep = _state.CurrentStep;
         _fontPacks = null;
         _fontActionError = null;
@@ -141,7 +137,6 @@ public sealed class FirstRunWindow : Window
             _nativeFontPreview.Hide();
         else if (current == SetupStep.FontCheck)
         {
-            RefreshGlyphCheck();
             _nativeFontPreview.Show();
         }
 
@@ -364,26 +359,9 @@ public sealed class FirstRunWindow : Window
             ImGui.EndChild();
             ImGui.Spacing();
 
-            if (_glyphMissing == 0)
-            {
-                UiTheme.DrawStatusPill(UiTheme.ActiveGreenColor, text.SetupFontProbeOk);
-            }
-            else if (_glyphMissing > 0)
-            {
-                UiTheme.DrawStatusPill(
-                    UiTheme.WarningColor,
-                    string.Format(text.SetupFontProbeMissing, _glyphMissing, _glyphTotal));
-            }
-            else
-            {
-                UiTheme.DrawStatusPill(UiTheme.MutedTextColor, text.SetupFontProbeUnavailable);
-            }
-
-            ImGui.Spacing();
             ImGui.BeginDisabled(!_nativeFontPreview.CanShowNativeWindow);
             if (ImGui.Button($"{text.SetupFontShowNative}###setupShowNativeHint"))
             {
-                RefreshGlyphCheck();
                 _nativeFontPreview.Show();
             }
 
@@ -710,18 +688,6 @@ public sealed class FirstRunWindow : Window
             ChineseConversion.TraditionalToSimplified => text.ConversionToSimplified,
             _ => text.ConversionNone,
         };
-    }
-
-    private void RefreshGlyphCheck()
-    {
-        _glyphTotal = 0;
-        foreach (var rune in GlyphProbe.Sample.EnumerateRunes())
-        {
-            if (!Rune.IsWhiteSpace(rune))
-                _glyphTotal++;
-        }
-
-        _glyphMissing = GlyphProbe.CountMissing(GlyphProbe.Sample, FontType.Axis);
     }
 
     private void EnsureFontPacksLoaded()

@@ -19,6 +19,7 @@ public sealed unsafe class NativeFontCheckPreview : IDisposable
 
     private const int DurationDeciseconds = 100;
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(7.5);
+    private static readonly TimeSpan ActiveWindowLifetime = TimeSpan.FromSeconds(DurationDeciseconds / 10.0 + 2.0);
 
     private readonly IClientState _clientState;
     private readonly IGameGui _gameGui;
@@ -70,17 +71,24 @@ public sealed unsafe class NativeFontCheckPreview : IDisposable
 
     public void Hide()
     {
+        if (!IsActive)
+            return;
+
+        var withinLifetime = DateTime.UtcNow - _lastShownUtc < ActiveWindowLifetime;
         IsActive = false;
+
+        if (!withinLifetime)
+            return;
 
         try
         {
             var addon = (AtkUnitBase*)_gameGui.GetAddonByName(AddonName, 1).Address;
-            if (addon is not null && addon->IsVisible)
-                addon->Hide(true, false, 0);
+            if (addon is not null)
+                addon->Close(true);
         }
         catch (Exception ex)
         {
-            _log.Debug("Could not hide native font preview addon: {Error}", ex.Message);
+            _log.Debug("Could not close native font preview addon: {Error}", ex.Message);
         }
     }
 
@@ -99,10 +107,20 @@ public sealed unsafe class NativeFontCheckPreview : IDisposable
                 SampleText,
                 RaptureAtkModule.TextGimmickHintStyle.Info,
                 DurationDeciseconds);
+
+            var addon = (AtkUnitBase*)_gameGui.GetAddonByName(AddonName, 1).Address;
+            if (addon is not null && !addon->IsVisible && addon->VisibilityState != AtkUnitBaseVisibilityState.Show)
+                addon->Show(false, 0);
+
             _lastShownUtc = DateTime.UtcNow;
 
             if (logAction)
-                _log.Debug("Displayed native font check hint window.");
+            {
+                _log.Debug(
+                    "Displayed native font check hint window (addonPresent={Present}, visible={Visible}).",
+                    addon is not null,
+                    addon is not null && addon->IsVisible);
+            }
 
             return true;
         }
