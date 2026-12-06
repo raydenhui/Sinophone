@@ -11,8 +11,8 @@ internal static class TraditionalChineseStrings
         TabStatus = "狀態",
         TabNativeUi = "原生介面",
         NativeIntro =
-            "Alpha。外掛用原生資料包準備遊戲自己的表格頁面，讓遊戲直接繪製中文，而不是覆蓋視窗。" +
-            "需要原生資料包。其他外掛讀取的仍是英文遊戲資料。",
+            "Alpha。插件用原生資料包準備遊戲自己的表格頁面，讓遊戲直接繪製中文，而不是覆蓋視窗。" +
+            "需要原生資料包。其他插件讀取的仍是英文遊戲資料。",
         NativeMaster = "使用原生頁面",
         NativeMasterHint = "關閉時所有元件保持原有路徑。開啟需要原生資料包，準備頁面後重啟一次遊戲。",
         NativeActions = "技能與狀態名稱",
@@ -40,20 +40,20 @@ internal static class TraditionalChineseStrings
         StoryPagesNone = "不使用劇情頁面",
         StoryPagesHint = "使用遊戲自己的表格頁面翻譯所有靜態對話表格與腳本頁面，不只主線劇情。自動與不使用保留給之後的相容模式。",
         PageSensitiveSheets = "同時替換敏感介面表格（進階）",
-        PageSensitiveSheetsHint = "選擇、道具、名稱、技能、地圖與選單表格也會被替換，其他外掛會讀到中文。",
+        PageSensitiveSheetsHint = "選擇、道具、名稱、技能、地圖與選單表格也會被替換，其他插件會讀到中文。",
         PageAllSheets = "替換所有表格（中文客戶端測試）",
-        PageAllSheetsHint = "遊戲讀取的每個表格都提供原始中文頁面，客戶端會全部顯示中文。僅供測試：其他外掛也會讀到這些頁面。",
+        PageAllSheetsHint = "遊戲讀取的每個表格都提供原始中文頁面，客戶端會全部顯示中文。僅供測試：其他插件也會讀到這些頁面。",
         ModeOff = "關閉",
         ModeAuto = "自動",
         ModeNativePage = "完全原生（替換遊戲資料）",
         ModeMixed = "混合",
-        ModeLegend = "完全原生直接替換遊戲頁面（覆蓋最全，需字型並重啟）。相容原生僅在繪製時替換（其他外掛仍讀取原文）。",
+        ModeLegend = "完全原生直接替換遊戲頁面（覆蓋最全，需字型並重啟）。相容原生僅在繪製時替換（其他插件仍讀取原文）。",
         SectionPresets = "預設方案",
         PresetsHint = "選擇一個起始方案，之後可按大類或單項自由調整。",
         PresetFullChinese = "全中文",
         PresetFullChineseHint = "所有支援的介面均使用完全原生模式，接近全客戶端中文化。需中文字型。",
         PresetPluginSafe = "相容模式（劇情與名稱）",
-        PresetPluginSafeHint = "對話、氣泡、戰鬥台詞、選擇、姓名板和道具在原視窗顯示中文，同時為其他外掛保留英文原資料。",
+        PresetPluginSafeHint = "對話、氣泡、戰鬥台詞、選擇、姓名板和道具在原視窗顯示中文，同時為其他插件保留英文原資料。",
         PresetStoryOnly = "僅看劇情（精簡）",
         PresetStoryOnlyHint = "僅對劇情對話與任務使用完全原生模式，選單和系統介面保持英文。",
         PresetOverlayOnly = "僅覆蓋視窗（無需字型模組）",
@@ -78,7 +78,7 @@ internal static class TraditionalChineseStrings
         FirstRunNativeText = "原生文字",
         FirstRunNativeTextHint = "保留遊戲原始資料，把中文寫入遊戲自己的視窗。",
         FirstRunOverlay = "覆蓋視窗",
-        FirstRunOverlayHint = "使用外掛自己的覆蓋視窗。Talk 以外的劇情對話會保持英文。",
+        FirstRunOverlayHint = "使用插件自己的覆蓋視窗。Talk 以外的劇情對話會保持英文。",
         FirstRunApply = "套用",
         FirstRunLater = "稍後",
         FirstRunWarning = "Questionable、AutoDuty 或 TextAdvance 可能讀取翻譯後的腳本頁面。相容模式會在之後加入。",
@@ -114,9 +114,9 @@ internal static class TraditionalChineseStrings
         SetupFontInstallTitle = "安裝並啟用內建遊戲字型替換",
         SetupFontDownloadButton = "下載並啟用 Sinophone 中文字型包",
         SetupFontReadyPending = "字型包已就緒（{0}），重啟遊戲後生效。",
-        SetupFontPenumbraHint = "目前已偵測到 Penumbra 正在替換字型，外掛內建字型替換將保持關閉。",
+        SetupFontPenumbraHint = "目前已偵測到 Penumbra 正在替換字型，插件內建字型替換將保持關閉。",
         SetupFontNextBlockedHint = "請先完成字型包下載或匯入，或改選上方的「僅使用懸浮視窗模式」。",
-        SetupSourceDataNote = "完成設定後，外掛會自動於背景下載並載入來自 ixion 的官方遊戲翻譯資料。",
+        SetupSourceDataNote = "完成設定後，插件會自動於背景下載並載入來自 ixion 的官方遊戲翻譯資料。",
         SetupBadgeRecommended = "建議",
         SetupBadgeNoRestart = "無需重啟",
         SetupBadgeRestartRequired = "需重啟遊戲",
@@ -192,7 +192,7 @@ internal static class TraditionalChineseStrings
         TalkEnable = "在對話視窗中啟用翻譯",
         SectionMode = "模式",
         ModeOverlay = "覆蓋視窗",
-        ModeNative = "相容原生（不干擾其他外掛）",
+        ModeNative = "相容原生（不干擾其他插件）",
         TalkNativeWarning =
             "原生模式會把中文寫入遊戲自己的對話框和字幕列。" +
             "遊戲字型沒有中文字形，請先安裝 CJK 字型（字型模組，或設定中新增的字型包）。",
@@ -206,8 +206,8 @@ internal static class TraditionalChineseStrings
         SectionFontPacks = "已新增的字型包",
         FontPackHint =
             "國際服請使用字型包的 (Global) 版本。" +
-            "新增的字型包會複製到外掛資料夾，下載的 .ttmp2 可以刪除。" +
-            "遊戲會在下次啟動時讀取選取的字型包。外掛不附帶字型資料。",
+            "新增的字型包會複製到插件資料夾，下載的 .ttmp2 可以刪除。" +
+            "遊戲會在下次啟動時讀取選取的字型包。插件不附帶字型資料。",
         UseOriginalFont = "使用遊戲原字型",
         AddFontPack = "新增 .ttmp2 字型包",
         AddingFontPack = "正在新增字型包...",
@@ -233,7 +233,7 @@ internal static class TraditionalChineseStrings
             "覆蓋視窗不會同時顯示兩種語言。",
         SectionOtherReaders = "其他讀取者看到的內容",
         OtherReadersHint =
-            "螢幕上始終顯示中文。選擇「英文原文」可讓其他外掛和遊戲記錄繼續讀取英文，選擇「中文翻譯」則會共享翻譯後的文字。",
+            "螢幕上始終顯示中文。選擇「英文原文」可讓其他插件和遊戲記錄繼續讀取英文，選擇「中文翻譯」則會共享翻譯後的文字。",
         ShareOriginal = "英文原文",
         ShareTranslation = "中文翻譯",
         SectionOverlayPosition = "覆蓋視窗位置",
@@ -301,7 +301,7 @@ internal static class TraditionalChineseStrings
         ItemNativeWarning =
             "原生模式會把名稱寫入遊戲自己的道具提示。" +
             "遊戲字型沒有中文字形，請先安裝 CJK 字型（字型模組，或設定中新增的字型包）。",
-        ItemNativeFallback = "外掛無法寫入的提示會回退到覆蓋視窗。",
+        ItemNativeFallback = "插件無法寫入的提示會回退到覆蓋視窗。",
         ItemOverlayHint = "名稱跟隨滑鼠，顯示在道具提示上方。",
         SectionLanguage = "語言",
         ItemChineseOnly = "僅中文",
@@ -322,7 +322,7 @@ internal static class TraditionalChineseStrings
         CheckForUpdates = "檢查更新",
 
         LogsIntro =
-            "選擇外掛的哪些訊息出現在 Dalamud 外掛記錄中。" +
+            "選擇插件的哪些訊息出現在 Dalamud 插件記錄中。" +
             "每個開關隱藏一個群組的詳細訊息。警告和錯誤始終顯示。",
         ShowEveryGroup = "顯示所有群組",
         HideEveryDetail = "隱藏所有詳細訊息",
@@ -332,14 +332,14 @@ internal static class TraditionalChineseStrings
         LogNativeText = "原生文字",
         LogNativeTextHint = "寫入遊戲自己的視窗，以及遊戲字型替換。",
         LogSelection = "選擇對話框",
-        LogSelectionHint = "外掛翻譯的每個提示和選項。",
+        LogSelectionHint = "插件翻譯的每個提示和選項。",
         LogNameplates = "姓名板",
         LogNameplatesHint = "每個寫入姓名板的名稱一行。",
         LogItemNames = "道具名稱",
         LogItemNamesHint = "沒有找到翻譯的道具名稱查找。",
         LogData = "翻譯資料",
         LogDataHint = "載入、索引和下載檢查。",
-        LogPlugin = "外掛",
+        LogPlugin = "插件",
         LogPluginHint = "載入、卸載和設定變更。",
 
         StatusWarning =

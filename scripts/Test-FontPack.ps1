@@ -17,7 +17,7 @@
     Folder that holds Dalamud's assemblies. Defaults to the DALAMUD_HOME environment variable.
 
 .EXAMPLE
-    pwsh -File scripts/Test-FontPack.ps1 -Path ./SinophoneCJK-SC.ttmp2
+    pwsh -File scripts/Test-FontPack.ps1 -Path ./SinophoneCJK.ttmp2
 #>
 [CmdletBinding()]
 param(

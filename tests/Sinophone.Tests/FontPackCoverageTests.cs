@@ -95,8 +95,7 @@ public class FontPackCoverageTests
     }
 
     [Theory]
-    [InlineData("SinophoneCJK-SC.json", "Source Han Sans SC")]
-    [InlineData("SinophoneCJK-TC.json", "Source Han Sans TC")]
+    [InlineData("SinophoneCJK.json", "Source Han Sans TC")]
     public void Presets_UseDirectWriteForEveryRequiredFaceAndCoverCjkTextSlots(
         string fileName,
         string expectedFontName)
@@ -155,16 +154,6 @@ public class FontPackCoverageTests
             else
                 Assert.False(hasDirectWriteCjk, $"{fileName} digit face {table} must not include CJK DirectWrite glyphs.");
         }
-    }
-
-    [Fact]
-    public void Presets_MatchMetricsBetweenSimplifiedAndTraditional()
-    {
-        var root = FindRepoRoot();
-        var sc = File.ReadAllText(Path.Combine(root, "tools", "fontpack", "SinophoneCJK-SC.json"));
-        var tc = File.ReadAllText(Path.Combine(root, "tools", "fontpack", "SinophoneCJK-TC.json"));
-
-        Assert.Equal(sc.Replace("Source Han Sans SC", "Source Han Sans TC", StringComparison.Ordinal), tc);
     }
 
     private static string FindRepoRoot()

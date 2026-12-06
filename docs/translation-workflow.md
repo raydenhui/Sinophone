@@ -529,7 +529,7 @@ of the sidebar, because the replacement changes the font of the whole game.
 **Download Sinophone CJK font** fetches a pack built from Source Han Sans. The pack is generated
 by `tools/fontpack` locally (not CI), includes the required and lobby files, and carries the SIL
 Open Font License in the zip and in the imported pack folder.
-`FontPackDownload` downloads the variant the user selected, extracts the `.ttmp2`, and imports it
+`FontPackDownload` downloads the unified `SinophoneCJK` pack, extracts the `.ttmp2`, and imports it
 through `FontPackStore`. No font data is embedded in the plugin.
 
 1. **Add the pack once.** **Add a .ttmp2 font pack** copies the pack's files into

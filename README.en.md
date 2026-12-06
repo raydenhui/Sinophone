@@ -75,8 +75,8 @@ in-game text slot.
 ### Sinophone CJK pack (recommended)
 
 The plugin can download a pack built from Source Han Sans, a font published under the SIL Open Font
-License. Open **General → Game font** and click **Download Sinophone CJK font**. Both Simplified
-and Traditional variants are available, and both cover dialogue, window titles, tabs, names, and
+License. Open **General → Game font** and click **Download Sinophone CJK font**. A single unified
+pack covers both Simplified and Traditional Chinese, including dialogue, window titles, tabs, names, and
 tooltips. The pack is downloaded once into the plugin folder and selected like any other pack;
 restart the game to apply it. The license is included with the pack.
 
