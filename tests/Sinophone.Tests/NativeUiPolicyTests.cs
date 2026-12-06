@@ -240,32 +240,13 @@ public class NativeUiPolicyTests
         Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("leve/000/Leve_00001"));
         Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("guild_order/000/Order_00001"));
 
-        var artifact = new Sinophone.Native.NativeArtifact
-        {
-            Sheets = new Dictionary<string, Sinophone.Native.NativeSheet>(StringComparer.Ordinal)
-            {
-                ["quest/000/ClsAcn001_00001"] = new Sinophone.Native.NativeSheet
-                {
-                    Columns =
-                    [
-                        new Sinophone.Native.NativeColumn { Index = 0, Name = "Key" },
-                        new Sinophone.Native.NativeColumn { Index = 1, Name = "Value" },
-                    ],
-                    Rows = new Dictionary<string, string[]>(),
-                },
-                ["custom/000/CmnDef_00001"] = new Sinophone.Native.NativeSheet
-                {
-                    Columns =
-                    [
-                        new Sinophone.Native.NativeColumn { Index = 0, Name = "Key" },
-                        new Sinophone.Native.NativeColumn { Index = 1, Name = "Value" },
-                    ],
-                    Rows = new Dictionary<string, string[]>(),
-                },
-            },
-        };
+        string[] sheetNames =
+        [
+            "quest/000/ClsAcn001_00001",
+            "custom/000/CmnDef_00001",
+        ];
 
-        var expanded = NativeUiPolicy.ExpandScripts(config, NativeUiPolicy.EnabledRules(config), artifact);
+        var expanded = NativeUiPolicy.ExpandScripts(config, NativeUiPolicy.EnabledRules(config), sheetNames);
         Assert.Contains(expanded, r => r.Sheet == "quest/000/ClsAcn001_00001");
         Assert.DoesNotContain(expanded, r => r.Sheet == "custom/000/CmnDef_00001");
         Assert.Contains(expanded, r => r.Sheet == "ScenarioTree");
@@ -291,7 +272,6 @@ public class NativeUiPolicyTests
         configuration.SurfaceSettingsFor(TranslationSurface.Talk).Mode = DisplayMode.Overlay;
         configuration.SurfaceSettingsFor(TranslationSurface.Items).Mode = DisplayMode.InGameText;
 
-        Assert.True(NativeUiPolicy.UsesRawComponents(configuration));
         Assert.Equal(NativeUiPolicy.Rules.Count, NativeUiPolicy.EnabledRules(configuration).Count);
 
         foreach (var component in Enum.GetValues<NativeComponent>())
@@ -327,21 +307,17 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void ItemRuleTranslatesDescriptionAsChineseOnlyAndBilingualizesNames()
+    public void ItemRuleBilingualizesNamesAndSingularOnly()
     {
         var itemRule = NativeUiPolicy.RuleFor("Item");
         Assert.NotNull(itemRule);
-        Assert.Contains("Name", itemRule.Columns);
-        Assert.Contains("Singular", itemRule.Columns);
-        Assert.Contains("Description", itemRule.Columns);
+        Assert.True(itemRule.Bilingual);
+        Assert.NotNull(itemRule.BilingualStringSlots);
+        Assert.Contains(0, itemRule.BilingualStringSlots);
+        Assert.Contains(3, itemRule.BilingualStringSlots);
+        Assert.DoesNotContain(2, itemRule.BilingualStringSlots);
 
-        var bilingual = itemRule.BilingualColumnSet();
-        Assert.NotNull(bilingual);
-        Assert.Contains("Name", bilingual);
-        Assert.Contains("Singular", bilingual);
-        Assert.DoesNotContain("Description", bilingual);
-
-        // ENpcBase has no string columns and should not be in the text-pack rules.
+        // ENpcBase has no string columns and should not be in the page rules.
         Assert.Null(NativeUiPolicy.RuleFor("ENpcBase"));
     }
 
@@ -350,23 +326,6 @@ public class NativeUiPolicyTests
         => Assert.All(
             Enum.GetValues<NativeComponent>().Where(static c => c != NativeComponent.Others),
             component => Assert.False(string.IsNullOrEmpty(NativeUiPolicy.PrimarySheet(component))));
-
-    [Fact]
-    public void UsesRaw_UsesRawWhenShowEnglishIsOffOrRuleIsNotBilingual()
-    {
-        var configuration = new Configuration
-        {
-            Enabled = true,
-            NativeUiEnabled = true,
-        };
-        configuration.ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true };
-        var itemRule = NativeUiPolicy.RuleFor("Item")!;
-        Assert.False(NativeUiPolicy.UsesRaw(itemRule, configuration));
-
-        configuration.ItemNameSettings.ShowEnglish = false;
-        Assert.True(NativeUiPolicy.UsesRaw(itemRule, configuration));
-        Assert.True(NativeUiPolicy.UsesRaw(NativeUiPolicy.RuleFor("DefaultTalk")!, configuration));
-    }
 
     [Fact]
     public void SubtitlesClaimCutsceneScriptsAndMovieSubtitle()
@@ -425,19 +384,11 @@ public class NativeUiPolicyTests
         Assert.False(NativeUiPolicy.RuleFor("Status")!.IsEnabled(config));
         Assert.True(NativeUiPolicy.RuleFor("ActionTransient")!.IsEnabled(config));
         Assert.True(NativeUiPolicy.RuleFor("TraitTransient")!.IsEnabled(config));
-        Assert.True(NativeUiPolicy.UsesRawComponents(config));
     }
 
     [Fact]
-    public void TalkScriptRulesSkipTheTextKeyColumn()
+    public void TalkScriptRulesBindToTalkComponent()
     {
-        var artifact = NativeTestData.BuildPack(
-            "quest/001/Example_00001",
-            [0, 1],
-            new Dictionary<uint, string[]>
-            {
-                [1] = ["TEXT_EXAMPLE_00001", "Hello."],
-            });
         var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
@@ -445,24 +396,18 @@ public class NativeUiPolicyTests
             NativeTalk = true,
         });
 
-        var rules = NativeUiPolicy.TalkScriptRules(configuration, artifact);
+        var rules = NativeUiPolicy.TalkScriptRules(configuration, ["quest/001/Example_00001"]);
 
         var rule = Assert.Single(rules);
-        Assert.Equal(["Column1"], rule.Columns);
+        Assert.False(rule.Bilingual);
         Assert.Equal([NativeComponent.Talk], rule.Components);
     }
 
     [Fact]
-    public void ScriptRulesIncludeAColumnFromTheFallbackPack()
+    public void ScriptRulesCombinePrimaryAndFallbackSheetLists()
     {
-        var primary = NativeTestData.BuildPack("DefaultTalk", [0], new Dictionary<uint, string[]>());
-        var fallback = NativeTestData.BuildPack(
-            "quest/001/Example_00001",
-            [0, 1],
-            new Dictionary<uint, string[]>
-            {
-                [1] = ["TEXT_EXAMPLE_00001", "Hello."],
-            });
+        string[] primary = ["DefaultTalk"];
+        string[] fallback = ["quest/001/Example_00001"];
         var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
@@ -470,20 +415,15 @@ public class NativeUiPolicyTests
             NativeTalk = true,
         });
 
-        var rules = NativeUiPolicy.ScriptRules(configuration, primary, fallback);
+        var rules = NativeUiPolicy.ScriptRules(configuration, primary.Concat(fallback));
 
         var rule = Assert.Single(rules);
         Assert.Equal("quest/001/Example_00001", rule.Sheet);
-        Assert.Equal(["Column1"], rule.Columns);
     }
 
     [Fact]
     public void TalkScriptRulesAreOffWhenTalkIsOff()
     {
-        var artifact = NativeTestData.BuildPack(
-            "quest/001/Example_00001",
-            [0, 1],
-            new Dictionary<uint, string[]> { [1] = ["TEXT_EXAMPLE_00001", "Hello."] });
         var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
@@ -491,39 +431,12 @@ public class NativeUiPolicyTests
             NativeTalk = false,
         });
 
-        Assert.Empty(NativeUiPolicy.TalkScriptRules(configuration, artifact));
-    }
-
-    [Fact]
-    public void FilterKeepsOnlyTheNamedColumns()
-    {
-        var sheet = NativeTestData.BuildPack(
-            "Item",
-            [0, 4],
-            new Dictionary<uint, string[]> { [1] = ["药品", "A potion."] }).Sheets["Item"];
-
-        var filtered = NativeSheetFilter.Filter(sheet, ["Column0"]);
-
-        Assert.NotNull(filtered);
-        Assert.Single(filtered.Columns);
-        Assert.Equal(["药品"], filtered.Rows["1"]);
-    }
-
-    [Fact]
-    public void FilterWithNoMatchingColumnReturnsNull()
-    {
-        var sheet = NativeTestData.BuildPack("Item", [0], new Dictionary<uint, string[]>()).Sheets["Item"];
-
-        Assert.Null(NativeSheetFilter.Filter(sheet, ["Name"]));
+        Assert.Empty(NativeUiPolicy.TalkScriptRules(configuration, ["quest/001/Example_00001"]));
     }
 
     [Fact]
     public void CustomScriptPagesFollowSelectionAndMenusWhenTalkIsOff()
     {
-        var artifact = NativeTestData.BuildPack(
-            "custom/000/Example_00001",
-            [0, 1],
-            new Dictionary<uint, string[]> { [1] = ["TEXT_EXAMPLE", "Choose."] });
         var configuration = TestConfiguration.Legacy(new Configuration
         {
             Enabled = true,
@@ -533,32 +446,11 @@ public class NativeUiPolicyTests
             NativeMenus = true,
         });
 
-        var rule = Assert.Single(NativeUiPolicy.ScriptRules(configuration, artifact));
+        var rule = Assert.Single(NativeUiPolicy.ScriptRules(configuration, ["custom/000/Example_00001"]));
 
         Assert.Contains(NativeComponent.Selection, rule.Components);
         Assert.Contains(NativeComponent.Menus, rule.Components);
         Assert.DoesNotContain(NativeComponent.Talk, rule.Components);
-    }
-
-    [Fact]
-    public void RawComponentsDoNotIncludeBilingualShortNames()
-    {
-        var configuration = TestConfiguration.Legacy(new Configuration
-        {
-            Enabled = true,
-            NativeUiEnabled = true,
-            NativeTalk = true,
-            NativeMenus = true,
-            NativeNames = true,
-            NativeItems = true,
-        });
-
-        var rules = NativeUiPolicy.EnabledRules(configuration).ToDictionary(rule => rule.Sheet);
-
-        Assert.True(NativeUiPolicy.UsesRaw(rules["DefaultTalk"]));
-        Assert.True(NativeUiPolicy.UsesRaw(rules["Addon"]));
-        Assert.False(NativeUiPolicy.UsesRaw(rules["Item"]));
-        Assert.False(NativeUiPolicy.UsesRaw(rules["ENpcResident"]));
     }
 
     [Fact]
@@ -574,8 +466,8 @@ public class NativeUiPolicyTests
 
         var rules = NativeUiPolicy.EnabledRules(configuration).ToDictionary(rule => rule.Sheet);
 
-        Assert.Equal(["Question"], rules["Warp"].Columns);
-        Assert.Equal(["Name"], rules["CustomTalk"].Columns);
+        Assert.Contains("Warp", rules.Keys);
+        Assert.Contains("CustomTalk", rules.Keys);
         Assert.Contains("SpecialShop", rules.Keys);
         Assert.Contains("TopicSelect", rules.Keys);
         Assert.Contains("InclusionShopCategory", rules.Keys);
@@ -595,61 +487,10 @@ public class NativeUiPolicyTests
         => Assert.All(NativeUiPolicy.Rules, rule => Assert.NotEmpty(rule.Components));
 
     [Fact]
-    public void AlphaPresetSheetsAllHaveARule()
-        => Assert.All(NativeSheetCatalog.Alpha, sheet => Assert.NotNull(NativeUiPolicy.RuleFor(sheet)));
-
-    [Fact]
     public void SheetNamesAreUnique()
         => Assert.Equal(
             NativeUiPolicy.Rules.Count,
             NativeUiPolicy.Rules.Select(rule => rule.Sheet).Distinct(StringComparer.Ordinal).Count());
-}
-
-[Collection("NativeUiRuntime")]
-public class NativeRawComponentTests
-{
-    [Fact]
-    public void RawSourceIsNeededByDialogueAndMenuComponents()
-    {
-        var configuration = TestConfiguration.Legacy(new Configuration { Enabled = true, NativeUiEnabled = true });
-
-        Assert.True(NativeUiPolicy.UsesRawComponents(configuration));
-    }
-
-    [Fact]
-    public void RawSourceIsNotNeededOnlyForBilingualShortNames()
-    {
-        var configuration = TestConfiguration.Legacy(new Configuration
-        {
-            Enabled = true,
-            NativeUiEnabled = true,
-            NativeTalk = false,
-            NativeSelection = false,
-            NativeMenus = false,
-            NativeBattleTalk = false,
-            NativeChatBubbles = false,
-            NativeNames = true,
-            NativeItems = true,
-            NativeActions = true,
-            NativeMap = true,
-        });
-        configuration.ActionDescriptionSettings.Mode = DisplayMode.Off;
-
-        Assert.False(NativeUiPolicy.UsesRawComponents(configuration));
-    }
-
-    [Fact]
-    public void RawSourceIsNotNeededWhenNativeUiIsOff()
-    {
-        var configuration = TestConfiguration.Legacy(new Configuration
-        {
-            Enabled = true,
-            NativeUiEnabled = false,
-            NativeTalk = true,
-        });
-
-        Assert.False(NativeUiPolicy.UsesRawComponents(configuration));
-    }
 }
 
 public class NativeTalkPageCoverageTests
@@ -677,44 +518,28 @@ public class NativeTalkPageCoverageTests
             NativeUiPolicy.Rules.Where(rule => rule.Components.Contains(NativeComponent.Talk)),
             rule => Assert.True(rule.IsEnabled(configuration)));
 
-        var artifact = new NativeArtifact();
-        foreach (var root in NativeSheetCatalog.ScriptRoots)
-        {
-            var sheet = $"{root}/001/Example_00001";
-            artifact.Sheets[sheet] = new NativeSheet
-            {
-                // A script page's first string column is the dump text key.
-                Columns = [
-                    new NativeColumn { Index = 0, Name = "Column0" },
-                    new NativeColumn { Index = 1, Name = "Column1" },
-                ],
-                Rows = new Dictionary<string, string[]>
-                {
-                    ["1"] = ["TEXT_EXAMPLE_00001", "Hello."],
-                },
-            };
-        }
+        var sheets = NativeSheetCatalog.ScriptRoots
+            .Select(root => $"{root}/001/Example_00001")
+            .ToArray();
 
-        var scriptRules = NativeUiPolicy.ScriptRules(configuration, artifact);
+        var scriptRules = NativeUiPolicy.ScriptRules(configuration, sheets);
 
         Assert.Equal(NativeSheetCatalog.ScriptRoots.Count, scriptRules.Count);
         Assert.All(scriptRules, rule => Assert.Contains(NativeComponent.Talk, rule.Components));
     }
 
     [Fact]
-    public void All16ComponentsOnUsesRawForNonBilingualAndAllowsOthers()
+    public void All16ComponentsOnEnablesBilingualAndAllowsOthers()
     {
         var configuration = new Configuration { Enabled = true };
         configuration.EnableEveryComponent();
 
         Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.ActionDescriptions));
-
         Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Others));
         Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Subtitles));
         Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Quests));
         Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Duties));
         Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.ChatLog));
         Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Social));
-        Assert.True(NativeUiPolicy.UsesRawComponents(configuration));
     }
 }

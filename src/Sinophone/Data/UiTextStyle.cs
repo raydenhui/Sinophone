@@ -10,11 +10,11 @@ namespace Sinophone.Data;
 public readonly record struct UiTextStyle(ushort? ForegroundKey, ushort? GlowKey)
 {
     private static readonly Regex ForegroundPattern = new(
-        @"<UIForeground>([0-9A-Fa-f]{6,8})</UIForeground>",
+        @"<UIForeground>([0-9A-Fa-f]{4,8})</UIForeground>",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static readonly Regex GlowPattern = new(
-        @"<UIGlow>([0-9A-Fa-f]{6,8})</UIGlow>",
+        @"<UIGlow>([0-9A-Fa-f]{4,8})</UIGlow>",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     public static bool TryParse(string? text, out UiTextStyle style)

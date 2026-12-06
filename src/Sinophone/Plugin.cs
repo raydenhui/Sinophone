@@ -53,8 +53,6 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ActionStatusHandler _actionStatusHandler;
     private readonly PlaceNameHandler _placeNameHandler;
     private readonly FontReplacementService _fontReplacement;
-    private readonly TranslationDataUpdater _dataUpdater;
-    private readonly NativePackStore _nativePackStore;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
     private readonly FailureRecorder? _failures;
@@ -72,8 +70,6 @@ public sealed class Plugin : IDalamudPlugin
     private NativeSurfaceLookup? _surfaceLookup;
     private Task<SurfaceLookupBuild>? _pendingSurfaceLookup;
     private bool _surfaceLookupBuilt;
-    private string _surfaceLookupPackHash = string.Empty;
-    private string _surfaceLookupFallbackHash = string.Empty;
     private string _surfaceLookupRawVersion = string.Empty;
     private string _surfaceLookupFallbackRawVersion = string.Empty;
     private ChineseVariant _surfaceLookupVariant;
@@ -81,8 +77,6 @@ public sealed class Plugin : IDalamudPlugin
     private ChineseConversion _surfaceLookupConversion;
 
     private readonly record struct SurfaceLookupBuild(
-        string PackHash,
-        string FallbackHash,
         string RawVersion,
         string FallbackRawVersion,
         ChineseVariant Variant,
@@ -190,25 +184,17 @@ public sealed class Plugin : IDalamudPlugin
         // without also being updated.
         _settings = SettingsSnapshot.Capture(_configuration);
 
-        _dataUpdater = new TranslationDataUpdater(
-            _configuration,
-            PluginInterface.GetPluginConfigDirectory(),
-            Log);
-        _nativePackStore = new NativePackStore(
-            _configuration,
-            PluginInterface.GetPluginConfigDirectory(),
-            Log);
         _nativeRawStore = new NativeRawDataStore(
             _configuration,
             PluginInterface.GetPluginConfigDirectory(),
             Log);
+        _nativeRawStore.OpenInstalledSync(GetGameDataVersion());
         _nativePageService = new NativePageService(
             _configuration,
             PluginInterface,
             DataManager,
             GameInteropProvider,
             SigScanner,
-            _nativePackStore,
             _nativeRawStore,
             Log);
 
@@ -273,7 +259,6 @@ public sealed class Plugin : IDalamudPlugin
             ApplySettings,
             ShowPreview,
             BuildStatusText,
-            _dataUpdater,
             BuildDataSourceText,
             BuildAboutText,
             _fontReplacement,
@@ -293,7 +278,6 @@ public sealed class Plugin : IDalamudPlugin
             ApplySettings,
             ShowPreview,
             BuildStatusText,
-            _dataUpdater,
             BuildDataSourceText,
             BuildAboutText,
             _fontReplacement,
@@ -391,26 +375,18 @@ public sealed class Plugin : IDalamudPlugin
 
         if (_configuration.CheckForDataUpdates)
         {
-            // A release build ships no translation data, so a fresh install must
-            // fetch it. Later loads only check for a newer version.
-            if (TranslationDataUpdater.NeedsInitialDownload(
-                    _configuration.LastDataVersion,
-                    _dataUpdater.IsMissingRequiredFile(),
-                    HasEmbeddedData()))
+            var targetVersion = GetGameDataVersion();
+            if (_nativeRawStore.IsMissingRequiredFile())
             {
-                _log.Info("No translation data is installed; downloading it.");
+                _log.Info("No ixion translation data is installed; downloading it.");
                 _announceUpdate = true;
                 _updateWasBusy = true;
-                _dataUpdater.StartUpdate();
-                ChatGui.Print(
-                    "[Sinophone] Downloading translation data (about 60 MB). Translation starts when it finishes.");
+                _nativeRawStore.EnsureAutomaticUpdate(targetVersion);
+                ChatGui.Print("[Sinophone] Downloading ixion translation data. Translation starts when it finishes.");
             }
             else
             {
-                // This only downloads when the published version differs, so an
-                // unchanged install does one manifest request and no more. The
-                // current store keeps serving while the download runs.
-                _dataUpdater.StartUpdate();
+                _nativeRawStore.EnsureAutomaticUpdate(targetVersion);
             }
         }
 
@@ -437,8 +413,8 @@ public sealed class Plugin : IDalamudPlugin
             case CommandAction.Update:
                 _announceUpdate = true;
                 _updateWasBusy = true;
-                _dataUpdater.StartUpdate();
-                ChatGui.Print("[Sinophone] Checking for translation data updates...");
+                _nativeRawStore.StartDownload(GetGameDataVersion());
+                ChatGui.Print("[Sinophone] Checking for ixion translation data updates...");
                 break;
 
             case CommandAction.Status:
@@ -515,9 +491,7 @@ public sealed class Plugin : IDalamudPlugin
     /// </summary>
     private void AnnounceUpdateResult()
     {
-        var state = _dataUpdater.State;
-
-        if (state.IsBusy)
+        if (_nativeRawStore.IsBusy)
         {
             _updateWasBusy = true;
             return;
@@ -532,7 +506,7 @@ public sealed class Plugin : IDalamudPlugin
             return;
 
         _announceUpdate = false;
-        ChatGui.Print($"[Sinophone] {state.Status}");
+        ChatGui.Print($"[Sinophone] {_nativeRawStore.Status}");
     }
 
     private void OpenConfigUi()
@@ -597,15 +571,24 @@ public sealed class Plugin : IDalamudPlugin
     {
         var text = _interfaceText.Strings;
 
-        var hasCn = File.Exists(_dataUpdater.DataFilePath(ChineseVariant.Simplified));
-        var hasTc = File.Exists(_dataUpdater.DataFilePath(ChineseVariant.Traditional));
+        var hasCn = _nativeRawStore.HasVariant(ChineseVariant.Simplified);
+        var hasTc = _nativeRawStore.HasVariant(ChineseVariant.Traditional);
 
         if (!hasCn && !hasTc)
             return text.DataSourceBuiltIn;
 
-        var version = string.IsNullOrEmpty(_configuration.LastDataVersion)
+        var installedVersion = _nativeRawStore.VersionFor(_configuration.Variant);
+        if (installedVersion.Length == 0)
+        {
+            installedVersion = _nativeRawStore.VersionFor(
+                _configuration.Variant == ChineseVariant.Traditional
+                    ? ChineseVariant.Simplified
+                    : ChineseVariant.Traditional);
+        }
+
+        var version = string.IsNullOrEmpty(installedVersion)
             ? text.DataSourceUnknownVersion
-            : string.Format(text.DataSourceVersion, _configuration.LastDataVersion);
+            : string.Format(text.DataSourceVersion, installedVersion);
 
         if (!hasCn || !hasTc)
         {
@@ -615,13 +598,6 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         return string.Format(text.DataSourceBoth, version);
-    }
-
-    /// <summary>True when this build carries a translation artifact inside the assembly.</summary>
-    private bool HasEmbeddedData()
-    {
-        using var stream = TranslationStore.OpenEmbeddedResource(_configuration.Variant);
-        return stream is not null;
     }
 
     /// <summary>
@@ -659,6 +635,11 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTick()
     {
+        var targetVersion = GetGameDataVersion();
+        _nativeRawStore.Poll(targetVersion);
+        if (_configuration.CheckForDataUpdates)
+            _nativeRawStore.EnsureAutomaticUpdate(targetVersion);
+
         AdvanceStoreLoad();
         AdvanceSurfaceLookup();
         AnnounceUpdateResult();
@@ -689,10 +670,11 @@ public sealed class Plugin : IDalamudPlugin
             _battleTalkHandler.EnsureHooks();
         }
 
-        if (!_dataUpdater.ConsumeReloadRequest())
+        if (!_nativeRawStore.ConsumeReloadRequest())
             return;
 
         SaveConfiguration();
+        _surfaceLookupBuilt = false;
         StartStoreLoad();
         _nativePageService.RequestPreparation();
     }
@@ -706,8 +688,6 @@ public sealed class Plugin : IDalamudPlugin
             {
                 var built = pending.Result;
                 Volatile.Write(ref _surfaceLookup, built.Lookup);
-                _surfaceLookupPackHash = built.PackHash;
-                _surfaceLookupFallbackHash = built.FallbackHash;
                 _surfaceLookupRawVersion = built.RawVersion;
                 _surfaceLookupFallbackRawVersion = built.FallbackRawVersion;
                 _surfaceLookupVariant = built.Variant;
@@ -727,23 +707,18 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
-        if (!_nativePackStore.IsLoaded || _nativePackStore.Index is not { } primaryIndex)
+        if (_nativeRawStore.Source is not { } primaryRaw)
             return;
 
-        var packHash = _nativePackStore.Hash;
         var useFallback = _configuration.UseFallbackVariant;
-        var fallbackHash = _nativePackStore.FallbackHash;
-        var primaryRaw = _nativeRawStore.Source;
         var fallbackRaw = useFallback ? _nativeRawStore.FallbackSource : null;
-        var rawVersion = primaryRaw is not null ? _nativeRawStore.Version : string.Empty;
+        var rawVersion = _nativeRawStore.Version;
         var fallbackRawVersion = fallbackRaw is not null ? _nativeRawStore.FallbackVersion : string.Empty;
         var variant = _configuration.Variant;
         var conversion = _configuration.Conversion;
 
         if (_pendingSurfaceLookup is not null
             || (_surfaceLookupBuilt
-                && string.Equals(_surfaceLookupPackHash, packHash, StringComparison.Ordinal)
-                && string.Equals(_surfaceLookupFallbackHash, fallbackHash, StringComparison.Ordinal)
                 && string.Equals(_surfaceLookupRawVersion, rawVersion, StringComparison.Ordinal)
                 && string.Equals(_surfaceLookupFallbackRawVersion, fallbackRawVersion, StringComparison.Ordinal)
                 && _surfaceLookupVariant == variant
@@ -753,31 +728,37 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
-        var fallbackIndex = useFallback ? _nativePackStore.FallbackIndex : null;
         var dataManager = DataManager;
         _pendingSurfaceLookup = Task.Run(() =>
         {
             var lookup = NativeSurfaceLookup.BuildFromDataManager(
                 dataManager,
-                primaryIndex,
-                fallbackIndex,
-                variant,
-                conversion,
                 primaryRaw,
-                fallbackRaw);
-            return new SurfaceLookupBuild(packHash, fallbackHash, rawVersion, fallbackRawVersion, variant, useFallback, conversion, lookup);
+                fallbackRaw,
+                variant,
+                conversion);
+            return new SurfaceLookupBuild(rawVersion, fallbackRawVersion, variant, useFallback, conversion, lookup);
         });
     }
 
     /// <summary>
-    /// Starts parsing the artifacts on a worker task. Replaces any load still in
-    /// flight, so a settings change is never overwritten by an older result.
+    /// Starts loading the store cache or indexing installed ixion archives on a worker task.
+    /// Replaces any load still in flight, so a settings change is never overwritten by an older result.
     /// </summary>
     private void StartStoreLoad()
     {
         var configuration = _configuration;
         var log = Log;
-        var openResource = _dataUpdater.OpenData;
+        var dataManager = DataManager;
+        var variant = configuration.Variant;
+        var useFallback = configuration.UseFallbackVariant;
+        var fallbackVariant = variant == ChineseVariant.Traditional
+            ? ChineseVariant.Simplified
+            : ChineseVariant.Traditional;
+        var primaryDir = _nativeRawStore.SqPackDirectory(variant);
+        var fallbackDir = useFallback ? _nativeRawStore.SqPackDirectory(fallbackVariant) : null;
+        var primaryVersion = _nativeRawStore.VersionFor(variant);
+        var fallbackVersion = _nativeRawStore.VersionFor(fallbackVariant);
 
         // Descriptors hold Lumina objects, so they are created on the game thread.
         // A cached index needs them too: some lookups still read the live English
@@ -799,7 +780,7 @@ public sealed class Plugin : IDalamudPlugin
 
         _pendingParse = Task.Run(() =>
         {
-            // A cache hit skips the artifact parse, the sheet reads, and the index
+            // A cache hit skips the raw EXD parse, the sheet reads, and the index
             // build. The live sheets are read only when it misses.
             if (TranslationStore.TryLoadCache(
                     cachePath,
@@ -813,19 +794,26 @@ public sealed class Plugin : IDalamudPlugin
                 return new StoreLoadResult(cached, null);
             }
 
+            if (primaryDir is null && fallbackDir is null)
+                return new StoreLoadResult(null, null);
+
             return new StoreLoadResult(
                 null,
-                TranslationStore.Parse(
-                    configuration,
-                    log,
-                    openResource,
-                    TranslationStore.OpenEmbeddedResource));
+                RawExdTranslationLoader.LoadFromDirectories(
+                    primaryDir,
+                    fallbackDir,
+                    variant,
+                    useFallback,
+                    dataManager,
+                    primaryVersion,
+                    fallbackVersion,
+                    log));
         });
     }
 
     /// <summary>
     /// Ties a cached index to the inputs it was built from. A game patch changes the
-    /// text the index is keyed on, a new download changes the artifact, and a launcher
+    /// text the index is keyed on, a new download changes the archive, and a launcher
     /// language change changes the text on every sheet, so any of them makes the cache
     /// stale. IndexFormatVersion is part of the key because an index change, such as a
     /// new match rule, only ships in a new build. The assembly identity is deliberately
@@ -839,8 +827,8 @@ public sealed class Plugin : IDalamudPlugin
             TranslationStore.IndexFormatVersion,
             GetGameDataVersion(),
             DataManager.Language,
-            _dataUpdater.SourceIdentity(ChineseVariant.Simplified),
-            _dataUpdater.SourceIdentity(ChineseVariant.Traditional));
+            _nativeRawStore.SourceIdentity(ChineseVariant.Simplified),
+            _nativeRawStore.SourceIdentity(ChineseVariant.Traditional));
 
     /// <summary>
     /// Turns the failure recorder on for a dev plugin. Every other build gets null,
@@ -1140,7 +1128,7 @@ public sealed class Plugin : IDalamudPlugin
         SaveConfiguration();
 
         if (_configuration.NativeUiEnabled && _configuration.CheckForDataUpdates)
-            _dataUpdater.StartUpdate();
+            _nativeRawStore.EnsureAutomaticUpdate(GetGameDataVersion());
     }
 
     private void ApplySettings()
@@ -1218,22 +1206,20 @@ public sealed class Plugin : IDalamudPlugin
 
         if (changes.StoreReload)
         {
-            // Settings changed while a load may be running. Start over on the new
-            // variant; the older task's result is dropped before it is built.
+            // Variant or fallback settings changed. Switch raw source right away and start reloading.
+            var targetVersion = GetGameDataVersion();
+            _nativeRawStore.Poll(targetVersion);
+            _nativeRawStore.OpenInstalledSync(targetVersion);
             StartStoreLoad();
 
             // The user now needs a variant that is not on disk.
-            if (!string.IsNullOrEmpty(_configuration.LastDataVersion) && _dataUpdater.IsMissingRequiredFile())
-                _dataUpdater.StartUpdate();
+            if (_nativeRawStore.IsMissingRequiredFile())
+                _nativeRawStore.EnsureAutomaticUpdate(targetVersion);
         }
 
-        // Turning the second variant back on needs its file, which may never have been downloaded.
-        if (changes.DownloadCheck
-            && !string.IsNullOrEmpty(_configuration.LastDataVersion)
-            && _dataUpdater.IsMissingRequiredFile())
-        {
-            _dataUpdater.StartUpdate();
-        }
+        // Turning DownloadBothVariants on needs the opposite variant's archive if it isn't on disk yet.
+        if (changes.DownloadCheck && _nativeRawStore.IsMissingRequiredFile())
+            _nativeRawStore.EnsureAutomaticUpdate(GetGameDataVersion());
 
         if (changes.FontRebuild)
             _fontManager.Rebuild();
@@ -1273,10 +1259,8 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi -= OpenConfigUi;
         CommandManager.RemoveHandler(CommandName);
 
-        _dataUpdater.Dispose();
         _nativePageService.Dispose();
         _nativeRawStore.Dispose();
-        _nativePackStore.Dispose();
 #if SINOPHONE_TESTING
         _nativeProbe.Dispose();
         _talkContextProbe.Dispose();

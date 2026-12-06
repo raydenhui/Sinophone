@@ -47,32 +47,23 @@ The native pack is keyed by `sheet + row id + string column`. That id is what th
 what the page builder and the handlers both read. One English line can belong to a hundred rows;
 each row keeps its own Chinese. No text match is involved on this path.
 
-The pack feeds two consumers:
-
-1. The page builder, which patches the sheet page the game reads.
-2. A row-id index, which handlers use later for bilingual names and for Talk.
-   Phase A builds the index and tests it; handlers start using it in Phase B.
-
 ## Architecture
 
 ```
-CN/TC datamining CSV
+ixion SqPack (sdo / userjoy 0a0000)
         |
         v
-Sinophone.DataPrep --native
+NativeRawDataStore + NativeRawPageSource
         |
-        v
-Sinophone.native.<variant>.json.gz
+        +--> ExdPageBuilder.ConvertRawPage / MergeFallbackRaw (Chinese-only pages)
         |
-        +--> NativeSheetIndex (sheet, row, column index -> Chinese)
-        |
-        +--> NativePageBuilder (target EXH + original EXD page + pack)
+        +--> ExdPageBuilder.BuildBilingualFromRaw / PatchFromRawStrings (Bilingual or cross-patch sheets)
                     |
                     v
-             prepared page cache
+             NativePagePool (prepared page cache)
                     |
                     v
-             game file reader -> game Excel sheet -> native UI
+             GameFileRedirectHook -> game Excel sheet -> native UI
 
 Lumina / other plugins -> original English
 ```
@@ -80,60 +71,7 @@ Lumina / other plugins -> original English
 Every surface has one owner. A sheet is either patched by the page service or written by a
 handler, never both.
 
-## Native pack
-
-The pack is one gzipped JSON file per variant.
-
-```json
-{
-  "FormatVersion": 2,
-  "Language": "CN",
-  "GeneratedAt": "2026-11-30T00:00:00Z",
-  "GameVersion": "7.5",
-  "Source": "ffxiv-datamining-cn",
-  "Sheets": {
-    "DefaultTalk": {
-      "Columns": [
-        { "Index": 20, "Name": "Text[0]" },
-        { "Index": 21, "Name": "Text[1]" },
-        { "Index": 22, "Name": "Text[2]" }
-      ],
-      "Rows": {
-        "589840": ["……喂，你知道吗？", "", ""]
-      },
-      "Stats": {
-        "RowsRead": 1,
-        "CellsRead": 1,
-        "EmptyCells": 2,
-        "ProtectedColumns": 0,
-        "SkippedMacroCells": 0,
-        "SkippedInvalidCells": 0,
-        "SkippedRows": 0
-      }
-    }
-  }
-}
-```
-
-The column indices come from the first row of the datamining CSV, the `key,0,1,...` row. That
-number is the column's position in the sheet, not its byte offset; only the live EXH knows the
-byte offset, which is a different number as soon as a column before it is wider than one byte.
-The page builder matches each pack column to the live EXH string column by index and writes at the
-EXH offset.
-
-The third row gives each column type, so the tool takes only `str` and `string` columns. The `#`
-row gives the name used in logs and in the coverage report. A column is protected when the sheet
-is on the protection list; protected columns are not written.
-
-A cell is the CSV text as it stands. `0` and an empty field mean "no translation here", so the
-page keeps the original text. A cell with `<hex:...>` is decoded to bytes at build time. Textual
-macros such as `<If(...)>` are converted to Lumina macro strings by `NativeMacroText` and encoded
-with Lumina's `SeStringBuilder` at page-build time. A macro the converter does not know leaves the
-cell English and is counted, because a wrong payload is worse than English.
-
-Subrows (`123.1`) are skipped in Phase A and counted. They need a different row model.
-
-## Page format and patch rule
+## Page format and patch rules
 
 An EXH file describes a sheet: fixed row size, string-column offsets, page table, and language
 table. An EXD file holds the rows. A row is a fixed part plus a string pool. Each string column has
@@ -147,22 +85,18 @@ A sheet whose language table holds only `none` (for example `Map` and `Territory
 language variants. Its page file drops the language part: `exd/<sheet>_<start id>.exd`. The cache
 must use the same name the game asks for, or the redirect never matches.
 
-The builder copies the fixed part byte for byte. For each string column it finds the original
-string, and if the pack has a translation, it encodes the translation and writes a new pointer and
-pool entry. Every other byte stays. It then rebuilds the EXD row table and body.
-
 Rules:
 
-- Only string columns named in the pack are touched.
-- A protected column is never touched.
-- A macro the converter cannot encode, or a malformed row, is left original and counted.
-- A pack column that is not a string column in the target EXH is refused, and the sheet is skipped.
-  A game patch that adds a column therefore drops the sheet instead of writing the wrong cell.
-- A page that does not parse is served original.
-- A page with no changed cell is served as it was.
-
-The pack is built against a game version. A game patch changes the EXH signature; the builder
-detects the mismatch and skips the sheet until the pack is rebuilt.
+- **Layout-compatible Chinese-only sheets (`ConvertRawPage` / `MergeFallbackRaw`)**: when target and
+  raw EXH schemas share fixed size, string offsets, and row ranges, raw pages serve directly, with
+  OpenCC script conversion and missing cells filled from fallback raw or live game rows.
+- **Bilingual sheets (`BuildBilingualFromRaw`)**: short name slots (`Name`, `Singular`, `PlaceName`)
+  are combined with live game English strings into `中文 (English)` while preserving descriptions
+  as Chinese only (`NativeUiPolicy.BilingualStringSlots`).
+- **Cross-patch sheets (`PatchFromRawStrings`)**: when a newer game client adds or shifts columns,
+  rows are matched by row ID and string slot index so translations remain usable without crashing.
+- A protected column is never touched (`NativeProtection`), and subrow sheets (`Variant != 1`) keep
+  safe fallback behavior.
 
 The redirect points the game's file descriptor at the prepared page and calls the game's own
 dispatcher, which parses the page and fills the Excel resource handle. The game's loose-file branch
@@ -176,19 +110,15 @@ The descriptor belongs to the game's file thread and outlives the call, so a sta
 never stay in it, and neither must a loose-file mode. A read that already asks for a loose file
 keeps its owner: the page redirect does not serve on top of it.
 
-## Building the native pack
+## Upstream manifest
 
-The native pack is built by the Data workflow's `--native-preset talk` steps using `Sinophone.DataPrep`
-and `NativeSheetCatalog`. On `main`, the scheduled and manual runs publish both the dialogue
-artifacts and the native packs. Dispatch the workflow by hand after adding a sheet to the catalog:
+`.github/workflows/data.yml` checks `thewakingsands/ixion` releases daily and publishes `manifest.json`
+to Sinophone's `data` release (`cnVersion`, `cnUrl`, `tcVersion`, `tcUrl`). `NativeRawDataStore` reads
+that manifest first (falling back to the ixion releases API if unavailable).
 
 ```sh
 gh workflow run data.yml
 ```
-
-A sheet the catalog gained after the last published build is missing from the pack, and the
-**Components** tab status reports it as *not in pack*. The schedule alone never fixes that, because
-it only rebuilds when an upstream dump changes.
 
 ## Every-sheet override
 
@@ -218,50 +148,24 @@ separate directory under `native/probe`, so a probe never changes a user's displ
 
 ## Phase A scope
 
-This phase proves the data path and one real sheet.
+Historical prototype design (superseded by direct ixion SqPack loading):
 
-Deliverables:
+- `Sinophone.Native` library with EXH/EXD reader and builder, raw page converters, bilingual
+  combines, cross-patch patching, and shared page cache pool.
+- Tests for every parser, builder, cache rule, and fail-open path.
+- A development probe in the **Testing** tab (`NativePageProbe`) that builds pages for one chosen
+  sheet from live game data and the installed ixion SqPack, logs `.exd` reads, and serves probe pages.
 
-- `Sinophone.Native` library with the pack model, pack reader, row-id index, EXH/EXD reader and
-  builder, text encoder, page builder, and page cache.
-- `Sinophone.DataPrep --native` with `--native-sheets <list>` or `--native-preset talk` to build a
-  pack from the CN/TC CSV folders. Both variants use the same code.
-- Tests for every parser, builder, encoder, cache rule, and fail-open path.
-- A development probe in the Testing tab. It builds pages for one chosen sheet from the live
-  target data and pack, can log `.exd` reads, and can serve the built pages from the probe folder
-  while the toggle is on.
-- One real sheet built and checked in game, starting with `DefaultTalk`.
-- This document.
+## Using the probe
 
-Not in Phase A (some of this was added in the later phases below):
+In the **Testing** tab, open **Native page**, enter `DefaultTalk`, and press **Build pages**.
+`NativePageProbe` reads the live `exd/DefaultTalk.exh`, loads the installed `ixion` SqPack under
+`<plugin-config>/native/raw/<cn|tc>/sqpack`, patches the pages via `ExdPageBuilder.PatchFromRawStrings`,
+and writes them under `<plugin-config>/native/probe`. Turn on **Serve the built pages** and restart
+the game. The read log shows the `.exd` paths the game asks for.
 
-- The native pack download.
-- Handlers reading the row-id index.
-- ULD or layout changes.
-- Merging any of this to `main`.
-
-## Phase A implementation
-
-The code for the library, the command, and the probe is on the feature branch. The exact
-commands:
-
-```sh
-# Build one sheet for one variant.
-dotnet run --project tools/Sinophone.DataPrep -- \
-  --native --source <cn-csv-dir> --language CN \
-  --native-sheets DefaultTalk --game-version <patch> \
-  --output <plugin-config>/native/Sinophone.native.cn.json.gz
-```
-
-Put the pack at `<plugin-config>/native/Sinophone.native.<cn|tc>.json.gz`. In the Testing tab,
-open **Native page**, enter `DefaultTalk`, and press **Build pages**. The probe reads the live
-target `exd/DefaultTalk.exh` and each page through Lumina, patches the pages, and writes them
-under `<plugin-config>/native/probe`. Turn on **Serve the built pages** and restart the game.
-The read log shows the `.exd` paths the game asks for.
-
-The probe is a development path. It does not touch the product settings, and it serves only
-files under its own folder. Turning the plugin off drops the hook; the probe cache stays until
-**Clear probe pages** is pressed.
+The probe is a development path. It does not touch product settings, and it serves only files under
+its own folder. Turning the plugin off drops the hook; the probe cache stays until **Clear probe pages** is pressed.
 
 ## Product alpha: phases B to E
 
@@ -320,48 +224,32 @@ Run it again with the TC source and `Sinophone.native.tc.json.gz`. The PowerShel
 
 ## Raw EXD source
 
-The text pack cannot encode every macro. The plugin downloads the exact CN/TC Excel page bytes
-from ixion's per-server releases (`sdo` for CN, `userjoy` for TC). The archive is the raw `0a0000`
-SqPack data, not GP `rawexd` and not `export.py`.
-
-The raw pages are used for the Chinese-only components: Talk, Selection, Menus, Battle talk, and
-Chat bubbles. Names, items, actions, and map stay on the text page builder, because they need the
-target English cell for `中文 (English)`.
+The plugin downloads the exact CN/TC Excel SqPack archives published by `thewakingsands/ixion`
+(`sdo-*.zip` for CN, `userjoy-*.zip` for TC). These archives hold the real `0a0000` SqPack binary
+EXH/EXD pages and serve all three translation paths: overlay (`TranslationStore`), compatible native
+(`NativeSurfaceLookup`), and Full Native game pages (`NativePageService`).
 
 Rules:
 
-- Raw pages are used only when the target and source EXH have the same fixed row, string-column
-  layout, and page table.
-- The source version must match the target, or share the same major/minor version. A minor
-  mismatch is reported in the status; every sheet is still checked before use.
-- A missing raw page or an incompatible sheet falls back to the text page.
-- On start, the plugin checks the latest ixion asset for the selected variant. A newer asset
-  starts a background download. A source that is already the latest is kept; the plugin never
-  downgrades to the target patch, because the TC source can be newer than the global client and
-  still be behind CN in content. The target patch is not a ceiling: a source ahead of the target
-  is used while each sheet's layout matches. The text pack serves until the download is loaded.
-- CN `sdo-2026.11.03` matches the target and reaches 100% for the included components. TC's
-  available raw asset is `userjoy-2026.11.05` against a `2026.11.03` target; a few sheets and
-  pages still fall back until an exact TC archive or a CN-to-TC page conversion is added.
-- The download is large. It runs in the background; the **Data** tab shows its status and can
-  start or clear it by hand.
-
-With a matching raw source, the 494 macro cells that the text pack skips are served exactly.
+- When target and source EXH share fixed row size, string-column layout, and row ranges, raw pages
+  serve through `ConvertRawPage` / `MergeFallbackRaw`, or `BuildBilingualFromRaw` for bilingual short
+  name sheets.
+- When a newer client changes a sheet schema, `PatchFromRawStrings` falls back to row-by-row patching
+  on matching string slots instead of leaving the sheet English.
+- On start, the plugin checks `manifest.json` on the `data` release (with `thewakingsands/ixion`
+  releases API fallback). A newer asset starts a background download. Installed data is used
+  immediately on startup while updates download in the background.
 
 ## Variant fallback
 
-The General tab's **Use fallback variant** setting also applies to native pages. When it is on:
+The General tab's **Use fallback variant** setting also applies across the unified ixion pipeline. When it is on:
 
-1. `NativeRawDataStore` downloads both the selected variant's and the other variant's ixion raw EXD
-   archives, and `NativePackStore` loads both native packs.
-2. On the raw route, `NativePageService` merges in three tiers: primary raw page first, then the
-   fallback raw page (converted to the selected script with `NativeTextScript.ConvertLiterals` so
-   SeString macros stay intact), and then the fallback native pack for any remaining empty or
-   non-Han cell. When a sheet is missing or layout-incompatible in the primary raw archive, the
-   converted fallback raw archive can serve it directly.
-3. On the text page route (script pages, short names, and sheets without a compatible raw page),
-   `NativeSheetFallback` fills empty cells and missing rows from the fallback native pack and
-   converts only those fallback cells with OpenCC.
+1. `NativeRawDataStore` downloads both the selected variant's and the opposite variant's ixion archives.
+2. On raw page preparation, `NativePageService` fills empty or untranslated (`NativeTextScript.IsProbablyUntranslated`)
+   cells from the fallback raw page converted to the target script with `NativeTextScript.ConvertLiterals`
+   without altering SeString macros. On schema-mismatched sheets, `PatchFromRawStrings` applies the same
+   primary -> converted fallback merge cell by cell.
+3. For overlay and script lookups, `RawExdTranslationLoader.LoadFromDirectories` indexes both primary and fallback archives into `TranslationStore` so fallback fills missing keys.
 
 The selected variant's own text always wins, and a cell that already holds Han text is left alone.
 The page cache key includes the fallback setting, the fallback raw version, and the fallback pack
@@ -418,29 +306,27 @@ touching the native page path.
 
 ```
 src/Sinophone.Native/
-  NativeArtifact.cs          pack model
-  NativeArtifactBuilder.cs   CSV records -> sheet
   NativeProtection.cs        sheets and columns the builder never writes
-  NativeTextEncoder.cs       CSV text -> SeString bytes
   NativeSeString.cs          payload length validation
-  NativeSheetIndex.cs        (sheet, row, column index) -> text
-  NativePack.cs              load/save/hash
+  NativeSheetCatalog.cs      script roots and script sheet recognition
+  NativeTextScript.cs        Han script detection and OpenCC literal conversion
   ExhSchema.cs               EXH reader
   ExdFile.cs                 EXD reader/builder
-  ExdPageBuilder.cs          patch one page
-  NativePageSetBuilder.cs    every page of one sheet, named for the game
+  ExdPageBuilder.cs          patch, combine bilingual, and convert EXD pages
   NativePageCache.cs         cache key, read, write, clear
-  NativeMacroText.cs         datamining macro notation -> Lumina macro string
+  NativePagePool.cs          content-addressed pool and route manifests
+src/Sinophone/Data/
+  SeStringTextConverter.cs   binary SeString -> store text and Addon macros
+  RawExdTranslationLoader.cs builds TranslationArtifact from raw EXD SqPack
 src/Sinophone/NativeUi/
   NativeUiPolicy.cs          component groups, sheet rules, runtime claim
-  NativeSheetFilter.cs       keep only the name columns a rule owns
-  NativePackStore.cs         load the pack for the selected variant
+  NativeRawDataStore.cs      downloads and opens ixion CN/TC SqPacks
+  NativeRawPageSource.cs     reads sheets and string tables from raw SqPacks
+  NativeSurfaceLookup.cs     compatible native lookup maps built from raw EXDs
   NativePageService.cs       prepare, cache, serve, status
   GameFileRedirectHook.cs    the game file reader redirect
-src/Sinophone/Data/LuminaMacroEncoder.cs       macro string -> SeString bytes
-src/Sinophone/UI/ConfigWindow.NativeUi.cs      game-pages bar and Data-tab raw section
+src/Sinophone/UI/ConfigWindow.NativeUi.cs      game-pages controls and details
 src/Sinophone/Diagnostics/NativePageProbe.cs   dev-only build and serve probe
-tools/Sinophone.DataPrep/NativePackCommand.cs  --native command
 tests/Sinophone.Tests/Native*.cs               tests
 ```
 

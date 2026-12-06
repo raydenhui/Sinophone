@@ -1,4 +1,6 @@
+using System.Text;
 using Dalamud.Game.Gui;
+using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Handlers;
 using Sinophone.Native;
@@ -8,74 +10,67 @@ namespace Sinophone.Tests;
 
 public class ActionStatusAndPlaceNameTests
 {
+    private static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text);
+
+    private static byte[] MacroBytes(string macro) => NativeTestData.MacroBytes(macro);
+
     private static NativeSurfaceLookup CreateSampleLookup(
         ChineseVariant variant = ChineseVariant.Traditional,
         ChineseConversion conversion = ChineseConversion.None)
     {
-        var primary = NativeSheetIndex.Build(new NativeArtifact
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
         {
-            Sheets = new Dictionary<string, NativeSheet>(StringComparer.Ordinal)
+            ["Action"] = new()
             {
-                ["Action"] = Sheet(
-                    [(0, "Name")],
-                    new()
-                    {
-                        ["4"] = ["衝刺"],
-                        ["75"] = ["精準刺"],
-                        ["149"] = ["猛擊"],
-                        ["200"] = ["英文回退技能"],
-                    }),
-                ["ActionTransient"] = Sheet(
-                    [(0, "Description")],
-                    new()
-                    {
-                        ["4"] = ["移動速度提高"],
-                        ["75"] = ["威力：<If(Equal(PlayerParameter(68),22))><If(GreaterThanOrEqualTo(PlayerParameter(72),76))>230<Else/>170</If><Else/>170</If>"],
-                        ["149"] = ["對目標發動物理攻擊"],
-                        ["200"] = ["<If(Equal(PlayerParameter(4),1))>A</If>conditional"],
-                    }),
-                ["Trait"] = Sheet(
-                    [(0, "Name")],
-                    new() { ["5"] = ["魔法與修養"] }),
-                ["MainCommand"] = Sheet(
-                    [(0, "Name"), (1, "Description")],
-                    new() { ["1"] = ["角色", "查看目前角色的裝備與屬性"] }),
-                ["Status"] = Sheet(
-                    [(0, "Name"), (1, "Description")],
-                    new()
-                    {
-                        ["42"] = ["再生", "持續恢復體力"],
-                        ["99"] = ["_rsv_99_-1_7_0_0_S", "_rsv_desc"],
-                    }),
-                ["PlaceName"] = Sheet(
-                    [(0, "Name")],
-                    new()
-                    {
-                        ["27"] = ["利姆薩·羅敏薩上層甲板"],
-                        ["28"] = ["利姆薩·羅敏薩下層甲板"],
-                    }),
-                ["Aetheryte"] = Sheet(
-                    [(0, "Singular")],
-                    new() { ["8"] = ["利姆薩·羅敏薩乙太之光廣場"] }),
+                [4] = [Utf8("衝刺")],
+                [75] = [Utf8("精準刺")],
+                [149] = [Utf8("猛擊")],
+                [200] = [Utf8("英文回退技能")],
             },
-        });
+            ["ActionTransient"] = new()
+            {
+                [4] = [Utf8("移動速度提高")],
+                [75] = [MacroBytes("威力：<if([gnum68==22],<if([gnum72>=76],230,170)>,170)>")],
+                [149] = [Utf8("對目標發動物理攻擊")],
+                [200] = [MacroBytes("<if([gnum4==1],A,)>conditional")],
+            },
+            ["Trait"] = new()
+            {
+                [5] = [Utf8("魔法與修養")],
+            },
+            ["MainCommand"] = new()
+            {
+                [1] = [Utf8("角色"), Utf8("查看目前角色的裝備與屬性")],
+            },
+            ["Status"] = new()
+            {
+                [42] = [Utf8("再生"), Utf8("持續恢復體力")],
+                [99] = [Utf8("_rsv_99_-1_7_0_0_S"), Utf8("_rsv_desc")],
+            },
+            ["PlaceName"] = new()
+            {
+                [27] = [Utf8("利姆薩·羅敏薩上層甲板")],
+                [28] = [Utf8("利姆薩·羅敏薩下層甲板")],
+            },
+            ["Aetheryte"] = new()
+            {
+                [8] = [Utf8("利姆薩·羅敏薩乙太之光廣場")],
+            },
+        };
 
-        var fallback = NativeSheetIndex.Build(new NativeArtifact
+        var fallbackRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
         {
-            Sheets = new Dictionary<string, NativeSheet>(StringComparer.Ordinal)
+            ["Action"] = new()
             {
-                ["Action"] = Sheet(
-                    [(0, "Name")],
-                    new() { ["300"] = ["简化字技能"] }),
-                ["Status"] = Sheet(
-                    [(0, "Name"), (1, "Description")],
-                    new() { ["101"] = ["防护", "减轻受到的伤害"] }),
+                [300] = [Utf8("简化字技能")],
             },
-        });
+            ["Status"] = new()
+            {
+                [101] = [Utf8("防护"), Utf8("减轻受到的伤害")],
+            },
+        };
 
         return NativeSurfaceLookup.Build(
-            primary,
-            fallback,
             variant,
             conversion,
             [(4, "Sprint"), (75, "True Thrust"), (149, "Heavy Swing"), (200, "Conditional Action"), (300, "Fallback Action")],
@@ -83,15 +78,11 @@ public class ActionStatusAndPlaceNameTests
             [(1, "Character")],
             [(42, "Regen"), (99, "_rsv_99"), (101, "Protect")],
             [(27, "PlaceName", "Limsa Lominsa Upper Decks"), (28, "PlaceName", "Limsa Lominsa Lower Decks"), (8, "Aetheryte", "Limsa Lominsa Aetheryte Plaza")],
-            [(4, 4, "Sprint")]);
+            [(4, 4, "Sprint")],
+            extras: new NativeSurfaceExtraSheets(
+                PrimaryRawSheets: primaryRaw,
+                FallbackRawSheets: fallbackRaw));
     }
-
-    private static NativeSheet Sheet((int Index, string Name)[] columns, Dictionary<string, string[]> rows)
-        => new()
-        {
-            Columns = columns.Select(c => new NativeColumn { Index = c.Index, Name = c.Name }).ToArray(),
-            Rows = rows,
-        };
 
     [Fact]
     public void TryResolveHoveredAction_ResolvesActionTraitAndMainCommand_AndSkipsIfDescriptions()
@@ -322,61 +313,49 @@ public class ActionStatusAndPlaceNameTests
     [Fact]
     public void TryResolveHoveredAction_UsesBaseActionIdForGeneralAction_BuddyOrderForBuddyAction_AndRejectsUnknownDetailKind()
     {
-        var primary = NativeSheetIndex.Build(new NativeArtifact
-        {
-            Sheets = new Dictionary<string, NativeSheet>(StringComparer.Ordinal)
-            {
-                ["Action"] = Sheet(
-                    [(0, "Name")],
-                    new()
-                    {
-                        ["2"] = ["任務指令"],
-                        ["3"] = ["衝刺"],
-                        ["4"] = ["極限技"],
-                        ["900"] = ["吸引"],
-                    }),
-                ["ActionTransient"] = Sheet(
-                    [(0, "Description")],
-                    new()
-                    {
-                        ["2"] = ["進行互動。"],
-                        ["3"] = ["提高自身的移動速度"],
-                    }),
-                ["MainCommand"] = Sheet(
-                    [(0, "Name"), (1, "Description")],
-                    new()
-                    {
-                        ["1"] = ["角色", "查看目前角色的裝備與屬性"],
-                        ["10"] = ["技能選單", "管理技能與共通技能"],
-                    }),
-                ["Trait"] = Sheet(
-                    [(0, "Name")],
-                    new() { ["5"] = ["魔法與修養"] }),
-            },
-        });
-
         var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
         {
+            ["Action"] = new()
+            {
+                [2] = [Utf8("任務指令")],
+                [3] = [Utf8("衝刺")],
+                [4] = [Utf8("極限技")],
+                [900] = [Utf8("吸引")],
+            },
+            ["ActionTransient"] = new()
+            {
+                [2] = [Utf8("進行互動。")],
+                [3] = [Utf8("提高自身的移動速度")],
+            },
+            ["MainCommand"] = new()
+            {
+                [1] = [Utf8("角色"), Utf8("查看目前角色的裝備與屬性")],
+                [10] = [Utf8("技能選單"), Utf8("管理技能與共通技能")],
+            },
+            ["Trait"] = new()
+            {
+                [5] = [Utf8("魔法與修養")],
+            },
             ["GeneralAction"] = new()
             {
-                [3] = [System.Text.Encoding.UTF8.GetBytes("極限技"), System.Text.Encoding.UTF8.GetBytes("發動極限技")],
-                [4] = [System.Text.Encoding.UTF8.GetBytes("衝刺"), System.Text.Encoding.UTF8.GetBytes("大幅提高移動速度")],
+                [3] = [Utf8("極限技"), Utf8("發動極限技")],
+                [4] = [Utf8("衝刺"), Utf8("大幅提高移動速度")],
             },
             ["BuddyAction"] = new()
             {
-                [2] = [System.Text.Encoding.UTF8.GetBytes("撤回"), System.Text.Encoding.UTF8.GetBytes("讓搭檔返回")],
+                [2] = [Utf8("撤回"), Utf8("讓搭檔返回")],
             },
             ["TraitTransient"] = new()
             {
-                [5] = [System.Text.Encoding.UTF8.GetBytes("攻擊與恢復魔法的威力提高10%")],
+                [5] = [Utf8("攻擊與恢復魔法的威力提高10%")],
             },
             ["CraftAction"] = new()
             {
-                [100001] = [System.Text.Encoding.UTF8.GetBytes("製作作業"), System.Text.Encoding.UTF8.GetBytes("推進作業進度\n成功率：100%")],
+                [100001] = [Utf8("製作作業"), Utf8("推進作業進度\n成功率：100%")],
             },
             ["Perform"] = new()
             {
-                [1] = [System.Text.Encoding.UTF8.GetBytes("047harp"), System.Text.Encoding.UTF8.GetBytes("豎琴")],
+                [1] = [Utf8("047harp"), Utf8("豎琴")],
             },
         };
 
@@ -388,8 +367,6 @@ public class ActionStatusAndPlaceNameTests
             PrimaryRawSheets: rawSheets);
 
         var lookup = NativeSurfaceLookup.Build(
-            primary,
-            fallback: null,
             ChineseVariant.Traditional,
             ChineseConversion.None,
             [(2, "Interaction"), (3, "Sprint"), (4, "Limit Break"), (900, "Withdraw")],

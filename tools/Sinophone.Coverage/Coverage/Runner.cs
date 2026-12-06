@@ -710,13 +710,4 @@ internal sealed class Runner
             return null;
         }
     }
-
-    /// <summary>Reads the artifact the plugin itself would download.</summary>
-    public static TranslationArtifact ReadArtifact(string path)
-    {
-        using var file = File.OpenRead(path);
-        using var gzip = new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<TranslationArtifact>(gzip)
-               ?? throw new InvalidDataException($"{path} is not a translation artifact.");
-    }
 }

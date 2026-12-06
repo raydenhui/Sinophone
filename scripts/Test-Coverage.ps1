@@ -11,8 +11,8 @@
     a few minutes on the first run; scripts/Test.ps1 stays offline and fast.
 
 .PARAMETER Data
-    Folder holding Sinophone.cn.json.gz and Sinophone.tc.json.gz. Defaults to the plugin config
-    folder, which is where the running plugin keeps them.
+    Folder holding the installed ixion raw data (<Data>/native/raw/<variant>/sqpack).
+    Defaults to the plugin config folder, which is where the running plugin keeps it.
 
 .PARAMETER EnCsv
     Folder for the dump CSVs of the measured client language. Defaults to <Data>/<language>-csv.
@@ -85,12 +85,13 @@ if (-not (Test-Path -LiteralPath $toolProject)) {
 
 if (-not $ListSheets) {
     if (-not (Test-Path -LiteralPath $Data)) {
-        throw "Data folder not found: $Data. Pass -Data with the folder holding the artifacts."
+        throw "Data folder not found: $Data. Pass -Data with the folder holding native/raw/$Variant/sqpack."
     }
 
-    $artifact = Join-Path $Data "Sinophone.$Variant.json.gz"
-    if (-not (Test-Path -LiteralPath $artifact)) {
-        throw "No artifact at $artifact. Run the plugin once, or pass -Data with the folder that has it."
+    $rawSqPack = Join-Path $Data "native/raw/$Variant/sqpack/ffxiv/0a0000.win32.index"
+    $directSqPack = Join-Path $Data 'sqpack/ffxiv/0a0000.win32.index'
+    if (-not (Test-Path -LiteralPath $rawSqPack) -and -not (Test-Path -LiteralPath $directSqPack)) {
+        throw "No ixion raw data at $rawSqPack. Download data in the plugin once, or pass -Data."
     }
 }
 

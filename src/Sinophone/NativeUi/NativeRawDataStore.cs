@@ -17,7 +17,8 @@ namespace Sinophone.NativeUi;
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NativeRawDataStore : IDisposable
 {
-    private const string ReleaseApi = "https://api.github.com/repos/thewakingsands/ixion/releases?per_page=100";
+    private const string ManifestUrl = "https://github.com/raydenhui/Sinophone/releases/download/data/manifest.json";
+    private const string ReleaseApi = "https://api.github.com/repos/thewakingsands/ixion/releases?per_page=20";
     private const string SqPackPrefix = "sqpack/ffxiv/0a0000.win32.";
     private const string VersionEntry = "ffxivgame.ver";
 
@@ -29,13 +30,17 @@ public sealed class NativeRawDataStore : IDisposable
 
     private Task<RawLoad>? _download;
     private Task<RawLoad>? _fallbackDownload;
+    private Task<CheckResult>? _checkTask;
+    private CancellationTokenSource? _cts;
     private string _version = string.Empty;
     private string _fallbackVersion = string.Empty;
     private NativeRawPageSource? _source;
     private NativeRawPageSource? _fallbackSource;
-    private string _status = "Raw EXD source is not installed.";
+    private string _status = "Translation data (ixion) is not installed.";
     private string? _error;
     private float _progress;
+    private bool _hasUpdate;
+    private int _reloadRequested;
     private DateTime _nextLocalCheck;
     private DateTime _nextFallbackLocalCheck;
     private string _autoAttemptedForTarget = string.Empty;
@@ -74,16 +79,121 @@ public sealed class NativeRawDataStore : IDisposable
 
     public float Progress => Volatile.Read(ref _progress);
 
+    public bool HasUpdate => Volatile.Read(ref _hasUpdate);
+
+    public bool IsReady => Source is not null;
+
     public bool IsBusy
     {
         get
         {
             lock (_gate)
-                return _download is not null || _fallbackDownload is not null;
+                return _download is not null || _fallbackDownload is not null || _checkTask is not null;
         }
     }
 
     public string Root => VariantRoot(_variant);
+
+    public string DirectoryPath => _directory;
+
+    public bool HasVariant(ChineseVariant variant) => RequiredFilesExist(variant);
+
+    public string? SqPackDirectory(ChineseVariant variant)
+    {
+        if (!RequiredFilesExist(variant))
+            return null;
+
+        var sqpack = Path.Combine(VariantRoot(variant), "sqpack");
+        return Directory.Exists(sqpack) ? sqpack : null;
+    }
+
+    public string VersionFor(ChineseVariant variant) => ReadInstalledVersion(variant);
+
+    public bool IsMissingRequiredFile()
+        => !RequiredFilesExist(_variant)
+           || ((_configuration.UseFallbackVariant || _configuration.DownloadBothVariants)
+               && !RequiredFilesExist(OppositeVariant(_variant)));
+
+    /// <summary>
+    /// Synchronously opens raw EXD SqPack handles already present on disk so startup index loading
+    /// does not have to wait for the periodic timer tick.
+    /// </summary>
+    public void OpenInstalledSync(string targetVersion)
+    {
+        if (_disposed)
+            return;
+
+        if (Source is null && RequiredFilesExist(_variant))
+        {
+            var ver = ReadInstalledVersion(_variant);
+            if (ver.Length > 0)
+            {
+                try
+                {
+                    var source = new NativeRawPageSource(
+                        Path.Combine(VariantRoot(_variant), "sqpack"),
+                        LanguageSuffix(_variant));
+                    Volatile.Write(ref _source, source);
+                    Volatile.Write(ref _version, ver);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warning(ex, "Failed to open installed {Variant} raw EXDs.", _variant);
+                }
+            }
+        }
+
+        var fallbackVariant = OppositeVariant(_variant);
+        if (_configuration.UseFallbackVariant && FallbackSource is null && RequiredFilesExist(fallbackVariant))
+        {
+            var fbVer = ReadInstalledVersion(fallbackVariant);
+            if (fbVer.Length > 0)
+            {
+                try
+                {
+                    var fbSource = new NativeRawPageSource(
+                        Path.Combine(VariantRoot(fallbackVariant), "sqpack"),
+                        LanguageSuffix(fallbackVariant));
+                    Volatile.Write(ref _fallbackSource, fbSource);
+                    Volatile.Write(ref _fallbackVersion, fbVer);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warning(ex, "Failed to open installed fallback {Variant} raw EXDs.", fallbackVariant);
+                }
+            }
+        }
+
+        if (Source is not null || FallbackSource is not null)
+            RefreshReadyStatus(targetVersion);
+    }
+
+    public bool ConsumeReloadRequest()
+        => Interlocked.Exchange(ref _reloadRequested, 0) != 0;
+
+    /// <summary>
+    /// Identifies the installed ixion archive on disk for cache invalidation.
+    /// </summary>
+    public string SourceIdentity(ChineseVariant variant)
+    {
+        if (!RequiredFilesExist(variant))
+            return "missing";
+
+        var dat0 = Path.Combine(VariantRoot(variant), "sqpack", "ffxiv", "0a0000.win32.dat0");
+        try
+        {
+            var info = new FileInfo(dat0);
+            if (!info.Exists)
+                return "missing";
+
+            var version = ReadInstalledVersion(variant);
+            return $"{version}:{info.Length}:{info.LastWriteTimeUtc.Ticks}";
+        }
+        catch (Exception)
+        {
+            return "missing";
+        }
+    }
 
     /// <summary>True when the installed raw pages are for this target game version.</summary>
     public bool IsReadyFor(string targetVersion)
@@ -107,47 +217,83 @@ public sealed class NativeRawDataStore : IDisposable
            && RequiredFilesExist(OppositeVariant(_variant))
            && ReadInstalledVersion(OppositeVariant(_variant)).Length > 0;
 
-    /// <summary>Starts the ixion download. Downloads both variants when fallback is enabled.</summary>
+    /// <summary>Starts the ixion download. Downloads both variants when fallback or DownloadBothVariants is enabled.</summary>
     public void StartDownload(string targetVersion)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(targetVersion))
+        if (_disposed)
             return;
 
+        var effectiveTarget = string.IsNullOrWhiteSpace(targetVersion) ? "latest" : targetVersion;
         _autoSuppressed = false;
         var primaryVariant = _variant;
         var fallbackVariant = OppositeVariant(primaryVariant);
-        var wantFallback = _configuration.UseFallbackVariant;
+        var wantFallback = _configuration.UseFallbackVariant || _configuration.DownloadBothVariants;
 
         lock (_gate)
         {
-            if (_download is null && !IsReadyFor(targetVersion))
+            var token = EnsureCts().Token;
+            if (_download is null)
             {
                 _error = null;
                 _progress = 0f;
-                _status = $"Downloading raw EXD for {targetVersion}...";
+                _status = "Downloading ixion translation data...";
                 var installed = Version;
-                _download = Task.Run(() => Download(targetVersion, latest: false, primaryVariant, installed));
+                _download = Task.Run(() => Download(effectiveTarget, latest: true, primaryVariant, installed, token), token);
             }
 
-            if (wantFallback && _fallbackDownload is null && FallbackSource is null)
+            if (wantFallback && _fallbackDownload is null)
             {
                 _error = null;
                 if (_download is null)
                 {
                     _progress = 0f;
-                    _status = $"Downloading fallback raw EXD ({fallbackVariant})...";
+                    _status = $"Downloading fallback ixion data ({fallbackVariant})...";
                 }
 
                 var fallbackInstalled = FallbackVersion;
-                _fallbackDownload = Task.Run(() => Download(targetVersion, latest: true, fallbackVariant, fallbackInstalled));
+                _fallbackDownload = Task.Run(() => Download(effectiveTarget, latest: true, fallbackVariant, fallbackInstalled, token), token);
             }
         }
     }
 
+    public void StartCheck(string targetVersion)
+    {
+        if (_disposed)
+            return;
+
+        var variant = _variant;
+        var installed = Version;
+        lock (_gate)
+        {
+            if (IsBusy)
+                return;
+
+            var token = EnsureCts().Token;
+            _error = null;
+            _status = "Checking for ixion data updates...";
+            _checkTask = Task.Run(() => CheckLatest(targetVersion, variant, installed, token), token);
+        }
+    }
+
+    public void Cancel()
+    {
+        lock (_gate)
+        {
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = null;
+            _download = null;
+            _fallbackDownload = null;
+            _checkTask = null;
+        }
+
+        Volatile.Write(ref _progress, 0f);
+        Volatile.Write(ref _status, "Download cancelled.");
+    }
+
     /// <summary>
     /// Checks the latest ixion asset for the selected variant (and the fallback variant when
-    /// <see cref="Configuration.UseFallbackVariant"/> is enabled) and downloads it when it is newer
-    /// than the installed source.
+    /// fallback or download-both is enabled) and downloads it when newer than the installed source.
     /// </summary>
     public void EnsureAutomaticUpdate(string targetVersion)
     {
@@ -157,8 +303,11 @@ public sealed class NativeRawDataStore : IDisposable
             return;
         }
 
+        if (!_configuration.CheckForDataUpdates && RequiredFilesExist(_variant))
+            return;
+
         EnsureVariantAutomaticUpdate(targetVersion, isFallback: false);
-        if (_configuration.UseFallbackVariant)
+        if (_configuration.UseFallbackVariant || _configuration.DownloadBothVariants)
             EnsureVariantAutomaticUpdate(targetVersion, isFallback: true);
     }
 
@@ -217,12 +366,19 @@ public sealed class NativeRawDataStore : IDisposable
                 installed.Length == 0 ? "(none)" : installed,
                 targetVersion);
 
-            var task = Task.Run(() => Download(targetVersion, latest: true, variant, installed));
+            var token = EnsureCts().Token;
+            var task = Task.Run(() => Download(targetVersion, latest: true, variant, installed, token), token);
             if (isFallback)
                 _fallbackDownload = task;
             else
                 _download = task;
         }
+    }
+
+    private CancellationTokenSource EnsureCts()
+    {
+        _cts ??= new CancellationTokenSource();
+        return _cts;
     }
 
     /// <summary>Applies finished downloads and loads locally placed archives.</summary>
@@ -257,8 +413,17 @@ public sealed class NativeRawDataStore : IDisposable
 
         RawLoad? result = null;
         RawLoad? fallbackResult = null;
+        CheckResult? checkResult = null;
         lock (_gate)
         {
+            if (_checkTask is { IsCompleted: true })
+            {
+                checkResult = _checkTask.IsCompletedSuccessfully
+                    ? _checkTask.Result
+                    : new CheckResult(false, string.Empty, _checkTask.Exception?.GetBaseException().Message ?? "check failed");
+                _checkTask = null;
+            }
+
             if (_download is { IsCompleted: true })
             {
                 result = _download.IsCompletedSuccessfully
@@ -274,6 +439,25 @@ public sealed class NativeRawDataStore : IDisposable
                     ? _fallbackDownload.Result
                     : new RawLoad(null, string.Empty, _fallbackDownload.Exception?.GetBaseException().Message ?? "download failed") { Variant = fbVariant };
                 _fallbackDownload = null;
+            }
+        }
+
+        if (checkResult is not null)
+        {
+            if (checkResult.Error is not null)
+            {
+                Volatile.Write(ref _error, checkResult.Error);
+                Volatile.Write(ref _status, $"Update check failed: {checkResult.Error}");
+            }
+            else
+            {
+                Volatile.Write(ref _hasUpdate, checkResult.HasUpdate);
+                Volatile.Write(ref _error, null);
+                Volatile.Write(ref _status, checkResult.HasUpdate
+                    ? $"New ixion data available ({checkResult.RemoteVersion})."
+                    : Version.Length > 0
+                        ? $"ixion data {Version} is up to date."
+                        : "Up to date check complete.");
             }
         }
 
@@ -301,7 +485,7 @@ public sealed class NativeRawDataStore : IDisposable
         if (Source is null && DateTime.UtcNow >= _nextLocalCheck)
         {
             _nextLocalCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-            if (IsInstalledFor(targetVersion, _variant))
+            if (RequiredFilesExist(_variant) && ReadInstalledVersion(_variant).Length > 0)
                 StartLocalLoad(_variant, isFallback: false);
         }
 
@@ -350,12 +534,14 @@ public sealed class NativeRawDataStore : IDisposable
         DisposeSource();
         Volatile.Write(ref _source, result.Source);
         Volatile.Write(ref _version, result.Version);
-        _error = null;
+        Volatile.Write(ref _error, null);
+        Volatile.Write(ref _hasUpdate, false);
         if (!result.LocalOnly)
         {
             _autoAttemptedForTarget = targetVersion + "|" + result.Version;
             _autoCheckedVersion = result.Version;
             _autoCheckedTarget = targetVersion;
+            Interlocked.Exchange(ref _reloadRequested, 1);
         }
         RefreshReadyStatus(targetVersion);
         _log.Info("Raw EXD: {Status}", _status);
@@ -390,6 +576,7 @@ public sealed class NativeRawDataStore : IDisposable
             _fallbackAutoAttemptedForTarget = targetVersion + "|" + result.Version;
             _fallbackAutoCheckedVersion = result.Version;
             _fallbackAutoCheckedTarget = targetVersion;
+            Interlocked.Exchange(ref _reloadRequested, 1);
         }
         RefreshReadyStatus(targetVersion);
         _log.Info("Raw EXD (fallback): {Version} is ready.", result.Version);
@@ -481,7 +668,12 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    private RawLoad Download(string targetVersion, bool latest, ChineseVariant variant, string installedVersion)
+    private RawLoad Download(
+        string targetVersion,
+        bool latest,
+        ChineseVariant variant,
+        string installedVersion,
+        CancellationToken cancellationToken)
     {
         var temporaryZip = Path.Combine(_directory, $"{variant}.zip");
         var temporaryRoot = Path.Combine(_directory, $"{variant}.tmp");
@@ -489,7 +681,7 @@ public sealed class NativeRawDataStore : IDisposable
         try
         {
             Directory.CreateDirectory(_directory);
-            var asset = FindAssetAsync(targetVersion, latest, variant).GetAwaiter().GetResult();
+            var asset = FindAssetAsync(targetVersion, latest, variant, cancellationToken).GetAwaiter().GetResult();
             if (asset is null)
                 return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.") { Auto = latest, Variant = variant };
 
@@ -501,18 +693,30 @@ public sealed class NativeRawDataStore : IDisposable
                 return new RawLoad(null, installedVersion, string.Empty) { NoChange = true, Variant = variant };
             }
 
-            _status = $"Downloading {asset.Name}...";
+            Volatile.Write(ref _status, $"Downloading {asset.Name}...");
             using (var response = _http.GetAsync(
                        asset.Url,
-                       HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+                       HttpCompletionOption.ResponseHeadersRead,
+                       cancellationToken).GetAwaiter().GetResult())
             {
                 response.EnsureSuccessStatusCode();
-                using var input = response.Content.ReadAsStream();
+                var totalBytes = response.Content.Headers.ContentLength ?? -1L;
+                using var input = response.Content.ReadAsStream(cancellationToken);
                 using var output = File.Create(temporaryZip);
-                input.CopyTo(output);
+                var buffer = new byte[81920];
+                long readTotal = 0;
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    output.Write(buffer, 0, read);
+                    readTotal += read;
+                    if (totalBytes > 0)
+                        Volatile.Write(ref _progress, Math.Clamp((float)readTotal / totalBytes, 0f, 0.95f));
+                }
             }
 
-            _status = "Extracting raw EXD files...";
+            Volatile.Write(ref _status, "Extracting raw EXD files...");
             var sourceVersion = Extract(temporaryZip, temporaryRoot);
 
             var root = VariantRoot(variant);
@@ -558,47 +762,126 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    private async Task<RawAsset?> FindAssetAsync(string targetVersion, bool latest, ChineseVariant variant)
+    private CheckResult CheckLatest(
+        string targetVersion,
+        ChineseVariant variant,
+        string installedVersion,
+        CancellationToken cancellationToken)
     {
-        using var response = await _http.GetAsync(ReleaseApi).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
+        try
+        {
+            var asset = FindAssetAsync(targetVersion, latest: true, variant, cancellationToken).GetAwaiter().GetResult();
+            if (asset is null)
+                return new CheckResult(false, string.Empty, "Could not resolve an ixion asset.");
 
+            var hasUpdate = installedVersion.Length == 0
+                            || !RequiredFilesExist(variant)
+                            || IsNewer(asset.Version, installedVersion);
+            return new CheckResult(hasUpdate, asset.Version, null);
+        }
+        catch (Exception ex)
+        {
+            return new CheckResult(false, string.Empty, ex.Message);
+        }
+    }
+
+    private async Task<RawAsset?> FindAssetAsync(
+        string targetVersion,
+        bool latest,
+        ChineseVariant variant,
+        CancellationToken cancellationToken)
+    {
         var prefix = variant == ChineseVariant.Traditional ? "userjoy-" : "sdo-";
         var wanted = prefix + targetVersion + ".zip";
-        RawAsset? latestAsset = null;
-        RawAsset? exact = null;
 
-        foreach (var release in document.RootElement.EnumerateArray())
+        var manifestAsset = await TryFindFromManifestAsync(variant, cancellationToken).ConfigureAwait(false);
+        if (manifestAsset is not null)
         {
-            if (!release.TryGetProperty("assets", out var assets))
-                continue;
-
-            foreach (var asset in assets.EnumerateArray())
-            {
-                var name = asset.GetProperty("name").GetString() ?? string.Empty;
-                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                    || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var version = name[prefix.Length..^4];
-                var url = asset.GetProperty("browser_download_url").GetString();
-                if (string.IsNullOrWhiteSpace(url))
-                    continue;
-
-                var candidate = new RawAsset(name, url, version);
-                latestAsset ??= candidate;
-                if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
-                    exact = candidate;
-            }
+            if (latest || string.Equals(manifestAsset.Version, targetVersion, StringComparison.OrdinalIgnoreCase))
+                return manifestAsset;
         }
 
-        // The releases API returns the newest release first, so the first matching asset is the
-        // latest source. Manual download prefers the exact target asset when one exists.
-        return latest ? latestAsset : exact ?? latestAsset;
+        try
+        {
+            using var response = await _http.GetAsync(ReleaseApi, cancellationToken).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            RawAsset? latestAsset = null;
+            RawAsset? exact = null;
+
+            foreach (var release in document.RootElement.EnumerateArray())
+            {
+                if (!release.TryGetProperty("assets", out var assets))
+                    continue;
+
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    var name = asset.GetProperty("name").GetString() ?? string.Empty;
+                    if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                        || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var version = name[prefix.Length..^4];
+                    var url = asset.GetProperty("browser_download_url").GetString();
+                    if (string.IsNullOrWhiteSpace(url))
+                        continue;
+
+                    var candidate = new RawAsset(name, url, version);
+                    latestAsset ??= candidate;
+                    if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
+                        exact = candidate;
+                }
+            }
+
+            return latest ? (latestAsset ?? manifestAsset) : (exact ?? latestAsset ?? manifestAsset);
+        }
+        catch (Exception) when (manifestAsset is not null)
+        {
+            return manifestAsset;
+        }
+    }
+
+    private async Task<RawAsset?> TryFindFromManifestAsync(ChineseVariant variant, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await _http.GetAsync(ManifestUrl, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            return ParseManifestAsset(stream, variant);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    internal static RawAsset? ParseManifestAsset(Stream stream, ChineseVariant variant)
+    {
+        using var document = JsonDocument.Parse(stream);
+        var root = document.RootElement;
+        var versionProp = variant == ChineseVariant.Traditional ? "tcVersion" : "cnVersion";
+        var urlProp = variant == ChineseVariant.Traditional ? "tcUrl" : "cnUrl";
+
+        if (!root.TryGetProperty(versionProp, out var verElem)
+            || !root.TryGetProperty(urlProp, out var urlElem))
+        {
+            return null;
+        }
+
+        var version = verElem.GetString();
+        var url = urlElem.GetString();
+        if (string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(url))
+            return null;
+
+        var prefix = variant == ChineseVariant.Traditional ? "userjoy-" : "sdo-";
+        return new RawAsset($"{prefix}{version}.zip", url, version);
     }
 
     private static string Extract(string zipPath, string directory)
@@ -757,7 +1040,9 @@ public sealed class NativeRawDataStore : IDisposable
                && string.Equals(sourceParts[1], targetParts[1], StringComparison.OrdinalIgnoreCase);
     }
 
-    private sealed record RawAsset(string Name, string Url, string Version);
+    internal sealed record RawAsset(string Name, string Url, string Version);
+
+    private sealed record CheckResult(bool HasUpdate, string RemoteVersion, string? Error);
 
     private sealed record RawLoad(NativeRawPageSource? Source, string Version, string Error)
     {

@@ -10,7 +10,6 @@ namespace Sinophone.Tests;
 public class NativePagePropertyTests
 {
     private static readonly int[] Offsets = [0, 4];
-    private static readonly int[] Columns = [0, 1];
 
     [Fact]
     public void PatchedPagesRoundTripEveryCell()
@@ -43,9 +42,9 @@ public class NativePagePropertyTests
 
             var page = NativeTestData.BuildExd(rows);
             var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, Offsets, [(100, 0)], 1));
-            var pack = NativeTestData.BuildPack("Sheet", Columns, values);
+            var rawStrings = NativeTestData.BuildRawStrings(values);
 
-            var result = ExdPageBuilder.Patch(page, schema, pack.Sheets["Sheet"]);
+            var result = ExdPageBuilder.PatchFromRawStrings(page, schema, rawStrings, null);
 
             Assert.True(result.Changed);
             var parsed = ExdFile.Parse(result.Data);
@@ -66,13 +65,10 @@ public class NativePagePropertyTests
         var page = NativeTestData.BuildExd(
             [(1u, NativeTestData.BuildPayload(8, [0], "hello"), 0)]);
         var schema = ExhSchema.Parse(NativeTestData.BuildExh(8, [0], [(1, 0)], 1));
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            [0],
-            new Dictionary<uint, string[]> { [1] = ["你好"] });
+        var rawStrings = NativeTestData.BuildRawStrings(new Dictionary<uint, string[]> { [1] = ["你好"] });
 
-        var once = ExdPageBuilder.Patch(page, schema, pack.Sheets["Sheet"]);
-        var twice = ExdPageBuilder.Patch(once.Data, schema, pack.Sheets["Sheet"]);
+        var once = ExdPageBuilder.PatchFromRawStrings(page, schema, rawStrings, null);
+        var twice = ExdPageBuilder.PatchFromRawStrings(once.Data, schema, rawStrings, null);
 
         Assert.False(twice.Changed);
         Assert.Equal(once.Data, twice.Data);

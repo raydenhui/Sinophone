@@ -1,13 +1,10 @@
 name: Data
 
-# Builds the translation artifacts from the datamining CSV dumps and publishes
-# them to the "data" release. The plugin downloads that release at runtime, so
-# users get updated translations without waiting for a plugin build.
+# Tracks thewakingsands/ixion releases and publishes manifest.json to the
+# "data" release so the plugin resolves the latest CN/TC SqPack download URLs
+# without hitting rate-limited GitHub API endpoints on startup.
 on:
   schedule:
-    # GitHub cron runs in UTC. 16:00 UTC is 00:00 in UTC+8. The check job below
-    # skips the build when none of the three dumps changed since the published
-    # release.
     - cron: "0 16 * * *"
   workflow_dispatch:
 
@@ -19,422 +16,96 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
-    name: Check for new datamining data
+  publish-manifest:
+    name: Update ixion manifest
     runs-on: ubuntu-latest
-    outputs:
-      changed: ${{ steps.compare.outputs.changed }}
 
     steps:
-      - name: Compare upstream commits
-        id: compare
+      - name: Resolve latest ixion assets and publish manifest
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          # This job has no checkout, so tell gh which repository to read.
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
-          # The dumps are not ours, so they cannot notify us. Ask each repository
-          # for its current commit instead. ls-remote needs no token and no API
-          # quota.
-          upstream() {
-            git ls-remote "https://github.com/$1" HEAD | cut -c1-12
+          mkdir -p out published
+          curl -fsSL -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/thewakingsands/ixion/releases?per_page=20" \
+            -o releases.json
+
+          python3 - <<'PY'
+          import datetime
+          import json
+          import sys
+
+          releases = json.load(open("releases.json", encoding="utf-8"))
+          cn = None
+          tc = None
+
+          for release in releases:
+              for asset in release.get("assets", []):
+                  name = asset.get("name", "")
+                  url = asset.get("browser_download_url", "")
+                  if not url or not name.endswith(".zip"):
+                      continue
+                  if cn is None and name.startswith("sdo-"):
+                      cn = (name[4:-4], url)
+                  elif tc is None and name.startswith("userjoy-"):
+                      tc = (name[8:-4], url)
+              if cn and tc:
+                  break
+
+          if not cn or not tc:
+              print("::error::Could not resolve both sdo-*.zip and userjoy-*.zip from thewakingsands/ixion.")
+              sys.exit(1)
+
+          manifest = {
+              "formatVersion": 2,
+              "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "cnVersion": cn[0],
+              "cnUrl": cn[1],
+              "tcVersion": tc[0],
+              "tcUrl": tc[1],
           }
 
-          cn=$(upstream thewakingsands/ffxiv-datamining-cn)
-          tc=$(upstream thewakingsands/ffxiv-datamining-tc)
-          en=$(upstream xivapi/ffxiv-datamining)
+          with open("out/manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
 
-          echo "Upstream: CN $cn TC $tc EN $en"
+          print(f"Resolved ixion: CN {cn[0]}, TC {tc[0]}")
+          PY
 
-          mkdir -p published
-          if ! gh release download data --pattern manifest.json --dir published --clobber 2>/dev/null; then
-            echo "There is no published data yet."
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+          if gh release download data --pattern manifest.json --dir published --clobber 2>/dev/null; then
+            changed=$(python3 - <<'PY'
+          import json
+          built = json.load(open("out/manifest.json", encoding="utf-8"))
+          pub = json.load(open("published/manifest.json", encoding="utf-8"))
+          same = (
+              pub.get("formatVersion") == built["formatVersion"]
+              and pub.get("cnVersion") == built["cnVersion"]
+              and pub.get("cnUrl") == built["cnUrl"]
+              and pub.get("tcVersion") == built["tcVersion"]
+              and pub.get("tcUrl") == built["tcUrl"]
+          )
+          print("false" if same else "true")
+          PY
+            )
+          else
+            changed="true"
+          fi
+
+          if [[ "$changed" != "true" ]]; then
+            echo "manifest.json is already up to date."
             exit 0
           fi
 
-          read -r published_cn published_tc published_en < <(
-            python3 - published/manifest.json <<'PY' | tr -d '\r'
-          import json
-          import sys
-
-          manifest = json.load(open(sys.argv[1], encoding="utf-8"))
-          print(
-              manifest.get("cnSourceCommit", ""),
-              manifest.get("tcSourceCommit", ""),
-              manifest.get("enSourceCommit", ""),
-          )
-          PY
-          )
-
-          echo "Published: CN ${published_cn:-none} TC ${published_tc:-none} EN ${published_en:-none}"
-
-          if [[ -n "$published_cn" && "$cn" == "$published_cn" \
-             && "$tc" == "$published_tc" && "$en" == "$published_en" ]]; then
-            echo "No upstream commit changed. Skipping the build."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "An upstream commit changed."
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  publish:
-    name: Build and publish translation data
-    needs: check
-    # A manual run always builds, so the workflow can still force a refresh.
-    if: github.event_name == 'workflow_dispatch' || needs.check.outputs.changed == 'true'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out
-        uses: actions/checkout@v4
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
-      - name: List sheets and scripts
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # The sheet list lives in the DataPrep tool. Ask it instead of keeping
-          # a second copy here that could drift.
-          mapfile -t sheets < <(
-            dotnet run --project tools/Sinophone.DataPrep -c Release -- --list-sheets \
-              | sed -n 's/^sheet://p'
-          )
-
-          if (( ${#sheets[@]} == 0 )); then
-            echo "::error::DataPrep reported no sheets."
-            exit 1
-          fi
-
-          printf '%s\n' "${sheets[@]}" > sheets.txt
-          echo "Sheets: ${sheets[*]}"
-
-          # Script folders live in the same repositories, so the list is kept in
-          # DataPrep too instead of being copied here.
-          mapfile -t scripts < <(
-            dotnet run --project tools/Sinophone.DataPrep -c Release -- --list-scripts \
-              | sed -n 's/^script://p'
-          )
-
-          if (( ${#scripts[@]} == 0 )); then
-            echo "::error::DataPrep reported no script folders."
-            exit 1
-          fi
-
-          printf '%s\n' "${scripts[@]}" > scripts.txt
-          echo "Script folders: ${scripts[*]}"
-
-          # Native page sheets are a separate list in the plugin. Add them to the
-          # download set so the native pack build has its CSVs.
-          mapfile -t native_sheets < <(
-            dotnet run --project tools/Sinophone.DataPrep -c Release -- --list-native-sheets \
-              | sed -n 's/^native-sheet://p'
-          )
-
-          if (( ${#native_sheets[@]} == 0 )); then
-            echo "::error::DataPrep reported no native sheets."
-            exit 1
-          fi
-
-          { printf '%s\n' "${sheets[@]}"; printf '%s\n' "${native_sheets[@]}"; } \
-            | sort -u > sheets.txt
-          echo "Native sheets: ${native_sheets[*]}"
-
-      - name: Download datamining CSVs
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mapfile -t sheets < sheets.txt
-
-          mkdir -p csv/cn csv/tc
-
-          for sheet in "${sheets[@]}"; do
-            curl -fsSL --retry 3 -o "csv/cn/$sheet.csv" \
-              "https://raw.githubusercontent.com/thewakingsands/ffxiv-datamining-cn/master/$sheet.csv" \
-              || echo "::warning::CN $sheet.csv is not available"
-            curl -fsSL --retry 3 -o "csv/tc/$sheet.csv" \
-              "https://raw.githubusercontent.com/thewakingsands/ffxiv-datamining-tc/master/$sheet.csv" \
-              || echo "::warning::TC $sheet.csv is not available"
-          done
-
-      - name: Download script dumps
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mapfile -t scripts < scripts.txt
-
-          # Sparse clones fetch only the script folders. Downloading thousands of
-          # files one by one would be slow and hit the raw file rate limit.
-          clone_dump() {
-            local url=$1
-            local destination=$2
-            local prefix=$3
-
-            rm -rf "$destination"
-            git clone --depth 1 --filter=blob:none --sparse "$url" "$destination"
-
-            local paths=()
-            for directory in "${scripts[@]}"; do
-              paths+=("${prefix}${directory}")
-            done
-
-            git -C "$destination" sparse-checkout set "${paths[@]}"
-          }
-
-          clone_dump https://github.com/thewakingsands/ffxiv-datamining-cn.git dumps/cn ""
-          clone_dump https://github.com/thewakingsands/ffxiv-datamining-tc.git dumps/tc ""
-          clone_dump https://github.com/xivapi/ffxiv-datamining.git dumps/en "csv/en/"
-
-      - name: Build artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cn_commit=$(git ls-remote https://github.com/thewakingsands/ffxiv-datamining-cn HEAD | cut -c1-12)
-          tc_commit=$(git ls-remote https://github.com/thewakingsands/ffxiv-datamining-tc HEAD | cut -c1-12)
-          en_commit=$(git ls-remote https://github.com/xivapi/ffxiv-datamining HEAD | cut -c1-12)
-
-          dotnet run --project tools/Sinophone.DataPrep -c Release -- \
-            --source csv/cn --language CN \
-            --script-source dumps/cn --en-source dumps/en/csv/en \
-            --output out/Sinophone.cn.json.gz --game-version "CN $cn_commit"
-
-          dotnet run --project tools/Sinophone.DataPrep -c Release -- \
-            --source csv/tc --language TC \
-            --script-source dumps/tc --en-source dumps/en/csv/en \
-            --output out/Sinophone.tc.json.gz --game-version "TC $tc_commit"
-
-          # Native pages are a separate download. Missing sheets in a dump are
-          # skipped by the preset.
-          dotnet run --project tools/Sinophone.DataPrep -c Release -- \
-            --native --source csv/cn --script-source dumps/cn --language CN --native-preset talk \
-            --output out/Sinophone.native.cn.json.gz --game-version "CN $cn_commit"
-
-          dotnet run --project tools/Sinophone.DataPrep -c Release -- \
-            --native --source csv/tc --script-source dumps/tc --language TC --native-preset talk \
-            --output out/Sinophone.native.tc.json.gz --game-version "TC $tc_commit"
-
-          echo "CN_COMMIT=$cn_commit" >> "$GITHUB_ENV"
-          echo "TC_COMMIT=$tc_commit" >> "$GITHUB_ENV"
-          echo "EN_COMMIT=$en_commit" >> "$GITHUB_ENV"
-
-      - name: Write manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cn_sha=$(sha256sum out/Sinophone.cn.json.gz | cut -d' ' -f1)
-          tc_sha=$(sha256sum out/Sinophone.tc.json.gz | cut -d' ' -f1)
-          native_cn_sha=$(sha256sum out/Sinophone.native.cn.json.gz | cut -d' ' -f1)
-          native_tc_sha=$(sha256sum out/Sinophone.native.tc.json.gz | cut -d' ' -f1)
-
-          python3 - "$cn_sha" "$tc_sha" "$native_cn_sha" "$native_tc_sha" <<'PY'
-          import datetime
-          import gzip
-          import hashlib
-          import json
-          import os
-          import sys
-
-          cn_sha, tc_sha, native_cn_sha, native_tc_sha = sys.argv[1:5]
-
-          def sheets_digest(path):
-              with gzip.open(path, "rt", encoding="utf-8") as file:
-                  artifact = json.load(file)
-
-              # The version must change only when the translation data changes.
-              # GeneratedAt and GameVersion change on every build, so leave them out.
-              # Scripts carry their own English text, so they are part of the data too.
-              payload = {
-                  "sheets": artifact["Sheets"],
-                  "scripts": artifact.get("Scripts", {}),
-              }
-              canonical = json.dumps(
-                  payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-              )
-              return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-          def native_digest(path):
-              with gzip.open(path, "rt", encoding="utf-8") as file:
-                  artifact = json.load(file)
-
-              # Native packs also carry GeneratedAt, so hash only the content.
-              canonical = json.dumps(
-                  artifact["Sheets"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
-              )
-              return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-          cn_digest = sheets_digest("out/Sinophone.cn.json.gz")
-          tc_digest = sheets_digest("out/Sinophone.tc.json.gz")
-          native_cn_digest = native_digest("out/Sinophone.native.cn.json.gz")
-          native_tc_digest = native_digest("out/Sinophone.native.tc.json.gz")
-          version = hashlib.sha256(
-              (cn_digest + tc_digest + native_cn_digest + native_tc_digest).encode("utf-8")
-          ).hexdigest()[:16]
-
-          manifest = {
-              "formatVersion": 1,
-              "version": version,
-              "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "cnSha256": cn_sha,
-              "tcSha256": tc_sha,
-              "nativeCnSha256": native_cn_sha,
-              "nativeTcSha256": native_tc_sha,
-              "cnSourceCommit": os.environ["CN_COMMIT"],
-              "tcSourceCommit": os.environ["TC_COMMIT"],
-              "enSourceCommit": os.environ["EN_COMMIT"],
-          }
-
-          with open("out/manifest.json", "w", encoding="utf-8") as file:
-              json.dump(manifest, file, indent=2)
-              file.write("\n")
-
-          print(f"version {version}")
-          PY
-
-      - name: Compare with the published data
-        id: compare
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          published=""
-          mkdir -p published
-          if gh release download data --pattern manifest.json --dir published --clobber 2>/dev/null; then
-            published=$(python3 -c "import json; print(json.load(open('published/manifest.json')).get('version', ''))")
-          fi
-
-          built=$(python3 -c "import json; print(json.load(open('out/manifest.json'))['version'])")
-          echo "Published version: ${published:-none}"
-          echo "Built version:     $built"
-
-          if [[ -n "$published" && "$published" == "$built" ]]; then
-            echo "The translation data has not changed. Skipping the upload."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish data release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DATA_CHANGED: ${{ steps.compare.outputs.changed }}
-        run: |
-          set -euo pipefail
-
-          # Record the source commits even when the built data did not change.
-          # Without this, the daily check sees the same moved commit every day
-          # and rebuilds forever. The version is the content hash, so an
-          # unchanged version never makes a client download the data files.
-          # A rebuild of unchanged data produces different bytes (the artifact carries its
-          # generation time), so its checksums do not describe the files that are published.
-          # Keep the published checksums in that case, or every client rejects the download.
-          if [[ "$DATA_CHANGED" != "true" ]]; then
-            published_cn=$(python3 -c "import json; print(json.load(open('published/manifest.json')).get('cnSha256', ''))")
-            published_tc=$(python3 -c "import json; print(json.load(open('published/manifest.json')).get('tcSha256', ''))")
-
-            if [[ -n "$published_cn" && -n "$published_tc" ]]; then
-              python3 - <<'PY'
-          import json
-
-          built = json.load(open("out/manifest.json", encoding="utf-8"))
-          published = json.load(open("published/manifest.json", encoding="utf-8"))
-
-          # The content is the same, so the version and the checksums of the files on the
-          # release stay as they are. Only the source commits are new.
-          for field in ("version", "formatVersion", "cnSha256", "tcSha256", "nativeCnSha256", "nativeTcSha256"):
-              if field in published:
-                  built[field] = published[field]
-
-          with open("out/manifest.json", "w", encoding="utf-8") as file:
-              json.dump(built, file, indent=2)
-              file.write("\n")
-          PY
-            else
-              echo "The published manifest has no checksums; publishing the data files too."
-              DATA_CHANGED=true
-            fi
-          fi
-
-          if [[ "$DATA_CHANGED" == "true" ]]; then
-            assets=(
-              out/manifest.json
-              out/Sinophone.cn.json.gz
-              out/Sinophone.tc.json.gz
-              out/Sinophone.native.cn.json.gz
-              out/Sinophone.native.tc.json.gz
-            )
-          else
-            assets=(out/manifest.json)
-          fi
-
           if gh release view data >/dev/null 2>&1; then
-            gh release upload data "${assets[@]}" --clobber
+            gh release upload data out/manifest.json --clobber
           else
             gh release create data \
               --title "Translation data" \
-              --notes "Generated translation data for the Sinophone plugin. Downloaded by the plugin at runtime." \
+              --notes "ixion data manifest for Sinophone. Resolved automatically." \
               --latest=false \
-              "${assets[@]}"
+              out/manifest.json
           fi
-
-      - name: Verify the published data
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          # Read through the API, not the download URL: the CDN can serve a cached copy and
-          # hide a mismatch for a few minutes.
-          mkdir -p verify
-          gh release download data --pattern manifest.json --dir verify --clobber
-          gh release download data --pattern "Sinophone.*.json.gz" --dir verify --clobber
-
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import sys
-
-          manifest = json.load(open("verify/manifest.json", encoding="utf-8"))
-          failed = False
-
-          for name, field in (
-              ("Sinophone.cn.json.gz", "cnSha256"),
-              ("Sinophone.tc.json.gz", "tcSha256"),
-          ):
-              expected = manifest.get(field, "")
-              actual = hashlib.sha256(open(f"verify/{name}", "rb").read()).hexdigest()
-
-              if expected != actual:
-                  print(f"::error::{name} does not match the manifest ({expected} != {actual}).")
-                  failed = True
-
-          if failed:
-              sys.exit(1)
-
-          print("The published manifest matches the published data files.")
-          PY
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: translation-data
-          path: |
-            out/manifest.json
-            out/Sinophone.cn.json.gz
-            out/Sinophone.tc.json.gz
-          retention-days: 14

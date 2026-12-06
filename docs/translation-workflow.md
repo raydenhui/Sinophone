@@ -10,21 +10,21 @@ Sinophone translates the client's text (English, Japanese, German, or French) us
 
 ```mermaid
 flowchart LR
-    subgraph Offline["Offline Data Pipeline"]
-        CSV["CN / TC / EN CSVs and Script Dumps"]
-        DP["Sinophone.DataPrep"]
-        GZ["Sinophone.cn.json.gz / Sinophone.tc.json.gz"]
-        CSV --> DP --> GZ
+    subgraph Source["Upstream Source & Manifest"]
+        IXION["ixion Releases (sdo / userjoy SqPacks)"]
+        MANIFEST["data/manifest.json"]
+        IXION --> MANIFEST
     end
 
     subgraph Startup["Startup & Background Updates"]
-        UPD["TranslationDataUpdater"]
+        RAW["NativeRawDataStore"]
+        LOADER["RawExdTranslationLoader"]
         CACHE["TranslationStoreCache (Sinophone.index.bin)"]
         EXT["SheetExtraction (4 ms/frame slices)"]
         STORE["TranslationStore"]
         FONT["FontManager (Async ImGui Atlas)"]
-        GZ --> UPD --> CACHE
-        UPD --> EXT --> STORE
+        MANIFEST --> RAW --> LOADER --> EXT --> STORE
+        RAW --> CACHE
         CACHE --> STORE
     end
 
@@ -64,22 +64,21 @@ flowchart LR
 
 ## Data preparation, loading, and caching
 
-### 1. Offline build (`Sinophone.DataPrep`)
+### 1. Single source: ixion raw EXDs (`RawExdTranslationLoader`, `SeStringTextConverter`)
 
-`tools/Sinophone.DataPrep` reads datamining CSV dumps and produces gzipped JSON (`TranslationArtifact`, format version 2):
+`RawExdTranslationLoader` reads localized text directly from installed ixion `0a0000` SqPack files (`NativeRawPageSource`) without an offline CSV or JSON step:
 
-- **Sheets (`Program.cs`)**: Reads named columns (or fixed positional columns for unnamed sheets such as `NpcYell`, `SnipeTalk`, `GimmickTalk`, `Addon`, etc.) into `Sheets[sheetName][rowId][fieldName] = string[]`. Empty slots are kept as empty strings so indices stay aligned with live Lumina sheets.
-- **Scripts (`ScriptDump.cs`)**: Reads 14 script folders (`content`, `custom`, `cut_scene`, `dungeon`, `guild_order`, `leve`, `opening`, `quest`, `raid`, `shop`, `story`, `system`, `transport`, `warp`). It pairs localized CN/TC lines with English lines by `TEXT_...` key and keeps each row's sheet name and row id. In `quest/`, it drops `_SEQ_`, `_TODO_`, and `_QIB_` keys (journal/objectives/unused) while keeping `_SYSTEM_` keys used in dialogue.
+- **Configured sheets (`SheetSpecs`)**: Reads the 33 sheets matching `SheetCatalog` by binary `ExhSchema` string column slot (`Warp` slot 1 `Question`, `Item` slot 3 `Name`, `Addon` macro templates via `SeStringTextConverter.ToAddonMacroTemplate`, etc.).
+- **Scripts (`LoadScriptSheets`)**: Scans all sheets matching `NativeSheetCatalog.IsScriptSheet` (`content`, `custom`, `cut_scene`, `dungeon`, `guild_order`, `leve`, `opening`, `quest`, `raid`, `shop`, `story`, `system`, `transport`, `warp`) and pairs each localized row with the live client's `GameData.GetFile` script EXD by `TEXT_...` key (with row-id fallback). In `quest/`, it skips `_SEQ_`, `_TODO_`, and `_QIB_` rows while keeping `_SYSTEM_` lines used in dialogue. Multi-branch client `SeString` payloads emit all variants and wildcard templates (`ScriptTextTemplate`).
 
-### 2. Runtime updates (`TranslationDataUpdater`)
+### 2. Runtime updates (`NativeRawDataStore`)
 
-At startup (if `CheckForDataUpdates` is enabled or no data exists and the assembly has no embedded copy), `TranslationDataUpdater`:
+At startup (when `CheckForDataUpdates` is enabled or required files are missing), `NativeRawDataStore`:
 
-1. Fetches `manifest.json` from the `data` GitHub release.
-2. Compares `manifest.Version` (a content hash) with `Configuration.LastDataVersion` and per-variant flags (`HasSimplifiedData`, `HasTraditionalData`).
-3. Downloads needed `.json.gz` files to `<file>.download`, verifies SHA-256 checksum, gzip decompression, a supported `FormatVersion` (1, the published data before script row ids, or 2, what DataPrep writes now), and `Sheets.Count > 0`.
-4. Atomically moves valid files into the plugin config directory and sets `_reloadRequested`.
-5. `Plugin.OnTick` consumes `_reloadRequested` on the game thread and triggers a background store reload while the existing store keeps serving.
+1. Checks `manifest.json` on Sinophone's `data` release (falling back to the `thewakingsands/ixion` GitHub Releases API if unavailable) for `cnVersion`/`cnUrl` (`sdo-*.zip`) and `tcVersion`/`tcUrl` (`userjoy-*.zip`).
+2. Compares remote version strings against the installed `version.txt`.
+3. Downloads needed archives to a temporary zip and `.tmp` directory, validates `ffxivgame.ver`, atomically swaps them into `<config>/native/raw/{cn,tc}/`, and sets `_reloadRequested`.
+4. `Plugin.OnTick` consumes `_reloadRequested` on the game thread and triggers a background reload of `TranslationStore`, `NativeSurfaceLookup`, and `NativePageService` while existing translations keep serving.
 
 ### 3. Startup load & index caching (`Plugin`, `TranslationStore`, `TranslationStoreCache`)
 
@@ -513,7 +512,7 @@ flowchart TD
 
 ### 8. Actions/Status & Place Names (Compatible native)
 
-When **Action & status names**, **Action descriptions**, or **Place names** uses **Compatible native (plugin-safe)** (`InGameText`), `Plugin.AdvanceSurfaceLookup` builds a `NativeSurfaceLookup` snapshot off the game thread from `NativePackStore` (`Action`, `ActionTransient`, `Trait`, `MainCommand`, `Status`, `PlaceName`, `Aetheryte`) plus installed raw EXD tables in `NativeRawDataStore` (`GeneralAction`, `BuddyAction`, `PetAction`, `TraitTransient`, `CraftAction`, `ExtraCommand`, `CompanyAction`, `BgcArmyAction`, `BgcArmyActionTransient`, `Perform`, `PerformTransient`, `ActionComboRoute`, `ActionComboRouteTransient`, `AozActionTransient`, `PvPSelectTrait`, `PvPSelectTraitTransient`, and `MKDTrait`). `ActionNameByText` registers player actions and UI action sheets before non-player monster actions, and keeps `MainCommand` labels out so window titles such as `Actions & Traits` are not rewritten on the Actions surface.
+When **Action & status names**, **Action descriptions**, or **Place names** uses **Compatible native (plugin-safe)** (`InGameText`), `Plugin.AdvanceSurfaceLookup` builds a `NativeSurfaceLookup` snapshot off the game thread directly from installed raw EXD tables in `NativeRawDataStore` (`Action`, `ActionTransient`, `Trait`, `MainCommand`, `Status`, `PlaceName`, `Aetheryte`, `GeneralAction`, `BuddyAction`, `PetAction`, `TraitTransient`, `CraftAction`, `ExtraCommand`, `CompanyAction`, `BgcArmyAction`, `BgcArmyActionTransient`, `Perform`, `PerformTransient`, `ActionComboRoute`, `ActionComboRouteTransient`, `AozActionTransient`, `PvPSelectTrait`, `PvPSelectTraitTransient`, and `MKDTrait`) paired with the live client's sheets. `ActionNameByText` registers player actions and UI action sheets before non-player monster actions, and keeps `MainCommand` labels out so window titles such as `Actions & Traits` are not rewritten on the Actions surface.
 
 `ActionStatusHandler` scopes `ActionMenu` scanning to `ContentsContainer` / `ActionContentsContainer` (skipping the title bar and sidebar), matches `ActionDetail` strictly by `HoveredAction.DetailKind` (`GeneralAction` checks `BaseActionId` before `ActionId`; `BuddyOrder` resolves `BuddyAction`; unknown `DetailKind` values are left English), evaluates job/level conditionals with `ActionDescriptionEvaluator` against live state, and fits multi-line descriptions in `DrawNodeSwapper` by stepping font size down to `10` and falling back to collapsed line breaks (`SeStringCompact.CollapseNewLines`) when needed so tooltips do not overflow below their panel frame. Both `ActionStatusHandler` and `PlaceNameHandler` (`AreaMap`, `_NaviMap`, `_LocationTitle`, `_LocationTitleShort`, `_DTR`, `Teleport`) preserve inline SeString icon macros and PUA glyphs (`TryResolvePlaceNameSeString`), verify on `PreDraw` with zero-allocation byte-span comparison, and restore original English on hide, close, disable, or dispose.
 

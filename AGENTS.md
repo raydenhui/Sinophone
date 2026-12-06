@@ -12,13 +12,13 @@ Chinese game data, then matches English text read from the game against it.
 
 Three ideas explain the whole plugin:
 
-1. **Data is built ahead of time.** `tools/Sinophone.DataPrep` turns datamining CSV files into
-   gzipped JSON. The plugin downloads those files on first load; a build that finds them on disk
-   embeds them as a fallback.
-2. **English text is the key.** At load, the plugin reads each row of the live game sheets and
-   maps the English text to the Chinese text. Lookup is a dictionary hit at runtime. The finished
-   index is cached as `Sinophone.index.bin`, so a later start reads that file instead of indexing
-   again.
+1. **Data comes from `ixion`.** `NativeRawDataStore` downloads the official CN/TC `0a0000` SqPack
+   archives published by `thewakingsands/ixion` (using `manifest.json` on the `data` release first
+   and the GitHub API as a fallback). No offline CSV/JSON artifacts are built or embedded.
+2. **English text is the key.** At load, `RawExdTranslationLoader` reads the ixion SqPack sheets
+   and pairs script sheets with the live client's `GameData` script files, then `TranslationStore`
+   maps the live English text to Chinese. The finished index is cached as `Sinophone.index.bin`, so
+   a later start reads that file instead of indexing again.
 3. **The game cannot draw Chinese.** Its fonts have no CJK glyphs, so the plugin draws the
    translation in its own ImGui window and loads a separate CJK font. A font mod (or, in a dev
    build, a pack the plugin adds itself) replaces the game's font files and makes the game itself
@@ -33,9 +33,10 @@ from a mostly-off install. Release builds keep the off defaults.
 
 ## Architecture
 
-The plugin is a data pipeline plus a runtime lookup plus addon handlers. DataPrep builds
-gzipped artifacts from game dumps; `TranslationStore` indexes them; handlers feed the
-overlay or the native text writer.
+The plugin is a single-source `ixion` data pipeline plus a runtime lookup plus addon handlers.
+`NativeRawDataStore` keeps local CN/TC SqPack archives current; `RawExdTranslationLoader` and
+`SeStringTextConverter` extract `TranslationArtifact` rows; `TranslationStore` indexes them; handlers
+and `NativeSurfaceLookup` feed the overlay or native text/page modes.
 
 `TranslationStore` is a facade over four indexes: `DialogueTextIndex` for exact dialogue
 text, `ScriptIndex` for script keys and shared-key candidates, `AddonIndex` for prompts and
@@ -113,20 +114,11 @@ pwsh -File scripts/Test-Coverage.ps1
 # Download Dalamud libraries if you do not have a game install
 pwsh -File scripts/Get-DalamudLib.ps1
 
-# Build the CN and TC artifacts from the datamining dumps
-pwsh -File scripts/New-TranslationData.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv> -GameVersion <patch>
-
-# Build the native page packs for one sheet (alpha)
-pwsh -File scripts/New-NativePack.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -Preset talk -OutputDirectory <dir> -GameVersion <patch>
-
 # Build a CJK font pack locally (needs FontEditor and Source Han Sans)
 pwsh -File tools/fontpack/Build-FontPack.ps1 -FontEditor <FontEditor.exe> -Preset tools/fontpack/SinophoneCJK-SC.json -Output <dir>/SinophoneCJK-SC.ttmp2
 
 # Check a built CJK font pack (needs DALAMUD_HOME)
 pwsh -File scripts/Test-FontPack.ps1 -Path <dir>/SinophoneCJK-SC.ttmp2
-
-# Regenerate the test fixture (rarely needed)
-pwsh -File scripts/Update-TestFixture.ps1 -CnSource <cn-csv> -TcSource <tc-csv> -EnSource <en-csv>
 
 # Regenerate the simplified/traditional conversion tables from OpenCC
 pwsh -File scripts/New-ConversionData.ps1
@@ -140,26 +132,7 @@ The underlying commands, if you need to run one step by hand:
 ```sh
 dotnet build Sinophone.sln -c Release
 dotnet test Sinophone.sln -c Release
-
-dotnet run --project tools/Sinophone.DataPrep -- \
-  --source <csv-dir> --language CN \
-  --script-source <cn-dump-root> --en-source <en-dump-root> \
-  --output src/Sinophone/Resources/Sinophone.cn.json.gz --game-version <patch>
-
-dotnet run --project tools/Sinophone.DataPrep -- \
-  --native --source <csv-dir> --language CN \
-  --native-preset talk \
-  --output <dir>/Sinophone.native.cn.json.gz --game-version <patch>
-
-# Print the sheet and script folder names the tool expects (the data workflow uses these)
-dotnet run --project tools/Sinophone.DataPrep -- --list-sheets
-dotnet run --project tools/Sinophone.DataPrep -- --list-scripts
-dotnet run --project tools/Sinophone.DataPrep -- --list-native-sheets
 ```
-
-The plugin finds artifacts by filename suffix (`Sinophone.cn.json.gz`, `Sinophone.tc.json.gz`).
-Do not rename them. `Build.ps1` fails when no artifacts exist, because a plugin built without
-them compiles fine and translates nothing.
 
 `Deploy-DevPlugin.ps1` runs the build itself. Do not run `Build.ps1 -Configuration Debug` before
 it: that writes the linked DLL twice and the game reloads the dev plugin twice. Deploy once when

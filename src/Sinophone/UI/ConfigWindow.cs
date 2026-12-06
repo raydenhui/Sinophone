@@ -47,7 +47,6 @@ public sealed partial class ConfigWindow : Window
     private readonly Action _applySettings;
     private readonly Action<bool> _showPreview;
     private readonly Func<string> _statusText;
-    private readonly TranslationDataUpdater _dataUpdater;
     private readonly Func<string> _dataSourceText;
     private readonly Func<string> _aboutText;
     private readonly FontReplacementService _fontReplacement;
@@ -82,7 +81,6 @@ public sealed partial class ConfigWindow : Window
         Action applySettings,
         Action<bool> showPreview,
         Func<string> statusText,
-        TranslationDataUpdater dataUpdater,
         Func<string> dataSourceText,
         Func<string> aboutText,
         FontReplacementService fontReplacement,
@@ -94,7 +92,7 @@ public sealed partial class ConfigWindow : Window
         NativePageProbe nativePageProbe,
         HarnessHost? harnessHost,
         IObjectTable objectTable)
-        : this(configuration, text, fontManager, applySettings, showPreview, statusText, dataUpdater,
+        : this(configuration, text, fontManager, applySettings, showPreview, statusText,
             dataSourceText, aboutText, fontReplacement, nativePageService, openFirstRun)
     {
         _nativeProbe = nativeProbe;
@@ -113,7 +111,6 @@ public sealed partial class ConfigWindow : Window
         Action applySettings,
         Action<bool> showPreview,
         Func<string> statusText,
-        TranslationDataUpdater dataUpdater,
         Func<string> dataSourceText,
         Func<string> aboutText,
         FontReplacementService fontReplacement,
@@ -127,7 +124,6 @@ public sealed partial class ConfigWindow : Window
         _applySettings = applySettings;
         _showPreview = showPreview;
         _statusText = statusText;
-        _dataUpdater = dataUpdater;
         _dataSourceText = dataSourceText;
         _aboutText = aboutText;
         _fontReplacement = fontReplacement;
@@ -707,10 +703,13 @@ public sealed partial class ConfigWindow : Window
     private void DrawDataTab()
     {
         var text = Text;
+        var raw = _nativePageService.RawStore;
+        var targetVersion = _nativePageService.TargetGameVersion;
 
         DrawCard("dataArtifacts", text.TabData, () =>
         {
             ImGui.TextWrapped(_dataSourceText());
+            ImGui.TextDisabled(text.NativeRawHint);
             ImGui.Spacing();
 
             Checkbox(text.DataDownloadOnLoad, _configuration.CheckForDataUpdates,
@@ -721,35 +720,45 @@ public sealed partial class ConfigWindow : Window
                 v => _configuration.DownloadBothVariants = v);
             HelpMarker(text.DataDownloadBothHint);
 
-            ImGui.Spacing();
-            var state = _dataUpdater.State;
+            var cnVersion = raw.VersionFor(ChineseVariant.Simplified);
+            var tcVersion = raw.VersionFor(ChineseVariant.Traditional);
+            if (cnVersion.Length > 0)
+                ImGui.TextDisabled($"CN: {cnVersion}");
+            if (tcVersion.Length > 0)
+                ImGui.TextDisabled($"TC: {tcVersion}");
 
-            if (state.IsBusy)
+            ImGui.Spacing();
+            if (raw.IsBusy)
             {
                 if (ImGui.Button(text.Cancel))
-                    _dataUpdater.Cancel();
+                    raw.Cancel();
+                ImGui.ProgressBar(raw.Progress, new Vector2(-1f, 0f));
             }
             else
             {
-                if (ImGui.Button(state.HasUpdate ? text.DownloadUpdate : text.DownloadOrUpdate))
-                    _dataUpdater.StartUpdate();
+                if (ImGui.Button(raw.HasUpdate ? text.DownloadUpdate : text.DownloadOrUpdate))
+                    raw.StartDownload(targetVersion);
 
                 ImGui.SameLine();
                 if (ImGui.Button(text.CheckForUpdates))
-                    _dataUpdater.StartCheck();
+                    raw.StartCheck(targetVersion);
+
+                if (cnVersion.Length > 0 || tcVersion.Length > 0)
+                {
+                    ImGui.SameLine();
+                    if (ImGui.Button(text.NativeRawClear))
+                        raw.Clear();
+                }
             }
 
-            if (state.IsBusy)
-                ImGui.ProgressBar(state.Progress, new Vector2(-1f, 0f));
-
-            if (!string.IsNullOrEmpty(state.Status))
+            if (!string.IsNullOrEmpty(raw.Status))
             {
                 ImGui.Spacing();
-                ImGui.TextWrapped(state.Status);
+                ImGui.TextWrapped(raw.Status);
             }
 
-            if (!string.IsNullOrEmpty(state.LastError))
-                ImGui.TextColored(ErrorColor, state.LastError);
+            if (!string.IsNullOrEmpty(raw.Error))
+                ImGui.TextColored(ErrorColor, raw.Error);
         }, FontAwesomeIcon.Database);
 
         ImGui.Spacing();

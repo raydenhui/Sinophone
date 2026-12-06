@@ -58,6 +58,12 @@ public sealed class ScriptEntry
     /// <summary>The English text the game shows. This is the lookup key.</summary>
     public string English { get; set; } = string.Empty;
 
+    /// <summary>All English branch strings extracted from a live SeString, when more than one exists.</summary>
+    public string[]? EnglishVariants { get; set; }
+
+    /// <summary>Match template built from dynamic spans (conditionals, placeholders) in the live script SeString.</summary>
+    public string? Template { get; set; }
+
     /// <summary>The translated text to draw in the overlay.</summary>
     public string Text { get; set; } = string.Empty;
 }

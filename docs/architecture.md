@@ -30,7 +30,8 @@ src/Sinophone/
     KanaText.cs             Prefers a localised row over one the dumps left in Japanese.
     IndexCacheFormat.cs     The primitives each index writes into the cache.
     SheetExtraction.cs      English sheet text read in slices; parsed artifacts awaiting indexing.
-    TranslationDataUpdater.cs Downloads published artifacts into the plugin config directory.
+    SeStringTextConverter.cs Converts binary SqPack SeStrings to store text and Addon macros.
+    RawExdTranslationLoader.cs Builds TranslationArtifacts directly from ixion raw EXD archives.
     SheetCatalog.cs         Which game sheets to index and how to read each one.
     MacroNormalizer.cs      Text cleanup for matching and for display.
     ConditionalText.cs      Picks a branch when the CN/TC text carries <If> tags.
@@ -92,24 +93,19 @@ src/Sinophone/
     FontManager.cs        CJK font loading and font atlas rebuilds.
   NativeUi/
     NativePageService.cs  Prepares and serves page caches; owns the file redirect.
-    NativePackStore.cs    Loads the selected and fallback native packs.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
-    NativeSheetFilter.cs  Keeps only the columns a native sheet rule owns.
     NativeSurfaceLookup.cs Background-built lookup maps for compatible native Action/Status and PlaceName handlers.
     NativeUiPolicy.cs     Page requests, runtime claims, and sheet rules.
     GameFileRedirectHook.cs Points the game's file reader at prepared pages.
-tools/Sinophone.DataPrep/
-  Program.cs              CSV -> gzipped JSON converter.
-  ScriptDump.cs           Reads the script dumps under custom/, cut_scene/, and the rest.
 ```
 
 Data flow, in order:
 
 ```
-CSV dump --(DataPrep)--> Sinophone.<lang>.json.gz --(embedded or data release)--> TranslationStore
+ixion SqPack (sdo / userjoy) --(NativeRawDataStore)--> local raw EXDs
+raw EXDs + live client scripts --(RawExdTranslationLoader + SeStringTextConverter)--> TranslationArtifact
 live game sheet row --(SheetCatalog)--> client-language text --(MacroNormalizer)--> dictionary key
-script dump --(DataPrep)--> Scripts section (key, sheet, row id, English + translation) --(TranslationStore)--> dictionary key
 Talk addon event --(TalkEventReader)--> event row id / Lua text key and row id --(TranslationStore)--> Chinese
 Talk addon event --(TalkHandler)--> client-language text + name --(TranslationStore)--> Chinese (fallback)
 Chinese --(ChineseConverter)--> converted Chinese, when the setting is on
@@ -438,8 +434,8 @@ event scripts, the handler also collects the active Lua handler's `LuaKey` and t
 script keys the dialog exposes, and the store keeps candidates from the same script.
 
 An `Addon` prompt can hold a runtime value, such as the gil amount in the retainer menu. The store
-matches those rows as templates: the live line fills the wildcards. DataPrep also converts the
-Chinese row to the macro string Lumina parses, and the handler evaluates it with the captured
+matches those rows as templates: the live line fills the wildcards. `SeStringTextConverter.ToAddonMacroTemplate` also reads the
+Chinese binary SeString as a Lumina macro string, and the handler evaluates it with the captured
 values. `Format` and `ZeroPaddedValue` keep the value the live line showed, including thousands
 separators, so the Chinese prompt shows the real amount. The client draws a name from another
 sheet with `EnNoun`, which the template builder treats as a wildcard like `Sheet`.
@@ -729,107 +725,24 @@ Native mode moves the English name to a second line when both names are too wide
 
 ### Runtime data updates
 
-The plugin reads artifacts from its config directory first and falls back to the copies embedded in
-the assembly. `TranslationDataUpdater` fills that directory from the `data` GitHub release, which
-`.github/workflows/data.yml` rebuilds from the datamining CSVs. The workflow runs once a day at
-00:00 UTC+8 and starts the build only when the CN, TC, or English dump commit moved since the
-published manifest, so an unchanged day costs a few seconds.
+The plugin uses `thewakingsands/ixion` raw EXD archives (`0a0000` SqPack files) as its single data source for overlay lookup, compatible native lookups, and Full Native game pages. `NativeRawDataStore` downloads and updates them under `<config>/native/raw/{cn,tc}/`.
 
-A release build carries no embedded artifacts, because they are about 60 MB and not committed. A
-fresh install therefore has no data until the first download. `Plugin.Initialize` starts
-`StartUpdate` when no data file exists and the build has no embedded copy, and also on later loads
-while **Download data updates on load** is on. The updater compares the published version with the
-installed one, so a load with current data does one manifest request and no download. A download
-runs in the background; the store already in memory keeps serving until the new data is indexed.
+`.github/workflows/data.yml` runs daily at 00:00 UTC+8, checks the latest `sdo-*.zip` (CN) and `userjoy-*.zip` (TC) assets in `thewakingsands/ixion`, and updates `manifest.json` on Sinophone's `data` release whenever a version or asset URL changes.
 
-- The release is tagged `data` and holds `manifest.json`, `Sinophone.cn.json.gz`, and
-  `Sinophone.tc.json.gz`. The base URL is hardcoded in `TranslationDataUpdater`; renaming the
-  repository breaks every installed copy.
-- The manifest `version` is a hash of the translated sheets and script lines, not a date.
-  `GeneratedAt` and `GameVersion` are left out, because they change on every build. The data
-  workflow compares the new version with the published one. When they match it replaces only the
-  manifest, which records the source commits, and leaves the data files alone, so clients do not
-  download again. That path keeps the **published checksums**: a rebuild produces different bytes
-  even when the content hash matches, because the artifact carries its generation time, so a freshly
-  built manifest would describe files that were never uploaded and every client would reject the
-  download. A verification step reads the manifest and the data files back through the API and fails
-  the job when a checksum disagrees. `Configuration.LastDataVersion` records what is installed.
-- `Scripts` is optional. Old readers ignore it, and a missing section means no script lines.
-  The artifact format version is 2; the updater still accepts version 1 artifacts published
-  before script row ids.
-- Both variants are downloaded by default. Turning off **Download both language variants**
-  downloads only the selected one, which keeps an update small; the fallback then has no other
-  data to read. `HasSimplifiedData` and `HasTraditionalData` say which files match
-  `LastDataVersion`, and `OpenData` ignores a file without the matching flag, so a file left over
-  from an older version is never mixed with current data.
-- Loading the second variant is opt-in (`UseFallbackVariant`, off by default). Indexing both roughly
-  doubles load time and memory, and the other variant only fills a few lines: with Traditional
-  selected, the Simplified artifact adds 6 script lines the Traditional dump lacks. Keep the default
-  off and let users trade startup time for those lines.
-- `manifest.json` has an optional checksum per artifact. Downloads go to a `.download` temp file and
-  are only moved into place after the gzip, artifact format version, and sheet count are validated.
-  Keep that order: a partial file must never replace working data.
-- A completed download only raises a flag. `Plugin.OnTick` rebuilds the store on the game thread.
-  Do not touch windows, fonts, or Lumina sheets from the updater's worker task.
-- A load is split so no step runs in one frame. `TranslationStore.Parse` reads and deserializes the
-  artifacts on a worker task. `SheetExtraction` then reads the live Lumina sheets from
-  `Plugin.OnTick` in slices of about 4 ms per frame, because Dalamud forbids sheet reads off the
-  game thread. `TranslationStore.Build` indexes the extracted English text on a worker task, and
-  `Plugin` swaps the store in only after it and the CJK font atlas are ready. Measured on
-  2026-11-01 data: parse is about 1.1 s, the sheet reads are about 0.4 s in total, and indexing
-  about 1 s with one variant. Do not move the sheet reads into the worker task; that breaks the
-  rule above.
-- The finished index is cached in `Sinophone.index.bin` in the config directory, including the script
-  lines that share one English key, so the speaker and cutscene steps still work on a cache hit. The
-  next load reads
-  that file instead of parsing the artifact, reading the live sheets, and indexing. Each index
-  writes its own part of the cache next to the collections it describes; `TranslationStoreCache`
-  writes only the facade's own tables, styles, and sheet slots. The private cache format version
-  is bumped when a part's shape changes. A cache is used
-  only when its key matches: variant, fallback setting, conversion, game data version, the identity
-  of each artifact (file size and write time, or a SHA-256 of the embedded copy's bytes), and
-  `TranslationStore.IndexFormatVersion`. The format version is bumped by hand when the index
-  entries change, because the assembly identity changes on every build and would throw the cache
-  away after every plugin update.
-  The key leaves out the player because conditional and `ObjectParameter` lines are resolved on
-  each lookup. A miss is not an error: the store is rebuilt and the cache replaced.
-- Only one parse may be in flight. A settings change or a new data file replaces the pending task,
-  so an older result is dropped before it is built. `Dispose` drops it too.
-- If a downloaded file cannot be parsed, `TranslationStore` retries with the embedded copy instead
-  of running with no translations. The fallback opener is passed in by `Plugin`.
-- Bump `formatVersion` only together with a change to `TranslationArtifact`, and keep the updater
-  rejecting versions it does not understand.
+A fresh install downloads the needed ixion archive in the background when **Download data updates on load** is enabled (or when triggered manually from the **Data** tab). Downloads go to a `.zip` and `.tmp` folder first and swap atomically after extraction and `ffxivgame.ver` validation so partial downloads never replace working data. `NativeRawDataStore` exposes `ConsumeReloadRequest()` for `Plugin.OnTick`, which reloads `TranslationStore`, `NativeSurfaceLookup`, and `NativePageService` cleanly on the game thread while existing data keeps serving until the swap is ready.
 
-Two files hold the same sheet list: `SheetCatalog.Create` and the `Sheets` array in
-`tools/Sinophone.DataPrep/Program.cs`. If you add, remove, or rename a sheet, change both in the
-same commit. A mismatch is silent: the artifact loads but rows are skipped. The data workflow runs
-`--list-sheets` on the tool, so it does not keep a third copy of the list.
+- Both variants can be kept updated via **Download both language variants**. Loading the opposite variant into memory for fallback is opt-in via **Use fallback variant** (`UseFallbackVariant`).
+- On a cold start or after a data update, `StartStoreLoad` runs `RawExdTranslationLoader.LoadFromDirectories` on a worker task (pairing the 33 sheet slots in `RawExdTranslationLoader.SheetSpecs` and script sheets `NativeSheetCatalog.IsScriptSheet` with the live client's `GameData.GetFile`), `SheetExtraction` slices live Lumina sheet reads across frames (~4 ms/frame budget on `Plugin.OnTick`), and `TranslationStore.Build` indexes the store off the main thread.
+- The finished index is cached in `Sinophone.index.bin` in the plugin config directory. Cache keys include variant, fallback flag, conversion setting, client game version, client language, primary/fallback `NativeRawDataStore.SourceIdentity` (`<version>:<dat0-size>:<ticks>`), and `TranslationStore.IndexFormatVersion`. A hit skips raw EXD parsing, live sheet reads, and indexing.
+- Only one parse may be in flight. A settings change or finished download cancels or supersedes the older task cleanly.
 
-Script folders have one list, `ScriptDump.Directories`. `--list-scripts` exposes it, and the data
-workflow uses that output for its sparse checkouts.
+Two files hold the same configured sheet list: `SheetCatalog.Create` and `RawExdTranslationLoader.SheetSpecs`. If you add, remove, or rename a sheet in one, update the other in the same commit.
 
 ## Native UI
 
-The native UI pipeline lives in `src/Sinophone.Native`, a plain `net10.0` library with no Dalamud
-types. The library builds a row-id pack, reads the target EXH/EXD pages, patches string cells,
-merges raw pages with live and fallback rows, and writes a prepared page cache.
-`Sinophone.DataPrep --native` builds the pack from the CN/TC CSVs; `--native-preset talk` selects
-the product sheet set.
+The native UI pipeline lives in `src/Sinophone.Native`, a plain `net10.0` library with no Dalamud dependencies. It parses EXH schemas and EXD pages, patches raw string columns, builds bilingual pages (`ExdPageBuilder.BuildBilingualFromRaw`), performs cross-patch string porting (`ExdPageBuilder.PatchFromRawStrings`), and manages a shared page pool (`NativePagePool`).
 
-`src/Sinophone/NativeUi` is the product path. `NativePageService` prepares the enabled sheets,
-serves them through the game file reader, and keeps the cache keyed by game version, variant,
-pack hash, raw version, fallback state, conversion, client language, and the enabled rules. The
-data workflow publishes the native packs next to the dialogue artifacts, and
-`TranslationDataUpdater` downloads them into `native/`. `NativeUiPolicy` maps the settings groups
-to sheets and tells a handler when the native page owns a surface. Existing handlers still work
-when the pack is missing or preparation fails. `NativeRawDataStore` keeps the exact ixion raw
-pages. On start it checks the latest ixion asset for the selected variant (and the other variant
-when **Use fallback variant** is on) and downloads updates in the background. When fallback is on,
-`NativePageService` fills empty or non-Han cells from the fallback raw archive first and then the
-fallback native pack (`NativeSheetFallback`), converting fallback text to the selected script with
-OpenCC (`NativeTextScript.ConvertLiterals`) without altering SeString macros. While a new cache is
-being prepared, the active file hook stays live until the new cache swaps in. See
-[docs/native-ui-alpha.md](native-ui-alpha.md) for the design and details.
+`src/Sinophone/NativeUi` is the product layer. `NativePageService` prepares enabled sheets from `NativeRawDataStore`, serves them through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source version, fallback version/flag, conversion, client language, and enabled rules. When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See [docs/native-ui-alpha.md](native-ui-alpha.md) for details.
 
 `src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 16 surfaces across 3
 categories (`StoryDialogue`, `NamesWorld`, `UiSystems`), including separate **Action & status names**

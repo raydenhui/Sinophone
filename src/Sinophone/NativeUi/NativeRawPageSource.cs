@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text;
 using Lumina;
 using Sinophone.Native;
 
@@ -16,6 +17,7 @@ public sealed class NativeRawPageSource : IDisposable
 {
     private readonly GameData _game;
     private readonly string _languageSuffix;
+    private IReadOnlyList<string>? _sheetList;
     private bool _disposed;
 
     public NativeRawPageSource(string sqpackDirectory, string languageSuffix)
@@ -52,18 +54,102 @@ public sealed class NativeRawPageSource : IDisposable
     }
 
     /// <summary>
+    /// Lists every sheet declared in the archive's <c>exd/root.exl</c> catalog.
+    /// </summary>
+    public IReadOnlyList<string> ListSheets()
+    {
+        if (_disposed)
+            return [];
+
+        if (_sheetList is { } cached)
+            return cached;
+
+        try
+        {
+            var file = _game.GetFile("exd/root.exl");
+            if (file is null || file.Data.Length == 0)
+                return [];
+
+            var sheets = new List<string>();
+            var text = Encoding.UTF8.GetString(file.Data);
+            foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (rawLine.StartsWith("EXLT", StringComparison.Ordinal))
+                    continue;
+
+                var comma = rawLine.IndexOf(',');
+                var name = (comma > 0 ? rawLine[..comma] : rawLine).Trim();
+                if (name.Length > 0)
+                    sheets.Add(name);
+            }
+
+            _sheetList = sheets;
+            return sheets;
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
     /// Reads every single-row entry's raw string-column payloads from the installed raw archive,
     /// indexed by row id and ordered to match <see cref="ExhSchema.StringColumns"/>.
     /// </summary>
     public Dictionary<uint, byte[][]>? ReadSheetStrings(string sheet)
     {
+        if (!TryReadSheetRows(sheet, out var schema, out var rawRows))
+            return null;
+
+        var result = new Dictionary<uint, byte[][]>(rawRows.Count);
+        foreach (var (rowId, cells) in rawRows)
+            result[rowId] = cells;
+
+        return result.Count > 0 ? result : null;
+    }
+
+    /// <summary>
+    /// Reads every single-row entry's non-empty string cells keyed by EXH column index so
+    /// cross-patch cell patching stays aligned even when other columns shift.
+    /// </summary>
+    public Dictionary<uint, Dictionary<int, byte[]>>? ReadSheetStringsByColumnIndex(string sheet)
+    {
+        if (!TryReadSheetRows(sheet, out var schema, out var rawRows))
+            return null;
+
+        var result = new Dictionary<uint, Dictionary<int, byte[]>>(rawRows.Count);
+        foreach (var (rowId, cells) in rawRows)
+        {
+            Dictionary<int, byte[]>? byCol = null;
+            for (var col = 0; col < cells.Length && col < schema.StringColumns.Length; col++)
+            {
+                if (cells[col].Length == 0)
+                    continue;
+
+                byCol ??= new Dictionary<int, byte[]>(schema.StringColumns.Length);
+                byCol[schema.StringColumns[col].Index] = cells[col];
+            }
+
+            if (byCol is not null)
+                result[rowId] = byCol;
+        }
+
+        return result.Count > 0 ? result : null;
+    }
+
+    private bool TryReadSheetRows(
+        string sheet,
+        out ExhSchema schema,
+        out List<(uint RowId, byte[][] Cells)> rows)
+    {
+        schema = null!;
+        rows = [];
         if (_disposed || string.IsNullOrWhiteSpace(sheet))
-            return null;
+            return false;
 
-        if (!TryGetSchema(sheet, out var schema) || schema.StringColumns.Length == 0)
-            return null;
+        if (!TryGetSchema(sheet, out schema) || schema.StringColumns.Length == 0)
+            return false;
 
-        var result = new Dictionary<uint, byte[][]>();
         foreach (var page in schema.Pages)
         {
             if (!TryRead(sheet, page.StartId, out var pageBytes))
@@ -100,7 +186,7 @@ public sealed class NativeRawPageSource : IDisposable
                         cells[col] = terminator <= 0 ? [] : slice[..terminator].ToArray();
                     }
 
-                    result[row.Key] = cells;
+                    rows.Add((row.Key, cells));
                 }
             }
             catch (NativeFormatException)
@@ -109,7 +195,7 @@ public sealed class NativeRawPageSource : IDisposable
             }
         }
 
-        return result.Count > 0 ? result : null;
+        return rows.Count > 0;
     }
 
     /// <summary>Reads the source EXH so the target and source row layouts can be compared.</summary>

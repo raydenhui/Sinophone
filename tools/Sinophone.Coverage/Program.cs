@@ -2,6 +2,7 @@ using System.Net.Http;
 using Sinophone;
 using Sinophone.Coverage;
 using Sinophone.Data;
+using Sinophone.NativeUi;
 using Sinophone.Handlers;
 
 var options = Options.Parse(args);
@@ -23,11 +24,17 @@ if (options.ListSheets)
 var dataDirectory = options.DataDirectory;
 var enDirectory = options.EnDirectory ?? Path.Combine(dataDirectory, $"{options.Language}-csv");
 var outputDirectory = options.OutputDirectory ?? Path.Combine(dataDirectory, "coverage");
-var artifactPath = Path.Combine(dataDirectory, options.Variant == "cn" ? "Sinophone.cn.json.gz" : "Sinophone.tc.json.gz");
-
-if (!File.Exists(artifactPath))
+var rawRoot = Path.Combine(dataDirectory, "native", "raw", options.Variant);
+var sqpackDirectory = Path.Combine(rawRoot, "sqpack");
+if (!Directory.Exists(sqpackDirectory))
 {
-    Console.Error.WriteLine($"No artifact at {artifactPath}. Pass --data with the folder that holds the .json.gz files.");
+    rawRoot = dataDirectory;
+    sqpackDirectory = Path.Combine(dataDirectory, "sqpack");
+}
+
+if (!File.Exists(Path.Combine(sqpackDirectory, "ffxiv", "0a0000.win32.index")))
+{
+    Console.Error.WriteLine($"No ixion SqPack at {sqpackDirectory}. Pass --data with the plugin config or raw archive folder.");
     return 2;
 }
 
@@ -70,7 +77,20 @@ if (missing.Count > 0)
 }
 
 var log = new ConsoleLog();
-var artifact = Runner.ReadArtifact(artifactPath);
+var isCn = options.Variant == "cn";
+var variant = isCn ? ChineseVariant.Simplified : ChineseVariant.Traditional;
+var rawSuffix = isCn ? "chs" : "tc";
+var versionFile = Path.Combine(rawRoot, "version.txt");
+var gameVersion = File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : string.Empty;
+
+using var rawSource = new NativeRawPageSource(sqpackDirectory, rawSuffix);
+var artifact = RawExdTranslationLoader.BuildArtifact(
+    rawSource,
+    _ => null,
+    options.Language,
+    isCn ? "CN" : "TC",
+    gameVersion,
+    log);
 
 var descriptors = new List<ISheetDescriptor>();
 foreach (var (sheet, field, enColumn, isName) in Sources.Descriptors())
@@ -92,26 +112,24 @@ foreach (var (sheet, field, enColumn, isName) in Sources.Descriptors())
     }
 }
 
-var store = TranslationStore.Load(
+var store = TranslationStore.Build(
+    new ParsedArtifacts(variant, artifact, null),
     descriptors,
-    options.Variant == "cn" ? ChineseVariant.Simplified : ChineseVariant.Traditional,
-    useFallback: false,
-    _ => File.OpenRead(artifactPath),
+    variant,
     log,
-    fallbackResource: null,
     displayResolver: null,
     playerName: () => RuntimeCases.PlayerName);
 
 if (store is null)
 {
-    Console.Error.WriteLine("The artifact could not be read.");
+    Console.Error.WriteLine("The ixion raw EXD source could not be indexed.");
     return 2;
 }
 
 var probes = new Probes(store, Probes.Configuration);
 var runner = new Runner(artifact, probes, enDirectory, options.Language);
 
-Console.WriteLine($"artifact {Path.GetFileName(artifactPath)}, game version {artifact.GameVersion}, {store.TextEntryCount:N0} text entries");
+Console.WriteLine($"ixion {options.Variant.ToUpperInvariant()}, game version {artifact.GameVersion}, {store.TextEntryCount:N0} text entries");
 Console.WriteLine();
 
 var results = runner.Run();
@@ -273,12 +291,12 @@ internal sealed class Options
 
             Script lines and runtime labels are measured with the English dump only.
 
-            --data <dir>       folder with Sinophone.cn.json.gz / Sinophone.tc.json.gz
+            --data <dir>       folder with native/raw/<variant>/sqpack
                                (default: %APPDATA%/XIVLauncher/pluginConfigs/Sinophone)
             --language <code>  client language: en, ja, de, or fr (default: en)
             --en <dir>         folder with the dump CSVs (default: <data>/<language>-csv)
             --out <dir>        report folder (default: <data>/coverage)
-            --variant <tc|cn>  artifact to measure (default: tc)
+            --variant <tc|cn>  variant to measure (default: tc)
             --gate <file>      compare against a baseline and exit 1 on a drop
             --baseline <file>  write per-component totals only, for a later --gate
             --dump <url>       base URL of the datamining dump (default: xivapi master)

@@ -23,17 +23,12 @@ internal static class SimplifiedChineseStrings
         NativeBilingualHint = "名称、道具名、技能名和地名显示为“中文 (English)”。剧情台词仍只显示中文。",
         NativePrepare = "准备页面",
         NativeClear = "清除已准备页面",
-        NativePackMissing =
-            "未找到原生数据包。请把 Sinophone.native.cn.json.gz 或 " +
-            "Sinophone.native.tc.json.gz 放到插件配置目录的 native 文件夹。",
+        NativePackMissing = "未找到翻译数据（ixion）。请在“数据”标签页中下载。",
         NativeStatus = "状态",
         NativeRestart = "请重启游戏以应用新设置。",
         NativeSummary = "{0} 个表格，{1} 个页面。",
         NativeRawTitle = "原始 EXD 页面",
-        NativeRawHint =
-            "可选。启动时检查 ixion 是否有更新的 CN/TC 原始表格页，并在后台下载。" +
-            "原始页包含文本包无法编码的宏，因此对话和菜单可以达到 100%。" +
-            "下载完成前继续使用文本包。",
+        NativeRawHint = "使用 ixion 发布的官方简中/繁中客户端游戏数据，用于悬浮窗、兼容模式与原生页面。",
         NativeRawDownload = "下载原始 EXD 页面",
         NativeRawClear = "删除原始 EXD 页面",
         NativeRawStatus = "原始 EXD 状态",
@@ -309,10 +304,10 @@ internal static class SimplifiedChineseStrings
         StatusVariantTraditional = "繁体",
         StatusFallbackSuffix = " + 后备",
         StatusSummary = "{0}：{1:N0} 条对话条目，{2:N0} 条名称条目。\n{3}",
-        DataSourceBuiltIn = "使用插件内置的翻译数据。",
-        DataSourceMissingVariant = "使用已下载的数据。缺少一个版本，使用内置副本。",
-        DataSourceSelectedOnly = "使用已下载的数据（{0}），仅限所选版本。",
-        DataSourceBoth = "使用已下载的数据（{0}）。",
+        DataSourceBuiltIn = "尚未安装翻译数据。请在下方下载 ixion 数据。",
+        DataSourceMissingVariant = "使用已下载的 ixion 数据。还缺少另一个版本。",
+        DataSourceSelectedOnly = "使用 ixion 数据（{0}），仅限所选版本。",
+        DataSourceBoth = "使用 ixion 数据（{0}）。",
         DataSourceUnknownVersion = "未知版本",
         DataSourceVersion = "版本 {0}",
         AboutText = "Sinophone {0}，作者 {1}",

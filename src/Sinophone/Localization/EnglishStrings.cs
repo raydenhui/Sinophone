@@ -28,17 +28,13 @@ internal static class EnglishStrings
             "Story lines stay Chinese only.",
         NativePrepare = "Prepare pages",
         NativeClear = "Clear prepared pages",
-        NativePackMissing =
-            "Native pack not found. Put Sinophone.native.cn.json.gz or " +
-            "Sinophone.native.tc.json.gz in the native folder under the plugin config.",
+        NativePackMissing = "Translation data (ixion) not found. Download it in the Data tab.",
         NativeStatus = "Status",
         NativeRestart = "Restart the game to apply new settings.",
         NativeSummary = "{0} sheet(s), {1} page(s).",
         NativeRawTitle = "Raw EXD pages",
         NativeRawHint =
-            "Optional. On start, the plugin checks ixion for a newer CN/TC Excel page source and " +
-            "downloads it in the background. These pages keep macros the text pack cannot encode, " +
-            "so Talk and menus can reach 100%. The text pack serves until the download is ready.",
+            "Uses official CN/TC client game data published by ixion for overlay, compatible native text, and full native pages.",
         NativeRawDownload = "Download raw EXD pages",
         NativeRawClear = "Remove raw EXD pages",
         NativeRawStatus = "Raw EXD status",
@@ -340,11 +336,11 @@ internal static class EnglishStrings
         StatusVariantTraditional = "Traditional",
         StatusFallbackSuffix = " + fallback",
         StatusSummary = "{0}: {1:N0} dialogue entries, {2:N0} name entries.\n{3}",
-        DataSourceBuiltIn = "Using the translation data built into the plugin.",
+        DataSourceBuiltIn = "No translation data installed yet. Download ixion data below.",
         DataSourceMissingVariant =
-            "Using downloaded data. One variant is missing and uses the built-in copy.",
-        DataSourceSelectedOnly = "Using downloaded data ({0}) for the selected variant only.",
-        DataSourceBoth = "Using downloaded data ({0}).",
+            "Using downloaded ixion data. One variant is still missing.",
+        DataSourceSelectedOnly = "Using ixion data ({0}) for the selected variant only.",
+        DataSourceBoth = "Using ixion data ({0}).",
         DataSourceUnknownVersion = "unknown version",
         DataSourceVersion = "version {0}",
         AboutText = "Sinophone {0} by {1}",

@@ -47,7 +47,7 @@ public sealed partial class ConfigWindow
                 if (!status.PackLoaded)
                 {
                     if (ImGui.Button(text.DownloadUpdate))
-                        _dataUpdater.StartUpdate();
+                        _nativePageService.RawStore.StartDownload(_nativePageService.TargetGameVersion);
                 }
 
                 if (status.Error is not null)
@@ -57,7 +57,7 @@ public sealed partial class ConfigWindow
     }
 
     /// <summary>
-    /// Raw game-pages archive download and technical paths, folded into the Data tab.
+    /// Technical paths and prepared cache stats for game pages, shown in the Data tab.
     /// </summary>
     private void DrawGamePagesDataSection()
     {
@@ -65,40 +65,13 @@ public sealed partial class ConfigWindow
         var status = _nativePageService.Status;
         var raw = _nativePageService.RawStore;
 
-        DrawCard("rawPagesCard", text.NativeRawTitle, () =>
+        DrawCard("rawPagesCard", text.NativeStatus, () =>
         {
-            ImGui.TextDisabled(text.NativeRawHint);
-            ImGui.Spacing();
-            ImGui.TextWrapped(raw.Status);
-
-            if (!string.IsNullOrEmpty(raw.Version))
-                ImGui.TextDisabled(string.Format(text.NativeRawVersion, raw.Version));
-            if (_configuration.UseFallbackVariant && !string.IsNullOrEmpty(raw.FallbackVersion))
-                ImGui.TextDisabled($"Fallback: {raw.FallbackVersion}");
-            if (raw.Error is not null)
-                ImGui.TextColored(ErrorColor, raw.Error);
-
-            ImGui.Spacing();
-            ImGui.BeginDisabled(raw.IsBusy);
-            if (ImGui.Button(text.NativeRawDownload))
-                raw.StartDownload(_nativePageService.TargetGameVersion);
-            ImGui.SameLine();
-            if (ImGui.Button(text.NativeRawClear))
-                raw.Clear();
-            ImGui.EndDisabled();
-
-            if (raw.IsBusy)
-                ImGui.ProgressBar(raw.Progress, new Vector2(-1f, 0f));
-
-            if (ImGui.TreeNode($"{text.NativeStatus}###gamePagesDetails"))
-            {
-                ImGui.TextDisabled(string.Format(text.NativeSummary, status.Sheets, status.Pages));
-                if (!string.IsNullOrEmpty(status.PackPath))
-                    ImGui.TextDisabled(status.PackPath);
-                if (!string.IsNullOrEmpty(status.CachePath))
-                    ImGui.TextDisabled(status.CachePath);
-                ImGui.TreePop();
-            }
+            ImGui.TextDisabled(string.Format(text.NativeSummary, status.Sheets, status.Pages));
+            if (!string.IsNullOrEmpty(raw.DirectoryPath))
+                ImGui.TextDisabled(raw.DirectoryPath);
+            if (!string.IsNullOrEmpty(status.CachePath))
+                ImGui.TextDisabled(status.CachePath);
         }, FontAwesomeIcon.Cog);
     }
 }
