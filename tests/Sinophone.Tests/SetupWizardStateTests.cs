@@ -5,7 +5,7 @@ namespace Sinophone.Tests;
 public class SetupWizardStateTests
 {
     [Fact]
-    public void ResetFrom_AutoDetectsCanReadChineseWhenNoGlyphsAreMissing()
+    public void ResetFrom_ReadsCurrentConfigAndLeavesFontQuestionUnanswered()
     {
         var config = new Configuration
         {
@@ -18,34 +18,21 @@ public class SetupWizardStateTests
         config.NameplateSettings.ShowEnglish = false;
 
         var state = new SetupWizardState();
-        state.ResetFrom(config, missingGlyphCount: 0);
+        state.ResetFrom(config);
 
         Assert.Equal(SetupStep.Language, state.CurrentStep);
         Assert.Equal(InterfaceLanguage.TraditionalChinese, state.InterfaceLanguage);
-        Assert.Equal(FontCheckChoice.CanReadChinese, state.FontChoice);
+        Assert.Equal(FontCheckChoice.Unanswered, state.FontChoice);
         Assert.Equal(ComponentPreset.FullChinese, state.SelectedPreset);
         Assert.False(state.ShowEnglishShortNames);
         Assert.False(state.FontInstalledDuringSetup);
     }
 
     [Fact]
-    public void ResetFrom_LeavesFontQuestionUnansweredWhenGlyphsMissingOrUnreadable()
-    {
-        var config = new Configuration();
-        var state = new SetupWizardState();
-
-        state.ResetFrom(config, missingGlyphCount: 12);
-        Assert.Equal(FontCheckChoice.Unanswered, state.FontChoice);
-
-        state.ResetFrom(config, missingGlyphCount: -1);
-        Assert.Equal(FontCheckChoice.Unanswered, state.FontChoice);
-    }
-
-    [Fact]
     public void SelectFontChoice_SyncsOverlayAndNonOverlayPresets()
     {
         var state = new SetupWizardState();
-        state.ResetFrom(new Configuration(), missingGlyphCount: 5);
+        state.ResetFrom(new Configuration());
         Assert.Equal(ComponentPreset.PluginSafe, state.SelectedPreset);
 
         state.SelectFontChoice(FontCheckChoice.OverlayOnly);
@@ -63,7 +50,7 @@ public class SetupWizardStateTests
     public void CanGoNextAndCanGoTo_EnforceFontCheckBeforeAdvancing()
     {
         var state = new SetupWizardState();
-        state.ResetFrom(new Configuration(), missingGlyphCount: 10);
+        state.ResetFrom(new Configuration());
 
         Assert.False(state.CanGoBack);
         Assert.True(state.CanGoNext(hasActiveFontPack: false));

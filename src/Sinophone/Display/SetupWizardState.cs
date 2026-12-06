@@ -44,7 +44,7 @@ public sealed class SetupWizardState
 
     public bool CanGoBack => CurrentStep > SetupStep.Language;
 
-    public void ResetFrom(Configuration config, int missingGlyphCount)
+    public void ResetFrom(Configuration config)
     {
         CurrentStep = SetupStep.Language;
         InterfaceLanguage = config.InterfaceLanguage;
@@ -54,9 +54,7 @@ public sealed class SetupWizardState
         Conversion = config.Conversion;
         ShowEnglishShortNames = config.NameplateSettings.ShowEnglish;
         SelectedPreset = ComponentPresets.DetectActivePreset(config) ?? ComponentPreset.PluginSafe;
-        FontChoice = missingGlyphCount == 0
-            ? FontCheckChoice.CanReadChinese
-            : FontCheckChoice.Unanswered;
+        FontChoice = FontCheckChoice.Unanswered;
         FontInstalledDuringSetup = false;
     }
 
