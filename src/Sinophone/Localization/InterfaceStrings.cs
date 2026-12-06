@@ -84,6 +84,61 @@ public sealed class InterfaceStrings
     public required string FirstRunWarning { get; init; }
     public required string FirstRunRestart { get; init; }
 
+    public required string SetupSubtitle { get; init; }
+    public required string SetupStepLanguage { get; init; }
+    public required string SetupStepFont { get; init; }
+    public required string SetupStepSource { get; init; }
+    public required string SetupStepMode { get; init; }
+    public required string SetupStepSummary { get; init; }
+    public required string SetupBack { get; init; }
+    public required string SetupNext { get; init; }
+    public required string SetupFinish { get; init; }
+    public required string SetupSkip { get; init; }
+    public required string SetupLanguageTitle { get; init; }
+    public required string SetupLanguageIntro { get; init; }
+    public required string SetupOverviewTitle { get; init; }
+    public required string SetupOverviewBody { get; init; }
+    public required string SetupFontPreviewTitle { get; init; }
+    public required string SetupFontPreviewInstructions { get; init; }
+    public required string SetupFontReferenceLabel { get; init; }
+    public required string SetupFontShowNative { get; init; }
+    public required string SetupFontTestNative { get; init; }
+    public required string SetupFontLoginRequired { get; init; }
+    public required string SetupFontProbeOk { get; init; }
+    public required string SetupFontProbeMissing { get; init; }
+    public required string SetupFontProbeUnavailable { get; init; }
+    public required string SetupFontQuestion { get; init; }
+    public required string SetupFontYes { get; init; }
+    public required string SetupFontYesHint { get; init; }
+    public required string SetupFontNo { get; init; }
+    public required string SetupFontNoHint { get; init; }
+    public required string SetupFontOverlay { get; init; }
+    public required string SetupFontOverlayHint { get; init; }
+    public required string SetupFontInstallTitle { get; init; }
+    public required string SetupFontDownloadButton { get; init; }
+    public required string SetupFontReadyPending { get; init; }
+    public required string SetupFontPenumbraHint { get; init; }
+    public required string SetupFontNextBlockedHint { get; init; }
+    public required string SetupSourceDataNote { get; init; }
+    public required string SetupBadgeRecommended { get; init; }
+    public required string SetupBadgeNoRestart { get; init; }
+    public required string SetupBadgeRestartRequired { get; init; }
+    public required string SetupShowEnglishShortNames { get; init; }
+    public required string SetupShowEnglishShortNamesHint { get; init; }
+    public required string SetupSummaryTitle { get; init; }
+    public required string SetupSummaryLanguage { get; init; }
+    public required string SetupSummaryFont { get; init; }
+    public required string SetupSummarySource { get; init; }
+    public required string SetupSummaryMode { get; init; }
+    public required string SetupSummaryBilingual { get; init; }
+    public required string SetupSummaryData { get; init; }
+    public required string SetupSummaryBilingualOn { get; init; }
+    public required string SetupSummaryBilingualOff { get; init; }
+    public required string SetupSummaryFontExisting { get; init; }
+    public required string SetupSummaryFontPackPending { get; init; }
+    public required string SetupSummaryFontOverlay { get; init; }
+    public required string SetupSummaryRestartNote { get; init; }
+
     public required string TabTranslation { get; init; }
     public required string TabAppearance { get; init; }
     public required string TabGameFont { get; init; }

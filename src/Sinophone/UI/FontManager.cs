@@ -50,8 +50,10 @@ public sealed class FontManager : IDisposable
     private bool _disposed;
 
     private IFontHandle? _uiHandle;
+    private IFontHandle? _cjkUiHandle;
     private InterfaceLanguage? _uiLanguage;
     private bool _uiResolved;
+    private bool _cjkUiResolved;
 
     public FontManager(IUiBuilder uiBuilder, Configuration configuration, InterfaceText text, PluginLog log)
     {
@@ -83,6 +85,14 @@ public sealed class FontManager : IDisposable
     public IFontHandle? UiHandle => _uiHandle;
 
     /// <summary>
+    /// Font for native CJK sample text and CJK language labels even when the current settings
+    /// UI language is English.
+    /// </summary>
+    public IFontHandle? CjkUiHandle => InterfaceLanguageResolver.NeedsCjkFont(_text.Language) && _uiHandle is { Available: true }
+        ? _uiHandle
+        : _cjkUiHandle;
+
+    /// <summary>
     /// True when the handle can draw. A failed build counts as ready, so a broken
     /// font never holds the translation back forever.
     /// </summary>
@@ -106,6 +116,7 @@ public sealed class FontManager : IDisposable
 
         // The settings-window font uses the same custom path, so it may need rebuilding too.
         _uiResolved = false;
+        _cjkUiResolved = false;
 
         var path = ResolveFontPath(
             _configuration,
@@ -193,6 +204,41 @@ public sealed class FontManager : IDisposable
         _ = BuildAsync(_uiHandle);
     }
 
+    public void EnsureCjkUiFont()
+    {
+        if (_disposed || _cjkUiResolved)
+            return;
+
+        _cjkUiResolved = true;
+        var path = ResolveFontPath(
+            _configuration,
+            _configuration.Variant == ChineseVariant.Traditional,
+            out _);
+
+        _cjkUiHandle?.Dispose();
+        _cjkUiHandle = null;
+
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            return;
+
+        _cjkUiHandle = _atlas.NewDelegateFontHandle(e => e.OnPreBuild(toolkit =>
+        {
+            var ranges = default(FluentGlyphRangeBuilder)
+                .With(GlyphRanges)
+                .Build();
+
+            var fontConfig = new SafeFontConfig
+            {
+                SizePx = UiBuilder.DefaultFontSizePx,
+                GlyphRanges = ranges,
+            };
+
+            toolkit.Font = toolkit.AddFontFromFile(path, fontConfig);
+        }));
+
+        _ = BuildAsync(_cjkUiHandle);
+    }
+
     private async Task BuildAsync(IFontHandle handle)
     {
         try
@@ -262,6 +308,8 @@ public sealed class FontManager : IDisposable
         _handle = null;
         _uiHandle?.Dispose();
         _uiHandle = null;
+        _cjkUiHandle?.Dispose();
+        _cjkUiHandle = null;
         _atlas.Dispose();
     }
 }

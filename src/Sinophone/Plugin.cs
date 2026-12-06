@@ -55,6 +55,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly FontReplacementService _fontReplacement;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
+    private readonly NativeFontCheckPreview _nativeFontPreview;
     private readonly FailureRecorder? _failures;
 #if SINOPHONE_TESTING
     private readonly NativeTextProbe _nativeProbe;
@@ -219,7 +220,20 @@ public sealed class Plugin : IDalamudPlugin
         _fontReplacement.ApplyAtStartup(_configuration.Enabled);
 
         _fontManager = new FontManager(PluginInterface.UiBuilder, _configuration, _interfaceText, _log);
-        _firstRunWindow = new FirstRunWindow(_configuration, _interfaceText, _fontManager, _log, ApplyFirstRunProfile);
+        _nativeFontPreview = new NativeFontCheckPreview(
+            ClientState,
+            GameGui,
+            new PluginLog(Log, _configuration, LogCategory.NativeText));
+        _firstRunWindow = new FirstRunWindow(
+            _configuration,
+            _interfaceText,
+            _fontManager,
+            _fontReplacement,
+            _nativeRawStore,
+            _nativeFontPreview,
+            _log,
+            ApplySettings,
+            ApplyFirstRunProfile);
         _overlay = new OverlayWindow(_configuration, _fontManager);
         _nativeTextWriter = new NativeTextWriter(GameGui, DataManager, _configuration, Log);
         _chatLogRestorer = new ChatLogRestorer(ChatGui, _configuration, Log);
@@ -263,6 +277,7 @@ public sealed class Plugin : IDalamudPlugin
             BuildAboutText,
             _fontReplacement,
             _nativePageService,
+            _nativeFontPreview,
             _firstRunWindow.Open,
             _nativeProbe,
             _talkContextProbe,
@@ -282,6 +297,7 @@ public sealed class Plugin : IDalamudPlugin
             BuildAboutText,
             _fontReplacement,
             _nativePageService,
+            _nativeFontPreview,
             _firstRunWindow.Open);
 #endif
 
@@ -1127,7 +1143,7 @@ public sealed class Plugin : IDalamudPlugin
         ApplySettings();
         SaveConfiguration();
 
-        if (_configuration.NativeUiEnabled && _configuration.CheckForDataUpdates)
+        if (_configuration.CheckForDataUpdates || _nativeRawStore.IsMissingRequiredFile())
             _nativeRawStore.EnsureAutomaticUpdate(GetGameDataVersion());
     }
 
@@ -1279,6 +1295,7 @@ public sealed class Plugin : IDalamudPlugin
         _placeNameHandler.Dispose();
         _failures?.Dispose();
         _fontReplacement.Dispose();
+        _nativeFontPreview.Dispose();
         _windowSystem.RemoveAllWindows();
         _fontManager.Dispose();
         _log.Info("Sinophone dev session ending.");
