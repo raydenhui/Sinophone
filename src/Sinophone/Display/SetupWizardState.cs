@@ -40,8 +40,6 @@ public sealed class SetupWizardState
 
     public bool FontInstalledDuringSetup { get; set; }
 
-    public ChineseVariant SelectedFontPackVariant { get; set; } = ChineseVariant.Traditional;
-
     public bool CanGoBack => CurrentStep > SetupStep.Language;
 
     public void ResetFrom(Configuration config)
@@ -49,7 +47,6 @@ public sealed class SetupWizardState
         CurrentStep = SetupStep.Language;
         InterfaceLanguage = config.InterfaceLanguage;
         Variant = config.Variant;
-        SelectedFontPackVariant = config.Variant;
         UseFallbackVariant = config.UseFallbackVariant;
         Conversion = config.Conversion;
         ShowEnglishShortNames = config.NameplateSettings.ShowEnglish;
@@ -75,7 +72,6 @@ public sealed class SetupWizardState
     public void SelectVariant(ChineseVariant variant)
     {
         Variant = variant;
-        SelectedFontPackVariant = variant;
     }
 
     public bool CanGoNext(bool hasActiveFontPack)

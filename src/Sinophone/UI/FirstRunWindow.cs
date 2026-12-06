@@ -408,15 +408,6 @@ public sealed class FirstRunWindow : Window
                 ImGui.Spacing();
             }
 
-            ImGui.RadioButton($"{text.VariantTraditional} (TC)###setupPackTc",
-                _state.SelectedFontPackVariant == ChineseVariant.Traditional)
-                .IfTrue(() => _state.SelectedFontPackVariant = ChineseVariant.Traditional);
-            ImGui.SameLine();
-            ImGui.RadioButton($"{text.VariantSimplified} (SC)###setupPackSc",
-                _state.SelectedFontPackVariant == ChineseVariant.Simplified)
-                .IfTrue(() => _state.SelectedFontPackVariant = ChineseVariant.Simplified);
-
-            ImGui.Spacing();
             var busy = _fontDownloadTask is not null || _fontImportTask is not null;
             ImGui.BeginDisabled(busy);
             if (UiTheme.DrawAccentButton($"{text.SetupFontDownloadButton}###setupDownloadCjkFont"))
@@ -704,10 +695,8 @@ public sealed class FirstRunWindow : Window
 
         _fontActionError = null;
         _fontDownloadProgress = 0f;
-        var variant = _state.SelectedFontPackVariant;
         _fontDownloadTask = Task.Run(() => FontPackDownload.DownloadAndImportAsync(
             _fontReplacement.Packs,
-            variant,
             progress => _fontDownloadProgress = progress));
     }
 
@@ -760,14 +749,5 @@ public sealed class FirstRunWindow : Window
                 _fontActionError = result.Message;
             }
         }
-    }
-}
-
-file static class BoolExtensions
-{
-    public static void IfTrue(this bool value, Action action)
-    {
-        if (value)
-            action();
     }
 }

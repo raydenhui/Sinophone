@@ -586,10 +586,8 @@ public sealed partial class ConfigWindow : Window
 
         _downloadError = null;
         _downloadProgress = 0;
-        var variant = _configuration.Variant;
         _downloadTask = Task.Run(() => FontPackDownload.DownloadAndImportAsync(
             _fontReplacement.Packs,
-            variant,
             progress => _downloadProgress = progress));
     }
 

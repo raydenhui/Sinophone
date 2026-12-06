@@ -16,15 +16,14 @@ public static class FontPackDownload
 
     private static readonly HttpClient Http = CreateClient();
 
-    /// <summary>The SIL Open Font License text that ships next to the packs.</summary>
+    /// <summary>The SIL Open Font License text that ships next to the pack.</summary>
     public const string LicenseUrl = ReleaseBase + "/LICENSE-SourceHanSans.txt";
 
-    public static string UrlFor(ChineseVariant variant)
-        => $"{ReleaseBase}/SinophoneCJK-{(variant == ChineseVariant.Traditional ? "TC" : "SC")}.zip";
+    /// <summary>The unified Source Han Sans TC font pack covering Traditional and Simplified Chinese.</summary>
+    public const string PackUrl = ReleaseBase + "/SinophoneCJK.zip";
 
     public static async Task<FontPackImport> DownloadAndImportAsync(
         FontPackStore packs,
-        ChineseVariant variant,
         Action<float>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -34,7 +33,7 @@ public static class FontPackDownload
         {
             Directory.CreateDirectory(work);
             var zipPath = Path.Combine(work, "pack.zip");
-            await DownloadAsync(UrlFor(variant), zipPath, progress, cancellationToken).ConfigureAwait(false);
+            await DownloadAsync(PackUrl, zipPath, progress, cancellationToken).ConfigureAwait(false);
 
             string? ttmpPath = null;
             string? licensePath = null;

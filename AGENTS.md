@@ -115,10 +115,10 @@ pwsh -File scripts/Test-Coverage.ps1
 pwsh -File scripts/Get-DalamudLib.ps1
 
 # Build a CJK font pack locally (needs FontEditor and Source Han Sans)
-pwsh -File tools/fontpack/Build-FontPack.ps1 -FontEditor <FontEditor.exe> -Preset tools/fontpack/SinophoneCJK-SC.json -Output <dir>/SinophoneCJK-SC.ttmp2
+pwsh -File tools/fontpack/Build-FontPack.ps1 -FontEditor <FontEditor.exe> -Preset tools/fontpack/SinophoneCJK.json -Output <dir>/SinophoneCJK.ttmp2
 
 # Check a built CJK font pack (needs DALAMUD_HOME)
-pwsh -File scripts/Test-FontPack.ps1 -Path <dir>/SinophoneCJK-SC.ttmp2
+pwsh -File scripts/Test-FontPack.ps1 -Path <dir>/SinophoneCJK.ttmp2
 
 # Regenerate the simplified/traditional conversion tables from OpenCC
 pwsh -File scripts/New-ConversionData.ps1
@@ -449,9 +449,9 @@ premature interface.
   builder, and a dev reload that happens in the world installs no hooks at all. The old single-path
   setting is migrated into a pack folder once. It ships no font data in the DLL. The optional
   Sinophone CJK pack is built from Source Han Sans (SIL Open Font License) by `tools/fontpack`
-  locally, not in CI, and published to the `font` release as `SinophoneCJK-SC.zip` and
-  `SinophoneCJK-TC.zip`. **General → Game font → Download Sinophone CJK font** downloads the
-  selected variant and imports it; the license travels in the zip and in the pack folder. The
+  locally, not in CI, and published to the `font` release as `SinophoneCJK.zip`.
+  **General → Game font → Download Sinophone CJK font** downloads the
+  unified pack (covering both Simplified and Traditional Chinese) and imports it; the license travels in the zip and in the pack folder. The
   presets use no game font file, so the pack is not derived from Square Enix font data. A pack missing any of the 25
   files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A
   pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` and is refused with a hint to
