@@ -80,12 +80,15 @@ src/Sinophone/
     SurfaceModel.cs       Surface, mode, story-policy, preference, and decision types.
     SurfaceRegistry.cs    What each surface supports and which page component it owns.
     DisplayModeResolver.cs Picks Page, InGameText, Overlay, or Off.
-    FirstRunProfiles.cs   Native story, Native text, and Overlay setup profiles.
+    FirstRunProfiles.cs   Overlay, Native text, and Native story legacy/skip profiles.
+    SetupWizardState.cs   State machine for the 5-step setup wizard (language, font check, source, preset, summary).
     ConfigurationMigration.cs Maps config version 4 fields to surface preferences.
   UI/
+    UiTheme.cs            Shared colors, cards, alert banners, and sidebar navigation helpers.
     OverlayWindow.cs      The translation overlay.
     ItemNameWindow.cs     Small window above the cursor with the hovered item's Chinese name.
-    FirstRunWindow.cs     First-run profile and setup entry point.
+    FirstRunWindow.cs     5-step setup wizard matching ConfigWindow, paired with NativeFontCheckPreview.
+    NativeFontCheckPreview.cs Displays the live _TextGimmickHint FFXIV banner with Chinese text for game-font checks.
     ConfigWindow.cs       Settings window: sidebar navigation shell, cards, General, Game font, Appearance, Data, Logs, and Status sections.
     ConfigWindow.Components.cs  Presets card, per-surface mode table, and surface options.
     ConfigWindow.NativeUi.cs    Game-pages card (Components) and raw-source card (Data).

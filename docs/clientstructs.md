@@ -90,6 +90,7 @@ Notes:
 | `IAddonLifecycle` (`ActionDetail`, `Tooltip`, `ActionMenu`, `AreaMap`, `_LocationTitle*`, `_DTR`, `Teleport`) | Plugin-safe compatible native draw swaps | `Handlers/DrawNodeSwapper.cs`, `ActionStatusHandler.cs`, `PlaceNameHandler.cs` |
 | `ITargetManager.Target` | Link the Talk line to the NPC's event handler | `Handlers/TalkEventReader.cs` |
 | `IGameGui.GetAddonByName<AtkUnitBase>(name, 1)` | Reach an addon outside a lifecycle event | several |
+| `RaptureAtkModule.Instance()->ShowTextGimmickHint` | Live native FFXIV Chinese font check window (`_TextGimmickHint`) during setup and settings | `UI/NativeFontCheckPreview.cs` |
 | `AddonArgs.GetAddonPointer<AtkUnitBase>()` | Reach the addon inside a lifecycle event | several |
 
 `IChatGui.ChatMessage` hands `IHandleableChatMessage`; cast to `IMutableChatMessage` to replace
