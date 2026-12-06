@@ -98,23 +98,27 @@ public sealed unsafe class NativePageProbe : IDisposable
         }
 
         var variant = _configuration.Variant == ChineseVariant.Traditional ? "tc" : "cn";
-        var packPath = Path.Combine(
+        var suffix = _configuration.Variant == ChineseVariant.Traditional ? "tc" : "chs";
+        var rawSqPack = Path.Combine(
             _pluginInterface.GetPluginConfigDirectory(),
             "native",
-            $"Sinophone.native.{variant}.json.gz");
+            "raw",
+            variant,
+            "sqpack");
 
-        if (!File.Exists(packPath))
+        if (!Directory.Exists(rawSqPack))
         {
-            LastResult = $"Put the {variant.ToUpperInvariant()} pack at {packPath} first.";
+            LastResult = $"Download {variant.ToUpperInvariant()} ixion data first ({rawSqPack}).";
             return false;
         }
 
         try
         {
-            var pack = NativePack.LoadFile(packPath);
-            if (!pack.Sheets.TryGetValue(SheetName, out var sheet))
+            using var rawSource = new NativeRawPageSource(rawSqPack, suffix);
+            var rawRows = rawSource.ReadSheetStringsByColumnIndex(SheetName);
+            if (rawRows is null || rawRows.Count == 0)
             {
-                LastResult = $"The pack has no sheet named {SheetName}.";
+                LastResult = $"The {variant.ToUpperInvariant()} ixion archive has no sheet named {SheetName}.";
                 return false;
             }
 
@@ -127,26 +131,32 @@ public sealed unsafe class NativePageProbe : IDisposable
 
             var schema = ExhSchema.Parse(exh.Data);
             var language = LanguageSuffix(_dataManager.Language);
-            var pages = NativePageSetBuilder.Build(
-                SheetName,
-                language,
-                schema,
-                sheet,
-                page => _dataManager.GameData.GetFile($"exd/{SheetName}_{page}_{language}.exd")?.Data,
-                encode: LuminaMacroEncoder.TryEncode);
 
             _cache.Clear();
 
-            var failed = pages.MissingPages;
-            foreach (var page in pages.Pages)
+            var changed = 0;
+            var skipped = 0;
+            var failed = 0;
+            foreach (var page in schema.Pages)
             {
-                if (page.Result.Error is not null)
+                var gamePath = $"exd/{SheetName}_{page.StartId}_{language}.exd";
+                var gameFile = _dataManager.GameData.GetFile(gamePath);
+                if (gameFile is null)
                 {
                     failed++;
-                    _log.Warning("Native probe: {Path}: {Error}", page.GamePath, page.Result.Error);
+                    continue;
                 }
 
-                if (!_cache.Write(page.GamePath, page.Data))
+                var result = ExdPageBuilder.PatchFromRawStrings(gameFile.Data, schema, rawRows, null);
+                changed += result.PatchedCells;
+                skipped += result.SkippedCells;
+                if (result.Error is not null)
+                {
+                    failed++;
+                    _log.Warning("Native probe: {Path}: {Error}", gamePath, result.Error);
+                }
+
+                if (!_cache.Write(gamePath, result.Data))
                 {
                     failed++;
                     continue;
@@ -157,8 +167,8 @@ public sealed unsafe class NativePageProbe : IDisposable
 
             LastResult = BuiltPages == 0
                 ? $"No page was written for {SheetName} ({failed} missing or failed)."
-                : $"Built {BuiltPages} page(s) for {SheetName}: {pages.ChangedPages} changed, " +
-                  $"{pages.SkippedCells} cell(s) skipped, {failed} failed. " +
+                : $"Built {BuiltPages} page(s) for {SheetName}: {changed} changed, " +
+                  $"{skipped} cell(s) skipped, {failed} failed. " +
                   "Turn on serving, then restart the game.";
             _log.Info("Native probe: {Result}", LastResult);
             return BuiltPages > 0;

@@ -422,6 +422,24 @@ public static class ExdPageBuilder
         return new ExdRow(row.Key, row.SubRowCount, payload, ExdFile.PaddingFor(payload.Length));
     }
 
+    private static ReadOnlySpan<byte> ReadPoolCell(
+        ReadOnlySpan<byte> rowFixed,
+        ReadOnlySpan<byte> pool,
+        int columnOffset,
+        uint rowKey)
+    {
+        var pointer = BigEndian.UInt32(rowFixed, columnOffset);
+        if (pointer > pool.Length)
+            throw new NativeFormatException($"Row {rowKey} has a string pointer outside its pool.");
+
+        var slice = pool[(int)pointer..];
+        var terminator = slice.IndexOf((byte)0);
+        if (terminator < 0)
+            throw new NativeFormatException($"Row {rowKey} has an unterminated string.");
+
+        return slice[..terminator];
+    }
+
     /// <summary>True when the merged rows fit the live page and EXH range.</summary>
     private static bool CarriesExpectedPage(
         IReadOnlyList<ExdRow> rows,
@@ -438,39 +456,153 @@ public static class ExdPageBuilder
         return rows[0].Key >= page.StartId && rows[^1].Key <= maxKey;
     }
 
-    public static NativePageBuildResult Patch(
-        ReadOnlySpan<byte> originalPage,
+    /// <summary>
+    /// Combines translated raw SeString cells with the live game's English bytes (<c>中文 (English)</c>)
+    /// for the specified string-column slots while keeping all macros intact.
+    /// </summary>
+    public static NativePageBuildResult BuildBilingualFromRaw(
+        ReadOnlySpan<byte> rawPage,
+        ReadOnlySpan<byte> gamePage,
         ExhSchema schema,
-        NativeSheet sheet,
-        NativePageTextMode mode = NativePageTextMode.Chinese,
-        NativeTextEncodeDelegate? encode = null,
-        Func<byte[], bool>? shouldReplace = null,
-        IReadOnlySet<string>? bilingualColumns = null)
+        IReadOnlySet<int> bilingualStringSlots,
+        ExhPage? expectedPage = null)
     {
-        byte[] original = originalPage.ToArray();
-        encode ??= NativeTextEncoder.TryEncode;
+        byte[] original = rawPage.ToArray();
+        if (bilingualStringSlots.Count == 0)
+            return new NativePageBuildResult { Data = original };
 
         try
         {
-            foreach (var column in sheet.Columns)
+            var raw = ExdFile.Parse(original);
+            var game = ExdFile.Parse(gamePage);
+
+            var gameRows = new Dictionary<uint, ExdRow>(game.Rows.Count);
+            foreach (var gameRow in game.Rows)
+                gameRows[gameRow.Key] = gameRow;
+
+            var rows = new List<ExdRow>(raw.Rows.Count);
+            var changed = false;
+            var patched = 0;
+            var kept = 0;
+
+            foreach (var row in raw.Rows)
             {
-                if (!schema.HasColumnIndex(column.Index))
+                if (row.SubRowCount != 1
+                    || row.Payload.Length < schema.FixedSize
+                    || !gameRows.TryGetValue(row.Key, out var gameRow)
+                    || gameRow.SubRowCount != 1
+                    || gameRow.Payload.Length < schema.FixedSize)
                 {
-                    throw new NativeFormatException(
-                        $"Pack column index {column.Index} is not a string column in the target sheet.");
+                    rows.Add(row);
+                    kept++;
+                    continue;
                 }
+
+                var fixedPart = row.Payload.AsSpan(0, schema.FixedSize).ToArray();
+                var rawPool = row.Payload.AsSpan(schema.FixedSize);
+                var gameFixed = gameRow.Payload.AsSpan(0, schema.FixedSize);
+                var gamePool = gameRow.Payload.AsSpan(schema.FixedSize);
+                var targetPool = new List<byte>(rawPool.Length + gamePool.Length);
+                var rowChanged = false;
+
+                for (var slot = 0; slot < schema.StringColumns.Length; slot++)
+                {
+                    var column = schema.StringColumns[slot];
+                    var chineseCell = ReadPoolCell(fixedPart, rawPool, column.Offset, row.Key).ToArray();
+                    var replacement = chineseCell;
+
+                    if (bilingualStringSlots.Contains(slot) && chineseCell.Length > 0)
+                    {
+                        var englishCell = ReadPoolCell(gameFixed, gamePool, column.Offset, row.Key);
+                        if (!englishCell.IsEmpty
+                            && !chineseCell.AsSpan().SequenceEqual(englishCell)
+                            && TryCombine(chineseCell, englishCell.ToArray(), out var combined))
+                        {
+                            replacement = combined;
+                            patched++;
+                            changed = true;
+                            rowChanged = true;
+                        }
+                        else
+                        {
+                            kept++;
+                        }
+                    }
+                    else
+                    {
+                        kept++;
+                    }
+
+                    BigEndian.WriteUInt32(fixedPart, column.Offset, (uint)targetPool.Count);
+                    targetPool.AddRange(replacement);
+                    targetPool.Add(0);
+                }
+
+                if (!rowChanged)
+                {
+                    rows.Add(row);
+                    continue;
+                }
+
+                var payload = new byte[fixedPart.Length + targetPool.Count];
+                fixedPart.CopyTo(payload, 0);
+                targetPool.CopyTo(payload, fixedPart.Length);
+                rows.Add(new ExdRow(row.Key, row.SubRowCount, payload, ExdFile.PaddingFor(payload.Length)));
             }
 
+            if (!changed)
+                return new NativePageBuildResult { Data = original, KeptCells = kept };
+
+            if (expectedPage is { } expected && !CarriesExpectedPage(rows, expected, game.Rows))
+            {
+                return new NativePageBuildResult
+                {
+                    Data = original,
+                    Error = $"The bilingual page does not hold the {expected.RowCount} row(s) expected at {expected.StartId}.",
+                };
+            }
+
+            var built = new ExdFile(rows).Build();
+            ExdFile.Parse(built);
+            return new NativePageBuildResult
+            {
+                Data = built,
+                Changed = true,
+                PatchedCells = patched,
+                KeptCells = kept,
+            };
+        }
+        catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+        {
+            return new NativePageBuildResult { Data = original, Error = ex.Message };
+        }
+    }
+
+    /// <summary>
+    /// Patches one live game EXD page row-by-row using pre-extracted raw SeString cells keyed by
+    /// EXH column index. Used when cross-patch EXH differences prevent whole-page replacement.
+    /// </summary>
+    public static NativePageBuildResult PatchFromRawStrings(
+        ReadOnlySpan<byte> gamePage,
+        ExhSchema targetSchema,
+        IReadOnlyDictionary<uint, Dictionary<int, byte[]>>? primaryByColIdx,
+        IReadOnlyDictionary<uint, Dictionary<int, byte[]>>? fallbackByColIdx,
+        Func<string, string>? convertFallback = null,
+        Func<string, string>? convertOutput = null,
+        NativePageTextMode mode = NativePageTextMode.Chinese,
+        IReadOnlySet<int>? allowedStringSlots = null,
+        IReadOnlySet<int>? bilingualStringSlots = null)
+    {
+        byte[] original = gamePage.ToArray();
+
+        try
+        {
             var page = ExdFile.Parse(original);
             var rows = new List<ExdRow>(page.Rows.Count);
             var changed = false;
             var patched = 0;
             var kept = 0;
             var skipped = 0;
-
-            var columnIndexByExhIndex = new Dictionary<int, int>(sheet.Columns.Length);
-            for (var i = 0; i < sheet.Columns.Length; i++)
-                columnIndexByExhIndex[sheet.Columns[i].Index] = i;
 
             foreach (var row in page.Rows)
             {
@@ -481,61 +613,81 @@ public static class ExdPageBuilder
                     continue;
                 }
 
-                if (row.Payload.Length < schema.FixedSize)
+                if (row.Payload.Length < targetSchema.FixedSize)
                     throw new NativeFormatException($"Row {row.Key} is shorter than the EXH fixed size.");
 
-                var fixedPart = row.Payload.AsSpan(0, schema.FixedSize).ToArray();
-                var sourcePool = row.Payload.AsSpan(schema.FixedSize);
+                var fixedPart = row.Payload.AsSpan(0, targetSchema.FixedSize).ToArray();
+                var sourcePool = row.Payload.AsSpan(targetSchema.FixedSize);
                 var targetPool = new List<byte>(sourcePool.Length);
 
-                sheet.Rows.TryGetValue(row.Key.ToString(CultureInfo.InvariantCulture), out var values);
+                Dictionary<int, byte[]>? primaryRow = null;
+                Dictionary<int, byte[]>? fallbackRow = null;
+                primaryByColIdx?.TryGetValue(row.Key, out primaryRow);
+                fallbackByColIdx?.TryGetValue(row.Key, out fallbackRow);
 
-                foreach (var column in schema.StringColumns)
+                for (var slot = 0; slot < targetSchema.StringColumns.Length; slot++)
                 {
-                    var pointer = BigEndian.UInt32(fixedPart, column.Offset);
-                    if (pointer > sourcePool.Length)
-                        throw new NativeFormatException($"Row {row.Key} has a string pointer outside its pool.");
-
-                    var terminator = sourcePool[(int)pointer..].IndexOf((byte)0);
-                    if (terminator < 0)
-                        throw new NativeFormatException($"Row {row.Key} has an unterminated string.");
-
-                    var originalText = sourcePool.Slice((int)pointer, terminator).ToArray();
+                    var column = targetSchema.StringColumns[slot];
+                    var originalText = ReadPoolCell(fixedPart, sourcePool, column.Offset, row.Key).ToArray();
                     var replacement = originalText;
 
-                    if (columnIndexByExhIndex.TryGetValue(column.Index, out var columnIndex)
-                        && values is not null
-                        && columnIndex < values.Length
-                        && !string.IsNullOrEmpty(values[columnIndex])
-                        && (shouldReplace is null || shouldReplace(originalText)))
+                    if (allowedStringSlots is null || allowedStringSlots.Contains(slot))
                     {
-                        var csv = values[columnIndex];
-                        if (encode(csv, out var encoded, out _))
+                        byte[]? rawCell = null;
+                        if (primaryRow is not null
+                            && primaryRow.TryGetValue(column.Index, out var primaryCandidate)
+                            && primaryCandidate.Length > 0
+                            && !NativeTextScript.IsProbablyUntranslated(primaryCandidate))
                         {
-                            var useBilingual = mode == NativePageTextMode.Bilingual
-                                               && (bilingualColumns is null
-                                                   || bilingualColumns.Contains(sheet.Columns[columnIndex].Name));
-                            if (useBilingual
-                                && !encoded.AsSpan().SequenceEqual(originalText)
-                                && TryCombine(encoded, originalText, out var combined))
-                            {
-                                encoded = combined;
-                            }
+                            rawCell = primaryCandidate;
+                        }
+                        else if (fallbackRow is not null
+                                 && fallbackRow.TryGetValue(column.Index, out var fallbackCandidate)
+                                 && fallbackCandidate.Length > 0
+                                 && !NativeTextScript.IsProbablyUntranslated(fallbackCandidate))
+                        {
+                            rawCell = convertFallback is null
+                                ? fallbackCandidate
+                                : NativeTextScript.ConvertLiterals(fallbackCandidate, convertFallback);
+                        }
 
-                            if (!encoded.AsSpan().SequenceEqual(originalText))
+                        if (rawCell is not null && rawCell.Length > 0)
+                        {
+                            var encoded = convertOutput is null
+                                ? rawCell
+                                : NativeTextScript.ConvertLiterals(rawCell, convertOutput);
+
+                            if (Array.IndexOf(encoded, (byte)0) < 0 && NativeSeString.TryValidate(encoded, out _))
                             {
-                                replacement = encoded;
-                                patched++;
-                                changed = true;
+                                var useBilingual = mode == NativePageTextMode.Bilingual
+                                                   && (bilingualStringSlots is null || bilingualStringSlots.Contains(slot));
+                                if (useBilingual
+                                    && originalText.Length > 0
+                                    && !encoded.AsSpan().SequenceEqual(originalText)
+                                    && TryCombine(encoded, originalText, out var combined))
+                                {
+                                    encoded = combined;
+                                }
+
+                                if (!encoded.AsSpan().SequenceEqual(originalText))
+                                {
+                                    replacement = encoded;
+                                    patched++;
+                                    changed = true;
+                                }
+                                else
+                                {
+                                    kept++;
+                                }
                             }
                             else
                             {
-                                kept++;
+                                skipped++;
                             }
                         }
                         else
                         {
-                            skipped++;
+                            kept++;
                         }
                     }
                     else
@@ -551,12 +703,7 @@ public static class ExdPageBuilder
                 var payload = new byte[fixedPart.Length + targetPool.Count];
                 fixedPart.CopyTo(payload, 0);
                 targetPool.CopyTo(payload, fixedPart.Length);
-
-                rows.Add(new ExdRow(
-                    row.Key,
-                    row.SubRowCount,
-                    payload,
-                    ExdFile.PaddingFor(payload.Length)));
+                rows.Add(new ExdRow(row.Key, row.SubRowCount, payload, ExdFile.PaddingFor(payload.Length)));
             }
 
             if (!changed)
@@ -571,11 +718,7 @@ public static class ExdPageBuilder
             }
 
             var built = new ExdFile(rows).Build();
-
-            // Read the result back before it can reach the game. A builder bug becomes English,
-            // not a crash or a garbled sheet.
             ExdFile.Parse(built);
-
             return new NativePageBuildResult
             {
                 Data = built,
@@ -587,11 +730,7 @@ public static class ExdPageBuilder
         }
         catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
         {
-            return new NativePageBuildResult
-            {
-                Data = original,
-                Error = ex.Message,
-            };
+            return new NativePageBuildResult { Data = original, Error = ex.Message };
         }
     }
 

@@ -195,7 +195,12 @@ public sealed partial class TranslationStore
 
             // Some script dumps leave a double-space gap where a runtime value
             // such as an item name is inserted. Keep a template for that case.
-            if (entry.English.Contains("  ", StringComparison.Ordinal))
+            if (!string.IsNullOrEmpty(entry.Template)
+                && ScriptTextTemplate.LiteralLength(entry.Template) >= 4)
+            {
+                _scripts.AddTemplate(entry.Template, display);
+            }
+            else if (entry.English.Contains("  ", StringComparison.Ordinal))
             {
                 var blankTemplate = ScriptTextTemplate.BuildBlankGapTemplate(
                     MacroNormalizer.StripSpeakerPrefix(entry.English));
@@ -209,58 +214,38 @@ public sealed partial class TranslationStore
             if (!string.IsNullOrWhiteSpace(scriptKey))
                 _scripts.AddKey(scriptKey, display, key, entry.Sheet, entry.RowId);
 
+            if (entry.EnglishVariants is { Length: > 1 })
+            {
+                foreach (var variantEnglish in entry.EnglishVariants)
+                {
+                    var branchKey = MacroNormalizer.NormalizeKey(MacroNormalizer.StripSpeakerPrefix(variantEnglish));
+                    if (branchKey.Length == 0 || string.Equals(branchKey, key, StringComparison.Ordinal))
+                        continue;
+
+                    IndexScriptKey(
+                        branchKey,
+                        scriptKey,
+                        display,
+                        indexedInThisArtifact,
+                        scenesInThisArtifact,
+                        sceneConflicts,
+                        ref added);
+                }
+            }
+
             // Keep a stand line under its service number as well, because two services can
             // share a help line word for word while their Chinese differs.
             if (scriptKey.Length > 0)
                 _dialogue.AddChocoboTaxiStandBranchNeutral(key, display, scriptKey);
 
-            if (_scripts.HasAmbiguous(key))
-            {
-                _scripts.AddCandidate(key, scriptKey, display);
-                continue;
-            }
-
-            if (indexedInThisArtifact.TryGetValue(key, out var first))
-            {
-                if (string.Equals(first.Display, display, StringComparison.Ordinal))
-                    continue;
-
-                // Two script lines share this English key with different Chinese. The
-                // key cannot tell them apart, so it must not answer either one. Keep
-                // both candidates so the speaker name can still choose.
-                _dialogue.RemoveScriptText(key);
-                added--;
-
-                _scripts.PromoteToAmbiguous(key, first, scriptKey, display);
-
-                // The collapsed key would give the same wrong answer for the other
-                // wording of the line.
-                _dialogue.DropBranchNeutral(key, first.Display);
-
-                continue;
-            }
-
-            if (!_dialogue.AddScriptText(key, display, out var sheetOwnsOtherText))
-            {
-                // A sheet row owns this English text, but a script line also uses it and
-                // says something else. Keep the sheet text as the text fallback and let
-                // the script candidates be selected by their own identity.
-                if (sheetOwnsOtherText)
-                    _scripts.AddCandidate(key, scriptKey, display);
-
-                // Otherwise the configured variant already owns this line. Its collapsed key
-                // is built, and the other variant's Chinese only conflicts with it, so the
-                // whole index would look ambiguous.
-                continue;
-            }
-
-            added++;
-            indexedInThisArtifact[key] = ScriptIndex.CreateCandidate(display, scriptKey);
-
-            // The English dump holds one branch's wording, so keep a key with the
-            // branch words collapsed for the others. A line that already matches
-            // exactly keeps priority, because the exact lookup runs first.
-            _dialogue.AddBranchNeutral(key, display);
+            IndexScriptKey(
+                key,
+                scriptKey,
+                display,
+                indexedInThisArtifact,
+                scenesInThisArtifact,
+                sceneConflicts,
+                ref added);
         }
 
         _scripts.MergeScenes(scenesInThisArtifact, sceneConflicts);
@@ -285,6 +270,61 @@ public sealed partial class TranslationStore
         }
 
         return added;
+    }
+
+    private void IndexScriptKey(
+        string key,
+        string scriptKey,
+        string display,
+        Dictionary<string, ScriptIndex.ScriptCandidate> indexedInThisArtifact,
+        Dictionary<string, uint> scenesInThisArtifact,
+        HashSet<string> sceneConflicts,
+        ref int added)
+    {
+        if (_scripts.HasAmbiguous(key))
+        {
+            _scripts.AddCandidate(key, scriptKey, display);
+            return;
+        }
+
+        if (indexedInThisArtifact.TryGetValue(key, out var first))
+        {
+            if (string.Equals(first.Display, display, StringComparison.Ordinal))
+                return;
+
+            // Two script lines share this English key with different Chinese. The
+            // key cannot tell them apart, so it must not answer either one. Keep
+            // both candidates so the speaker name can still choose.
+            _dialogue.RemoveScriptText(key);
+            added--;
+
+            _scripts.PromoteToAmbiguous(key, first, scriptKey, display);
+
+            // The collapsed key would give the same wrong answer for the other
+            // wording of the line.
+            _dialogue.DropBranchNeutral(key, first.Display);
+            return;
+        }
+
+        if (!_dialogue.AddScriptText(key, display, out var sheetOwnsOtherText))
+        {
+            // A sheet row owns this English text, but a script line also uses it and
+            // says something else. Keep the sheet text as the text fallback and let
+            // the script candidates be selected by their own identity.
+            if (sheetOwnsOtherText)
+                _scripts.AddCandidate(key, scriptKey, display);
+
+            return;
+        }
+
+        added++;
+        indexedInThisArtifact[key] = ScriptIndex.CreateCandidate(display, scriptKey);
+
+        // The English dump holds one branch's wording, so keep a key with the
+        // branch words collapsed for the others. A line that already matches
+        // exactly keeps priority, because the exact lookup runs first.
+        _dialogue.AddBranchNeutral(key, display);
+        ScriptIndex.NoteScene(scenesInThisArtifact, sceneConflicts, key, scriptKey);
     }
 
     /// <summary>The converted macro string the artifact stored for one Addon row.</summary>

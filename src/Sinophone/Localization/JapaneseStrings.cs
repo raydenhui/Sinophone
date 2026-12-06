@@ -24,17 +24,13 @@ internal static class JapaneseStrings
         NativeBilingualHint = "名前、アイテム名、アクション名、地名を「中文 (English)」で表示します。会話は中国語のみです。",
         NativePrepare = "ページを準備",
         NativeClear = "準備したページを消去",
-        NativePackMissing =
-            "ネイティブパックがありません。Sinophone.native.cn.json.gz または " +
-            "Sinophone.native.tc.json.gz をプラグイン設定の native フォルダに置いてください。",
+        NativePackMissing = "翻訳データ（ixion）が見つかりません。「データ」タブからダウンロードしてください。",
         NativeStatus = "ステータス",
         NativeRestart = "新しい設定を適用するにはゲームを再起動してください。",
         NativeSummary = "{0} シート、{1} ページ。",
         NativeRawTitle = "生のEXDページ",
         NativeRawHint =
-            "任意。起動時にixionの新しいCN/TCの元Excelページを確認し、あればバックグラウンドで" +
-            "ダウンロードします。テキストパックでエンコードできないマクロも含むため、会話と" +
-            "メニューが100%になります。完了まではテキストパックを使います。",
+            "ixion が公開している簡体字・繁体字クライアントデータを使用し、オーバーレイとネイティブ表示の両方に使います。",
         NativeRawDownload = "生のEXDページをダウンロード",
         NativeRawClear = "生のEXDページを削除",
         NativeRawStatus = "生のEXDの状態",
@@ -330,13 +326,10 @@ internal static class JapaneseStrings
         StatusVariantTraditional = "繁体字",
         StatusFallbackSuffix = " + フォールバック",
         StatusSummary = "{0}：会話 {1:N0} 件、名前 {2:N0} 件。\n{3}",
-        DataSourceBuiltIn = "プラグインに組み込まれた翻訳データを使っています。",
-        DataSourceMissingVariant =
-            "ダウンロードしたデータを使っています。一方のバリアントがなく、" +
-            "組み込みのコピーを使います。",
-        DataSourceSelectedOnly =
-            "ダウンロードしたデータ（{0}）を使っています。選択したバリアントのみです。",
-        DataSourceBoth = "ダウンロードしたデータ（{0}）を使っています。",
+        DataSourceBuiltIn = "翻訳データがまだありません。下で ixion データをダウンロードしてください。",
+        DataSourceMissingVariant = "ダウンロード済みの ixion データを使っています。もう一方のバリアントがありません。",
+        DataSourceSelectedOnly = "ixion データ（{0}）を使っています（選択中のバリアントのみ）。",
+        DataSourceBoth = "ixion データ（{0}）を使っています。",
         DataSourceUnknownVersion = "不明なバージョン",
         DataSourceVersion = "バージョン {0}",
         AboutText = "Sinophone {0}、作者 {1}",

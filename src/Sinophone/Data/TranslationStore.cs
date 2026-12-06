@@ -13,9 +13,6 @@ namespace Sinophone.Data;
 /// </remarks>
 public sealed partial class TranslationStore
 {
-    public const string ResourceCnSuffix = "Sinophone.cn.json.gz";
-    public const string ResourceTcSuffix = "Sinophone.tc.json.gz";
-
     /// <summary>
     /// Version of the index this class builds. The index cache is keyed on it, so bump it when
     /// the entries change: a new sheet or field in <see cref="SheetCatalog"/>, a change to
@@ -26,7 +23,7 @@ public sealed partial class TranslationStore
     /// threw the cache away after every plugin update and every dev reload, and a full reindex
     /// costs about 20 seconds.
     /// </remarks>
-    public const int IndexFormatVersion = 13;
+    public const int IndexFormatVersion = 14;
 
     private readonly DialogueTextIndex _dialogue = new();
     private readonly NameIndex _names = new();

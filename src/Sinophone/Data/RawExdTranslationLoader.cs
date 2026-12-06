@@ -1,0 +1,410 @@
+using System.Globalization;
+using System.Text;
+using Dalamud.Game;
+using Dalamud.Plugin.Services;
+using Lumina.Text.ReadOnly;
+using Sinophone.Native;
+
+namespace Sinophone.Data;
+
+/// <summary>
+/// Builds a <see cref="TranslationArtifact"/> directly from an installed ixion
+/// raw EXD archive (<see cref="NativeRawPageSource"/>) paired with the live
+/// client's <c>GameData</c> script EXD files.
+/// </summary>
+public static class RawExdTranslationLoader
+{
+    private static readonly string[] QuestSkippedMarkers = ["_SEQ_", "_TODO_", "_QIB_"];
+
+    internal readonly record struct RawFieldSpec(string FieldName, int[] StringSlots);
+
+    internal readonly record struct RawSheetSpec(string SheetName, RawFieldSpec[] Fields, bool IsAddon = false);
+
+    /// <summary>
+    /// Maps each sheet and field in <see cref="SheetCatalog"/> to its 0-based
+    /// <see cref="ExhSchema.StringColumns"/> indices in the binary EXH schema.
+    /// </summary>
+    internal static readonly RawSheetSpec[] SheetSpecs =
+    [
+        new("DefaultTalk", [new("Text", [0, 1, 2])]),
+        new("Warp", [new("Question", [1])]),
+        new("Balloon", [new("Dialogue", [0])]),
+        new("NpcYell", [new("Text", [0])]),
+        new("InstanceContentTextData", [new("Text", [0])]),
+        new("ContentTalk", [new("Text", [0])]),
+        new("SnipeTalk", [new("Text", [0, 1, 2])]),
+        new("GuildleveAssignmentTalk", [new("Talk", [0, 1, 2, 3, 4, 5, 6, 7])]),
+        new("CraftLeveTalk", [new("Talk", [0, 1, 2, 3, 4, 5])]),
+        new("GoldSaucerTextData", [new("Text", [0])]),
+        new("CSBonusTextData", [new("Text", [0])]),
+        new("RideShootingTextData", [new("String", [0])]),
+        new("QuickChatTransient", [new("Text", [0])]),
+        new("PublicContentTextData", [new("TextData", [0])]),
+        new("PartyContentTextData", [new("Data", [0])]),
+        new("GimmickTalk", [new("Message", [0])]),
+        new("GimmickBill", [new("Text", [0])]),
+        new("GimmickYesNo", [new("Message", [0]), new("YesButton", [1]), new("NoButton", [2])]),
+        new("GoldSaucerTalk", [new("Message", [0]), new("ChoicesText", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])]),
+        new("MassivePcContentTextData", [new("Text", [0])]),
+        new("WKSMissionText", [new("Text", [0])]),
+        new("WKSText", [new("Text", [0])]),
+        new("WKSEmergencyInfoText", [new("Text", [0])]),
+        new("HWDDevLevelWebText", [new("Unknown0", [0]), new("Unknown1", [1])]),
+        new("InclusionShopWelcomText", [new("Unknown0", [0])]),
+        new("Addon", [new("Text", [0])], IsAddon: true),
+        new("MKDLore", [new("Name", [0]), new("Description", [1])]),
+        new("ENpcResident", [new("Singular", [0])]),
+        new("BNpcName", [new("Singular", [0])]),
+        new("EObjName", [new("Singular", [0])]),
+        new("SnipeTalkName", [new("Name", [0])]),
+        new("Item", [new("Name", [3])]),
+        new("EventItem", [new("Singular", [0])]),
+    ];
+
+    public static ParsedArtifacts? LoadFromDirectories(
+        string? primarySqPackDir,
+        string? fallbackSqPackDir,
+        ChineseVariant variant,
+        bool useFallbackVariant,
+        IDataManager dataManager,
+        string primaryVersion,
+        string fallbackVersion,
+        IPluginLog? log = null)
+    {
+        var primarySuffix = variant == ChineseVariant.Traditional ? "tc" : "chs";
+        var fallbackSuffix = variant == ChineseVariant.Traditional ? "chs" : "tc";
+
+        using var primary = OpenRawSource(primarySqPackDir, primarySuffix);
+        using var fallback = useFallbackVariant ? OpenRawSource(fallbackSqPackDir, fallbackSuffix) : null;
+
+        return LoadFromRawSources(
+            primary,
+            fallback,
+            variant,
+            useFallbackVariant,
+            dataManager,
+            primaryVersion,
+            fallbackVersion,
+            log);
+    }
+
+    public static ParsedArtifacts? LoadFromRawSources(
+        NativeRawPageSource? primary,
+        NativeRawPageSource? fallback,
+        ChineseVariant variant,
+        bool useFallbackVariant,
+        IDataManager dataManager,
+        string primaryVersion,
+        string fallbackVersion,
+        IPluginLog? log = null)
+    {
+        if (primary is null && (!useFallbackVariant || fallback is null))
+            return null;
+
+        var clientLanguageSuffix = ClientLanguageSuffix(dataManager.Language);
+        byte[]? ReadClientFile(string path) => dataManager.GameData.GetFile(path)?.Data;
+
+        var primaryTag = variant == ChineseVariant.Traditional ? "TC" : "CN";
+        var fallbackTag = variant == ChineseVariant.Traditional ? "CN" : "TC";
+
+        var primaryArtifact = primary is not null
+            ? BuildArtifact(primary, ReadClientFile, clientLanguageSuffix, primaryTag, primaryVersion, log)
+            : null;
+
+        var fallbackArtifact = useFallbackVariant && fallback is not null
+            ? BuildArtifact(fallback, ReadClientFile, clientLanguageSuffix, fallbackTag, fallbackVersion, log)
+            : null;
+
+        if (primaryArtifact is null && fallbackArtifact is null)
+            return null;
+
+        return new ParsedArtifacts(variant, primaryArtifact, fallbackArtifact);
+    }
+
+    public static TranslationArtifact BuildArtifact(
+        NativeRawPageSource rawSource,
+        Func<string, byte[]?> readClientFile,
+        string clientLanguageSuffix,
+        string languageTag,
+        string version,
+        IPluginLog? log = null)
+    {
+        var artifact = new TranslationArtifact
+        {
+            Language = languageTag,
+            GameVersion = version,
+            GeneratedAt = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+        };
+
+        LoadConfiguredSheets(rawSource, artifact);
+        LoadScriptSheets(rawSource, readClientFile, clientLanguageSuffix, artifact, log);
+        return artifact;
+    }
+
+    private static void LoadConfiguredSheets(NativeRawPageSource rawSource, TranslationArtifact artifact)
+    {
+        foreach (var spec in SheetSpecs)
+        {
+            var rows = rawSource.ReadSheetStrings(spec.SheetName);
+            if (rows is null || rows.Count == 0)
+                continue;
+
+            var sheetDict = new Dictionary<string, Dictionary<string, string[]>>(rows.Count, StringComparer.Ordinal);
+            foreach (var (rowId, cells) in rows)
+            {
+                var rowKey = rowId.ToString(CultureInfo.InvariantCulture);
+                Dictionary<string, string[]>? fieldDict = null;
+
+                foreach (var field in spec.Fields)
+                {
+                    var values = new string[field.StringSlots.Length];
+                    var hasNonEmpty = false;
+
+                    for (var i = 0; i < field.StringSlots.Length; i++)
+                    {
+                        var slot = field.StringSlots[i];
+                        if ((uint)slot >= (uint)cells.Length)
+                        {
+                            values[i] = string.Empty;
+                            continue;
+                        }
+
+                        var rawBytes = cells[slot];
+                        var text = SeStringTextConverter.ToStoreText(rawBytes);
+                        values[i] = text;
+                        if (text.Length > 0)
+                            hasNonEmpty = true;
+
+                        if (spec.IsAddon && i == 0)
+                        {
+                            var macroTemplate = SeStringTextConverter.ToAddonMacroTemplate(rawBytes);
+                            if (macroTemplate is not null)
+                                artifact.AddonTemplates[rowKey] = macroTemplate;
+                        }
+                    }
+
+                    if (!hasNonEmpty)
+                        continue;
+
+                    fieldDict ??= new Dictionary<string, string[]>(spec.Fields.Length, StringComparer.Ordinal);
+                    fieldDict[field.FieldName] = values;
+                }
+
+                if (fieldDict is not null)
+                    sheetDict[rowKey] = fieldDict;
+            }
+
+            if (sheetDict.Count > 0)
+                artifact.Sheets[spec.SheetName] = sheetDict;
+        }
+    }
+
+    private static void LoadScriptSheets(
+        NativeRawPageSource rawSource,
+        Func<string, byte[]?> readClientFile,
+        string clientLanguageSuffix,
+        TranslationArtifact artifact,
+        IPluginLog? log)
+    {
+        var sheets = rawSource.ListSheets();
+        foreach (var sheet in sheets)
+        {
+            if (!NativeSheetCatalog.IsScriptSheet(sheet))
+                continue;
+
+            var localizedRows = rawSource.ReadSheetStrings(sheet);
+            if (localizedRows is null || localizedRows.Count == 0)
+                continue;
+
+            var clientRows = ReadClientScriptSheet(sheet, readClientFile, clientLanguageSuffix);
+            if (clientRows.ByKey.Count == 0 && clientRows.ByRowId.Count == 0)
+                continue;
+
+            var isQuestSheet = IsQuestSheet(sheet);
+
+            foreach (var (rowId, cells) in localizedRows)
+            {
+                if (cells.Length < 2)
+                    continue;
+
+                var scriptKey = Encoding.UTF8.GetString(cells[0]);
+                if (string.IsNullOrWhiteSpace(scriptKey))
+                    continue;
+
+                if (isQuestSheet && IsQuestSkippedKey(scriptKey))
+                    continue;
+
+                var localizedText = SeStringTextConverter.ToStoreText(cells[1]);
+                if (string.IsNullOrWhiteSpace(localizedText))
+                    continue;
+
+                if (!TryFindClientBytes(clientRows, scriptKey, rowId, out var clientBytes))
+                    continue;
+
+                var clientSeString = new ReadOnlySeString(clientBytes);
+                var variants = SeStringVariants.Extract(clientSeString);
+                if (variants.Count == 0 || string.IsNullOrWhiteSpace(variants[0]))
+                    continue;
+
+                var template = ScriptTextTemplate.Build(new ReadOnlySeStringSpan(clientBytes));
+                string? storedTemplate = template.Contains(ScriptTextTemplate.Wildcard)
+                    && ScriptTextTemplate.LiteralLength(template) >= ScriptTextTemplate.MinIdentifyingLiteral
+                    ? template
+                    : null;
+
+                var entry = new ScriptEntry
+                {
+                    Sheet = sheet,
+                    RowId = rowId,
+                    English = variants[0],
+                    EnglishVariants = variants.Count > 1 ? [.. variants] : null,
+                    Template = storedTemplate,
+                    Text = localizedText,
+                };
+
+                artifact.Scripts.TryAdd(scriptKey, entry);
+            }
+        }
+
+        log?.Debug(
+            "Loaded {SheetCount:N0} sheets and {ScriptCount:N0} script entries from {Language} raw EXDs.",
+            artifact.Sheets.Count,
+            artifact.Scripts.Count,
+            artifact.Language);
+    }
+
+    private readonly record struct ClientScriptRows(
+        Dictionary<string, byte[]> ByKey,
+        Dictionary<uint, byte[]> ByRowId);
+
+    private static ClientScriptRows ReadClientScriptSheet(
+        string sheet,
+        Func<string, byte[]?> readClientFile,
+        string clientLanguageSuffix)
+    {
+        var byKey = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var byRowId = new Dictionary<uint, byte[]>();
+
+        var exhBytes = readClientFile($"exd/{sheet}.exh");
+        if (exhBytes is null)
+            return new ClientScriptRows(byKey, byRowId);
+
+        ExhSchema schema;
+        try
+        {
+            schema = ExhSchema.Parse(exhBytes);
+        }
+        catch (NativeFormatException)
+        {
+            return new ClientScriptRows(byKey, byRowId);
+        }
+
+        if (schema.StringColumns.Length < 2)
+            return new ClientScriptRows(byKey, byRowId);
+
+        var suffix = schema.IsLanguageAgnostic ? string.Empty : $"_{clientLanguageSuffix}";
+        var keyOffset = schema.StringColumns[0].Offset;
+        var textOffset = schema.StringColumns[1].Offset;
+
+        foreach (var page in schema.Pages)
+        {
+            var exdBytes = readClientFile($"exd/{sheet}_{page.StartId}{suffix}.exd");
+            if (exdBytes is null)
+                continue;
+
+            ExdFile exd;
+            try
+            {
+                exd = ExdFile.Parse(exdBytes);
+            }
+            catch (NativeFormatException)
+            {
+                continue;
+            }
+
+            foreach (var row in exd.Rows)
+            {
+                if (row.SubRowCount != 0 || row.Payload.Length < schema.FixedSize)
+                    continue;
+
+                var keyBytes = ReadStringPoolCell(row.Payload, schema.FixedSize, keyOffset);
+                var textBytes = ReadStringPoolCell(row.Payload, schema.FixedSize, textOffset);
+                if (textBytes.Length == 0)
+                    continue;
+
+                byRowId[row.Key] = textBytes;
+                if (keyBytes.Length > 0)
+                    byKey.TryAdd(Encoding.UTF8.GetString(keyBytes), textBytes);
+            }
+        }
+
+        return new ClientScriptRows(byKey, byRowId);
+    }
+
+    private static bool TryFindClientBytes(
+        ClientScriptRows clientRows,
+        string scriptKey,
+        uint rowId,
+        out byte[] clientBytes)
+        => clientRows.ByKey.TryGetValue(scriptKey, out clientBytes!)
+           || clientRows.ByRowId.TryGetValue(rowId, out clientBytes!);
+
+    private static byte[] ReadStringPoolCell(byte[] payload, int fixedSize, int cellOffset)
+    {
+        if (cellOffset + 4 > fixedSize || fixedSize > payload.Length)
+            return [];
+
+        var relativeOffset = (payload[cellOffset] << 24)
+            | (payload[cellOffset + 1] << 16)
+            | (payload[cellOffset + 2] << 8)
+            | payload[cellOffset + 3];
+
+        var start = fixedSize + relativeOffset;
+        if ((uint)start >= (uint)payload.Length)
+            return [];
+
+        var end = Array.IndexOf(payload, (byte)0, start);
+        if (end < 0)
+            end = payload.Length;
+
+        return payload[start..end];
+    }
+
+    private static NativeRawPageSource? OpenRawSource(string? sqpackDir, string suffix)
+    {
+        if (string.IsNullOrEmpty(sqpackDir) || !Directory.Exists(sqpackDir))
+            return null;
+
+        try
+        {
+            return new NativeRawPageSource(sqpackDir, suffix);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsQuestSheet(string sheet)
+        => sheet.StartsWith("quest/", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsQuestSkippedKey(string key)
+    {
+        foreach (var marker in QuestSkippedMarkers)
+        {
+            if (key.Contains(marker, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static string ClientLanguageSuffix(ClientLanguage language)
+        => language switch
+        {
+            ClientLanguage.Japanese => "ja",
+            ClientLanguage.German => "de",
+            ClientLanguage.French => "fr",
+            _ => "en",
+        };
+}

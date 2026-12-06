@@ -34,14 +34,15 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 13;
+    private const int FormatVersion = 14;
+
+    private static readonly HashSet<int> ScriptDisplaySlots = [1];
 
     private readonly Configuration _configuration;
     private readonly IDalamudPluginInterface _pluginInterface;
     private readonly IDataManager _dataManager;
     private readonly IGameInteropProvider _interop;
     private readonly ISigScanner _sigScanner;
-    private readonly NativePackStore _packStore;
     private readonly NativeRawDataStore _rawStore;
     private readonly PluginLog _log;
     private readonly string _cacheRoot;
@@ -59,8 +60,6 @@ public sealed class NativePageService : IDisposable
     private string _lastKey = string.Empty;
     private bool _autoPrepare = true;
     private bool _keyDirty = true;
-    private string _lastPackHash = string.Empty;
-    private string _lastFallbackHash = string.Empty;
     private string _lastRawVersion = string.Empty;
     private string _lastFallbackRawVersion = string.Empty;
     private DateTime _nextGubalCheck;
@@ -77,7 +76,6 @@ public sealed class NativePageService : IDisposable
         IDataManager dataManager,
         IGameInteropProvider interop,
         ISigScanner sigScanner,
-        NativePackStore packStore,
         NativeRawDataStore rawStore,
         IPluginLog log)
     {
@@ -86,7 +84,6 @@ public sealed class NativePageService : IDisposable
         _dataManager = dataManager;
         _interop = interop;
         _sigScanner = sigScanner;
-        _packStore = packStore;
         _rawStore = rawStore;
         _log = new PluginLog(log, configuration, LogCategory.Data);
         _cacheRoot = Path.Combine(pluginInterface.GetPluginConfigDirectory(), "native", "pages");
@@ -98,7 +95,7 @@ public sealed class NativePageService : IDisposable
             0,
             0,
             "Native pages are off.",
-            packStore.PackPath,
+            rawStore.Root,
             string.Empty,
             null);
     }
@@ -108,24 +105,24 @@ public sealed class NativePageService : IDisposable
     /// <summary>True after a page-relevant setting changed and the game has not restarted.</summary>
     public bool RestartPending => Volatile.Read(ref _restartPending);
 
-    public NativePackStore PackStore => _packStore;
-
     public NativeRawDataStore RawStore => _rawStore;
 
     /// <summary>The running game version the raw archive must match.</summary>
     public string TargetGameVersion => GameVersion();
 
-    /// <summary>Called from Plugin.OnTick. Loads the pack and starts or finishes preparation.</summary>
+    /// <summary>Called from Plugin.OnTick. Polls the ixion store and starts or finishes preparation.</summary>
     public void Tick()
     {
         if (_disposed)
             return;
 
-        _packStore.Poll();
         _rawStore.Poll(GameVersion());
         PollPreparation();
 
-        var rawVersion = _rawStore.IsReadyFor(GameVersion()) ? _rawStore.Version : string.Empty;
+        if (_configuration.Enabled)
+            _rawStore.EnsureAutomaticUpdate(GameVersion());
+
+        var rawVersion = _rawStore.Source is not null ? _rawStore.Version : string.Empty;
         var fallbackRawVersion = _rawStore.IsFallbackReady() ? _rawStore.FallbackVersion : string.Empty;
         if (!string.Equals(_lastRawVersion, rawVersion, StringComparison.Ordinal)
             || !string.Equals(_lastFallbackRawVersion, fallbackRawVersion, StringComparison.Ordinal))
@@ -138,18 +135,6 @@ public sealed class NativePageService : IDisposable
         if (!_configuration.Enabled || (!_configuration.NativeUiEnabled && !_configuration.PageAllSheets))
         {
             Stop("Native pages are off.");
-            if (_configuration.Enabled
-                && (NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Actions)
-                    || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.ActionDescriptions)
-                    || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Map)))
-            {
-                _packStore.EnsureLoaded();
-                if (NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Actions)
-                    || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.ActionDescriptions))
-                {
-                    _rawStore.EnsureAutomaticUpdate(GameVersion());
-                }
-            }
             return;
         }
 
@@ -165,20 +150,10 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
-        if (NativeUiPolicy.UsesRawComponents(_configuration)
-            || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Actions)
-            || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.ActionDescriptions))
+        if (_rawStore.Source is null && (!_configuration.UseFallbackVariant || _rawStore.FallbackSource is null))
         {
-            _rawStore.EnsureAutomaticUpdate(GameVersion());
-        }
-
-        _packStore.EnsureLoaded();
-        if (!_packStore.IsLoaded)
-        {
-            // An early hook serves the prepared cache while the pack finishes loading. Keep the
-            // serving status instead of replacing it with the pack's loading message.
             if (_hook is null
-                && (Status.PackLoaded || !string.Equals(Status.Message, _packStore.Status, StringComparison.Ordinal)))
+                && (Status.PackLoaded || !string.Equals(Status.Message, _rawStore.Status, StringComparison.Ordinal)))
             {
                 SetStatus(new NativePageStatus(
                     true,
@@ -187,16 +162,16 @@ public sealed class NativePageService : IDisposable
                     false,
                     0,
                     0,
-                    _packStore.Status,
-                    _packStore.PackPath,
+                    _rawStore.Status,
+                    _rawStore.Root,
                     string.Empty,
-                    null));
+                    _rawStore.Error));
             }
 
             return;
         }
 
-        if (_configuration.UseFallbackVariant && !_packStore.FallbackAttempted)
+        if (_configuration.UseFallbackVariant && _rawStore.FallbackSource is null && _rawStore.IsBusy)
         {
             SetStatus(new NativePageStatus(
                 true,
@@ -205,20 +180,11 @@ public sealed class NativePageService : IDisposable
                 false,
                 0,
                 0,
-                "Loading the fallback native pack...",
-                _packStore.PackPath,
+                "Loading fallback ixion archive...",
+                _rawStore.Root,
                 string.Empty,
                 null));
             return;
-        }
-
-        var fallbackHash = _configuration.UseFallbackVariant ? _packStore.FallbackHash : string.Empty;
-        if (!string.Equals(_lastPackHash, _packStore.Hash, StringComparison.Ordinal)
-            || !string.Equals(_lastFallbackHash, fallbackHash, StringComparison.Ordinal))
-        {
-            _lastPackHash = _packStore.Hash;
-            _lastFallbackHash = fallbackHash;
-            _keyDirty = true;
         }
 
         if (!_keyDirty)
@@ -274,7 +240,7 @@ public sealed class NativePageService : IDisposable
                 0,
                 0,
                 "Native pages need preparation. Press Prepare pages to build them.",
-                _packStore.PackPath,
+                _rawStore.Root,
                 EnvironmentDirectory(envKey),
                 null));
         }
@@ -283,8 +249,6 @@ public sealed class NativePageService : IDisposable
     /// <summary>
     /// Installs the file hook during plugin load, before the game reads its sheets. The game reads
     /// some sheets at startup, so a hook installed on the first tick arrives too late for them.
-    /// This only needs the pack file's hash to find the prepared cache; the pack still loads on a
-    /// worker as usual.
     /// </summary>
     public void InstallEarly()
     {
@@ -299,25 +263,20 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
-        if (_packStore.Artifact is not null)
+        var rawVersion = _rawStore.Version;
+        if (rawVersion.Length == 0)
             return;
 
         var rules = NativeUiPolicy.EnabledRules(_configuration);
         if (rules.Count == 0 && !NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others))
             return;
 
-        var hash = _packStore.HashOfFile();
-        if (hash.Length == 0)
-            return;
-
-        _lastPackHash = hash;
-        _lastFallbackHash = _configuration.UseFallbackVariant ? _packStore.FallbackHashOfFile() : string.Empty;
-        _lastRawVersion = _rawStore.IsInstalledReadyFor(GameVersion()) ? _rawStore.Version : string.Empty;
-        _lastFallbackRawVersion = _rawStore.IsFallbackInstalledReady() ? _rawStore.FallbackVersion : string.Empty;
+        _lastRawVersion = rawVersion;
+        _lastFallbackRawVersion = _configuration.UseFallbackVariant ? _rawStore.FallbackVersion : string.Empty;
         _keyDirty = false;
         _lastKey = string.Empty;
 
-        var envKey = BuildEnvironmentKey(hash, _lastFallbackHash);
+        var envKey = BuildEnvironmentKey(rawVersion, _lastFallbackRawVersion);
         var key = BuildKey(rules, envKey);
         _lastKey = key;
 
@@ -361,7 +320,6 @@ public sealed class NativePageService : IDisposable
         _autoPrepare = true;
         _keyDirty = true;
         _nextPrepareAttempt = DateTime.MinValue;
-        _packStore.Reload();
         _attemptedKey = string.Empty;
         _lastKey = string.Empty;
         CancelPreparation();
@@ -430,7 +388,7 @@ public sealed class NativePageService : IDisposable
             Status.Sheets,
             Status.Pages,
             "Preparing native pages...",
-            _packStore.PackPath,
+            _rawStore.Root,
             poolRoot,
             null));
 
@@ -474,19 +432,30 @@ public sealed class NativePageService : IDisposable
                 existingRoutes);
         }
 
-        var artifact = _packStore.Artifact;
-        if (artifact is null)
-            return new PrepareResult(envKey, key, 0, 0, "The native pack is not loaded.", [], []);
+        var rawSource = _rawStore.Source;
+        var fallbackRawSource = _configuration.UseFallbackVariant ? _rawStore.FallbackSource : null;
+        if (rawSource is null && fallbackRawSource is null)
+            return new PrepareResult(envKey, key, 0, 0, "The ixion data source is not loaded.", [], []);
 
-        var fallbackArtifact = _configuration.UseFallbackVariant ? _packStore.FallbackArtifact : null;
-        var rules = NativeUiPolicy.ExpandScripts(_configuration, baseRules, artifact, fallbackArtifact);
+        var availableSheets = new HashSet<string>(StringComparer.Ordinal);
+        if (rawSource is not null)
+        {
+            foreach (var name in rawSource.ListSheets())
+                availableSheets.Add(name);
+        }
+
+        if (fallbackRawSource is not null)
+        {
+            foreach (var name in fallbackRawSource.ListSheets())
+                availableSheets.Add(name);
+        }
+
+        var rules = NativeUiPolicy.ExpandScripts(_configuration, baseRules, availableSheets);
 
         var poolIndex = pool.LoadIndex(FormatVersion);
         var indexDirty = false;
 
         var language = LanguageSuffix(_dataManager.Language);
-        var rawSource = _rawStore.IsReadyFor(GameVersion()) ? _rawStore.Source : null;
-        var fallbackRawSource = _rawStore.IsFallbackReady() ? _rawStore.FallbackSource : null;
         var fallbackVariant = _configuration.Variant == ChineseVariant.Traditional
             ? ChineseVariant.Simplified
             : ChineseVariant.Traditional;
@@ -494,6 +463,7 @@ public sealed class NativePageService : IDisposable
             ? ChineseConversion.SimplifiedToTraditional
             : ChineseConversion.TraditionalToSimplified;
         string ConvertFallback(string text) => ChineseConverter.Convert(text, fallbackConversion);
+        string ConvertOutputText(string text) => ChineseConverter.Convert(text, _configuration.Conversion);
 
         var written = new Dictionary<string, (string Sheet, string Bucket)>(StringComparer.OrdinalIgnoreCase);
         var skipped = new List<string>();
@@ -564,145 +534,73 @@ public sealed class NativePageService : IDisposable
                     .Select(page => $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd")
                     .ToList();
                 var targetCache = pool.CacheFor(bucket);
+                var bilingualSlots = mode == NativePageTextMode.Bilingual ? rule.BilingualSlotSet() : null;
 
-                var rawSheet = artifact.Sheets.GetValueOrDefault(rule.Sheet);
-                var fallbackSheet = fallbackArtifact?.Sheets.GetValueOrDefault(rule.Sheet);
-                var mergedSheet = NativeSheetFallback.Merge(rawSheet, fallbackSheet, ConvertFallback);
-                var sheet = mergedSheet is null ? null : NativeSheetFilter.Filter(mergedSheet, rule.Columns);
+                var primaryRawCompatible = rawSource is not null
+                                           && rawSource.TryGetSchema(rule.Sheet, out var sourceSchema)
+                                           && NativeRawPageSource.CompatibleLayout(schema, sourceSchema);
+                var fallbackRawCompatible = fallbackRawSource is not null
+                                            && fallbackRawSource.TryGetSchema(rule.Sheet, out var fallbackSchema)
+                                            && NativeRawPageSource.CompatibleLayout(schema, fallbackSchema);
 
-                // Serve exact raw EXD bytes whenever the rule does not need bilingual English text.
-                if (_configuration.PageAllSheets || NativeUiPolicy.UsesRaw(rule, _configuration))
+                int builtPages;
+                bool anyChanged;
+                if (primaryRawCompatible || fallbackRawCompatible)
                 {
-                    var primaryRawCompatible = rawSource is not null
-                                               && rawSource.TryGetSchema(rule.Sheet, out var sourceSchema)
-                                               && NativeRawPageSource.CompatibleLayout(schema, sourceSchema);
-                    var fallbackRawCompatible = fallbackRawSource is not null
-                                                && fallbackRawSource.TryGetSchema(rule.Sheet, out var fallbackSchema)
-                                                && NativeRawPageSource.CompatibleLayout(schema, fallbackSchema);
-
-                    if (primaryRawCompatible || fallbackRawCompatible)
-                    {
-                        var rawPages = PrepareRawRule(
-                            rule,
-                            schema,
-                            language,
-                            primaryRawCompatible ? rawSource : null,
-                            fallbackRawCompatible ? fallbackRawSource : null,
-                            ConvertFallback,
-                            targetCache,
-                            skipped,
-                            _configuration.UseFallbackVariant ? sheet : null);
-
-                        if (rulePaths.Count > 0 && rawPages == rulePaths.Count)
-                        {
-                            foreach (var path in rulePaths)
-                                written[path] = (rule.Sheet, bucket);
-
-                            servedSheets.Add(rule.Sheet);
-                            completeSheets.Add(rule.Sheet);
-                            changedSheets.Add(rule.Sheet);
-                            poolIndex.Sheets[entryKey] = new PoolSheetEntry
-                            {
-                                Pages = rulePaths,
-                                Changed = true,
-                            };
-                            poolIndex.Skipped.Remove(entryKey);
-                            indexDirty = true;
-                            rulePages.Add((rule, bucket, rulePaths));
-                            continue;
-                        }
-
-                        // A partial raw write is not a page source. The text route replaces it.
-                        foreach (var path in rulePaths)
-                            targetCache.Delete(path);
-                    }
+                    builtPages = PrepareRawRule(
+                        rule,
+                        schema,
+                        language,
+                        primaryRawCompatible ? rawSource : null,
+                        fallbackRawCompatible ? fallbackRawSource : null,
+                        ConvertFallback,
+                        _configuration.Conversion != ChineseConversion.None ? ConvertOutputText : null,
+                        targetCache,
+                        skipped,
+                        bilingualSlots);
+                    anyChanged = builtPages > 0;
+                }
+                else
+                {
+                    (builtPages, anyChanged) = PrepareCrossPatchRule(
+                        rule,
+                        schema,
+                        language,
+                        rawSource,
+                        fallbackRawSource,
+                        ConvertFallback,
+                        _configuration.Conversion != ChineseConversion.None ? ConvertOutputText : null,
+                        mode,
+                        bilingualSlots,
+                        targetCache,
+                        skipped);
                 }
 
-                if (mergedSheet is null)
+                if (rulePaths.Count > 0 && builtPages == rulePaths.Count)
                 {
-                    var reason = $"{rule.Sheet}: not in pack";
-                    skipped.Add(reason);
-                    poolIndex.Skipped[entryKey] = reason;
+                    foreach (var path in rulePaths)
+                        written[path] = (rule.Sheet, bucket);
+
+                    servedSheets.Add(rule.Sheet);
+                    completeSheets.Add(rule.Sheet);
+                    if (anyChanged)
+                        changedSheets.Add(rule.Sheet);
+                    poolIndex.Sheets[entryKey] = new PoolSheetEntry
+                    {
+                        Pages = rulePaths,
+                        Changed = anyChanged,
+                    };
+                    poolIndex.Skipped.Remove(entryKey);
                     indexDirty = true;
+                    rulePages.Add((rule, bucket, rulePaths));
                     continue;
                 }
 
-                if (sheet is null)
-                {
-                    var reason = $"{rule.Sheet}: no matching column";
-                    skipped.Add(reason);
-                    poolIndex.Skipped[entryKey] = reason;
-                    indexDirty = true;
-                    continue;
-                }
+                // A partial write is never safe to serve cleanly. Drop it so the fallback handler stays active.
+                foreach (var path in rulePaths)
+                    targetCache.Delete(path);
 
-                var set = NativePageSetBuilder.Build(
-                    rule.Sheet,
-                    language,
-                    schema,
-                    sheet,
-                    page => _dataManager.GameData.GetFile($"exd/{rule.Sheet}_{page}{suffix}.exd")?.Data,
-                    mode,
-                    (string text, out byte[] bytes, out NativeTextEncodeError error) =>
-                        LuminaMacroEncoder.TryEncode(
-                            ChineseConverter.Convert(text, _configuration.Conversion),
-                            out bytes,
-                            out error),
-                    rule.BilingualColumnSet());
-
-                if (set.Pages.Count == 0)
-                {
-                    skipped.Add($"{rule.Sheet}: no page read");
-                    continue;
-                }
-
-                var writtenPaths = new List<string>(set.Pages.Count);
-                foreach (var page in set.Pages)
-                {
-                    if (page.Result.Error is not null)
-                    {
-                        skipped.Add($"{page.GamePath}: {page.Result.Error}");
-                        continue;
-                    }
-
-                    if (!targetCache.Write(page.GamePath, page.Data))
-                    {
-                        skipped.Add($"{page.GamePath}: write failed");
-                        continue;
-                    }
-
-                    writtenPaths.Add(page.GamePath);
-                }
-
-                var complete = set.MissingPages == 0 && writtenPaths.Count == set.Pages.Count;
-                if (!complete)
-                {
-                    // A partially written sheet is not a safe page source. Drop it and let the
-                    // handler keep the surface, or let another component's complete pages win.
-                    foreach (var path in writtenPaths)
-                        targetCache.Delete(path);
-
-                    skipped.Add($"{rule.Sheet}: incomplete page set");
-                    continue;
-                }
-
-                var sheetChanged = set.ChangedPages > 0;
-                foreach (var path in writtenPaths)
-                    written[path] = (rule.Sheet, bucket);
-
-                servedSheets.Add(rule.Sheet);
-                completeSheets.Add(rule.Sheet);
-                if (sheetChanged)
-                    changedSheets.Add(rule.Sheet);
-
-                poolIndex.Sheets[entryKey] = new PoolSheetEntry
-                {
-                    Pages = writtenPaths,
-                    Changed = sheetChanged,
-                };
-                poolIndex.Skipped.Remove(entryKey);
-                indexDirty = true;
-                rulePages.Add((rule, bucket, writtenPaths));
+                skipped.Add($"{rule.Sheet}: incomplete page set");
             }
 
             // Also cover any localized script sheets or unassigned sheets from the raw source so turning
@@ -1004,7 +902,7 @@ public sealed class NativePageService : IDisposable
                 completeSheets.Add(name);
                 if (cached.Changed)
                     changedSheets.Add(name);
-                rulePages.Add((new NativeSheetRule(name, owners, [], false), bucket, cached.Pages));
+                rulePages.Add((new NativeSheetRule(name, owners, false), bucket, cached.Pages));
                 if (isScript)
                     scriptSheets++;
                 else
@@ -1026,7 +924,7 @@ public sealed class NativePageService : IDisposable
                 continue;
             }
 
-            rulePages.Add((new NativeSheetRule(name, owners, [], false), bucket, sheetPaths));
+            rulePages.Add((new NativeSheetRule(name, owners, false), bucket, sheetPaths));
             if (isScript)
                 scriptSheets++;
             else
@@ -1228,10 +1126,8 @@ public sealed class NativePageService : IDisposable
     }
 
     /// <summary>
-    /// Copies every target page of one sheet from the raw CN/TC archive. A missing source page
-    /// returns zero so the caller can fall back to the text page builder. A <paramref name="fillSheet"/>
-    /// replaces only cells whose raw text has no Han characters, such as an English line the TC
-    /// client has not translated yet.
+    /// Copies every target page of one sheet from the raw CN/TC archive, applies bilingual text
+    /// when requested, and fills any missing/empty cells from the live game page.
     /// </summary>
     private int PrepareRawRule(
         NativeSheetRule rule,
@@ -1240,17 +1136,16 @@ public sealed class NativePageService : IDisposable
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
         Func<string, string> convertFallback,
+        Func<string, string>? convertOutput,
         NativePageCache cache,
         List<string> skipped,
-        NativeSheet? fillSheet)
+        IReadOnlySet<int>? bilingualSlots)
     {
         var suffix = schema.PageSuffix(language);
         var prepared = new List<(string Path, byte[] Data)>();
         var filledCells = 0;
         var addedRows = 0;
 
-        // Read every page before writing any. A missing page falls back to the text route,
-        // and a half-written raw set would otherwise be picked up as a complete sheet.
         foreach (var page in schema.Pages)
         {
             byte[]? data = null;
@@ -1280,38 +1175,33 @@ public sealed class NativePageService : IDisposable
                 return 0;
             }
 
-            var pagePath = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
-            if (fillSheet is not null)
+            if (convertOutput is not null)
             {
-                var patched = ExdPageBuilder.Patch(
-                    data,
-                    schema,
-                    fillSheet,
-                    NativePageTextMode.Chinese,
-                    (string text, out byte[] encoded, out NativeTextEncodeError error) =>
-                        LuminaMacroEncoder.TryEncode(
-                            ChineseConverter.Convert(text, _configuration.Conversion),
-                            out encoded,
-                            out error),
-                    bytes => NativeTextScript.IsProbablyUntranslated(bytes));
+                var outConverted = ExdPageBuilder.ConvertRawPage(data, schema, convertOutput);
+                if (outConverted.Error is null)
+                    data = outConverted.Data;
+            }
 
-                if (patched.Error is null)
+            var pagePath = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
+            var merged = FillEmptyCellsFromGame(pagePath, schema, page, data, skipped);
+            data = merged.Data;
+            filledCells += merged.PatchedCells;
+            addedRows += merged.AddedRows;
+
+            if (bilingualSlots is { Count: > 0 })
+            {
+                var gameFile = _dataManager.GameData.GetFile(pagePath);
+                if (gameFile is not null)
                 {
-                    data = patched.Data;
-                }
-                else
-                {
-                    skipped.Add($"{rule.Sheet}: raw fill skipped: {patched.Error}");
+                    var combined = ExdPageBuilder.BuildBilingualFromRaw(data, gameFile.Data, schema, bilingualSlots, page);
+                    if (combined.Error is null)
+                        data = combined.Data;
+                    else
+                        skipped.Add($"{pagePath}: bilingual skipped: {combined.Error}");
                 }
             }
 
-            // A cell the CN/TC client leaves empty draws nothing in the live client, and a row
-            // the CN/TC page lacks cannot be found at all. Keep the Chinese the raw page has and
-            // take the live text for the rest.
-            var merged = FillEmptyCellsFromGame(pagePath, schema, page, data, skipped);
-            filledCells += merged.PatchedCells;
-            addedRows += merged.AddedRows;
-            prepared.Add((pagePath, merged.Data));
+            prepared.Add((pagePath, data));
         }
 
         foreach (var (path, data) in prepared)
@@ -1333,6 +1223,76 @@ public sealed class NativePageService : IDisposable
         }
 
         return prepared.Count;
+    }
+
+    /// <summary>
+    /// Cross-patch fallback when the raw archive's EXH layout differs from the live client.
+    /// Reads raw SeString cells by EXH column index and patches each live page row-by-row.
+    /// </summary>
+    private (int Pages, bool Changed) PrepareCrossPatchRule(
+        NativeSheetRule rule,
+        ExhSchema targetSchema,
+        string language,
+        NativeRawPageSource? raw,
+        NativeRawPageSource? fallbackRaw,
+        Func<string, string> convertFallback,
+        Func<string, string>? convertOutput,
+        NativePageTextMode mode,
+        IReadOnlySet<int>? bilingualSlots,
+        NativePageCache cache,
+        List<string> skipped)
+    {
+        var primaryByCol = raw?.ReadSheetStringsByColumnIndex(rule.Sheet);
+        var fallbackByCol = fallbackRaw?.ReadSheetStringsByColumnIndex(rule.Sheet);
+        if (primaryByCol is null && fallbackByCol is null)
+        {
+            skipped.Add($"{rule.Sheet}: raw row layout differs");
+            return (0, false);
+        }
+
+        var suffix = targetSchema.PageSuffix(language);
+        var allowedSlots = NativeSheetCatalog.IsScriptSheet(rule.Sheet) ? ScriptDisplaySlots : null;
+        var written = 0;
+        var changed = false;
+
+        foreach (var page in targetSchema.Pages)
+        {
+            var pagePath = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
+            var game = _dataManager.GameData.GetFile(pagePath);
+            if (game is null)
+            {
+                skipped.Add($"{pagePath}: live page missing");
+                return (0, false);
+            }
+
+            var patched = ExdPageBuilder.PatchFromRawStrings(
+                game.Data,
+                targetSchema,
+                primaryByCol,
+                fallbackByCol,
+                convertFallback,
+                convertOutput,
+                mode,
+                allowedSlots,
+                bilingualSlots);
+
+            if (patched.Error is not null)
+            {
+                skipped.Add($"{pagePath}: {patched.Error}");
+                return (0, false);
+            }
+
+            if (!cache.Write(pagePath, patched.Data))
+            {
+                skipped.Add($"{pagePath}: cross-patch write failed");
+                return (0, false);
+            }
+
+            written++;
+            changed |= patched.Changed;
+        }
+
+        return (written, changed);
     }
 
     private void PollPreparation()
@@ -1497,7 +1457,7 @@ public sealed class NativePageService : IDisposable
             serving
                 ? "Game pages are active."
                 : "Native pages are prepared but not serving.",
-            _packStore.PackPath,
+            _rawStore.Root,
             pool?.Root ?? string.Empty,
             FormatRealErrors(manifest?.Skipped)));
     }
@@ -1525,13 +1485,13 @@ public sealed class NativePageService : IDisposable
 
         SetStatus(new NativePageStatus(
             false,
-            _packStore.IsLoaded,
+            _rawStore.Source is not null,
             false,
             false,
             0,
             0,
             message,
-            _packStore.PackPath,
+            _rawStore.Root,
             string.Empty,
             null));
     }
@@ -1563,30 +1523,22 @@ public sealed class NativePageService : IDisposable
         => _pluginInterface.InstalledPlugins.Any(plugin =>
             plugin.IsLoaded && string.Equals(plugin.InternalName, "Gubal", StringComparison.OrdinalIgnoreCase));
 
-    private string BuildEnvironmentKey(string? hash = null, string? fallbackHash = null)
+    private string BuildEnvironmentKey(string? rawVersion = null, string? fallbackRawVersion = null)
     {
+        var primaryVer = rawVersion ?? _rawStore.Version;
         var baseKey = NativePageCacheKey.Build(
             GameVersion(),
             _configuration.Variant.ToString(),
-            hash ?? _packStore.Hash,
+            primaryVer,
             FormatVersion,
             []);
 
-        var rawPart = _rawStore.IsReadyFor(GameVersion())
-            ? "|raw:" + _rawStore.Version
-            : string.Empty;
-
-        var fallbackRawPart = _rawStore.IsFallbackReady()
-            ? "|rawfb:" + _rawStore.FallbackVersion
-            : string.Empty;
-
-        var fallbackPart = _configuration.UseFallbackVariant
-            ? "|fallback:" + (fallbackHash ?? _packStore.FallbackHash)
+        var fallbackVer = fallbackRawVersion ?? (_configuration.UseFallbackVariant ? _rawStore.FallbackVersion : string.Empty);
+        var fallbackPart = fallbackVer.Length > 0
+            ? "|rawfb:" + fallbackVer
             : string.Empty;
 
         return baseKey
-               + rawPart
-               + fallbackRawPart
                + fallbackPart
                + "|conversion:" + _configuration.Conversion
                + "|language:" + _dataManager.Language;
@@ -1597,9 +1549,13 @@ public sealed class NativePageService : IDisposable
         string environmentKey)
     {
         var parts = rules
-            .Select(rule => NativeSheetFilter.CachePart(rule, _configuration.PageAllSheets
-                ? NativePageTextMode.Chinese
-                : rule.Mode(_configuration)))
+            .Select(rule =>
+            {
+                var mode = _configuration.PageAllSheets
+                    ? NativePageTextMode.Chinese
+                    : rule.Mode(_configuration);
+                return $"{rule.Sheet}:{(int)mode}";
+            })
             .OrderBy(static value => value, StringComparer.Ordinal);
 
         // Script pages are selected from the pack at preparation time. Markers keep the early

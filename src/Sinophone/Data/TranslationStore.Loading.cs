@@ -292,16 +292,4 @@ public sealed partial class TranslationStore
             return null;
         }
     }
-
-    /// <summary>Opens the artifact embedded in the plugin assembly, if present.</summary>
-    public static Stream? OpenEmbeddedResource(ChineseVariant variant)
-    {
-        var suffix = variant == ChineseVariant.Traditional ? ResourceTcSuffix : ResourceCnSuffix;
-        var assembly = typeof(TranslationStore).Assembly;
-
-        var name = assembly.GetManifestResourceNames()
-            .FirstOrDefault(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
-
-        return name is null ? null : assembly.GetManifestResourceStream(name);
-    }
 }
