@@ -17,15 +17,13 @@ public class NativeFixtureTests
 
         Assert.NotEmpty(rows);
 
-        var sheet = NativeTestData.BuildPack(
-            "DefaultTalk",
-            [0],
-            rows.ToDictionary(row => row.RowId, row => new[] { row.Cn })).Sheets["DefaultTalk"];
+        var rawStrings = NativeTestData.BuildRawStrings(
+            rows.ToDictionary(row => row.RowId, row => new[] { row.Cn }));
         var page = NativeTestData.BuildExd(rows.Select(row =>
             (row.RowId, NativeTestData.BuildPayload(4, [0], row.English), 0)));
         var schema = ExhSchema.Parse(NativeTestData.BuildExh(4, [0], [(rows[0].RowId, 0)], 1));
 
-        var result = ExdPageBuilder.Patch(page, schema, sheet);
+        var result = ExdPageBuilder.PatchFromRawStrings(page, schema, rawStrings, null);
 
         Assert.True(result.Changed);
         foreach (var row in rows)

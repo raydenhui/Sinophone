@@ -1,6 +1,7 @@
 using System.Text;
 using Lumina.Text;
 using Lumina.Text.Parse;
+using Lumina.Text.ReadOnly;
 using Sinophone.Native;
 
 namespace Sinophone.Tests;
@@ -49,15 +50,17 @@ public class NativeSeStringTests
     }
 
     [Theory]
-    [InlineData("嗯……是<Highlight>ObjectParameter(1)</Highlight>啊。\r\n你请回吧。")]
-    [InlineData("<If(PlayerParameter(4))>大姐<Else/>小哥</If>，你好。")]
-    [InlineData("<Switch(PlayerParameter(70))><Case(1)>甲</Case><Case(2)>乙</Case></Switch>你好。")]
-    [InlineData("<Emphasis>本大爷</Emphasis>")]
-    public void RealDefaultTalkMacrosEncode(string raw)
+    [InlineData("嗯……是<head(gstr1)>啊。\n你请回吧。")]
+    [InlineData("<if(gnum4,大姐,小哥)>，你好。")]
+    [InlineData("<switch(gnum70,甲,乙)>你好。")]
+    public void RealDefaultTalkMacrosValidateAndConvert(string luminaMacro)
     {
-        Assert.True(Sinophone.Data.LuminaMacroEncoder.TryEncode(raw, out var bytes, out var error));
-        Assert.Equal(NativeTextEncodeError.None, error);
-        Assert.True(NativeSeString.TryValidate(bytes, out _));
+        var bytes = NativeTestData.MacroBytes(luminaMacro);
+        Assert.True(NativeSeString.TryValidate(bytes, out var count));
+        Assert.True(count >= 1);
+
+        var storeText = Sinophone.Data.SeStringTextConverter.ToStoreText(bytes);
+        Assert.NotEmpty(storeText);
     }
 
     [Fact]
@@ -71,14 +74,12 @@ public class NativeSeStringTests
     }
 
     [Fact]
-    public void TheMacroEncoderWritesAValidPayload()
+    public void PlayerParameterRoundTripsThroughToStoreText()
     {
-        const string raw = "嗯……是<Highlight>ObjectParameter(1)</Highlight>啊。";
-
-        Assert.True(Sinophone.Data.LuminaMacroEncoder.TryEncode(raw, out var bytes, out var error));
-        Assert.Equal(NativeTextEncodeError.None, error);
+        var bytes = NativeTestData.MacroBytes("嗯……是<pcname(gstr1)>啊。");
         Assert.True(NativeSeString.TryValidate(bytes, out var count));
         Assert.True(count >= 1);
+        Assert.Equal("嗯……是<Highlight>ObjectParameter(1)</Highlight>啊。", Sinophone.Data.SeStringTextConverter.ToStoreText(bytes));
     }
 
     [Fact]

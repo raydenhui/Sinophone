@@ -128,7 +128,6 @@ public class ExdPageBuilderTests
     }
 
     private static readonly int[] Offsets = [0, 4];
-    private static readonly int[] Columns = [0, 1];
 
     private static byte[] OriginalPage()
         => NativeTestData.BuildExd(
@@ -141,14 +140,12 @@ public class ExdPageBuilderTests
         => ExhSchema.Parse(NativeTestData.BuildExh(12, Offsets, [(10, 0)], 1));
 
     [Fact]
-    public void PatchReplacesTheCellsAndKeepsThePageReadable()
+    public void PatchFromRawStringsReplacesTheCellsAndKeepsThePageReadable()
     {
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            Columns,
+        var raw = NativeTestData.BuildRawStrings(
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
-        var result = ExdPageBuilder.Patch(OriginalPage(), Schema(), pack.Sheets["Sheet"]);
+        var result = ExdPageBuilder.PatchFromRawStrings(OriginalPage(), Schema(), raw, null);
 
         Assert.True(result.Changed);
         Assert.Null(result.Error);
@@ -159,137 +156,110 @@ public class ExdPageBuilderTests
     }
 
     [Fact]
-    public void BilingualModeKeepsTheEnglishInBrackets()
+    public void PatchFromRawStringsBilingualModeKeepsTheEnglishInBrackets()
     {
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            Columns,
+        var raw = NativeTestData.BuildRawStrings(
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
-        var result = ExdPageBuilder.Patch(
+        var result = ExdPageBuilder.PatchFromRawStrings(
             OriginalPage(),
             Schema(),
-            pack.Sheets["Sheet"],
-            NativePageTextMode.Bilingual);
+            raw,
+            null,
+            mode: NativePageTextMode.Bilingual);
 
         Assert.Equal("你好 (hello)", NativeTestData.ReadString(result.Data, 10, 12, 0));
         Assert.Equal("世界 (world)", NativeTestData.ReadString(result.Data, 10, 12, 4));
     }
 
     [Fact]
-    public void BilingualModeLeavesAMaskAlone()
+    public void PatchFromRawStringsBilingualModeLeavesAMaskAlone()
     {
         var page = NativeTestData.BuildExd(
             [(10u, NativeTestData.BuildPayload(12, Offsets, "???", "world"), 0)]);
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            Columns,
+        var raw = NativeTestData.BuildRawStrings(
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
-        var result = ExdPageBuilder.Patch(
+        var result = ExdPageBuilder.PatchFromRawStrings(
             page,
             Schema(),
-            pack.Sheets["Sheet"],
-            NativePageTextMode.Bilingual);
+            raw,
+            null,
+            mode: NativePageTextMode.Bilingual);
 
         Assert.Equal("你好", NativeTestData.ReadString(result.Data, 10, 12, 0));
     }
 
     [Fact]
-    public void PatchKeepsBytesThatAreNotStringPointers()
+    public void PatchFromRawStringsKeepsBytesThatAreNotStringPointers()
     {
         var original = OriginalPage();
         var row = ExdFile.Parse(original).Rows.Single(row => row.Key == 10);
         BinaryPrimitives.WriteUInt32BigEndian(row.Payload.AsSpan(8), 0xDEADBEEF);
 
         var page = NativeTestData.BuildExd([(10u, row.Payload, 0)]);
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            Columns,
+        var raw = NativeTestData.BuildRawStrings(
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
-        var result = ExdPageBuilder.Patch(page, Schema(), pack.Sheets["Sheet"]);
+        var result = ExdPageBuilder.PatchFromRawStrings(page, Schema(), raw, null);
         var patched = ExdFile.Parse(result.Data).Rows.Single();
 
         Assert.Equal(0xDEADBEEF, BinaryPrimitives.ReadUInt32BigEndian(patched.Payload.AsSpan(8)));
     }
 
     [Fact]
-    public void PatchLeavesAColumnThatIsNotInThePack()
+    public void PatchFromRawStringsLeavesAColumnMissingFromRawStrings()
     {
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            [0],
+        var raw = NativeTestData.BuildRawStrings(
             new Dictionary<uint, string[]> { [10] = ["你好"] });
 
-        var result = ExdPageBuilder.Patch(OriginalPage(), Schema(), pack.Sheets["Sheet"]);
+        var result = ExdPageBuilder.PatchFromRawStrings(OriginalPage(), Schema(), raw, null);
 
         Assert.Equal("你好", NativeTestData.ReadString(result.Data, 10, 12, 0));
         Assert.Equal("world", NativeTestData.ReadString(result.Data, 10, 12, 4));
     }
 
     [Fact]
-    public void PatchDoesNotRebuildWhenNothingChanged()
+    public void PatchFromRawStringsDoesNotRebuildWhenNothingChanged()
     {
         var original = OriginalPage();
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            Columns,
+        var raw = NativeTestData.BuildRawStrings(
             new Dictionary<uint, string[]> { [10] = ["hello", "world"] });
 
-        var result = ExdPageBuilder.Patch(original, Schema(), pack.Sheets["Sheet"]);
+        var result = ExdPageBuilder.PatchFromRawStrings(original, Schema(), raw, null);
 
         Assert.False(result.Changed);
         Assert.Equal(original, result.Data);
     }
 
     [Fact]
-    public void PatchSkipsAMacroCellAndKeepsTheOriginal()
+    public void PatchFromRawStringsFillsUntranslatedCellsFromFallbackAndConvertsFallback()
     {
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            Columns,
-            new Dictionary<uint, string[]> { [10] = ["<If(1)>x</If>", "世界"] });
+        var primary = NativeTestData.BuildRawStrings(
+            new Dictionary<uint, string[]> { [10] = ["日本語だけ", "世界"] });
+        var fallback = NativeTestData.BuildRawStrings(
+            new Dictionary<uint, string[]> { [10] = ["简体补全", "备用"] });
 
-        var result = ExdPageBuilder.Patch(OriginalPage(), Schema(), pack.Sheets["Sheet"]);
-
-        Assert.Equal("hello", NativeTestData.ReadString(result.Data, 10, 12, 0));
-        Assert.Equal("世界", NativeTestData.ReadString(result.Data, 10, 12, 4));
-        Assert.Equal(1, result.SkippedCells);
-    }
-
-    [Fact]
-    public void PatchCanFillOnlyCellsWithoutHanText()
-    {
-        var page = NativeTestData.BuildExd(
-            [(10u, NativeTestData.BuildPayload(12, Offsets, "你好", "world"), 0)]);
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            Columns,
-            new Dictionary<uint, string[]> { [10] = ["翻译", "世界"] });
-
-        var result = ExdPageBuilder.Patch(
-            page,
+        var result = ExdPageBuilder.PatchFromRawStrings(
+            OriginalPage(),
             Schema(),
-            pack.Sheets["Sheet"],
-            shouldReplace: bytes => NativeTextScript.IsProbablyUntranslated(bytes));
+            primary,
+            fallback,
+            convertFallback: text => text == "简体补全" ? "繁體補全" : text);
 
         Assert.True(result.Changed);
-        Assert.Equal(1, result.PatchedCells);
-        Assert.Equal("你好", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("繁體補全", NativeTestData.ReadString(result.Data, 10, 12, 0));
         Assert.Equal("世界", NativeTestData.ReadString(result.Data, 10, 12, 4));
     }
 
     [Fact]
-    public void PatchReturnsTheOriginalForABadPage()
+    public void PatchFromRawStringsReturnsTheOriginalForABadPage()
     {
         var original = OriginalPage();
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            Columns,
+        var raw = NativeTestData.BuildRawStrings(
             new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
 
-        var result = ExdPageBuilder.Patch(original[..^4], Schema(), pack.Sheets["Sheet"]);
+        var result = ExdPageBuilder.PatchFromRawStrings(original[..^4], Schema(), raw, null);
 
         Assert.False(result.Changed);
         Assert.NotNull(result.Error);
@@ -297,72 +267,43 @@ public class ExdPageBuilderTests
     }
 
     [Fact]
-    public void PatchReturnsTheOriginalForABadPointer()
+    public void PatchFromRawStringsAppliesBilingualOnlyToAllowedSlots()
     {
-        var page = OriginalPage();
-        var parsed = ExdFile.Parse(page);
-        var row = parsed.Rows.Single(row => row.Key == 10);
-        BinaryPrimitives.WriteUInt32BigEndian(row.Payload.AsSpan(0), 9999);
-        page = NativeTestData.BuildExd([(10u, row.Payload, 0)]);
-
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            Columns,
-            new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
-
-        var result = ExdPageBuilder.Patch(page, Schema(), pack.Sheets["Sheet"]);
-
-        Assert.False(result.Changed);
-        Assert.NotNull(result.Error);
-        Assert.Equal(page, result.Data);
-    }
-
-    [Fact]
-    public void PatchReturnsTheOriginalWhenAPackColumnIsNotInTheTarget()
-    {
-        var pack = NativeTestData.BuildPack(
-            "Sheet",
-            [0, 99],
-            new Dictionary<uint, string[]> { [10] = ["你好", "世界"] });
-
-        var result = ExdPageBuilder.Patch(OriginalPage(), Schema(), pack.Sheets["Sheet"]);
-
-        Assert.False(result.Changed);
-        Assert.NotNull(result.Error);
-        Assert.Equal(OriginalPage(), result.Data);
-    }
-
-    [Fact]
-    public void PatchKeepsARowMissingFromThePack()
-    {
-        var pack = NativeTestData.BuildPack("Sheet", Columns, new Dictionary<uint, string[]>());
-
-        var result = ExdPageBuilder.Patch(OriginalPage(), Schema(), pack.Sheets["Sheet"]);
-
-        Assert.False(result.Changed);
-        Assert.Equal("hello", NativeTestData.ReadString(result.Data, 10, 12, 0));
-    }
-
-    [Fact]
-    public void Patch_AppliesBilingualOnlyToListedColumns_KeepingDescriptionChineseOnly()
-    {
-        var pack = NativeTestData.BuildPack(
-            "Item",
-            Columns,
+        var raw = NativeTestData.BuildRawStrings(
             new Dictionary<uint, string[]> { [10] = ["亞克特爾天然水", "在亞克特爾樹海採集到的天然水。"] });
 
-        var bilingualColumns = new HashSet<string>(StringComparer.Ordinal) { "Column0" };
-        var result = ExdPageBuilder.Patch(
+        var result = ExdPageBuilder.PatchFromRawStrings(
             OriginalPage(),
             Schema(),
-            pack.Sheets["Item"],
-            NativePageTextMode.Bilingual,
-            bilingualColumns: bilingualColumns);
+            raw,
+            null,
+            mode: NativePageTextMode.Bilingual,
+            allowedStringSlots: new HashSet<int>([0, 1]),
+            bilingualStringSlots: new HashSet<int>([0]));
 
         Assert.True(result.Changed);
         Assert.Null(result.Error);
         Assert.Equal("亞克特爾天然水 (hello)", NativeTestData.ReadString(result.Data, 10, 12, 0));
         Assert.Equal("在亞克特爾樹海採集到的天然水。", NativeTestData.ReadString(result.Data, 10, 12, 4));
+    }
+
+    [Fact]
+    public void BuildBilingualFromRawCombinesPrimaryWithGameEnglishForSelectedSlots()
+    {
+        var schema = Schema();
+        var chinese = NativeTestData.BuildExd([(10u, NativeTestData.BuildPayload(12, Offsets, "亞克特爾天然水", "說明文字"), 0)]);
+        var game = NativeTestData.BuildExd([(10u, NativeTestData.BuildPayload(12, Offsets, "Yak T'el Spring Water", "Clear spring water."), 0)]);
+
+        var result = ExdPageBuilder.BuildBilingualFromRaw(
+            chinese,
+            game,
+            schema,
+            bilingualStringSlots: new HashSet<int>([0]));
+
+        Assert.True(result.Changed);
+        Assert.Null(result.Error);
+        Assert.Equal("亞克特爾天然水 (Yak T'el Spring Water)", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("說明文字", NativeTestData.ReadString(result.Data, 10, 12, 4));
     }
 
     [Fact]

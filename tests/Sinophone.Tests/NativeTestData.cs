@@ -113,30 +113,16 @@ internal static class NativeTestData
         return result;
     }
 
-    public static NativeArtifact BuildPack(string sheetName, int[] columnIndices, Dictionary<uint, string[]> rows)
-    {
-        var artifact = new NativeArtifact
-        {
-            FormatVersion = NativeArtifact.CurrentFormatVersion,
-            Language = "CN",
-            GameVersion = "test",
-        };
+    public static byte[] MacroBytes(string macro)
+        => ((ReadOnlySpan<byte>)Lumina.Text.ReadOnly.ReadOnlySeString.FromMacroString(macro)).ToArray();
 
-        artifact.Sheets[sheetName] = new NativeSheet
-        {
-            Columns = columnIndices.Select((columnIndex, index) => new NativeColumn
-            {
-                Index = columnIndex,
-                Name = $"Column{index}",
-            }).ToArray(),
-            Rows = rows.ToDictionary(
-                pair => pair.Key.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                pair => pair.Value,
-                StringComparer.Ordinal),
-        };
-
-        return artifact;
-    }
+    public static Dictionary<uint, Dictionary<int, byte[]>> BuildRawStrings(
+        Dictionary<uint, string[]> rows)
+        => rows.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value
+                .Select((value, index) => (index, Encoding.UTF8.GetBytes(value)))
+                .ToDictionary(cell => cell.index, cell => cell.Item2));
 
     public static string ReadString(byte[] page, uint rowId, int fixedSize, int offset)
     {

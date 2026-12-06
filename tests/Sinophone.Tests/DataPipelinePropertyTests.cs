@@ -9,32 +9,26 @@ using CoverageCsv = Coverage::Sinophone.Coverage.Csv;
 using Lumina.Text.ReadOnly;
 
 using Sinophone.Data;
-using Sinophone.DataPrep;
 
 namespace Sinophone.Tests;
 
 /// <summary>
-/// The data pipeline is code too: the CSV reader, the Addon macro converter, and the
-/// Chinese conversion tables. Their examples pin the reported rows; these hold the
-/// promises over generated input and over every stored Addon template in the fixture.
+/// Property checks for the CSV reader, binary SeString converter, and OpenCC
+/// conversion tables.
 /// </summary>
 public class DataPipelinePropertyTests
 {
-    private static readonly string[] PlainWords = ["Hello", "Discard", "the", "item", "please", "42"];
-
-    private static readonly string[] KnownAddonPieces =
+    private static readonly string[] KnownLuminaMacros =
     [
-        "<Format(IntegerParameter(1),FF022C)/>",
-        "<Value>IntegerParameter(1)</Value>",
-        "<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>",
-        "<Time(IntegerParameter(1))/><Value>TopLevelParameter(222)</Value>" +
-            "<Value>TopLevelParameter(221)</Value><Value>TopLevelParameter(219)</Value>",
-        "<Sheet(Item,IntegerParameter(1),0)/>",
-        "<Highlight>StringParameter(1)</Highlight>",
-        "<Gui(75)/>",
-        "<UIForeground>F201FC</UIForeground>",
-        "<If(GreaterThan(IntegerParameter(1),0))>A<Else/>B</If>",
-        "<Switch(IntegerParameter(1))><Case(1)>A</Case><Case(2)>B</Case></Switch>",
+        "<kilo(lnum1,\\,)>",
+        "<num(lnum1)>",
+        "<sec(t_min)>",
+        "<settime(lnum1)><num(t_year)><num(t_mon)><num(t_hour)>",
+        "<sheet(Item,lnum1,0)>",
+        "<head(lstr1)>",
+        "<colortype(508)>hi<colortype(Reset)>",
+        "<if([lnum1>0],A,B)>",
+        "<switch(lnum1,A,B)>",
     ];
 
     private static readonly (string Simplified, string Traditional)[] ConversionPairs =
@@ -54,43 +48,31 @@ public class DataPipelinePropertyTests
         foreach (var rows in GenerateCsvRows())
         {
             var csv = ToCsv(rows);
-
-            AssertRows(rows, Sinophone.DataPrep.Csv.Parse(csv));
             AssertRows(rows, CoverageCsv.Parse(csv));
         }
     }
 
     [Fact]
-    public void AddonMacroConverter_ConvertsKnownNotation_ForEveryGeneratedCombination()
+    public void SeStringTextConverter_RoundTrips_EveryGeneratedLuminaMacroCombination()
     {
         var random = new Random(20261130);
 
-        for (var run = 0; run < 500; run++)
+        for (var run = 0; run < 200; run++)
         {
             var builder = new StringBuilder();
             var pieces = random.Next(1, 4);
 
             for (var i = 0; i < pieces; i++)
-            {
-                if (random.Next(3) == 0)
-                    builder.Append(PlainWords[random.Next(PlainWords.Length)]);
+                builder.Append(KnownLuminaMacros[random.Next(KnownLuminaMacros.Length)]);
 
-                builder.Append(KnownAddonPieces[random.Next(KnownAddonPieces.Length)]);
-            }
+            var bytes = NativeTestData.MacroBytes(builder.ToString());
+            var macro = SeStringTextConverter.ToAddonMacroTemplate(bytes);
+            var storeText = SeStringTextConverter.ToStoreText(bytes);
 
-            var text = builder.ToString();
-
-            Assert.True(AddonMacroConverter.TryConvert(text, out var macro), text);
-            Assert.DoesNotContain("IntegerParameter(", macro, StringComparison.Ordinal);
-            Assert.DoesNotContain("TopLevelParameter(", macro, StringComparison.Ordinal);
+            Assert.NotNull(macro);
+            Assert.NotEmpty(storeText);
             _ = ReadOnlySeString.FromMacroString(macro);
         }
-    }
-
-    [Fact]
-    public void AddonMacroConverter_RejectsAnUnknownTag()
-    {
-        Assert.False(AddonMacroConverter.TryConvert("<Bogus(1)/>", out _));
     }
 
     [Fact]

@@ -297,7 +297,12 @@ public static class SeStringTextConverter
         }
 
         if (expr.TryGetPlaceholderExpression(out var placeholder))
-            return $"TopLevelParameter({placeholder.ToString(CultureInfo.InvariantCulture)})";
+        {
+            // Lumina time placeholders are 216..223 (Millisecond..Year); SaintCoinach /
+            // SelectionPromptText index them one lower (215..222).
+            var index = placeholder is >= 216 and <= 223 ? placeholder - 1 : placeholder;
+            return $"TopLevelParameter({index.ToString(CultureInfo.InvariantCulture)})";
+        }
 
         if (expr.TryGetParameterExpression(out var paramType, out var operand))
         {

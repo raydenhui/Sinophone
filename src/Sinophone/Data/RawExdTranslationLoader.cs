@@ -128,6 +128,23 @@ public static class RawExdTranslationLoader
         string languageTag,
         string version,
         IPluginLog? log = null)
+        => BuildArtifact(
+            rawSource.ListSheets(),
+            rawSource.ReadSheetStrings,
+            readClientFile,
+            clientLanguageSuffix,
+            languageTag,
+            version,
+            log);
+
+    internal static TranslationArtifact BuildArtifact(
+        IReadOnlyList<string> sheets,
+        Func<string, Dictionary<uint, byte[][]>?> readLocalizedSheet,
+        Func<string, byte[]?> readClientFile,
+        string clientLanguageSuffix,
+        string languageTag,
+        string version,
+        IPluginLog? log = null)
     {
         var artifact = new TranslationArtifact
         {
@@ -136,16 +153,18 @@ public static class RawExdTranslationLoader
             GeneratedAt = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
         };
 
-        LoadConfiguredSheets(rawSource, artifact);
-        LoadScriptSheets(rawSource, readClientFile, clientLanguageSuffix, artifact, log);
+        LoadConfiguredSheets(readLocalizedSheet, artifact);
+        LoadScriptSheets(sheets, readLocalizedSheet, readClientFile, clientLanguageSuffix, artifact, log);
         return artifact;
     }
 
-    private static void LoadConfiguredSheets(NativeRawPageSource rawSource, TranslationArtifact artifact)
+    private static void LoadConfiguredSheets(
+        Func<string, Dictionary<uint, byte[][]>?> readLocalizedSheet,
+        TranslationArtifact artifact)
     {
         foreach (var spec in SheetSpecs)
         {
-            var rows = rawSource.ReadSheetStrings(spec.SheetName);
+            var rows = readLocalizedSheet(spec.SheetName);
             if (rows is null || rows.Count == 0)
                 continue;
 
@@ -200,19 +219,19 @@ public static class RawExdTranslationLoader
     }
 
     private static void LoadScriptSheets(
-        NativeRawPageSource rawSource,
+        IReadOnlyList<string> sheets,
+        Func<string, Dictionary<uint, byte[][]>?> readLocalizedSheet,
         Func<string, byte[]?> readClientFile,
         string clientLanguageSuffix,
         TranslationArtifact artifact,
         IPluginLog? log)
     {
-        var sheets = rawSource.ListSheets();
         foreach (var sheet in sheets)
         {
             if (!NativeSheetCatalog.IsScriptSheet(sheet))
                 continue;
 
-            var localizedRows = rawSource.ReadSheetStrings(sheet);
+            var localizedRows = readLocalizedSheet(sheet);
             if (localizedRows is null || localizedRows.Count == 0)
                 continue;
 
@@ -324,7 +343,7 @@ public static class RawExdTranslationLoader
 
             foreach (var row in exd.Rows)
             {
-                if (row.SubRowCount != 0 || row.Payload.Length < schema.FixedSize)
+                if (row.SubRowCount != 1 || row.Payload.Length < schema.FixedSize)
                     continue;
 
                 var keyBytes = ReadStringPoolCell(row.Payload, schema.FixedSize, keyOffset);
