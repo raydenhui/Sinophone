@@ -209,6 +209,10 @@ public sealed class NativePageService : IDisposable
         if (rules.Count == 0 && !NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others))
         {
             _applyState.SetDesiredKey(string.Empty);
+            _keyDirty = false;
+            if (_applyState.AwaitingManualApply && _applyState.ServingKey.Length > 0)
+                return;
+
             _applyState.MarkSettingsChanged(false, false);
             Stop("No native component is enabled.");
             return;
@@ -1642,8 +1646,8 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
-        var rawVersion = _rawStore.Source is not null ? _rawStore.Version : _rawStore.Version;
-        if (rawVersion.Length == 0)
+        var rawVersion = _rawStore.Version;
+        if (rawVersion.Length == 0 && !(_configuration.UseFallbackVariant && _rawStore.FallbackVersion.Length > 0))
             return;
 
         _applyState.SetDesiredKey(BuildKey(rules, BuildEnvironmentKey(rawVersion)));

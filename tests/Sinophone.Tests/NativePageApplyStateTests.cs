@@ -81,4 +81,35 @@ public class NativePageApplyStateTests
         Assert.False(state.AwaitingManualApply);
         Assert.True(state.ShouldPrepare("key-1", enabled: true));
     }
+
+    [Fact]
+    public void ClearingToEmptyAndReverting_ClearsAndRestoresPendingStateSymmetrically()
+    {
+        var state = new NativePageApplyState();
+        state.SetDesiredKey("key-1");
+        state.MarkServing("key-1");
+
+        // Turning off the last page component clears DesiredKey while ServingKey stays active.
+        state.SetDesiredKey(string.Empty);
+        state.MarkSettingsChanged(pageSettingsChanged: true, enabled: true);
+        Assert.True(state.HasPendingChanges(string.Empty, enabled: true));
+
+        // Reverting back to the active component removes the pending state immediately.
+        state.SetDesiredKey("key-1");
+        Assert.False(state.HasPendingChanges("key-1", enabled: true));
+
+        // Applying an empty target stops serving and resets ServingKey.
+        state.SetDesiredKey(string.Empty);
+        state.ApplyNow();
+        state.PauseServing();
+        Assert.False(state.HasPendingChanges(string.Empty, enabled: true));
+
+        // Turning a component back on shows pending until reverted back to empty.
+        state.SetDesiredKey("key-1");
+        state.MarkSettingsChanged(pageSettingsChanged: true, enabled: true);
+        Assert.True(state.HasPendingChanges("key-1", enabled: true));
+
+        state.SetDesiredKey(string.Empty);
+        Assert.False(state.HasPendingChanges(string.Empty, enabled: true));
+    }
 }
