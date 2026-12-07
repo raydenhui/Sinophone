@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Sinophone.Display;
 using Sinophone.Native;
+using Action = System.Action;
 
 namespace Sinophone.NativeUi;
 
@@ -45,6 +46,7 @@ public sealed class NativePageService : IDisposable
     private readonly ISigScanner _sigScanner;
     private readonly NativeRawDataStore _rawStore;
     private readonly PluginLog _log;
+    private readonly ExdCacheReloader _exdReloader;
     private readonly string _cacheRoot;
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<string, byte> _loggedReads = new(StringComparer.OrdinalIgnoreCase);
@@ -76,6 +78,7 @@ public sealed class NativePageService : IDisposable
         IDataManager dataManager,
         IGameInteropProvider interop,
         ISigScanner sigScanner,
+        IFramework framework,
         NativeRawDataStore rawStore,
         IPluginLog log)
     {
@@ -86,6 +89,7 @@ public sealed class NativePageService : IDisposable
         _sigScanner = sigScanner;
         _rawStore = rawStore;
         _log = new PluginLog(log, configuration, LogCategory.Data);
+        _exdReloader = new ExdCacheReloader(framework, sigScanner, _log);
         _cacheRoot = Path.Combine(pluginInterface.GetPluginConfigDirectory(), "native", "pages");
         _status = new NativePageStatus(
             false,
@@ -110,6 +114,11 @@ public sealed class NativePageService : IDisposable
         => _applyState.HasPendingChanges(
             _applyState.DesiredKey,
             _configuration.Enabled && (_configuration.NativeUiEnabled || _configuration.PageAllSheets));
+
+    public bool IsReloadingExd => _exdReloader.IsReloading;
+
+    /// <summary>Raised on runtime route swaps or full EXD reloads so handlers can refresh displayed text.</summary>
+    public event Action? RoutesApplied;
 
     public NativeRawDataStore RawStore => _rawStore;
 
@@ -303,7 +312,7 @@ public sealed class NativePageService : IDisposable
         }
 
         _attemptedKey = key;
-        Enable(key, envKey, pool, manifest, routes, rules);
+        Enable(key, envKey, pool, manifest, routes, rules, isStartup: true);
         _log.Debug("Native pages: installed the early hook at plugin load from the prepared cache.");
     }
 
@@ -342,6 +351,46 @@ public sealed class NativePageService : IDisposable
         _nextPrepareAttempt = DateTime.MinValue;
         _keyDirty = true;
         _log.Info("Native pages: applying staged game-page configuration.");
+    }
+
+    public IReadOnlyCollection<string> GetActiveRoutedSheets()
+    {
+        var sheets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in _resolver.Snapshot().Keys)
+        {
+            var sheet = ExdCacheFlushPolicy.ExtractSheetName(path);
+            if (sheet is not null)
+                sheets.Add(sheet);
+        }
+
+        return sheets.OrderBy(static name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public Task<ExdCacheFlushSummary> FlushRingBufferCachesAsync(IEnumerable<string>? extraSheets = null)
+    {
+        var sheets = new HashSet<string>(GetActiveRoutedSheets(), StringComparer.OrdinalIgnoreCase);
+        if (extraSheets is not null)
+        {
+            foreach (var sheet in extraSheets)
+            {
+                if (!string.IsNullOrWhiteSpace(sheet))
+                    sheets.Add(sheet.Trim());
+            }
+        }
+
+        _loggedReads.Clear();
+        _hook?.ClearLoggedMisses();
+        return _exdReloader.FlushRingBufferSheetsAsync(sheets);
+    }
+
+    public async Task<ExdFullReloadResult> TryReloadAllExdExperimentalAsync()
+    {
+        _loggedReads.Clear();
+        _hook?.ClearLoggedMisses();
+        var result = await _exdReloader.TryReloadAllSheetsExperimentalAsync().ConfigureAwait(false);
+        if (result.Succeeded)
+            RoutesApplied?.Invoke();
+        return result;
     }
 
     /// <summary>Re-enables automatic preparation from the existing pool without wiping it.</summary>
@@ -1418,8 +1467,11 @@ public sealed class NativePageService : IDisposable
         NativePagePool pool,
         ActivePageManifest manifest,
         Dictionary<string, string> routes,
-        IReadOnlyList<NativeSheetRule> rules)
+        IReadOnlyList<NativeSheetRule> rules,
+        bool isStartup = false)
     {
+        var previousRoutes = _resolver.Snapshot();
+
         if (_hook is not null && string.Equals(_applyState.ServingKey, key, StringComparison.Ordinal))
         {
             _resolver.Update(routes);
@@ -1480,6 +1532,17 @@ public sealed class NativePageService : IDisposable
         NativeUiRuntime.Serving = true;
         _log.Info("Native pages: serving components {Components}.", string.Join(", ", served));
         PublishStatus(rules, pool, serving: true);
+
+        if (!isStartup)
+        {
+            _loggedReads.Clear();
+            _hook?.ClearLoggedMisses();
+            var changedSheets = ExdCacheFlushPolicy.ComputeChangedSheets(previousRoutes, _resolver.Snapshot());
+            if (changedSheets.Count > 0)
+                _ = _exdReloader.FlushRingBufferSheetsAsync(changedSheets);
+            RoutesApplied?.Invoke();
+        }
+
         return true;
     }
 
@@ -1554,8 +1617,9 @@ public sealed class NativePageService : IDisposable
         }
     }
 
-    private void PauseServing()
+    private void PauseServing(bool flushRingBuffer = true)
     {
+        var previousRoutes = _resolver.Snapshot();
         NativeUiRuntime.Serving = false;
         NativeUiRuntime.SetServed(null);
         _resolver.Clear();
@@ -1563,6 +1627,16 @@ public sealed class NativePageService : IDisposable
         _servingPool = null;
         _servingManifest = null;
         _servingEnvKey = string.Empty;
+
+        if (flushRingBuffer && previousRoutes.Count > 0 && !_disposed)
+        {
+            _loggedReads.Clear();
+            _hook?.ClearLoggedMisses();
+            var changedSheets = ExdCacheFlushPolicy.ComputeChangedSheets(previousRoutes, null);
+            if (changedSheets.Count > 0)
+                _ = _exdReloader.FlushRingBufferSheetsAsync(changedSheets);
+            RoutesApplied?.Invoke();
+        }
     }
 
     private void RefreshDesiredKey(bool enabled)
@@ -1589,7 +1663,7 @@ public sealed class NativePageService : IDisposable
 
     private void DisposeHook()
     {
-        PauseServing();
+        PauseServing(flushRingBuffer: false);
         _hook?.Dispose();
         _hook = null;
     }

@@ -93,6 +93,8 @@ Notes:
 | `RaptureAtkModule.Instance()->ShowTextGimmickHint` | Live native FFXIV Chinese font check window (`_TextGimmickHint`) during setup and settings | `UI/NativeFontCheckPreview.cs` |
 | `AtkModule` vtable slot `43` (`ReloadFonts`) | Hot-reload game font atlases on the framework thread | `Fonts/FontReplacementService.cs` |
 | `ResourceManager` `ResourceGraph`, `ExdModule.GetSheetByName`, `AtkStage.AtkFontManager` | Read-only live EXD & font cache inspection | `Diagnostics/ExdCacheProbe.cs` |
+| `RingBufferExcelPageRowResolver.Clear` (`vfunc 5`) | Clear unpinned lazy-loaded EXD row caches (`RowCapacity > 0`) on runtime route swaps | `NativeUi/ExdCacheReloader.cs` |
+| `ExdModule::ChangeLanguage` (`48 89 5C 24 08 57 48 83 EC 20 8B 12 ...`) | Dev-only experimental full EXD reload (temporarily clears `ExcelModule.Language` to bypass same-language early return) | `NativeUi/ExdCacheReloader.cs` (`SINOPHONE_TESTING` button only) |
 | `AddonArgs.GetAddonPointer<AtkUnitBase>()` | Reach the addon inside a lifecycle event | several |
 
 `IChatGui.ChatMessage` hands `IHandleableChatMessage`; cast to `IMutableChatMessage` to replace
@@ -506,7 +508,8 @@ core lives in `Diagnostics/`, not in ImGui draw code, so the rules are unit test
 | `TalkContextProbe` | Logs `EventFramework` scene, event states, handler ids, Lua keys, and the last event yields; compares `LuaTexts[yieldId]` with the displayed line for `Talk` / `TalkSubtitle` |
 | `IdentityProbe` | Selection prompt and battle talk text with raw `TextId`/`SheetType`, `AtkValues`, Addon row candidates, and the content director text rows |
 | `GlyphProbe` | Which characters the loaded font has no glyph for |
-| `ExdCacheProbe` | Read-only live snapshot of `ResourceManager` `Exd` handle refcounts, `ExdModule` sheet row/waiter/resolver state, and `AtkFontManager` + `FontRedirectRegistry` state |
+| `ExdCacheProbe` | Live snapshot of `ResourceManager` `Exd` handle refcounts (`Pinned=0` in live capture), `ExdModule` sheet `HashTable` (`RowCapacity=0`) vs `RingBuffer` (`RowCapacity>0`, pinned `RowWrapper.RefCount`) state, and `AtkFontManager` + `FontRedirectRegistry` state |
+| `ExdCacheReloader` | Safely clears unpinned `RingBuffer` sheet caches (`Item`, `DefaultTalk`, `ActionTransient`, `LogMessage`, `NpcYell`, script sheets) and exposes an experimental dev-only `ExdModule::ChangeLanguage` full EXD reload button in **Testing → Native page** |
 | `ChatBubbleHarness` | Start a yell bubble through `OpenBalloon`, measure the bubble nodes, check glyphs |
 
 Protocol for a new addon:

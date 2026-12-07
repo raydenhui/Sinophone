@@ -100,6 +100,8 @@ src/Sinophone/
   NativeUi/
     NativePageService.cs  Prepares and serves page caches; owns the persistent file redirect and staged Apply.
     NativePageApplyState.cs Staged-apply state machine for game-page edits before clicking Apply game pages.
+    ExdCacheFlushPolicy.cs Pure rules selecting changed sheets and gating safe RingBuffer EXD flushes.
+    ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches and runs the dev-gated ExdModule::ChangeLanguage reload.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
     NativeSurfaceLookup.cs Background-built lookup maps for compatible native Action/Status and PlaceName handlers.
@@ -751,7 +753,7 @@ Two files hold the same configured sheet list: `SheetCatalog.Create` and `RawExd
 
 The native UI pipeline lives in `src/Sinophone.Native`, a plain `net10.0` library with no Dalamud dependencies. It parses EXH schemas and EXD pages, patches raw string columns, builds bilingual pages (`ExdPageBuilder.BuildBilingualFromRaw`), performs cross-patch string porting (`ExdPageBuilder.PatchFromRawStrings`), and manages a shared page pool (`NativePagePool`).
 
-`src/Sinophone/NativeUi` is the product layer. `NativePageService` prepares enabled sheets from `NativeRawDataStore`, serves them through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source version, fallback version/flag, conversion, client language, and enabled rules. When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See [docs/native-ui-alpha.md](native-ui-alpha.md) for details.
+`src/Sinophone/NativeUi` is the product layer. `NativePageService` prepares enabled sheets from `NativeRawDataStore`, serves them through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source version, fallback version/flag, conversion, client language, and enabled rules. On runtime route changes, `NativePageService` flushes affected unpinned lazy-loaded (`RingBuffer`) sheet caches through `ExdCacheReloader` / `ExdCacheFlushPolicy` and raises `RoutesApplied` to refresh plugin-managed handlers. When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See [docs/native-ui-alpha.md](native-ui-alpha.md) for details.
 
 `src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 16 surfaces across 3
 categories (`StoryDialogue`, `NamesWorld`, `UiSystems`), including separate **Action & status names**

@@ -75,6 +75,7 @@ public class ExdCacheProbeTests
                 Error: null),
             [
                 new ExdSheetProbeEntry("Addon", true, 12, 1, 1, 16000, 4000, 0, 0xABCD),
+                new ExdSheetProbeEntry("Item", true, 10, 2, 0, 52801, 600, 0, 0xBCDE, RowCapacity: 600, PinnedRowCount: 0),
                 new ExdSheetProbeEntry("Custom", false, 0, 0, 0, 0, 0, 0, 0),
             ],
             new FontManagerProbeSnapshot(
@@ -103,7 +104,9 @@ public class ExdCacheProbeTests
         Assert.Contains("Total=142, Pinned (RefCount > 0)=2", formatted);
         Assert.Contains("RefCount=   3  exd/Addon_0_en.exd", formatted);
         Assert.Contains("rows=4000/16000", formatted);
+        Assert.Contains("type=HashTable", formatted);
         Assert.Contains("Resolver#1 (0xABCD)", formatted);
+        Assert.Contains("type=Ring(cap=600,pin=0)", formatted);
         Assert.Contains("Custom                  (not loaded)", formatted);
 
         var unavailable = new ExdCacheProbeReport(

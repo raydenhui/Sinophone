@@ -1,5 +1,7 @@
 using FFXIVClientStructs.FFXIV.Client.System.Resource;
+using FFXIVClientStructs.FFXIV.Component.Excel;
 using Sinophone.Fonts;
+using Sinophone.NativeUi;
 using ClientFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 
 namespace Sinophone.Diagnostics;
@@ -22,7 +24,9 @@ public sealed record ExdSheetProbeEntry(
     uint RowCount,
     uint AllocatedRowCount,
     uint WaiterCount,
-    ulong ResolverVTable);
+    ulong ResolverVTable,
+    uint RowCapacity = 0,
+    int PinnedRowCount = 0);
 
 public sealed record FontManagerProbeSnapshot(
     bool Available,
@@ -199,9 +203,12 @@ public static unsafe class ExdCacheProbe
             var resolverLabel = sheet.ResolverVTable == 0
                 ? "none"
                 : $"{resolverLabels[sheet.ResolverVTable]} (0x{sheet.ResolverVTable:X})";
+            var typeLabel = sheet.RowCapacity > 0
+                ? $"Ring(cap={sheet.RowCapacity},pin={sheet.PinnedRowCount})"
+                : "HashTable";
             sb.AppendLine(
                 $"  {sheet.SheetName,-22}  idx={sheet.SheetIndex,4}  lang={sheet.Language}  var={sheet.Variant}  " +
-                $"rows={sheet.AllocatedRowCount}/{sheet.RowCount}  waiters={sheet.WaiterCount}  {resolverLabel}");
+                $"rows={sheet.AllocatedRowCount}/{sheet.RowCount}  waiters={sheet.WaiterCount}  type={typeLabel}  {resolverLabel}");
         }
 
         return sb.ToString().TrimEnd();
@@ -292,6 +299,13 @@ public static unsafe class ExdCacheProbe
                 var resolverVtable = sheet->RowResolver is null
                     ? 0UL
                     : (ulong)(nint)sheet->RowResolver->VirtualTable;
+                var rowCapacity = *(uint*)((byte*)sheet + 0xA8);
+                var allocatedRows = sheet->RowResolver is not null
+                    ? sheet->RowResolver->GetAllocatedRowCount()
+                    : sheet->GetAllocatedRowCount();
+                var pinnedRows = rowCapacity > 0 && sheet->RowResolver is not null
+                    ? ExdCacheReloader.CountPinnedRingBufferRows((RingBufferExcelPageRowResolver*)sheet->RowResolver)
+                    : 0;
                 results.Add(new ExdSheetProbeEntry(
                     name,
                     true,
@@ -299,9 +313,11 @@ public static unsafe class ExdCacheProbe
                     (int)sheet->Language,
                     (int)sheet->Variant,
                     sheet->RowCount,
-                    sheet->GetAllocatedRowCount(),
+                    allocatedRows,
                     (uint)Math.Max(0, sheet->Waiters.Count),
-                    resolverVtable));
+                    resolverVtable,
+                    rowCapacity,
+                    pinnedRows));
             }
         }
         catch
