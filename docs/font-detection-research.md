@@ -8,11 +8,12 @@ Date: 2026-12-01. Scope: the first-run check that tells a user whether the game 
 `AtkStage.Instance()->AtkFontManager` and calls `GetGlyph` on a font set. It returns the number of
 missing characters, or `-1` when the manager cannot be read.
 
-It is compiled in release. Nothing in a release build calls it any more: the first-run setup stopped
-running the check on 2026-12-02, because a font mod can supply the glyphs after the game builds its
-font sets, so a wrong answer turned the native profiles off for a user who had the font installed.
-The setup now asks the user to pick a profile and shows one hint that native modes need a Chinese
-game font. The dev Testing tab still uses the probe.
+It is compiled in release. Nothing in a release build calls it for an automatic check: the
+first-run setup stopped running the probe on 2026-12-02, because a font mod can supply the glyphs
+after the game builds its font sets, so a wrong answer turned the native profiles off for a user
+who had the font installed. The 0.6.0 setup shows a live native font preview and asks the user to
+choose a font path and a preset; it does not override the choice. The Testing section still uses
+the probe.
 
 The class uses:
 

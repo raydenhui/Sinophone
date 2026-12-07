@@ -52,7 +52,7 @@ src/Sinophone/
   Handlers/
     TalkHandler.cs        Watches the Talk and TalkSubtitle addons. Reads text. Feeds the overlay.
     TalkEventReader.cs    Reads the active event row and Lua text keys for Talk.
-    NativeTextWriter.cs   Writes Chinese into a game text node for the alpha native mode.
+    NativeTextWriter.cs   Writes Chinese into a game text node for native text mode.
     AtkTextMeasure.cs     Measures a text node with a null-terminated UTF-8 string.
     ChatBubbleHandler.cs  Watches _MiniTalk. Translates yells and default balloons in place.
     BubbleGeometry.cs     The pure background-fit rule for a translated bubble.
@@ -80,8 +80,9 @@ src/Sinophone/
     SurfaceModel.cs       Surface, mode, story-policy, preference, and decision types.
     SurfaceRegistry.cs    What each surface supports and which page component it owns.
     DisplayModeResolver.cs Picks Page, InGameText, Overlay, or Off.
+    ComponentPresets.cs   The four presets, class-level mode changes, and Show English gating.
     FirstRunProfiles.cs   Overlay, Native text, and Native story legacy/skip profiles.
-    SetupWizardState.cs   State machine for the 5-step setup wizard (language, font check, source, preset, summary).
+    SetupWizardState.cs   State machine for the 5-step setup wizard (language, font choice, source, preset, summary).
     ConfigurationMigration.cs Maps config version 4 fields to surface preferences.
   UI/
     UiTheme.cs            Shared colors, cards, alert banners, and sidebar navigation helpers.
@@ -137,17 +138,17 @@ do not add another dictionary to the facade. `SheetExtraction`, `ExtractedRow`, 
 `ParsedArtifacts` live in `SheetExtraction.cs`, because they are loading inputs rather than
 lookup state.
 
-Some dialogue has no Lumina row at all. It lives in the game's script dumps, which the dumps
-repositories store under `custom/`, `cut_scene/`, `quest/`, and a few smaller folders. `ScriptDump`
-reads those files, pairs them across languages by text key (`TEXT_...`), and writes a `Scripts`
-section into the artifact. Each entry keeps the sheet name and the row id the game's `LuaTexts`
-map uses. The English text travels in the artifact because the artifact is built from the English
-dump; it is the fallback key, not the only identity.
+Some dialogue has no Lumina row at all. It lives in the game's script sheets, which the ixion raw
+EXD archive holds under `custom/`, `cut_scene/`, `quest/`, and the other script roots.
+`RawExdTranslationLoader.LoadScriptSheets` scans every sheet that
+`NativeSheetCatalog.IsScriptSheet` marks, pairs each localized row with the live client's script
+EXD by its `TEXT_...` key (or row id), and writes a `Scripts` section into the artifact. Each entry
+keeps the sheet name and the row id the game's `LuaTexts` map uses. The client's English line
+travels in the artifact as the fallback key, not the only identity.
 
 `quest/` also holds journal steps, objectives, and unused entries, which no Talk window shows.
-`ScriptDump` skips keys with `_SEQ_`, `_TODO_`, or `_QIB_`. `_SYSTEM_` keys are kept, because
-quest objects and story triggers draw them in the Talk window. That is about 221,000 lines, the
-largest part of the artifact.
+The loader skips keys with `_SEQ_`, `_TODO_`, or `_QIB_`. `_SYSTEM_` keys are kept, because quest
+objects and story triggers draw them in the Talk window. It is the largest part of the artifact.
 
 ### Id-first dialogue lookup
 
@@ -252,9 +253,9 @@ ids, scene data and Lua text pairs, so the mapping can be checked in game before
 trusted. Do not read game memory on a per-frame path; these reads happen on addon
 events only.
 
-### Testing tab
+### Testing section
 
-`Diagnostics/` holds a developer harness plus two probes. The tab appears only when the build
+`Diagnostics/` holds a developer harness plus two probes. The section appears only when the build
 defines `SINOPHONE_TESTING` and Dalamud loaded the plugin as a dev plugin.
 
 - **Always compiled:** `HarnessCase`, `HarnessSettle`, `HarnessAssertions`, `HarnessMeasurement`,
@@ -336,7 +337,7 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 
 ### Native text mode
 
-The Components tab provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
+The Components section provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
 **Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 16 surfaces into one
 aligned 3-column table organized under three classes (**Story & Dialogue**, **Names & World**,
 **UI & Systems**) with per-class bulk mode combos, per-row mode selectors (`Full native (replaces data)`,
@@ -347,8 +348,9 @@ row does not change another. Prepared `.exd` files are stored in a shared per-en
 rebuilding every sheet from scratch.
 `TranslationSurface.Talk` mode `InGameText` writes into the Talk box; mode `Overlay` keeps the
 plugin window. `TranslationSurface.Subtitle`
-uses `NativePage`/`InGameText`/`Overlay` for `TalkSubtitle`. The first-run **Native story**
-profile selects `NativePage` for story surfaces and `InGameText` for compatible native surfaces.
+uses `NativePage`/`InGameText`/`Overlay` for `TalkSubtitle`. The first-run **Full Chinese** preset
+selects `NativePage` for every page-capable surface; **Story only** pages the story surfaces;
+**Plugin-safe** uses `InGameText` where a surface supports it; **Overlay only** uses the overlay.
 Native modes warn that a CJK game font is required. Subtitles also have their own overlay width and
 position settings, always anchored to the bottom line when text grows.
 
@@ -472,13 +474,13 @@ know leaves the English line in place.
 
 - Node 2 is the speaker name and node 3 is the dialogue in the `Talk` addon, confirmed from the
   live addon log. These are the fallback write targets, used when the `AtkValue` hook could not be
-  placed. Re-confirm with the `Native text` sub-tab of the Testing tab (testing builds only)
+  placed. Re-confirm with the `Native text` sub-tab of the Testing section (testing builds only)
   before changing either constant.
 - The game's font has no complete Chinese glyph set. Without a font pack or a mod the line shows
   the missing-glyph character, so the settings section warns and links the README font setup. The
-  first-run setup does not test the font: the user picks a profile, because a mod can supply the
-  font after the game builds its font sets. The Testing tab can still list the missing characters
-  in a dev build.
+  first-run setup shows a live preview but does not run an automatic font test: the user picks a
+  font choice and a preset, because a mod can supply the font after the game builds its font sets.
+  The Testing section can still list the missing characters in a dev build.
 - A write saves the game's text, colors, flags, and node size for that node first. `RestoreAll`
   puts them back when the setting is turned off and on plugin unload. A second write must not save
   Chinese as the original, so the writer only saves when the node does not already hold text this
@@ -759,7 +761,7 @@ localized coverage through the normal UI.
 
 `NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
-before preparing rules. The Components tab hosts the presets bar, game-pages bar, and 3 class
-tables; the Data tab hosts the raw EXD source downloads and technical paths. The first-run
-window applies the Native story, Native text, or Overlay profile. `ConfigurationMigration` maps a
-saved version 4 config once.
+before preparing rules. The Components section hosts the presets bar, game-pages bar, and 3 class
+tables; the Data section hosts the raw EXD source downloads and technical paths. The first-run
+window applies one of four component presets. `ConfigurationMigration` maps a saved version 4
+config once.

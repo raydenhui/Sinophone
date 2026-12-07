@@ -4,8 +4,9 @@ What the coverage run measures today, what still stays English, why the same dia
 coming back, and the identity-first plan that replaces text matching with the game's own line ids.
 
 This file is a snapshot of the investigation run on 2026-11-30 against `origin/main` at `0170de6`,
-the published TC artifact (`Sinophone.tc.json.gz`, game version `TC 8adc04cbe4eb`, 297,642 text
-entries), and the English datamining dump. Re-run the numbers after a data update; see
+the then-published TC artifact (`Sinophone.tc.json.gz`, game version `TC 8adc04cbe4eb`, 297,642
+text entries), and the English datamining dump. The artifact pipeline was replaced by the ixion raw
+EXD source in 0.6.0. Re-run the numbers after a data update; see
 [How to reproduce](#how-to-reproduce).
 
 Historical status: the identity issues from this investigation were closed as the native page path

@@ -45,7 +45,7 @@ The writer uses a bounded background channel (4096 entries, drop-on-full) and ne
 in a game callback. `Dispose` flushes the queue for up to two seconds. Release builds do not start
 the file writer; they keep the normal Dalamud log.
 
-Use the file for first-run choices, font checks, data and native-pack updates, page preparation,
+Use the file for first-run choices, font checks, data and raw-source updates, page preparation,
 surface-mode changes, restart-pending decisions, lookup misses, and handler fallbacks.
 
 Write logs through the component's `PluginLog`, not `IPluginLog` directly. The group is

@@ -2,10 +2,13 @@
 
 Which sheets Sinophone translates today, which ones are missing, and what to add next.
 
-The data comes from the CN and TC CSV dumps in the two datamining repositories. The dump has 1,235
-root CSVs, and 402 of them contain Chinese text. The native page review records the page totals.
-The compatibility audit in [sheet-compatibility.md](sheet-compatibility.md) records which sheets
-are safe to replace for other plugins.
+The data now comes from the ixion raw EXD archive (`0a0000` SqPack) that `NativeRawDataStore`
+downloads. The sheet inventory below was measured from the older CN and TC CSV dumps and is kept as
+the coverage map. `RawExdTranslationLoader.SheetSpecs` lists the fields the text and overlay path
+reads, and `NativeUiPolicy.RuleList` lists the sheets the page path can serve. The native page
+review records the page totals. The compatibility audit in
+[sheet-compatibility.md](sheet-compatibility.md) records which sheets are safe to replace for other
+plugins.
 
 The reference for "all text" is
 [FFXIVChnTextPatch-GP](https://github.com/GpointChen/FFXIVChnTextPatch-GP). It ships 444 top-level
@@ -53,16 +56,17 @@ how much text a sheet adds. They do not predict how many lines the game will hit
 | `Item` | `Name` | Name | Item names, shown on the item tooltip |
 | `EventItem` | `Singular` | Name | Event and key item names |
 
-Both files must change together: `SheetCatalog.Create` and the `Sheets` array in
-`tools/Sinophone.DataPrep/Program.cs`. `FixtureBuilder` keeps its own smaller list on purpose; it
-only needs sheets that the tests use. The Data workflow downloads whatever DataPrep lists, so it
-needs no change.
+Add a sheet in three places: the raw field mapping in `RawExdTranslationLoader.SheetSpecs` for the
+text and overlay path, the descriptor in `SheetCatalog.Create` for the live sheet text, and the page
+rule in `NativeUiPolicy.RuleList` when the sheet can be served as a native page. The test fixture is
+frozen; there is no fixture builder or DataPrep step now.
 
-## Positional sheets
+## Positional sheets (historical CSV mapping)
 
-These sheets are indexed now. The CN and TC dumps give them a positional header (`#,,,,`) and a
-type row, so the plugin reads the text column by index. The English community dump names the same
-fields, but its column order differs for some sheets, so do not copy its order.
+These sheets were read by CSV column position before the ixion pipeline. The current mapping is the
+`StringSlots` array in `RawExdTranslationLoader.SheetSpecs`, which indexes the EXH string columns,
+not the CSV columns. The table is kept as the sheet inventory. Do not use the old CSV column numbers
+in `SheetSpecs`.
 
 | Sheet | Text column | Rows | What it contains |
 | --- | --- | ---: | --- |
@@ -78,18 +82,22 @@ fields, but its column order differs for some sheets, so do not copy its order.
 | `HWDDevLevelWebText` | columns 1, 2 | 125 | Firmament text, in-progress text |
 | `InclusionShopWelcomText` | column 1 | 14 | Inclusive shop welcome |
 
-Column numbers count the key column as 0, so "column 1" is the first field after the row id.
+The old CSV numbers counted the key column as 0, so "column 1" was the first field after the row
+id. The current `StringSlots` values are different: they index `ExhSchema.StringColumns`.
 
 `GimmickTalk`, `GimmickBill`, `GimmickYesNo`, and `GoldSaucerTalk` are likely shown in the Talk
 window, so the overlay should pick them up with no new handler. The others have their own UI and
 need a handler before the text appears. The in-game check for each sheet is a checklist item on
 the pull request that added it.
 
-## Script dumps
+## Script sheets
 
-Some dialogue has no Lumina row. It lives in the datamining repositories' script folders. The
-artifact stores it in its `Scripts` section, keyed by the text key (`TEXT_...`) instead of a sheet
-and row id. The English text travels with the artifact because there is no sheet to read it from.
+The counts below are historical, measured from the old CSV dumps.
+
+Some dialogue has no Lumina row. It lives in the ixion raw EXD archive's script sheets.
+`RawExdTranslationLoader.LoadScriptSheets` stores it in the artifact's `Scripts` section, keyed by
+the text key (`TEXT_...`) instead of a sheet and row id. The client's English line travels with the
+artifact as the fallback key; the loader pairs each localized row with the live client's script EXD.
 
 | Folder | Lines indexed | What it holds |
 | --- | ---: | --- |
@@ -98,19 +106,20 @@ and row id. The English text travels with the artifact because there is no sheet
 | `cut_scene/` | 27,141 | Voiced cutscene dialogue, shown in `TalkSubtitle` |
 | `content/`, `dungeon/`, `raid/`, `transport/`, and the rest | 1,779 | Instance, raid, leve, shop, and transport text |
 
-Entries are paired across CN, TC, and English by text key. A line with no English counterpart is
-skipped, because the plugin has nothing to match it against.
+Entries are paired between the localized ixion row and the live client's script EXD by text key or
+row id. A line with no client counterpart is skipped, because the plugin has nothing to match it
+against.
 
-`quest/` files hold more than dialogue: journal steps (`_SEQ_`), objectives (`_TODO_`), and unused
-markers (`_QIB_`). None of those appear in the Talk window, so `ScriptDump` drops them. `_SYSTEM_`
-keys are kept: quest objects and story triggers draw them in the Talk window, for example the
-broken magitek armor in `AktKmb112_04391`. That leaves 220,731 of the 266,230 paired quest lines.
-Only about 2% of the kept lines contain markup or parameters, so most match the text the game
-shows.
+`quest/` sheets hold more than dialogue: journal steps (`_SEQ_`), objectives (`_TODO_`), and unused
+markers (`_QIB_`). None of those appear in the Talk window, so `RawExdTranslationLoader` drops them.
+`_SYSTEM_` keys are kept: quest objects and story triggers draw them in the Talk window, for example
+the broken magitek armor in `AktKmb112_04391`. Only about 2% of the kept lines contain markup or
+parameters, so most match the text the game shows.
 
-The English dump resolves conditionals to one branch, while the CN and TC dumps keep the tags.
-Script lines with a gender conditional therefore match only the branch the English dump chose.
-Sheet rows do not have this problem: the plugin reads the live SeString and keys every branch.
+The live client's script SeString can resolve a conditional to one branch. The loader stores the
+first variant and a wildcard template, so a line whose conditional word the template covers still
+matches. Sheet rows do not have this problem: the plugin reads the live SeString and keys every
+branch.
 
 ## Checked and found empty
 
@@ -128,12 +137,10 @@ These sheets look like text sources but contain no prose. Do not spend time on t
 
 ## Column layout
 
-The CN and TC dumps export the raw game schema. Named columns match Lumina property names, which is
-why the named sheets work. Unnamed columns do not: Lumina may expose them as `UnknownN`, and the
-game keeps string columns at the end of the row.
-
-Check the property against a real row before adding a descriptor. A wrong field compiles and
-silently misses every lookup.
+The ixion raw EXH gives each sheet's fixed row size and string-column offsets.
+`RawExdTranslationLoader.SheetSpecs` names the string-column slots it reads, and `SheetCatalog`
+names the Lumina property for the live text. Check the property against a real row before adding a
+descriptor. A wrong field compiles and silently misses every lookup.
 
 ## Future sheets
 
@@ -193,7 +200,7 @@ More sheets alone will not show more text. The surface mode decides how text rea
 | Selection, menus, inventory, chat | Native text or overlay where implemented; native pages for story/menu sheets; otherwise the game text | Partial; the compatibility profile is later |
 
 A CJK game font comes from a font mod (Penumbra or TexTools) or from a font pack added in
-**General → Game font**.
+the **Game font** section.
 
 An overlay alone cannot reach full parity with FFXIVChnTextPatch-GP. That patch rewrites the game
 files, so it also changes text inside lists and strings assembled at runtime ("You obtained 3 ×
@@ -202,69 +209,39 @@ carry still stay English.
 
 ## Category filtering
 
-Add a category to the sheet descriptors and filter when indexing:
+The redesign implements this with the three `SurfaceCategory` groups and the per-surface modes in
+the **Components** section. The old `SheetCategory` index filter is not the current design; a
+surface owns its sheets through `NativeUiPolicy` and `SurfaceRegistry`.
 
-1. `SheetCategory` enum: `Dialogue`, `Names`, `Items`, `Actions`, `Quests`, `Ui`, `Content`.
-2. `ISheetDescriptor` gains `Category`.
-3. `TranslationStore.Index` skips categories the user turned off.
-4. Settings gets one checkbox per category. Dialogue and names on by default.
+## Size and cache
 
-The artifact does not need a format change: the category belongs to the descriptor, and the sheet
-name in the artifact already identifies the rows.
+The plugin no longer builds or ships JSON translation artifacts. `NativeRawDataStore` downloads the
+ixion CN/TC `0a0000` archive (about 60-64 MB per variant; both variants are downloaded by default).
+`TranslationStore` builds `Sinophone.index.bin` locally from the installed source and the live
+client's sheets. The native page cache is separate, in the shared `NativePagePool` under
+`native/pages` in the plugin config folder.
 
-## Size
+The old artifact size analysis (1.6 MiB per variant, about 29 MiB with quests) belonged to the
+removed CSV pipeline and does not apply.
 
-Measured on 2026-10-26 from the artifacts the Data workflow built and published on the `data`
-release, using the 11 sheets indexed at the time:
+## Current state
 
-| File | Size |
-| --- | ---: |
-| `Sinophone.cn.json.gz` | 1.62 MiB |
-| `Sinophone.tc.json.gz` | 1.50 MiB |
-
-The updater downloads both variants, so one data update is about 3.1 MiB. These numbers were
-measured before the seven named-column dialogue sheets and the ten positional dialogue sheets were
-added; those sheets are small and were not re-measured.
-
-Quest dialogue changes this. Measured on 2026-10-29, the 220,731 kept quest lines add about
-21.3 MiB of gzipped `Scripts` data per variant, so a built artifact is roughly 29 MiB. One update
-downloads both variants by default, near 58 MiB; turning off **Download both language variants**
-halves that. At load the extra entries cost roughly 85 MB of memory per loaded variant.
-
-`Item` is now indexed by `Name` only. An estimate with `Name` and `Description` for every row adds
-about 0.77 MiB to CN and 0.69 MiB to TC. That puts each artifact around 2.4 MiB and 2.2 MiB.
-Only the selected fields are stored, and most of `Item.csv` is numbers, so it compresses well.
-
-**Decision: keep one artifact per variant.** Splitting into core and full artifacts would add a
-manifest, updater, and settings path for a download that is still only a few MiB. Revisit when the
-full sheet set pushes one variant past about 8 MiB, or if users report slow updates.
-
-**Full coverage estimate.** Measured on 2026-10-28: indexing every string column of all 402
-sheets is about 6.1 MiB gzipped per variant. The script dumps add about 5 MiB, so a full artifact
-lands near 11 MiB. That is past the 8 MiB point above, so revisit the split decision before the
-sheet set gets there.
-
-## Order of work
-
-1. ~~Unnamed-column dialogue sheets.~~ Indexed in #19. Check each in game.
-2. The remaining name sheets. The target-info and item-tooltip overlays are done.
-3. Category filtering.
-4. Native UI replacement and a Chinese font.
+The native UI pipeline, the four component presets, and the unified CJK pack are in 0.6.0. Remaining
+sheet and in-game work is tracked in #288 and the per-component issues.
 
 ## Adding a sheet
 
-1. Add an entry to `Sheets` in `tools/Sinophone.DataPrep/Program.cs` with the CSV column names, or
-   with the positional fallback when the dump has no names.
-2. Add the matching descriptor in `SheetCatalog.Create`, using the Lumina property.
-3. If the sheet should be in the test fixture, add it to `FixtureSheets` with its
-   `FixtureSheet.EnglishColumn` in `tools/Sinophone.DataPrep/FixtureBuilder.cs`, regenerate with
-   `scripts/Update-TestFixture.ps1`,
-   and add a unit test that a fixture row resolves.
-4. Build the artifact and check the entry count in the Status section.
-5. Check it in game. A sheet can index fine and still never reach a surface.
+1. Add the raw field mapping to `RawExdTranslationLoader.SheetSpecs`: the field name and the
+   `ExhSchema.StringColumns` slots that hold its text.
+2. Add the descriptor in `SheetCatalog.Create`, using the Lumina property for the live text.
+3. Add a page rule in `NativeUiPolicy.RuleList` if the sheet can be served as a native page.
+4. Add a unit test that a fixture row resolves. The fixture is checked in and has no generator.
+5. Run `scripts/Test.ps1`, then check the sheet in game. A sheet can index fine and still never
+   reach a surface.
 
 ## References
 
+- [ixion](https://github.com/thewakingsands/ixion) — the CN/TC raw SqPack releases the plugin reads
 - [ffxiv-datamining-cn](https://github.com/thewakingsands/ffxiv-datamining-cn)
 - [ffxiv-datamining-tc](https://github.com/thewakingsands/ffxiv-datamining-tc)
 - [ffxiv-datamining (English, community field names)](https://github.com/xivapi/ffxiv-datamining)

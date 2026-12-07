@@ -10,10 +10,10 @@ The 1.0.0 definition, in the project's own words:
 - The configuration is complete and lets a player shape the display.
 - The major text that carries quest and game-story content has a translation component.
 
-Status: in progress. Scope reviewed 2026-12-04 against the code. Coverage numbers below come from
-the TC artifact and the coverage run of 2026-11-30 against the current `data` release. The native
-display pipeline is merged on `main`; the default Native story profile pages story content and
-keeps sensitive UI, name, item, action, and map sheets on text or overlay.
+Status: in progress. Scope reviewed 2026-12-07 against the code. Coverage numbers below come from
+the coverage run of 2026-11-30, before the ixion pipeline. The native pipeline is merged on `main`
+and shipped in 0.6.0. The first-run default preset is **Plugin-safe**; **Full Chinese** pages every
+page-capable surface, and **Story only** pages the story surfaces.
 
 ## 1. Story coverage
 
@@ -24,13 +24,15 @@ is lower where the English repeats: battle talk 90.9 % on the text path (98.6 % 
 (99.9 % by id), selection 83.7 %. Runtime text is below the 99 % gate: the 12 misses are 7
 player-name lines and 5 Addon prompts that splice a value into a gap.
 
+These numbers predate the ixion single-source pipeline. Re-run `Test-Coverage.ps1` against the
+installed raw source before using them as a gate.
+
 ### Required for 1.0
 
-- [ ] **Quest journal and objective text.** The largest story surface with no component today.
-      Quest descriptions, objectives, and progress text appear in `Journal` and `JournalDetail`,
-      and are skipped because no overlay watches them. Research the addons first, then choose an
-      in-place translation or an anchored overlay. Verify: the journal tab for three quests of
-      different lengths, in both variants, nothing clipped and no macro visible.
+- [ ] **Quest journal and objective text.** The **Quests & Journal** component pages the
+      `Description` sheet and the quest and journal sheets. The text and overlay path does not
+      have Journal presenters yet. Verify: the journal tab for three quests of different lengths,
+      in both variants, nothing clipped and no macro visible.
 - [ ] **Quest accept and complete dialogs.** `JournalAccept`, `JournalResult`, and the reward list
       inside them. The player reads the quest's premise here, before the journal exists.
       Verify: accept and complete one quest of each type (MSQ, side, leve), both variants.
@@ -43,10 +45,9 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
 - [x] **Every sheet in `Sources.cs` that is shown by nobody** has a written reason to stay English:
       `CSBonusTextData`, `GoldSaucerTextData`, and `MKDLore.Name`. `Warp` is now measured as a
       selection source, and `GimmickBill` as a Talk source.
-- [ ] **`EventItem` names in the item tooltip.** The rows are indexed and served by the store; the
-      tooltip handler returns 0 for an event id, so event and key items stay English in native
-      mode. The coverage tool no longer counts them as an `Item` surface, because the handler skips
-      them. Resolve `Item` first, then `EventItem`, and use `EventItem` for the English bracket.
+- [x] **`EventItem` names in the item tooltip.** `ItemNameHandler.ParseHoveredItem` sends ids at
+      or above 2,000,000 to `EventItem`, and `Resolve`/`GetEnglishName` read that sheet for both
+      languages. `ItemNameHandlerTests` covers the split and the lookup.
 - [ ] **One representative story and duty sample** played with Debug logs, and every miss in that
       log triaged into fixed, `ambiguous: no speaker`, or `client label`. Two to three hours of
       story and duty content replaces a full expansion run.
@@ -80,18 +81,19 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
 
 ## 3. Configuration
 
-- [x] Every surface has an Off/Game pages/Native text/Overlay choice where the mode exists, in one
-      Components table, plus a **Replace every sheet** override.
-- [x] First-run setup: Native story, Native text, and Overlay profiles; the user picks one. The
-      setup does not test the font.
+- [x] Every surface has an Off/Full native/Compatible native/Overlay choice where the mode exists,
+      in one Components table, plus a **Replace every sheet** override in the Testing section.
+- [x] First-run setup: a 5-step wizard (language, font choice, source, preset, summary) with four
+      presets; the user picks one. The wizard shows a live font preview but does not run an
+      automatic font probe.
 - [x] Restart notice appears only when a surface switches into or out of game pages, not for text
       or overlay changes.
 - [ ] Overlay: position, lock, click-through, width, font size, custom font path, per-component
       appearance overrides.
-- [ ] Game font: download the Sinophone CJK pack, add a `.ttmp2`, list/select/remove packs,
+- [ ] Game font: download the unified Sinophone CJK pack, add a `.ttmp2`, list/select/remove packs,
       select the game's original font, and restart to apply. The downloaded pack carries its SIL
-      OFL license and covers window titles and tabs. With the original font selected the plugin
-      installs no hooks.
+      OFL license and is designed to cover window titles and tabs; #306 records the in-game check.
+      With the original font selected the plugin installs no hooks.
 - [ ] Data: variant, fallback, conversion, auto-update, manual update, and a status readout.
 - [ ] Logs: one group per component, plus diagnostics; hidden groups cost nothing.
 - [ ] Fresh-install audit: what a new player sees with no Chinese font, and with one. The defaults
@@ -109,7 +111,8 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
       against [logging-and-performance.md](logging-and-performance.md).
 - [ ] Every hook fails open and logs; a failed hook leaves English and never throws into the game.
       The nameplate update runs through `HookGuard` like the other callbacks.
-- [ ] Data: background download, cache rebuild, fallback artifact, offline start, corrupted artifact.
+- [ ] Data: background download, cache rebuild, fallback raw archive, offline start, corrupted raw
+      source.
 - [ ] A two-hour session with everything on: no growth in the buffered state, no hitch on reload.
 - [ ] Failure modes: no data, half-downloaded data, wrong variant, plugin reload mid-dialogue.
 
@@ -120,9 +123,10 @@ player-name lines and 5 Addon prompts that splice a value into a gap.
 - [ ] The three readmes agree, including the font wording.
 - [ ] Manifest fields reviewed; the release notes list every pull request since the previous tag.
 - [ ] CI builds and tests a clean checkout; the release workflow verified on a tag.
-- [ ] The translation data release is rebuilt separately from the plugin `latest` release.
-- [ ] The font pack is built and checked locally, then its zips are uploaded to the `font` release;
-      no workflow builds it.
+- [ ] The `data` release holds the ixion manifest and stays separate from the plugin `latest`
+      release.
+- [ ] The font pack is built and checked locally, then `SinophoneCJK.zip` and its license are
+      uploaded to the `font` release; no workflow builds it.
 - [ ] Non-goals written down, so 1.0 can be reached (see below).
 
 ## Non-goals for 1.0

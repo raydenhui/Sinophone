@@ -40,8 +40,9 @@ Commit the small fixture in `tests/fixtures/` instead: eight real rows per sheet
 lines, in both variants, plus the English text in `rows.json`. It is checked in, so tests are fast
 and offline.
 
-Regenerate it with `scripts/Update-TestFixture.ps1`, which runs DataPrep's `--fixture` mode. Never
-hand-edit `rows.json` or the `.json.gz` files.
+The fixture is checked in and treated as a frozen test input. The old
+`scripts/Update-TestFixture.ps1` and DataPrep `--fixture` mode were removed with the CSV pipeline,
+so there is no generator now. Do not hand-edit `rows.json` or the `.json.gz` files.
 
 ### Writing tests
 
@@ -85,12 +86,12 @@ instead of once per handler. The older handlers keep their own `try/catch`.
 ### Coverage suite
 
 `tools/Sinophone.Coverage` measures how much of each component's text the plugin can translate,
-against the real artifacts rather than the fixture. It is an evaluation run, not part of
+against the installed ixion raw source rather than the fixture. It is an evaluation run, not part of
 `scripts/Test.ps1` and not run in CI; run it when you want the numbers, after a data update, or
 before a release:
 
 ```sh
-pwsh -File scripts/Test-Coverage.ps1                  # tc, using the plugin's own artifacts
+pwsh -File scripts/Test-Coverage.ps1                  # tc, using the installed ixion raw source
 pwsh -File scripts/Test-Coverage.ps1 -Variant cn      # simplified data
 pwsh -File scripts/Test-Coverage.ps1 -Language ja     # measure the sheet text a JP client shows
 pwsh -File scripts/Test-Coverage.ps1 -Gate tools/Sinophone.Coverage/coverage-baseline.json
@@ -98,7 +99,7 @@ pwsh -File scripts/Test-Coverage.ps1 -Baseline tools/Sinophone.Coverage/coverage
 pwsh -File scripts/Test-Coverage.ps1 -Gaps -Variant tc
 ```
 
-It writes `coverage.md` and `coverage.json` next to the artifacts. What it does:
+It writes `coverage.md` and `coverage.json` next to the raw source. What it does:
 
 - Loads the text side of each sheet from the xivapi/ffxiv-datamining CSVs, downloaded once and
   cached, so the store can be built without the game. `tools/Sinophone.Coverage/Coverage/Sources.cs`
@@ -154,9 +155,9 @@ It writes `coverage.md` and `coverage.json` next to the artifacts. What it does:
   so a miss class shows up as a batch rather than a line.
 
 Two limits are deliberate. Runtime-built text ("You obtained 3 × …") has no source row to
-enumerate; `Runner.RuntimeCases` is the empty hook for it. And the run pairs the dumps the artifact
-was built from, so it measures the matcher, not the live client's version skew: the report prints
-the artifact's game version, and a dump newer than the artifact will show up as misses.
+enumerate; `Runner.RuntimeCases` is the empty hook for it. And the run pairs the installed ixion
+source with the English dump, so it measures the matcher, not the live client's version skew: the
+report prints the source game version, and a dump newer than the source will show up as misses.
 
 ### C# code coverage
 
@@ -203,7 +204,7 @@ For a manual test:
 3. Read the newest file under the plugin `logs` folder.
 4. Attach the relevant section or the whole file to the issue or pull request.
 
-First-run choices, font checks, data/native-pack updates, page preparation, surface-mode changes,
+First-run choices, font checks, data/raw-source updates, page preparation, surface-mode changes,
 restart-pending decisions, lookup misses, and handler fallbacks all appear in this file. Release
 builds do not write it and use the normal Dalamud log.
 
@@ -213,12 +214,12 @@ builds do not write it and use the normal Dalamud log.
 each item names how to verify it. The coverage run and the in-game checklist are the two objective
 measures the release is judged against.
 
-### The Testing tab
+### The Testing section
 
-The settings window has a **Testing** tab, shown only when the build defines `SINOPHONE_TESTING`
-and Dalamud loaded the plugin as a dev plugin. It replaces the two debug probes with one tab of
-sub-tabs: **Runs**, **Talk**, **Chat bubbles**, **Native text**, **Talk probe**, **Identity probe**,
-**Native page**, and **Results**.
+The settings window has a **Testing** section, shown only when the build defines
+`SINOPHONE_TESTING` and Dalamud loaded the plugin as a dev plugin. It replaces the two debug probes
+with one section of sub-tabs: **Runs**, **Talk**, **Chat bubbles**, **Native text**, **Talk probe**,
+**Identity probe**, **Native page**, and **Results**.
 
 The **Identity probe** logs a selection prompt or a battle talk line with the raw
 `TextId`/`SheetType` offsets, the addon's `AtkValues`, the Addon rows whose English template
@@ -230,17 +231,17 @@ Talk addon is open. For each yield it marks whether `LuaTexts[yieldId]` is the l
 is the Phase 0 check for #249: it proves the yield id names the displayed script line before the
 lookup uses it.
 
-The **Native page** probe builds one sheet's pages from the live target EXH/EXD and the native pack
-under `native/` in the plugin config folder. It writes them under `native/probe`, can log the
-game's `.exd` reads, and can serve the built pages while the toggle is on. It is a development
-path for the alpha; see [native-ui-alpha.md](native-ui-alpha.md).
+The **Native page** probe builds one sheet's pages from the live target EXH/EXD and the installed
+ixion raw source under `native/` in the plugin config folder. It writes them under `native/probe`,
+can log the game's `.exd` reads, and can serve the built pages while the toggle is on. It is a
+development path; see [native-ui-alpha.md](native-ui-alpha.md).
 
-The **Components** tab owns the game-pages bar (master switch, Prepare/Clear buttons, status),
-the `Replace every sheet` override, and the per-surface mode and **Show English** table. The
-**Data** tab holds the raw EXD source downloads and technical paths. The page service prepares on a
-worker task, keeps any already-serving hook live until the new cache swaps in, and sets
-`NativeUiRuntime.Serving` only after a complete cache is ready. The in-game checklist for every
-group is on issue #261.
+The **Components** section owns the game-pages bar (master switch, Prepare/Clear buttons, status)
+and the per-surface mode and **Show English** table. The **Testing** section owns the
+`Replace every sheet` override. The **Data** section holds the raw EXD source downloads and
+technical paths. The page service prepares on a worker task, keeps any already-serving hook live
+until the new cache swaps in, and sets `NativeUiRuntime.Serving` only after a complete cache is
+ready. The in-game checklist is on issue #288.
 
 A run sends a list of English lines through one surface and records what the game drew. A run is
 frame-driven, so the game keeps drawing between cases. Each case waits for the text to stop
@@ -255,8 +256,8 @@ changing, then checks it:
 | Glyphs | Every character has a glyph in the surface's own game font; a bubble reads its text node's font type |
 | No revert | The game did not put the English back after the translation appeared |
 
-The tab also has a **Game font** check (this is the Testing tab's check, not the settings sub-tab of
-the same name). **Check the Chinese font** asks the game's font manager for
+The section also has a **Game font** check (this is the Testing section's check, not the settings
+**Game font** section). **Check the Chinese font** asks the game's font manager for
 each character in a fixed sample and names the ones it cannot draw; **Check every font** does the
 same for all six game fonts. Use it before a run when the question is whether the font is loaded,
 not whether the translation is right.
@@ -336,8 +337,8 @@ families left Latin-only. This check is local only; no workflow builds or checks
 ### In-game testing
 
 Some behavior can only be checked in the game: overlay position, font rendering, and how the
-overlay behaves during cutscenes. Unit tests cannot cover these. The Testing tab automates part of
-this; the checklist below still covers the parts a run cannot drive.
+overlay behaves during cutscenes. Unit tests cannot cover these. The Testing section automates part
+of this; the checklist below still covers the parts a run cannot drive.
 
 Build and link the plugin into Dalamud's dev plugin folder with
 `scripts/Deploy-DevPlugin.ps1`. Add that folder under **Experimental** → **Dev Plugin Locations**

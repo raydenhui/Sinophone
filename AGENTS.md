@@ -22,8 +22,8 @@ Three ideas explain the whole plugin:
 3. **The game cannot draw Chinese.** Its fonts have no CJK glyphs, so the plugin draws the
    translation in its own ImGui window and loads a separate CJK font. A font mod (or, in a dev
    build, a pack the plugin adds itself) replaces the game's font files and makes the game itself
-   draw Chinese; the alpha native mode uses that to write into the game's own dialogue box. It is
-   off by default.
+   draw Chinese; native text and page modes use that to write into the game's own dialogue box and
+   sheet pages. Full native pages are off until a preset or a surface turns them on.
 
 The project is in early development. Expect the config format, artifact format, and sheet list
 to change.
@@ -48,14 +48,15 @@ dialogue lookup, overlay behavior, native text mode, and runtime data updates.
 
 The native UI pipeline is part of `main`. Its library is `src/Sinophone.Native`; its product
 layer is `src/Sinophone/NativeUi`; its design and notes are in
-[docs/native-ui-alpha.md](docs/native-ui-alpha.md). The Components tab owns the presets bar (`ComponentPresets`),
-the game-pages controls, and the 3-class component groups (Story & Dialogue, Names & World, UI & Systems, covering 15 components including `Others`) with class-level bulk mode combos; the developer `Replace every sheet` override (`PageAllSheets`) lives in the Testing tab (`Native page` sub-tab), and the Data tab owns the raw EXD source downloads and technical paths. Each surface has one
+[docs/native-ui-alpha.md](docs/native-ui-alpha.md). The **Components** section owns the presets bar (`ComponentPresets`),
+the game-pages controls, and the 3-class component groups (Story & Dialogue, Names & World, UI & Systems, covering 16 components including `Others`) with class-level bulk mode combos; the developer `Replace every sheet` override (`PageAllSheets`) lives in the Testing section (`Native page` sub-tab), and the **Data** section owns the raw EXD source downloads and technical paths. Each surface has one
 owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off (with `PageAllSheets`
 overriding all component settings), and a handler must check `NativeUiPolicy.Claims` before
-stopping. The first-run window applies Native story, Native text, or Overlay. With the General
-tab's fallback variant on, `NativeRawDataStore` downloads both primary and fallback raw EXD
-archives, and `NativePageService` fills empty or non-Han cells from the fallback raw archive
-first and then the fallback native pack, converting fallback text to the selected script with
+stopping. The first-run window is a 5-step wizard (language, font choice, source, preset, summary)
+and applies one of four `ComponentPresets`: Full Chinese, Plugin-safe, Story only, or Overlay only;
+Plugin-safe is the default. With the General section's fallback variant on, `NativeRawDataStore`
+downloads both primary and fallback raw EXD archives, and `NativePageService` fills empty or
+non-Han cells from the fallback raw archive, converting fallback text to the selected script with
 OpenCC while leaving SeString macros untouched.
 
 Built-in font packs must stay within FFXIV's atlas texture limits (`FontPackFiles.MaxAtlasTextures
@@ -66,7 +67,7 @@ set fits within 6 textures.
 
 Before researching a new game surface, read [docs/clientstructs.md](docs/clientstructs.md). It
 records the hooks already in use, the addon fields and node ids, the Lua text map, the dead ends,
-and the protocol for probing an addon in the Testing tab.
+and the protocol for probing an addon in the Testing section.
 
 The rule to keep in mind when changing the matcher: try ids before text, and let every
 id layer fail open. `DefaultTalk` row ids are packed, so use `EventId.Id`, not `EntryId`.
@@ -427,15 +428,18 @@ premature interface.
   別隻, where the TC data writes 別只. Converting back can pick a different variant, for example
   髮 becomes 发 and then 發. It is a reading aid, not a replacement for the official text of that
   variant.
-- **Event items.** The item name surface reads the `Item` sheet. Event and key items live in
-  `EventItem`, so their names stay untranslated.
+- **Event items.** The item name surface reads `Item` first. Ids at or above 2,000,000 are
+  `EventItem` rows, so the handler reads that sheet for both the Chinese and the English name.
+  Event and key item names are translated.
 - **Windows only.** The plugin targets `win-x64` and looks for fonts in the Windows font folder.
-- **Native text mode needs a Chinese game font.** Alpha and off by default. The game draws Chinese
-  once its font files are replaced. The font comes from a mod (TexTools, Penumbra, or the same
+- **Native text mode needs a Chinese game font.** The game draws Chinese once its font files are
+  replaced. The font comes from a mod (TexTools, Penumbra, or the same
   `.ttmp2` from [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts)). The plugin's own
-  replacement (`FontReplacementService`) is a normal setting. The settings are on
-  **General → Game font**, because the game font is shared by every surface. The General tab is
-  split into **Translation**, **Appearance**, and **Game font** sub-tabs. With the game's original
+  replacement (`FontReplacementService`) is a normal setting. The settings are in the
+  **Game font** section, because the game font is shared by every surface. The settings window
+  uses sidebar sections: **General**, **Components**, **Game font**, **Appearance**, **Data**,
+  **Logs**, and **Status**. Full native pages are off until a preset or a surface turns them on;
+  the Plugin-safe preset uses compatible native text where a surface supports it. With the game's original
   font selected it installs no hooks, so it costs nothing until the user adds a pack. The user adds
   a `.ttmp2` once, like a mod; the plugin copies its 25 required font files (plus any lobby files the
   pack has) into `<plugin config>/fontPacks/<id>` and keeps that copy, so the downloaded pack can be
@@ -450,7 +454,7 @@ premature interface.
   setting is migrated into a pack folder once. It ships no font data in the DLL. The optional
   Sinophone CJK pack is built from Source Han Sans (SIL Open Font License) by `tools/fontpack`
   locally, not in CI, and published to the `font` release as `SinophoneCJK.zip`.
-  **General → Game font → Download Sinophone CJK font** downloads the
+  **Game font → Download Sinophone CJK font** downloads the
   unified pack (covering both Simplified and Traditional Chinese) and imports it; the license travels in the zip and in the pack folder. The
   presets use no game font file, so the pack is not derived from Square Enix font data. A pack missing any of the 25
   files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A
@@ -459,9 +463,10 @@ premature interface.
   the global client loads none of those files. When Penumbra already resolves a font path, the
   plugin leaves the font to Penumbra; the early load can run that IPC check before Penumbra
   registers, so it can miss. Without a font, native mode shows the missing-glyph
-  character. `GlyphProbe` is release-safe and the first-run setup reads the game's font manager
-  to recommend Native story or Overlay; the Testing tab can still name the missing characters,
-  and a chat bubble run uses the `_MiniTalk` text node's own font type. See [README](README.en.md#font-setup). The redirection follows the MIT VFXEditor code at commit
+  character. `GlyphProbe` is release-safe and the Testing section can name the missing characters.
+  The first-run setup shows a live native font preview and lets the user choose a font path and a
+  preset; it does not run an automatic probe or override the choice. A chat bubble run uses the
+  `_MiniTalk` text node's own font type. See [README](README.en.md#font-setup). The redirection follows the MIT VFXEditor code at commit
   `8be61a5`; see `THIRD-PARTY-NOTICES.md`. The Chinese goes into the addon's `AtkValue` strings before
   the game lays the box out, so the game sizes the box for the translation, and the caller's own
   values are put back right after the refresh returns, so other readers of those values see English.

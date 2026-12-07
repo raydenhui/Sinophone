@@ -15,7 +15,7 @@ official Simplified (CN) or Traditional (TC) Chinese translation of the game's t
 - The name in the item tooltip.
 
 Every surface — grouped into **Story & Dialogue**, **Names & World**, and **UI & Systems**
-(15 components including **Others** for remaining sheets) — lives in the **Components** tab
+(16 components including **Others** for remaining sheets) — lives in the **Components** section
 with 4 quick presets, class-level bulk mode controls (`Full native`, `Compatible native`,
 `Overlay`, `Off`), and **Show English** switches for names, items, actions, and map.
 
@@ -59,9 +59,11 @@ Sinophone is not in the official Dalamud plugin list. Add it as a custom reposit
 2. Add `https://raw.githubusercontent.com/raydenhui/Sinophone/main/pluginmaster.json` and save.
 3. Open the plugin installer, search for **Sinophone**, and install it.
 
-The first load opens a setup window. Native story downloads the translation data and native page
-pack, about 60 MB, and applies the recommended profile. If the download fails, run `/sinophone`
-and click **Download / update data**.
+The first load opens a setup wizard. It asks for a language, a font choice, a Chinese source, and
+one of four presets: **Full Chinese**, **Plugin-safe**, **Story only**, or **Overlay only**. The
+default is **Plugin-safe**. Every preset needs the official CN/TC game data, so the wizard
+downloads it (about 60 MB) and builds the index in the background. If the download fails, run
+`/sinophone` and click **Download / update data**.
 
 ## Font setup
 
@@ -75,7 +77,7 @@ in-game text slot.
 ### Sinophone CJK pack (recommended)
 
 The plugin can download a pack built from Source Han Sans, a font published under the SIL Open Font
-License. Open **General → Game font** and click **Download Sinophone CJK font**. A single unified
+License. Open **Game font** in the settings sidebar and click **Download Sinophone CJK font**. A single unified
 pack covers both Simplified and Traditional Chinese, including dialogue, window titles, tabs, names, and
 tooltips. The pack is downloaded once into the plugin folder and selected like any other pack;
 restart the game to apply it. The license is included with the pack.
@@ -116,15 +118,16 @@ check the collection the current character uses.
 
 ### Either way
 
-Native modes are off by default. The first-run setup asks you to pick a profile: Native story,
-Native text, or Overlay. The plugin cannot tell whether your font mod is installed, so the choice is
-yours; you can change every surface later in `/sinophone`. Without a font pack or a mod, native
-lines show the missing-glyph character instead of Chinese.
+Full native page mode is off until a preset or a surface turns it on. The setup asks whether you can
+read Chinese with the current game font, whether to install the built-in pack, or whether to use
+the Overlay-only preset. It shows a live font preview but does not run an automatic probe, so the
+choice is yours; you can change every surface later in `/sinophone`. Without a font pack or a mod,
+compatible native lines show the missing-glyph character instead of Chinese.
 
 ### Built-in replacement
 
 The plugin can supply the font itself, with no mod manager. Run `/sinophone`, open
-**General → Game font**, click **Add a .ttmp2 font pack**, and pick the `.ttmp2`. The pack is copied
+**Game font** in the settings sidebar, click **Add a .ttmp2 font pack**, and pick the `.ttmp2`. The pack is copied
 into the plugin folder, so the download can be deleted afterwards. Select the pack in the list (or
 **Use the game's original font**) and restart the game to apply it. The plugin ships no font data.
 It is off by default: the game's original font is selected until a pack is added.

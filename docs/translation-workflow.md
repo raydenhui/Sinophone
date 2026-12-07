@@ -2,7 +2,7 @@
 
 This document explains how Sinophone builds translation data, loads and caches it, searches for matches, applies fallbacks, and hooks each in-game dialogue and UI surface.
 
-Configuration version 5 uses one `SurfacePreference` mode per surface (`Off`, `NativePage` / Full native, `InGameText` / Compatible native, or `Overlay`; `Auto` is kept in config for migration compatibility) across 16 components grouped into 3 classes (`StoryDialogue`, `NamesWorld`, `UiSystems`), with 4 presets in `ComponentPresets`. The old per-surface booleans in this document are migration inputs only. `PageAllSheets` (developer Testing tab override) overrides all per-surface modes to serve every compatible sheet as a game page. `NativeUiPolicy.ModeFor` is the runtime decision; `Claims` is true only while a page is serving.
+Configuration version 5 uses one `SurfacePreference` mode per surface (`Off`, `NativePage` / Full native, `InGameText` / Compatible native, or `Overlay`; `Auto` is kept in config for migration compatibility) across 16 components grouped into 3 classes (`StoryDialogue`, `NamesWorld`, `UiSystems`), with 4 presets in `ComponentPresets`. The old per-surface booleans in this document are migration inputs only. `PageAllSheets` (developer Testing section override) overrides all per-surface modes to serve every compatible sheet as a game page. `NativeUiPolicy.ModeFor` is the runtime decision; `Claims` is true only while a page is serving.
 
 ## End-to-end architecture
 
@@ -111,8 +111,8 @@ sequenceDiagram
     P->>P: SwapStore() -> refresh Overlay, NamePlates, ItemNameHandler
 ```
 
-- **Cache key (`StoreCacheKey.Build`)**: Combines `Variant`, `UseFallbackVariant`, `Conversion`, `TranslationStore.IndexFormatVersion`, `GetGameDataVersion()`, the client language (`DataManager.Language`), and `SourceIdentity` (size + UTC ticks for downloaded files, or SHA-256 for embedded resources) for both CN and TC. The language is part of the key because the index is keyed on the live client's text.
-- **Variant fallback**: If `UseFallbackVariant` is enabled, `TranslationStore.Build` indexes the primary artifact first and the other variant second (`TryAdd` ensures the primary variant always wins). If a downloaded file fails to parse, `TranslationStore` falls back to `OpenEmbeddedResource`.
+- **Cache key (`StoreCacheKey.Build`)**: Combines `Variant`, `UseFallbackVariant`, `Conversion`, `TranslationStore.IndexFormatVersion`, `GetGameDataVersion()`, the client language (`DataManager.Language`), and `SourceIdentity` (the installed raw archive's version, size, and last-write ticks) for both CN and TC. The language is part of the key because the index is keyed on the live client's text.
+- **Variant fallback**: If `UseFallbackVariant` is enabled, `TranslationStore.Build` indexes the primary artifact first and the other variant second (`TryAdd` ensures the primary variant always wins). There is no embedded artifact fallback: if the raw source is missing or fails to parse, the load returns null and the plugin reports missing data.
 - **Client language**: `SheetCatalog` reads `dataManager.GetExcelSheet<T>()` with no language argument, so every descriptor reads the language the client is running. The store pairs that text with the artifact's Chinese by row id. A launcher language change makes the cache key stale and rebuilds the index.
 - **Eager vs. late display resolution**: During indexing, lines without conditionals or `ObjectParameter` macros are resolved once (`ResolveSheetMacros`, `CleanForDisplay`, `ChineseConverter.Convert`) and stored ready to display. Lines containing `<If(`, `<Switch(`, or `ObjectParameter(` remain raw and are resolved per lookup because their output depends on the active player's gender, Grand Company rank, or character name.
 
@@ -578,7 +578,7 @@ through `FontPackStore`. No font data is embedded in the plugin.
    `LoadSync: true`. At the default stage the plugin loads about ten seconds after boot, long after
    the client has read its fonts.
 8. **Check the font.** `GlyphProbe` asks the game's font manager whether it has a glyph for each
-   character. The Testing tab names the missing characters in a dev build. A release build does not
+   character. The Testing section names the missing characters in a dev build. A release build does not
    test the font: the first-run setup leaves the profile choice to the user, because a font mod can
    supply the glyphs after the game builds its font sets. A chat bubble case reads the `_MiniTalk`
    text node's font type.

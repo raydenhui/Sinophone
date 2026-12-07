@@ -2,6 +2,11 @@
 
 Date: 2026-12-01. Branch: `probe/native-ui`.
 
+> **Historical.** This review covers the pre-ixion native pack path. The pack, DataPrep tool, and
+> embedded JSON artifacts were removed in 0.6.0. The current pipeline reads the ixion raw EXD
+> archive directly; see [architecture.md](architecture.md) and
+> [translation-workflow.md](translation-workflow.md). The DataPrep command below no longer runs.
+
 This review covers the native page path only: the pack builder, page builder, page service,
 file redirect, component rules, and the data workflow. It does not re-review the English-keyed
 dialogue store.
