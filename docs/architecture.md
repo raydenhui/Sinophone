@@ -48,7 +48,9 @@ src/Sinophone/
                           tests and the legacy migration use).
     FontPackStore.cs      Keeps the added packs under the plugin folder and lists them.
     FontPackDownload.cs   Downloads the Sinophone CJK pack and imports it with its license.
-    FontReplacementService.cs Points the game's file reader at the selected pack.
+    FontRedirectRegistry.cs Append-only session registry + atomic active routes for FileThread-safe font hot-swapping.
+    FontReloadPolicy.cs   Pure guard, pending-change, and deferred-removal rules for font hot-reload.
+    FontReplacementService.cs Points the game's file reader at the selected pack and dispatches AtkModule font reload (slot 43).
   Handlers/
     TalkHandler.cs        Watches the Talk and TalkSubtitle addons. Reads text. Feeds the overlay.
     TalkEventReader.cs    Reads the active event row and Lua text keys for Talk.
@@ -96,12 +98,14 @@ src/Sinophone/
     ConfigWindow.Testing.cs     The dev-only testing view and its run controls.
     FontManager.cs        CJK font loading and font atlas rebuilds.
   NativeUi/
-    NativePageService.cs  Prepares and serves page caches; owns the file redirect.
+    NativePageService.cs  Prepares and serves page caches; owns the persistent file redirect and staged Apply.
+    NativePageApplyState.cs Staged-apply state machine for game-page edits before clicking Apply game pages.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
     NativeSurfaceLookup.cs Background-built lookup maps for compatible native Action/Status and PlaceName handlers.
     NativeUiPolicy.cs     Page requests, runtime claims, and sheet rules.
-    GameFileRedirectHook.cs Points the game's file reader at prepared pages.
+    GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
+    GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
 ```
 
 Data flow, in order:
@@ -265,8 +269,8 @@ defines `SINOPHONE_TESTING` and Dalamud loaded the plugin as a dev plugin.
   here, not in the draw code.
 - **`SINOPHONE_TESTING` only:** `HarnessHost`, the surface drivers, `TalkHarnessSurface`,
   `ChatBubbleHarness`, and `HarnessCapture`. A release DLL holds none of it.
-- **Release-safe diagnostic:** `GlyphProbe` is compiled in release, but only the dev testing tab
-  and the harnesses call it.
+- **Release-safe diagnostic:** `GlyphProbe` and `ExdCacheProbe` are compiled in release, but only the dev testing tab
+  and the harnesses call them.
 - **Probes:** `NativeTextProbe` and `TalkContextProbe`, on their own sub-tabs.
 - **Failure recording:** `FailureCase`, `FailureTrace`, and `FailureRecorder` are always compiled;
   only `Plugin.CreateFailureRecorder` is inside `SINOPHONE_TESTING`, so a release build never

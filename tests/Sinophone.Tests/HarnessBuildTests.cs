@@ -35,8 +35,11 @@ public class HarnessBuildTests
         => Assert.Equal(HarnessBuild.IsTesting, Assembly.GetType(typeName) is not null);
 
     [Fact]
-    public void GlyphProbe_IsAlwaysPresent()
-        => Assert.NotNull(Assembly.GetType("Sinophone.Diagnostics.GlyphProbe"));
+    public void GlyphProbe_And_ExdCacheProbe_AreAlwaysPresent()
+    {
+        Assert.NotNull(Assembly.GetType("Sinophone.Diagnostics.GlyphProbe"));
+        Assert.NotNull(Assembly.GetType("Sinophone.Diagnostics.ExdCacheProbe"));
+    }
 
     [Fact]
     public void TestingTabConstructor_Exists_ExactlyWhenTheSwitchIsSet()

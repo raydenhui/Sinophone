@@ -91,6 +91,8 @@ Notes:
 | `ITargetManager.Target` | Link the Talk line to the NPC's event handler | `Handlers/TalkEventReader.cs` |
 | `IGameGui.GetAddonByName<AtkUnitBase>(name, 1)` | Reach an addon outside a lifecycle event | several |
 | `RaptureAtkModule.Instance()->ShowTextGimmickHint` | Live native FFXIV Chinese font check window (`_TextGimmickHint`) during setup and settings | `UI/NativeFontCheckPreview.cs` |
+| `AtkModule` vtable slot `43` (`ReloadFonts`) | Hot-reload game font atlases on the framework thread | `Fonts/FontReplacementService.cs` |
+| `ResourceManager` `ResourceGraph`, `ExdModule.GetSheetByName`, `AtkStage.AtkFontManager` | Read-only live EXD & font cache inspection | `Diagnostics/ExdCacheProbe.cs` |
 | `AddonArgs.GetAddonPointer<AtkUnitBase>()` | Reach the addon inside a lifecycle event | several |
 
 `IChatGui.ChatMessage` hands `IHandleableChatMessage`; cast to `IMutableChatMessage` to replace
@@ -453,11 +455,12 @@ lookup keys, not a promise that a key is reachable at runtime.
 - Load the plugin before the game reads its fonts. The manifest sets `LoadRequiredState: 2` and
   `LoadSync: true`, the same values Penumbra uses. At the default stage (`0`, draw available) the
   plugin loads about ten seconds after boot, and the client has read its fonts by then.
-- Reload: not done. Hot-reloading CJK fonts mid-world crashes in `AtkFontManager.BuildFont` /
-  `AtkFontAnalyzerRenderer`, and calling the `AtkModule` font reload while startup fonts are mid-load
-  blanks the UI. Selecting a pack in-game only records the choice; it is applied on the next game
-  start. The hooks are installed at startup, and a dev reload in the world installs none at all,
-  because the atlas there is already loaded.
+- Hot-reload: clicking **Apply & reload font** (in **Game font** or the setup wizard) keeps the
+  five file/texture hooks installed persistently with an append-only session path/CRC64/pointer
+  registry (`FontRedirectRegistry`), swaps the active game-path map atomically, and dispatches
+  `AtkModule` vtable slot `43` (`ReloadFonts(false, true)`) lazily via
+  `IFramework.RunOnFrameworkThread` once `AtkModule.IsUIReady()` holds and Penumbra is absent.
+  Served pack deletions are deferred until `Dispose()`.
 - Penumbra coexistence: ask `Penumbra.ResolvePlayerPath`, then `Penumbra.ResolveDefaultPath` over
   IPC. If either resolves a font path to a different file, leave the font to Penumbra. Do not copy
   Penumbra code. The early load can run this check before Penumbra registers its IPC, so it can
@@ -503,6 +506,7 @@ core lives in `Diagnostics/`, not in ImGui draw code, so the rules are unit test
 | `TalkContextProbe` | Logs `EventFramework` scene, event states, handler ids, Lua keys, and the last event yields; compares `LuaTexts[yieldId]` with the displayed line for `Talk` / `TalkSubtitle` |
 | `IdentityProbe` | Selection prompt and battle talk text with raw `TextId`/`SheetType`, `AtkValues`, Addon row candidates, and the content director text rows |
 | `GlyphProbe` | Which characters the loaded font has no glyph for |
+| `ExdCacheProbe` | Read-only live snapshot of `ResourceManager` `Exd` handle refcounts, `ExdModule` sheet row/waiter/resolver state, and `AtkFontManager` + `FontRedirectRegistry` state |
 | `ChatBubbleHarness` | Start a yell bubble through `OpenBalloon`, measure the bubble nodes, check glyphs |
 
 Protocol for a new addon:
