@@ -332,8 +332,8 @@ public static class FontPackExtractor
 
         return chineseClientPack
             ? "This pack is for the Chinese client: it replaces chnaxis_*.fdt and font_chn_*.tex. " +
-              "The global client loads common/font/axis_*.fdt and font1/font2.tex. Use the pack's " +
-              "(Global) version."
+              "The global client loads common/font/axis_*.fdt and font1/font2.tex. Use a global-client " +
+              "font pack or download the built-in Sinophone CJK font."
             : null;
     }
 

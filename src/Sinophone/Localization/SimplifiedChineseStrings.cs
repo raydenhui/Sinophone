@@ -205,7 +205,7 @@ internal static class SimplifiedChineseStrings
             "游戏字体由所有原生界面与游戏其他部分共用。",
         SectionFontPacks = "已添加的字体包",
         FontPackHint =
-            "国际服请使用字体包的 (Global) 版本。" +
+            "可添加适用于国际服的 .ttmp2 字体包，或直接下载上方的 Sinophone 中文字体。" +
             "添加的字体包会复制到插件文件夹，下载的 .ttmp2 可以删除。" +
             "游戏会在下次启动时读取选中的字体包。插件不附带字体数据。",
         UseOriginalFont = "使用游戏原字体",

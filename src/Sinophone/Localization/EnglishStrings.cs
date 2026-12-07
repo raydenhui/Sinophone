@@ -225,9 +225,9 @@ internal static class EnglishStrings
             "every native surface and by the rest of the game.",
         SectionFontPacks = "Added font packs",
         FontPackHint =
-            "On the global client, use the pack's (Global) version. An added pack is copied into " +
-            "the plugin folder, so the downloaded .ttmp2 can be deleted. The game reads the " +
-            "selected pack on its next start. The plugin ships no font data.",
+            "Add a global-client .ttmp2 font pack, or download the Sinophone CJK font above. " +
+            "An added pack is copied into the plugin folder, so the downloaded .ttmp2 can be " +
+            "deleted. The game reads the selected pack on its next start. The plugin ships no font data.",
         UseOriginalFont = "Use the game's original font",
         AddFontPack = "Add a .ttmp2 font pack",
         AddingFontPack = "Adding the font pack...",
