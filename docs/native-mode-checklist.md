@@ -44,7 +44,7 @@ and write down which build was running when a row failed.
 | Select **Use the game's original font**, then restart | The stock font comes back; the added packs stay in the list |
 | Remove a pack | It leaves the list; removing the active one selects the original font |
 | A pack missing one file | The pack is refused; the status names the missing file; the stock font does not change |
-| A pack for the Chinese client (`chnaxis_*`, `font_chn_*`) | The pack is refused; the status names the `(Global)` version |
+| A pack for the Chinese client (`chnaxis_*`, `font_chn_*`) | The pack is refused; the status asks for a global-client pack or the built-in Sinophone CJK font |
 | A plugin config folder whose path is too long for the game | The pack is refused with the path-length message |
 | Penumbra with a font mod active, font pack on | Penumbra's font wins once it loads. The early load can miss Penumbra's IPC, so the built-in status may still say Active (known limit) |
 | Turn the plugin off while a line is open | The status asks for a restart; the stock font comes back after the next game start |

@@ -433,8 +433,8 @@ premature interface.
   Event and key item names are translated.
 - **Windows only.** The plugin targets `win-x64` and looks for fonts in the Windows font folder.
 - **Native text mode needs a Chinese game font.** The game draws Chinese once its font files are
-  replaced. The font comes from a mod (TexTools, Penumbra, or the same
-  `.ttmp2` from [AtmoOmen/FFXIVFonts](https://github.com/AtmoOmen/FFXIVFonts)). The plugin's own
+  replaced. The font comes from the plugin's built-in Sinophone CJK font pack (recommended) or an
+  optional custom `.ttmp2` pack / font mod (Penumbra or TexTools). The plugin's own
   replacement (`FontReplacementService`) is a normal setting. The settings are in the
   **Game font** section, because the game font is shared by every surface. The settings window
   uses sidebar sections: **General**, **Components**, **Game font**, **Appearance**, **Data**,
@@ -459,7 +459,7 @@ premature interface.
   presets use no game font file, so the pack is not derived from Square Enix font data. A pack missing any of the 25
   files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A
   pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` and is refused with a hint to
-  use its `(Global)` version;
+  use a global-client pack or the built-in Sinophone CJK font;
   the global client loads none of those files. When Penumbra already resolves a font path, the
   plugin leaves the font to Penumbra; the early load can run that IPC check before Penumbra
   registers, so it can miss. Without a font, native mode shows the missing-glyph

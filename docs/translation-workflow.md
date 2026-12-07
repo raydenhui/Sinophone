@@ -547,8 +547,8 @@ through `FontPackStore`. No font data is embedded in the plugin.
    game expects a `.fdt` or `.tex`, and every glyph disappears in game. It writes the 25 required
    font files (plus any extra in-game `font<N>.tex` atlas textures and optional `*_lobby.fdt` /
    `font_lobby<N>.tex` files) and refuses a pack that lacks any of the 25 required files. A
-   Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused with a message that names the pack's
-   `(Global)` version, because the global client would keep its original font. `FontPackCoverage`
+   Chinese-client pack (`chnaxis_*`, `font_chn_*`) is refused with a message pointing to a
+   global-client pack or the built-in Sinophone CJK font, because the global client would keep its original font. `FontPackCoverage`
    checks the extracted text tables (skipping the five digit-only tables `jupiter_45`, `jupiter_90`,
    and `meidinger_16/20/40`) and warns in **Game font** and the log when a selected pack leaves
    in-game text families Latin-only.

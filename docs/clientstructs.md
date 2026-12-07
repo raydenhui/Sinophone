@@ -419,7 +419,7 @@ lookup keys, not a promise that a key is reachable at runtime.
   `font1.tex` / `font2.tex` atlases. The list is `FontPackFiles.Required`. A pack missing one file
   is refused, because a left-out `.fdt` points into a re-laid-out atlas.
 - A Chinese-client pack replaces `chnaxis_*` and `font_chn_*`. The global client never loads those,
-  so the pack is detected and refused with a hint to use its `(Global)` version.
+  so the pack is detected and refused with a hint to use a global-client pack or the built-in Sinophone CJK font.
 - Redirection (Penumbra `ResourceLoader` / `ResourceService` pattern):
   1. Hook `ResourceManager.MemberFunctionPointers.GetResourceSync` and `GetResourceAsync`. When a
      requested `common/font/*` path is in the selected pack **and the request has no segment**
@@ -581,7 +581,7 @@ These cost time or caused bugs. Do not retry them.
   the entry with `Lumina.Data.SqPackStream.ReadFile<FileResource>` and write its `Data`. Verified
   against Penumbra's import of the same pack, 50 of 50 files byte-identical.
 - **Do not use a Chinese-client font pack on the global client.** It replaces files the global
-  client never loads; use the `(Global)` pack.
+  client never loads; use a global-client pack (such as the built-in Sinophone CJK font).
 - **Do not add a prompt-specific rule.** Prefer a rule that applies to all text. If only a
   prompt-specific fix works, ask the developer.
 - **Do not add a speaker or word-list rule for a shared line that has an id.** Use the event yield

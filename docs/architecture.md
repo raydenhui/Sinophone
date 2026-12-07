@@ -509,7 +509,7 @@ The plugin can also download a Sinophone CJK pack. It is built from Source Han S
 Open Font License by `tools/fontpack` locally, not in CI, with no game font file as an input. The
 pack covers the 25 required files, any extra in-game atlas textures (`font3.tex`..), and the lobby
 aliases; the license travels in the release zip and in the imported pack folder. **Game font** downloads
-the variant the user selected and imports it through `FontPackStore`, so the DLL still carries no
+the unified pack and imports it through `FontPackStore`, so the DLL still carries no
 font data. `FontPackCoverage` inspects added packs and warns in settings and logs when an active pack
 leaves in-game text families Latin-only.
 
@@ -533,7 +533,7 @@ have their own top-level navigation entries in the sidebar alongside **General**
 - A pack must replace all 25 font files the global client loads. An `.fdt` left at its original
   would point into an atlas that was re-laid out, so a partial pack is refused and the missing
   names are listed. A pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` instead;
-  that pack is refused with a message naming the `(Global)` version, because the global client
+  that pack is refused with a message pointing to a global-client pack or the built-in Sinophone CJK font, because the global client
   loads none of those files and the game font would stay unchanged.
 - `FontReplacementService` hooks `ResourceManager.GetResourceSync` / `GetResourceAsync` and swaps
   the UTF-8 path and its CRC32 hash to the copied file before the resource handle is created, so the

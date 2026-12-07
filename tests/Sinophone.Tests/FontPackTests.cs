@@ -319,7 +319,7 @@ public class FontPackTests
 
             Assert.False(result.Success);
             Assert.Contains("Chinese client", result.Message);
-            Assert.Contains("(Global)", result.Message);
+            Assert.Contains("global-client", result.Message);
         }
         finally
         {
@@ -342,7 +342,7 @@ public class FontPackTests
 
             Assert.False(result.Success);
             Assert.Contains("Chinese client", result.Message);
-            Assert.Contains("(Global)", result.Message);
+            Assert.Contains("global-client", result.Message);
         }
         finally
         {

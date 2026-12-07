@@ -10,13 +10,13 @@ public class FontPackStoreTests
     public void Import_StoresThePackUnderItsManifestName()
     {
         using var fixture = new StoreFixture();
-        var pack = fixture.WritePack("Source Han Sans SC Bold (Global)", ToyFiles());
+        var pack = fixture.WritePack("Custom CJK Font", ToyFiles());
 
         var result = fixture.Store.Import(pack);
 
         Assert.True(result.Success, result.Message);
         Assert.NotNull(result.Pack);
-        Assert.Equal("Source Han Sans SC Bold (Global)", result.Pack!.Name);
+        Assert.Equal("Custom CJK Font", result.Pack!.Name);
         Assert.Equal(FontPackFiles.Required.Count, result.Pack.FileCount);
 
         var listed = Assert.Single(fixture.Store.List());

@@ -42,7 +42,8 @@ public sealed partial class ConfigWindow
                 ImGui.TextWrapped(
                     "Reads the game's loaded font. Penumbra and the built-in replacement both work by " +
                     "replacing the game's font files, so reload the font after changing either one. If " +
-                    "the Chinese characters are missing, check that the pack is the (Global) version.");
+                    "the Chinese characters are missing, check that the pack targets the global client " +
+                    "or use the built-in Sinophone CJK font.");
                 ImGui.Spacing();
 
                 if (ImGui.Button("Check the Chinese font"))

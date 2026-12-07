@@ -48,7 +48,7 @@ public class FontPackCoverageTests
     }
 
     [Fact]
-    public void Analyze_FlagsLatinOnlyInGameDecorativeFamiliesLikeAtmoOmenPacks()
+    public void Analyze_FlagsLatinOnlyInGameDecorativeFamilies()
     {
         var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase)
         {
