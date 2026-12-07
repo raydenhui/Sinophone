@@ -196,8 +196,10 @@ public sealed class Plugin : IDalamudPlugin
             DataManager,
             GameInteropProvider,
             SigScanner,
+            Framework,
             _nativeRawStore,
             Log);
+        _nativePageService.RoutesApplied += OnNativePagesRoutesApplied;
 
         // First: the game reads Excel pages during boot, before a later constructor step or the
         // first tick. The font pack extraction below can take long enough to miss those reads.
@@ -1136,6 +1138,25 @@ public sealed class Plugin : IDalamudPlugin
             _nativeFontPreview.Show();
     }
 
+    private void OnNativePagesRoutesApplied()
+    {
+        if (_disposed)
+            return;
+
+        _ = Framework.RunOnFrameworkThread(() =>
+        {
+            if (_disposed)
+                return;
+
+            RefreshNamePlates(namesChanged: true);
+            _itemNameHandler.Refresh();
+            _actionStatusHandler.Refresh();
+            _placeNameHandler.Refresh();
+            _talkHandler.RestoreNativeText();
+            _overlay.Hide();
+        });
+    }
+
     private void ApplyGamePages()
     {
         _nativePageService.ApplyPendingChanges();
@@ -1298,6 +1319,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi -= OpenConfigUi;
         CommandManager.RemoveHandler(CommandName);
 
+        _nativePageService.RoutesApplied -= OnNativePagesRoutesApplied;
         _nativePageService.Dispose();
         _nativeRawStore.Dispose();
 #if SINOPHONE_TESTING

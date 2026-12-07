@@ -698,6 +698,12 @@ public sealed partial class ConfigWindow
         ImGui.TextDisabled(Text.PageAllSheetsHint);
 
         Section("Hot-reload & cache probe");
+        if (_refreshExdProbeAfterAction)
+        {
+            _refreshExdProbeAfterAction = false;
+            _exdProbeText = ExdCacheProbe.FormatReport(ExdCacheProbe.CaptureLive(_fontReplacement, _nativePageProbe.SheetName));
+        }
+
         if (ImGui.Button("Inspect EXD & Font Caches"))
             _exdProbeText = ExdCacheProbe.FormatReport(ExdCacheProbe.CaptureLive(_fontReplacement, _nativePageProbe.SheetName));
         ImGui.SameLine();
@@ -712,6 +718,47 @@ public sealed partial class ConfigWindow
         if (ImGui.Button("Copy probe report"))
             ImGui.SetClipboardText(_exdProbeText);
 
+        ImGui.BeginDisabled(_exdActionRunning || _nativePageService.IsReloadingExd);
+        if (ImGui.Button("Flush RingBuffer EXD Caches"))
+        {
+            _exdActionRunning = true;
+            _exdActionSummary = "Flushing RingBuffer EXD caches...";
+            _ = _nativePageService
+                .FlushRingBufferCachesAsync(ExdCacheProbe.BuildProbeSheetList(_nativePageProbe.SheetName))
+                .ContinueWith(task =>
+                {
+                    _exdActionSummary = task.IsFaulted
+                        ? $"RingBuffer flush error: {task.Exception?.GetBaseException().Message}"
+                        : ExdCacheFlushPolicy.FormatFlushSummary(task.Result);
+                    _refreshExdProbeAfterAction = true;
+                    _exdActionRunning = false;
+                }, TaskScheduler.Default);
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Experimental: Full EXD Reload (ChangeLanguage)"))
+        {
+            _exdActionRunning = true;
+            _exdActionSummary = "Running experimental ExdModule::ChangeLanguage...";
+            _ = _nativePageService
+                .TryReloadAllExdExperimentalAsync()
+                .ContinueWith(task =>
+                {
+                    _exdActionSummary = task.IsFaulted
+                        ? $"Full EXD reload error: {task.Exception?.GetBaseException().Message}"
+                        : task.Result.Message;
+                    _refreshExdProbeAfterAction = true;
+                    _exdActionRunning = false;
+                }, TaskScheduler.Default);
+        }
+        ImGui.EndDisabled();
+
+        if (!string.IsNullOrEmpty(_exdActionSummary))
+            ImGui.TextWrapped(_exdActionSummary);
+
+        ImGui.TextDisabled(
+            "Flush RingBuffer safely clears lazy-loaded sheets (Item, DefaultTalk, ActionTransient, LogMessage, NpcYell). " +
+            "Full EXD Reload calls ExdModule::ChangeLanguage to reload all sheets (including Addon, Quest, Action, PlaceName, ENpcResident) and is experimental.");
+
         var probeText = _exdProbeText;
         ImGui.InputTextMultiline("##exdCacheProbeOutput", ref probeText, 65536, new Vector2(-1f, 220f), ImGuiInputTextFlags.ReadOnly);
 
@@ -721,5 +768,8 @@ public sealed partial class ConfigWindow
     }
 
     private string _exdProbeText = "Click 'Inspect EXD & Font Caches' to inspect resident EXD handles, ExcelSheet row resolvers, and AtkFontManager state.";
+    private volatile bool _exdActionRunning;
+    private volatile bool _refreshExdProbeAfterAction;
+    private volatile string _exdActionSummary = string.Empty;
 #endif
 }
