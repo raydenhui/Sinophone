@@ -552,11 +552,16 @@ through `FontPackStore`. No font data is embedded in the plugin.
    checks the extracted text tables (skipping the five digit-only tables `jupiter_45`, `jupiter_90`,
    and `meidinger_16/20/40`) and warns in **Game font** and the log when a selected pack leaves
    in-game text families Latin-only.
-3. **Apply on restart.** Selecting a pack in-game only checks that it is present and asks the user
-   to restart; it does not hot-reload fonts mid-world. At startup the service reads the selected
-   pack's folder, refuses an incomplete one, and installs the redirection. A dev reload that happens
-   in the world installs no hooks at all, because the atlas there is already loaded; the status asks
-   for a restart. The old single-path setting is migrated once into a pack folder at startup.
+3. **Apply and hot-reload.** Selecting a pack in-game records `ActiveFontPack` and surfaces
+   **Apply & reload font** in **Game font** (and inside the setup wizard). Clicking apply installs
+   persistent hooks (if not already installed at startup), registers the pack into the append-only
+   session `FontRedirectRegistry`, swaps the active game-path routing table atomically, and invokes
+   `AtkModule` vtable slot `43` (`ReloadFonts(false, true)`) on `IFramework.RunOnFrameworkThread`
+   once `AtkModule.IsUIReady()` holds and Penumbra is inactive. Reverting to the original font clears
+   active routes and triggers reload without unhooking `FileThread` readers mid-session, and deleting
+   a pack already served in the session is deferred until plugin unload. Startup still installs
+   hooks before the client enters the world (`LoadRequiredState: 2`), while a dev reload skips auto-reloading
+   until the user clicks **Apply & reload font**. The old single-path setting is migrated once at startup.
 4. **Ask Penumbra first.** Over IPC, `Penumbra.ResolvePlayerPath` and then
    `Penumbra.ResolveDefaultPath`. If any font path resolves to another file, Penumbra owns the font
    and the built-in path stays off. The early load can run this check before Penumbra registers its

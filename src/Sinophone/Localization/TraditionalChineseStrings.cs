@@ -22,7 +22,10 @@ internal static class TraditionalChineseStrings
         NativeBilingual = "短名稱同時顯示英文",
         NativeBilingualHint = "名稱、道具名、技能名和地名顯示為「中文 (English)」。劇情台詞仍只顯示中文。",
         NativePrepare = "準備頁面",
+        NativeApplyPages = "套用遊戲頁面",
+        NativeRebuildCache = "重建快取",
         NativeClear = "清除已準備頁面",
+        NativePendingChangesHint = "遊戲頁面設定已變更。點一下「套用遊戲頁面」可切換尚未載入的頁面並重新整理介面文字。",
         NativePackMissing = "找不到翻譯資料（ixion）。請在「資料」分頁中下載。",
         NativeStatus = "狀態",
         NativeRestart = "請重新啟動遊戲以套用新設定。",
@@ -224,6 +227,9 @@ internal static class TraditionalChineseStrings
             "此字型包有部分遊戲內字型族僅含拉丁字元（{0}）。" +
             "視窗標題、分頁標籤和部分介面文字可能顯示缺字符號。" +
             "如需完整覆蓋，請下載 Sinophone 中文字型。",
+        FontApplyReload = "套用並重載字型",
+        FontReloadNow = "重載遊戲字型",
+        FontPendingApplyHint = "字型包選擇已變更。點一下「套用並重載字型」即可立即生效（無需重新啟動遊戲）。",
         SectionDisplay = "顯示",
         ShowSpeakerName = "顯示說話者名稱",
         ShowSpeakerNameHint = "中文名稱會和英文名稱一起顯示在括號中。",

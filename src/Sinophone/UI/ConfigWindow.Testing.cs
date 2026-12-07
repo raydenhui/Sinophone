@@ -697,9 +697,29 @@ public sealed partial class ConfigWindow
             });
         ImGui.TextDisabled(Text.PageAllSheetsHint);
 
+        Section("Hot-reload & cache probe");
+        if (ImGui.Button("Inspect EXD & Font Caches"))
+            _exdProbeText = ExdCacheProbe.FormatReport(ExdCacheProbe.CaptureLive(_fontReplacement, _nativePageProbe.SheetName));
+        ImGui.SameLine();
+        ImGui.BeginDisabled(_fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts);
+        if (ImGui.Button("Test Font Hot-Reload (vfunc 43)"))
+        {
+            _fontReplacement.ApplyAndReload(_configuration.Enabled);
+            _exdProbeText = ExdCacheProbe.FormatReport(ExdCacheProbe.CaptureLive(_fontReplacement, _nativePageProbe.SheetName));
+        }
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        if (ImGui.Button("Copy probe report"))
+            ImGui.SetClipboardText(_exdProbeText);
+
+        var probeText = _exdProbeText;
+        ImGui.InputTextMultiline("##exdCacheProbeOutput", ref probeText, 65536, new Vector2(-1f, 220f), ImGuiInputTextFlags.ReadOnly);
+
         Section("Result");
         ImGui.TextWrapped(_nativePageProbe.LastResult);
         ImGui.TextDisabled($"{_nativePageProbe.BuiltPages} page(s) in the probe cache.");
     }
+
+    private string _exdProbeText = "Click 'Inspect EXD & Font Caches' to inspect resident EXD handles, ExcelSheet row resolvers, and AtkFontManager state.";
 #endif
 }

@@ -23,7 +23,10 @@ internal static class JapaneseStrings
         NativeBilingual = "短い名前は英語も表示",
         NativeBilingualHint = "名前、アイテム名、アクション名、地名を「中文 (English)」で表示します。会話は中国語のみです。",
         NativePrepare = "ページを準備",
+        NativeApplyPages = "ゲームページを適用",
+        NativeRebuildCache = "キャッシュを再構築",
         NativeClear = "準備したページを消去",
+        NativePendingChangesHint = "ゲームページ設定が変更されました。「ゲームページを適用」をクリックすると未読込ページを切り替え、UIを更新します。",
         NativePackMissing = "翻訳データ（ixion）が見つかりません。「データ」タブからダウンロードしてください。",
         NativeStatus = "ステータス",
         NativeRestart = "新しい設定を適用するにはゲームを再起動してください。",
@@ -231,6 +234,9 @@ internal static class JapaneseStrings
             "このパックはゲーム内の一部フォントファミリーが英数字のみです（{0}）。" +
             "ウィンドウのタイトル、タブ、一部の HUD 表示に欠字記号が出る場合があります。" +
             "すべて表示するには Sinophone CJK フォントをダウンロードしてください。",
+        FontApplyReload = "フォントを適用して再読込",
+        FontReloadNow = "ゲームフォントを再読込",
+        FontPendingApplyHint = "フォント選択が変更されました。「フォントを適用して再読込」で今すぐ反映できます（再起動不要）。",
         SectionDisplay = "表示",
         ShowSpeakerName = "話者名を表示",
         ShowSpeakerNameHint = "中国語名は英語名とともに括弧内に表示されます。",

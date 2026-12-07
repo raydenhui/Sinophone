@@ -148,7 +148,10 @@ internal readonly record struct SettingsSnapshot(
                                   || StoryPages != previous.StoryPages
                                   || PageSensitiveSheets != previous.PageSensitiveSheets
                                   || PageAllSheets != previous.PageAllSheets
-                                  || ((NativeUiEnabled || PageAllSheets) && UseFallbackVariant != previous.UseFallbackVariant)
+                                  || ((NativeUiEnabled || PageAllSheets)
+                                      && (UseFallbackVariant != previous.UseFallbackVariant
+                                          || Variant != previous.Variant
+                                          || Conversion != previous.Conversion))
                                   || IsPageMode(TalkMode) != previous.IsPageMode(previous.TalkMode)
                                   || IsPageMode(SubtitleMode) != previous.IsPageMode(previous.SubtitleMode)
                                   || IsPageMode(BattleTalkMode) != previous.IsPageMode(previous.BattleTalkMode)

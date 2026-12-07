@@ -210,7 +210,9 @@ public sealed class Plugin : IDalamudPlugin
             GameInteropProvider,
             SigScanner,
             ClientState,
-            Log);
+            Framework,
+            Log,
+            OnFontReloaded);
 
         // Install the built-in font redirect right after native pages so title/lobby font reads
         // during boot are caught before handlers and windows finish constructing.
@@ -271,6 +273,7 @@ public sealed class Plugin : IDalamudPlugin
             _interfaceText,
             _fontManager,
             ApplySettings,
+            ApplyGamePages,
             ShowPreview,
             BuildStatusText,
             BuildDataSourceText,
@@ -291,6 +294,7 @@ public sealed class Plugin : IDalamudPlugin
             _interfaceText,
             _fontManager,
             ApplySettings,
+            ApplyGamePages,
             ShowPreview,
             BuildStatusText,
             BuildDataSourceText,
@@ -1125,22 +1129,41 @@ public sealed class Plugin : IDalamudPlugin
     private void SaveConfiguration()
         => PluginInterface.SavePluginConfig(_configuration);
 
+    private void OnFontReloaded()
+    {
+        RefreshNamePlates(namesChanged: true);
+        if (_nativeFontPreview.IsActive)
+            _nativeFontPreview.Show();
+    }
+
+    private void ApplyGamePages()
+    {
+        _nativePageService.ApplyPendingChanges();
+        RefreshNamePlates(namesChanged: true);
+        _itemNameHandler.Refresh();
+        _actionStatusHandler.Refresh();
+        _placeNameHandler.Refresh();
+        _talkHandler.RestoreNativeText();
+        _overlay.Hide();
+    }
+
     private void ApplyFirstRunProfile()
     {
         var pagesRequested = _configuration.NativeUiEnabled
                              && NativeUiPolicy.EnabledRules(_configuration).Count > 0;
 
+        ApplySettings();
+
         if (pagesRequested)
         {
-            _log.Info("First-run profile applied; page preparation requested.");
-            _nativePageService.RequestPreparation();
+            _log.Info("First-run profile applied; applying game pages.");
+            _nativePageService.ApplyPendingChanges();
         }
         else
         {
             _log.Info("First-run profile applied; no native page is requested.");
         }
 
-        ApplySettings();
         SaveConfiguration();
 
         if (_configuration.CheckForDataUpdates || _nativeRawStore.IsMissingRequiredFile())
@@ -1216,7 +1239,7 @@ public sealed class Plugin : IDalamudPlugin
 
         if (changes.FontPackChanged || changes.PluginPowerChanged)
         {
-            // A new pack loads on the next game start; the status says so.
+            // Refresh selection status; hot-reload happens explicitly via Apply & reload font.
             _fontReplacement.RefreshSelection(_configuration.Enabled);
         }
 

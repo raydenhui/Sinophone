@@ -1,3 +1,4 @@
+using Action = System.Action;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
@@ -5,6 +6,7 @@ using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.System.Resource;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 
+using ClientFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 using LuminaCrc32 = Lumina.Misc.Crc32;
 
@@ -49,6 +51,10 @@ public sealed unsafe class FontReplacementService : IDisposable
     private const string UpdateTexCategorySignature = "0F B7 41 ?? FF C8";
     private const string LodConfigSignature = "48 8B 05 ?? ?? ?? ?? B3";
 
+    // Penumbra's FontReloader / FFXIVClientStructs AtkModule vtable slot that unloads and
+    // rebuilds font atlases on the framework thread.
+    internal const int FontReloadVTableIndex = 43;
+
     private const int FileInterfaceOffset = 0x30;
     private const int ResourceHandleOffset = 0x50;
     private const int FilePathOffset = 0x70;
@@ -71,7 +77,9 @@ public sealed unsafe class FontReplacementService : IDisposable
     private readonly IGameInteropProvider _interop;
     private readonly ISigScanner _sigScanner;
     private readonly IClientState _clientState;
+    private readonly IFramework _framework;
     private readonly PluginLog _log;
+    private readonly Action? _onFontReloaded;
     private readonly FontPackStore _packs;
     private readonly string _legacyStagingDirectory;
 
@@ -84,13 +92,15 @@ public sealed unsafe class FontReplacementService : IDisposable
     private LoadTexFileLocalDelegate? _loadTexFileLocal;
     private UpdateTexCategoryDelegate? _updateTexCategory;
     private nint _lodConfig;
-    private FontRedirectMap _redirectMap = FontRedirectMap.Empty;
+    private readonly FontRedirectRegistry _registry = new();
     private readonly ConcurrentDictionary<string, byte> _loggedRedirects = new(StringComparer.OrdinalIgnoreCase);
 
     // Set by the CheckFileState detour and read by the texture load detour, on the same thread.
     private readonly ThreadLocal<bool> _textureFailedOnPurpose = new(() => false);
     private bool _requested;
     private string _activePackId = string.Empty;
+    private string _appliedPackId = string.Empty;
+    private int _reloading;
     private bool _disposed;
 
     // The load-time Penumbra check runs before Penumbra registers its IPC. Until that window
@@ -106,14 +116,18 @@ public sealed unsafe class FontReplacementService : IDisposable
         IGameInteropProvider interop,
         ISigScanner sigScanner,
         IClientState clientState,
-        IPluginLog log)
+        IFramework framework,
+        IPluginLog log,
+        Action? onFontReloaded = null)
     {
         _configuration = configuration;
         _pluginInterface = pluginInterface;
         _interop = interop;
         _sigScanner = sigScanner;
         _clientState = clientState;
+        _framework = framework;
         _log = new PluginLog(log, configuration, LogCategory.NativeText);
+        _onFontReloaded = onFontReloaded;
         _packs = new FontPackStore(pluginInterface.GetPluginConfigDirectory());
         _legacyStagingDirectory = Path.Combine(pluginInterface.GetPluginConfigDirectory(), FontDirectoryName);
     }
@@ -121,8 +135,40 @@ public sealed unsafe class FontReplacementService : IDisposable
     /// <summary>What the settings show. Kept short so it fits beside the pack list.</summary>
     public string Status { get; private set; } = "The built-in font replacement is off.";
 
-    /// <summary>True while the file reader is redirected to a pack.</summary>
+    /// <summary>True while the file reader hooks are installed.</summary>
     public bool IsActive => _readSqPackHook is not null;
+
+    /// <summary>True while an in-game font reload is running on the framework thread.</summary>
+    public bool IsReloading => Volatile.Read(ref _reloading) != 0;
+
+    /// <summary>True when the selected pack differs from the pack currently applied to FFXIV.</summary>
+    public bool HasPendingSelection
+    {
+        get
+        {
+            var selected = ActivePackId;
+            var exists = selected.Length > 0 && _packs.GetFolder(selected) is not null;
+            return FontReloadPolicy.HasPendingChange(
+                _configuration.Enabled,
+                _configuration.PenumbraSuppliesFonts,
+                selected,
+                _appliedPackId,
+                exists);
+        }
+    }
+
+    /// <summary>True when <paramref name="packId"/> is actively loaded by the game right now.</summary>
+    public bool IsAppliedPack(string? packId)
+    {
+        var normalized = packId?.Trim() ?? string.Empty;
+        return normalized.Length > 0
+               && string.Equals(_appliedPackId, normalized, StringComparison.Ordinal)
+               && _registry.ActiveCount > 0;
+    }
+
+    /// <summary>Packs excluding entries whose on-disk cleanup is deferred until unload.</summary>
+    public IReadOnlyList<FontPackInfo> ListVisiblePacks()
+        => _packs.List().Where(pack => !_registry.IsPendingRemoval(pack.Id)).ToArray();
 
     /// <summary>The packs the user added.</summary>
     public FontPackStore Packs => _packs;
@@ -142,22 +188,21 @@ public sealed unsafe class FontReplacementService : IDisposable
         // replacement. Keep watching: removing the mod clears the answer for the next start.
         if (enabled && _configuration.PenumbraSuppliesFonts)
         {
-            Disable("Penumbra already replaces the game font. The built-in font is off.");
+            ClearActiveRouting("Penumbra already replaces the game font. The built-in font is off.");
             _watchingPenumbra = true;
             _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
             return;
         }
 
-        // A dev plugin reload happens in the world, after the game has built its fonts. Installing
-        // the redirect then can only swap files under an atlas that is already loaded, so the
-        // selection waits for the next start. On a normal start the player is not in the world yet.
+        // A dev plugin reload happens in the world, after the game has built its fonts. Keep the
+        // existing atlas untouched on reload and let the user trigger Apply & reload font explicitly.
         if (enabled && IsInWorld())
         {
             var id = ActivePackId;
             var name = id.Length == 0 ? null : _packs.GetName(id);
-            Disable(name is null
+            ClearActiveRouting(name is null
                 ? "The game's original font is selected."
-                : $"Ready: {name}. Restart the game to apply it.");
+                : $"Ready: {name}. Click Apply & reload font to activate it.");
             return;
         }
 
@@ -196,7 +241,7 @@ public sealed unsafe class FontReplacementService : IDisposable
         // Only step aside when nothing of ours reached the atlas. Once a font file is loaded, the
         // two sets cannot be separated again without a restart.
         if (!_servedAnyFont)
-            Disable("Penumbra already replaces the game font. The built-in font is off.");
+            ClearActiveRouting("Penumbra already replaces the game font. The built-in font is off.");
     }
 
     private bool PenumbraRegistered()
@@ -225,8 +270,8 @@ public sealed unsafe class FontReplacementService : IDisposable
     }
 
     /// <summary>
-    /// Updates the status after the settings changed. A pack switch only takes effect on the next
-    /// game start, because reloading the game font mid-session crashes its font builder.
+    /// Updates the status after the selection changes. Selecting a pack updates status without
+    /// rebuilding the game's font atlas until <see cref="ApplyAndReload"/> is invoked.
     /// </summary>
     public void RefreshSelection(bool enabled)
     {
@@ -236,8 +281,8 @@ public sealed unsafe class FontReplacementService : IDisposable
         _requested = enabled;
         if (!enabled)
         {
-            SetStatus(IsActive
-                ? "Restart the game to restore the original font."
+            SetStatus(_appliedPackId.Length > 0
+                ? "Plugin disabled. Click Apply & reload font to restore the original font."
                 : "The built-in font replacement is off.");
             return;
         }
@@ -245,8 +290,8 @@ public sealed unsafe class FontReplacementService : IDisposable
         var id = ActivePackId;
         if (id.Length == 0)
         {
-            SetStatus(IsActive
-                ? "Restart the game to restore the original font."
+            SetStatus(_appliedPackId.Length > 0
+                ? "Original font selected. Click Apply & reload font to restore it."
                 : "The game's original font is selected.");
             return;
         }
@@ -258,16 +303,91 @@ public sealed unsafe class FontReplacementService : IDisposable
             return;
         }
 
-        if (id == _activePackId)
+        if (string.Equals(id, _appliedPackId, StringComparison.Ordinal))
         {
             SetStatus($"Active: {name}.");
             return;
         }
 
-        SetStatus(IsActive
-            ? $"Restart the game to apply the {name} font."
-            : $"Ready: {name}. Restart the game to apply it.");
+        SetStatus($"Ready: {name}. Click Apply & reload font to apply it.");
         _log.Info("Font pack selection changed: {Status}", Status);
+    }
+
+    /// <summary>
+    /// Activates the currently configured pack (or clears routing for Original) and dispatches a
+    /// live font reload via <c>AtkModule</c> vfunc <see cref="FontReloadVTableIndex"/> on the
+    /// framework thread.
+    /// </summary>
+    public bool ApplyAndReload(bool enabled)
+    {
+        if (_disposed)
+            return false;
+
+        _requested = enabled;
+        if (PenumbraSuppliesFonts())
+        {
+            _configuration.PenumbraSuppliesFonts = true;
+            _registry.ClearActiveRoutes();
+            _loggedRedirects.Clear();
+            var hadApplied = _appliedPackId.Length > 0 || _servedAnyFont;
+            _appliedPackId = string.Empty;
+            _activePackId = string.Empty;
+            const string penumbraMsg = "Penumbra already replaces the game font. The built-in font is off.";
+            if (hadApplied)
+                ReloadGameFontsAsync(restoringOriginal: true, packName: null, activeFileCount: 0, statusOverride: penumbraMsg);
+            else
+                SetStatus(penumbraMsg);
+
+            return false;
+        }
+
+        var id = ActivePackId;
+        if (!enabled || id.Length == 0)
+        {
+            var needsReload = _appliedPackId.Length > 0 || _servedAnyFont;
+            _registry.ClearActiveRoutes();
+            _loggedRedirects.Clear();
+            _appliedPackId = string.Empty;
+            _activePackId = string.Empty;
+
+            if (!needsReload)
+            {
+                SetStatus(enabled
+                    ? "The game's original font is selected."
+                    : "The built-in font replacement is off.");
+                return true;
+            }
+
+            SetStatus("Reloading the game's original font...");
+            return ReloadGameFontsAsync(restoringOriginal: true, packName: null, activeFileCount: 0);
+        }
+
+        if (!TryPreparePackPaths(id, out var name, out var localPaths, out var failureStatus))
+        {
+            _registry.ClearActiveRoutes();
+            _appliedPackId = string.Empty;
+            SetStatus(failureStatus!);
+            return false;
+        }
+
+        if (!InstallHooks(out var hookError))
+        {
+            SetStatus(hookError);
+            _log.Warning("Font pack could not be installed: {Reason}", hookError);
+            return false;
+        }
+
+        var redirectPaths = FontPackFiles.WithLobbyFallback(localPaths!, out var aliasedLobby);
+        var count = _registry.Activate(id, redirectPaths);
+        _loggedRedirects.Clear();
+        _activePackId = id;
+        _appliedPackId = id;
+        _watchingPenumbra = true;
+        _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
+        LogPackDetails(name!, localPaths!, redirectPaths.Count, aliasedLobby);
+        SetStatus($"Reloading {name} ({count} files)...");
+
+        return ReloadGameFontsAsync(restoringOriginal: false, packName: name, activeFileCount: count);
     }
 
     /// <summary>
@@ -291,18 +411,35 @@ public sealed unsafe class FontReplacementService : IDisposable
         return result;
     }
 
-    /// <summary>Removes an added pack. Removing the active one selects the original font.</summary>
+    /// <summary>
+    /// Removes an added pack. Packs already served in this session are hidden and deleted on
+    /// unload so open game file handles do not break.
+    /// </summary>
     public void Remove(string id)
     {
-        if (!_packs.Remove(id))
+        var deferred = false;
+        if (!FontReloadPolicy.CanRemoveImmediately(id, _registry.WasPackServed(id)))
+        {
+            _registry.DeferPackRemoval(id);
+            deferred = true;
+            _log.Info("Font pack {Id} is in use; scheduled removal for plugin unload.", id);
+        }
+        else if (!_packs.Remove(id))
         {
             SetStatus("The selected font pack is already gone.");
             return;
         }
+        else
+        {
+            _log.Info("Font pack removed: {Id}", id);
+        }
 
-        _log.Info("Font pack removed: {Id}", id);
         if (!string.Equals(ActivePackId, id, StringComparison.Ordinal))
+        {
+            if (deferred)
+                SetStatus("Font pack hidden and queued for removal on unload.");
             return;
+        }
 
         _configuration.ActiveFontPack = string.Empty;
         RefreshSelection(_requested);
@@ -358,14 +495,14 @@ public sealed unsafe class FontReplacementService : IDisposable
 
         if (!_requested)
         {
-            Disable("The built-in font replacement is off.");
+            ClearActiveRouting("The built-in font replacement is off.");
             return;
         }
 
         var id = ActivePackId;
         if (id.Length == 0)
         {
-            Disable("The game's original font is selected.");
+            ClearActiveRouting("The game's original font is selected.");
             return;
         }
 
@@ -373,15 +510,50 @@ public sealed unsafe class FontReplacementService : IDisposable
         // already provides a font, so two redirects never fight over one descriptor.
         if (PenumbraSuppliesFonts())
         {
-            Disable("Penumbra already replaces the game font. The built-in font is off.");
+            ClearActiveRouting("Penumbra already replaces the game font. The built-in font is off.");
             return;
         }
+
+        if (!TryPreparePackPaths(id, out var name, out var localPaths, out var failureStatus))
+        {
+            ClearActiveRouting(failureStatus!);
+            return;
+        }
+
+        if (!InstallHooks(out var error))
+        {
+            ClearActiveRouting(error);
+            _log.Warning("Font pack could not be installed: {Reason}", error);
+            return;
+        }
+
+        var redirectPaths = FontPackFiles.WithLobbyFallback(localPaths!, out var aliasedLobby);
+        var count = _registry.Activate(id, redirectPaths);
+        _loggedRedirects.Clear();
+        _activePackId = id;
+        _appliedPackId = id;
+        _watchingPenumbra = true;
+        _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
+        Status = $"Active: {count} files from {name}.";
+        _log.Info("Font pack active at startup: {Status}", Status);
+        LogPackDetails(name!, localPaths!, count, aliasedLobby);
+    }
+
+    private bool TryPreparePackPaths(
+        string id,
+        out string? name,
+        out IReadOnlyDictionary<string, string>? localPaths,
+        out string? failureStatus)
+    {
+        name = null;
+        localPaths = null;
+        failureStatus = null;
 
         var folder = _packs.GetFolder(id);
         if (folder is null)
         {
-            Disable("The selected font pack is missing. Add it again.");
-            return;
+            failureStatus = "The selected font pack is missing. Add it again.";
+            return false;
         }
 
         var folderGamePaths = Directory.Exists(folder)
@@ -392,59 +564,53 @@ public sealed unsafe class FontReplacementService : IDisposable
         {
             var prefix = isLobby ? "font_lobby" : "font";
             var scope = isLobby ? "lobby atlas textures" : "atlas textures";
-            Disable(
+            failureStatus =
                 $"The selected font pack needs {maxAtlas} {scope}, above the game's limit of " +
-                $"{atlasLimit}. Re-download or replace it.");
+                $"{atlasLimit}. Re-download or replace it.";
             _log.Warning(
                 "Font pack {Id} exceeds the game's {Limit}-texture limit (found {Prefix}{Max}.tex); disabled to prevent a crash.",
                 id, atlasLimit, prefix, maxAtlas);
-            return;
+            return false;
         }
 
-        var localPaths = FontPackFiles.LocalPathsForFolder(folder);
+        localPaths = FontPackFiles.LocalPathsForFolder(folder);
         var missing = FontPackFiles.MissingRequired(localPaths);
         if (missing.Count > 0)
         {
-            Disable($"The selected font pack is incomplete: {missing.Count} required files are missing.");
+            failureStatus = $"The selected font pack is incomplete: {missing.Count} required files are missing.";
             _log.Warning("Font pack incomplete; missing {Count} of {Required} files.",
                 missing.Count, FontPackFiles.Required.Count);
-            return;
+            return false;
         }
 
-        foreach (var (gamePath, localPath) in localPaths)
+        foreach (var (_, localPath) in localPaths)
         {
             if (!FontPackFiles.FitsDescriptor(localPath))
             {
-                Disable("The font pack folder path is too long for the game's file name buffer. " +
-                        "Move XIVLauncher's plugin configuration folder to a shorter path.");
+                failureStatus = "The font pack folder path is too long for the game's file name buffer. " +
+                                "Move XIVLauncher's plugin configuration folder to a shorter path.";
                 _log.Warning("Font file path too long for the game: {Path}", localPath);
-                return;
+                return false;
             }
         }
 
-        if (!InstallHooks(out var error))
-        {
-            Disable(error);
-            _log.Warning("Font pack could not be installed: {Reason}", error);
-            return;
-        }
+        name = _packs.GetName(id) ?? id;
+        return true;
+    }
 
-        var redirectPaths = FontPackFiles.WithLobbyFallback(localPaths, out var aliasedLobby);
-        SetEntries(redirectPaths);
-        _activePackId = id;
-        _watchingPenumbra = true;
-        _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
-        var name = _packs.GetName(id) ?? id;
-        Status = $"Active: {redirectPaths.Count} files from {name}.";
-        _log.Info("Font pack active at startup: {Status}", Status);
-
+    private void LogPackDetails(
+        string name,
+        IReadOnlyDictionary<string, string> localPaths,
+        int redirectedCount,
+        bool aliasedLobby)
+    {
         if (aliasedLobby)
         {
             _log.Info(
                 "Font pack {Name} had no lobby files; mapped {Count} in-game files to title/lobby paths.",
-                name, redirectPaths.Count - localPaths.Count);
+                name, redirectedCount - localPaths.Count);
         }
-        else if (!FontPackFiles.HasLobbyFiles(redirectPaths.Keys))
+        else if (!FontPackFiles.HasLobbyFiles(localPaths.Keys))
         {
             _log.Warning(
                 "Font pack {Name} has no lobby files and exceeds the {Limit}-texture lobby limit; title screen text stays on the original font. Re-download the Sinophone CJK pack to cover the title screen.",
@@ -461,6 +627,125 @@ public sealed unsafe class FontReplacementService : IDisposable
                 string.Join(", ", coverage.SmallInGameFamilies));
         }
     }
+
+    private bool ReloadGameFontsAsync(
+        bool restoringOriginal,
+        string? packName,
+        int activeFileCount,
+        string? statusOverride = null)
+    {
+        if (Interlocked.CompareExchange(ref _reloading, 1, 0) != 0)
+        {
+            _log.Debug("Font: skipped duplicate reload while a font reload is already pending.");
+            return false;
+        }
+
+        try
+        {
+            _ = _framework.RunOnFrameworkThread(() =>
+            {
+                try
+                {
+                    var framework = ClientFramework.Instance();
+                    var uiModule = framework is null ? null : framework->GetUIModule();
+                    var raptureAtk = uiModule is null ? null : uiModule->GetRaptureAtkModule();
+                    var penumbra = PenumbraSuppliesFonts();
+                    var isReady = raptureAtk is not null && raptureAtk->AtkModule.IsUIReady();
+
+                    var guard = FontReloadPolicy.EvaluateGuard(
+                        _disposed,
+                        _framework.IsFrameworkUnloading,
+                        penumbra,
+                        reloadInProgress: false,
+                        hasAtkModule: raptureAtk is not null,
+                        isUiReady: isReady);
+
+                    if (guard != FontReloadGuardResult.Allowed)
+                    {
+                        _log.Warning("Font: skipped hot-reload because guard reported {Guard}.", guard);
+                        SetStatus(statusOverride ?? "Could not reload the game font right now; restart the game to apply.");
+                        return;
+                    }
+
+                    var stage = AtkStage.Instance();
+                    var fontManager = stage is null ? null : stage->AtkFontManager;
+                    var setupBefore = fontManager is null ? 0u : fontManager->SetupState;
+                    var countBefore = fontManager is null ? 0 : fontManager->FontCount;
+
+                    _log.Info(
+                        "Font: invoking AtkModule reload slot {Slot} (scene={Scene}, setupStateBefore={SetupBefore}, fontsBefore={CountBefore}).",
+                        FontReloadVTableIndex,
+                        raptureAtk->UIScene,
+                        setupBefore,
+                        countBefore);
+
+                    var reload = ((delegate* unmanaged<AtkModule*, bool, bool, void>*)
+                        raptureAtk->AtkModule.VirtualTable)[FontReloadVTableIndex];
+                    reload(&raptureAtk->AtkModule, false, true);
+
+                    var setupAfter = fontManager is null ? 0u : fontManager->SetupState;
+                    var countAfter = fontManager is null ? 0 : fontManager->FontCount;
+                    _log.Info(
+                        "Font: reload call finished (setupStateAfter={SetupAfter}, fontsAfter={CountAfter}).",
+                        setupAfter,
+                        countAfter);
+
+                    SetStatus(statusOverride ?? (restoringOriginal
+                        ? "The game's original font is active."
+                        : $"Active: {activeFileCount} files from {packName} (reloaded)."));
+
+                    try
+                    {
+                        _onFontReloaded?.Invoke();
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Warning(ex, "Font: post-reload UI refresh failed.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _log.Warning(ex, "Font: AtkModule font reload threw an exception.");
+                    SetStatus("Font reload failed. Restart the game to apply.");
+                }
+                finally
+                {
+                    Volatile.Write(ref _reloading, 0);
+                }
+            });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Volatile.Write(ref _reloading, 0);
+            _log.Warning(ex, "Font: could not schedule framework thread reload.");
+            SetStatus("Could not schedule font reload. Restart the game to apply.");
+            return false;
+        }
+    }
+
+    internal FontSessionStats GetSessionStats()
+        => new(
+            ActivePackId,
+            _appliedPackId,
+            IsActive,
+            IsReloading,
+            _registry.ActiveCount,
+            _registry.SessionRootedPathCount,
+            _registry.SessionTextureCrcCount,
+            _registry.AllocatedPointerCount,
+            _servedAnyFont);
+
+    internal readonly record struct FontSessionStats(
+        string ActivePackId,
+        string AppliedPackId,
+        bool HooksInstalled,
+        bool IsReloading,
+        int ActiveRoutes,
+        int SessionRootedPaths,
+        int SessionTextureCrcs,
+        int AllocatedPointers,
+        bool ServedAnyFont);
 
     internal static uint ComputePathHash(string path)
         => LuminaCrc32.Get(Encoding.UTF8.GetBytes(AsciiLower(path)), 0);
@@ -496,18 +781,12 @@ public sealed unsafe class FontReplacementService : IDisposable
             }
         });
 
-    private void SetEntries(IReadOnlyDictionary<string, string> localPaths)
+    /// <summary>Stops redirecting new resource requests while leaving session tables valid.</summary>
+    private void ClearActiveRouting(string status)
     {
-        var next = FontRedirectMap.Create(localPaths);
-        var previous = Interlocked.Exchange(ref _redirectMap, next);
-        previous.Dispose();
-    }
-
-    private void Disable(string status)
-    {
-        var previous = Interlocked.Exchange(ref _redirectMap, FontRedirectMap.Empty);
-        DisposeHooks();
-        previous.Dispose();
+        _registry.ClearActiveRoutes();
+        _appliedPackId = string.Empty;
+        _activePackId = string.Empty;
         SetStatus(status);
     }
 
@@ -773,7 +1052,7 @@ public sealed unsafe class FontReplacementService : IDisposable
             // parts, so a partial font request keeps the game's file instead of a wrong key.
             var isPartialRead = parameters is not null && parameters->SegmentLength != 0;
             var originalPath = path;
-            if (!Volatile.Read(ref _redirectMap).TryRedirect(ref path, isPartialRead, out redirectedHash))
+            if (!_registry.TryRedirect(ref path, isPartialRead, out redirectedHash))
                 return false;
 
             gamePath = Marshal.PtrToStringUTF8((nint)originalPath) ?? string.Empty;
@@ -811,7 +1090,7 @@ public sealed unsafe class FontReplacementService : IDisposable
         {
             try
             {
-                if (!Volatile.Read(ref _redirectMap).TryResolveLocalPath(descriptor->ResourceHandle, out entry))
+                if (!_registry.TryResolveLocalPath(descriptor->ResourceHandle, out entry))
                     entry = null;
             }
             catch (Exception ex)
@@ -958,8 +1237,7 @@ public sealed unsafe class FontReplacementService : IDisposable
 
         try
         {
-            var map = Volatile.Read(ref _redirectMap);
-            if (map.ContainsTexture(crc64))
+            if (_registry.ContainsTexture(crc64))
             {
                 _textureFailedOnPurpose.Value = true;
                 if (_loggedRedirects.TryAdd($"crc:{crc64:X16}", 0))
@@ -996,8 +1274,7 @@ public sealed unsafe class FontReplacementService : IDisposable
         _textureFailedOnPurpose.Value = false;
 
         // A flag left over from another texture must never send a game texture to the local loader.
-        var map = Volatile.Read(ref _redirectMap);
-        if (!map.TryResolveLocalPath((ResourceHandle*)handle, out var entry))
+        if (!_registry.TryResolveLocalPath((ResourceHandle*)handle, out var entry))
         {
             if (_loggedRedirects.TryAdd("texmiss:" + (nint)handle, 0))
             {
@@ -1105,7 +1382,16 @@ public sealed unsafe class FontReplacementService : IDisposable
             return;
 
         _disposed = true;
-        Disable("The built-in font replacement is off.");
+        _registry.ClearActiveRoutes();
+        DisposeHooks();
+        _registry.Dispose();
+
+        foreach (var deferredId in _registry.DrainDeferredRemovals())
+            _packs.Remove(deferredId);
+
+        _appliedPackId = string.Empty;
+        _activePackId = string.Empty;
+        SetStatus("The built-in font replacement is off.");
         _textureFailedOnPurpose.Dispose();
     }
 

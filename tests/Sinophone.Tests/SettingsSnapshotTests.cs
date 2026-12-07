@@ -187,28 +187,68 @@ public class SettingsSnapshotTests
         Assert.False(changes.PageSettingsChanged);
     }
 
-    [Fact]
-    public void Diff_FlagsPageSettingsChanged_WhenUseFallbackVariantChangesWithNativeUiOn()
+    [Theory]
+    [InlineData(nameof(Configuration.Variant))]
+    [InlineData(nameof(Configuration.Conversion))]
+    [InlineData(nameof(Configuration.UseFallbackVariant))]
+    public void Diff_FlagsPageSettingsChanged_ForVariantConversionOrFallbackWhenNativePagesOn(string setting)
     {
-        var configuration = new Configuration { NativeUiEnabled = true, UseFallbackVariant = false };
-        var before = SettingsSnapshot.Capture(configuration);
+        foreach (var flagAllSheets in new[] { false, true })
+        {
+            var configuration = new Configuration
+            {
+                NativeUiEnabled = !flagAllSheets,
+                PageAllSheets = flagAllSheets,
+                UseFallbackVariant = false,
+            };
+            var before = SettingsSnapshot.Capture(configuration);
 
-        configuration.UseFallbackVariant = true;
-        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+            switch (setting)
+            {
+                case nameof(Configuration.Variant):
+                    configuration.Variant = ChineseVariant.Simplified;
+                    break;
+                case nameof(Configuration.Conversion):
+                    configuration.Conversion = ChineseConversion.TraditionalToSimplified;
+                    break;
+                default:
+                    configuration.UseFallbackVariant = true;
+                    break;
+            }
 
-        Assert.True(changes.PageSettingsChanged);
+            var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+            Assert.True(changes.PageSettingsChanged);
+        }
     }
 
-    [Fact]
-    public void Diff_DoesNotFlagPageSettingsChanged_WhenUseFallbackVariantChangesWithNativeUiOff()
+    [Theory]
+    [InlineData(nameof(Configuration.Variant))]
+    [InlineData(nameof(Configuration.Conversion))]
+    [InlineData(nameof(Configuration.UseFallbackVariant))]
+    public void Diff_DoesNotFlagPageSettingsChanged_ForVariantConversionOrFallbackWhenNativePagesOff(string setting)
     {
-        var configuration = new Configuration { NativeUiEnabled = false, PageAllSheets = false, UseFallbackVariant = false };
+        var configuration = new Configuration
+        {
+            NativeUiEnabled = false,
+            PageAllSheets = false,
+            UseFallbackVariant = false,
+        };
         var before = SettingsSnapshot.Capture(configuration);
 
-        configuration.UseFallbackVariant = true;
-        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+        switch (setting)
+        {
+            case nameof(Configuration.Variant):
+                configuration.Variant = ChineseVariant.Simplified;
+                break;
+            case nameof(Configuration.Conversion):
+                configuration.Conversion = ChineseConversion.TraditionalToSimplified;
+                break;
+            default:
+                configuration.UseFallbackVariant = true;
+                break;
+        }
 
-        Assert.False(changes.PageSettingsChanged);
+        Assert.False(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
     }
 
     [Fact]
