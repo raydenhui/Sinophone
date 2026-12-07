@@ -24,9 +24,12 @@ public sealed partial class ConfigWindow
             ImGui.SameLine(0f, 16f);
             var canManagePages = !status.Preparing && (_configuration.NativeUiEnabled || _configuration.PageAllSheets);
             ImGui.BeginDisabled(!canManagePages);
-            if (UiTheme.DrawAccentButton($"{text.NativeApplyPages}###nativeApplyPages"))
-                _applyGamePages();
-            ImGui.SameLine();
+            if (_nativePageService.HasPendingChanges)
+            {
+                if (UiTheme.DrawAccentButton($"{text.NativeApplyPages}###nativeApplyPages"))
+                    _applyGamePages();
+                ImGui.SameLine();
+            }
             if (ImGui.Button($"{text.NativeRebuildCache}###nativeRebuildCache"))
                 _nativePageService.RequestPreparation();
             ImGui.SameLine();

@@ -481,19 +481,15 @@ public sealed partial class ConfigWindow : Window
                 _nativeFontPreview.Show();
             ImGui.EndDisabled();
 
-            ImGui.SameLine();
-            var fontReloadBusy = _fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts;
-            ImGui.BeginDisabled(fontReloadBusy);
             if (_fontReplacement.HasPendingSelection)
             {
+                ImGui.SameLine();
+                var fontReloadBusy = _fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts;
+                ImGui.BeginDisabled(fontReloadBusy);
                 if (UiTheme.DrawAccentButton($"{text.FontApplyReload}###generalFontApplyReload"))
                     _fontReplacement.ApplyAndReload(_configuration.Enabled);
+                ImGui.EndDisabled();
             }
-            else if (ImGui.Button($"{text.FontReloadNow}###generalFontReloadNow"))
-            {
-                _fontReplacement.ApplyAndReload(_configuration.Enabled);
-            }
-            ImGui.EndDisabled();
 
             if (_fontReplacement.HasPendingSelection)
             {
