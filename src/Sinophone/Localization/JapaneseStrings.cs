@@ -223,7 +223,7 @@ internal static class JapaneseStrings
         DownloadCjkFont = "Sinophone CJK フォントをダウンロード",
         DownloadingCjkFont = "フォントパックをダウンロードしています...",
         CjkFontHint =
-            "Sinophone CJK フォントパックは Source Han Sans を基に SIL Open Font License で提供されます。" +
+            "Sinophone CJK フォントパックは Source Han Sans を基に SIL Open Font License で提供されます。\n" +
             "会話、ウィンドウのタイトル、タブ、名前、ツールチップをカバーします。" +
             "一度ダウンロードすれば、追加したパックと同じように選択できます。",
         CjkFontLicense = "フォントライセンス（SIL OFL）",
