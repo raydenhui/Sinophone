@@ -1,49 +1,25 @@
-using System.Diagnostics;
-using FFXIVClientStructs.FFXIV.Common.Component.Excel;
 using FFXIVClientStructs.FFXIV.Component.Excel;
-using FFXIVClientStructs.FFXIV.Component.Exd;
-using Action = System.Action;
 using ClientFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 
 namespace Sinophone.NativeUi;
 
 /// <summary>
-/// Result of triggering the engine's <c>ExdModule::ChangeLanguage</c> full EXD reload.
-/// </summary>
-public sealed record ExdFullReloadResult(
-    bool Succeeded,
-    long ElapsedMs,
-    int LanguageBefore,
-    int LanguageAfter,
-    string Message);
-
-/// <summary>
-/// Clears safe lazy-loaded (<c>RingBuffer</c>) EXD sheet caches on the framework thread and
-/// provides a dev-gated <c>ExdModule::ChangeLanguage</c> full-reload experiment.
+/// Clears safe lazy-loaded (<c>RingBuffer</c>) EXD sheet caches on the framework thread when
+/// game-page routes change at runtime.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class ExdCacheReloader
 {
     private const int ExcelSheetRowCapacityOffset = 0xA8;
-    private const int ExcelModulePendingLoadCountOffset = 0x7C0;
-    private const string ChangeLanguageSignature =
-        "48 89 5C 24 08 57 48 83 EC 20 8B 12 48 8B D9 48 8B 49 20 FF C2 E8";
 
     private readonly IFramework _framework;
-    private readonly ISigScanner _sigScanner;
     private readonly PluginLog _log;
 
-    private nint _changeLanguageAddress;
-    private int _isReloading;
-
-    public ExdCacheReloader(IFramework framework, ISigScanner sigScanner, PluginLog log)
+    public ExdCacheReloader(IFramework framework, PluginLog log)
     {
         _framework = framework;
-        _sigScanner = sigScanner;
         _log = log;
     }
-
-    public bool IsReloading => Volatile.Read(ref _isReloading) != 0;
 
     /// <summary>
     /// Walks the ring buffer's active row list and counts entries whose <c>RowWrapper.RefCount</c>
@@ -79,39 +55,6 @@ public sealed unsafe class ExdCacheReloader
             return Task.FromResult(new ExdCacheFlushSummary(0, 0, 0, 0, 0, 0, 0, 0, []));
 
         return _framework.RunOnFrameworkThread(() => FlushRingBufferSheetsOnFrameworkThread(sheetNames));
-    }
-
-    public Task<ExdFullReloadResult> TryReloadAllSheetsExperimentalAsync()
-    {
-        if (Interlocked.CompareExchange(ref _isReloading, 1, 0) != 0)
-        {
-            return Task.FromResult(new ExdFullReloadResult(
-                false,
-                0,
-                0,
-                0,
-                "Full EXD reload is already running."));
-        }
-
-        try
-        {
-            return _framework.RunOnFrameworkThread(() =>
-            {
-                try
-                {
-                    return ReloadAllSheetsOnFrameworkThread();
-                }
-                finally
-                {
-                    Volatile.Write(ref _isReloading, 0);
-                }
-            });
-        }
-        catch (Exception ex)
-        {
-            Volatile.Write(ref _isReloading, 0);
-            return Task.FromResult(new ExdFullReloadResult(false, 0, 0, 0, ex.Message));
-        }
     }
 
     private ExdCacheFlushSummary FlushRingBufferSheetsOnFrameworkThread(IReadOnlyCollection<string> sheetNames)
@@ -222,90 +165,5 @@ public sealed unsafe class ExdCacheReloader
         }
 
         return summary;
-    }
-
-    private ExdFullReloadResult ReloadAllSheetsOnFrameworkThread()
-    {
-        if (_framework.IsFrameworkUnloading)
-            return new ExdFullReloadResult(false, 0, 0, 0, "Framework is unloading.");
-
-        var framework = ClientFramework.Instance();
-        var exd = framework is null ? null : framework->ExdModule;
-        var excel = exd is null ? null : exd->ExcelModule;
-        if (exd is null || excel is null)
-            return new ExdFullReloadResult(false, 0, 0, 0, "ExdModule or ExcelModule is unavailable.");
-
-        var pendingLoads = *(uint*)((byte*)excel + ExcelModulePendingLoadCountOffset);
-        if (pendingLoads != 0)
-        {
-            return new ExdFullReloadResult(
-                false,
-                0,
-                (int)excel->Language,
-                (int)excel->Language,
-                $"ExcelModule is busy ({pendingLoads} pending load(s)).");
-        }
-
-        if (_changeLanguageAddress == 0
-            && !_sigScanner.TryScanText(ChangeLanguageSignature, out _changeLanguageAddress))
-        {
-            return new ExdFullReloadResult(
-                false,
-                0,
-                (int)excel->Language,
-                (int)excel->Language,
-                "ExdModule::ChangeLanguage signature not found.");
-        }
-
-        var currentLang = excel->Language;
-        var (valid, clientLang) = ExdCacheFlushPolicy.ToClientLanguageArgument((int)currentLang);
-        if (!valid)
-        {
-            return new ExdFullReloadResult(
-                false,
-                0,
-                (int)currentLang,
-                (int)currentLang,
-                $"Unsupported ExcelLanguage {(int)currentLang} ({currentLang}).");
-        }
-
-        var sw = Stopwatch.StartNew();
-        // ExcelModule::ChangeLanguage returns early if excel->Language already equals the target.
-        excel->Language = ExcelLanguage.None;
-
-        var fn = (delegate* unmanaged<ExdModule*, uint*, byte>)_changeLanguageAddress;
-        var ok = fn(exd, &clientLang) != 0;
-        sw.Stop();
-
-        if (!ok && excel->Language == ExcelLanguage.None)
-            excel->Language = currentLang;
-
-        var afterLang = excel->Language;
-        if (ok)
-        {
-            _log.Info(
-                "Native pages: experimental ExdModule::ChangeLanguage succeeded in {ElapsedMs} ms (lang {Before} -> {After}).",
-                sw.ElapsedMilliseconds,
-                currentLang,
-                afterLang);
-            return new ExdFullReloadResult(
-                true,
-                sw.ElapsedMilliseconds,
-                (int)currentLang,
-                (int)afterLang,
-                $"ExdModule::ChangeLanguage succeeded in {sw.ElapsedMilliseconds} ms (lang {(int)currentLang} -> {(int)afterLang}).");
-        }
-
-        _log.Warning(
-            "Native pages: experimental ExdModule::ChangeLanguage returned false in {ElapsedMs} ms (lang {Before} -> {After}).",
-            sw.ElapsedMilliseconds,
-            currentLang,
-            afterLang);
-        return new ExdFullReloadResult(
-            false,
-            sw.ElapsedMilliseconds,
-            (int)currentLang,
-            (int)afterLang,
-            $"ExdModule::ChangeLanguage returned false after {sw.ElapsedMilliseconds} ms (lang {(int)currentLang} -> {(int)afterLang}).");
     }
 }

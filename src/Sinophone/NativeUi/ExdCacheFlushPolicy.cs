@@ -152,16 +152,6 @@ public static class ExdCacheFlushPolicy
         return ordered;
     }
 
-    public static (bool Valid, uint ClientLanguage) ToClientLanguageArgument(int excelLanguage)
-    {
-        // ExdModule::ChangeLanguage expects ClientLanguage (0=JA, 1=EN, 2=DE, 3=FR) and increments
-        // it to ExcelLanguage (1..4) internally.
-        if (excelLanguage is >= 1 and <= 4)
-            return (true, (uint)(excelLanguage - 1));
-
-        return (false, 0u);
-    }
-
     public static string FormatFlushSummary(ExdCacheFlushSummary summary)
     {
         if (summary.Error is not null)
