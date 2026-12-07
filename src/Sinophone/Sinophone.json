@@ -7,7 +7,7 @@
   "Punchline": "Official Chinese dialogue for FFXIV, as you play.",
   "RepoUrl": "https://github.com/raydenhui/Sinophone",
   "IconUrl": "https://raw.githubusercontent.com/raydenhui/Sinophone/main/images/icon.png",
-  "Tags": [ "ffxiv", "Dalamud", "plugin", "translation", "Chinese", "UI", "Utility" ],
+  "Tags": [ "ffxiv", "Dalamud", "plugin", "translation", "localization", "Chinese", "cn", "tc", "dialogue", "overlay", "UI", "Utility" ],
   "LoadRequiredState": 2,
   "LoadSync": true,
   "LoadPriority": 0

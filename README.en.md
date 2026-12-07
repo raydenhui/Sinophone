@@ -2,8 +2,8 @@
 
 [English](README.en.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.md)
 
-A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for **Final Fantasy XIV** that shows the
-official Simplified (CN) or Traditional (TC) Chinese translation of the game's text. It covers:
+A [Dalamud](https://github.com/goatcorp/Dalamud) Chinese translation plugin for **Final Fantasy XIV (FFXIV / FF14)** that shows the
+official Simplified (CN) or Traditional (TC) Chinese localization of the game's text on the global client. It covers:
 
 - Story dialogue served directly to the game's own sheet pages, or shown in the overlay or native text.
 - Cutscene subtitles above the game's subtitle band, or written into the band itself.
