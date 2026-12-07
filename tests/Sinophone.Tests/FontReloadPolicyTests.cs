@@ -95,4 +95,21 @@ public class FontReloadPolicyTests
         Assert.True(state.NeedsGameRestart(isBuiltInFontAlreadyActive: false));
         Assert.False(state.NeedsGameRestart(isBuiltInFontAlreadyActive: true));
     }
+
+    [Fact]
+    public void HasPendingChange_ClearsWhenRevertingSelectionBackToAppliedFont()
+    {
+        // Original -> Pack A -> Original
+        Assert.False(FontReloadPolicy.HasPendingChange(true, false, "", "", false));
+        Assert.True(FontReloadPolicy.HasPendingChange(true, false, "pack-a", "", true));
+        Assert.False(FontReloadPolicy.HasPendingChange(true, false, "", "", false));
+
+        // Pack A -> Original -> Pack A
+        Assert.True(FontReloadPolicy.HasPendingChange(true, false, "", "pack-a", false));
+        Assert.False(FontReloadPolicy.HasPendingChange(true, false, "pack-a", "pack-a", true));
+
+        // Pack A -> Pack B -> Pack A
+        Assert.True(FontReloadPolicy.HasPendingChange(true, false, "pack-b", "pack-a", true));
+        Assert.False(FontReloadPolicy.HasPendingChange(true, false, "pack-a", "pack-a", true));
+    }
 }
