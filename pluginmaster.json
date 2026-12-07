@@ -7,8 +7,12 @@
     "IconUrl": "https://raw.githubusercontent.com/raydenhui/Sinophone/main/images/icon.png",
     "Tags": [
       "translation",
+      "localization",
       "chinese",
-      "dialogue"
+      "cn",
+      "tc",
+      "dialogue",
+      "overlay"
     ],
     "InternalName": "Sinophone",
     "RepoUrl": "https://github.com/raydenhui/Sinophone",

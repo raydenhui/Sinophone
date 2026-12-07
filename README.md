@@ -2,7 +2,9 @@
 
 [English](README.en.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.md)
 
-一個 [Dalamud](https://github.com/goatcorp/Dalamud) 插件，為 **Final Fantasy XIV** 顯示遊戲文字的官方簡體（CN）或繁體（TC）中文翻譯。涵蓋：
+> **FFXIV (Final Fantasy XIV) Dalamud Chinese translation plugin** — official Simplified (CN) and Traditional (TC) Chinese localization for the global client, with overlay and native in-game UI modes.
+
+一個 [Dalamud](https://github.com/goatcorp/Dalamud) 插件，為 **Final Fantasy XIV（FFXIV / FF14）**國際服顯示遊戲文字的官方繁體（TC／繁中）或簡體（CN／簡中）中文翻譯（中文化／漢化）。涵蓋：
 
 - 劇情對話由遊戲自己的表格頁面提供，或顯示在覆蓋視窗／原生文字中。
 - 過場字幕在字幕列上方顯示，或直接寫入遊戲本身的字幕列。
