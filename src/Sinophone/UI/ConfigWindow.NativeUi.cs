@@ -22,13 +22,23 @@ public sealed partial class ConfigWindow
             HelpMarker(text.ModeLegend);
 
             ImGui.SameLine(0f, 16f);
-            ImGui.BeginDisabled(status.Preparing || (!_configuration.NativeUiEnabled && !_configuration.PageAllSheets));
-            if (ImGui.Button(text.NativePrepare))
+            var canManagePages = !status.Preparing && (_configuration.NativeUiEnabled || _configuration.PageAllSheets);
+            ImGui.BeginDisabled(!canManagePages);
+            if (UiTheme.DrawAccentButton($"{text.NativeApplyPages}###nativeApplyPages"))
+                _applyGamePages();
+            ImGui.SameLine();
+            if (ImGui.Button($"{text.NativeRebuildCache}###nativeRebuildCache"))
                 _nativePageService.RequestPreparation();
             ImGui.SameLine();
-            if (ImGui.Button(text.NativeClear))
+            if (ImGui.Button($"{text.NativeClear}###nativeClear"))
                 _nativePageService.Clear();
             ImGui.EndDisabled();
+
+            if (_nativePageService.HasPendingChanges)
+            {
+                ImGui.Spacing();
+                DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.NativePendingChangesHint);
+            }
 
             if (_configuration.NativeUiEnabled || _configuration.PageAllSheets)
             {

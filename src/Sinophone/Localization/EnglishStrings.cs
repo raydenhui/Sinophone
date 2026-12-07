@@ -27,7 +27,11 @@ internal static class EnglishStrings
             "Writes names, item names, actions, and place names as 中文 (English). " +
             "Story lines stay Chinese only.",
         NativePrepare = "Prepare pages",
+        NativeApplyPages = "Apply game pages",
+        NativeRebuildCache = "Rebuild cache",
         NativeClear = "Clear prepared pages",
+        NativePendingChangesHint =
+            "Game page settings changed. Click Apply game pages to switch unloaded sheets and refresh UI handlers.",
         NativePackMissing = "Translation data (ixion) not found. Download it in the Data tab.",
         NativeStatus = "Status",
         NativeRestart = "Restart the game to apply new settings.",
@@ -244,6 +248,10 @@ internal static class EnglishStrings
             "This pack leaves some in-game font families Latin-only ({0}). " +
             "Window titles, tabs, and some HUD labels may show the missing-glyph mark. " +
             "Download the Sinophone CJK font for full coverage.",
+        FontApplyReload = "Apply & reload font",
+        FontReloadNow = "Reload game font",
+        FontPendingApplyHint =
+            "Font selection changed. Click Apply & reload font to load it now (no restart required).",
         SectionDisplay = "Display",
         ShowSpeakerName = "Show speaker name",
         ShowSpeakerNameHint = "The Chinese name is shown with the English name in parentheses.",

@@ -23,7 +23,10 @@ public sealed class InterfaceStrings
     public required string NativeBilingual { get; init; }
     public required string NativeBilingualHint { get; init; }
     public required string NativePrepare { get; init; }
+    public required string NativeApplyPages { get; init; }
+    public required string NativeRebuildCache { get; init; }
     public required string NativeClear { get; init; }
+    public required string NativePendingChangesHint { get; init; }
     public required string NativePackMissing { get; init; }
     public required string NativeStatus { get; init; }
     public required string NativeRestart { get; init; }
@@ -205,6 +208,9 @@ public sealed class InterfaceStrings
     public required string CjkFontHint { get; init; }
     public required string CjkFontLicense { get; init; }
     public required string FontPackPartialCoverage { get; init; }
+    public required string FontApplyReload { get; init; }
+    public required string FontReloadNow { get; init; }
+    public required string FontPendingApplyHint { get; init; }
     public required string SectionDisplay { get; init; }
     public required string ShowSpeakerName { get; init; }
     public required string ShowSpeakerNameHint { get; init; }

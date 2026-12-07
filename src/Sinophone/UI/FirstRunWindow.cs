@@ -459,8 +459,20 @@ public sealed class FirstRunWindow : Window
                     if (!string.IsNullOrEmpty(activeName))
                     {
                         ImGui.Spacing();
-                        UiTheme.DrawStatusPill(UiTheme.ActiveGreenColor,
-                            string.Format(text.SetupFontReadyPending, activeName));
+                        if (_fontReplacement.IsAppliedPack(activeId))
+                        {
+                            UiTheme.DrawStatusPill(UiTheme.ActiveGreenColor, _fontReplacement.Status);
+                        }
+                        else
+                        {
+                            UiTheme.DrawStatusPill(UiTheme.ActiveGreenColor,
+                                string.Format(text.SetupFontReadyPending, activeName));
+                            ImGui.Spacing();
+                            ImGui.BeginDisabled(_fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts);
+                            if (UiTheme.DrawAccentButton($"{text.FontApplyReload}###setupApplyReloadFont"))
+                                _fontReplacement.ApplyAndReload(true);
+                            ImGui.EndDisabled();
+                        }
                     }
                 }
             }
@@ -612,7 +624,7 @@ public sealed class FirstRunWindow : Window
                 ImGui.EndTable();
             }
 
-            if (_state.NeedsGameRestart(_fontReplacement.IsActive))
+            if (_state.NeedsGameRestart(_fontReplacement.IsAppliedPack(_fontReplacement.ActivePackId)))
             {
                 ImGui.Spacing();
                 UiTheme.DrawAlertBanner(_fontManager, UiTheme.WarningColor, FontAwesomeIcon.ExclamationTriangle,
@@ -638,8 +650,11 @@ public sealed class FirstRunWindow : Window
 
         if (_state.FontChoice == FontCheckChoice.InstallBuiltInFont)
         {
-            var packName = _fontReplacement.Packs.GetName(_fontReplacement.ActivePackId) ?? _fontReplacement.ActivePackId;
-            return string.Format(text.SetupSummaryFontPackPending, packName);
+            var packId = _fontReplacement.ActivePackId;
+            var packName = _fontReplacement.Packs.GetName(packId) ?? packId;
+            return _fontReplacement.IsAppliedPack(packId)
+                ? $"{packName} ({text.StatusActive})"
+                : string.Format(text.SetupFontReadyPending, packName);
         }
 
         return text.SetupSummaryFontExisting;
@@ -682,7 +697,7 @@ public sealed class FirstRunWindow : Window
     }
 
     private void EnsureFontPacksLoaded()
-        => _fontPacks ??= _fontReplacement.Packs.List().ToList();
+        => _fontPacks ??= _fontReplacement.ListVisiblePacks().ToList();
 
     private bool HasActiveFontPack()
         => !string.IsNullOrEmpty(_fontReplacement.ActivePackId)

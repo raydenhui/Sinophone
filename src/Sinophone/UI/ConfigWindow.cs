@@ -42,6 +42,7 @@ public sealed partial class ConfigWindow : Window
     private readonly InterfaceText _text;
     private readonly FontManager _fontManager;
     private readonly Action _applySettings;
+    private readonly Action _applyGamePages;
     private readonly Action<bool> _showPreview;
     private readonly Func<string> _statusText;
     private readonly Func<string> _dataSourceText;
@@ -77,6 +78,7 @@ public sealed partial class ConfigWindow : Window
         InterfaceText text,
         FontManager fontManager,
         Action applySettings,
+        Action applyGamePages,
         Action<bool> showPreview,
         Func<string> statusText,
         Func<string> dataSourceText,
@@ -91,7 +93,7 @@ public sealed partial class ConfigWindow : Window
         NativePageProbe nativePageProbe,
         HarnessHost? harnessHost,
         IObjectTable objectTable)
-        : this(configuration, text, fontManager, applySettings, showPreview, statusText,
+        : this(configuration, text, fontManager, applySettings, applyGamePages, showPreview, statusText,
             dataSourceText, aboutText, fontReplacement, nativePageService, nativeFontPreview, openFirstRun)
     {
         _nativeProbe = nativeProbe;
@@ -108,6 +110,7 @@ public sealed partial class ConfigWindow : Window
         InterfaceText text,
         FontManager fontManager,
         Action applySettings,
+        Action applyGamePages,
         Action<bool> showPreview,
         Func<string> statusText,
         Func<string> dataSourceText,
@@ -122,6 +125,7 @@ public sealed partial class ConfigWindow : Window
         _text = text;
         _fontManager = fontManager;
         _applySettings = applySettings;
+        _applyGamePages = applyGamePages;
         _showPreview = showPreview;
         _statusText = statusText;
         _dataSourceText = dataSourceText;
@@ -477,6 +481,26 @@ public sealed partial class ConfigWindow : Window
                 _nativeFontPreview.Show();
             ImGui.EndDisabled();
 
+            ImGui.SameLine();
+            var fontReloadBusy = _fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts;
+            ImGui.BeginDisabled(fontReloadBusy);
+            if (_fontReplacement.HasPendingSelection)
+            {
+                if (UiTheme.DrawAccentButton($"{text.FontApplyReload}###generalFontApplyReload"))
+                    _fontReplacement.ApplyAndReload(_configuration.Enabled);
+            }
+            else if (ImGui.Button($"{text.FontReloadNow}###generalFontReloadNow"))
+            {
+                _fontReplacement.ApplyAndReload(_configuration.Enabled);
+            }
+            ImGui.EndDisabled();
+
+            if (_fontReplacement.HasPendingSelection)
+            {
+                ImGui.Spacing();
+                DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.FontPendingApplyHint);
+            }
+
             ImGui.Spacing();
             ImGui.TextWrapped(_fontReplacement.Status);
 
@@ -624,7 +648,7 @@ public sealed partial class ConfigWindow : Window
         }
     }
 
-    private void EnsureFontPackList() => _fontPacks ??= _fontReplacement.Packs.List().ToList();
+    private void EnsureFontPackList() => _fontPacks ??= _fontReplacement.ListVisiblePacks().ToList();
 
     private void ChooseFontPack()
     {

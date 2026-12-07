@@ -50,15 +50,15 @@ public sealed class NativePageService : IDisposable
     private readonly ConcurrentDictionary<string, byte> _loggedReads = new(StringComparer.OrdinalIgnoreCase);
 
     private GameFileRedirectHook? _hook;
+    private readonly GameFileRedirectResolver _resolver = new();
+    private readonly NativePageApplyState _applyState = new();
     private Task<PrepareResult>? _prepareTask;
     private CancellationTokenSource? _prepareCancellation;
     private NativePagePool? _servingPool;
     private ActivePageManifest? _servingManifest;
-    private string _servingKey = string.Empty;
     private string _servingEnvKey = string.Empty;
     private string _attemptedKey = string.Empty;
     private string _lastKey = string.Empty;
-    private bool _autoPrepare = true;
     private bool _keyDirty = true;
     private string _lastRawVersion = string.Empty;
     private string _lastFallbackRawVersion = string.Empty;
@@ -102,8 +102,14 @@ public sealed class NativePageService : IDisposable
 
     public NativePageStatus Status => Volatile.Read(ref _status);
 
-    /// <summary>True after a page-relevant setting changed and the game has not restarted.</summary>
+    /// <summary>True after a page-relevant setting was applied and a game restart will refresh cached sheets.</summary>
     public bool RestartPending => Volatile.Read(ref _restartPending);
+
+    /// <summary>True when page settings were edited and are waiting for Apply game pages.</summary>
+    public bool HasPendingChanges
+        => _applyState.HasPendingChanges(
+            _applyState.DesiredKey,
+            _configuration.Enabled && (_configuration.NativeUiEnabled || _configuration.PageAllSheets));
 
     public NativeRawDataStore RawStore => _rawStore;
 
@@ -134,6 +140,8 @@ public sealed class NativePageService : IDisposable
 
         if (!_configuration.Enabled || (!_configuration.NativeUiEnabled && !_configuration.PageAllSheets))
         {
+            _applyState.SetDesiredKey(string.Empty);
+            _applyState.MarkSettingsChanged(false, false);
             Stop("Native pages are off.");
             return;
         }
@@ -152,7 +160,7 @@ public sealed class NativePageService : IDisposable
 
         if (_rawStore.Source is null && (!_configuration.UseFallbackVariant || _rawStore.FallbackSource is null))
         {
-            if (_hook is null
+            if (!NativeUiRuntime.Serving
                 && (Status.PackLoaded || !string.Equals(Status.Message, _rawStore.Status, StringComparison.Ordinal)))
             {
                 SetStatus(new NativePageStatus(
@@ -193,13 +201,19 @@ public sealed class NativePageService : IDisposable
         var rules = NativeUiPolicy.EnabledRules(_configuration);
         if (rules.Count == 0 && !NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others))
         {
+            _applyState.SetDesiredKey(string.Empty);
+            _applyState.MarkSettingsChanged(false, false);
             Stop("No native component is enabled.");
             return;
         }
 
         var envKey = BuildEnvironmentKey();
         var key = BuildKey(rules, envKey);
+        _applyState.SetDesiredKey(key);
         _keyDirty = false;
+
+        if (_applyState.AwaitingManualApply)
+            return;
 
         if (key != _lastKey)
         {
@@ -214,7 +228,7 @@ public sealed class NativePageService : IDisposable
             }
         }
 
-        if (_hook is not null && _servingKey == key)
+        if (_hook is not null && string.Equals(_applyState.ServingKey, key, StringComparison.Ordinal))
             return;
 
         if (DateTime.UtcNow < _nextPrepareAttempt)
@@ -224,7 +238,7 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
-        if (_prepareTask is null && _attemptedKey != key && _autoPrepare)
+        if (_prepareTask is null && _attemptedKey != key && _applyState.ShouldPrepare(key, enabled: true))
         {
             _attemptedKey = key;
             StartPreparation(envKey, key, rules);
@@ -236,10 +250,10 @@ public sealed class NativePageService : IDisposable
                 true,
                 true,
                 false,
-                false,
+                NativeUiRuntime.Serving,
                 0,
                 0,
-                "Native pages need preparation. Press Prepare pages to build them.",
+                "Native pages need preparation. Press Rebuild page cache to build them.",
                 _rawStore.Root,
                 EnvironmentDirectory(envKey),
                 null));
@@ -279,6 +293,7 @@ public sealed class NativePageService : IDisposable
         var envKey = BuildEnvironmentKey(rawVersion, _lastFallbackRawVersion);
         var key = BuildKey(rules, envKey);
         _lastKey = key;
+        _applyState.SetDesiredKey(key);
 
         var pool = new NativePagePool(EnvironmentDirectory(envKey));
         if (!pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes, verifyFiles: false))
@@ -292,22 +307,47 @@ public sealed class NativePageService : IDisposable
         _log.Debug("Native pages: installed the early hook at plugin load from the prepared cache.");
     }
 
-    /// <summary>Marks the current key stale after a settings change.</summary>
+    /// <summary>
+    /// Updates staged state after settings change. Editing component modes defers rebuilding/swapping
+    /// until the user clicks Apply game pages once pages have already been active.
+    /// </summary>
     public void ApplySettings(bool pageSettingsChanged = false)
     {
+        var enabled = _configuration.Enabled
+                      && (_configuration.NativeUiEnabled || _configuration.PageAllSheets);
+        RefreshDesiredKey(enabled);
+        _applyState.MarkSettingsChanged(pageSettingsChanged, enabled);
+
         if (pageSettingsChanged)
-        {
-            _restartPending = true;
-            _log.Info("Native pages: page settings changed; restart pending.");
-        }
+            _log.Info("Native pages: page settings changed (awaitingApply={Pending}).", _applyState.AwaitingManualApply);
 
         _keyDirty = true;
+    }
+
+    /// <summary>Applies staged game-page changes using existing cached pools when available.</summary>
+    public void ApplyPendingChanges()
+    {
+        var enabled = _configuration.Enabled
+                      && (_configuration.NativeUiEnabled || _configuration.PageAllSheets);
+        RefreshDesiredKey(enabled);
+
+        if (!string.Equals(_applyState.DesiredKey, _applyState.ServingKey, StringComparison.Ordinal)
+            && enabled)
+        {
+            _restartPending = true;
+        }
+
+        _applyState.ApplyNow();
+        _attemptedKey = string.Empty;
+        _nextPrepareAttempt = DateTime.MinValue;
+        _keyDirty = true;
+        _log.Info("Native pages: applying staged game-page configuration.");
     }
 
     /// <summary>Re-enables automatic preparation from the existing pool without wiping it.</summary>
     public void ResumeAutoPrepare()
     {
-        _autoPrepare = true;
+        _applyState.ApplyNow();
         _keyDirty = true;
         _nextPrepareAttempt = DateTime.MinValue;
     }
@@ -315,15 +355,15 @@ public sealed class NativePageService : IDisposable
     /// <summary>Rebuilds the current environment pool from scratch, for example after a pack change.</summary>
     public void RequestPreparation()
     {
-        _log.Info("Native pages: preparation requested; restart pending.");
+        _log.Info("Native pages: rebuild preparation requested; restart pending.");
         _restartPending = true;
-        _autoPrepare = true;
+        _applyState.RequestRebuild();
         _keyDirty = true;
         _nextPrepareAttempt = DateTime.MinValue;
         _attemptedKey = string.Empty;
         _lastKey = string.Empty;
         CancelPreparation();
-        DisposeHook();
+        PauseServing();
 
         try
         {
@@ -340,9 +380,9 @@ public sealed class NativePageService : IDisposable
     /// <summary>Deletes the prepared pages and stops serving.</summary>
     public void Clear()
     {
-        _autoPrepare = false;
+        _applyState.DisableAutoPrepare();
         CancelPreparation();
-        DisposeHook();
+        PauseServing();
         try
         {
             if (Directory.Exists(_cacheRoot))
@@ -356,7 +396,7 @@ public sealed class NativePageService : IDisposable
             {
                 Serving = false,
                 Pages = 0,
-                Message = "Native page cache cleared. Prepare again, then restart.",
+                Message = "Native page cache cleared. Rebuild cache, then restart.",
                 CachePath = string.Empty,
             });
         }
@@ -373,10 +413,7 @@ public sealed class NativePageService : IDisposable
 
         var cancellation = new CancellationTokenSource();
         _prepareCancellation = cancellation;
-        // Keep the current hook and NativeUiRuntime.Serving active while preparing a new config
-        // unless we are rebuilding in a different environment pool directory.
-        if (_hook is not null && !string.Equals(_servingEnvKey, envKey, StringComparison.Ordinal))
-            DisposeHook();
+        // Keep the persistent DoFileJob hook and current routes active while preparing a new config.
         _log.Info("Native pages: preparing {Sheets} sheet(s).", rules.Count);
 
         var poolRoot = EnvironmentDirectory(envKey);
@@ -384,7 +421,7 @@ public sealed class NativePageService : IDisposable
             true,
             true,
             true,
-            _hook is not null,
+            NativeUiRuntime.Serving,
             Status.Sheets,
             Status.Pages,
             "Preparing native pages...",
@@ -1383,44 +1420,53 @@ public sealed class NativePageService : IDisposable
         Dictionary<string, string> routes,
         IReadOnlyList<NativeSheetRule> rules)
     {
-        if (_hook is not null && _servingKey == key)
+        if (_hook is not null && string.Equals(_applyState.ServingKey, key, StringComparison.Ordinal))
         {
+            _resolver.Update(routes);
             PublishStatus(rules, pool, serving: true);
             return true;
         }
 
-        DisposeHook();
-        var hook = new GameFileRedirectHook(
-            _interop,
-            _sigScanner,
-            _log,
-            path => routes.TryGetValue(NativePagePool.NormalizeGamePath(path), out var local) ? local : null,
-            path =>
-            {
-                if (_loggedReads.TryAdd(path, 0))
-                    _log.Info("Native pages: game read {Path}", path);
-            });
+        _resolver.Update(routes);
 
-        if (!hook.Install(out var error))
+        if (_hook is null)
         {
-            hook.Dispose();
-            NativeUiRuntime.SetServed(null);
-            SetStatus(Status with
+            var hook = new GameFileRedirectHook(
+                _interop,
+                _sigScanner,
+                _log,
+                _resolver.Resolve,
+                path =>
+                {
+                    if (_loggedReads.TryAdd(path, 0))
+                        _log.Info("Native pages: game read {Path}", path);
+                });
+
+            if (!hook.Install(out var error))
             {
-                Preparing = false,
-                Serving = false,
-                Message = "Native pages are prepared, but the file reader could not be hooked.",
-                Error = error,
-                CachePath = pool.Root,
-            });
-            return false;
+                _resolver.Clear();
+                hook.Dispose();
+                NativeUiRuntime.SetServed(null);
+                NativeUiRuntime.Serving = false;
+                _applyState.PauseServing();
+                SetStatus(Status with
+                {
+                    Preparing = false,
+                    Serving = false,
+                    Message = "Native pages are prepared, but the file reader could not be hooked.",
+                    Error = error,
+                    CachePath = pool.Root,
+                });
+                return false;
+            }
+
+            _hook = hook;
         }
 
-        _hook = hook;
         _servingPool = pool;
         _servingManifest = manifest;
-        _servingKey = key;
         _servingEnvKey = envKey;
+        _applyState.MarkServing(key);
 
         NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, Path.GetFileName(pool.Root));
 
@@ -1464,7 +1510,8 @@ public sealed class NativePageService : IDisposable
 
     private void Stop(string message)
     {
-        var wasActive = _hook is not null
+        var wasActive = NativeUiRuntime.Serving
+                        || _resolver.Count > 0
                         || Status.Serving
                         || Status.Enabled
                         || Status.Preparing;
@@ -1472,7 +1519,7 @@ public sealed class NativePageService : IDisposable
         if (!wasActive && _prepareTask is null)
             return;
 
-        DisposeHook();
+        PauseServing();
         lock (_gate)
         {
             _prepareCancellation?.Cancel();
@@ -1507,16 +1554,44 @@ public sealed class NativePageService : IDisposable
         }
     }
 
-    private void DisposeHook()
+    private void PauseServing()
     {
         NativeUiRuntime.Serving = false;
         NativeUiRuntime.SetServed(null);
-        _hook?.Dispose();
-        _hook = null;
+        _resolver.Clear();
+        _applyState.PauseServing();
         _servingPool = null;
         _servingManifest = null;
-        _servingKey = string.Empty;
         _servingEnvKey = string.Empty;
+    }
+
+    private void RefreshDesiredKey(bool enabled)
+    {
+        if (!enabled)
+        {
+            _applyState.SetDesiredKey(string.Empty);
+            return;
+        }
+
+        var rules = NativeUiPolicy.EnabledRules(_configuration);
+        if (rules.Count == 0 && !NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others))
+        {
+            _applyState.SetDesiredKey(string.Empty);
+            return;
+        }
+
+        var rawVersion = _rawStore.Source is not null ? _rawStore.Version : _rawStore.Version;
+        if (rawVersion.Length == 0)
+            return;
+
+        _applyState.SetDesiredKey(BuildKey(rules, BuildEnvironmentKey(rawVersion)));
+    }
+
+    private void DisposeHook()
+    {
+        PauseServing();
+        _hook?.Dispose();
+        _hook = null;
     }
 
     private bool GubalLoaded()
