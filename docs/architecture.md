@@ -101,7 +101,7 @@ src/Sinophone/
     NativePageService.cs  Prepares and serves page caches; owns the persistent file redirect and staged Apply.
     NativePageApplyState.cs Staged-apply state machine for game-page edits before clicking Apply game pages.
     ExdCacheFlushPolicy.cs Pure rules selecting changed sheets and gating safe RingBuffer EXD flushes.
-    ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches and runs the dev-gated ExdModule::ChangeLanguage reload.
+    ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches on the framework thread when routes change.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
     NativeSurfaceLookup.cs Background-built lookup maps for compatible native Action/Status and PlaceName handlers.

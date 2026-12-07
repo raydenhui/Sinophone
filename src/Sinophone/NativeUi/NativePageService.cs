@@ -89,7 +89,7 @@ public sealed class NativePageService : IDisposable
         _sigScanner = sigScanner;
         _rawStore = rawStore;
         _log = new PluginLog(log, configuration, LogCategory.Data);
-        _exdReloader = new ExdCacheReloader(framework, sigScanner, _log);
+        _exdReloader = new ExdCacheReloader(framework, _log);
         _cacheRoot = Path.Combine(pluginInterface.GetPluginConfigDirectory(), "native", "pages");
         _status = new NativePageStatus(
             false,
@@ -115,9 +115,7 @@ public sealed class NativePageService : IDisposable
             _applyState.DesiredKey,
             _configuration.Enabled && (_configuration.NativeUiEnabled || _configuration.PageAllSheets));
 
-    public bool IsReloadingExd => _exdReloader.IsReloading;
-
-    /// <summary>Raised on runtime route swaps or full EXD reloads so handlers can refresh displayed text.</summary>
+    /// <summary>Raised on runtime route swaps so handlers can refresh displayed text.</summary>
     public event Action? RoutesApplied;
 
     public NativeRawDataStore RawStore => _rawStore;
@@ -381,16 +379,6 @@ public sealed class NativePageService : IDisposable
         _loggedReads.Clear();
         _hook?.ClearLoggedMisses();
         return _exdReloader.FlushRingBufferSheetsAsync(sheets);
-    }
-
-    public async Task<ExdFullReloadResult> TryReloadAllExdExperimentalAsync()
-    {
-        _loggedReads.Clear();
-        _hook?.ClearLoggedMisses();
-        var result = await _exdReloader.TryReloadAllSheetsExperimentalAsync().ConfigureAwait(false);
-        if (result.Succeeded)
-            RoutesApplied?.Invoke();
-        return result;
     }
 
     /// <summary>Re-enables automatic preparation from the existing pool without wiping it.</summary>

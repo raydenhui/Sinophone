@@ -82,21 +82,6 @@ public class ExdCacheFlushPolicyTests
         Assert.Equal(["DefaultTalk", "Item", "PlaceName"], changed);
     }
 
-    [Theory]
-    [InlineData(1, true, 0u)]
-    [InlineData(2, true, 1u)]
-    [InlineData(3, true, 2u)]
-    [InlineData(4, true, 3u)]
-    [InlineData(0, false, 0u)]
-    [InlineData(-1, false, 0u)]
-    [InlineData(5, false, 0u)]
-    public void ToClientLanguageArgument_MapsGlobalLanguagesOnly(int excelLang, bool expectedValid, uint expectedClientLang)
-    {
-        var (valid, clientLang) = ExdCacheFlushPolicy.ToClientLanguageArgument(excelLang);
-        Assert.Equal(expectedValid, valid);
-        Assert.Equal(expectedClientLang, clientLang);
-    }
-
     [Fact]
     public void FormatFlushSummary_FormatsCountsAndErrorsCleanly()
     {

@@ -718,7 +718,7 @@ public sealed partial class ConfigWindow
         if (ImGui.Button("Copy probe report"))
             ImGui.SetClipboardText(_exdProbeText);
 
-        ImGui.BeginDisabled(_exdActionRunning || _nativePageService.IsReloadingExd);
+        ImGui.BeginDisabled(_exdActionRunning);
         if (ImGui.Button("Flush RingBuffer EXD Caches"))
         {
             _exdActionRunning = true;
@@ -734,30 +734,14 @@ public sealed partial class ConfigWindow
                     _exdActionRunning = false;
                 }, TaskScheduler.Default);
         }
-        ImGui.SameLine();
-        if (ImGui.Button("Experimental: Full EXD Reload (ChangeLanguage)"))
-        {
-            _exdActionRunning = true;
-            _exdActionSummary = "Running experimental ExdModule::ChangeLanguage...";
-            _ = _nativePageService
-                .TryReloadAllExdExperimentalAsync()
-                .ContinueWith(task =>
-                {
-                    _exdActionSummary = task.IsFaulted
-                        ? $"Full EXD reload error: {task.Exception?.GetBaseException().Message}"
-                        : task.Result.Message;
-                    _refreshExdProbeAfterAction = true;
-                    _exdActionRunning = false;
-                }, TaskScheduler.Default);
-        }
         ImGui.EndDisabled();
 
         if (!string.IsNullOrEmpty(_exdActionSummary))
             ImGui.TextWrapped(_exdActionSummary);
 
         ImGui.TextDisabled(
-            "Flush RingBuffer safely clears lazy-loaded sheets (Item, DefaultTalk, ActionTransient, LogMessage, NpcYell). " +
-            "Full EXD Reload calls ExdModule::ChangeLanguage to reload all sheets (including Addon, Quest, Action, PlaceName, ENpcResident) and is experimental.");
+            "Flush RingBuffer clears unpinned lazy-loaded sheets (Item, DefaultTalk, ActionTransient, LogMessage, NpcYell, script sheets). " +
+            "HashTable sheets (Addon, Quest, Action, PlaceName, ENpcResident) require a game restart.");
 
         var probeText = _exdProbeText;
         ImGui.InputTextMultiline("##exdCacheProbeOutput", ref probeText, 65536, new Vector2(-1f, 220f), ImGuiInputTextFlags.ReadOnly);

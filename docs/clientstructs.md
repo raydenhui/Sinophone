@@ -94,7 +94,6 @@ Notes:
 | `AtkModule` vtable slot `43` (`ReloadFonts`) | Hot-reload game font atlases on the framework thread | `Fonts/FontReplacementService.cs` |
 | `ResourceManager` `ResourceGraph`, `ExdModule.GetSheetByName`, `AtkStage.AtkFontManager` | Read-only live EXD & font cache inspection | `Diagnostics/ExdCacheProbe.cs` |
 | `RingBufferExcelPageRowResolver.Clear` (`vfunc 5`) | Clear unpinned lazy-loaded EXD row caches (`RowCapacity > 0`) on runtime route swaps | `NativeUi/ExdCacheReloader.cs` |
-| `ExdModule::ChangeLanguage` (`48 89 5C 24 08 57 48 83 EC 20 8B 12 ...`) | Dev-only experimental full EXD reload (temporarily clears `ExcelModule.Language` to bypass same-language early return) | `NativeUi/ExdCacheReloader.cs` (`SINOPHONE_TESTING` button only) |
 | `AddonArgs.GetAddonPointer<AtkUnitBase>()` | Reach the addon inside a lifecycle event | several |
 
 `IChatGui.ChatMessage` hands `IHandleableChatMessage`; cast to `IMutableChatMessage` to replace
@@ -509,7 +508,7 @@ core lives in `Diagnostics/`, not in ImGui draw code, so the rules are unit test
 | `IdentityProbe` | Selection prompt and battle talk text with raw `TextId`/`SheetType`, `AtkValues`, Addon row candidates, and the content director text rows |
 | `GlyphProbe` | Which characters the loaded font has no glyph for |
 | `ExdCacheProbe` | Live snapshot of `ResourceManager` `Exd` handle refcounts (`Pinned=0` in live capture), `ExdModule` sheet `HashTable` (`RowCapacity=0`) vs `RingBuffer` (`RowCapacity>0`, pinned `RowWrapper.RefCount`) state, and `AtkFontManager` + `FontRedirectRegistry` state |
-| `ExdCacheReloader` | Safely clears unpinned `RingBuffer` sheet caches (`Item`, `DefaultTalk`, `ActionTransient`, `LogMessage`, `NpcYell`, script sheets) and exposes an experimental dev-only `ExdModule::ChangeLanguage` full EXD reload button in **Testing → Native page** |
+| `ExdCacheReloader` | Safely clears unpinned `RingBuffer` sheet caches (`Item`, `DefaultTalk`, `ActionTransient`, `LogMessage`, `NpcYell`, script sheets) |
 | `ChatBubbleHarness` | Start a yell bubble through `OpenBalloon`, measure the bubble nodes, check glyphs |
 
 Protocol for a new addon:
@@ -596,6 +595,16 @@ These cost time or caused bugs. Do not retry them.
   or the Addon row id first. The shared-line PRs from #150 to #246 are the evidence.
 - **Do not assume the journal has plain child nodes.** Its text may live in a journal canvas
   component; check before writing.
+- **Do not call `ExdModule::ChangeLanguage` mid-world (`GameMain`).** Even though it completes
+  synchronously and reloads all `.exd` files, `ExcelModule::ClearBeforeReload` frees old
+  `ExcelRow*` allocations that graphics and gameplay subsystems cache in global static tables
+  outside `ExcelLanguageEvent` (verified crash: `STATUS_INTEGER_DIVIDE_BY_ZERO` `0xC0000094` in
+  `GetRandomInteger` called from `Client::Graphics::Render::Skeleton` via `sub_140200D50` ->
+  `0x5E5C60` reading `0.0f` from a freed row). `HashTable`-backed sheets (`Addon`, `Action`,
+  `ENpcResident`, `PlaceName`, `Quest`) require a game restart to swap.
+- **Do not call `HashTableExcelPageRowResolver.Clear()` alone.** `ExcelSheet::GetRowById` does not
+  lazy-load when `[ExcelSheet+0xA8] == 0`, so clearing a `HashTable` sheet leaves lookups
+  returning `null`.
 
 ## 11. Where the behaviour is documented
 
