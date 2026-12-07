@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.md)
 
-一个 [Dalamud](https://github.com/goatcorp/Dalamud) 插件，为 **Final Fantasy XIV（FFXIV / FF14）**国际服显示游戏文字的官方简体（CN／简中）或繁体（TC／繁中）中文翻译（中文化／汉化）。
+一个 [Dalamud](https://github.com/goatcorp/Dalamud) 插件，为 **Final Fantasy XIV**（FFXIV / FF14）国际服显示游戏文字的官方简体（CN／简中）或繁体（TC／繁中）中文翻译（中文化／汉化）。
 
 Sinophone 在**组件**分页中将 16 个组件分为三大类：
 

@@ -4,7 +4,7 @@
 
 > **FFXIV (Final Fantasy XIV) Dalamud Chinese translation plugin** — official Simplified (CN) and Traditional (TC) Chinese localization for the global client, with overlay and native in-game UI modes.
 
-一個 [Dalamud](https://github.com/goatcorp/Dalamud) 插件，為 **Final Fantasy XIV（FFXIV / FF14）**國際服顯示遊戲文字的官方繁體（TC／繁中）或簡體（CN／簡中）中文翻譯（中文化／漢化）。
+一個 [Dalamud](https://github.com/goatcorp/Dalamud) 插件，為 **Final Fantasy XIV**（FFXIV / FF14）國際服顯示遊戲文字的官方繁體（TC／繁中）或簡體（CN／簡中）中文翻譯（中文化／漢化）。
 
 Sinophone 在**元件**分頁中將 16 個元件分為三大類：
 
