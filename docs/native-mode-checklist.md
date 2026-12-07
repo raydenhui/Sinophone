@@ -7,16 +7,17 @@ Run this list for every change that touches native mode, and put the result in t
 
 ## Setup
 
-Three runs are useful:
+These runs are useful:
 
 - **Without a Chinese font.** No font pack and no font mod: every line shows the missing-glyph
-  character. The setup does not test the font, so pick Overlay in this state.
+  character. The setup shows a live preview but does not run an automatic font check, so pick
+  Overlay in this state.
 - **With a Chinese font installed.** The in-game Chinese is readable. See the README font setup
   section.
-- **With the Sinophone CJK pack.** In **General → Game font**, click **Download Sinophone CJK
+- **With the Sinophone CJK pack.** In **Game font**, click **Download Sinophone CJK
   font**, then restart. The result should match the font-mod run, including window titles and
   tabs.
-- **With an added font pack.** Add a `.ttmp2` in **General → Game font**, select it, and
+- **With an added font pack.** Add a `.ttmp2` in **Game font**, select it, and
   restart; the result should match the font-mod run.
 
 ## Before a bubble run
@@ -34,7 +35,7 @@ and write down which build was running when a row failed.
 | Restart the game with the font pack on | The title screen and the in-game UI draw Chinese; the game reaches the title screen normally |
 | Font pack on, then enter a new zone | The loading screen clears; the font stays |
 | Font pack off while Penumbra replaces the font | Penumbra's font draws; the plugin does not touch the file reader |
-| The General tab | It has **Translation**, **Appearance**, and **Game font** sub-tabs, and none is a long empty column |
+| The settings sidebar | It lists **General**, **Components**, **Game font**, **Appearance**, **Data**, **Logs**, and **Status**, and none is a long empty column |
 | Click **Download Sinophone CJK font** | The pack downloads with its license, joins the list, the first pack is selected, and the status says a restart applies it |
 | Add a `.ttmp2` with **Add a .ttmp2 font pack** | The pack joins the list, the first add is selected, and the status says a restart applies it |
 | Add a second pack | Both are listed; the active one does not change |
@@ -69,7 +70,7 @@ and write down which build was running when a row failed.
 | A subtitle line longer than the band | Note whether the band grows, the text scales down, or the line runs past the band |
 | A subtitle with no translation | English line stays in the band |
 | A subtitle whose band opens before the layout hook is in place (check the log) | Overlay shows the line; the next line goes native |
-| Set Chat bubbles to Native text and talk near an NPC with a yell bubble | Chinese in the game's own bubble, above the speaker |
+| Set Chat bubbles to Compatible native and talk near an NPC with a yell bubble | Chinese in the game's own bubble, above the speaker |
 | A yell bubble whose line has no translation | English stays; no Chinese from the previous bubble |
 | A long bubble line | Lines wrap inside the bubble; the background grows with the text, nothing clipped |
 | A bubble whose Chinese is wider than the English line, such as a 20+ character shout | The Chinese wraps inside the bubble; no text runs past the background on either side |
@@ -100,7 +101,7 @@ and write down which build was running when a row failed.
 | Cutscene string selection | Prompt and every option are Chinese; no overlay |
 | Selection dialog with an untranslated option | That option stays English; other options still translate |
 | Close and reopen a selection dialog | No stale text from the previous dialog |
-| Set the Names tab's Nameplates row to Native text near several NPCs and objects | Every visible plate shows the Chinese name, not only the target |
+| Set the Names & World group's Nameplates row to Compatible native near several NPCs and objects | Every visible plate shows the Chinese name, not only the target |
 | Turn the Nameplates row's Show English off | Every plate shows Chinese only |
 | Look at a player character | The player's name is unchanged |
 | Walk away and come back | The plates translate again; no stale names stay on a recycled plate |
@@ -109,7 +110,7 @@ and write down which build was running when a row failed.
 | Two nearby objects with the same name | Note whether both plates show the Chinese name |
 | An object with a long name | The whole name fits on one line, not clipped, with the Chinese name readable |
 | Names seen from different camera angles | The same full name at every angle; the left and right sides never get cut off |
-| Set the Names tab's Item name row to Native text and hover an item | Chinese name in the tooltip header; no overlay above the cursor; the Chinese name stays while the tooltip is open, not just for one frame |
+| Set the Names & World group's Item name row to Compatible native and hover an item | Chinese name in the tooltip header; no overlay above the cursor; the Chinese name stays while the tooltip is open, not just for one frame |
 | Hover an item whose name has no translation | The English name stays; no stale Chinese from the previous item |
 | Move the mouse across several items quickly | Each tooltip shows the name of the item under the mouse |
 | Turn the Item name row's Show English on | The tooltip shows the Chinese name with the English name in brackets, on one line when it fits |
@@ -119,9 +120,9 @@ and write down which build was running when a row failed.
 | Hover an item the tooltip cannot show, such as one in a menu that draws its own name | The overlay appears instead of the tooltip being changed |
 | An item with a long English name | The whole name fits in the tooltip header, wraps into no narrow column, and the rest of the tooltip layout is unchanged |
 
-## Using the Testing tab
+## Using the Testing section
 
-A dev plugin build has a **Testing** tab in the settings window. The **Talk** sub-tab can write a
+A dev plugin build has a **Testing** section in the settings window. The **Talk** sub-tab can write a
 case's English line into an open Talk window and check it every frame; the **Chat bubbles** sub-tab
 starts a bubble above a picked object. Both write a JSON report, and a PNG per case when screenshots
 are on. Use a run as the first pass over the rows above. A run reports missing glyphs, but it cannot

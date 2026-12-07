@@ -1,8 +1,10 @@
 # Native UI
 
-Status: merged into `main`. The default Native story profile pages story content and keeps
-sensitive UI, name, item, action, and map sheets on text or overlay; users can also switch any
-surface individually or turn on **Replace every sheet** (`PageAllSheets`) in the **Components** tab.
+Status: merged into `main` and shipped in 0.6.0. The data source is the ixion raw EXD archive
+only; the native pack, DataPrep tool, and embedded JSON artifacts described later in this document
+are historical. The first-run default preset is **Plugin-safe**; **Full Chinese** pages every
+page-capable surface, and **Story only** pages the story surfaces. Users can switch any surface
+individually or turn on **Replace every sheet** (`PageAllSheets`) in the **Testing** section.
 
 This feature moves translation from the Sinophone overlay into the game's own UI. The game draws
 Chinese because it reads a patched sheet page, not because a handler wrote over a node. Overlays
@@ -21,12 +23,12 @@ stay for the surfaces where the layout must stay under our control, such as Talk
   Page replacement changes the sheet for every reader. A Compatibility profile for script pages is
   planned after full story coverage is verified.
 - Story surfaces come first: static Talk sheets, script pages, battle talk, and chat bubbles. The
-  first release uses `StoryPages = All`.
+  default first-run preset is Plugin-safe; Full Chinese and Story only use `StoryPages = All`.
 - Text-only first. Replacing ULD layouts is a later phase.
-- Both CN and TC packs are built from the start.
-- The native pack is a separate download. It is prepared before a restart.
-- First run opens a setup window with Native story, Native text, and Overlay profiles, and a font
-  check. `/sinophone setup` and the General-tab button reopen it.
+- Both CN and TC raw archives are downloaded. There is no native pack.
+- First run opens a 5-step setup wizard (language, font choice, source, preset, summary) with four
+  presets: Full Chinese, Plugin-safe, Story only, and Overlay only. `/sinophone setup` and the
+  General-section button reopen it.
 
 ## Why an internal library, not a second plugin
 
@@ -35,10 +37,13 @@ settings code. It would also fight the existing plugin for the same file-reader 
 layer is the same product with a different data path.
 
 `src/Sinophone.Native` is a plain `net10.0` library. It holds no Dalamud types, so every parser and
-builder is tested in the normal test project. The plugin references it. A development flag, then
-an alpha setting, turns the feature on. If the alpha fails, the plugin ships without it.
+builder is tested in the normal test project. The plugin references it. The feature ships in
+0.6.0; a preset or a per-surface mode turns it on.
 
 ## The pack is keyed by sheet row, not English text
+
+> Historical: the native pack was removed in 0.6.0. The current pipeline reads the ixion raw EXD
+> archive by sheet, row id, and string column directly. The row-id idea below still applies.
 
 The current store is keyed by English text. One English line shared by several rows is the source
 of the recurring lookup fixes.
@@ -136,8 +141,8 @@ the cache key, so switching it rebuilds the cache.
 Native pages must be ready before the game asks for them. The plugin prepares the cache while the
 game is running, then asks for a restart. Startup only reads prepared files.
 
-The cache key covers the game data version, variant, pack hash, pack format, and the enabled
-component set. Prepared `.exd` files live in a shared per-environment pool (`NativePagePool` under
+The cache key covers the game data version, variant, raw source version (and fallback raw version),
+page format, conversion, client language, and the enabled component set. Prepared `.exd` files live in a shared per-environment pool (`NativePagePool` under
 `native/pages/p_<hash>/z` and `.../b`, indexed by `pool.json`), with lightweight route manifests in
 `configs/`. Switching components or toggling **Use native pages** reuses already-built sheets from
 the pool and builds only newly enabled sheets instead of rebuilding everything from scratch. Pressing
@@ -169,13 +174,15 @@ its own folder. Turning the plugin off drops the hook; the probe cache stays unt
 
 ## Product alpha: phases B to E
 
-The probe path grew into the product path on the same branch:
+The probe path grew into the product path on the same branch. The pack and DataPrep details below
+are historical; the current pipeline reads the ixion raw EXD archive directly.
 
-- `NativePageService` prepares the enabled sheets from the pack and the live target EXH/EXD, writes
-  a cache keyed by game version, variant, pack hash, conversion, client language, and the enabled
-  rules, then serves the pages through the game file reader.
-- `NativeUiPolicy` maps each settings group to sheets. Talk, selection, battle talk, chat
-  bubbles, names, items, actions, place names, and menus can be enabled separately.
+- `NativePageService` prepares the enabled sheets from the installed raw source and the live target
+  EXH/EXD, writes a cache keyed by game version, variant, raw source version, conversion, client
+  language, and the enabled rules, then serves the pages through the game file reader.
+- `NativeUiPolicy` maps each settings group to sheets. Talk, subtitles, selection, battle talk,
+  chat bubbles, quests, names, items, actions, action descriptions, place names, menus, duties,
+  chat log, social, and others can be enabled separately.
 - Short names use `NativePageTextMode.Bilingual`, which writes `中文 (English)` with the game's own
   original bytes. A masked name stays masked.
 - Selection and menu rules include the separate sheets, not only `Addon`: `Warp`, `CustomTalk`,
@@ -183,11 +190,12 @@ The probe path grew into the product path on the same branch:
   `ContentFinderCondition`, and `Aetheryte`. `CustomTalk` keeps its `Name` and protects its
   script-opcode columns.
 - Existing handlers check `NativeUiPolicy.Claims`. When the native page is serving, the handler
-  stops, so one line is never written twice. A missing pack or a failed preparation leaves
+  stops, so one line is never written twice. A missing raw source or a failed preparation leaves
   `NativeUiRuntime.Serving` false and the old handler keeps working.
-- The **Components** tab has the game-pages bar (master switch, Prepare/Clear buttons, status),
-  the `Replace every sheet` override, and the per-surface mode and **Show English** table; the
-  **Data** tab holds the raw EXD source downloads and technical paths.
+- The **Components** section has the game-pages bar (master switch, Prepare/Clear buttons, status)
+  and the per-surface mode and **Show English** table; the **Testing** section has the
+  `Replace every sheet` override; the **Data** section holds the raw EXD source downloads and
+  technical paths.
 - Textual macros are converted through `NativeMacroText` and Lumina. The checked-in CN samples and
   real `DefaultTalk` macro rows encode and validate.
 - The Talk preset now includes every script page under `content/`, `custom/`, `cut_scene/`,
@@ -199,28 +207,17 @@ The probe path grew into the product path on the same branch:
 
 The alpha still has deliberate gaps:
 
-- Quest script pages are included with the Talk preset. They also carry journal and objective
-  text in some rows; that text is written wherever the game reads the same page. A static sheet
-  page with no script page, such as the quest journal view itself, remains out.
-- The data workflow builds and publishes `Sinophone.native.cn.json.gz` and
-  `Sinophone.native.tc.json.gz` next to the dialogue artifacts. The updater downloads them into
-  `native/` when the master switch is on; the **Components** and **Data** tabs also offer a
-  download button. A local
-  pack built with `--native-preset talk` can be copied in by hand.
+- Quest and story script pages are included with the Quests component, and `Description` is a
+  page rule. The in-game journal panels still need a check.
+- The data workflow publishes the ixion manifest on the `data` release. `NativeRawDataStore`
+  downloads the CN/TC archives into `native/raw`; the **Data** section also has a download button.
+  There is no native pack.
 - The page cache is prepared ahead of time; a page the game already read needs a restart.
 - ULD/layout work is not done. A long Chinese line can overflow a window laid out for English.
 - A sheet absent from the CN/TC dump or a macro the converter does not know stays English.
 
-The exact pack command:
-
-```sh
-dotnet run --project tools/Sinophone.DataPrep -- \
-  --native --source <cn-csv-dir> --language CN \
-  --native-preset talk --game-version <patch> \
-  --output <plugin-config>/native/Sinophone.native.cn.json.gz
-```
-
-Run it again with the TC source and `Sinophone.native.tc.json.gz`. The PowerShell script wraps both.
+The old `--native` DataPrep command is historical. The tool was removed with the CSV pipeline; the
+plugin now downloads the ixion raw EXD archive and reads it directly.
 
 ## Raw EXD source
 
@@ -242,7 +239,7 @@ Rules:
 
 ## Variant fallback
 
-The General tab's **Use fallback variant** setting also applies across the unified ixion pipeline. When it is on:
+The General section's **Use fallback variant** setting also applies across the unified ixion pipeline. When it is on:
 
 1. `NativeRawDataStore` downloads both the selected variant's and the opposite variant's ixion archives.
 2. On raw page preparation, `NativePageService` fills empty or untranslated (`NativeTextScript.IsProbablyUntranslated`)
@@ -252,13 +249,13 @@ The General tab's **Use fallback variant** setting also applies across the unifi
 3. For overlay and script lookups, `RawExdTranslationLoader.LoadFromDirectories` indexes both primary and fallback archives into `TranslationStore` so fallback fills missing keys.
 
 The selected variant's own text always wins, and a cell that already holds Han text is left alone.
-The page cache key includes the fallback setting, the fallback raw version, and the fallback pack
-hash, so changing any of them rebuilds the cache.
+The page cache key includes the fallback setting and the fallback raw version, so changing either
+rebuilds the cache.
 
 ## Display profiles
 
-The **Components** tab provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
-**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 15 surfaces into three
+The **Components** section provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
+**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 16 components into three
 classes (**Story & Dialogue**, **Names & World**, **UI & Systems**) with per-class bulk mode
 combos and per-surface mode selectors (`Off`, `Full native (replaces data)`,
 `Compatible native (plugin-safe)`, `Overlay`), plus a **Show English** checkbox on the four name
@@ -269,10 +266,11 @@ is available in the developer **Testing → Native page** sub-tab. Legacy `Auto`
 `NativeUiPolicy.ModeFor` is the runtime decision, and the page service asks `PageRequested` before
 preparing a rule. When `PageAllSheets` is on, it overrides every per-surface mode. The restart
 notice appears only when settings switch a surface into or out of game pages. The first-run window
-applies Native story, Native text, or Overlay; `/sinophone setup` and the General tab button reopen
-it.
+applies one of the four presets; `/sinophone setup` and the General-section button reopen it.
 
-## Phase A gate
+## Phase A gate (historical)
+
+This gate belonged to the pre-ixion pack path. The pack and DataPrep steps below no longer exist.
 
 - Every test passes.
 - A pack built from the fixture CSV has the expected sheet, columns, rows, and gap counts.

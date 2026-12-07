@@ -3,6 +3,10 @@
 Date: 2026-12-01. Scope: the proposal to put translation metadata inside a replaced EXD page,
 then use text matching to restore the original text for other readers.
 
+> **Historical.** This research predates the ixion single-source pipeline. The native pack it
+> describes as a sidecar is not the current data path; the plugin now reads the ixion raw EXD
+> archive directly. The conclusion about not putting metadata in EXD cells still applies.
+
 ## Short answer
 
 Do not put translation metadata into EXD pages.

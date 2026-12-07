@@ -465,7 +465,7 @@ lookup keys, not a promise that a key is reachable at runtime.
 - Glyph check: `AtkStage.Instance()->AtkFontManager->FontSets[(int)fontType]`, `PickFont(false)`,
   then `GetGlyph(codepoint, font)`. A null glyph is the missing-glyph character. This is a strong
   hint, not proof; a font can hold a glyph the game still refuses to draw. `GlyphProbe` is used by
-  the dev Testing tab, not by a release build.
+  the dev Testing section, not by a release build.
 
 ## 8. `AtkValue` macros and the English line
 
@@ -494,7 +494,7 @@ lookup keys, not a promise that a key is reachable at runtime.
 
 ## 9. Dev probes and how to research a new surface
 
-The Testing tab's engine half is compiled only for dev builds (`SINOPHONE_TESTING`). Its harness
+The Testing section's engine half is compiled only for dev builds (`SINOPHONE_TESTING`). Its harness
 core lives in `Diagnostics/`, not in ImGui draw code, so the rules are unit tested.
 
 | Probe | What it answers |
@@ -596,5 +596,5 @@ These cost time or caused bugs. Do not retry them.
 - `docs/translation-workflow.md` — the full lookup order, every fallback, and the per-surface
   workflow.
 - `docs/native-mode-checklist.md` — the in-game rows a native surface must pass.
-- `docs/testing.md` — the Testing tab, the harness, and the failure folder.
+- `docs/testing.md` — the Testing section, the harness, and the failure folder.
 - `AGENTS.md` — the project rules that outrank this file.
