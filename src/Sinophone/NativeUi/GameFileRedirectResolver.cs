@@ -15,6 +15,8 @@ internal sealed class GameFileRedirectResolver
 
     public int Count => Volatile.Read(ref _routes).Count;
 
+    public IReadOnlyDictionary<string, string> Snapshot() => Volatile.Read(ref _routes);
+
     public void Update(IReadOnlyDictionary<string, string> routes)
     {
         var copy = new Dictionary<string, string>(routes.Count, StringComparer.OrdinalIgnoreCase);

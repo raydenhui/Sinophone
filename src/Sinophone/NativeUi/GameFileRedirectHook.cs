@@ -51,6 +51,8 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
 
     public bool IsHooked => _hook is not null;
 
+    public void ClearLoggedMisses() => _loggedMisses.Clear();
+
     public bool Install(out string error)
     {
         error = string.Empty;
