@@ -216,7 +216,7 @@ internal static class SimplifiedChineseStrings
         DownloadCjkFont = "下载 Sinophone 中文字体",
         DownloadingCjkFont = "正在下载字体包...",
         CjkFontHint =
-            "Sinophone 中文字体包基于 Source Han Sans 制作，采用 SIL 开放字体许可证。" +
+            "Sinophone 中文字体包基于 Source Han Sans 制作，采用 SIL 开放字体许可证。\n" +
             "它覆盖对话、窗口标题、分页标签、名称和提示文字。" +
             "字体包下载一次后会像其他字体包一样供选择。",
         CjkFontLicense = "字体许可证（SIL OFL）",

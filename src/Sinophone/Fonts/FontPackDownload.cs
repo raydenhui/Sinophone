@@ -16,8 +16,8 @@ public static class FontPackDownload
 
     private static readonly HttpClient Http = CreateClient();
 
-    /// <summary>The SIL Open Font License text that ships next to the pack.</summary>
-    public const string LicenseUrl = ReleaseBase + "/LICENSE-SourceHanSans.txt";
+    /// <summary>The SIL Open Font License text shown in the browser.</summary>
+    public const string LicenseUrl = "https://github.com/raydenhui/Sinophone/blob/main/tools/fontpack/LICENSE-SourceHanSans.txt";
 
     /// <summary>The unified Source Han Sans TC font pack covering Traditional and Simplified Chinese.</summary>
     public const string PackUrl = ReleaseBase + "/SinophoneCJK.zip";

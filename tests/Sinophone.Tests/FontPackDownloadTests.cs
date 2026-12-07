@@ -9,6 +9,9 @@ public class FontPackDownloadTests
         Assert.EndsWith("/SinophoneCJK.zip", FontPackDownload.PackUrl);
 
     [Fact]
-    public void LicenseUrl_IsBesideThePack() =>
+    public void LicenseUrl_OpensInBrowser()
+    {
+        Assert.Contains("/blob/main/", FontPackDownload.LicenseUrl);
         Assert.EndsWith("/LICENSE-SourceHanSans.txt", FontPackDownload.LicenseUrl);
+    }
 }
