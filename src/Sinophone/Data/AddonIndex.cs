@@ -1,24 +1,92 @@
+using System.Text.RegularExpressions;
 using Sinophone.Diagnostics;
 
 namespace Sinophone.Data;
 
 /// <summary>
-/// Addon-sheet prompts: the short label lookup, the templates that match a prompt with values the
-/// game fills at runtime, and the order to try them in.
+/// Addon-sheet prompts: the short label lookup, exact parameterized rows, the templates that match
+/// a prompt with values the game fills at runtime, and the order to try them in.
 /// </summary>
-internal sealed class AddonIndex
+internal sealed partial class AddonIndex
 {
+    private const int MinUnanchoredLiteralLength = 10;
+    private const int MinAnchoredLiteralLength = 6;
+
+    [GeneratedRegex(@"(?<!\S)\?(?=$|\s)", RegexOptions.CultureInvariant)]
+    private static partial Regex SpaceBeforeQuestionPlaceholder();
+
+    [GeneratedRegex(@"(?<!\S)\.(?=$|\s)", RegexOptions.CultureInvariant)]
+    private static partial Regex SpaceBeforePeriodPlaceholder();
+
+    [GeneratedRegex(@"\b(?:2013[/.-]0?8[/.-]27|27[/.-]0?8(?:[/.-]2013)?|0?8[/.-]27(?:[/.-]2013)?)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex SampleDatePattern();
+
+    [GeneratedRegex(@"\b8:00(?:\s*[ap]\.m\.)?", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SampleClockPattern();
+
+    [GeneratedRegex(@"(?<!\d)0(?!\d)", RegexOptions.CultureInvariant)]
+    private static partial Regex StandaloneZeroPattern();
+
     private readonly Dictionary<string, string> _labels = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<AddonTemplate>> _parameterizedExact = new(StringComparer.Ordinal);
     private readonly List<AddonTemplate> _templates = [];
-    private readonly HashSet<string> _templateKeys = new(StringComparer.Ordinal);
+    private readonly HashSet<(string Template, string Chinese)> _templateKeys = [];
+
+    // Pre-bucketed views built from _templates for O(1) first-character dispatch without
+    // allocating split arrays on every lookup. Both lists stay sorted in CompareTemplates order.
+    private readonly Dictionary<char, List<AddonTemplate>> _prefixBuckets = [];
+    private readonly List<AddonTemplate> _wildcardTemplates = [];
+    private bool _bucketsDirty = true;
 
     public int TemplateCount => _templates.Count;
+
+    /// <summary>
+    /// True when the raw Chinese Addon string depends on runtime parameters or dynamic sheet/time
+    /// macros that must be resolved against the live prompt rather than stripped at index time.
+    /// </summary>
+    public static bool HasRuntimeParameters(string? rawChinese)
+    {
+        if (string.IsNullOrEmpty(rawChinese))
+            return false;
+
+        return rawChinese.Contains("IntegerParameter(", StringComparison.Ordinal)
+               || rawChinese.Contains("StringParameter(", StringComparison.Ordinal)
+               || rawChinese.Contains("TopLevelParameter(", StringComparison.Ordinal)
+               || rawChinese.Contains("<Format(", StringComparison.Ordinal)
+               || rawChinese.Contains("<Digit(", StringComparison.Ordinal)
+               || rawChinese.Contains("<Time(", StringComparison.OrdinalIgnoreCase);
+    }
 
     public void AddLabel(string key, string display)
         => KanaText.TryAddPreferred(_labels, key, display);
 
     public bool TryGetLabel(string key, out string stored)
         => _labels.TryGetValue(key, out stored!);
+
+    /// <summary>
+    /// Records an exact-key Addon row whose Chinese text still carries runtime parameters. Stored
+    /// raw so the selection resolver can fill parameters or fall back safely instead of showing a
+    /// pre-stripped string with missing numbers or names.
+    /// </summary>
+    public void AddParameterizedExact(string key, string rawChinese, int[]? indices, string? macro)
+    {
+        if (key.Length == 0 || string.IsNullOrWhiteSpace(rawChinese))
+            return;
+
+        if (!_parameterizedExact.TryGetValue(key, out var list))
+        {
+            list = [];
+            _parameterizedExact[key] = list;
+        }
+
+        foreach (var existing in list)
+        {
+            if (string.Equals(existing.Chinese, rawChinese, StringComparison.Ordinal))
+                return;
+        }
+
+        list.Add(CreateTemplate(key, rawChinese, indices, macro));
+    }
 
     public bool TryGetText(
         string key,
@@ -45,9 +113,11 @@ internal sealed class AddonIndex
             return false;
         }
 
-        foreach (var template in _templates)
+        EnsureBuckets();
+
+        foreach (var template in CandidatesFor(key))
         {
-            if (!ScriptTextTemplate.TryMatch(template.Template, key, out captures))
+            if (!ScriptTextTemplate.TryMatchParts(template.Parts, key, out captures))
                 continue;
 
             trace?.Step("addon.template", "hit", template.Template);
@@ -62,6 +132,67 @@ internal sealed class AddonIndex
     }
 
     /// <summary>
+    /// Tries exact parameterized rows and then every matching template in specificity order,
+    /// returning the first candidate that <paramref name="resolve"/> turns into a complete Chinese
+    /// string. Prevents a broad or mismatched first match from blocking a later exact match.
+    /// </summary>
+    public bool TryResolveText(
+        string key,
+        FailureTrace? trace,
+        Func<string, string[], int[]?, string?, string?> resolve,
+        out string resolved)
+    {
+        resolved = string.Empty;
+
+        if (key.Length == 0)
+        {
+            trace?.Step("addon.template", "empty");
+            return false;
+        }
+
+        if (_parameterizedExact.TryGetValue(key, out var exactList))
+        {
+            foreach (var entry in exactList)
+            {
+                var candidate = resolve(entry.Chinese, [], entry.ParameterIndices, entry.MacroTemplate);
+                if (!string.IsNullOrEmpty(candidate))
+                {
+                    trace?.Step("addon.paramExact", "hit");
+                    resolved = candidate;
+                    return true;
+                }
+            }
+        }
+
+        if (_templates.Count == 0)
+        {
+            trace?.Step("addon.template", "no-templates");
+            return false;
+        }
+
+        EnsureBuckets();
+
+        var matchedAny = false;
+        foreach (var template in CandidatesFor(key))
+        {
+            if (!ScriptTextTemplate.TryMatchParts(template.Parts, key, out var captures))
+                continue;
+
+            matchedAny = true;
+            var candidate = resolve(template.Chinese, captures, template.ParameterIndices, template.MacroTemplate);
+            if (!string.IsNullOrEmpty(candidate))
+            {
+                trace?.Step("addon.template", "hit", template.Template);
+                resolved = candidate;
+                return true;
+            }
+        }
+
+        trace?.Step("addon.template", matchedAny ? "unresolved" : "miss");
+        return false;
+    }
+
+    /// <summary>
     /// True when an Addon row could hold this prompt: some template's literal prefix matches the
     /// start of the text. False means the dumps have no row for it at all, which is what a live
     /// client newer than the data looks like.
@@ -71,13 +202,13 @@ internal sealed class AddonIndex
         if (key.Length < prefixLength)
             return false;
 
+        EnsureBuckets();
+        if (!_prefixBuckets.TryGetValue(key[0], out var bucket))
+            return false;
+
         var prefix = key[..prefixLength];
-
-        foreach (var template in _templates)
+        foreach (var template in bucket)
         {
-            if (template.Template.Length == 0 || template.Template[0] == ScriptTextTemplate.Wildcard)
-                continue;
-
             if (template.Template.StartsWith(prefix, StringComparison.Ordinal))
                 return true;
         }
@@ -87,18 +218,20 @@ internal sealed class AddonIndex
 
     /// <summary>
     /// Adds the template built from the row's raw SeString, which keeps the parameter indices the
-    /// game fills. Short templates are dropped because "Enter ?" would match unrelated prompts.
+    /// game fills. Short unanchored templates are dropped because "Enter *" would match unrelated
+    /// prompts; templates anchored on both ends (such as "Discard *?") are safe down to 6 chars.
     /// </summary>
     public void AddParameterized(AddonParameterTemplate template, string chinese, string? macro)
     {
-        if (ScriptTextTemplate.LiteralLength(template.Template) < 10)
+        if (!MeetsLiteralThreshold(template.Template))
             return;
 
         AddTemplate(template.Template, chinese, template.ParameterIndices, macro);
     }
 
     /// <summary>
-    /// Adds templates for an English Addon line whose values are blanks rather than macros.
+    /// Adds templates for an English Addon line whose values are blanks, <c>UNKNOWN</c>, literal
+    /// <c>?</c>, sample dates, or sample zeros rather than raw SeString macros.
     /// </summary>
     public void AddPromptVariants(string english, string chinese, string? macro)
     {
@@ -128,13 +261,89 @@ internal sealed class AddonIndex
             }
         }
 
-        // Blank placeholders in the English Addon row become double spaces. Treat each gap
-        // between words as dynamic.
-        if (english.Contains("  ", StringComparison.Ordinal))
+        // Blank placeholders in the English Addon row become double spaces. For rows without
+        // runtime parameters, keep the word-gap template so single-space insertions still match.
+        // For rows with runtime parameters, build one combined placeholder template below so each
+        // dynamic span is captured cleanly without inflating the template count.
+        var hasRuntimeParams = HasRuntimeParameters(chinese);
+        if (!hasRuntimeParams && english.Contains("  ", StringComparison.Ordinal))
         {
             var wordTemplate = ScriptTextTemplate.BuildWordGapTemplate(english);
             if (ScriptTextTemplate.LiteralLength(wordTemplate) >= 4)
                 AddTemplate(wordTemplate, chinese, null, macro);
+        }
+
+        if (!hasRuntimeParams)
+            return;
+
+        // Build a single combined dump-placeholder template when English rows flattened macros into
+        // blank gaps ("  "), literal " ?", sample dates/clocks, or standalone "0".
+        var normalized = MacroNormalizer.NormalizeKey(english);
+        if (normalized.Length == 0)
+            return;
+
+        var candidate = english.Contains("  ", StringComparison.Ordinal)
+            ? ScriptTextTemplate.BuildBlankGapTemplate(english)
+            : normalized;
+        var changed = candidate.Contains(ScriptTextTemplate.Wildcard);
+
+        if (candidate.Contains(" ?", StringComparison.Ordinal))
+        {
+            var replaced = SpaceBeforeQuestionPlaceholder().Replace(
+                candidate,
+                $"{ScriptTextTemplate.Wildcard}?");
+            if (!string.Equals(replaced, candidate, StringComparison.Ordinal))
+            {
+                candidate = replaced;
+                changed = true;
+            }
+        }
+
+        if (candidate.Contains(" .", StringComparison.Ordinal))
+        {
+            var replaced = SpaceBeforePeriodPlaceholder().Replace(
+                candidate,
+                $"{ScriptTextTemplate.Wildcard}.");
+            if (!string.Equals(replaced, candidate, StringComparison.Ordinal))
+            {
+                candidate = replaced;
+                changed = true;
+            }
+        }
+
+        if (candidate.Contains("“”", StringComparison.Ordinal))
+        {
+            candidate = candidate.Replace("“”", $"“{ScriptTextTemplate.Wildcard}”", StringComparison.Ordinal);
+            changed = true;
+        }
+
+        if (chinese.Contains("<Time(", StringComparison.OrdinalIgnoreCase))
+        {
+            var replaced = SampleDatePattern().Replace(candidate, ScriptTextTemplate.Wildcard.ToString());
+            replaced = SampleClockPattern().Replace(replaced, ScriptTextTemplate.Wildcard.ToString());
+            if (!string.Equals(replaced, candidate, StringComparison.Ordinal))
+            {
+                candidate = replaced;
+                changed = true;
+            }
+        }
+
+        if (chinese.Contains("IntegerParameter(", StringComparison.Ordinal)
+            || chinese.Contains("<Format(", StringComparison.Ordinal))
+        {
+            var replaced = StandaloneZeroPattern().Replace(candidate, ScriptTextTemplate.Wildcard.ToString());
+            if (!string.Equals(replaced, candidate, StringComparison.Ordinal))
+            {
+                candidate = replaced;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            candidate = CollapseAdjacentWildcards(candidate);
+            if (MeetsLiteralThreshold(candidate))
+                AddTemplate(candidate, chinese, null, macro);
         }
     }
 
@@ -142,12 +351,112 @@ internal sealed class AddonIndex
     /// Orders templates from the most literal text to the least. A template with fewer wildcards
     /// wins a tie, because it allows less text to vary.
     /// </summary>
-    public void SortTemplates() => _templates.Sort(CompareTemplates);
+    public void SortTemplates()
+    {
+        _templates.Sort(CompareTemplates);
+        RebuildBuckets();
+    }
+
+    private static bool MeetsLiteralThreshold(string template)
+    {
+        var literalLength = ScriptTextTemplate.LiteralLength(template);
+        var anchoredBothEnds = template.Length >= 2
+                               && template[0] != ScriptTextTemplate.Wildcard
+                               && template[^1] != ScriptTextTemplate.Wildcard;
+        return literalLength >= (anchoredBothEnds ? MinAnchoredLiteralLength : MinUnanchoredLiteralLength);
+    }
+
+    private static string CollapseAdjacentWildcards(string template)
+    {
+        var wildcard = ScriptTextTemplate.Wildcard;
+        var doubled = new string([wildcard, wildcard]);
+        while (template.Contains(doubled, StringComparison.Ordinal))
+            template = template.Replace(doubled, wildcard.ToString(), StringComparison.Ordinal);
+
+        return template;
+    }
 
     private void AddTemplate(string template, string chinese, int[]? indices, string? macro)
     {
-        if (_templateKeys.Add(template))
-            _templates.Add(new AddonTemplate(template, chinese, indices, macro));
+        if (_templateKeys.Add((template, chinese)))
+        {
+            _templates.Add(CreateTemplate(template, chinese, indices, macro));
+            _bucketsDirty = true;
+        }
+    }
+
+    private static AddonTemplate CreateTemplate(string template, string chinese, int[]? indices, string? macro)
+        => new(template, template.Split(ScriptTextTemplate.Wildcard), chinese, indices, macro);
+
+    private void EnsureBuckets()
+    {
+        if (_bucketsDirty)
+            RebuildBuckets();
+    }
+
+    private void RebuildBuckets()
+    {
+        _prefixBuckets.Clear();
+        _wildcardTemplates.Clear();
+
+        foreach (var template in _templates)
+        {
+            if (template.Template.Length == 0 || template.Template[0] == ScriptTextTemplate.Wildcard)
+            {
+                _wildcardTemplates.Add(template);
+                continue;
+            }
+
+            var first = template.Template[0];
+            if (!_prefixBuckets.TryGetValue(first, out var bucket))
+            {
+                bucket = [];
+                _prefixBuckets[first] = bucket;
+            }
+
+            bucket.Add(template);
+        }
+
+        _bucketsDirty = false;
+    }
+
+    /// <summary>
+    /// Yields candidates from the matching first-character bucket merged with wildcard-leading
+    /// templates in global <see cref="CompareTemplates"/> order.
+    /// </summary>
+    private IEnumerable<AddonTemplate> CandidatesFor(string key)
+    {
+        _prefixBuckets.TryGetValue(key[0], out var bucket);
+
+        if (bucket is null || bucket.Count == 0)
+            return _wildcardTemplates;
+
+        if (_wildcardTemplates.Count == 0)
+            return bucket;
+
+        return MergeSorted(bucket, _wildcardTemplates);
+    }
+
+    private static IEnumerable<AddonTemplate> MergeSorted(
+        List<AddonTemplate> left,
+        List<AddonTemplate> right)
+    {
+        var i = 0;
+        var j = 0;
+
+        while (i < left.Count && j < right.Count)
+        {
+            if (CompareTemplates(left[i], right[j]) <= 0)
+                yield return left[i++];
+            else
+                yield return right[j++];
+        }
+
+        while (i < left.Count)
+            yield return left[i++];
+
+        while (j < right.Count)
+            yield return right[j++];
     }
 
     private static int CompareTemplates(AddonTemplate left, AddonTemplate right)
@@ -182,25 +491,16 @@ internal sealed class AddonIndex
 
         writer.Write(_templates.Count);
         foreach (var template in _templates)
+            WriteTemplate(writer, template);
+
+        writer.Write(_parameterizedExact.Count);
+        foreach (var (key, list) in _parameterizedExact)
         {
-            writer.Write(template.Template);
-            writer.Write(template.Chinese);
-            writer.Write(template.MacroTemplate is not null);
-            if (template.MacroTemplate is not null)
-                writer.Write(template.MacroTemplate);
-
-            if (template.ParameterIndices is null)
-            {
-                writer.Write(-1);
-                continue;
-            }
-
-            writer.Write(template.ParameterIndices.Length);
-            foreach (var index in template.ParameterIndices)
-                writer.Write(index);
+            writer.Write(key);
+            writer.Write(list.Count);
+            foreach (var template in list)
+                WriteTemplate(writer, template);
         }
-
-        IndexCacheFormat.WriteStringSet(writer, _templateKeys);
     }
 
     public void ReadFrom(BinaryReader reader)
@@ -210,27 +510,66 @@ internal sealed class AddonIndex
         var count = reader.ReadInt32();
         for (var i = 0; i < count; i++)
         {
-            var template = reader.ReadString();
-            var chinese = reader.ReadString();
-            var macro = reader.ReadBoolean() ? reader.ReadString() : null;
-            var length = reader.ReadInt32();
-
-            int[]? indices = null;
-            if (length >= 0)
-            {
-                indices = new int[length];
-                for (var j = 0; j < length; j++)
-                    indices[j] = reader.ReadInt32();
-            }
-
-            _templates.Add(new AddonTemplate(template, chinese, indices, macro));
+            var template = ReadTemplate(reader);
+            _templates.Add(template);
+            _templateKeys.Add((template.Template, template.Chinese));
         }
 
-        IndexCacheFormat.ReadStringSet(reader, _templateKeys);
+        var exactCount = reader.ReadInt32();
+        for (var i = 0; i < exactCount; i++)
+        {
+            var key = reader.ReadString();
+            var listCount = reader.ReadInt32();
+            var list = new List<AddonTemplate>(listCount);
+            for (var j = 0; j < listCount; j++)
+                list.Add(ReadTemplate(reader));
+
+            _parameterizedExact[key] = list;
+        }
+
+        RebuildBuckets();
+    }
+
+    private static void WriteTemplate(BinaryWriter writer, AddonTemplate template)
+    {
+        writer.Write(template.Template);
+        writer.Write(template.Chinese);
+        writer.Write(template.MacroTemplate is not null);
+        if (template.MacroTemplate is not null)
+            writer.Write(template.MacroTemplate);
+
+        if (template.ParameterIndices is null)
+        {
+            writer.Write(-1);
+            return;
+        }
+
+        writer.Write(template.ParameterIndices.Length);
+        foreach (var index in template.ParameterIndices)
+            writer.Write(index);
+    }
+
+    private static AddonTemplate ReadTemplate(BinaryReader reader)
+    {
+        var template = reader.ReadString();
+        var chinese = reader.ReadString();
+        var macro = reader.ReadBoolean() ? reader.ReadString() : null;
+        var length = reader.ReadInt32();
+
+        int[]? indices = null;
+        if (length >= 0)
+        {
+            indices = new int[length];
+            for (var j = 0; j < length; j++)
+                indices[j] = reader.ReadInt32();
+        }
+
+        return CreateTemplate(template, chinese, indices, macro);
     }
 
     private readonly record struct AddonTemplate(
         string Template,
+        string[] Parts,
         string Chinese,
         int[]? ParameterIndices,
         string? MacroTemplate);

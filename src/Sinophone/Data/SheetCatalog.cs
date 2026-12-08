@@ -112,6 +112,8 @@ public static class SheetCatalog
 
         Add<DefaultTalk>(dataManager, descriptors, "DefaultTalk", "Text", false,
             static row => ExtractCollection(row.Text));
+        Add<Warp>(dataManager, descriptors, "Warp", "Name", false,
+            static row => ExtractSingle(row.Name));
         Add<Warp>(dataManager, descriptors, "Warp", "Question", false,
             static row => ExtractSingle(row.Question));
         Add<Balloon>(dataManager, descriptors, "Balloon", "Dialogue", false,
@@ -180,6 +182,41 @@ public static class SheetCatalog
             static row => ExtractSingle(row.Text),
             static row => row.Text);
 
+        // Selection dialog menu and warp sheets. Indexed after DefaultTalk and Addon so
+        // canonical dialogue and UI labels keep priority on any shared short text.
+        Add<WarpLogic>(dataManager, descriptors, "WarpLogic", "Question", false,
+            static row => ExtractSingle(row.Question));
+        Add<WarpLogic>(dataManager, descriptors, "WarpLogic", "ResponseYes", false,
+            static row => ExtractSingle(row.ResponseYes));
+        Add<WarpLogic>(dataManager, descriptors, "WarpLogic", "ResponseNo", false,
+            static row => ExtractSingle(row.ResponseNo));
+        Add<CustomTalk>(dataManager, descriptors, "CustomTalk", "MainOption", false,
+            static row => ExtractSingle(row.MainOption));
+        Add<CustomTalk>(dataManager, descriptors, "CustomTalk", "SubOption", false,
+            static row => ExtractSingle(row.SubOption));
+        Add<TopicSelect>(dataManager, descriptors, "TopicSelect", "Name", false,
+            static row => ExtractSingle(row.Name));
+        Add<SpecialShop>(dataManager, descriptors, "SpecialShop", "Name", false,
+            static row => ExtractSingle(row.Name));
+        Add<GilShop>(dataManager, descriptors, "GilShop", "Name", false,
+            static row => ExtractSingle(row.Name));
+        Add<InclusionShopCategory>(dataManager, descriptors, "InclusionShopCategory", "Name", false,
+            static row => ExtractSingle(row.Name));
+        Add<CollectablesShop>(dataManager, descriptors, "CollectablesShop", "Name", false,
+            static row => ExtractSingle(row.Name));
+        Add<FccShop>(dataManager, descriptors, "FccShop", "Name", false,
+            static row => ExtractSingle(row.Name));
+        Add<DisposalShop>(dataManager, descriptors, "DisposalShop", "ShopName", false,
+            static row => ExtractSingle(row.ShopName));
+        Add<PointMenu>(dataManager, descriptors, "PointMenu", "Unknown0", false,
+            static row => ExtractSingle(row.Unknown0));
+        Add<PointMenuString>(dataManager, descriptors, "PointMenuString", "Unknown0", false,
+            static row => ExtractSingle(row.Unknown0));
+        Add<HalloweenNpcSelect>(dataManager, descriptors, "HalloweenNpcSelect", "Description", false,
+            static row => ExtractSingle(row.Description));
+        Add<ChocoboTaxiStand>(dataManager, descriptors, "ChocoboTaxiStand", "PlaceName", false,
+            static row => ExtractSingle(row.PlaceName));
+
         Add<MKDLore>(dataManager, descriptors, "MKDLore", "Name", true,
             static row => ExtractSingle(row.Name));
         Add<MKDLore>(dataManager, descriptors, "MKDLore", "Description", false,
@@ -197,6 +234,24 @@ public static class SheetCatalog
             static row => ExtractSingle(row.Name));
         Add<EventItem>(dataManager, descriptors, "EventItem", "Singular", true,
             static row => ExtractSingle(row.Singular));
+
+        // Entity names referenced by selection options (Aethernet, quests, duties) and Addon
+        // <Sheet(...)/> macros. Indexed after NPC/item sheets so existing nameplate and item names
+        // keep priority on any collision.
+        Add<PlaceName>(dataManager, descriptors, "PlaceName", "Name", true,
+            static row => ExtractSingle(row.Name));
+        Add<ClassJob>(dataManager, descriptors, "ClassJob", "Name", true,
+            static row => ExtractSingle(row.Name));
+        Add<ContentFinderCondition>(dataManager, descriptors, "ContentFinderCondition", "Name", true,
+            static row => ExtractSingle(row.Name));
+        Add<Quest>(dataManager, descriptors, "Quest", "Name", true,
+            static row => ExtractSingle(row.Name));
+        Add<GrandCompany>(dataManager, descriptors, "GrandCompany", "Name", true,
+            static row => ExtractSingle(row.Name));
+        Add<FCAuthority>(dataManager, descriptors, "FCAuthority", "Name", true,
+            static row => ExtractSingle(row.Name));
+        Add<GcArmyExpedition>(dataManager, descriptors, "GcArmyExpedition", "Name", true,
+            static row => ExtractSingle(row.Name));
 
         return descriptors;
     }

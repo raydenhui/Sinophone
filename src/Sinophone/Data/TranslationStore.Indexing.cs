@@ -56,11 +56,14 @@ public sealed partial class TranslationStore
 
                 for (var i = 0; i < slotCount; i++)
                 {
-                    var display = PrepareDisplay(chineseSlots[i]);
+                    var rawChinese = chineseSlots[i];
+                    var isParameterizedAddon = isAddon && !isNameSheet && AddonIndex.HasRuntimeParameters(rawChinese);
+
+                    var display = isParameterizedAddon ? rawChinese : PrepareDisplay(rawChinese);
                     if (display.Length == 0)
                         continue;
 
-                    RegisterStyle(display, chineseSlots[i]);
+                    RegisterStyle(display, rawChinese);
 
                     if (isNameSheet)
                         _names.AddRow(descriptor.Name, rowId, display);
@@ -68,12 +71,30 @@ public sealed partial class TranslationStore
                     if (rowSlots is not null && string.IsNullOrEmpty(rowSlots[i]))
                         rowSlots[i] = display;
 
+                    var macroTemplate = isAddon ? MacroTemplateFor(artifact, rowId) : null;
                     var variants = englishSlots[i];
                     for (var v = 0; v < variants.Count; v++)
                     {
                         var key = MacroNormalizer.NormalizeKey(variants[v]);
                         if (key.Length == 0)
                             continue;
+
+                        if (isParameterizedAddon)
+                        {
+                            // Keep parameterized Addon rows raw in the Addon index instead of
+                            // storing a pre-stripped string with missing numbers or names.
+                            _addon.AddParameterizedExact(
+                                key,
+                                rawChinese,
+                                extracted.ParameterTemplate?.ParameterIndices,
+                                macroTemplate);
+
+                            if (extracted.ParameterTemplate is { } parameterTemplate)
+                                _addon.AddParameterized(parameterTemplate, rawChinese, macroTemplate);
+
+                            _addon.AddPromptVariants(variants[v], rawChinese, macroTemplate);
+                            continue;
+                        }
 
                         var result = isNameSheet
                             ? _names.AddText(key, display)
@@ -104,12 +125,10 @@ public sealed partial class TranslationStore
 
                             if (extracted.ParameterTemplate is { } parameterTemplate)
                             {
-                                // "Enter ?" is only 7 literal characters and would match
-                                // unrelated prompts such as "Enter the estate hall?".
                                 _addon.AddParameterized(
                                     parameterTemplate,
-                                    chineseSlots[i],
-                                    MacroTemplateFor(artifact, rowId));
+                                    rawChinese,
+                                    macroTemplate);
                             }
                         }
 
@@ -117,8 +136,8 @@ public sealed partial class TranslationStore
                         {
                             _addon.AddPromptVariants(
                                 variants[v],
-                                chineseSlots[i],
-                                MacroTemplateFor(artifact, rowId));
+                                rawChinese,
+                                macroTemplate);
                         }
                     }
                 }

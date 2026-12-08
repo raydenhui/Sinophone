@@ -23,7 +23,7 @@ public sealed partial class TranslationStore
     /// threw the cache away after every plugin update and every dev reload, and a full reindex
     /// costs about 20 seconds.
     /// </remarks>
-    public const int IndexFormatVersion = 14;
+    public const int IndexFormatVersion = 15;
 
     private readonly DialogueTextIndex _dialogue = new();
     private readonly NameIndex _names = new();
@@ -435,7 +435,7 @@ public sealed partial class TranslationStore
         return suffix >= 12;
     }
 
-    private bool TryGetDialogueById(
+    internal bool TryGetDialogueById(
         string? englishText,
         in DialogueContext context,
         out string chineseText,
@@ -616,7 +616,7 @@ public sealed partial class TranslationStore
                 return false;
             }
 
-            if (!TryResolveDisplay(slots[row.Slot], out chineseText))
+            if (!TryResolveRowSlotDisplay(row.Sheet, slots[row.Slot], out chineseText))
                 return false;
 
             trace?.Step("id.sheetRow", "hit", $"{row.Sheet} row {row.RowId} slot {row.Slot}");
@@ -627,7 +627,7 @@ public sealed partial class TranslationStore
 
         if (TrySelectRowSlot(row, englishText, slots, out var selected, out var compared, trace))
         {
-            if (!TryResolveDisplay(slots[selected], out chineseText))
+            if (!TryResolveRowSlotDisplay(row.Sheet, slots[selected], out chineseText))
                 return false;
 
             if (trace is not null)
@@ -679,7 +679,7 @@ public sealed partial class TranslationStore
             return false;
         }
 
-        if (!TryResolveDisplay(slots[onlySlot], out chineseText))
+        if (!TryResolveRowSlotDisplay(row.Sheet, slots[onlySlot], out chineseText))
             return false;
 
         trace?.Step("id.sheetRow", "only-slot", $"{row.Sheet} row {row.RowId} slot {onlySlot}", approximate: true);
@@ -851,6 +851,28 @@ public sealed partial class TranslationStore
         return _addon.TryGetText(key, trace, out chineseText, out captures, out parameterIndices, out macroTemplate);
     }
 
+    /// <summary>
+    /// Tries exact parameterized Addon rows and every matching Addon template in specificity order,
+    /// returning the first candidate that <paramref name="resolve"/> turns into a complete Chinese
+    /// string.
+    /// </summary>
+    internal bool TryResolveAddonText(
+        string? englishText,
+        Func<string, string[], int[]?, string?, string?> resolve,
+        out string resolved,
+        FailureTrace? trace = null)
+    {
+        var key = MacroNormalizer.NormalizeKey(englishText);
+        if (key.Length == 0)
+        {
+            resolved = string.Empty;
+            trace?.Step("addon.template", "empty");
+            return false;
+        }
+
+        return _addon.TryResolveText(key, trace, resolve, out resolved);
+    }
+
     /// <summary>True when the stored line carried UI text colors.</summary>
     public bool TryGetStyle(string? displayText, out UiTextStyle style)
     {
@@ -949,6 +971,18 @@ public sealed partial class TranslationStore
     /// parameter can resolve to nothing when no character name is available. Reporting it as
     /// a hit would blank the overlay instead of leaving the English line up.
     /// </summary>
+    private bool TryResolveRowSlotDisplay(string sheet, string stored, out string display)
+    {
+        if (string.Equals(sheet, "Addon", StringComparison.Ordinal)
+            && AddonIndex.HasRuntimeParameters(stored))
+        {
+            display = ResolveSheetMacros(stored);
+            return display.Length > 0;
+        }
+
+        return TryResolveDisplay(stored, out display);
+    }
+
     private bool TryResolveDisplay(string stored, out string display)
     {
         display = ResolveDisplay(stored);
