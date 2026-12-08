@@ -15,10 +15,9 @@ These runs are useful:
 - **With a Chinese font installed.** The in-game Chinese is readable. See the README font setup
   section.
 - **With the Sinophone CJK pack.** In **Game font**, click **Download Sinophone CJK
-  font**, then restart. The result should match the font-mod run, including window titles and
+  font**, then click **Apply & reload font**. The result should match the font-mod run, including window titles and
   tabs.
-- **With an added font pack.** Add a `.ttmp2` in **Game font**, select it, and
-  restart; the result should match the font-mod run.
+- **With an added font pack.** Add a `.ttmp2` in **Game font**, select it, and click **Apply & reload font**; the result should match the font-mod run.
 
 ## Before a bubble run
 
@@ -36,19 +35,19 @@ and write down which build was running when a row failed.
 | Font pack on, then enter a new zone | The loading screen clears; the font stays |
 | Font pack off while Penumbra replaces the font | Penumbra's font draws; the plugin does not touch the file reader |
 | The settings sidebar | It lists **General**, **Components**, **Game font**, **Appearance**, **Data**, **Logs**, and **Status**, and none is a long empty column |
-| Click **Download Sinophone CJK font** | The pack downloads with its license, joins the list, the first pack is selected, and the status says a restart applies it |
-| Add a `.ttmp2` with **Add a .ttmp2 font pack** | The pack joins the list, the first add is selected, and the status says a restart applies it |
+| Click **Download Sinophone CJK font** | The pack downloads with its license, joins the list, the first pack is selected, and **Apply & reload font** appears; clicking it hot-reloads the game font without a restart and hides the button |
+| Add a `.ttmp2` with **Add a .ttmp2 font pack** | The pack joins the list, the first add is selected, and **Apply & reload font** appears; clicking it applies live without a restart |
 | Add a second pack | Both are listed; the active one does not change |
-| Select the other pack | The selection moves and the status names it, with a restart needed |
+| Select the other pack | **Apply & reload font** appears; switching back to the active pack hides the button again; clicking **Apply & reload font** switches the font live |
 | Delete the downloaded `.ttmp2`, then restart the game | The font still applies: the plugin keeps its own copy under the plugin folder |
-| Select **Use the game's original font**, then restart | The stock font comes back; the added packs stay in the list |
-| Remove a pack | It leaves the list; removing the active one selects the original font |
+| Select **Use the game's original font**, then click **Apply & reload font** | The stock font comes back live without a restart; the added packs stay in the list |
+| Remove a pack | It leaves the list immediately; if it was served during the session, disk cleanup is deferred until plugin unload; removing the active one selects the original font and shows **Apply & reload font** |
 | A pack missing one file | The pack is refused; the status names the missing file; the stock font does not change |
 | A pack for the Chinese client (`chnaxis_*`, `font_chn_*`) | The pack is refused; the status asks for a global-client pack or the built-in Sinophone CJK font |
 | A plugin config folder whose path is too long for the game | The pack is refused with the path-length message |
 | Penumbra with a font mod active, font pack on | Penumbra's font wins once it loads. The early load can miss Penumbra's IPC, so the built-in status may still say Active (known limit) |
-| Turn the plugin off while a line is open | The status asks for a restart; the stock font comes back after the next game start |
-| Reload the dev plugin while in the world | The status asks for a restart and the game font does not change mid-session |
+| Turn the plugin off while a line is open | The status notes the plugin is disabled; clicking **Apply & reload font** (or restarting) restores the stock font |
+| Reload the dev plugin while in the world | The live font atlas stays untouched until the user clicks **Apply & reload font** |
 | Unload the plugin with the font pack on | The game keeps the font it already loaded until the next start |
 | Talk to an NPC with a short line | Chinese in the dialogue box, no overlay above it |
 | Talk to an NPC with a long line | Text wraps inside the box, nothing clipped |

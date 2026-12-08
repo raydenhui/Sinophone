@@ -552,12 +552,13 @@ through `FontPackStore`. No font data is embedded in the plugin.
    checks the extracted text tables (skipping the five digit-only tables `jupiter_45`, `jupiter_90`,
    and `meidinger_16/20/40`) and warns in **Game font** and the log when a selected pack leaves
    in-game text families Latin-only.
-3. **Apply and hot-reload.** Selecting a pack in-game records `ActiveFontPack` and surfaces
-   **Apply & reload font** in **Game font** (and inside the setup wizard). Clicking apply installs
+3. **Apply and hot-reload.** Selecting a pack in-game records `ActiveFontPack` and shows
+   **Apply & reload font** in **Game font** (and inside the setup wizard) only when the selection
+   differs from the active font (hiding it again if reverted back). Clicking apply installs
    persistent hooks (if not already installed at startup), registers the pack into the append-only
    session `FontRedirectRegistry`, swaps the active game-path routing table atomically, and invokes
    `AtkModule` vtable slot `43` (`ReloadFonts(false, true)`) on `IFramework.RunOnFrameworkThread`
-   once `AtkModule.IsUIReady()` holds and Penumbra is inactive. Reverting to the original font clears
+   once `AtkModule.IsUIReady()` holds and Penumbra is absent. Reverting to the original font clears
    active routes and triggers reload without unhooking `FileThread` readers mid-session, and deleting
    a pack already served in the session is deferred until plugin unload. Startup still installs
    hooks before the client enters the world (`LoadRequiredState: 2`), while a dev reload skips auto-reloading
