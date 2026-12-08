@@ -527,7 +527,8 @@ have their own top-level navigation entries in the sidebar alongside **General**
   pack's files into `<plugin config>/fontPacks/<id>` and records the pack's manifest name. The
   downloaded `.ttmp2` can then be deleted; nothing reads it again. Packs live in that folder and the
   settings list them; one is selected at a time, or **Use the game's original font**. A new
-  selection takes effect on the next game start. `FontPackExtractor` does the copying; the pack
+  selection takes effect right away when you click **Apply & reload font** (shown only when the
+  selection differs from the active font), or on the next game start. `FontPackExtractor` does the copying; the pack
   itself is only read. The plugin ships no font data. A `.ttmp2` keeps its files in `TTMPD.mpd`,
   which is an SqPack block container: each manifest entry points at a file header and its compressed
   blocks, so the extractor decompresses it with `Lumina.Data.SqPackStream` instead of copying the
@@ -559,11 +560,17 @@ have their own top-level navigation entries in the sidebar alongside **General**
 - The plugin manifest loads the plugin at Dalamud's earliest stage and synchronously
   (`LoadRequiredState: 2`, `LoadSync: true`), like Penumbra and other file replacers. At the default
   stage the game has already read its fonts, so the hooks would arrive too late.
-- Selecting a pack in-game only records the choice and checks that the pack folder is present; the
-  game applies it on the next start. Reloading CJK fonts mid-session crashes in the game's own font
-  builder, and the game reads its startup fonts before the plugin could ask for a reload. A dev
-  reload that happens **in the world** therefore installs no hooks at all; the status asks for a
-  restart instead of swapping files under an atlas that is already loaded.
+- Selecting a pack (or **Use the game's original font**) records `ActiveFontPack` and shows **Apply
+  & reload font** in **Game font** (and in the first-run wizard) only when the selection differs
+  from the active font (`FontReloadPolicy.HasPendingChange`). Clicking **Apply & reload font**
+  installs the five file/texture hooks persistently (if not already installed at startup), registers
+  the pack in the append-only session `FontRedirectRegistry`, swaps the active game-path map
+  atomically, and dispatches `AtkModule` vtable slot `43` (`ReloadFonts(false, true)`) on
+  `IFramework.RunOnFrameworkThread` once `AtkModule.IsUIReady()` holds and Penumbra is absent.
+  Reverting to the original font clears active routes and reloads without unhooking `FileThread`
+  readers mid-session. Deleting a pack served during the session hides it and defers disk cleanup
+  until `Dispose()`. A dev reload that happens **in the world** skips auto-reloading the live atlas
+  and waits until the user clicks **Apply & reload font**.
 - At apply time the service asks Penumbra over IPC (`ResolvePlayerPath`, then
   `ResolveDefaultPath`) whether a font mod already resolves any of the paths. If it does, the
   built-in font stays off. A descriptor another plugin already redirected is left alone. The early
@@ -753,7 +760,7 @@ Two files hold the same configured sheet list: `SheetCatalog.Create` and `RawExd
 
 The native UI pipeline lives in `src/Sinophone.Native`, a plain `net10.0` library with no Dalamud dependencies. It parses EXH schemas and EXD pages, patches raw string columns, builds bilingual pages (`ExdPageBuilder.BuildBilingualFromRaw`), performs cross-patch string porting (`ExdPageBuilder.PatchFromRawStrings`), and manages a shared page pool (`NativePagePool`).
 
-`src/Sinophone/NativeUi` is the product layer. `NativePageService` prepares enabled sheets from `NativeRawDataStore`, serves them through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source version, fallback version/flag, conversion, client language, and enabled rules. On runtime route changes, `NativePageService` flushes affected unpinned lazy-loaded (`RingBuffer`) sheet caches through `ExdCacheReloader` / `ExdCacheFlushPolicy` and raises `RoutesApplied` to refresh plugin-managed handlers. When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See [docs/native-ui-alpha.md](native-ui-alpha.md) for details.
+`src/Sinophone/NativeUi` is the product layer. `NativePageService` prepares enabled sheets from `NativeRawDataStore`, serves them through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source version, fallback version/flag, conversion, client language, and enabled rules. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist, while **Rebuild cache** clears and rebuilds the pool). On runtime route changes, `NativePageService` swaps routes via `GameFileRedirectResolver`, flushes affected unpinned lazy-loaded (`RingBuffer`) sheet caches through `ExdCacheReloader` / `ExdCacheFlushPolicy`, and raises `RoutesApplied` to refresh plugin-managed handlers; `HashTable`-backed sheets loaded at startup still require a game restart (`ExdModule::ChangeLanguage` crashes mid-world; see [docs/clientstructs.md](clientstructs.md)). When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See [docs/native-ui-alpha.md](native-ui-alpha.md) for details.
 
 `src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 16 surfaces across 3
 categories (`StoryDialogue`, `NamesWorld`, `UiSystems`), including separate **Action & status names**

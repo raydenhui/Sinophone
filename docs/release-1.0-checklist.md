@@ -86,14 +86,17 @@ installed raw source before using them as a gate.
 - [x] First-run setup: a 5-step wizard (language, font choice, source, preset, summary) with four
       presets; the user picks one. The wizard shows a live font preview but does not run an
       automatic font probe.
-- [x] Restart notice appears only when a surface switches into or out of game pages, not for text
-      or overlay changes.
+- [x] Game-page edits stage behind **Apply game pages** (shown only when pending changes exist),
+      flushing lazy-loaded `RingBuffer` sheets live while keeping the restart notice for
+      startup-loaded `HashTable` sheets; text and overlay changes apply without it.
 - [ ] Overlay: position, lock, click-through, width, font size, custom font path, per-component
       appearance overrides.
 - [ ] Game font: download the unified Sinophone CJK pack, add a `.ttmp2`, list/select/remove packs,
-      select the game's original font, and restart to apply. The downloaded pack carries its SIL
-      OFL license and is designed to cover window titles and tabs; #306 records the in-game check.
-      With the original font selected the plugin installs no hooks.
+      select the game's original font, and apply live with **Apply & reload font** (no restart
+      required; button hides when the selection matches the active font, and removing a served pack
+      defers disk cleanup until unload). The downloaded pack carries its SIL OFL license and is
+      designed to cover window titles and tabs; #306 records the in-game check. With the original
+      font selected and applied, active routes clear without unhooking `FileThread` readers mid-session.
 - [ ] Data: variant, fallback, conversion, auto-update, manual update, and a status readout.
 - [ ] Logs: one group per component, plus diagnostics; hidden groups cost nothing.
 - [ ] Fresh-install audit: what a new player sees with no Chinese font, and with one. The defaults

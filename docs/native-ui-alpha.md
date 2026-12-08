@@ -139,14 +139,21 @@ the cache key, so switching it rebuilds the cache.
 ## Cache and restart
 
 Native pages must be ready before the game asks for them. The plugin prepares the cache while the
-game is running, then asks for a restart. Startup only reads prepared files.
+game is running, and startup reads prepared files via the persistent `GameFileRedirectHook` and
+lock-free `GameFileRedirectResolver`.
 
 The cache key covers the game data version, variant, raw source version (and fallback raw version),
 page format, conversion, client language, and the enabled component set. Prepared `.exd` files live in a shared per-environment pool (`NativePagePool` under
 `native/pages/p_<hash>/z` and `.../b`, indexed by `pool.json`), with lightweight route manifests in
-`configs/`. Switching components or toggling **Use native pages** reuses already-built sheets from
-the pool and builds only newly enabled sheets instead of rebuilding everything from scratch. Pressing
-**Prepare pages** explicitly clears and rebuilds the active environment pool.
+`configs/`. Switching components or toggling **Use native pages** stages pending changes behind
+**Apply game pages** (shown only when pending changes exist, and hidden again if reverted back).
+Clicking **Apply game pages** reuses already-built sheets from the pool, builds only newly enabled
+sheets, swaps active routes atomically, flushes affected unpinned lazy-loaded (`RingBuffer`) EXD
+sheet caches via `ExdCacheReloader`, and raises `RoutesApplied` so plugin-managed handlers refresh.
+Startup-loaded `HashTable` sheets (`Addon`, `Action`, `ENpcResident`, `PlaceName`, `Quest`, etc.)
+still require a game restart (`ExdModule::ChangeLanguage` crashes mid-world; see
+[docs/clientstructs.md](clientstructs.md)). Pressing **Rebuild cache** explicitly clears and
+rebuilds the active environment pool.
 
 The product cache is in `NativePageService` under `native/pages`. The development probe uses a
 separate directory under `native/probe`, so a probe never changes a user's display.
@@ -192,7 +199,7 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
 - Existing handlers check `NativeUiPolicy.Claims`. When the native page is serving, the handler
   stops, so one line is never written twice. A missing raw source or a failed preparation leaves
   `NativeUiRuntime.Serving` false and the old handler keeps working.
-- The **Components** section has the game-pages bar (master switch, Prepare/Clear buttons, status)
+- The **Components** section has the game-pages bar (master switch, **Apply game pages** when pending, **Rebuild cache**, **Clear prepared pages**, status)
   and the per-surface mode and **Show English** table; the **Testing** section has the
   `Replace every sheet` override; the **Data** section holds the raw EXD source downloads and
   technical paths.
@@ -212,7 +219,7 @@ The alpha still has deliberate gaps:
 - The data workflow publishes the ixion manifest on the `data` release. `NativeRawDataStore`
   downloads the CN/TC archives into `native/raw`; the **Data** section also has a download button.
   There is no native pack.
-- The page cache is prepared ahead of time; a page the game already read needs a restart.
+- The page cache is prepared ahead of time; clicking **Apply game pages** flushes unpinned lazy-loaded `RingBuffer` sheets live, while startup-loaded `HashTable` sheets still need a restart.
 - ULD/layout work is not done. A long Chinese line can overflow a window laid out for English.
 - A sheet absent from the CN/TC dump or a macro the converter does not know stays English.
 
@@ -264,8 +271,9 @@ is available in the developer **Testing → Native page** sub-tab. Legacy `Auto`
 `PageSensitiveSheets` fields remain in `Configuration` for version-5 migration compatibility.
 
 `NativeUiPolicy.ModeFor` is the runtime decision, and the page service asks `PageRequested` before
-preparing a rule. When `PageAllSheets` is on, it overrides every per-surface mode. The restart
-notice appears only when settings switch a surface into or out of game pages. The first-run window
+preparing a rule. When `PageAllSheets` is on, it overrides every per-surface mode. Pending game-page
+edits show **Apply game pages** and a notice when settings switch a surface into or out of game
+pages, while startup-loaded `HashTable` sheets still note that a restart refreshes cached sheets. The first-run window
 applies one of the four presets; `/sinophone setup` and the General-section button reopen it.
 
 ## Phase A gate (historical)
@@ -321,10 +329,15 @@ src/Sinophone/NativeUi/
   NativeRawDataStore.cs      downloads and opens ixion CN/TC SqPacks
   NativeRawPageSource.cs     reads sheets and string tables from raw SqPacks
   NativeSurfaceLookup.cs     compatible native lookup maps built from raw EXDs
-  NativePageService.cs       prepare, cache, serve, status
-  GameFileRedirectHook.cs    the game file reader redirect
+  NativePageService.cs       prepare, cache, serve, staged Apply, status
+  NativePageApplyState.cs    staged-apply state machine for pending page edits
+  GameFileRedirectHook.cs    persistent game file reader redirect
+  GameFileRedirectResolver.cs lock-free atomically swapped route table
+  ExdCacheFlushPolicy.cs     RingBuffer vs HashTable EXD cache flush rules
+  ExdCacheReloader.cs        framework-thread RingBuffer EXD cache reloader
 src/Sinophone/UI/ConfigWindow.NativeUi.cs      game-pages controls and details
 src/Sinophone/Diagnostics/NativePageProbe.cs   dev-only build and serve probe
+src/Sinophone/Diagnostics/ExdCacheProbe.cs     read-only EXD & font cache probe
 tests/Sinophone.Tests/Native*.cs               tests
 ```
 

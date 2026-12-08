@@ -13,7 +13,7 @@ Sinophone organizes 16 components into three groups in the **Components** tab:
 
 Each component can use one of three display modes (or pick from 4 quick presets):
 
-- **Full native**: replaces the game's own data pages for the widest coverage and speed. Needs a Chinese game font and a game restart.
+- **Full native**: replaces the game's own data pages for the widest coverage and speed. Needs a Chinese game font. Click **Apply game pages** to switch unloaded and lazy-loaded sheets right away; a game restart updates sheets already loaded at startup.
 - **Compatible native**: writes Chinese into the game's own windows on draw without modifying game data, so other plugins still read the original text. Needs a Chinese game font.
 - **Overlay**: draws Chinese in Sinophone's own windows using a Windows font. Needs no game font setup.
 
@@ -28,7 +28,7 @@ Sinophone is not in the official Dalamud plugin list. Add it as a custom reposit
 On first load, a setup wizard guides you through:
 
 1. **Settings language** (English, Traditional Chinese, Simplified Chinese, or Japanese).
-2. **Live game font check**, with one-click download of Sinophone's built-in Chinese font pack (or choose Overlay mode without changing game fonts).
+2. **Live game font check**, with one-click download and live hot-reload of Sinophone's built-in Chinese font pack (no restart needed; or choose Overlay mode without changing game fonts).
 3. **Chinese text source**: official Traditional Chinese (TC) or Simplified Chinese (CN), with optional fallback between the two and OpenCC conversion.
 4. **Display mode preset**: **Plugin-safe** (default), **Full Chinese**, **Story only**, or **Overlay only**.
 
@@ -45,15 +45,15 @@ Native modes write Chinese directly into the game's own windows. Because FFXIV's
 Sinophone includes a one-click built-in font pack built from [Source Han Sans](https://github.com/adobe-fonts/source-han-sans) (SIL Open Font License). It covers both Traditional and Simplified Chinese across all in-game fonts, including dialogue, window titles, tabs, names, tooltips, and the title screen.
 
 1. Download it during the first-run setup wizard, or run `/sinophone`, open **Game font**, and click **Download Sinophone CJK font**.
-2. Restart the game to apply it.
+2. Click **Apply & reload font** to load it right away — no game restart required.
 
-No mod manager is required. To switch back at any time, select **Use the game's original font** in **Game font** and restart.
+No mod manager is required. To switch back at any time, select **Use the game's original font** in **Game font** and click **Apply & reload font**.
 
 ### Using your own font pack or mod (optional)
 
 If you prefer a different `.ttmp2` Chinese font pack:
 
-- **Built-in loader**: run `/sinophone`, open **Game font**, click **Add a .ttmp2 font pack**, select it, and restart the game.
+- **Built-in loader**: run `/sinophone`, open **Game font**, click **Add a .ttmp2 font pack**, select it, and click **Apply & reload font** (no restart required).
 - **Penumbra or TexTools**: if you already use a Chinese font mod through [Penumbra](https://github.com/xivdev/Penumbra) or [TexTools](https://github.com/TexTools/FFXIV_TexTools_UI), keep Sinophone's built-in font set to **Use the game's original font**.
 
 ## Compatibility
@@ -61,7 +61,7 @@ If you prefer a different `.ttmp2` Chinese font pack:
 - **Overlay** and **Compatible native** (**Plugin-safe** preset) leave the game's data unchanged, so other Dalamud plugins still read the game's original text.
 - **Full native** (**Full Chinese** and **Story only** presets) replaces the game's sheet pages directly for full UI and story coverage. Other plugins that read those sheets will see Chinese text.
 
-You can switch presets or set modes per group or per component at any time in `/sinophone` → **Components**.
+You can switch presets or set modes per group or per component at any time in `/sinophone` → **Components**. When you change **Full native** page settings, click **Apply game pages** (shown when changes are pending) to apply unloaded and lazy-loaded sheets right away; restart the game to refresh sheets already loaded at startup.
 
 ## Game language support
 

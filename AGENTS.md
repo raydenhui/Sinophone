@@ -54,7 +54,7 @@ owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off (with
 overriding all component settings), and a handler must check `NativeUiPolicy.Claims` before
 stopping. The first-run window is a 5-step wizard (language, font choice, source, preset, summary)
 and applies one of four `ComponentPresets`: Full Chinese, Plugin-safe, Story only, or Overlay only;
-Plugin-safe is the default. With the General section's fallback variant on, `NativeRawDataStore`
+Plugin-safe is the default. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist), swapping routes via `GameFileRedirectResolver`, flushing unpinned lazy-loaded `RingBuffer` EXD caches (`ExdCacheReloader`), and notifying handlers via `RoutesApplied`; `HashTable` sheets loaded at startup still need a game restart (never call `ExdModule::ChangeLanguage` mid-world). With the General section's fallback variant on, `NativeRawDataStore`
 downloads both primary and fallback raw EXD archives, and `NativePageService` fills empty or
 non-Han cells from the fallback raw archive, converting fallback text to the selected script with
 OpenCC while leaving SeString macros untouched.
@@ -449,8 +449,14 @@ premature interface.
   since Dawntrail a texture from disk fails the game's resource state check; a missing signature
   refuses the pack. The manifest loads the plugin at Dalamud's earliest stage
   (`LoadRequiredState: 2`, `LoadSync: true`) so the hooks exist before the client reads its fonts.
-  The selection applies on the next game start; a mid-session font reload crashes in the game's font
-  builder, and a dev reload that happens in the world installs no hooks at all. The old single-path
+  Selecting a pack (or **Use the game's original font**) records `ActiveFontPack` and shows **Apply
+  & reload font** in **Game font** (and in the setup wizard) only when the selection differs from
+  the active font (`FontReloadPolicy.HasPendingChange`). Clicking apply installs the five
+  file/texture hooks persistently if needed, registers the pack in the append-only session
+  `FontRedirectRegistry`, swaps active routes atomically, and dispatches `AtkModule` vtable slot
+  `43` on `IFramework.RunOnFrameworkThread` once `AtkModule.IsUIReady()` holds and Penumbra is
+  absent. Deleting a served pack defers disk cleanup until plugin unload, and a dev reload in the
+  world skips auto-reloading the live atlas until the user clicks **Apply & reload font**. The old single-path
   setting is migrated into a pack folder once. It ships no font data in the DLL. The optional
   Sinophone CJK pack is built from Source Han Sans (SIL Open Font License) by `tools/fontpack`
   locally, not in CI, and published to the `font` release as `SinophoneCJK.zip`.
