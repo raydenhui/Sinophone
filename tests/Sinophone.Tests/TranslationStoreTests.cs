@@ -1442,7 +1442,7 @@ public class TranslationStoreTests
             ("TEXT_JOBPLD650_02573_ALDIS_000_052", "You bastard!", "你說什麼！"));
 
     [Fact]
-    public void TryGetAddonText_MatchesUnknownPlaceholder()
+    public void TryResolveAddonText_MatchesUnknownPlaceholder()
     {
         var descriptor = new FakeSheetDescriptor("Addon", "Text", false,
             new Dictionary<uint, string[]>
@@ -1463,19 +1463,21 @@ public class TranslationStoreTests
 
         Assert.NotNull(store);
         Assert.Equal(3, store.AddonTemplateCount);
-        Assert.True(store.TryGetAddonText(
+        Assert.True(store.TryResolveAddonText(
             "Duty calls. Commence battle for\n“Inform the Cold?”\n\nLevel: 90\nItem level: 665",
+            (ch, _, _, _) => ch,
             out var chinese));
         Assert.Contains("StringParameter(1)", chinese);
 
         // The game can omit the item-level line. The first-line template still matches.
-        Assert.True(store.TryGetAddonText(
+        Assert.True(store.TryResolveAddonText(
             "Duty calls. Commence battle for\n“In from the Cold”?\nLevel sync is in effect.\nLevel: 83",
+            (ch, _, _, _) => ch,
             out _));
     }
 
     [Fact]
-    public void TryGetAddonText_MatchesAddonRowWithBlankPlaceholders()
+    public void TryResolveAddonText_MatchesAddonRowWithBlankPlaceholders()
     {
         var descriptor = new FakeSheetDescriptor("Addon", "Text", false,
             new Dictionary<uint, string[]>
@@ -1497,14 +1499,15 @@ public class TranslationStoreTests
 
         Assert.NotNull(store);
         Assert.Equal(1, store.AddonTemplateCount);
-        Assert.True(store.TryGetAddonText(
+        Assert.True(store.TryResolveAddonText(
             "Prepare the bed with a bag of grade 3 Thanalan topsoil and a bag of voidrake seeds?",
+            (ch, _, _, _) => ch,
             out var chinese));
         Assert.Contains("Sheet(Item", chinese);
     }
 
     [Fact]
-    public void TryGetAddonText_PrefersTheTemplateWithMoreLiteralText()
+    public void TryResolveAddonText_PrefersTheTemplateWithMoreLiteralText()
     {
         // Addon row 3290 fills the seal/seals word with a conditional macro, so
         // its template matches row 11194's prompt too. The row that names the
@@ -1531,13 +1534,16 @@ public class TranslationStoreTests
             new FakePluginLog());
 
         Assert.NotNull(store);
-        Assert.True(store.TryGetAddonText("Exchange 1,820 MGC for the following item?", out var chinese));
+        Assert.True(store.TryResolveAddonText(
+            "Exchange 1,820 MGC for the following item?",
+            (ch, _, _, _) => ch,
+            out var chinese));
         Assert.Contains("换取以下道具吗", chinese, StringComparison.Ordinal);
         Assert.DoesNotContain("军票", chinese, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void TryGetAddonText_IgnoresTemplateWithNoLiteralText()
+    public void TryResolveAddonText_IgnoresTemplateWithNoLiteralText()
     {
         var descriptor = new FakeSheetDescriptor("Addon", "Text", false,
             new Dictionary<uint, string[]>
@@ -1558,7 +1564,10 @@ public class TranslationStoreTests
 
         Assert.NotNull(store);
         Assert.Equal(0, store.AddonTemplateCount);
-        Assert.False(store.TryGetAddonText("Settle down for a restful supper?", out _));
+        Assert.False(store.TryResolveAddonText(
+            "Settle down for a restful supper?",
+            (ch, _, _, _) => ch,
+            out _));
     }
 
     [Fact]
@@ -2347,8 +2356,9 @@ public class TranslationStoreTests
             Assert.True(cached.TryGetStyle(script, out var style));
             Assert.Equal((ushort)0x0223, style.ForegroundKey);
 
-            Assert.True(cached.TryGetAddonText(
+            Assert.True(cached.TryResolveAddonText(
                 "Duty calls. Commence battle for\n“Inform the Cold?”\n\nLevel: 90\nItem level: 665",
+                (ch, _, _, _) => ch,
                 out var addonText));
             Assert.Contains("StringParameter(1)", addonText);
         }
@@ -2859,12 +2869,21 @@ public class TranslationStoreTests
             {
                 [6413] = ["Prepare the bed with  and ?"],
             });
+        var itemDescriptor = new FakeSheetDescriptor("Item", "Name", true,
+            new Dictionary<uint, string[]>
+            {
+                [7764] = ["bag of grade 3 Thanalan topsoil"],
+                [15855] = ["bag of voidrake seeds"],
+            });
         var artifacts = Artifacts(
-            Artifact("CN", ("Addon", "Text", 6413,
-                "确定要将<Sheet(Item,IntegerParameter(2),0)/>种植在<Sheet(Item,IntegerParameter(1),0)/>中吗？")),
+            Artifact("CN",
+                ("Addon", "Text", 6413,
+                    "确定要将<Sheet(Item,IntegerParameter(2),0)/>种植在<Sheet(Item,IntegerParameter(1),0)/>中吗？"),
+                ("Item", "Name", 7764, "萨纳兰土壤G3"),
+                ("Item", "Name", 15855, "虚空蔓种子")),
             null);
         var store = TranslationStore.Load(
-            [descriptor], ChineseVariant.Simplified, false, artifacts, new FakePluginLog());
+            [descriptor, itemDescriptor], ChineseVariant.Simplified, false, artifacts, new FakePluginLog());
 
         Assert.NotNull(store);
         Assert.True(SelectionPromptText.TryTranslate(
@@ -2874,7 +2893,6 @@ public class TranslationStoreTests
             null,
             out var chinese,
             conversion: ChineseConversion.SimplifiedToTraditional));
-        Assert.Contains("確定要將", chinese);
-        Assert.Contains("種植", chinese);
+        Assert.Equal("確定要將虛空蔓種子種植在薩納蘭土壤G3中嗎？", chinese);
     }
 }

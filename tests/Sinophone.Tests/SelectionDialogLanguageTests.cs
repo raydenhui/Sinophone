@@ -1,6 +1,10 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using Dalamud.Game;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.Text.Evaluator;
+using Dalamud.Plugin.Services;
 using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Handlers;
@@ -141,24 +145,30 @@ public class SelectionDialogLanguageTests
     }
 
     [Fact]
-    public void BuildAddonLocals_PlacesNumbersAndStringsAtTheirIndex()
+    public void EvaluateAddonTemplate_PlacesNumbersAndStringsAtTheirIndex()
     {
-        var locals = SelectionPromptText.BuildAddonLocals(["5", "Wood"], [1, 2]);
+        var evaluator = new FakeSeStringEvaluator();
+        var evaluated = SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<num(lnum1)>:<string(lstr2)>", ["5", "Wood"], [1, 2]);
 
-        Assert.Equal(2, locals.Length);
-        Assert.False(locals[0].IsString);
-        Assert.Equal(5u, locals[0].UIntValue);
-        Assert.True(locals[1].IsString);
-        Assert.Equal("Wood", locals[1].StringValue.ExtractText());
+        Assert.NotNull(evaluated);
+        Assert.Equal(2, evaluator.LastLocals.Length);
+        Assert.False(evaluator.LastLocals[0].IsString);
+        Assert.Equal(5u, evaluator.LastLocals[0].UIntValue);
+        Assert.True(evaluator.LastLocals[1].IsString);
+        Assert.Equal("Wood", evaluator.LastLocals[1].StringValue.ExtractText());
     }
 
     [Fact]
-    public void BuildAddonLocals_StripsThousandsSeparators()
+    public void EvaluateAddonTemplate_StripsThousandsSeparators()
     {
-        var locals = SelectionPromptText.BuildAddonLocals(["2,000"], [1]);
+        var evaluator = new FakeSeStringEvaluator();
+        var evaluated = SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<num(lnum1)>", ["2,000"], [1]);
 
-        Assert.False(locals[0].IsString);
-        Assert.Equal(2000u, locals[0].UIntValue);
+        Assert.NotNull(evaluated);
+        Assert.False(evaluator.LastLocals[0].IsString);
+        Assert.Equal(2000u, evaluator.LastLocals[0].UIntValue);
     }
 
     [Fact]
@@ -166,7 +176,7 @@ public class SelectionDialogLanguageTests
         => Assert.Null(SelectionPromptText.EvaluateAddonTemplate(null, "<num(lnum1)>", ["5"], [1]));
 
     [Fact]
-    public void TryGetAddonText_ReturnsTheConvertedTemplate()
+    public void TryResolveAddonText_ReturnsTheConvertedTemplate()
     {
         const uint rowId = 11194;
         var descriptor = new FakeAddonDescriptor(
@@ -201,12 +211,62 @@ public class SelectionDialogLanguageTests
             new FakePluginLog());
 
         Assert.NotNull(store);
-        Assert.True(store.TryGetAddonText(
-            "Exchange 5 for the item", out _, out var captures, out var indices, out var macro));
-        Assert.Equal(["5"], captures);
-        Assert.NotNull(indices);
-        Assert.Equal([1], indices);
-        Assert.Equal("<num(lnum1)>", macro);
+        string[]? capturedValues = null;
+        int[]? capturedIndices = null;
+        string? capturedMacro = null;
+        Assert.True(store.TryResolveAddonText(
+            "Exchange 7 for the item",
+            (ch, captures, indices, macro) =>
+            {
+                capturedValues = captures;
+                capturedIndices = indices;
+                capturedMacro = macro;
+                return ch;
+            },
+            out _));
+        Assert.NotNull(capturedValues);
+        Assert.Equal(["7"], capturedValues);
+        Assert.NotNull(capturedIndices);
+        Assert.Equal([1], capturedIndices);
+        Assert.Equal("<num(lnum1)>", capturedMacro);
+    }
+
+    private sealed class FakeSeStringEvaluator : ISeStringEvaluator
+    {
+        public SeStringParameter[] LastLocals { get; private set; } = [];
+
+        public ReadOnlySeString Evaluate(
+            ReadOnlySeString seString,
+            Span<SeStringParameter> localParameters = default,
+            ClientLanguage? language = null)
+        {
+            LastLocals = localParameters.ToArray();
+            return new ReadOnlySeString("ok"u8.ToArray());
+        }
+
+        public ReadOnlySeString Evaluate(ReadOnlySeStringSpan seString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString EvaluateMacroString(string macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString EvaluateMacroString(ReadOnlySpan<byte> macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString EvaluateFromAddon(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString EvaluateFromLobby(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString EvaluateFromLogMessage(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public string EvaluateActStr(ActionKind actionKind, uint actionId, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public string EvaluateObjStr(ObjectKind objectKind, uint objectId, ClientLanguage? language = null)
+            => throw new NotImplementedException();
     }
 
     private sealed class FakeAddonDescriptor(

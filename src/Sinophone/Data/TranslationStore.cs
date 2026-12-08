@@ -821,61 +821,12 @@ public sealed partial class TranslationStore
     }
 
     /// <summary>
-    /// Resolves an Addon-sheet prompt that contains runtime placeholders.
-    /// </summary>
-    public bool TryGetAddonText(string? englishText, out string chineseText)
-        => TryGetAddonText(englishText, out chineseText, out _, out _);
-
-    public bool TryGetAddonText(
-        string? englishText,
-        out string chineseText,
-        out string[] captures)
-        => TryGetAddonText(englishText, out chineseText, out captures, out _);
-
-    /// <summary>
-    /// Resolves an Addon-sheet prompt and returns the captured values plus the
-    /// IntegerParameter / StringParameter indices that produced them.
-    /// </summary>
-    /// <summary>
     /// True when an Addon row in the data could hold this prompt: some template's literal prefix
     /// matches the start of the text. False means the dumps have no row for it at all, which is
     /// what a live client newer than the data looks like.
     /// </summary>
     public bool HasAddonPromptLike(string? englishText, int prefixLength = 8)
         => _addon.HasPromptLike(MacroNormalizer.NormalizeKey(englishText), prefixLength);
-
-    public bool TryGetAddonText(
-        string? englishText,
-        out string chineseText,
-        out string[] captures,
-        out int[]? parameterIndices)
-        => TryGetAddonText(englishText, out chineseText, out captures, out parameterIndices, out _);
-
-    /// <summary>
-    /// Resolves an Addon-sheet prompt and returns the converted Chinese macro string,
-    /// when the artifact carried one for that row.
-    /// </summary>
-    public bool TryGetAddonText(
-        string? englishText,
-        out string chineseText,
-        out string[] captures,
-        out int[]? parameterIndices,
-        out string? macroTemplate,
-        FailureTrace? trace = null)
-    {
-        var key = MacroNormalizer.NormalizeKey(englishText);
-        if (key.Length == 0)
-        {
-            chineseText = string.Empty;
-            captures = [];
-            parameterIndices = null;
-            macroTemplate = null;
-            trace?.Step("addon.template", "empty");
-            return false;
-        }
-
-        return _addon.TryGetText(key, trace, out chineseText, out captures, out parameterIndices, out macroTemplate);
-    }
 
     /// <summary>
     /// Tries exact parameterized Addon rows and every matching Addon template in specificity order,

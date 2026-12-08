@@ -864,17 +864,40 @@ public sealed class SelectionDialogHandler : IDisposable
 
         var label = store.TryGetAddonLabel(plain, out _);
         var dialogue = store.TryGetDialogue(text, in context, out _);
-        var template = store.TryGetAddonText(plain, out var chinese, out var captures, out var indices);
+        var entity = store.TryGetSelectionEntityName(plain, out _);
 
-        if (!template)
+        var matchedTemplates = 0;
+        var firstCaptureCount = 0;
+        var firstRawLength = 0;
+        var resolvedLength = 0;
+        var resolvedOk = store.TryResolveAddonText(
+            plain,
+            (addonText, captures, indices, _) =>
+            {
+                if (matchedTemplates == 0)
+                {
+                    firstCaptureCount = captures.Length;
+                    firstRawLength = addonText.Length;
+                }
+
+                matchedTemplates++;
+                var candidate = SelectionPromptText.ResolveAddonText(addonText, plain, captures, store, indices);
+                if (candidate.Length == 0)
+                    return null;
+
+                resolvedLength = candidate.Length;
+                return candidate;
+            },
+            out _);
+
+        if (matchedTemplates == 0)
         {
-            return $"label {label}, dialogue {dialogue}, template false, " +
+            return $"label {label}, dialogue {dialogue}, entity {entity}, template false, " +
                    $"{store.AddonTemplateCount:N0} templates, row like this: {store.HasAddonPromptLike(text)}";
         }
 
-        var resolved = SelectionPromptText.ResolveAddonText(chinese, plain, captures, store, indices);
-        return $"template true ({captures.Length} captures, {chinese.Length} chars), " +
-               $"resolved {resolved.Length} chars";
+        return $"template true ({matchedTemplates} matched, {firstCaptureCount} captures, {firstRawLength} chars), " +
+               $"resolved {(resolvedOk ? resolvedLength : 0)} chars";
     }
 
     /// <summary>

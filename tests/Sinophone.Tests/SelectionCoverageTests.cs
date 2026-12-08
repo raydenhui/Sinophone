@@ -124,8 +124,18 @@ public class SelectionCoverageTests
         index.AddParameterized(new AddonParameterTemplate($"Enter {Wildcard}", [-1]), "進入。", null);
 
         Assert.Equal(1, index.TemplateCount);
-        Assert.True(index.TryGetText("Discard Copper Ore?", null, out var chinese, out var captures, out _, out _));
+        string[]? captures = null;
+        Assert.True(index.TryResolveText(
+            "Discard Copper Ore?",
+            null,
+            (ch, cap, _, _) =>
+            {
+                captures = cap;
+                return ch;
+            },
+            out var chinese));
         Assert.Equal("確定要丟棄嗎？", chinese);
+        Assert.NotNull(captures);
         Assert.Equal(["Copper Ore"], captures);
     }
 
@@ -145,12 +155,12 @@ public class SelectionCoverageTests
             null);
 
         // Verify both before SortTemplates() and after SortTemplates().
-        Assert.True(index.TryGetText("Use copper ore right now please.", null, out var beforeSort, out _, out _, out _));
+        Assert.True(index.TryResolveText("Use copper ore right now please.", null, (ch, _, _, _) => ch, out var beforeSort));
         Assert.Equal("更具體", beforeSort);
 
         index.SortTemplates();
 
-        Assert.True(index.TryGetText("Use copper ore right now please.", null, out var chinese, out _, out _, out _));
+        Assert.True(index.TryResolveText("Use copper ore right now please.", null, (ch, _, _, _) => ch, out var chinese));
         Assert.Equal("更具體", chinese);
     }
 
@@ -182,8 +192,18 @@ public class SelectionCoverageTests
             out var exactResolved));
         Assert.Equal("鑲有1顆魔晶石", exactResolved);
 
-        Assert.True(restored.TryGetText("Teleport to Gridania?", null, out var tpl, out var captures, out _, out _));
+        string[]? captures = null;
+        Assert.True(restored.TryResolveText(
+            "Teleport to Gridania?",
+            null,
+            (ch, cap, _, _) =>
+            {
+                captures = cap;
+                return ch;
+            },
+            out var tpl));
         Assert.Contains("PlaceName", tpl);
+        Assert.NotNull(captures);
         Assert.Equal(["Gridania"], captures);
     }
 
@@ -582,15 +602,25 @@ public class SelectionCoverageTests
         var sw = Stopwatch.StartNew();
         for (var i = 0; i < 1000; i++)
         {
-            Assert.False(index.TryGetText($"Zebra unrelated option line {i}", null, out _, out _, out _, out _));
+            Assert.False(index.TryResolveText($"Zebra unrelated option line {i}", null, (ch, _, _, _) => ch, out _));
         }
 
         for (var i = 0; i < 500; i++)
         {
             var target = i % 2000;
             var prefix = (char)('A' + (target % 26));
-            Assert.True(index.TryGetText($"{prefix}ction prompt number {target}: Copper Ore?", null, out var zh, out var captures, out _, out _));
+            string[]? captures = null;
+            Assert.True(index.TryResolveText(
+                $"{prefix}ction prompt number {target}: Copper Ore?",
+                null,
+                (ch, cap, _, _) =>
+                {
+                    captures = cap;
+                    return ch;
+                },
+                out var zh));
             Assert.Equal($"動作提示{target}", zh);
+            Assert.NotNull(captures);
             Assert.Equal(["Copper Ore"], captures);
         }
 
@@ -1120,6 +1150,59 @@ public class SelectionCoverageTests
         Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 08-27-2026.", now: now));
         Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 2026/8/27.", now: now));
         Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 8/27/26.", now: now));
+    }
+
+    [Fact]
+    public void ResolveAddonText_SheetTagsRespectSwappedParameterOrderWithoutIndices()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["Item"] = new()
+                {
+                    ["1"] = new() { ["Name"] = ["薩納蘭土壤G3"] },
+                    ["2"] = new() { ["Name"] = ["虛空蔓種子"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("Item", "Name", true, new Dictionary<uint, string[]>
+                {
+                    [1] = ["bag of grade 3 Thanalan topsoil"],
+                    [2] = ["bag of voidrake seeds"],
+                }),
+            ]);
+
+        const string chinese =
+            "確定要將<Sheet(Item,IntegerParameter(2),0)/>種植在<Sheet(Item,IntegerParameter(1),0)/>中嗎？";
+        const string live =
+            "Prepare the bed with a bag of grade 3 Thanalan topsoil and a bag of voidrake seeds?";
+
+        var resolved = SelectionPromptText.ResolveAddonText(
+            chinese,
+            live,
+            captures: ["a bag of grade 3 Thanalan topsoil", "a bag of voidrake seeds"],
+            store: store,
+            parameterIndices: null);
+
+        Assert.Equal("確定要將虛空蔓種子種植在薩納蘭土壤G3中嗎？", resolved);
+    }
+
+    [Fact]
+    public void ResolveAddonText_PlainTextFastPath_CleansPuaWithoutParameterLookup()
+    {
+        Assert.Equal(
+            "確定要繼續嗎？",
+            SelectionPromptText.ResolveAddonText("確定\uE03C要繼續嗎？", "Proceed?"));
+    }
+
+    [Fact]
+    public void ConditionalText_NestedSwitchFallback_SelectsOuterCaseSafely()
+    {
+        const string text =
+            "<Switch(PlayerParameter(1))><Case(1)><Switch(PlayerParameter(2))><Case(1)>內層一</Case><Case(2)>內層二</Case></Switch></Case><Case(2)>外層二</Case></Switch>";
+
+        Assert.Equal("內層一", ConditionalText.Resolve(text, _ => null, _ => null));
     }
 
     private sealed class FakeSeStringEvaluator : ISeStringEvaluator

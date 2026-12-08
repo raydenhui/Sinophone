@@ -734,42 +734,6 @@ internal static class SelectionPromptText
     }
 
     /// <summary>
-    /// Places each captured value at the parameter index the Chinese row uses.
-    /// A value that is a whole number becomes a number, so <c>lnum</c> can read it;
-    /// anything else stays a string for <c>lstr</c>.
-    /// </summary>
-    internal static SeStringParameter[] BuildAddonLocals(
-        IReadOnlyList<string>? values,
-        IReadOnlyList<int>? indices)
-    {
-        var highest = 0;
-        if (indices is not null)
-        {
-            foreach (var index in indices)
-                highest = Math.Max(highest, index);
-        }
-
-        var locals = new SeStringParameter[highest];
-        if (indices is null || values is null)
-            return locals;
-
-        var count = Math.Min(indices.Count, values.Count);
-        for (var i = 0; i < count; i++)
-        {
-            var index = indices[i];
-            if (index <= 0 || index > locals.Length)
-                continue;
-
-            var value = values[i].Trim();
-            locals[index - 1] = TryParseUnsignedInteger(value, out var number)
-                ? new SeStringParameter(number)
-                : new SeStringParameter(value);
-        }
-
-        return locals;
-    }
-
-    /// <summary>
     /// Fills the parameters in an Addon-sheet prompt from the live English text.
     /// The sheet stores UNKNOWN where the game puts the quest name and levels.
     /// </summary>
@@ -781,12 +745,15 @@ internal static class SelectionPromptText
         IReadOnlyList<int>? parameterIndices = null,
         DateTime? now = null)
     {
+        if (!chinese.Contains('<') && !chinese.Contains("Parameter(", StringComparison.Ordinal))
+            return MacroNormalizer.CleanForDisplay(PrivateUseCharacter.Replace(chinese, string.Empty));
+
         var questName = QuotedText.Match(liveEnglish).Groups[1].Value;
         var level = EnglishLevel.Match(liveEnglish).Groups[1].Value;
         var itemLevel = EnglishItemLevel.Match(liveEnglish).Groups[1].Value;
 
         var consumedBySheet = new HashSet<int>();
-        var resolved = ResolveItemMacros(chinese, liveEnglish, captures, store);
+        var resolved = chinese;
         resolved = ResolveSheetNames(resolved, captures, parameterIndices, store, consumedBySheet);
 
         // A date or clock in the row is drawn from a SetTime macro. The game
@@ -906,8 +873,6 @@ internal static class SelectionPromptText
             for (var i = 0; i < numbersAndWords.Count; i++)
                 resolved = resolved.Replace($"IntegerParameter({i + 1})", numbersAndWords[i], StringComparison.Ordinal);
         }
-
-        resolved = Regex.Replace(resolved, @"IntegerParameter(\d+)", string.Empty);
 
         // If a required parameter could not be filled, do not show a broken
         // Chinese prompt. Leaving the original English is safer.
@@ -1395,23 +1360,36 @@ internal static class SelectionPromptText
             string? replacement = null;
 
             // Prefer a capture whose parameter index matches the IntegerParameter(n) inside this
-            // tag when that capture holds a name rather than a number.
+            // tag when that capture holds a name rather than a number. When parameterIndices is
+            // absent (e.g., blank-gap dump templates), try the 1-based positional capture first.
             var paramMatch = IntegerParamRef.Match(tag);
-            if (paramMatch.Success
-                && parameterIndices is not null
-                && int.TryParse(paramMatch.Groups[1].Value, out var wantedParam))
+            if (paramMatch.Success && int.TryParse(paramMatch.Groups[1].Value, out var wantedParam))
             {
-                var count = Math.Min(parameterIndices.Count, captures.Count);
-                for (var i = 0; i < count; i++)
+                if (parameterIndices is not null)
                 {
-                    if (used[i] || parameterIndices[i] != wantedParam)
-                        continue;
-
-                    if (TryLookupSheetName(store, sheetName, captures[i], out var mapped))
+                    var count = Math.Min(parameterIndices.Count, captures.Count);
+                    for (var i = 0; i < count; i++)
                     {
-                        used[i] = true;
+                        if (used[i] || parameterIndices[i] != wantedParam)
+                            continue;
+
+                        if (TryLookupSheetName(store, sheetName, captures[i], out var mapped))
+                        {
+                            used[i] = true;
+                            replacement = mapped;
+                            break;
+                        }
+                    }
+                }
+                else if (wantedParam > 0 && wantedParam <= captures.Count)
+                {
+                    var pos = wantedParam - 1;
+                    if (!used[pos]
+                        && !string.IsNullOrWhiteSpace(captures[pos])
+                        && TryLookupSheetName(store, sheetName, captures[pos], out var mapped))
+                    {
+                        used[pos] = true;
                         replacement = mapped;
-                        break;
                     }
                 }
             }
@@ -1542,7 +1520,13 @@ internal static class SelectionPromptText
 
         if (string.Equals(sheetName, "Addon", StringComparison.OrdinalIgnoreCase))
         {
-            return TryLookupAddonLabelVariants(store, rawCapture, cleaned, withoutArticle, singular, out translated);
+            return TryLookupVariants(
+                rawCapture,
+                cleaned,
+                withoutArticle,
+                singular,
+                (string candidate, out string text) => store.TryGetAddonLabel(candidate, out text),
+                out translated);
         }
 
         // When the requested sheet is indexed in the store, resolve ONLY within that sheet (and
@@ -1550,107 +1534,53 @@ internal static class SelectionPromptText
         // GrandCompany, ClassJob, or ContentFinderCondition.
         if (sheetName.Length > 0 && store.HasNameSheet(sheetName))
         {
-            return TryLookupInSheetVariants(store, sheetName, rawCapture, cleaned, withoutArticle, singular, out translated);
+            return TryLookupVariants(
+                rawCapture,
+                cleaned,
+                withoutArticle,
+                singular,
+                (string candidate, out string text) => store.TryGetNameInSheet(sheetName, candidate, out text),
+                out translated);
         }
 
         // Unindexed sheet (or minimal test store): fall back across selection entity names,
         // general names, and Addon labels.
-        return TryLookupGeneralNameVariants(store, rawCapture, cleaned, withoutArticle, singular, out translated);
+        return TryLookupVariants(
+            rawCapture,
+            cleaned,
+            withoutArticle,
+            singular,
+            (string candidate, out string text) =>
+                store.TryGetSelectionEntityName(candidate, out text)
+                || store.TryGetAddonLabel(candidate, out text),
+            out translated);
     }
 
-    private static bool TryLookupInSheetVariants(
-        TranslationStore store,
-        string sheetName,
+    private delegate bool NameLookup(string candidate, out string translated);
+
+    private static bool TryLookupVariants(
         string rawCapture,
         string cleaned,
         string withoutArticle,
         string singular,
+        NameLookup lookup,
         out string translated)
     {
-        if (store.TryGetNameInSheet(sheetName, rawCapture, out translated))
+        if (lookup(rawCapture, out translated))
             return true;
 
         if (cleaned.Length > 0
             && !string.Equals(cleaned, rawCapture, StringComparison.Ordinal)
-            && store.TryGetNameInSheet(sheetName, cleaned, out translated))
+            && lookup(cleaned, out translated))
         {
             return true;
         }
 
-        if (withoutArticle.Length > 0 && store.TryGetNameInSheet(sheetName, withoutArticle, out translated))
+        if (withoutArticle.Length > 0 && lookup(withoutArticle, out translated))
             return true;
 
-        if (singular.Length > 0 && store.TryGetNameInSheet(sheetName, singular, out translated))
+        if (singular.Length > 0 && lookup(singular, out translated))
             return true;
-
-        translated = string.Empty;
-        return false;
-    }
-
-    private static bool TryLookupAddonLabelVariants(
-        TranslationStore store,
-        string rawCapture,
-        string cleaned,
-        string withoutArticle,
-        string singular,
-        out string translated)
-    {
-        if (store.TryGetAddonLabel(rawCapture, out translated))
-            return true;
-
-        if (cleaned.Length > 0
-            && !string.Equals(cleaned, rawCapture, StringComparison.Ordinal)
-            && store.TryGetAddonLabel(cleaned, out translated))
-        {
-            return true;
-        }
-
-        if (withoutArticle.Length > 0 && store.TryGetAddonLabel(withoutArticle, out translated))
-            return true;
-
-        if (singular.Length > 0 && store.TryGetAddonLabel(singular, out translated))
-            return true;
-
-        translated = string.Empty;
-        return false;
-    }
-
-    private static bool TryLookupGeneralNameVariants(
-        TranslationStore store,
-        string rawCapture,
-        string cleaned,
-        string withoutArticle,
-        string singular,
-        out string translated)
-    {
-        if (store.TryGetSelectionEntityName(rawCapture, out translated)
-            || store.TryGetAddonLabel(rawCapture, out translated))
-        {
-            return true;
-        }
-
-        if (cleaned.Length > 0 && !string.Equals(cleaned, rawCapture, StringComparison.Ordinal))
-        {
-            if (store.TryGetSelectionEntityName(cleaned, out translated)
-                || store.TryGetAddonLabel(cleaned, out translated))
-            {
-                return true;
-            }
-        }
-
-        if (withoutArticle.Length > 0
-            && (store.TryGetSelectionEntityName(withoutArticle, out translated)
-                || store.TryGetAddonLabel(withoutArticle, out translated)))
-        {
-            return true;
-        }
-
-        if (singular.Length > 0
-            && (store.TryGetSelectionEntityName(singular, out translated)
-                || store.TryGetAddonLabel(singular, out translated)))
-        {
-            return true;
-        }
 
         translated = string.Empty;
         return false;
@@ -1988,36 +1918,6 @@ internal static class SelectionPromptText
             222 => parsedDate.Year.ToString(),
             _ => null,
         };
-    }
-
-    private static string ResolveItemMacros(
-        string chinese,
-        string liveEnglish,
-        IReadOnlyList<string>? captures,
-        TranslationStore? store)
-    {
-        if (!chinese.Contains("Sheet(Item,IntegerParameter(", StringComparison.Ordinal))
-            return chinese;
-
-        // Addon row 6413: "Prepare the bed with <item> and <item>?"
-        var match = Regex.Match(liveEnglish, @"^Prepare the bed with (.+) and (.+)\?$",
-            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-        if (!match.Success)
-            return chinese;
-
-        var first = NormalizeItemName(match.Groups[1].Value);
-        var second = NormalizeItemName(match.Groups[2].Value);
-
-        if (store is not null)
-        {
-            if (store.TryGetName(first, out var firstChinese))
-                first = firstChinese;
-            if (store.TryGetName(second, out var secondChinese))
-                second = secondChinese;
-        }
-
-        chinese = Regex.Replace(chinese, @"<Sheet\(Item,IntegerParameter\(1\),0\)\s*/>", first);
-        return Regex.Replace(chinese, @"<Sheet\(Item,IntegerParameter\(2\),0\)\s*/>", second);
     }
 
     private static string NormalizeItemName(string name)

@@ -192,19 +192,34 @@ public class SelectionPromptTextTests
     [Fact]
     public void ResolveAddonText_FillsItemNamesAcrossLineBreaks()
     {
+        var itemDescriptor = new FakeSheetDescriptor("Item", "Name", true,
+            new Dictionary<uint, string[]>
+            {
+                [7764] = ["bag of grade 3 Thanalan topsoil"],
+                [15855] = ["bag of voidrake seeds"],
+            });
+        var store = TranslationStore.Load(
+            [itemDescriptor],
+            ChineseVariant.Simplified,
+            false,
+            _ => ToGzipStream("""
+                {"FormatVersion":1,"Language":"CN","GeneratedAt":"test","GameVersion":"test",
+                 "Sheets":{"Item":{"7764":{"Name":["萨纳兰土壤G3"]},"15855":{"Name":["虚空蔓种子"]}}}}
+                """),
+            new FakePluginLog());
+
         const string chinese =
             "确定要将<Sheet(Item,IntegerParameter(2),0)/>种植在<Sheet(Item,IntegerParameter(1),0)/>中吗？";
         const string live =
-            "Prepare the bed with a bag of grade 3 Thanalan '+n+'topsoil and a bag of voidrake seeds?";
+            "Prepare the bed with a bag of grade 3 Thanalan \ntopsoil and a bag of voidrake seeds?";
 
-        var resolved = SelectionPromptText.ResolveAddonText(chinese, live);
+        var resolved = SelectionPromptText.ResolveAddonText(
+            chinese,
+            live,
+            captures: ["a bag of grade 3 Thanalan \ntopsoil", "a bag of voidrake seeds"],
+            store: store);
 
-        Assert.Contains("bag of voidrake seeds", resolved);
-        Assert.Contains("bag of grade 3 Thanalan", resolved);
-        Assert.Contains("topsoil", resolved);
-        Assert.DoesNotContain("Sheet(Item", resolved);
-        Assert.DoesNotContain("a bag", resolved);
-        Assert.DoesNotContain("\n", resolved);
+        Assert.Equal("确定要将虚空蔓种子种植在萨纳兰土壤G3中吗？", resolved);
     }
 
     [Fact]
