@@ -266,7 +266,7 @@ internal sealed class Runner
 
     /// <summary>True for a kind the game can reach with a row id, not only with the text.</summary>
     private static bool HasId(Source source)
-        => source.Kind is SourceKind.TalkRow or SourceKind.Yell or SourceKind.BattleTalkRow or SourceKind.Item;
+        => source.Kind is SourceKind.TalkRow or SourceKind.Yell or SourceKind.BattleTalkRow or SourceKind.SelectionRow or SourceKind.Item;
 
     private string? SafeResolve(Source source, uint rowId, int slot, string english, bool useId)
     {

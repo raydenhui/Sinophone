@@ -180,18 +180,26 @@ mean its fields are named or stable; check the assembly before relying on a fiel
 
 ### 4.5 Selection dialogs
 
-Addon names: `SelectYesno`, `SelectString`, `SelectIconString`, `SelectOk`, `CutSceneSelectString`
+Addon names: `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString`, `SelectOk`, `CutSceneSelectString`
 (Used). Text lives in text nodes, not values.
 
 | Addon | Typed fields used |
 | --- | --- |
-| `SelectYesno` | `PromptText`, `YesButton`, `NoButton`, `AtkComponentButton238` |
+| `SelectYesno` | `PromptText`, `AtkTextNode298`, `YesButton`, `NoButton`, `AtkComponentButton238`, `AtkComponentButton260`, `AtkComponentButton268`, `AtkComponentButton270`, `ConfirmCheckBox`, `AtkComponentHoldButton278`, `AtkComponentHoldButton280`, `AtkComponentHoldButton288` |
+| `DifficultySelectYesNo` | `PromptText`, `ProceedButton`, `LeaveButton` (follows `SelectionYesNo`; radio buttons and other text nodes come from the `RootNode` + `UldManager.NodeList` walk, where `ComponentType.RadioButton` components receive `SelectionNodeRole.Button`) |
 | `SelectOk` | `PromptText`, `OkButton` |
-| `SelectString` / `SelectIconString` | `PopupMenu.PopupMenu.List` item renderers |
+| `SelectString` / `SelectIconString` | `PopupMenu.PopupMenu.List` item renderers, `PopupMenu.EntryNames` paired with `EventHandlerSelector.Instance()` |
 | `CutSceneSelectString` | `TextLabel->AtkTextNode`, `OptionList` |
 
 - Node discovery walks `RootNode`, `UldManager.NodeList`, and the typed fields (Used). The cutscene
   addon can keep its nodes only in `UldManager`.
+- **Event selector identity (Used).** `EventHandlerSelector.Instance()` exposes `AddonId`,
+  `OptionsCount`, and `Options[i].Handler` for open `SelectString` / `SelectIconString` menus.
+  When `AddonId == addon->Id`, `TalkEventReader.ReadSelectionSelectorOptions` maps each option's
+  `EventHandler` through `SelectionEventSurfaces.TryGetRow` (`CustomTalk`, `Warp`, `TopicSelect`,
+  `SpecialShop`, `GilShop`, `CollectablesShop`, `FccShop`, `DisposalShop`, `ChocoboTaxiStand`,
+  `Quest`) and extracts `LuaKey` for all seven verified `LuaEventHandler` subclasses (`Quest`,
+  `CustomTalk`, `GuildLeveAssignment`, `Aetheryte`, `Warp`, `CraftLeveClient`, `ExitRange`).
 - **Prompt row id (research).** `AtkTextNode` in current FFXIVClientStructs has `TextId` at `0xC0`
   and `SheetType` at `0x166`; `AtkUldManager.SetupText` fills a node from the pair. If the prompt
   node is filled from the `Addon` sheet, `TextId` is the Addon row id. The installed
@@ -201,9 +209,12 @@ Addon names: `SelectYesno`, `SelectString`, `SelectIconString`, `SelectOk`, `Cut
   mapping an index. See `coverage-investigation.md` §5.3.
 - The game lays the dialog out for the English line count. If the Chinese needs more lines,
   `FitPromptLines` joins them into one line and writes it only when it fits the node the game sized.
-  Otherwise the extra line reaches over what sits below the prompt.
-- `PreDraw` reapplies, then retries up to 12 times, because `CutSceneSelectString` fills its options
-  after `PostSetup`. Clear on `PreFinalize`, not on the earlier hide/close, because nodes are reused.
+  Otherwise the extra line reaches over what sits below the prompt. `SelectionLayoutPolicy` keeps
+  button and list-item minimum width/height so centered labels stay aligned.
+- `PreDraw` runs `SyncBeforeDraw` (comparing addon address, store, and per-node FNV-1a byte hashes)
+  so late option population and list scrolling re-translate immediately with zero steady-state
+  string allocations, then swaps Chinese in and restores English on `PostDraw`. Clear on
+  `PreFinalize`, not on the earlier hide/close, because nodes are reused.
 
 ### 4.6 Journal family — not implemented, research targets
 

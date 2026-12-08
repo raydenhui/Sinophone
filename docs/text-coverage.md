@@ -37,7 +37,20 @@ how much text a sheet adds. They do not predict how many lines the game will hit
 | `PartyContentTextData` | `Data` | Dialogue | Party content text |
 | `GimmickTalk` | `Message` | Dialogue | Object interaction text |
 | `GimmickBill` | `Text` | Dialogue | Signboards and world text |
-| `Warp` | `Question` | Dialogue | Aetheryte and warp prompts |
+| `Warp` | `Name`, `Question` | Dialogue | Aetheryte and warp names and prompts |
+| `WarpLogic` | `Question`, `ResponseYes`, `ResponseNo` | Dialogue | Warp confirmation prompts and answers |
+| `CustomTalk` | `MainOption`, `SubOption` | Dialogue | NPC interaction menu options |
+| `TopicSelect` | `Name` | Dialogue | Topic selection menu options |
+| `SpecialShop` | `Name` | Dialogue | Special shop menu options |
+| `GilShop` | `Name` | Dialogue | Gil shop menu options |
+| `InclusionShopCategory` | `Name` | Dialogue | Inclusion shop category options |
+| `CollectablesShop` | `Name` | Dialogue | Collectables shop menu options |
+| `FccShop` | `Name` | Dialogue | Free Company credit shop options |
+| `DisposalShop` | `ShopName` | Dialogue | Disposal shop menu options |
+| `PointMenu` | `Unknown0` | Dialogue | Point menu prompts |
+| `PointMenuString` | `Unknown0` | Dialogue | Point menu options |
+| `HalloweenNpcSelect` | `Description` | Dialogue | Seasonal disguise menu descriptions |
+| `ChocoboTaxiStand` | `PlaceName` | Dialogue | Chocobo porter destination names |
 | `GimmickYesNo` | `Message`, `YesButton`, `NoButton` | Dialogue | Prompt, yes label, no label |
 | `Addon` | `Text` | Dialogue | Selection prompts and button labels |
 | `GoldSaucerTalk` | `Message`, `ChoicesText` | Dialogue | Message, then choice labels |
@@ -55,6 +68,13 @@ how much text a sheet adds. They do not predict how many lines the game will hit
 | `EObjName` | `Singular` | Name | Names of objects you interact with |
 | `Item` | `Name` | Name | Item names, shown on the item tooltip |
 | `EventItem` | `Singular` | Name | Event and key item names |
+| `PlaceName` | `Name` | Name | Place names for Aethernet options and Addon `<Sheet>` macros |
+| `ClassJob` | `Name` | Name | Class/job names for selection options and Addon `<Sheet>` macros |
+| `ContentFinderCondition` | `Name` | Name | Duty names for selection options and Addon `<Sheet>` macros |
+| `Quest` | `Name` | Name | Quest names for selection options and Addon `<Sheet>` macros |
+| `GrandCompany` | `Name` | Name | Grand Company names for Addon `<Sheet>` macros |
+| `FCAuthority` | `Name` | Name | Free Company rank permissions for Addon `<Sheet>` macros |
+| `GcArmyExpedition` | `Name` | Name | Squadron mission names for Addon `<Sheet>` macros |
 
 Add a sheet in three places: the raw field mapping in `RawExdTranslationLoader.SheetSpecs` for the
 text and overlay path, the descriptor in `SheetCatalog.Create` for the live sheet text, and the page

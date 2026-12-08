@@ -27,7 +27,7 @@ public static class RawExdTranslationLoader
     internal static readonly RawSheetSpec[] SheetSpecs =
     [
         new("DefaultTalk", [new("Text", [0, 1, 2])]),
-        new("Warp", [new("Question", [1])]),
+        new("Warp", [new("Name", [0]), new("Question", [1])]),
         new("Balloon", [new("Dialogue", [0])]),
         new("NpcYell", [new("Text", [0])]),
         new("InstanceContentTextData", [new("Text", [0])]),
@@ -52,6 +52,19 @@ public static class RawExdTranslationLoader
         new("HWDDevLevelWebText", [new("Unknown0", [0]), new("Unknown1", [1])]),
         new("InclusionShopWelcomText", [new("Unknown0", [0])]),
         new("Addon", [new("Text", [0])], IsAddon: true),
+        new("WarpLogic", [new("Question", [11]), new("ResponseYes", [12]), new("ResponseNo", [13])]),
+        new("CustomTalk", [new("MainOption", [31]), new("SubOption", [32])]),
+        new("TopicSelect", [new("Name", [0])]),
+        new("SpecialShop", [new("Name", [0])]),
+        new("GilShop", [new("Name", [0])]),
+        new("InclusionShopCategory", [new("Name", [0])]),
+        new("CollectablesShop", [new("Name", [0])]),
+        new("FccShop", [new("Name", [0])]),
+        new("DisposalShop", [new("ShopName", [0])]),
+        new("PointMenu", [new("Unknown0", [0])]),
+        new("PointMenuString", [new("Unknown0", [0])]),
+        new("HalloweenNpcSelect", [new("Description", [0])]),
+        new("ChocoboTaxiStand", [new("PlaceName", [0])]),
         new("MKDLore", [new("Name", [0]), new("Description", [1])]),
         new("ENpcResident", [new("Singular", [0])]),
         new("BNpcName", [new("Singular", [0])]),
@@ -59,6 +72,13 @@ public static class RawExdTranslationLoader
         new("SnipeTalkName", [new("Name", [0])]),
         new("Item", [new("Name", [3])]),
         new("EventItem", [new("Singular", [0])]),
+        new("PlaceName", [new("Name", [0])]),
+        new("ClassJob", [new("Name", [0])]),
+        new("ContentFinderCondition", [new("Name", [1])]),
+        new("Quest", [new("Name", [0])]),
+        new("GrandCompany", [new("Name", [0])]),
+        new("FCAuthority", [new("Name", [0])]),
+        new("GcArmyExpedition", [new("Name", [0])]),
     ];
 
     public static ParsedArtifacts? LoadFromDirectories(

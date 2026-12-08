@@ -23,7 +23,33 @@ public sealed partial class TranslationStore
     /// threw the cache away after every plugin update and every dev reload, and a full reindex
     /// costs about 20 seconds.
     /// </remarks>
-    public const int IndexFormatVersion = 14;
+    public const int IndexFormatVersion = 16;
+
+    /// <summary>
+    /// Name sheets indexed specifically for selection options and Addon <c>&lt;Sheet(...)&gt;</c>
+    /// macros. Kept out of the shared speaker/item <see cref="TryGetName"/> table so quests,
+    /// places, and FC authorities never pollute nameplates or dialogue speakers and never lose
+    /// collisions to BNpcName/Item entries (e.g. PlaceName "Mist" vs BNpcName "Mist").
+    /// </summary>
+    private static readonly string[] SelectionEntityNameSheets =
+    [
+        "PlaceName",
+        "ContentFinderCondition",
+        "Quest",
+        "ClassJob",
+        "GrandCompany",
+        "FCAuthority",
+        "GcArmyExpedition",
+    ];
+
+    private static bool IsSelectionEntityNameSheet(string sheet)
+        => sheet is "PlaceName"
+            or "ClassJob"
+            or "ContentFinderCondition"
+            or "Quest"
+            or "GrandCompany"
+            or "FCAuthority"
+            or "GcArmyExpedition";
 
     private readonly DialogueTextIndex _dialogue = new();
     private readonly NameIndex _names = new();
@@ -435,7 +461,7 @@ public sealed partial class TranslationStore
         return suffix >= 12;
     }
 
-    private bool TryGetDialogueById(
+    internal bool TryGetDialogueById(
         string? englishText,
         in DialogueContext context,
         out string chineseText,
@@ -616,7 +642,7 @@ public sealed partial class TranslationStore
                 return false;
             }
 
-            if (!TryResolveDisplay(slots[row.Slot], out chineseText))
+            if (!TryResolveRowSlotDisplay(row.Sheet, slots[row.Slot], out chineseText))
                 return false;
 
             trace?.Step("id.sheetRow", "hit", $"{row.Sheet} row {row.RowId} slot {row.Slot}");
@@ -627,7 +653,7 @@ public sealed partial class TranslationStore
 
         if (TrySelectRowSlot(row, englishText, slots, out var selected, out var compared, trace))
         {
-            if (!TryResolveDisplay(slots[selected], out chineseText))
+            if (!TryResolveRowSlotDisplay(row.Sheet, slots[selected], out chineseText))
                 return false;
 
             if (trace is not null)
@@ -679,7 +705,7 @@ public sealed partial class TranslationStore
             return false;
         }
 
-        if (!TryResolveDisplay(slots[onlySlot], out chineseText))
+        if (!TryResolveRowSlotDisplay(row.Sheet, slots[onlySlot], out chineseText))
             return false;
 
         trace?.Step("id.sheetRow", "only-slot", $"{row.Sheet} row {row.RowId} slot {onlySlot}", approximate: true);
@@ -851,6 +877,28 @@ public sealed partial class TranslationStore
         return _addon.TryGetText(key, trace, out chineseText, out captures, out parameterIndices, out macroTemplate);
     }
 
+    /// <summary>
+    /// Tries exact parameterized Addon rows and every matching Addon template in specificity order,
+    /// returning the first candidate that <paramref name="resolve"/> turns into a complete Chinese
+    /// string.
+    /// </summary>
+    internal bool TryResolveAddonText(
+        string? englishText,
+        Func<string, string[], int[]?, string?, string?> resolve,
+        out string resolved,
+        FailureTrace? trace = null)
+    {
+        var key = MacroNormalizer.NormalizeKey(englishText);
+        if (key.Length == 0)
+        {
+            resolved = string.Empty;
+            trace?.Step("addon.template", "empty");
+            return false;
+        }
+
+        return _addon.TryResolveText(key, trace, resolve, out resolved);
+    }
+
     /// <summary>True when the stored line carried UI text colors.</summary>
     public bool TryGetStyle(string? displayText, out UiTextStyle style)
     {
@@ -915,6 +963,134 @@ public sealed partial class TranslationStore
     }
 
     /// <summary>
+    /// True when the store has a sheet-scoped name lookup for <paramref name="sheet"/> (or its
+    /// alias such as <c>Town</c> -> <c>PlaceName</c>).
+    /// </summary>
+    internal bool HasNameSheet(string sheet)
+    {
+        if (string.IsNullOrEmpty(sheet))
+            return false;
+
+        if (_names.HasSheetText(sheet))
+            return true;
+
+        return ResolveSheetAlias(sheet) is { } alias && _names.HasSheetText(alias);
+    }
+
+    private static string? ResolveSheetAlias(string sheet)
+        => sheet switch
+        {
+            "Item" => "EventItem",
+            "Town" or "WeatherPlaceName" => "PlaceName",
+            "EObj" => "EObjName",
+            "ENpc" => "ENpcResident",
+            "BNpc" => "BNpcName",
+            _ => null,
+        };
+
+    /// <summary>
+    /// Looks up a name within a specific indexed sheet (with safe aliases such as
+    /// <c>Item</c> -> <c>EventItem</c> and <c>Town</c> -> <c>PlaceName</c>), preventing
+    /// cross-sheet collisions like <c>BNpcName</c> shadowing <c>PlaceName</c> or
+    /// <c>GrandCompany</c>.
+    /// </summary>
+    internal bool TryGetNameInSheet(
+        string sheet,
+        string? englishName,
+        out string chineseName,
+        FailureTrace? trace = null)
+    {
+        chineseName = string.Empty;
+
+        var key = MacroNormalizer.NormalizeKey(englishName);
+        if (string.IsNullOrEmpty(sheet) || key.Length == 0)
+            return false;
+
+        if (_names.TryGetSheetText(sheet, key, out var stored)
+            && TryResolveDisplay(stored, out chineseName))
+        {
+            trace?.Step("name.sheet", "hit", sheet);
+            return true;
+        }
+
+        var alias = ResolveSheetAlias(sheet);
+
+        if (alias is not null
+            && _names.TryGetSheetText(alias, key, out stored)
+            && TryResolveDisplay(stored, out chineseName))
+        {
+            trace?.Step("name.sheet", "hit", alias);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Looks up a selection option name across the selection entity sheets (places, duties,
+    /// quests, jobs, Grand Companies, FC authorities, squadron expeditions) before falling back
+    /// to general NPC/item names.
+    /// </summary>
+    internal bool TryGetSelectionEntityName(
+        string? englishName,
+        out string chineseName,
+        FailureTrace? trace = null)
+    {
+        chineseName = string.Empty;
+
+        var key = MacroNormalizer.NormalizeKey(englishName);
+        if (key.Length == 0)
+            return false;
+
+        foreach (var sheet in SelectionEntityNameSheets)
+        {
+            if (_names.TryGetSheetText(sheet, key, out var stored)
+                && TryResolveDisplay(stored, out chineseName))
+            {
+                trace?.Step("name.selectionEntity", "hit", sheet);
+                return true;
+            }
+        }
+
+        return TryGetName(englishName, out chineseName, trace);
+    }
+
+    /// <summary>
+    /// Verifies whether <paramref name="liveText"/> matches the live client sheet's text for
+    /// <paramref name="row"/>. Used before trusting an <see cref="DialogueRowId"/> on selection
+    /// menus so misaligned or filtered selector options never show a neighbor's Chinese text.
+    /// </summary>
+    internal RowTextMatch VerifyRowText(DialogueRowId row, string? liveText)
+    {
+        if (string.IsNullOrWhiteSpace(liveText)
+            || !_descriptorByKey.TryGetValue((row.Sheet, row.Field), out var descriptor)
+            || !descriptor.TryExtract(row.RowId, out var slots))
+        {
+            return RowTextMatch.Unavailable;
+        }
+
+        var key = MacroNormalizer.NormalizeKey(liveText);
+        if (key.Length == 0)
+            return RowTextMatch.Unavailable;
+
+        var nameKey = PlayerNamePlaceholderKey(key);
+        var startSlot = row.Slot >= 0 ? row.Slot : 0;
+        var endSlot = row.Slot >= 0 ? Math.Min(row.Slot + 1, slots.Count) : slots.Count;
+
+        for (var i = startSlot; i < endSlot; i++)
+        {
+            foreach (var variant in slots[i])
+            {
+                var sheetKey = MacroNormalizer.NormalizeKey(variant);
+                if (sheetKey == key || (nameKey.Length > 0 && sheetKey == nameKey))
+                    return RowTextMatch.Matched;
+            }
+        }
+
+        return RowTextMatch.Mismatch;
+    }
+
+    /// <summary>
     /// The speaker alias attached to this exact script line, if it has one. A generic alias such
     /// as "All" is used by several different groups with different Chinese labels, so the line's
     /// own alias is the only one that names the speaker correctly.
@@ -949,6 +1125,18 @@ public sealed partial class TranslationStore
     /// parameter can resolve to nothing when no character name is available. Reporting it as
     /// a hit would blank the overlay instead of leaving the English line up.
     /// </summary>
+    private bool TryResolveRowSlotDisplay(string sheet, string stored, out string display)
+    {
+        if (string.Equals(sheet, "Addon", StringComparison.Ordinal)
+            && AddonIndex.HasRuntimeParameters(stored))
+        {
+            display = ResolveSheetMacros(stored);
+            return display.Length > 0;
+        }
+
+        return TryResolveDisplay(stored, out display);
+    }
+
     private bool TryResolveDisplay(string stored, out string display)
     {
         display = ResolveDisplay(stored);
@@ -989,4 +1177,11 @@ public sealed partial class TranslationStore
     /// </summary>
     private static bool NeedsLateResolution(string text)
         => ConditionalText.HasConditional(text) || MacroNormalizer.HasObjectParameter(text);
+}
+
+internal enum RowTextMatch
+{
+    Unavailable,
+    Matched,
+    Mismatch,
 }

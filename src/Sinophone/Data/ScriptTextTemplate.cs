@@ -162,8 +162,23 @@ public static partial class ScriptTextTemplate
             return template.Length == textKey.Length;
 
         var parts = template.Split(Wildcard);
+        return TryMatchParts(parts, textKey, out captures);
+    }
+
+    /// <summary>
+    /// Matches pre-split template segments against <paramref name="textKey"/> without allocating
+    /// a segment array on every check. Returns false with zero allocations when the prefix or
+    /// suffix does not match.
+    /// </summary>
+    internal static bool TryMatchParts(string[] parts, string textKey, out string[] captures)
+    {
+        captures = [];
+
+        if (parts.Length == 0 || textKey.Length == 0)
+            return parts.Length == 0 && textKey.Length == 0;
+
         if (parts.Length == 1)
-            return string.Equals(template, textKey, StringComparison.Ordinal);
+            return string.Equals(parts[0], textKey, StringComparison.Ordinal);
 
         var first = parts[0];
         var last = parts[^1];
@@ -175,9 +190,17 @@ public static partial class ScriptTextTemplate
             return false;
         }
 
-        var result = new string[parts.Length - 1];
         var position = first.Length;
         var end = textKey.Length - last.Length;
+
+        // Fast-path for single-wildcard templates (the common case): one bounds check and one slice.
+        if (parts.Length == 2)
+        {
+            captures = [textKey[position..end]];
+            return true;
+        }
+
+        var result = new string[parts.Length - 1];
 
         for (var i = 1; i < parts.Length - 1; i++)
         {

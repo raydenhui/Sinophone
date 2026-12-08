@@ -31,6 +31,22 @@ internal static class HookGuard
     }
 
     /// <summary>
+    /// Runs <paramref name="action"/> with <paramref name="state"/> and swallows any exception.
+    /// Use this overload with a static lambda on per-frame hooks to avoid allocating a closure.
+    /// </summary>
+    public static void Run<TState>(PluginLog log, string surface, TState state, Action<TState> action)
+    {
+        try
+        {
+            action(state);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "{Surface}: the hook failed; leaving the game text.", surface);
+        }
+    }
+
+    /// <summary>
     /// Runs <paramref name="func"/> and returns its result, or <paramref name="fallback"/> when
     /// it throws. For a hook that produces a value, such as a translated line.
     /// </summary>

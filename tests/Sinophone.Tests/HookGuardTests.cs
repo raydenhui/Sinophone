@@ -95,4 +95,50 @@ public class HookGuardTests
 
         Assert.True(after);
     }
+
+    [Fact]
+    public void RunWithState_PassesStateAndSwallowsExceptions()
+    {
+        var log = new FakePluginLog();
+        var pluginLog = Log(log);
+        var received = 0;
+
+        HookGuard.Run(pluginLog, "Selection dialog", (Value: 42, Set: (Action<int>)(v => received = v)), static state => state.Set(state.Value));
+        Assert.Equal(42, received);
+        Assert.DoesNotContain(log.Entries, e => e.Level == LogEventLevel.Warning);
+
+        var exception = Record.Exception(() =>
+            HookGuard.Run(pluginLog, "Selection dialog", "boom", static msg => throw new InvalidOperationException(msg)));
+
+        Assert.Null(exception);
+        var index = log.Entries.FindIndex(e => e.Level == LogEventLevel.Warning && e.Message.Contains("Selection dialog"));
+        Assert.True(index >= 0, "no warning was logged");
+        Assert.IsType<InvalidOperationException>(log.Exceptions[index]);
+    }
+
+    [Fact]
+    public void RunWithState_AllocatesNothing_WhenCalledWithStaticLambda()
+    {
+        var pluginLog = Log(new FakePluginLog());
+        var counter = new CounterBox();
+
+        static void Invoke(PluginLog log, CounterBox box)
+            => HookGuard.Run(log, "Selection dialog", (Box: box, Delta: 1), static s => s.Box.Value += s.Delta);
+
+        // Warm up JIT and the cached static delegate once before measuring steady-state calls.
+        Invoke(pluginLog, counter);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++)
+            Invoke(pluginLog, counter);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(101, counter.Value);
+        Assert.Equal(0, allocated);
+    }
+
+    private sealed class CounterBox
+    {
+        public int Value;
+    }
 }

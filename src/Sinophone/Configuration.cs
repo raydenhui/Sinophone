@@ -528,7 +528,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool IsSelectionDialogEnabled(string addonName)
         => addonName switch
         {
-            "SelectYesno" => SelectionYesNo,
+            "SelectYesno" or "DifficultySelectYesNo" => SelectionYesNo,
             "SelectString" => SelectionString,
             "SelectIconString" => SelectionIconString,
             "SelectOk" => SelectionOk,

@@ -28,6 +28,9 @@
     <Reference Include="$(DalamudLibPath)Serilog*.dll">
       <Private>true</Private>
     </Reference>
+    <Reference Include="$(DalamudLibPath)Microsoft.Extensions.ObjectPool.dll">
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
 
 </Project>

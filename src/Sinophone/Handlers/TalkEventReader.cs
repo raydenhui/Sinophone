@@ -619,20 +619,69 @@ internal sealed partial class TalkEventReader
     }
 
     /// <summary>
+    /// Reads the live <see cref="EventHandlerSelector"/> options when it owns the open selection
+    /// addon (typically <c>SelectIconString</c> for an NPC with multiple quests, shops, or custom
+    /// talk entries). Returns empty when no selector owns <paramref name="addonId"/> or on read
+    /// failure, so callers always fail open to text lookup.
+    /// </summary>
+    public unsafe List<SelectionSelectorOption> ReadSelectionSelectorOptions(ushort addonId)
+    {
+        var result = new List<SelectionSelectorOption>();
+        if (addonId == 0)
+            return result;
+
+        try
+        {
+            var selector = EventHandlerSelector.Instance();
+            if (selector is null || selector->AddonId != addonId || selector->OptionsCount <= 0)
+                return result;
+
+            var options = selector->Options;
+            var count = Math.Min(selector->OptionsCount, options.Length);
+            for (var i = 0; i < count; i++)
+            {
+                var handler = options[i].Handler;
+                if (handler is null)
+                    continue;
+
+                var eventId = handler->Info.EventId;
+                if (eventId.Id == 0)
+                    continue;
+
+                var luaKey = ReadLuaKey(handler, eventId.ContentId);
+                SelectionEventSurfaces.TryGetRow(eventId.Id, (int)eventId.ContentId, eventId.EntryId, out var row);
+                result.Add(new SelectionSelectorOption(i, row.Sheet.Length > 0 ? row : null, luaKey));
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Selection event reader: could not read EventHandlerSelector; falling back to text.");
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// True for event handler content kinds whose struct derives from <see cref="LuaEventHandler"/>
+    /// in FFXIVClientStructs. Casting any other handler kind would read past its allocation.
+    /// </summary>
+    internal static bool IsLuaEventHandler(EventHandlerContent contentId)
+        => contentId is EventHandlerContent.Quest
+            or EventHandlerContent.CustomTalk
+            or EventHandlerContent.GuildLeveAssignment
+            or EventHandlerContent.Aetheryte
+            or EventHandlerContent.Warp
+            or EventHandlerContent.CraftLeveClient
+            or EventHandlerContent.ExitRange;
+
+    /// <summary>
     /// The Lua script name, such as <c>REGUNI5BASEOMICRON_00760</c>. It names the script that
     /// produced the dialog, so a selection option shared by many places can pick its line.
     /// </summary>
     private static unsafe string ReadLuaKey(EventHandler* handler, EventHandlerContent contentId)
-    {
-        if (contentId is not (EventHandlerContent.Quest
-            or EventHandlerContent.CustomTalk
-            or EventHandlerContent.GuildLeveAssignment))
-        {
-            return string.Empty;
-        }
-
-        return ((LuaEventHandler*)handler)->LuaKey.ToString();
-    }
+        => IsLuaEventHandler(contentId)
+            ? ((LuaEventHandler*)handler)->LuaKey.ToString()
+            : string.Empty;
 
     private static void AddActiveId(HashSet<uint> ids, EventId eventId)
     {
@@ -646,14 +695,8 @@ internal sealed partial class TalkEventReader
         bool readAll,
         string? englishText)
     {
-        // Only these handler kinds derive from LuaEventHandler. Casting any other kind
-        // would read past its allocation.
-        if (contentId is not (EventHandlerContent.Quest
-            or EventHandlerContent.CustomTalk
-            or EventHandlerContent.GuildLeveAssignment))
-        {
+        if (!IsLuaEventHandler(contentId))
             return null;
-        }
 
         var lua = (LuaEventHandler*)handler;
         if (lua->LuaTexts.Count == 0)
@@ -796,5 +839,83 @@ internal static class TalkEventSurfaces
                 row = default;
                 return false;
         }
+    }
+}
+
+/// <summary>One option exposed by <see cref="EventHandlerSelector"/> for an open selection menu.</summary>
+internal readonly record struct SelectionSelectorOption(int Index, DialogueRowId? Row, string LuaKey);
+
+/// <summary>
+/// Maps an event handler content id to the sheet row that supplies its menu option text in
+/// <c>SelectIconString</c> / <c>SelectString</c>. Kept separate from <see cref="TalkEventSurfaces"/>
+/// so talk-window row resolution is unchanged.
+/// </summary>
+internal static class SelectionEventSurfaces
+{
+    public static bool TryGetRow(uint eventId, int contentId, ushort entryId, out DialogueRowId row)
+    {
+        switch ((EventHandlerContent)contentId)
+        {
+            case EventHandlerContent.Quest:
+                row = new DialogueRowId("Quest", eventId, "Name");
+                return true;
+
+            case EventHandlerContent.Warp:
+                row = new DialogueRowId("Warp", eventId, "Name");
+                return true;
+
+            case EventHandlerContent.Shop:
+                row = new DialogueRowId("GilShop", eventId, "Name");
+                return true;
+
+            case EventHandlerContent.CustomTalk:
+                row = new DialogueRowId("CustomTalk", eventId, "MainOption");
+                return true;
+
+            case EventHandlerContent.ChocoboTaxiStand:
+                row = new DialogueRowId("ChocoboTaxiStand", eventId, "PlaceName");
+                return true;
+
+            case EventHandlerContent.SpecialShop:
+                row = new DialogueRowId("SpecialShop", eventId, "Name");
+                return true;
+
+            case EventHandlerContent.FreeCompanyCreditShop:
+                row = new DialogueRowId("FccShop", eventId, "Name");
+                return true;
+
+            case EventHandlerContent.TopicSelect:
+                row = new DialogueRowId("TopicSelect", eventId, "Name");
+                return true;
+
+            case EventHandlerContent.DisposalShop:
+                row = new DialogueRowId("DisposalShop", eventId, "ShopName");
+                return true;
+
+            case EventHandlerContent.CollectablesShop:
+                row = new DialogueRowId("CollectablesShop", eventId, "Name");
+                return true;
+
+            default:
+                row = default;
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Returns a secondary sheet field when an event handler can display more than one option
+    /// column (for example <c>CustomTalk</c> uses <c>MainOption</c> and <c>SubOption</c>).
+    /// </summary>
+    public static bool TryGetSecondaryRow(DialogueRowId primary, out DialogueRowId secondary)
+    {
+        if (string.Equals(primary.Sheet, "CustomTalk", StringComparison.Ordinal)
+            && string.Equals(primary.Field, "MainOption", StringComparison.Ordinal))
+        {
+            secondary = primary with { Field = "SubOption" };
+            return true;
+        }
+
+        secondary = default;
+        return false;
     }
 }

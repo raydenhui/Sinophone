@@ -90,6 +90,10 @@ internal sealed class Probes
                 // The handler's own entry point: addon label, dialogue, then the parameter template.
                 return SelectionPromptText.TryTranslate(_store, english, out var chinese) ? chinese : null;
 
+            case SourceKind.SelectionRow:
+                // Selection sheet rows that carry a live EventHandlerSelector or event row id.
+                return SelectionPromptText.TryTranslate(_store, english, context, out var rowChinese) ? rowChinese : null;
+
             case SourceKind.Name:
                 return _store.TryGetName(english, out var name) ? name : null;
 

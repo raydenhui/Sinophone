@@ -61,7 +61,8 @@ src/Sinophone/
     BubbleLayout.cs       Reads the bubble nodes and writes the fitted geometry back.
     RecentBubbleTexts.cs  The last Chinese yell lines, so the sync does not look them up.
     ChatLogRestorer.cs    Puts English back into the Story tab the game filled from Chinese.
-    SelectionDialogHandler.cs Translates SelectYesno / SelectString / SelectOk in place.
+    SelectionDialogHandler.cs Translates SelectYesno / DifficultySelectYesNo / SelectString / SelectIconString / SelectOk / CutSceneSelectString in place.
+    SelectionLayoutPolicy.cs Pure role-based box sizing and FNV-1a node fingerprinting for selection dialogs.
     SelectionPromptText.cs  The dialog's lookup, template fill, date, and line fitting.
     NamePlateNameWriter.cs Translates the game's nameplates through Dalamud's nameplate API.
     ItemNameHandler.cs    Watches the hovered item. Feeds the item name window or the game tooltip.
@@ -429,31 +430,57 @@ grows upward.
 Do not grow the dialogue panel from the plugin. The game recomputes it, and chasing the layout is
 the same fight that damaged the nameplate bake atlas.
 
-The selection dialogs (`SelectYesno`, `SelectString`, `SelectIconString`,
+The selection dialogs (`SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString`,
 `SelectOk`, and `CutSceneSelectString`) have their own switch,
 `TranslationSurface.Selection` mode `InGameText`, independent of Talk. Their handler
-walks the addon's text nodes, looks each visible string up in the store, and
-writes the Chinese back into the same node. There is no overlay for these
-surfaces. `IsSelectionDialogEnabled` selects which of the five dialogs are
-translated. Turning the switch off calls `RestoreAll` so an open dialog gets the
-game's text back. The `Addon` sheet supplies short UI labels such as `Yes.`,
-`No.`, `OK`, and `Cancel`. A cutscene choice is a `VOICEMAN` script line, and one
-English option can sit in several scenes. The handler takes the scene from the live
-cutscene task, or, when that task is gone, from another option in the same dialog
-whose script key names exactly one scene. When one English option is used by many
-event scripts, the handler also collects the active Lua handler's `LuaKey` and the
-script keys the dialog exposes, and the store keeps candidates from the same script.
+walks the addon's text nodes, looks each visible string up in the store, swaps the
+Chinese into the node on `PreDraw`, and restores the original English on `PostDraw`
+so other plugins always read English. There is no overlay for these surfaces.
+`IsSelectionDialogEnabled` selects which of the dialogs are translated
+(`DifficultySelectYesNo` follows `SelectionYesNo`). Turning the switch off calls
+`RestoreAll` so an open dialog gets the game's text back.
 
-An `Addon` prompt can hold a runtime value, such as the gil amount in the retainer menu. The store
-matches those rows as templates: the live line fills the wildcards. `SeStringTextConverter.ToAddonMacroTemplate` also reads the
-Chinese binary SeString as a Lumina macro string, and the handler evaluates it with the captured
-values. `Format` and `ZeroPaddedValue` keep the value the live line showed, including thousands
-separators, so the Chinese prompt shows the real amount. The client draws a name from another
-sheet with `EnNoun`, which the template builder treats as a wildcard like `Sheet`.
+Identity runs before text lookup. For open selection menus, `TalkEventReader` reads
+`EventHandlerSelector.Instance()` and `SelectionLayoutPolicy.BuildSelectorRowMap` pairs
+each option's `EventHandler` against `PopupMenu.EntryNames` by verifying the live client
+sheet text (`CustomTalk.MainOption`/`SubOption`, `Warp`, `TopicSelect`, `SpecialShop`,
+`GilShop`, `CollectablesShop`, `FccShop`, `DisposalShop`, `ChocoboTaxiStand`, `Quest`)
+plus `LuaKey` script hints; `TryTranslate` also verifies `Row` text before accepting
+`TryGetNameById` so a misaligned or button-leaked row never shows a neighbor's text.
+`CutSceneSelectString` also reads the live cutscene sheet row through `DataManager`, or
+falls back to the cutscene scene number from `PlayCutSceneTask.CutscenePath` or a
+sibling option in the same dialog. When a prompt or option is an entity name (such as
+an Aethernet shard, duty, quest, or class), the lookup falls back to
+`TryGetSelectionEntityName` (sheet-scoped `PlaceName`, `ContentFinderCondition`, `Quest`,
+`ClassJob`, `GrandCompany`, `FCAuthority`, `GcArmyExpedition` kept isolated from the
+shared NPC/item `TryGetName` table so cross-sheet collisions like `PlaceName` "Mist" vs
+`BNpcName` "Mist" never shadow each other or pollute nameplates).
 
-More than one row can match a prompt. A row that draws a word with a conditional macro matches
-almost any text in that place. Templates are ordered so the one with the most literal text is
-tried first; it names the prompt most exactly.
+An `Addon` prompt can hold runtime parameters (`IntegerParameter`, `StringParameter`,
+`TopLevelParameter`, `<Sheet>`, `<Time>`, `<Format>`, `<If>`, `<Switch>`). The store
+keeps parameterized `Addon` rows raw in `AddonIndex` instead of pre-stripping them at
+index time, and dispatches templates through first-character prefix buckets merged with
+wildcard-leading templates in specificity order using a zero-allocation cursor.
+`AddonIndex.TryResolveText` tries exact parameterized rows and every matching template
+in order until one resolves cleanly. `SeStringTextConverter.ToAddonMacroTemplate` also
+reads the Chinese binary SeString as a Lumina macro string, and the handler evaluates it
+with the captured values. `Format` and `ZeroPaddedValue` keep the value the live line
+showed, including thousands separators, and spelled-out English counts (`one`..`twelve`)
+fill numeric slots when no digit tokens are present. Nested
+`<Sheet(...,<Sheet(...)/>,...)/>` lookups (such as Aetheryte and TerritoryType inside
+`PlaceName`) are parsed with balanced depth and resolved within the outer sheet name so
+`BNpcName`/`Item` entries and `Addon` labels never hijack entity macros. Unknown or
+out-of-range runtime `<Switch(IntegerParameter|TopLevelParameter)>` tags fail open to
+English instead of guessing `<Case(1)>`. `EnNoun` and its language siblings are treated
+as wildcards like `Sheet`.
+
+`SelectionDialogHandler` keeps steady-state `PreDraw` allocation-free by tracking a
+64-bit FNV-1a byte fingerprint (`SelectionLayoutPolicy.HashBytes`) on every translated
+and missed node, pruning node pointers that leave the live tree on every `Translate`,
+and re-translating immediately only when the addon address, store, or any node's live
+English bytes change (such as scrolling a list or late cutscene option population).
+`SelectionLayoutPolicy.ComputeFittedBounds` preserves original button and list-item
+minimum dimensions so centered labels do not shift left.
 
 The dialog is laid out for the line count of the English text. When the Chinese prompt has more
 lines, the handler joins them into one line and writes it only when the joined line measures no
@@ -461,11 +488,13 @@ wider or taller than the node the game sized for the English text. Otherwise the
 its break and can reach over whatever sits below the prompt, such as the item icon in an exchange
 dialog.
 
-A date or clock prompt works the other way round. The Chinese row starts with a `Time` tag that
-fills the date and clock values and draws nothing, then reads them back as
-`TopLevelParameter(n)`. The game keeps the timestamp to itself, so the handler reads the date and
-clock from the live line and fills the slots itself. The forms the Japanese client draws (`年月日`,
-`時`/`分`, `午前`/`午後`) are read too. A value it cannot read leaves the English line in place.
+A date or clock prompt works the other way round. The Chinese row uses one or more `Time`
+tags (or bare `TopLevelParameter(215..222)` references inside `<Switch>`/`<If>`) and
+reads the registers back as `TopLevelParameter(n)`. The game keeps the timestamp to
+itself, so the handler reads every date, clock (including minute-less `9 p.m.` and
+Japanese `年月日`/`時`/`分`/`午前`/`午後`), and English weekday name from the live
+line and fills each segment sequentially. A value it cannot read leaves the English line
+in place.
 
 The handler no longer skips a node for having no Latin letter. A Japanese prompt is looked up like
 any other text; a miss leaves it alone. The dialog's `AtkValues` are logged once per dialog at

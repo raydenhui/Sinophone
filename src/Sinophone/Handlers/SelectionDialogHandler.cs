@@ -23,6 +23,7 @@ public sealed class SelectionDialogHandler : IDisposable
     private static readonly string[] AddonNames =
     [
         "SelectYesno",
+        "DifficultySelectYesNo",
         "SelectString",
         "SelectIconString",
         "SelectOk",
@@ -33,8 +34,8 @@ public sealed class SelectionDialogHandler : IDisposable
 
     /// <summary>
     /// The cutscene addon builds its option list after setup. Try again for a short
-    /// time on later frames, then stop so a dialog with no translations does not
-    /// walk its tree every frame.
+    /// time on later frames when no text has been observed yet, then stop so an empty
+    /// dialog does not walk its tree every frame.
     /// </summary>
     private const int MaxLateAttempts = 12;
 
@@ -52,7 +53,8 @@ public sealed class SelectionDialogHandler : IDisposable
     private readonly List<nint> _nodes = [];
     private readonly HashSet<nint> _nodeSet = [];
     private readonly HashSet<nint> _visitedResNodes = [];
-    private readonly Dictionary<string, Dictionary<nint, NodeTranslation>> _translations = new(StringComparer.Ordinal);
+    private readonly Dictionary<nint, SelectionNodeRole> _nodeRoles = [];
+    private readonly Dictionary<string, DialogState> _states = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _lateAttempts = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -80,8 +82,8 @@ public sealed class SelectionDialogHandler : IDisposable
     private readonly HashSet<string> _loggedAtkValues = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The last text each node failed on, so a dialog retried twelve times logs one line per node
-    /// instead of twelve.
+    /// The last text each node failed on, so a dialog retried multiple times logs one line per
+    /// node instead of repeating.
     /// </summary>
     private readonly Dictionary<nint, string> _reportedMiss = [];
 
@@ -91,6 +93,7 @@ public sealed class SelectionDialogHandler : IDisposable
         IAddonLifecycle addonLifecycle,
         IGameGui gameGui,
         ITargetManager targetManager,
+        IDataManager dataManager,
         IPluginLog log,
         Configuration configuration,
         Func<TranslationStore?> getStore,
@@ -105,7 +108,7 @@ public sealed class SelectionDialogHandler : IDisposable
         _getStore = getStore;
         _evaluator = evaluator;
         _failures = failures;
-        _eventReader = new TalkEventReader(log, configuration, LogCategory.SelectionDialogs);
+        _eventReader = new TalkEventReader(log, configuration, LogCategory.SelectionDialogs, dataManager);
         _onAddonEvent = OnAddonEvent;
 
         foreach (var addonName in AddonNames)
@@ -127,7 +130,12 @@ public sealed class SelectionDialogHandler : IDisposable
 
         // This is a hook callback, so a throw would reach the game's frame. Wrap every
         // event here rather than in each branch: the dialogue keeps its English text.
-        HookGuard.Run(_log, "Selection dialog", () => HandleAddonEvent(eventType, args));
+        // Pass state via a value tuple + static lambda so PreDraw/PostDraw allocate nothing.
+        HookGuard.Run(
+            _log,
+            "Selection dialog",
+            (Self: this, EventType: eventType, Args: args),
+            static state => state.Self.HandleAddonEvent(state.EventType, state.Args));
     }
 
     private unsafe void HandleAddonEvent(AddonEvent eventType, AddonArgs args)
@@ -138,7 +146,7 @@ public sealed class SelectionDialogHandler : IDisposable
         {
             // Put the game's English back right after the draw, so other plugins reading
             // the addon between frames always see the original text.
-            RestoreAfterDraw(addonName);
+            RestoreAfterDraw(addonName, args.GetAddonPointer<AtkUnitBase>());
             return;
         }
 
@@ -151,14 +159,20 @@ public sealed class SelectionDialogHandler : IDisposable
                 return;
             }
 
-            TranslateLate(addonName);
-            ApplyForDraw(addonName);
+            var liveAddon = args.GetAddonPointer<AtkUnitBase>();
+            if (liveAddon is null)
+                liveAddon = GetAddon(addonName);
+            if (liveAddon is null)
+                return;
+
+            SyncBeforeDraw(addonName, liveAddon);
+            ApplyForDraw(addonName, liveAddon);
             return;
         }
 
         if (eventType is AddonEvent.PostHide or AddonEvent.PostClose or AddonEvent.PreFinalize)
         {
-            RestoreAfterDraw(addonName);
+            RestoreAfterDraw(addonName, args.GetAddonPointer<AtkUnitBase>());
             _dialogScriptHints.Remove(addonName);
             _dialogContexts.Remove(addonName);
             _loggedAtkValues.Remove(addonName);
@@ -168,13 +182,13 @@ public sealed class SelectionDialogHandler : IDisposable
             if (eventType == AddonEvent.PreFinalize)
             {
                 _lateAttempts.Remove(addonName);
-                _translations.Remove(addonName);
+                _states.Remove(addonName);
             }
             return;
         }
 
-        RestoreAfterDraw(addonName);
-        _translations.Remove(addonName);
+        RestoreAfterDraw(addonName, args.GetAddonPointer<AtkUnitBase>());
+        _states.Remove(addonName);
 
         if (eventType == AddonEvent.PostSetup)
         {
@@ -192,16 +206,16 @@ public sealed class SelectionDialogHandler : IDisposable
 
         _lateAttempts[addonName] = 0;
         _reportedMiss.Clear();
-        Translate(addonName);
+        Translate(addonName, args.GetAddonPointer<AtkUnitBase>());
     }
 
-    private unsafe void Translate(string addonName)
+    private unsafe void Translate(string addonName, AtkUnitBase* knownAddon = null)
     {
         var store = _getStore();
         if (store is null)
             return;
 
-        var addon = GetAddon(addonName);
+        var addon = knownAddon is not null ? knownAddon : GetAddon(addonName);
         if (addon is null)
             return;
 
@@ -210,6 +224,11 @@ public sealed class SelectionDialogHandler : IDisposable
         _nodes.Clear();
         _nodeSet.Clear();
         _visitedResNodes.Clear();
+        _nodeRoles.Clear();
+
+        // Collect typed fields first so each node's visual role (Prompt, Button, ListItem) is
+        // recorded before the generic tree walk visits the same node pointers.
+        CollectTypedTextNodes(addonName, addon);
 
         // Most addons expose their text under RootNode, but the cutscene selection
         // addon can have its nodes only in UldManager's list. Walk both.
@@ -221,8 +240,6 @@ public sealed class SelectionDialogHandler : IDisposable
             for (var i = 0; i < addon->UldManager.NodeListCount; i++)
                 VisitSingleResNode(addon->UldManager.NodeList[i], 0);
         }
-
-        CollectTypedTextNodes(addonName, addon);
 
         var traceNodes = string.Equals(addonName, "CutSceneSelectString", StringComparison.Ordinal)
                          && _lateAttempts.GetValueOrDefault(addonName) <= 1;
@@ -240,7 +257,23 @@ public sealed class SelectionDialogHandler : IDisposable
         }
 
         var scriptHints = DialogScriptHints(addonName);
-        _translations.TryGetValue(addonName, out var existing);
+        var selectorRowsByText = ReadSelectorRowMap(addonName, addon, store, scriptHints);
+
+        var addonAddress = (nint)addon;
+        if (!_states.TryGetValue(addonName, out var state) || state.AddonAddress != addonAddress)
+        {
+            state = new DialogState(addonAddress);
+            _states[addonName] = state;
+        }
+
+        state.Store = store;
+        var existing = state.Translations;
+        var observed = state.Observed;
+
+        // Prune tracked pointers that are no longer part of the live addon tree so freed or
+        // recreated child/list renderer nodes are never dereferenced on later PreDraw/PostDraw.
+        PruneMissingNodes(existing, _nodeSet);
+        PruneMissingNodes(observed, _nodeSet);
 
         foreach (var nodeAddress in _nodes)
         {
@@ -250,13 +283,35 @@ public sealed class SelectionDialogHandler : IDisposable
                 continue;
 
             var rawSpan = node->NodeText.AsSpan();
-            if (existing is not null
-                && existing.TryGetValue(nodeAddress, out var currentEntry)
+            if (rawSpan.IsEmpty)
+            {
+                existing.Remove(nodeAddress);
+                observed.Remove(nodeAddress);
+                continue;
+            }
+
+            if (existing.TryGetValue(nodeAddress, out var currentEntry)
                 && (rawSpan.SequenceEqual(currentEntry.OriginalBytes)
                     || rawSpan.SequenceEqual(currentEntry.ChineseBytes)))
             {
+                observed[nodeAddress] = new NodeFingerprint(
+                    SelectionLayoutPolicy.HashBytes(currentEntry.OriginalBytes),
+                    currentEntry.OriginalBytes.Length);
                 continue;
             }
+
+            var rawHash = SelectionLayoutPolicy.HashBytes(rawSpan);
+            var rawFingerprint = new NodeFingerprint(rawHash, rawSpan.Length);
+            if (observed.TryGetValue(nodeAddress, out var previousFingerprint)
+                && previousFingerprint == rawFingerprint
+                && !existing.ContainsKey(nodeAddress)
+                && ReferenceEquals(state.Store, store))
+            {
+                // This node still holds the exact same bytes we already saw and left English.
+                continue;
+            }
+
+            observed[nodeAddress] = rawFingerprint;
 
             var source = TalkHandler.ExtractPlainText(rawSpan);
             if (string.IsNullOrWhiteSpace(source))
@@ -279,6 +334,12 @@ public sealed class SelectionDialogHandler : IDisposable
                 context = context with { CutsceneId = dialogCutscene };
             if (scriptHints.Count > 0)
                 context = context with { ScriptKeyHints = scriptHints };
+            if (context.Row is null
+                && selectorRowsByText is not null
+                && selectorRowsByText.TryGetValue(MacroNormalizer.NormalizeKey(source), out var selectorRow))
+            {
+                context = context with { Row = selectorRow };
+            }
 
             var trace = _failures?.Begin("selection", nameof(SelectionDialogHandler), source);
             if (trace is not null)
@@ -301,11 +362,11 @@ public sealed class SelectionDialogHandler : IDisposable
                 trace?.Finish(FailureOutcome.Miss, "no-translation");
 
                 // Drop a stale translation if this node moved on to an untranslated line.
-                existing?.Remove(nodeAddress);
+                existing.Remove(nodeAddress);
 
                 // A prompt that stays English is either a miss or the wrong timing; the text and
                 // the addon name are what a report needs to tell those apart. One line per node
-                // and text, because a dialog is retried a dozen times.
+                // and text, because a dialog can retry across frames.
                 if (!_reportedMiss.TryGetValue(nodeAddress, out var reported)
                     || !string.Equals(reported, source, StringComparison.Ordinal))
                 {
@@ -320,18 +381,13 @@ public sealed class SelectionDialogHandler : IDisposable
                 continue;
             }
 
+            var role = _nodeRoles.GetValueOrDefault(nodeAddress, SelectionNodeRole.Other);
             var fitted = FitPromptLines(node, source, chinese);
-            var entry = CreateTranslation(node, rawSpan, fitted);
+            var entry = CreateTranslation(node, role, rawSpan, fitted);
             if (entry is null)
             {
                 trace?.Finish(FailureOutcome.Miss, "empty-translation");
                 continue;
-            }
-
-            if (existing is null)
-            {
-                existing = new Dictionary<nint, NodeTranslation>();
-                _translations[addonName] = existing;
             }
 
             existing[nodeAddress] = entry;
@@ -339,6 +395,76 @@ public sealed class SelectionDialogHandler : IDisposable
             _log.Debug("Selection dialog {Addon} node {NodeId}: {Source} -> {Chinese}",
                 addonName, nodeId, source, fitted);
         }
+    }
+
+    private static void PruneMissingNodes<T>(Dictionary<nint, T> tracked, HashSet<nint> liveNodes)
+    {
+        if (tracked.Count == 0)
+            return;
+
+        List<nint>? stale = null;
+        foreach (var address in tracked.Keys)
+        {
+            if (!liveNodes.Contains(address))
+            {
+                stale ??= [];
+                stale.Add(address);
+            }
+        }
+
+        if (stale is null)
+            return;
+
+        foreach (var address in stale)
+            tracked.Remove(address);
+    }
+
+    /// <summary>
+    /// Maps each unambiguous <see cref="EventHandlerSelector"/> option's English entry text to its
+    /// exact sheet row id and adds every selector handler's <c>LuaKey</c> to the dialog's script
+    /// hints. Verifies against live sheet text so filtered/shifted menus and
+    /// <c>CustomTalk.SubOption</c> entries pair cleanly and never assign a neighbor's row ID.
+    /// </summary>
+    private unsafe Dictionary<string, DialogueRowId>? ReadSelectorRowMap(
+        string addonName,
+        AtkUnitBase* addon,
+        TranslationStore store,
+        List<string> scriptHints)
+    {
+        if (addonName is not ("SelectIconString" or "SelectString"))
+            return null;
+
+        var selectorOptions = _eventReader.ReadSelectionSelectorOptions(addon->Id);
+        if (selectorOptions.Count == 0)
+            return null;
+
+        foreach (var option in selectorOptions)
+        {
+            if (option.LuaKey.Length > 0
+                && !scriptHints.Contains(option.LuaKey, StringComparer.OrdinalIgnoreCase))
+            {
+                scriptHints.Add(option.LuaKey);
+            }
+        }
+
+        PopupMenu* popup = addonName == "SelectIconString"
+            ? &((AddonSelectIconString*)addon)->PopupMenu.PopupMenu
+            : &((AddonSelectString*)addon)->PopupMenu.PopupMenu;
+
+        if (popup is null || popup->EntryNames is null || popup->EntryCount <= 0)
+            return null;
+
+        var entryCount = popup->EntryCount;
+        var entryTexts = new string[entryCount];
+        for (var i = 0; i < entryCount; i++)
+        {
+            var entryPtr = popup->EntryNames[i];
+            entryTexts[i] = entryPtr.HasValue
+                ? MemoryHelper.ReadSeStringAsString(out _, (nint)entryPtr.Value, 2048, false, string.Empty)
+                : string.Empty;
+        }
+
+        return SelectionLayoutPolicy.BuildSelectorRowMap(selectorOptions, entryTexts, store.VerifyRowText);
     }
 
     private DialogueContext DialogContext(string addonName, string source, bool scanAllLuaTexts)
@@ -451,11 +577,35 @@ public sealed class SelectionDialogHandler : IDisposable
             {
                 var yesNo = (AddonSelectYesno*)addon;
                 if (yesNo->PromptText is not null)
-                    AddNode(yesNo->PromptText);
+                    AddNode(yesNo->PromptText, SelectionNodeRole.Prompt);
+                if (yesNo->AtkTextNode298 is not null)
+                    AddNode(yesNo->AtkTextNode298, SelectionNodeRole.Prompt);
 
                 AddButtonNode(yesNo->YesButton);
                 AddButtonNode(yesNo->NoButton);
                 AddButtonNode(yesNo->AtkComponentButton238);
+                AddButtonNode(yesNo->AtkComponentButton260);
+                AddButtonNode(yesNo->AtkComponentButton268);
+                AddButtonNode(yesNo->AtkComponentButton270);
+                if (yesNo->ConfirmCheckBox is not null)
+                    AddButtonNode(&yesNo->ConfirmCheckBox->AtkComponentButton);
+                if (yesNo->AtkComponentHoldButton278 is not null)
+                    AddButtonNode(&yesNo->AtkComponentHoldButton278->AtkComponentButton);
+                if (yesNo->AtkComponentHoldButton280 is not null)
+                    AddButtonNode(&yesNo->AtkComponentHoldButton280->AtkComponentButton);
+                if (yesNo->AtkComponentHoldButton288 is not null)
+                    AddButtonNode(&yesNo->AtkComponentHoldButton288->AtkComponentButton);
+                break;
+            }
+
+            case "DifficultySelectYesNo":
+            {
+                var diffYesNo = (AddonDifficultySelectYesNo*)addon;
+                if (diffYesNo->PromptText is not null)
+                    AddNode(diffYesNo->PromptText, SelectionNodeRole.Prompt);
+
+                AddButtonNode(diffYesNo->ProceedButton);
+                AddButtonNode(diffYesNo->LeaveButton);
                 break;
             }
 
@@ -463,7 +613,7 @@ public sealed class SelectionDialogHandler : IDisposable
             {
                 var selectOk = (AddonSelectOk*)addon;
                 if (selectOk->PromptText is not null)
-                    AddNode(selectOk->PromptText);
+                    AddNode(selectOk->PromptText, SelectionNodeRole.Prompt);
 
                 AddButtonNode(selectOk->OkButton);
                 break;
@@ -481,7 +631,7 @@ public sealed class SelectionDialogHandler : IDisposable
             {
                 var cutScene = (AddonCutSceneSelectString*)addon;
                 if (cutScene->TextLabel is not null && cutScene->TextLabel->AtkTextNode is not null)
-                    AddNode(cutScene->TextLabel->AtkTextNode);
+                    AddNode(cutScene->TextLabel->AtkTextNode, SelectionNodeRole.Prompt);
 
                 AddListNodes(cutScene->OptionList);
                 break;
@@ -492,7 +642,13 @@ public sealed class SelectionDialogHandler : IDisposable
     private unsafe void AddButtonNode(AtkComponentButton* button)
     {
         if (button is not null && button->ButtonTextNode is not null)
-            AddNode(button->ButtonTextNode);
+            AddNode(button->ButtonTextNode, SelectionNodeRole.Button);
+    }
+
+    private unsafe void AddListItemNode(AtkComponentListItemRenderer* renderer)
+    {
+        if (renderer is not null && renderer->ButtonTextNode is not null)
+            AddNode(renderer->ButtonTextNode, SelectionNodeRole.ListItem);
     }
 
     private unsafe void AddListNodes(AtkComponentList* list)
@@ -502,16 +658,15 @@ public sealed class SelectionDialogHandler : IDisposable
 
         var count = list->ListLength;
         for (var i = 0; i < count; i++)
-        {
-            var renderer = list->GetItemRenderer(i);
-            if (renderer is not null && renderer->ButtonTextNode is not null)
-                AddNode(renderer->ButtonTextNode);
-        }
+            AddListItemNode(list->GetItemRenderer(i));
     }
 
-    private unsafe void AddNode(AtkTextNode* textNode)
+    private unsafe void AddNode(AtkTextNode* textNode, SelectionNodeRole role = SelectionNodeRole.Other)
     {
         var address = (nint)textNode;
+        if (role != SelectionNodeRole.Other)
+            _nodeRoles.TryAdd(address, role);
+
         if (_nodeSet.Add(address))
             _nodes.Add(address);
     }
@@ -544,10 +699,22 @@ public sealed class SelectionDialogHandler : IDisposable
         {
             var componentNode = (AtkComponentNode*)current;
             var component = componentNode->Component;
-            if (component is not null && component->UldManager.NodeList is not null)
+            if (component is not null)
             {
-                for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                    VisitSingleResNode(component->UldManager.NodeList[i], depth + 1);
+                // Classify button/checkbox/radio-button/hold-button/list-item components before
+                // walking their child node lists so untyped controls (such as DifficultySelectYesNo
+                // radio buttons) receive Button/ListItem layout bounds rather than Other.
+                var componentRole = SelectionLayoutPolicy.RoleForComponentType(component->GetComponentType());
+                if (componentRole == SelectionNodeRole.Button)
+                    AddButtonNode((AtkComponentButton*)component);
+                else if (componentRole == SelectionNodeRole.ListItem)
+                    AddListItemNode((AtkComponentListItemRenderer*)component);
+
+                if (component->UldManager.NodeList is not null)
+                {
+                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
+                        VisitSingleResNode(component->UldManager.NodeList[i], depth + 1);
+                }
             }
         }
 
@@ -560,12 +727,19 @@ public sealed class SelectionDialogHandler : IDisposable
            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Selection) == DisplayMode.InGameText
            && _configuration.IsSelectionDialogEnabled(addonName);
 
-    private void TranslateLate(string addonName)
+    /// <summary>
+    /// Fast zero-allocation <c>PreDraw</c> sync: skips walking the node tree when the store is
+    /// unchanged and every observed node (translated or known-miss) still holds the same bytes.
+    /// Automatically re-translates if the store finishes loading, if options populate late, or if
+    /// the user scrolls a list menu into new entries.
+    /// </summary>
+    private unsafe void SyncBeforeDraw(string addonName, AtkUnitBase* addon)
     {
         if (!IsEnabled(addonName))
             return;
 
-        if (_getStore() is null)
+        var store = _getStore();
+        if (store is null)
         {
             // The index is still loading. Spending an attempt here would end the retries before
             // the store exists, and a dialog opened during a reload would stay English for its
@@ -578,12 +752,105 @@ public sealed class SelectionDialogHandler : IDisposable
 
         _waitingForStore.Remove(addonName);
 
-        var attempts = _lateAttempts.GetValueOrDefault(addonName);
-        if (attempts >= MaxLateAttempts)
+        var addonAddress = (nint)addon;
+        if (!_states.TryGetValue(addonName, out var state)
+            || state.AddonAddress != addonAddress
+            || !ReferenceEquals(state.Store, store))
+        {
+            Translate(addonName, addon);
             return;
+        }
 
-        _lateAttempts[addonName] = attempts + 1;
-        Translate(addonName);
+        // If no text nodes have been observed yet (for example CutSceneSelectString before it
+        // fills its option list), keep trying for a short bounded window.
+        if (state.Observed.Count == 0)
+        {
+            var attempts = _lateAttempts.GetValueOrDefault(addonName);
+            if (attempts >= MaxLateAttempts)
+                return;
+
+            _lateAttempts[addonName] = attempts + 1;
+            Translate(addonName, addon);
+            return;
+        }
+
+        // Check whether any observed node's text changed (including list scrolling on a
+        // previously missed slot) or a list renderer gained a new node pointer.
+        if (HasObservedNodeChanged(addonName, addon, state))
+        {
+            Translate(addonName, addon);
+            return;
+        }
+
+        // CutSceneSelectString can populate its option list a few frames after its prompt label.
+        if (string.Equals(addonName, "CutSceneSelectString", StringComparison.Ordinal))
+        {
+            var attempts = _lateAttempts.GetValueOrDefault(addonName);
+            if (attempts < MaxLateAttempts)
+            {
+                _lateAttempts[addonName] = attempts + 1;
+                var cutScene = (AddonCutSceneSelectString*)addon;
+                if (HasUntrackedListNode(cutScene->OptionList, state))
+                    Translate(addonName, addon);
+            }
+        }
+    }
+
+    private static unsafe bool HasObservedNodeChanged(string addonName, AtkUnitBase* addon, DialogState state)
+    {
+        foreach (var (address, expected) in state.Observed)
+        {
+            var node = (AtkTextNode*)address;
+            if (node is null)
+                continue;
+
+            var current = node->NodeText.AsSpan();
+            if (state.Translations.TryGetValue(address, out var entry)
+                && current.SequenceEqual(entry.ChineseBytes))
+            {
+                continue;
+            }
+
+            if (current.Length != expected.Length
+                || SelectionLayoutPolicy.HashBytes(current) != expected.Hash)
+            {
+                return true;
+            }
+        }
+
+        AtkComponentList* list = addonName switch
+        {
+            "SelectString" => ((AddonSelectString*)addon)->PopupMenu.PopupMenu.List,
+            "SelectIconString" => ((AddonSelectIconString*)addon)->PopupMenu.PopupMenu.List,
+            "CutSceneSelectString" => ((AddonCutSceneSelectString*)addon)->OptionList,
+            _ => null,
+        };
+
+        return HasUntrackedListNode(list, state);
+    }
+
+    private static unsafe bool HasUntrackedListNode(AtkComponentList* list, DialogState state)
+    {
+        if (list is null)
+            return false;
+
+        var count = list->ListLength;
+        for (var i = 0; i < count; i++)
+        {
+            var renderer = list->GetItemRenderer(i);
+            if (renderer is null || renderer->ButtonTextNode is null)
+                continue;
+
+            var node = renderer->ButtonTextNode;
+            var span = node->NodeText.AsSpan();
+            if (span.IsEmpty)
+                continue;
+
+            if (!state.Observed.ContainsKey((nint)node))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -622,6 +889,7 @@ public sealed class SelectionDialogHandler : IDisposable
 
     private static unsafe NodeTranslation? CreateTranslation(
         AtkTextNode* node,
+        SelectionNodeRole role,
         ReadOnlySpan<byte> originalBytes,
         string chinese)
     {
@@ -640,8 +908,12 @@ public sealed class SelectionDialogHandler : IDisposable
 
         node->SetText(chineseUtf8);
         node->ResizeNodeForCurrentText();
-        var fittedWidth = node->Width;
-        var fittedHeight = node->Height;
+        var (fittedWidth, fittedHeight) = SelectionLayoutPolicy.ComputeFittedBounds(
+            role,
+            originalWidth,
+            originalHeight,
+            node->Width,
+            node->Height);
         node->Width = originalWidth;
         node->Height = originalHeight;
         node->SetText(originalUtf8);
@@ -649,11 +921,16 @@ public sealed class SelectionDialogHandler : IDisposable
         return new NodeTranslation(originalUtf8, chineseUtf8, originalWidth, originalHeight, fittedWidth, fittedHeight);
     }
 
-    private unsafe void ApplyForDraw(string addonName, bool allowRetranslate = true)
+    private unsafe void ApplyForDraw(string addonName, AtkUnitBase* addon, bool allowRetranslate = true)
     {
-        if (!IsEnabled(addonName) || !_translations.TryGetValue(addonName, out var entries))
+        if (!IsEnabled(addonName)
+            || !_states.TryGetValue(addonName, out var state)
+            || state.AddonAddress != (nint)addon)
+        {
             return;
+        }
 
+        var entries = state.Translations;
         var changed = false;
         foreach (var (address, entry) in entries)
         {
@@ -678,17 +955,27 @@ public sealed class SelectionDialogHandler : IDisposable
 
         if (changed && allowRetranslate)
         {
-            Translate(addonName);
-            ApplyForDraw(addonName, allowRetranslate: false);
+            // Restore already-swapped nodes to English before re-scanning so ReadDialogCutscene
+            // and node reads never inspect half-swapped Chinese text.
+            RestoreAfterDraw(addonName, addon);
+            Translate(addonName, addon);
+            ApplyForDraw(addonName, addon, allowRetranslate: false);
         }
     }
 
-    private unsafe void RestoreAfterDraw(string addonName)
+    private unsafe void RestoreAfterDraw(string addonName, AtkUnitBase* liveAddon = null)
     {
-        if (!_translations.TryGetValue(addonName, out var entries))
+        if (!_states.TryGetValue(addonName, out var state))
             return;
 
-        foreach (var (address, entry) in entries)
+        if (liveAddon is not null && state.AddonAddress != (nint)liveAddon)
+        {
+            // The addon was recreated at a new address; never dereference stale node pointers.
+            _states.Remove(addonName);
+            return;
+        }
+
+        foreach (var (address, entry) in state.Translations)
         {
             var node = (AtkTextNode*)address;
             if (node is null || !node->NodeText.AsSpan().SequenceEqual(entry.ChineseBytes))
@@ -702,11 +989,21 @@ public sealed class SelectionDialogHandler : IDisposable
         }
     }
 
-    private void ClearTracked(string addonName)
+    private unsafe void ClearTracked(string addonName)
     {
         _lateAttempts.Remove(addonName);
-        RestoreAfterDraw(addonName);
-        _translations.Remove(addonName);
+        RestoreAfterDraw(addonName, GetAddon(addonName));
+        _states.Remove(addonName);
+    }
+
+    private readonly record struct NodeFingerprint(ulong Hash, int Length);
+
+    private sealed class DialogState(nint addonAddress)
+    {
+        public nint AddonAddress { get; } = addonAddress;
+        public TranslationStore? Store { get; set; }
+        public Dictionary<nint, NodeTranslation> Translations { get; } = [];
+        public Dictionary<nint, NodeFingerprint> Observed { get; } = [];
     }
 
     private sealed record NodeTranslation(
