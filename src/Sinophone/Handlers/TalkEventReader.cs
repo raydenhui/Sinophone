@@ -901,4 +901,21 @@ internal static class SelectionEventSurfaces
                 return false;
         }
     }
+
+    /// <summary>
+    /// Returns a secondary sheet field when an event handler can display more than one option
+    /// column (for example <c>CustomTalk</c> uses <c>MainOption</c> and <c>SubOption</c>).
+    /// </summary>
+    public static bool TryGetSecondaryRow(DialogueRowId primary, out DialogueRowId secondary)
+    {
+        if (string.Equals(primary.Sheet, "CustomTalk", StringComparison.Ordinal)
+            && string.Equals(primary.Field, "MainOption", StringComparison.Ordinal))
+        {
+            secondary = primary with { Field = "SubOption" };
+            return true;
+        }
+
+        secondary = default;
+        return false;
+    }
 }

@@ -96,9 +96,18 @@ public sealed partial class TranslationStore
                             continue;
                         }
 
-                        var result = isNameSheet
-                            ? _names.AddText(key, display)
-                            : _dialogue.AddSheetText(key, display);
+                        KanaTextAdd result;
+                        if (isNameSheet)
+                        {
+                            var sheetResult = _names.AddSheetText(descriptor.Name, key, display);
+                            result = IsSelectionEntityNameSheet(descriptor.Name)
+                                ? sheetResult
+                                : _names.AddText(key, display);
+                        }
+                        else
+                        {
+                            result = _dialogue.AddSheetText(key, display);
+                        }
 
                         if (result == KanaTextAdd.Added)
                         {

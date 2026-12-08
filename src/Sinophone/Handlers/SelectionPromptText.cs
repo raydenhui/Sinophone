@@ -88,7 +88,7 @@ internal static class SelectionPromptText
     /// A clock value such as 8:00, 8:00:00, 8:00 p.m., 9 p.m., 8時, 8時00分, 午前8時 or 午後8時.
     /// </summary>
     private static readonly Regex ClockValue = new(
-        @"(?<![\d:])(?:(?:(午前|午後)\s*)?(\d{1,2})(?::(\d{2})(?::(\d{2}))?|時(\d{1,2})?分?)(?:\s*([aApP])\.?\s*[mM]\.?)?|(\d{1,2})\s*([aApP])\.?\s*[mM]\.?)",
+        @"(?<![\d:])(?:(?:(午前|午後)\s*)?(\d{1,2})(?::(\d{2})(?::(\d{2}))?|時(\d{1,2})?分?)(?:\s*([aApP])\.?\s*[mM]\.?(?![A-Za-z]))?|(\d{1,2})\s*([aApP])\.?\s*[mM]\.?(?![A-Za-z]))",
         RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -176,7 +176,11 @@ internal static class SelectionPromptText
         // Try exact runtime identity first (event handler row, cutscene sheet row, or Lua script
         // key) before generic Addon label text lookup, so a context-specific choice or button is
         // never shadowed by an unrelated Addon row that happens to share the same English label.
-        if (context.Row is { } idRow && store.TryGetNameById(idRow.Sheet, idRow.RowId, out var nameById, trace))
+        // Always verify the row's live sheet text when available so a misaligned or button-leaked
+        // row ID can never replace "Cancel"/"Yes" with a neighbor's quest or place name.
+        if (context.Row is { } idRow
+            && store.VerifyRowText(idRow, text) != RowTextMatch.Mismatch
+            && store.TryGetNameById(idRow.Sheet, idRow.RowId, out var nameById, trace))
         {
             trace?.Step("dialog.path", "nameById");
             chinese = nameById;
@@ -201,6 +205,12 @@ internal static class SelectionPromptText
             trace?.Step("dialog.id", "unresolved");
         }
 
+        // Strip already-tried direct IDs from the text-lookup context so retries never re-run
+        // TryGetDialogueById or return raw unresolved Addon macros.
+        var textContext = context.Row is not null || context.ScriptRow is not null || context.ScriptKeys is not null
+            ? context with { Row = null, ScriptRow = null, ScriptKeys = null }
+            : context;
+
         if (store.TryGetAddonLabel(plainText, out var addonLabel, trace))
         {
             chinese = ResolveAddonText(addonLabel, plainText, store: store);
@@ -215,7 +225,7 @@ internal static class SelectionPromptText
 
         // The context matters here: a cutscene choice is a VOICEMAN script line, and several
         // cutscenes can share one English option. The scene number picks the right one.
-        if (store.TryGetDialogue(text, in context, speakerName: null, out chinese, trace))
+        if (store.TryGetDialogue(text, in textContext, speakerName: null, out chinese, trace))
         {
             // A line found by its text can hold values the dialog does not pass, such as the price
             // in "Pay 2,000 gil?". The same resolve the templates use fills them from the English
@@ -264,13 +274,18 @@ internal static class SelectionPromptText
         var trimmed = text.TrimEnd('.', '。', '!', '！', '?', '？');
         if (trimmed.Length > 0 && trimmed != text)
         {
-            if (store.TryGetDialogue(trimmed, in context, null, out chinese, trace))
+            var trimmedPlain = MacroNormalizer.CleanForDisplay(trimmed);
+            if (store.TryGetDialogue(trimmed, in textContext, null, out var trimmedDialogue, trace))
             {
-                trace?.Step("dialog.path", "trimmed", approximate: true);
-                return true;
+                trimmedDialogue = ResolveAddonText(trimmedDialogue, trimmedPlain, store: store);
+                if (trimmedDialogue.Length > 0)
+                {
+                    trace?.Step("dialog.path", "trimmed", approximate: true);
+                    chinese = trimmedDialogue;
+                    return true;
+                }
             }
 
-            var trimmedPlain = MacroNormalizer.CleanForDisplay(trimmed);
             if (store.TryResolveAddonText(
                     trimmedPlain,
                     (addonText, captures, parameterIndices, macroTemplate) =>
@@ -304,15 +319,21 @@ internal static class SelectionPromptText
         if (text.Length <= 16
             && text.Length > 0
             && !text.EndsWith('.')
-            && store.TryGetDialogue(string.Concat(text, "."), in context, null, out chinese, trace))
+            && store.TryGetDialogue(string.Concat(text, "."), in textContext, null, out var periodDialogue, trace))
         {
-            trace?.Step("dialog.path", "period", approximate: true);
-            return true;
+            periodDialogue = ResolveAddonText(periodDialogue, plainText, store: store);
+            if (periodDialogue.Length > 0)
+            {
+                trace?.Step("dialog.path", "period", approximate: true);
+                chinese = periodDialogue;
+                return true;
+            }
         }
 
         // Selection menus such as Aethernet shards, quest pickers, and duty lists show entity
-        // names directly as options. Check names last so UI labels and dialogue always win.
-        if (store.TryGetName(plainText, out chinese, trace))
+        // names directly as options. Check selection entity sheets first so PlaceName/GrandCompany
+        // beat BNpcName/Item collisions, and check names last so UI labels and dialogue always win.
+        if (store.TryGetSelectionEntityName(plainText, out chinese, trace))
         {
             trace?.Step("dialog.path", "name");
             return true;
@@ -505,7 +526,9 @@ internal static class SelectionPromptText
                     var trueMissing = HasMissingParameter(trueBranch, availableIntParams, availableStrParams);
                     var falseMissing = HasMissingParameter(falseBranch, availableIntParams, availableStrParams);
                     return trueMissing && !falseMissing ? false : true;
-                });
+                },
+                switchExpr => switchExpr.Contains("IntegerParameter(", StringComparison.Ordinal)
+                              || switchExpr.Contains("TopLevelParameter(", StringComparison.Ordinal));
         }
 
         // Map remaining numeric IntegerParameter(k) slots when lower indices were already consumed
@@ -555,11 +578,11 @@ internal static class SelectionPromptText
         if (level.Length > 0)
             resolved = QuestBattleLevel.Replace(resolved, level);
         if (questName.Length > 0)
-            resolved = Regex.Replace(resolved, @"StringParameter\(1\)", questName);
+            resolved = resolved.Replace("StringParameter(1)", questName, StringComparison.Ordinal);
         if (level.Length > 0)
-            resolved = Regex.Replace(resolved, @"IntegerParameter\(2\)", level);
+            resolved = resolved.Replace("IntegerParameter(2)", level, StringComparison.Ordinal);
         if (itemLevel.Length > 0)
-            resolved = Regex.Replace(resolved, @"IntegerParameter\(3\)", itemLevel);
+            resolved = resolved.Replace("IntegerParameter(3)", itemLevel, StringComparison.Ordinal);
 
         if (remainingIntMap is not null)
         {
@@ -570,9 +593,11 @@ internal static class SelectionPromptText
         for (var i = 0; i < numbers.Count; i++)
             resolved = resolved.Replace($"IntegerParameter({i + 1})", numbers[i], StringComparison.Ordinal);
 
-        // When English spelled out small numbers as words ("one".."twelve"), use them only for
-        // IntegerParameter slots that digits did not already fill.
-        if (resolved.Contains("IntegerParameter(", StringComparison.Ordinal))
+        // When English spelled out small numbers as words ("one".."twelve") and has no digit
+        // tokens at all, use them for IntegerParameter slots. Never mix positions from both lists:
+        // an English pronoun/compound like "one-time" before a digit would shift indices and
+        // duplicate the digit into a missing parameter.
+        if (numbers.Count == 0 && resolved.Contains("IntegerParameter(", StringComparison.Ordinal))
         {
             for (var i = 0; i < numbersAndWords.Count; i++)
                 resolved = resolved.Replace($"IntegerParameter({i + 1})", numbersAndWords[i], StringComparison.Ordinal);
@@ -586,7 +611,8 @@ internal static class SelectionPromptText
             || resolved.Contains("StringParameter(", StringComparison.Ordinal)
             || resolved.Contains("PlayerParameter(", StringComparison.Ordinal)
             || resolved.Contains("TopLevelParameter(", StringComparison.Ordinal)
-            || resolved.Contains("<Sheet(", StringComparison.OrdinalIgnoreCase))
+            || resolved.Contains("<Sheet(", StringComparison.OrdinalIgnoreCase)
+            || resolved.Contains("<Switch(", StringComparison.OrdinalIgnoreCase))
         {
             return string.Empty;
         }
@@ -709,7 +735,7 @@ internal static class SelectionPromptText
             return true;
         }
 
-        if (index <= numbersAndWords.Count)
+        if (numbers.Count == 0 && index <= numbersAndWords.Count)
         {
             value = numbersAndWords[index - 1];
             return true;
@@ -886,8 +912,8 @@ internal static class SelectionPromptText
         }
         else
         {
-            var maxCount = Math.Max(numbers.Count, numbersAndWords.Count);
-            for (var i = 1; i <= maxCount; i++)
+            var fallbackCount = numbers.Count > 0 ? numbers.Count : numbersAndWords.Count;
+            for (var i = 1; i <= fallbackCount; i++)
                 available.Add(i);
         }
 
@@ -1061,6 +1087,7 @@ internal static class SelectionPromptText
                 continue;
             }
 
+            var sheetName = ExtractOuterSheetName(tag);
             string? replacement = null;
 
             // Prefer a capture whose parameter index matches the IntegerParameter(n) inside this
@@ -1076,7 +1103,7 @@ internal static class SelectionPromptText
                     if (used[i] || parameterIndices[i] != wantedParam)
                         continue;
 
-                    if (TryLookupSheetName(store, captures[i], out var mapped))
+                    if (TryLookupSheetName(store, sheetName, captures[i], out var mapped))
                     {
                         used[i] = true;
                         replacement = mapped;
@@ -1092,7 +1119,7 @@ internal static class SelectionPromptText
                     if (used[i] || string.IsNullOrWhiteSpace(captures[i]))
                         continue;
 
-                    if (TryLookupSheetName(store, captures[i], out var mapped))
+                    if (TryLookupSheetName(store, sheetName, captures[i], out var mapped))
                     {
                         used[i] = true;
                         replacement = mapped;
@@ -1175,41 +1202,150 @@ internal static class SelectionPromptText
         return false;
     }
 
-    private static bool TryLookupSheetName(TranslationStore store, string rawCapture, out string translated)
+    private static string ExtractOuterSheetName(string tag)
     {
-        if (store.TryGetName(rawCapture, out translated)
+        if (!tag.StartsWith("<Sheet(", StringComparison.OrdinalIgnoreCase))
+            return string.Empty;
+
+        var comma = tag.IndexOf(',', 7);
+        return comma > 7 ? tag[7..comma].Trim() : string.Empty;
+    }
+
+    private static bool TryLookupSheetName(
+        TranslationStore store,
+        string sheetName,
+        string rawCapture,
+        out string translated)
+    {
+        translated = string.Empty;
+
+        // A numeric token (such as "0" from a placeholder CSV or a gil count) is never an entity
+        // name; rejecting it prevents <Sheet(Item,...)> from matching Addon label "0".
+        if (IsPureNumericCapture(rawCapture))
+            return false;
+
+        var cleaned = PrivateUseCharacter.Replace(rawCapture, string.Empty).Trim();
+        var baseName = cleaned.Length > 0 ? cleaned : rawCapture;
+        if (IsPureNumericCapture(baseName))
+            return false;
+
+        var withoutArticle = NormalizeItemName(baseName);
+        var singular = withoutArticle.Length > 3
+                       && withoutArticle.EndsWith('s')
+                       && !withoutArticle.EndsWith("ss", StringComparison.OrdinalIgnoreCase)
+            ? withoutArticle[..^1]
+            : string.Empty;
+
+        if (string.Equals(sheetName, "Addon", StringComparison.OrdinalIgnoreCase))
+        {
+            return TryLookupAddonLabelVariants(store, rawCapture, cleaned, withoutArticle, singular, out translated);
+        }
+
+        // When the requested sheet is indexed in the store, resolve ONLY within that sheet (and
+        // its alias such as Item -> EventItem) so BNpcName/Item collisions never shadow PlaceName,
+        // GrandCompany, ClassJob, or ContentFinderCondition.
+        if (sheetName.Length > 0 && store.HasNameSheet(sheetName))
+        {
+            return TryLookupInSheetVariants(store, sheetName, rawCapture, cleaned, withoutArticle, singular, out translated);
+        }
+
+        // Unindexed sheet (or minimal test store): fall back across selection entity names,
+        // general names, and Addon labels.
+        return TryLookupGeneralNameVariants(store, rawCapture, cleaned, withoutArticle, singular, out translated);
+    }
+
+    private static bool TryLookupInSheetVariants(
+        TranslationStore store,
+        string sheetName,
+        string rawCapture,
+        string cleaned,
+        string withoutArticle,
+        string singular,
+        out string translated)
+    {
+        if (store.TryGetNameInSheet(sheetName, rawCapture, out translated))
+            return true;
+
+        if (cleaned.Length > 0
+            && !string.Equals(cleaned, rawCapture, StringComparison.Ordinal)
+            && store.TryGetNameInSheet(sheetName, cleaned, out translated))
+        {
+            return true;
+        }
+
+        if (withoutArticle.Length > 0 && store.TryGetNameInSheet(sheetName, withoutArticle, out translated))
+            return true;
+
+        if (singular.Length > 0 && store.TryGetNameInSheet(sheetName, singular, out translated))
+            return true;
+
+        translated = string.Empty;
+        return false;
+    }
+
+    private static bool TryLookupAddonLabelVariants(
+        TranslationStore store,
+        string rawCapture,
+        string cleaned,
+        string withoutArticle,
+        string singular,
+        out string translated)
+    {
+        if (store.TryGetAddonLabel(rawCapture, out translated))
+            return true;
+
+        if (cleaned.Length > 0
+            && !string.Equals(cleaned, rawCapture, StringComparison.Ordinal)
+            && store.TryGetAddonLabel(cleaned, out translated))
+        {
+            return true;
+        }
+
+        if (withoutArticle.Length > 0 && store.TryGetAddonLabel(withoutArticle, out translated))
+            return true;
+
+        if (singular.Length > 0 && store.TryGetAddonLabel(singular, out translated))
+            return true;
+
+        translated = string.Empty;
+        return false;
+    }
+
+    private static bool TryLookupGeneralNameVariants(
+        TranslationStore store,
+        string rawCapture,
+        string cleaned,
+        string withoutArticle,
+        string singular,
+        out string translated)
+    {
+        if (store.TryGetSelectionEntityName(rawCapture, out translated)
             || store.TryGetAddonLabel(rawCapture, out translated))
         {
             return true;
         }
 
-        var cleaned = PrivateUseCharacter.Replace(rawCapture, string.Empty).Trim();
         if (cleaned.Length > 0 && !string.Equals(cleaned, rawCapture, StringComparison.Ordinal))
         {
-            if (store.TryGetName(cleaned, out translated)
+            if (store.TryGetSelectionEntityName(cleaned, out translated)
                 || store.TryGetAddonLabel(cleaned, out translated))
             {
                 return true;
             }
         }
 
-        var withoutArticle = NormalizeItemName(cleaned.Length > 0 ? cleaned : rawCapture);
         if (withoutArticle.Length > 0
-            && (store.TryGetName(withoutArticle, out translated)
+            && (store.TryGetSelectionEntityName(withoutArticle, out translated)
                 || store.TryGetAddonLabel(withoutArticle, out translated)))
         {
             return true;
         }
 
-        // Simple English plural ("seals" -> "seal", "potions" -> "potion") for EnNoun item captures.
-        if (withoutArticle.Length > 3 && withoutArticle.EndsWith('s') && !withoutArticle.EndsWith("ss", StringComparison.OrdinalIgnoreCase))
+        if (singular.Length > 0
+            && (store.TryGetSelectionEntityName(singular, out translated)
+                || store.TryGetAddonLabel(singular, out translated)))
         {
-            var singular = withoutArticle[..^1];
-            if (store.TryGetName(singular, out translated)
-                || store.TryGetAddonLabel(singular, out translated))
-            {
-                return true;
-            }
+            return true;
         }
 
         translated = string.Empty;
@@ -1236,7 +1372,7 @@ internal static class SelectionPromptText
 
         var dates = ReadAllDates(liveEnglish, now);
         var clocks = ReadAllClocks(liveEnglish);
-        var weekday = ReadWeekday(liveEnglish);
+        var weekdays = ReadAllWeekdays(liveEnglish);
 
         var setterMatches = TimeSetter.Matches(chinese);
         if (setterMatches.Count <= 1)
@@ -1244,6 +1380,7 @@ internal static class SelectionPromptText
             var stripped = TimeSetter.Replace(chinese, string.Empty);
             var date = dates.Count > 0 ? dates[0] : (DateTime?)null;
             var clock = clocks.Count > 0 ? clocks[0] : ((int, int, int)?)null;
+            var weekday = weekdays.Count > 0 ? weekdays[0] : (int?)null;
             return TryResolveTimeSegment(stripped, date, clock, weekday, out resolved);
         }
 
@@ -1259,8 +1396,13 @@ internal static class SelectionPromptText
             if (segment.Contains("TopLevelParameter(", StringComparison.Ordinal))
             {
                 var idx = Math.Max(0, segmentIndex);
-                var date = dates.Count > 0 ? dates[Math.Min(idx, dates.Count - 1)] : (DateTime?)null;
-                var clock = clocks.Count > 0 ? clocks[Math.Min(idx, clocks.Count - 1)] : ((int, int, int)?)null;
+                // Reuse the single date only for same-day multi-clock ranges ("8/27 10:00 - 12:00").
+                // Never duplicate a missing clock or weekday onto a later timestamp segment.
+                DateTime? date = idx < dates.Count
+                    ? dates[idx]
+                    : dates.Count == 1 && clocks.Count > 1 ? dates[0] : null;
+                (int Hour, int Minute, int Second)? clock = idx < clocks.Count ? clocks[idx] : null;
+                int? weekday = idx < weekdays.Count ? weekdays[idx] : null;
                 if (!TryResolveTimeSegment(segment, date, clock, weekday, out var resolvedSegment))
                 {
                     resolved = chinese;
@@ -1465,23 +1607,28 @@ internal static class SelectionPromptText
         return result;
     }
 
-    private static int? ReadWeekday(string text)
+    private static List<int> ReadAllWeekdays(string text)
     {
-        var match = EnglishWeekday.Match(text);
-        if (!match.Success)
-            return null;
-
-        return match.Groups[1].Value.ToLowerInvariant() switch
+        var result = new List<int>(2);
+        foreach (System.Text.RegularExpressions.Match match in EnglishWeekday.Matches(text))
         {
-            "sunday" => 1,
-            "monday" => 2,
-            "tuesday" => 3,
-            "wednesday" => 4,
-            "thursday" => 5,
-            "friday" => 6,
-            "saturday" => 7,
-            _ => null,
-        };
+            var day = match.Groups[1].Value.ToLowerInvariant() switch
+            {
+                "sunday" => 1,
+                "monday" => 2,
+                "tuesday" => 3,
+                "wednesday" => 4,
+                "thursday" => 5,
+                "friday" => 6,
+                "saturday" => 7,
+                _ => 0,
+            };
+
+            if (day > 0)
+                result.Add(day);
+        }
+
+        return result;
     }
 
     /// <summary>

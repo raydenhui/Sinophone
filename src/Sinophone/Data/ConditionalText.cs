@@ -39,13 +39,15 @@ public static class ConditionalText
         string? text,
         Func<string, bool?>? evaluate,
         Func<string, int?>? evaluateSwitch,
-        Func<string, string, bool?>? preferTrueOnUnknown = null)
+        Func<string, string, bool?>? preferTrueOnUnknown = null,
+        Func<string, bool>? keepSwitchOnUnmatched = null)
     {
         if (string.IsNullOrEmpty(text) || !HasConditional(text))
             return text ?? string.Empty;
 
         var output = new StringBuilder(text.Length);
-        ResolveRange(text, 0, text.Length, output, evaluate, evaluateSwitch, preferTrueOnUnknown, 0);
+        ResolveRange(
+            text, 0, text.Length, output, evaluate, evaluateSwitch, preferTrueOnUnknown, keepSwitchOnUnmatched, 0);
         return output.ToString();
     }
 
@@ -57,6 +59,7 @@ public static class ConditionalText
         Func<string, bool?>? evaluate,
         Func<string, int?>? evaluateSwitch,
         Func<string, string, bool?>? preferTrueOnUnknown,
+        Func<string, bool>? keepSwitchOnUnmatched,
         int depth)
     {
         if (depth > MaxDepth)
@@ -121,11 +124,15 @@ public static class ConditionalText
 
                 if (takeTrue)
                 {
-                    ResolveRange(text, tagEnd + 1, trueEnd, output, evaluate, evaluateSwitch, preferTrueOnUnknown, depth + 1);
+                    ResolveRange(
+                        text, tagEnd + 1, trueEnd, output, evaluate, evaluateSwitch,
+                        preferTrueOnUnknown, keepSwitchOnUnmatched, depth + 1);
                 }
                 else if (elseStart >= 0)
                 {
-                    ResolveRange(text, elseEnd, contentEnd, output, evaluate, evaluateSwitch, preferTrueOnUnknown, depth + 1);
+                    ResolveRange(
+                        text, elseEnd, contentEnd, output, evaluate, evaluateSwitch,
+                        preferTrueOnUnknown, keepSwitchOnUnmatched, depth + 1);
                 }
 
                 index = afterIf;
@@ -152,11 +159,21 @@ public static class ConditionalText
                 if (wantedCase is { } targetCase
                     && TryFindCase(text, tagEnd + 1, switchEnd, targetCase, out var matchedStart, out var matchedEnd))
                 {
-                    ResolveRange(text, matchedStart, matchedEnd, output, evaluate, evaluateSwitch, preferTrueOnUnknown, depth + 1);
+                    ResolveRange(
+                        text, matchedStart, matchedEnd, output, evaluate, evaluateSwitch,
+                        preferTrueOnUnknown, keepSwitchOnUnmatched, depth + 1);
+                }
+                else if (keepSwitchOnUnmatched is not null && keepSwitchOnUnmatched(switchExpr))
+                {
+                    // Keep the unresolved runtime switch intact so callers can fail open rather
+                    // than silently rendering Case(1) (e.g. a wrong destination or weapon name).
+                    output.Append(text, open, afterSwitch - open);
                 }
                 else if (TryFindFirstCase(text, tagEnd + 1, switchEnd, out var caseStart, out var caseEnd))
                 {
-                    ResolveRange(text, caseStart, caseEnd, output, evaluate, evaluateSwitch, preferTrueOnUnknown, depth + 1);
+                    ResolveRange(
+                        text, caseStart, caseEnd, output, evaluate, evaluateSwitch,
+                        preferTrueOnUnknown, keepSwitchOnUnmatched, depth + 1);
                 }
 
                 index = afterSwitch;

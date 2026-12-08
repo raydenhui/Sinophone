@@ -441,35 +441,46 @@ so other plugins always read English. There is no overlay for these surfaces.
 `RestoreAll` so an open dialog gets the game's text back.
 
 Identity runs before text lookup. For open selection menus, `TalkEventReader` reads
-`EventHandlerSelector.Instance()` and maps each option's `EventHandler` to its sheet
-row (`CustomTalk`, `Warp`, `TopicSelect`, `SpecialShop`, `GilShop`, `CollectablesShop`,
-`FccShop`, `DisposalShop`, `ChocoboTaxiStand`, `Quest`) plus `LuaKey` script hints.
+`EventHandlerSelector.Instance()` and `SelectionLayoutPolicy.BuildSelectorRowMap` pairs
+each option's `EventHandler` against `PopupMenu.EntryNames` by verifying the live client
+sheet text (`CustomTalk.MainOption`/`SubOption`, `Warp`, `TopicSelect`, `SpecialShop`,
+`GilShop`, `CollectablesShop`, `FccShop`, `DisposalShop`, `ChocoboTaxiStand`, `Quest`)
+plus `LuaKey` script hints; `TryTranslate` also verifies `Row` text before accepting
+`TryGetNameById` so a misaligned or button-leaked row never shows a neighbor's text.
 `CutSceneSelectString` also reads the live cutscene sheet row through `DataManager`, or
 falls back to the cutscene scene number from `PlayCutSceneTask.CutscenePath` or a
 sibling option in the same dialog. When a prompt or option is an entity name (such as
-an Aethernet shard, duty, quest, or class), the lookup falls back to `NameIndex` after
-UI labels, dialogue, and templates.
+an Aethernet shard, duty, quest, or class), the lookup falls back to
+`TryGetSelectionEntityName` (sheet-scoped `PlaceName`, `ContentFinderCondition`, `Quest`,
+`ClassJob`, `GrandCompany`, `FCAuthority`, `GcArmyExpedition` kept isolated from the
+shared NPC/item `TryGetName` table so cross-sheet collisions like `PlaceName` "Mist" vs
+`BNpcName` "Mist" never shadow each other or pollute nameplates).
 
 An `Addon` prompt can hold runtime parameters (`IntegerParameter`, `StringParameter`,
 `TopLevelParameter`, `<Sheet>`, `<Time>`, `<Format>`, `<If>`, `<Switch>`). The store
 keeps parameterized `Addon` rows raw in `AddonIndex` instead of pre-stripping them at
 index time, and dispatches templates through first-character prefix buckets merged with
-wildcard-leading templates in specificity order. `AddonIndex.TryResolveText` tries exact
-parameterized rows and every matching template in order until one resolves cleanly.
-`SeStringTextConverter.ToAddonMacroTemplate` also reads the Chinese binary SeString as
-a Lumina macro string, and the handler evaluates it with the captured values. `Format`
-and `ZeroPaddedValue` keep the value the live line showed, including thousands
-separators, and spelled-out English counts (`one`..`twelve`) fill numeric slots when
-digits do not. Nested `<Sheet(...,<Sheet(...)/>,...)/>` lookups (such as Aetheryte and
-TerritoryType inside `PlaceName`) are parsed with balanced depth. `EnNoun` and its
-language siblings are treated as wildcards like `Sheet`.
+wildcard-leading templates in specificity order using a zero-allocation cursor.
+`AddonIndex.TryResolveText` tries exact parameterized rows and every matching template
+in order until one resolves cleanly. `SeStringTextConverter.ToAddonMacroTemplate` also
+reads the Chinese binary SeString as a Lumina macro string, and the handler evaluates it
+with the captured values. `Format` and `ZeroPaddedValue` keep the value the live line
+showed, including thousands separators, and spelled-out English counts (`one`..`twelve`)
+fill numeric slots when no digit tokens are present. Nested
+`<Sheet(...,<Sheet(...)/>,...)/>` lookups (such as Aetheryte and TerritoryType inside
+`PlaceName`) are parsed with balanced depth and resolved within the outer sheet name so
+`BNpcName`/`Item` entries and `Addon` labels never hijack entity macros. Unknown or
+out-of-range runtime `<Switch(IntegerParameter|TopLevelParameter)>` tags fail open to
+English instead of guessing `<Case(1)>`. `EnNoun` and its language siblings are treated
+as wildcards like `Sheet`.
 
 `SelectionDialogHandler` keeps steady-state `PreDraw` allocation-free by tracking a
 64-bit FNV-1a byte fingerprint (`SelectionLayoutPolicy.HashBytes`) on every translated
-and missed node, re-translating immediately only when the addon address, store, or any
-node's live English bytes change (such as scrolling a list or late cutscene option
-population). `SelectionLayoutPolicy.ComputeFittedBounds` preserves original button and
-list-item minimum dimensions so centered labels do not shift left.
+and missed node, pruning node pointers that leave the live tree on every `Translate`,
+and re-translating immediately only when the addon address, store, or any node's live
+English bytes change (such as scrolling a list or late cutscene option population).
+`SelectionLayoutPolicy.ComputeFittedBounds` preserves original button and list-item
+minimum dimensions so centered labels do not shift left.
 
 The dialog is laid out for the line count of the English text. When the Chinese prompt has more
 lines, the handler joins them into one line and writes it only when the joined line measures no

@@ -15,12 +15,37 @@ internal enum NameMatch
 internal sealed class NameIndex
 {
     private readonly Dictionary<string, string> _byText = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Dictionary<string, string>> _bySheetText = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Sheet, uint RowId), string> _byRow = new();
 
     public int Count => _byText.Count;
 
     public KanaTextAdd AddText(string key, string display)
         => KanaText.TryAddPreferred(_byText, key, display);
+
+    /// <summary>Records a sheet-scoped name lookup so colliding sheets never shadow each other.</summary>
+    public KanaTextAdd AddSheetText(string sheet, string key, string display)
+    {
+        if (!_bySheetText.TryGetValue(sheet, out var map))
+        {
+            map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            _bySheetText[sheet] = map;
+        }
+
+        return KanaText.TryAddPreferred(map, key, display);
+    }
+
+    public bool HasSheetText(string sheet)
+        => _bySheetText.ContainsKey(sheet);
+
+    public bool TryGetSheetText(string sheet, string key, out string stored)
+    {
+        if (_bySheetText.TryGetValue(sheet, out var map) && map.TryGetValue(key, out stored!))
+            return true;
+
+        stored = string.Empty;
+        return false;
+    }
 
     /// <summary>Adds a speaker alias, which never has a rival row to prefer over.</summary>
     public void AddIfMissing(string key, string display)
@@ -57,6 +82,13 @@ internal sealed class NameIndex
     {
         IndexCacheFormat.WriteStrings(writer, _byText);
 
+        writer.Write(_bySheetText.Count);
+        foreach (var (sheet, map) in _bySheetText)
+        {
+            writer.Write(sheet);
+            IndexCacheFormat.WriteStrings(writer, map);
+        }
+
         writer.Write(_byRow.Count);
         foreach (var ((sheet, rowId), value) in _byRow)
         {
@@ -69,6 +101,15 @@ internal sealed class NameIndex
     public void ReadFrom(BinaryReader reader)
     {
         IndexCacheFormat.ReadStrings(reader, _byText);
+
+        var sheetCount = reader.ReadInt32();
+        for (var i = 0; i < sheetCount; i++)
+        {
+            var sheet = reader.ReadString();
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            IndexCacheFormat.ReadStrings(reader, map);
+            _bySheetText[sheet] = map;
+        }
 
         var count = reader.ReadInt32();
         for (var i = 0; i < count; i++)

@@ -139,6 +139,9 @@ public class SelectionCoverageTests
             null);
 
         // Verify both before SortTemplates() and after SortTemplates().
+        Assert.True(index.TryGetText("Use copper ore right now please.", null, out var beforeSort, out _, out _, out _));
+        Assert.Equal("更具體", beforeSort);
+
         index.SortTemplates();
 
         Assert.True(index.TryGetText("Use copper ore right now please.", null, out var chinese, out _, out _, out _));
@@ -587,6 +590,290 @@ public class SelectionCoverageTests
 
         sw.Stop();
         Assert.True(sw.ElapsedMilliseconds < 2000, $"Expected fast bucketed lookup, took {sw.ElapsedMilliseconds}ms.");
+    }
+
+    [Fact]
+    public void NameIndex_SheetScopedLookupAndIsolation_PreventsCrossSheetCollisionsAndPollution()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["Addon"] = new()
+                {
+                    ["1"] = new() { ["Text"] = ["0"] },
+                },
+                ["BNpcName"] = new()
+                {
+                    ["7674"] = new() { ["Singular"] = ["霧牢"] },
+                    ["8132"] = new() { ["Singular"] = ["大漩渦"] },
+                },
+                ["Item"] = new()
+                {
+                    ["7687"] = new() { ["Name"] = ["鱗腳螺"] },
+                },
+                ["PlaceName"] = new()
+                {
+                    ["425"] = new() { ["Name"] = ["海霧村"] },
+                },
+                ["GrandCompany"] = new()
+                {
+                    ["1"] = new() { ["Name"] = ["黑渦團"] },
+                },
+                ["ClassJob"] = new()
+                {
+                    ["10"] = new() { ["Name"] = ["甲冑師"] },
+                },
+                ["Quest"] = new()
+                {
+                    ["65537"] = new() { ["Name"] = ["招募冒險者"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("Addon", "Text", false, new Dictionary<uint, string[]> { [1] = ["0"] }),
+                new FakeSheetDescriptor("BNpcName", "Singular", true, new Dictionary<uint, string[]>
+                {
+                    [7674] = ["Mist"],
+                    [8132] = ["Maelstrom"],
+                }),
+                new FakeSheetDescriptor("Item", "Name", true, new Dictionary<uint, string[]> { [7687] = ["Armorer"] }),
+                new FakeSheetDescriptor("PlaceName", "Name", true, new Dictionary<uint, string[]> { [425] = ["Mist"] }),
+                new FakeSheetDescriptor("GrandCompany", "Name", true, new Dictionary<uint, string[]> { [1] = ["Maelstrom"] }),
+                new FakeSheetDescriptor("ClassJob", "Name", true, new Dictionary<uint, string[]> { [10] = ["Armorer"] }),
+                new FakeSheetDescriptor("Quest", "Name", true, new Dictionary<uint, string[]> { [65537] = ["A Good Adventurer"] }),
+            ]);
+
+        // General TryGetName stays scoped to NPC/item names: Quest never pollutes nameplates,
+        // and BNpcName "Mist" still resolves to "霧牢" for nameplates/battle talk.
+        Assert.False(store.TryGetName("A Good Adventurer", out _));
+        Assert.True(store.TryGetName("Mist", out var bnpcMist));
+        Assert.Equal("霧牢", bnpcMist);
+
+        // Selection entity lookups prefer PlaceName/GrandCompany over BNpcName collisions.
+        Assert.True(SelectionPromptText.TryTranslate(store, "Mist", out var placeMist));
+        Assert.Equal("海霧村", placeMist);
+        Assert.True(SelectionPromptText.TryTranslate(store, "Maelstrom", out var gcMaelstrom));
+        Assert.Equal("黑渦團", gcMaelstrom);
+
+        // <Sheet(SheetName, ...)> respects the outer sheet name and never leaks Addon label "0".
+        Assert.Equal(
+            "要返回到海霧村嗎？",
+            SelectionPromptText.ResolveAddonText(
+                "要返回到<Sheet(PlaceName,<Sheet(Aetheryte,IntegerParameter(1),8)/>,0)/>嗎？",
+                "Return to Mist?",
+                captures: ["Mist"],
+                store: store));
+        Assert.Equal(
+            "確定要重置甲冑師的分解技能嗎？",
+            SelectionPromptText.ResolveAddonText(
+                "確定要重置<Sheet(ClassJob,IntegerParameter(1),0)/>的分解技能嗎？",
+                "Reset your desynthesis skill for Armorer?",
+                captures: ["Armorer"],
+                store: store));
+        Assert.Equal(
+            string.Empty,
+            SelectionPromptText.ResolveAddonText(
+                "要修理下列裝備嗎？\n<Sheet(Item,IntegerParameter(1),0)/>\n費用：<Value>IntegerParameter(2)</Value>",
+                "Repair  for 0 gil?",
+                captures: ["0", "0"],
+                store: store));
+
+        // NameIndex binary cache round-trip preserves sheet-scoped entries.
+        var nameIndex = new NameIndex();
+        nameIndex.AddText("Mist", "霧牢");
+        nameIndex.AddSheetText("PlaceName", "Mist", "海霧村");
+        nameIndex.AddRow("PlaceName", 425, "海霧村");
+
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+            nameIndex.WriteTo(writer);
+        stream.Position = 0;
+
+        var restored = new NameIndex();
+        using (var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true))
+            restored.ReadFrom(reader);
+
+        Assert.True(restored.HasSheetText("PlaceName"));
+        Assert.True(restored.TryGetSheetText("PlaceName", "mist", out var restoredPlace));
+        Assert.Equal("海霧村", restoredPlace);
+    }
+
+    [Fact]
+    public void TryTranslate_VerifiesRowTextBeforeNameById_AndDoesNotLeakRawAddonMacrosOnRetries()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["Addon"] = new()
+                {
+                    ["1"] = new() { ["Text"] = ["取消"] },
+                    ["1800"] = new() { ["Text"] = ["要接受前往「<Sheet(PlaceName,<Sheet(Aetheryte,IntegerParameter(1),8)/>,0)/>」的傳送邀請嗎？"] },
+                },
+                ["Quest"] = new()
+                {
+                    ["65537"] = new() { ["Name"] = ["招募冒險者"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("Addon", "Text", false, new Dictionary<uint, string[]>
+                {
+                    [1] = ["Cancel"],
+                    [1800] = ["Accept Teleport to ?"],
+                }),
+                new FakeSheetDescriptor("Quest", "Name", true, new Dictionary<uint, string[]>
+                {
+                    [65537] = ["A Good Adventurer"],
+                }),
+            ]);
+
+        // Misaligned Quest row ID on a "Cancel" button must fail verification and translate as "取消".
+        var questContext = new DialogueContext(new DialogueRowId("Quest", 65537, "Name"));
+        Assert.True(SelectionPromptText.TryTranslate(store, "Cancel", questContext, out var cancel));
+        Assert.Equal("取消", cancel);
+
+        // Matching Quest row ID translates cleanly.
+        Assert.True(SelectionPromptText.TryTranslate(store, "A Good Adventurer", questContext, out var quest));
+        Assert.Equal("招募冒險者", quest);
+
+        // Unresolved parameterized Addon row with trailing '?' must fail open instead of leaking
+        // raw "<Sheet(...)/>" macros through the trimmed retry path.
+        var addonContext = new DialogueContext(new DialogueRowId("Addon", 1800, "Text", 0));
+        Assert.False(SelectionPromptText.TryTranslate(store, "Accept Teleport to UnknownPlace?", addonContext, out var leaked));
+        Assert.Equal(string.Empty, leaked);
+    }
+
+    [Fact]
+    public void SelectionLayoutPolicy_BuildSelectorRowMap_HandlesAlignedShiftedSubOptionAndConflicts()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["Quest"] = new() { ["65537"] = new() { ["Name"] = ["招募冒險者"] } },
+                ["CustomTalk"] = new()
+                {
+                    ["720896"] = new()
+                    {
+                        ["MainOption"] = ["進行談話"],
+                        ["SubOption"] = ["查看說明"],
+                    },
+                },
+                ["GilShop"] = new()
+                {
+                    ["262151"] = new() { ["Name"] = ["購買道具"] },
+                    ["262152"] = new() { ["Name"] = ["武器商店"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("Quest", "Name", true, new Dictionary<uint, string[]> { [65537] = ["A Good Adventurer"] }),
+                new FakeSheetDescriptor("CustomTalk", "MainOption", false, new Dictionary<uint, string[]> { [720896] = ["Small Talk"] }),
+                new FakeSheetDescriptor("CustomTalk", "SubOption", false, new Dictionary<uint, string[]> { [720896] = ["View Details"] }),
+                new FakeSheetDescriptor("GilShop", "Name", false, new Dictionary<uint, string[]>
+                {
+                    [262151] = ["Purchase Items"],
+                    [262152] = ["Purchase Items"],
+                }),
+            ]);
+
+        // Shifted/filtered popup menu: index 0 is "View Details" (CustomTalk.SubOption),
+        // index 1 is "A Good Adventurer" (Quest, originally selector index 0), index 2 is "Cancel".
+        var options = new List<SelectionSelectorOption>
+        {
+            new(0, new DialogueRowId("Quest", 65537, "Name"), "QUEST_001"),
+            new(1, new DialogueRowId("CustomTalk", 720896, "MainOption"), "CT_001"),
+            new(2, new DialogueRowId("GilShop", 262151, "Name"), string.Empty),
+            new(3, new DialogueRowId("GilShop", 262152, "Name"), string.Empty),
+        };
+        var popupEntries = new[] { "View Details", "A Good Adventurer", "Purchase Items", "Cancel" };
+
+        var map = SelectionLayoutPolicy.BuildSelectorRowMap(options, popupEntries, store.VerifyRowText);
+        Assert.NotNull(map);
+        Assert.Equal(new DialogueRowId("Quest", 65537, "Name"), map!["A Good Adventurer"]);
+        Assert.Equal(new DialogueRowId("CustomTalk", 720896, "SubOption"), map["View Details"]);
+        // "Purchase Items" collides across two different GilShop row IDs -> omitted to fail open.
+        Assert.False(map.ContainsKey("Purchase Items"));
+        // "Cancel" matches no selector row -> never assigned a neighbor's row ID.
+        Assert.False(map.ContainsKey("Cancel"));
+    }
+
+    [Fact]
+    public void ResolveAddonText_DoesNotDuplicateDigitsWhenNumberWordAppearsBeforeDigit()
+    {
+        // "one" precedes digit "500". IntegerParameter(2) is absent from English and must fail open
+        // rather than reusing "500" from numbersAndWords[1].
+        var unresolved = SelectionPromptText.ResolveAddonText(
+            "花費<Format(IntegerParameter(1),FF022C)/>Gil，剩餘<Format(IntegerParameter(2),FF022C)/>次",
+            "Only one player may enter. Cost: 500 gil.");
+        Assert.Equal(string.Empty, unresolved);
+
+        var unresolvedValue = SelectionPromptText.ResolveAddonText(
+            "花費<Value>IntegerParameter(1)</Value>Gil，剩餘<Value>IntegerParameter(2)</Value>次",
+            "Only one player may enter. Cost: 500 gil.");
+        Assert.Equal(string.Empty, unresolvedValue);
+    }
+
+    [Fact]
+    public void ResolveAddonText_ClockRegexRejectsAmWords_AndMultiTimeHandlesMissingClockAndTwoWeekdays()
+    {
+        // "5 amber" must NOT be parsed as 5:00 a.m.
+        const string clockOnly =
+            "<Time(IntegerParameter(1))/><Value>TopLevelParameter(218)</Value>:<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>";
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(clockOnly, "Collect 5 amber crystals."));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(clockOnly, "Select 2 among these options."));
+
+        // Two <Time> segments with only 1 clock must fail open rather than copying start clock to end clock.
+        const string range =
+            "<Time(IntegerParameter(1))/><Value>TopLevelParameter(221)</Value>/<Value>TopLevelParameter(219)</Value> <Value>TopLevelParameter(218)</Value>:<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>" +
+            "～<Time(IntegerParameter(2))/><Value>TopLevelParameter(221)</Value>/<Value>TopLevelParameter(219)</Value> <Value>TopLevelParameter(218)</Value>:<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>";
+        Assert.Equal(
+            string.Empty,
+            SelectionPromptText.ResolveAddonText(range, "From 8/27 10:00 to 8/29.", now: new DateTime(2026, 8, 1)));
+
+        // Same-day range with 1 date and 2 clocks reuses the single date cleanly.
+        Assert.Equal(
+            "8/27 10:00～8/27 12:30",
+            SelectionPromptText.ResolveAddonText(range, "On 8/27 from 10:00 to 12:30.", now: new DateTime(2026, 8, 1)));
+
+        // Two <Time> segments with two weekdays map each weekday in order.
+        const string twoWeekdays =
+            "<Time(IntegerParameter(1))/><Switch(TopLevelParameter(220))><Case(1)>週日</Case><Case(7)>週六</Case></Switch> <Value>TopLevelParameter(218)</Value>點" +
+            "～<Time(IntegerParameter(2))/><Switch(TopLevelParameter(220))><Case(1)>週日</Case><Case(7)>週六</Case></Switch> <Value>TopLevelParameter(218)</Value>點";
+        Assert.Equal(
+            "週六 21點～週日 9點",
+            SelectionPromptText.ResolveAddonText(twoWeekdays, "From Saturday 9 p.m. to Sunday 9 a.m."));
+    }
+
+    [Fact]
+    public void ResolveAddonText_UnknownRuntimeSwitchFailsOpen_AndDollarInStringParamIsLiteral()
+    {
+        const string teleportInvite =
+            "<Highlight>StringParameter(1)</Highlight>發來了傳送到<Switch(IntegerParameter(2))><Case(1)>格里達尼亞新街</Case><Case(2)>彎枝牧場</Case></Switch>的邀請。";
+
+        // Unknown IntegerParameter(2) must fail open instead of guessing Case(1) ("格里達尼亞新街").
+        Assert.Equal(
+            string.Empty,
+            SelectionPromptText.ResolveAddonText(
+                teleportInvite,
+                "Y'shtola sent you a teleport offer to Quarrymill.",
+                captures: ["Y'shtola"],
+                parameterIndices: [1]));
+
+        // Known IntegerParameter(2) resolves to the exact case.
+        Assert.Equal(
+            "Y'shtola發來了傳送到彎枝牧場的邀請。",
+            SelectionPromptText.ResolveAddonText(
+                teleportInvite,
+                "Y'shtola sent you a teleport offer to Bentbranch Meadows.",
+                captures: ["Y'shtola", "2"],
+                parameterIndices: [1, 2]));
+
+        // Literal '$' in quoted StringParameter(1) must not trigger Regex.Replace group syntax.
+        Assert.Equal(
+            "任務「$100」",
+            SelectionPromptText.ResolveAddonText(
+                "任務「StringParameter(1)」",
+                "Quest \"$100\""));
     }
 
     private static TranslationStore BuildStore(

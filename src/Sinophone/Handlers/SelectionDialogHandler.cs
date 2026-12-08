@@ -252,7 +252,7 @@ public sealed class SelectionDialogHandler : IDisposable
         }
 
         var scriptHints = DialogScriptHints(addonName);
-        var selectorRowsByText = ReadSelectorRowMap(addonName, addon, scriptHints);
+        var selectorRowsByText = ReadSelectorRowMap(addonName, addon, store, scriptHints);
 
         var addonAddress = (nint)addon;
         if (!_states.TryGetValue(addonName, out var state) || state.AddonAddress != addonAddress)
@@ -264,6 +264,11 @@ public sealed class SelectionDialogHandler : IDisposable
         state.Store = store;
         var existing = state.Translations;
         var observed = state.Observed;
+
+        // Prune tracked pointers that are no longer part of the live addon tree so freed or
+        // recreated child/list renderer nodes are never dereferenced on later PreDraw/PostDraw.
+        PruneMissingNodes(existing, _nodeSet);
+        PruneMissingNodes(observed, _nodeSet);
 
         foreach (var nodeAddress in _nodes)
         {
@@ -387,14 +392,38 @@ public sealed class SelectionDialogHandler : IDisposable
         }
     }
 
+    private static void PruneMissingNodes<T>(Dictionary<nint, T> tracked, HashSet<nint> liveNodes)
+    {
+        if (tracked.Count == 0)
+            return;
+
+        List<nint>? stale = null;
+        foreach (var address in tracked.Keys)
+        {
+            if (!liveNodes.Contains(address))
+            {
+                stale ??= [];
+                stale.Add(address);
+            }
+        }
+
+        if (stale is null)
+            return;
+
+        foreach (var address in stale)
+            tracked.Remove(address);
+    }
+
     /// <summary>
     /// Maps each unambiguous <see cref="EventHandlerSelector"/> option's English entry text to its
     /// exact sheet row id and adds every selector handler's <c>LuaKey</c> to the dialog's script
-    /// hints. Fails open on any mismatch or duplicate text.
+    /// hints. Verifies against live sheet text so filtered/shifted menus and
+    /// <c>CustomTalk.SubOption</c> entries pair cleanly and never assign a neighbor's row ID.
     /// </summary>
     private unsafe Dictionary<string, DialogueRowId>? ReadSelectorRowMap(
         string addonName,
         AtkUnitBase* addon,
+        TranslationStore store,
         List<string> scriptHints)
     {
         if (addonName is not ("SelectIconString" or "SelectString"))
@@ -420,39 +449,17 @@ public sealed class SelectionDialogHandler : IDisposable
         if (popup is null || popup->EntryNames is null || popup->EntryCount <= 0)
             return null;
 
-        var map = new Dictionary<string, DialogueRowId>(StringComparer.Ordinal);
-        var conflicts = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var option in selectorOptions)
+        var entryCount = popup->EntryCount;
+        var entryTexts = new string[entryCount];
+        for (var i = 0; i < entryCount; i++)
         {
-            if (option.Row is not { } row || option.Index < 0 || option.Index >= popup->EntryCount)
-                continue;
-
-            var entryPtr = popup->EntryNames[option.Index];
-            if (!entryPtr.HasValue)
-                continue;
-
-            var entryText = MemoryHelper.ReadSeStringAsString(
-                out _, (nint)entryPtr.Value, 2048, false, string.Empty);
-            var key = MacroNormalizer.NormalizeKey(entryText);
-            if (key.Length == 0 || conflicts.Contains(key))
-                continue;
-
-            if (map.TryGetValue(key, out var existingRow))
-            {
-                if (existingRow != row)
-                {
-                    map.Remove(key);
-                    conflicts.Add(key);
-                }
-
-                continue;
-            }
-
-            map[key] = row;
+            var entryPtr = popup->EntryNames[i];
+            entryTexts[i] = entryPtr.HasValue
+                ? MemoryHelper.ReadSeStringAsString(out _, (nint)entryPtr.Value, 2048, false, string.Empty)
+                : string.Empty;
         }
 
-        return map.Count > 0 ? map : null;
+        return SelectionLayoutPolicy.BuildSelectorRowMap(selectorOptions, entryTexts, store.VerifyRowText);
     }
 
     private DialogueContext DialogContext(string addonName, string source, bool scanAllLuaTexts)
@@ -929,6 +936,9 @@ public sealed class SelectionDialogHandler : IDisposable
 
         if (changed && allowRetranslate)
         {
+            // Restore already-swapped nodes to English before re-scanning so ReadDialogCutscene
+            // and node reads never inspect half-swapped Chinese text.
+            RestoreAfterDraw(addonName, addon);
             Translate(addonName, addon);
             ApplyForDraw(addonName, addon, allowRetranslate: false);
         }

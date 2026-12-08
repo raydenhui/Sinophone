@@ -1,3 +1,5 @@
+using Sinophone.Data;
+
 namespace Sinophone.Handlers;
 
 /// <summary>
@@ -13,8 +15,9 @@ internal enum SelectionNodeRole
 }
 
 /// <summary>
-/// Pure layout and change-detection helpers for <see cref="SelectionDialogHandler"/>.
-/// Kept free of game pointers so every sizing and hashing rule is unit tested.
+/// Pure layout, change-detection, and selector-pairing helpers for
+/// <see cref="SelectionDialogHandler"/>. Kept free of game pointers so every sizing, hashing,
+/// and option-verification rule is unit tested.
 /// </summary>
 internal static class SelectionLayoutPolicy
 {
@@ -68,5 +71,109 @@ internal static class SelectionLayoutPolicy
         }
 
         return hash;
+    }
+
+    /// <summary>
+    /// Pairs <see cref="EventHandlerSelector"/> options with <c>PopupMenu.EntryNames</c> text,
+    /// verifying each option against its live sheet row text when available so filtered/reordered
+    /// menus and <c>CustomTalk.SubOption</c> entries resolve accurately and never assign a
+    /// neighbor's row ID to an unrelated entry (such as "Cancel").
+    /// </summary>
+    public static Dictionary<string, DialogueRowId>? BuildSelectorRowMap(
+        IReadOnlyList<SelectionSelectorOption> selectorOptions,
+        IReadOnlyList<string> popupEntryTexts,
+        Func<DialogueRowId, string, RowTextMatch> verifyRowText)
+    {
+        if (selectorOptions.Count == 0 || popupEntryTexts.Count == 0)
+            return null;
+
+        var entryKeys = new string[popupEntryTexts.Count];
+        for (var i = 0; i < popupEntryTexts.Count; i++)
+            entryKeys[i] = MacroNormalizer.NormalizeKey(popupEntryTexts[i]);
+
+        var map = new Dictionary<string, DialogueRowId>(StringComparer.Ordinal);
+        var conflicts = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var option in selectorOptions)
+        {
+            if (option.Row is not { } primaryRow)
+                continue;
+
+            var hasSecondary = SelectionEventSurfaces.TryGetSecondaryRow(primaryRow, out var secondaryRow);
+            var matched = false;
+
+            // Fast path: check the aligned popup entry first.
+            if (option.Index >= 0 && option.Index < entryKeys.Length)
+            {
+                var alignedKey = entryKeys[option.Index];
+                if (alignedKey.Length > 0)
+                {
+                    var primaryCheck = verifyRowText(primaryRow, popupEntryTexts[option.Index]);
+                    if (primaryCheck == RowTextMatch.Matched)
+                    {
+                        AddCandidate(map, conflicts, alignedKey, primaryRow);
+                        matched = true;
+                    }
+                    else if (hasSecondary
+                             && verifyRowText(secondaryRow, popupEntryTexts[option.Index]) == RowTextMatch.Matched)
+                    {
+                        AddCandidate(map, conflicts, alignedKey, secondaryRow);
+                        matched = true;
+                    }
+                    else if (primaryCheck == RowTextMatch.Unavailable)
+                    {
+                        AddCandidate(map, conflicts, alignedKey, primaryRow);
+                        matched = true;
+                    }
+                }
+            }
+
+            if (matched)
+                continue;
+
+            // Shifted or filtered menu: scan all popup entries for a verified sheet-text match
+            // (covering both primary and secondary fields such as CustomTalk.SubOption).
+            for (var i = 0; i < entryKeys.Length; i++)
+            {
+                var key = entryKeys[i];
+                if (key.Length == 0)
+                    continue;
+
+                if (verifyRowText(primaryRow, popupEntryTexts[i]) == RowTextMatch.Matched)
+                {
+                    AddCandidate(map, conflicts, key, primaryRow);
+                }
+                else if (hasSecondary
+                         && verifyRowText(secondaryRow, popupEntryTexts[i]) == RowTextMatch.Matched)
+                {
+                    AddCandidate(map, conflicts, key, secondaryRow);
+                }
+            }
+        }
+
+        return map.Count > 0 ? map : null;
+    }
+
+    private static void AddCandidate(
+        Dictionary<string, DialogueRowId> map,
+        HashSet<string> conflicts,
+        string key,
+        DialogueRowId row)
+    {
+        if (conflicts.Contains(key))
+            return;
+
+        if (map.TryGetValue(key, out var existingRow))
+        {
+            if (existingRow != row)
+            {
+                map.Remove(key);
+                conflicts.Add(key);
+            }
+
+            return;
+        }
+
+        map[key] = row;
     }
 }

@@ -330,7 +330,7 @@ Covers `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString
   1. `addon->RootNode` tree (recursing into child/sibling nodes and component `UldManager.NodeList` up to depth 64).
   2. `addon->UldManager.NodeList`.
   3. Typed addon fields (`PromptText`, `YesButton`, `NoButton`, `AtkComponentButton238`, `ThirdButton`, `YesHoldButton`, `NoHoldButton`, `ConfirmCheckBox`, `OkButton`, `PopupMenu.PopupMenu.List` item renderers, `CutSceneSelectString.TextLabel` and `OptionList`).
-- For `SelectString` and `SelectIconString`, reads `EventHandlerSelector.Instance()` when `AddonId == addon->Id` and matches each option's `EventHandler` against `PopupMenu.EntryNames` to attach a per-option `DialogueRowId` (`CustomTalk`, `Warp`, `TopicSelect`, `SpecialShop`, `GilShop`, `CollectablesShop`, `FccShop`, `DisposalShop`, `ChocoboTaxiStand`, `Quest`) and `LuaKey` hint.
+- For `SelectString` and `SelectIconString`, reads `EventHandlerSelector.Instance()` when `AddonId == addon->Id` and pairs each option's `EventHandler` against `PopupMenu.EntryNames` via `SelectionLayoutPolicy.BuildSelectorRowMap` + `TranslationStore.VerifyRowText` (covering both `CustomTalk.MainOption` and `CustomTalk.SubOption`, handling shifted/filtered menus, and leaving unmatched entries such as `Cancel` unmapped) to attach a verified per-option `DialogueRowId` (`CustomTalk`, `Warp`, `TopicSelect`, `SpecialShop`, `GilShop`, `CollectablesShop`, `FccShop`, `DisposalShop`, `ChocoboTaxiStand`, `Quest`) and `LuaKey` hint.
 - `TalkEventReader` reads `LuaTexts` from all seven verified `LuaEventHandler` subclasses (`Quest`, `CustomTalk`, `GuildLeveAssignment`, `Aetheryte`, `Warp`, `CraftLeveClient`, `ExitRange`), and reads the live cutscene sheet row through `DataManager` for `CutSceneSelectString`.
 - A sheet row that branches on the player's gender ("Ah, Master Player" against "Ah, Mistress Player") is indexed a second time with the gendered nouns collapsed, so the wording the live sheet did not keep still finds the row. The same collapsed index covers script lines.
 - A shared key whose remaining candidates say the same thing once punctuation and space are gone is answered with the first one, because the localisation of one line can differ only in a closing mark (`一定要凱旋。` / `一定要凱旋`). A shared key whose lines differ in words still stays English.
@@ -340,8 +340,8 @@ Covers `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString
 - The live cutscene task can be gone when the choices appear. Every option in one dialog comes from the same cutscene, so the handler asks `TranslationStore.TryGetCutsceneId` for each option and uses the scene that one of them names. `TryGetCutsceneId` answers only when every script key holding that English text is a `VOICEMAN` key from the same scene; a line that also sits in a quest, or in two scenes, names none. If two options name different scenes, the handler does not narrow at all.
 - A dialog can also use the same English option in many event scripts, such as `What do you do here?`. The handler collects the active Lua handler's `LuaKey` and every script key an option exposes, and passes them as `DialogueContext.ScriptKeyHints`. The store keeps candidates whose key names the same script family. Hints are kept for the open dialog, so a prompt processed after an option still narrows it on the next retry. A hint that matches nothing leaves the line English.
 - `ReadContext` walks the event handler map, so its result is cached per dialog text for a refresh and reused by later nodes. The candidate-row list is logged only when it changes, not for every node.
-- On `PostSetup` and `PostRefresh`, `Translate` caches the original English bytes, FNV-1a byte fingerprint, and fitted Chinese bytes per node without modifying `NodeText`, so other plugins reading the addon always see English.
-- On `PreDraw`, `SyncBeforeDraw` checks the cached addon address, store instance, and each tracked/missed node's FNV-1a byte fingerprint without allocating strings; it re-runs `Translate` only when something changed (such as list scrolling or late `CutSceneSelectString` population), then `ApplyForDraw` writes the cached Chinese bytes and fitted dimensions (`SelectionLayoutPolicy.ComputeFittedBounds`).
+- On `PostSetup` and `PostRefresh`, `Translate` prunes any tracked node pointers that are no longer in the live tree and caches the original English bytes, FNV-1a byte fingerprint, and fitted Chinese bytes per node without modifying `NodeText`, so other plugins reading the addon always see English.
+- On `PreDraw`, `SyncBeforeDraw` checks the cached addon address, store instance, and each tracked/missed node's FNV-1a byte fingerprint without allocating strings; it re-runs `Translate` only when something changed (such as list scrolling or late `CutSceneSelectString` population), then `ApplyForDraw` writes the cached Chinese bytes and fitted dimensions (`SelectionLayoutPolicy.ComputeFittedBounds`), restoring already-swapped nodes before any fallback re-translate.
 - On `PostDraw`, `RestoreAfterDraw` always puts the original English bytes and node dimensions back immediately after drawing.
 - On `PreFinalize` (not `PostHide`/`PostClose`, to avoid dropping state for recycled nodes), clears tracked translations.
 
@@ -350,20 +350,20 @@ Covers `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString
 ```mermaid
 flowchart TD
     In["Node plain text (ExtractPlainText)"] --> Clean["plainText = CleanForDisplay(text)"]
-    Clean --> S0["1. Runtime ID: TryGetNameById / TryGetDialogueById(context)"]
+    Clean --> S0["1. Verified runtime ID: VerifyRowText + TryGetNameById / TryGetDialogueById(context)"]
     S0 -- Hit --> Fit["FitPromptLines() & WriteAt()"]
     S0 -- Miss --> S1["2. TryGetAddonLabel(plainText)"]
     S1 -- Hit --> Res["ResolveAddonText()"]
-    S1 -- Miss --> S2["3. TryGetDialogue(text, context)"]
+    S1 -- Miss --> S2["3. TryGetDialogue(text, textContext)"]
     S2 -- Hit --> Fit
     S2 -- Miss --> S3["4. AddonIndex.TryResolveText(plainText) (exact parameterized + bucketed templates)"]
     S3 -- Hit --> Fit
     S3 -- Miss --> S4["5. Trim trailing punctuation -> TryGetDialogue / TryResolveAddonText"]
     S4 -- Hit --> Fit
     S4 -- Miss --> S5{"6. text.Length <= 16 and no trailing '.'?"}
-    S5 -- Yes --> S5Try["TryGetDialogue(text + '.', context)"]
+    S5 -- Yes --> S5Try["TryGetDialogue(text + '.', textContext)"]
     S5Try -- Hit --> Fit
-    S5Try -- Miss --> S6["7. TryGetName(plainText) (PlaceName, Quest, Duty, ClassJob, ...)"]
+    S5Try -- Miss --> S6["7. TryGetSelectionEntityName(plainText) (sheet-scoped PlaceName, Duty, Quest, ClassJob, ...)"]
     S5 -- No --> S6
     S6 -- Hit --> Fit
     S6 -- Miss --> KeepEn["Keep original English"]
@@ -371,14 +371,14 @@ flowchart TD
     Res -- "Unresolved macro/parameter left" --> KeepEn
 ```
 
-- **Parameterized `Addon` preservation & prefix-bucketed templates**: `TranslationStore` routes raw `Addon` rows with runtime parameters (`IntegerParameter`, `StringParameter`, `TopLevelParameter`, `<Sheet>`, `<Time>`, `<Format>`, `<If>`, `<Switch>`) into `AddonIndex` without pre-stripping macros. Templates are sorted by `LiteralLength` descending, then wildcard count ascending, and dispatched through first-character prefix buckets merged with wildcard-leading templates. Both-end-anchored templates are accepted down to 6 literal characters (e.g. `Discard <wildcard>?`), while unanchored templates still require 10. `TryResolveText` tries exact parameterized entries and every matching template in order until one resolves cleanly.
+- **Parameterized `Addon` preservation & prefix-bucketed templates**: `TranslationStore` routes raw `Addon` rows with runtime parameters (`IntegerParameter`, `StringParameter`, `TopLevelParameter`, `<Sheet>`, `<Time>`, `<Format>`, `<If>`, `<Switch>`) into `AddonIndex` without pre-stripping macros. Templates are sorted by `LiteralLength` descending, then wildcard count ascending (with deterministic `Chinese` tie-breaking), and dispatched through first-character prefix buckets merged with wildcard-leading templates via a zero-allocation cursor. Both-end-anchored templates are accepted down to 6 literal characters (e.g. `Discard <wildcard>?`), while unanchored templates still require 10. `TryResolveText` tries exact parameterized entries and every matching template in order until one resolves cleanly.
 - **Parameter resolution (`ResolveAddonText`)**:
-  - Parses single and nested `<Sheet(...,<Sheet(...)/>,...)/>` expressions with balanced depth and resolves captures via `TryGetName` / `TryGetAddonLabel` (stripping articles, HQ icons, and simple plurals).
-  - Handles one or more `<Time(...)/>` segments sequentially and bare `TopLevelParameter(215..222)` inside `<Switch>`/`<If>`, parsing numeric dates (including trailing sentence periods), Japanese dates, clocks (including minute-less `9 p.m.` and `12:00 a.m.`), and English weekday names.
-  - Evaluates `<If(...)>` and `<Switch(...)>` using known integer parameters, choosing the parameter-free `<Else/>` branch when an unknown `<If>` references a missing runtime parameter (while keeping `PlayerParameter` defaults).
-  - Substitutes `<Format|Digit(IntegerParameter(n),...)/>`, `StringParameter(n)` (only when non-empty), `IntegerParameter(n)` (including remaining-slot mapping when `<Sheet>` consumed lower indices, and spelled-out English counts `zero`..`twelve`), `Level: N`, and `Item level: N`.
+  - Parses single and nested `<Sheet(...,<Sheet(...)/>,...)/>` expressions with balanced depth and resolves captures within the requested outer sheet via `TryGetNameInSheet` (stripping articles, HQ icons, and simple plurals, rejecting pure numeric captures, and falling back to general names/labels only for unindexed sheets).
+  - Handles one or more `<Time(...)/>` segments sequentially and bare `TopLevelParameter(215..222)` inside `<Switch>`/`<If>`, parsing numeric dates (including trailing sentence periods), Japanese dates, clocks (including minute-less `9 p.m.` and `12:00 a.m.` with word-boundary checks so words like `5 amber` never match), and English weekday names in order; missing clocks on later segments fail open instead of duplicating the first clock.
+  - Evaluates `<If(...)>` and `<Switch(...)>` using known integer parameters, choosing the parameter-free `<Else/>` branch when an unknown `<If>` references a missing runtime parameter (while keeping `PlayerParameter` defaults), and failing open on unknown or out-of-range runtime `<Switch(IntegerParameter|TopLevelParameter)>` tags instead of guessing `<Case(1)>`.
+  - Substitutes `<Format|Digit(IntegerParameter(n),...)/>`, `StringParameter(n)` (only when non-empty, using literal string replacement), `IntegerParameter(n)` (including remaining-slot mapping when `<Sheet>` consumed lower indices, and spelled-out English counts `zero`..`twelve` only when no digit tokens are present), `Level: N`, and `Item level: N`.
   - Strips private-use UI icon characters (`U+E000`–`U+F8FF`).
-  - **Fail-open safety**: If any `IntegerParameter(`, `StringParameter(`, `PlayerParameter(`, `TopLevelParameter(`, or `<Sheet(` remains unresolved, `ResolveAddonText` returns empty so the node stays English.
+  - **Fail-open safety**: If any `IntegerParameter(`, `StringParameter(`, `PlayerParameter(`, `TopLevelParameter(`, `<Sheet(`, or `<Switch(` remains unresolved, `ResolveAddonText` returns empty so the node stays English.
 - **Line fitting (`FitPromptLines` & `SelectionLayoutPolicy`)**: If the Chinese prompt has more `\n` lines than the English source, joins lines into one string and uses it only when `GetTextDrawSize` fits within the node's English `Width` and `Height`. Buttons and list items keep at least their original English width and height so centered labels stay aligned.
 
 ---

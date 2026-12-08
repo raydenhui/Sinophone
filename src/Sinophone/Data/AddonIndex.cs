@@ -115,7 +115,8 @@ internal sealed partial class AddonIndex
 
         EnsureBuckets();
 
-        foreach (var template in CandidatesFor(key))
+        var cursor = CreateCursor(key);
+        while (cursor.TryNext(out var template))
         {
             if (!ScriptTextTemplate.TryMatchParts(template.Parts, key, out captures))
                 continue;
@@ -173,7 +174,8 @@ internal sealed partial class AddonIndex
         EnsureBuckets();
 
         var matchedAny = false;
-        foreach (var template in CandidatesFor(key))
+        var cursor = CreateCursor(key);
+        while (cursor.TryNext(out var template))
         {
             if (!ScriptTextTemplate.TryMatchParts(template.Parts, key, out var captures))
                 continue;
@@ -386,12 +388,22 @@ internal sealed partial class AddonIndex
     }
 
     private static AddonTemplate CreateTemplate(string template, string chinese, int[]? indices, string? macro)
-        => new(template, template.Split(ScriptTextTemplate.Wildcard), chinese, indices, macro);
+    {
+        var wildcards = CountWildcards(template);
+        return new AddonTemplate(
+            template,
+            template.Split(ScriptTextTemplate.Wildcard),
+            template.Length - wildcards,
+            wildcards,
+            chinese,
+            indices,
+            macro);
+    }
 
     private void EnsureBuckets()
     {
         if (_bucketsDirty)
-            RebuildBuckets();
+            SortTemplates();
     }
 
     private void RebuildBuckets()
@@ -421,56 +433,76 @@ internal sealed partial class AddonIndex
     }
 
     /// <summary>
-    /// Yields candidates from the matching first-character bucket merged with wildcard-leading
-    /// templates in global <see cref="CompareTemplates"/> order.
+    /// Creates a zero-allocation cursor that yields candidates from the matching first-character
+    /// bucket merged with wildcard-leading templates in global <see cref="CompareTemplates"/> order.
     /// </summary>
-    private IEnumerable<AddonTemplate> CandidatesFor(string key)
+    private CandidateCursor CreateCursor(string key)
     {
         _prefixBuckets.TryGetValue(key[0], out var bucket);
-
-        if (bucket is null || bucket.Count == 0)
-            return _wildcardTemplates;
-
-        if (_wildcardTemplates.Count == 0)
-            return bucket;
-
-        return MergeSorted(bucket, _wildcardTemplates);
+        return new CandidateCursor(bucket, _wildcardTemplates);
     }
 
-    private static IEnumerable<AddonTemplate> MergeSorted(
-        List<AddonTemplate> left,
-        List<AddonTemplate> right)
+    private ref struct CandidateCursor(List<AddonTemplate>? bucket, List<AddonTemplate> wildcards)
     {
-        var i = 0;
-        var j = 0;
+        private readonly List<AddonTemplate>? _bucket = bucket;
+        private readonly List<AddonTemplate> _wildcards = wildcards;
+        private int _bucketIndex;
+        private int _wildcardIndex;
 
-        while (i < left.Count && j < right.Count)
+        public bool TryNext(out AddonTemplate current)
         {
-            if (CompareTemplates(left[i], right[j]) <= 0)
-                yield return left[i++];
-            else
-                yield return right[j++];
+            var hasBucket = _bucket is not null && _bucketIndex < _bucket.Count;
+            var hasWildcard = _wildcardIndex < _wildcards.Count;
+
+            if (hasBucket && hasWildcard)
+            {
+                var left = _bucket![_bucketIndex];
+                var right = _wildcards[_wildcardIndex];
+                if (CompareTemplates(left, right) <= 0)
+                {
+                    _bucketIndex++;
+                    current = left;
+                }
+                else
+                {
+                    _wildcardIndex++;
+                    current = right;
+                }
+
+                return true;
+            }
+
+            if (hasBucket)
+            {
+                current = _bucket![_bucketIndex++];
+                return true;
+            }
+
+            if (hasWildcard)
+            {
+                current = _wildcards[_wildcardIndex++];
+                return true;
+            }
+
+            current = default;
+            return false;
         }
-
-        while (i < left.Count)
-            yield return left[i++];
-
-        while (j < right.Count)
-            yield return right[j++];
     }
 
     private static int CompareTemplates(AddonTemplate left, AddonTemplate right)
     {
-        var literal = ScriptTextTemplate.LiteralLength(right.Template)
-            .CompareTo(ScriptTextTemplate.LiteralLength(left.Template));
+        var literal = right.LiteralLength.CompareTo(left.LiteralLength);
         if (literal != 0)
             return literal;
 
-        var wildcards = CountWildcards(left.Template).CompareTo(CountWildcards(right.Template));
+        var wildcards = left.WildcardCount.CompareTo(right.WildcardCount);
         if (wildcards != 0)
             return wildcards;
 
-        return string.CompareOrdinal(left.Template, right.Template);
+        var templateOrder = string.CompareOrdinal(left.Template, right.Template);
+        return templateOrder != 0
+            ? templateOrder
+            : string.CompareOrdinal(left.Chinese, right.Chinese);
     }
 
     private static int CountWildcards(string template)
@@ -570,6 +602,8 @@ internal sealed partial class AddonIndex
     private readonly record struct AddonTemplate(
         string Template,
         string[] Parts,
+        int LiteralLength,
+        int WildcardCount,
         string Chinese,
         int[]? ParameterIndices,
         string? MacroTemplate);
