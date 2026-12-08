@@ -335,6 +335,7 @@ public sealed class Plugin : IDalamudPlugin
             AddonLifecycle,
             GameGui,
             TargetManager,
+            DataManager,
             Log,
             _configuration,
             () => _store,
