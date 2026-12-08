@@ -932,9 +932,12 @@ public class SelectionCoverageTests
             evaluator, "鑲有<num(lnum1)>顆魔晶石", ["one"], [1]));
         Assert.Equal(0, evaluator.CallCount);
 
-        // Unsafe macros (settime, standalone time placeholders, sheet, sheetsub, nested sheet, chnoun) must return null.
+        // Unsafe macros (settime, setresettime, standalone time placeholders, sheet, sheetsub, nested sheet,
+        // chnoun, fixed, levelpos, ordinal, float, 0-case switch) must return null.
         Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
             evaluator, "<settime(lnum1)><num(t_year)>", ["123"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<setresettime(17)>", [], null));
         Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
             evaluator, "<num(t_hour)>:<sec(t_min)>", [], null));
         Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
@@ -945,18 +948,71 @@ public class SelectionCoverageTests
             evaluator, "<head(<sheet(ClassJob,lnum1,0)>)>", ["1"], [1]));
         Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
             evaluator, "<chnoun(Item,1,lnum1,1,1)>", ["1"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<fixed(6,618)>", [], null));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<levelpos(lnum1)>", ["1"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<ordinal(lnum1)>", ["1"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<float(lnum1,10,.)>", ["12"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<switch(gnum4)>", [], null));
+        // Oversized local parameter index must return null without allocating a giant array.
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<num(lnum2000000000)>", ["5"], [1]));
         // Dual-typed same index (both lnum1 and lstr1) cannot fit into one Span<SeStringParameter> slot.
         Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
             evaluator, "<num(lnum1)>:<string(lstr1)>", ["5"], [1]));
+        // Malformed comma-separated tokens must not be coerced into integers.
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "花費<num(lnum1)>", ["1,2"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "花費<num(lnum1)>", [",5,"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "花費<num(lnum1)>", ["1,,000"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "花費<num(lnum1)>", ["1234,567"], [1]));
+        // Conflicting or invalid duplicate captures for a required index must fail open.
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "花費<num(lnum1)>", ["500", "999"], [1, 1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "花費<num(lnum1)>", ["500", "abc"], [1, 1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "花費<num(lnum1)>", ["500", ""], [1, 1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "任務「<string(lstr1)>」", ["Alpha", "Beta"], [1, 1]));
         Assert.Equal(0, evaluator.CallCount);
 
-        // Valid numeric + string + in-range switch + explicit 0 + numeric-looking lstr + global-only succeed.
+        // Valid numeric (including thousands separators, zero-padded digits, and matching duplicates)
+        // + string + in-range switch + explicit 0 + numeric-looking lstr + global-only succeed.
         Assert.Equal(
             "EVAL:500",
             SelectionPromptText.EvaluateAddonTemplate(evaluator, "花費<kilo(lnum1,\\,)>", ["500"], [1]));
         Assert.Single(evaluator.LastLocals);
         Assert.False(evaluator.LastLocals[0].IsString);
         Assert.Equal(500u, evaluator.LastLocals[0].UIntValue);
+
+        Assert.Equal(
+            "EVAL:1234567",
+            SelectionPromptText.EvaluateAddonTemplate(evaluator, "花費<kilo(lnum1,\\,)>", ["1,234,567"], [1]));
+        Assert.Equal(1234567u, evaluator.LastLocals[0].UIntValue);
+
+        Assert.Equal(
+            "EVAL:5",
+            SelectionPromptText.EvaluateAddonTemplate(evaluator, "<sec(lnum1)>", ["05"], [1]));
+        Assert.Equal(5u, evaluator.LastLocals[0].UIntValue);
+
+        Assert.Equal(
+            "EVAL:500",
+            SelectionPromptText.EvaluateAddonTemplate(evaluator, "花費<num(lnum1)>", ["500", "500"], [1, 1]));
+        Assert.Single(evaluator.LastLocals);
+
+        // Unreferenced extra capture indices do not enlarge the locals span.
+        Assert.Equal(
+            "EVAL:5",
+            SelectionPromptText.EvaluateAddonTemplate(evaluator, "<num(lnum1)>", ["5", "unused"], [1, 10]));
+        Assert.Single(evaluator.LastLocals);
 
         Assert.Equal(
             "EVAL:0",
@@ -1071,8 +1127,8 @@ public class SelectionCoverageTests
         public int CallCount { get; private set; }
         public SeStringParameter[] LastLocals { get; private set; } = [];
 
-        public ReadOnlySeString EvaluateMacroString(
-            string macroString,
+        public ReadOnlySeString Evaluate(
+            ReadOnlySeString seString,
             Span<SeStringParameter> localParameters = default,
             ClientLanguage? language = null)
         {
@@ -1089,10 +1145,10 @@ public class SelectionCoverageTests
             return new ReadOnlySeString(Encoding.UTF8.GetBytes("EVAL:" + string.Join(',', parts)));
         }
 
-        public ReadOnlySeString Evaluate(ReadOnlySeString seString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+        public ReadOnlySeString Evaluate(ReadOnlySeStringSpan seString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
             => throw new NotImplementedException();
 
-        public ReadOnlySeString Evaluate(ReadOnlySeStringSpan seString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+        public ReadOnlySeString EvaluateMacroString(string macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
             => throw new NotImplementedException();
 
         public ReadOnlySeString EvaluateMacroString(ReadOnlySpan<byte> macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dalamud.Game.Text.Evaluator;
 using Lumina.Text.Expressions;
 using Lumina.Text.Payloads;
@@ -399,6 +400,7 @@ internal static class SelectionPromptText
     }
 
     private const int MaxMacroInspectDepth = 32;
+    private const int MaxLocalParameterIndex = 256;
 
     /// <summary>
     /// Evaluates the converted Chinese template with the values captured from the
@@ -406,12 +408,14 @@ internal static class SelectionPromptText
     /// and the caller should fall back to <see cref="ResolveAddonText"/>.
     /// </summary>
     /// <remarks>
-    /// A <c>settime</c> or time-placeholder template needs the unix timestamp the game passed,
-    /// which the rendered date does not hold. A <c>sheet</c>/<c>noun</c> template would read the
-    /// client's own sheet, which is the wrong language. Any referenced <c>lnum</c>/<c>lstr</c>
-    /// parameter that was not explicitly captured with a matching type—or any <c>switch</c> local
-    /// outside its 1-based case range—also falls back to <see cref="ResolveAddonText"/> rather
-    /// than letting default zero/empty locals render the wrong value or branch.
+    /// A <c>settime</c>/<c>setresettime</c> or time-placeholder template needs the game's time
+    /// registers, which the rendered date does not hold. <c>sheet</c>/<c>noun</c>/<c>fixed</c>/
+    /// <c>levelpos</c>/<c>ordinal</c> would read the client's own (English) sheets or locale,
+    /// and <c>float</c> divides its raw integer operand whereas captures hold the already-scaled
+    /// decimal text. Any referenced <c>lnum</c>/<c>lstr</c> parameter that was not explicitly
+    /// captured with a consistent matching type—or any <c>switch</c> local outside its 1-based
+    /// case range—also falls back to <see cref="ResolveAddonText"/> rather than letting default
+    /// zero/empty locals render the wrong value or branch.
     /// </remarks>
     internal static string? EvaluateAddonTemplate(
         ISeStringEvaluator? evaluator,
@@ -444,7 +448,7 @@ internal static class SelectionPromptText
 
         try
         {
-            var text = evaluator.EvaluateMacroString(macroTemplate, locals).ExtractText();
+            var text = evaluator.Evaluate(parsed, locals).ExtractText();
             return string.IsNullOrWhiteSpace(text) ? null : text;
         }
         catch (Exception)
@@ -471,6 +475,7 @@ internal static class SelectionPromptText
             switch (payload.MacroCode)
             {
                 case MacroCode.SetTime:
+                case MacroCode.SetResetTime:
                 case MacroCode.Sheet:
                 case MacroCode.SheetSub:
                 case MacroCode.EnNoun:
@@ -478,6 +483,10 @@ internal static class SelectionPromptText
                 case MacroCode.DeNoun:
                 case MacroCode.FrNoun:
                 case MacroCode.ChNoun:
+                case MacroCode.Fixed:
+                case MacroCode.LevelPos:
+                case MacroCode.Ordinal:
+                case MacroCode.Float:
                     return false;
             }
 
@@ -492,7 +501,7 @@ internal static class SelectionPromptText
                     && switchParamType == (byte)ExpressionType.LocalNumber
                     && switchOperand.TryGetUInt(out var switchIdx)
                     && switchIdx > 0
-                    && switchIdx <= int.MaxValue)
+                    && switchIdx <= MaxLocalParameterIndex)
                 {
                     switchParamIndex = (int)switchIdx;
                 }
@@ -503,13 +512,14 @@ internal static class SelectionPromptText
                 exprCount++;
             }
 
-            if (isSwitch && switchParamIndex > 0)
+            if (isSwitch)
             {
                 var caseCount = exprCount - 1;
                 if (caseCount <= 0)
                     return false;
 
-                switchChecks.Add((switchParamIndex, caseCount));
+                if (switchParamIndex > 0)
+                    switchChecks.Add((switchParamIndex, caseCount));
             }
         }
 
@@ -542,14 +552,14 @@ internal static class SelectionPromptText
 
             if (paramType == (byte)ExpressionType.LocalNumber)
             {
-                if (!operand.TryGetUInt(out var index) || index == 0 || index > int.MaxValue)
+                if (!operand.TryGetUInt(out var index) || index == 0 || index > MaxLocalParameterIndex)
                     return false;
 
                 requiredNumbers.Add((int)index);
             }
             else if (paramType == (byte)ExpressionType.LocalString)
             {
-                if (!operand.TryGetUInt(out var index) || index == 0 || index > int.MaxValue)
+                if (!operand.TryGetUInt(out var index) || index == 0 || index > MaxLocalParameterIndex)
                     return false;
 
                 requiredStrings.Add((int)index);
@@ -585,61 +595,75 @@ internal static class SelectionPromptText
         }
 
         var highest = 0;
-        if (indices is not null)
-        {
-            foreach (var index in indices)
-                highest = Math.Max(highest, index);
-        }
-
         foreach (var index in requiredNumbers)
             highest = Math.Max(highest, index);
         foreach (var index in requiredStrings)
             highest = Math.Max(highest, index);
 
-        if ((requiredNumbers.Count > 0 || requiredStrings.Count > 0)
-            && (values is null || indices is null))
-        {
-            return false;
-        }
-
         if (highest == 0)
             return true;
+
+        if (highest > MaxLocalParameterIndex || values is null || indices is null)
+            return false;
+
+        var count = Math.Min(indices.Count, values.Count);
+        var maxCapturedIndex = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var idx = indices[i];
+            if (idx > maxCapturedIndex && idx <= MaxLocalParameterIndex)
+                maxCapturedIndex = idx;
+        }
+
+        if (highest > maxCapturedIndex)
+            return false;
 
         locals = new SeStringParameter[highest];
         var populated = new bool[highest];
 
-        if (indices is not null && values is not null)
+        for (var i = 0; i < count; i++)
         {
-            var count = Math.Min(indices.Count, values.Count);
-            for (var i = 0; i < count; i++)
+            var index = indices[i];
+            if (index <= 0 || index > locals.Length)
+                continue;
+
+            var isRequiredString = requiredStrings.Contains(index);
+            var isRequiredNumber = requiredNumbers.Contains(index);
+            if (!isRequiredString && !isRequiredNumber)
+                continue;
+
+            var value = values[i].Trim();
+            if (value.Length == 0)
+                return false;
+
+            if (isRequiredString)
             {
-                var index = indices[i];
-                if (index <= 0 || index > locals.Length)
-                    continue;
-
-                var value = values[i].Trim();
-                if (value.Length == 0)
-                    continue;
-
-                if (requiredStrings.Contains(index))
+                if (populated[index - 1])
                 {
-                    locals[index - 1] = new SeStringParameter(value);
-                    populated[index - 1] = true;
+                    if (!string.Equals(locals[index - 1].StringValue.ExtractText(), value, StringComparison.Ordinal))
+                        return false;
+
                     continue;
                 }
 
-                var numeric = value.Replace(",", string.Empty, StringComparison.Ordinal);
-                if (uint.TryParse(numeric, out var number))
-                {
-                    locals[index - 1] = new SeStringParameter(number);
-                    populated[index - 1] = true;
-                }
-                else if (!requiredNumbers.Contains(index))
-                {
-                    locals[index - 1] = new SeStringParameter(value);
-                    populated[index - 1] = true;
-                }
+                locals[index - 1] = new SeStringParameter(value);
+                populated[index - 1] = true;
+                continue;
             }
+
+            if (!TryParseUnsignedInteger(value, out var number))
+                return false;
+
+            if (populated[index - 1])
+            {
+                if (locals[index - 1].UIntValue != number)
+                    return false;
+
+                continue;
+            }
+
+            locals[index - 1] = new SeStringParameter(number);
+            populated[index - 1] = true;
         }
 
         foreach (var index in requiredNumbers)
@@ -662,6 +686,51 @@ internal static class SelectionPromptText
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Parses a plain unsigned integer (<c>5</c>, <c>05</c>, <c>2000</c>) or a properly
+    /// thousands-grouped unsigned integer (<c>2,000</c>, <c>1,234,567</c>). Rejects malformed
+    /// comma strings such as <c>1,2</c>, <c>,5,</c>, or <c>1,,000</c>.
+    /// </summary>
+    private static bool TryParseUnsignedInteger(string value, out uint number)
+    {
+        number = 0;
+        if (value.Length == 0)
+            return false;
+
+        var commaIndex = value.IndexOf(',');
+        if (commaIndex < 0)
+            return uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number);
+
+        // First group must be 1..3 ASCII digits, followed by one or more ",ddd" groups.
+        if (commaIndex is 0 or > 3)
+            return false;
+
+        for (var i = 0; i < commaIndex; i++)
+        {
+            if (value[i] is < '0' or > '9')
+                return false;
+        }
+
+        var pos = commaIndex;
+        while (pos < value.Length)
+        {
+            if (value[pos] != ',' || pos + 3 >= value.Length)
+                return false;
+
+            if (value[pos + 1] is < '0' or > '9'
+                || value[pos + 2] is < '0' or > '9'
+                || value[pos + 3] is < '0' or > '9')
+            {
+                return false;
+            }
+
+            pos += 4;
+        }
+
+        var numeric = value.Replace(",", string.Empty, StringComparison.Ordinal);
+        return uint.TryParse(numeric, NumberStyles.None, CultureInfo.InvariantCulture, out number);
     }
 
     /// <summary>
@@ -692,8 +761,7 @@ internal static class SelectionPromptText
                 continue;
 
             var value = values[i].Trim();
-            var numeric = value.Replace(",", string.Empty, StringComparison.Ordinal);
-            locals[index - 1] = uint.TryParse(numeric, out var number)
+            locals[index - 1] = TryParseUnsignedInteger(value, out var number)
                 ? new SeStringParameter(number)
                 : new SeStringParameter(value);
         }
