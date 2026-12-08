@@ -88,50 +88,6 @@ internal sealed partial class AddonIndex
         list.Add(CreateTemplate(key, rawChinese, indices, macro));
     }
 
-    public bool TryGetText(
-        string key,
-        FailureTrace? trace,
-        out string chineseText,
-        out string[] captures,
-        out int[]? parameterIndices,
-        out string? macroTemplate)
-    {
-        chineseText = string.Empty;
-        captures = [];
-        parameterIndices = null;
-        macroTemplate = null;
-
-        if (key.Length == 0)
-        {
-            trace?.Step("addon.template", "empty");
-            return false;
-        }
-
-        if (_templates.Count == 0)
-        {
-            trace?.Step("addon.template", "no-templates");
-            return false;
-        }
-
-        EnsureBuckets();
-
-        var cursor = CreateCursor(key);
-        while (cursor.TryNext(out var template))
-        {
-            if (!ScriptTextTemplate.TryMatchParts(template.Parts, key, out captures))
-                continue;
-
-            trace?.Step("addon.template", "hit", template.Template);
-            chineseText = template.Chinese;
-            parameterIndices = template.ParameterIndices;
-            macroTemplate = template.MacroTemplate;
-            return true;
-        }
-
-        trace?.Step("addon.template", "miss");
-        return false;
-    }
-
     /// <summary>
     /// Tries exact parameterized rows and then every matching template in specificity order,
     /// returning the first candidate that <paramref name="resolve"/> turns into a complete Chinese

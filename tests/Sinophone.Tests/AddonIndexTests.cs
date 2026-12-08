@@ -16,37 +16,39 @@ public class AddonIndexTests
             "現在給我。",
             "在<Format(IntegerParameter(1),4)/>前。");
 
-        Assert.True(index.TryGetText(
+        Assert.True(index.TryResolveText(
             "Give me the sword now.",
             null,
-            out var chinese,
-            out var captures,
-            out var indices,
-            out var macro));
+            (ch, cap, idx, m) =>
+            {
+                Assert.Equal("現在給我。", ch);
+                Assert.Equal(["the sword"], cap);
+                Assert.NotNull(idx);
+                Assert.Equal([1], idx);
+                Assert.Equal("在<Format(IntegerParameter(1),4)/>前。", m);
+                return ch;
+            },
+            out var chinese));
 
         Assert.Equal("現在給我。", chinese);
-        Assert.Equal(["the sword"], captures);
-        Assert.NotNull(indices);
-        Assert.Equal([1], indices);
-        Assert.Equal("在<Format(IntegerParameter(1),4)/>前。", macro);
     }
 
     [Fact]
-    public void TryGetText_MissesWhenNoTemplateMatches()
+    public void TryResolveText_MissesWhenNoTemplateMatches()
     {
         var index = new AddonIndex();
         index.AddParameterized(new AddonParameterTemplate($"Give me {Wildcard} now.", [1]), "現在給我。", null);
 
-        Assert.False(index.TryGetText("Sell me the sword later.", null, out _, out _, out _, out _));
+        Assert.False(index.TryResolveText("Sell me the sword later.", null, (ch, _, _, _) => ch, out _));
     }
 
     [Fact]
-    public void TryGetText_MissesOnAnEmptyKey()
+    public void TryResolveText_MissesOnAnEmptyKey()
     {
         var index = new AddonIndex();
         index.AddParameterized(new AddonParameterTemplate($"Give me {Wildcard} now.", [1]), "現在給我。", null);
 
-        Assert.False(index.TryGetText(string.Empty, null, out _, out _, out _, out _));
+        Assert.False(index.TryResolveText(string.Empty, null, (ch, _, _, _) => ch, out _));
     }
 
     [Fact]
@@ -58,7 +60,7 @@ public class AddonIndexTests
         index.AddParameterized(new AddonParameterTemplate($"Enter {Wildcard}", [1]), "進入。", null);
 
         Assert.Equal(0, index.TemplateCount);
-        Assert.False(index.TryGetText("Enter the estate hall", null, out _, out _, out _, out _));
+        Assert.False(index.TryResolveText("Enter the estate hall", null, (ch, _, _, _) => ch, out _));
     }
 
     [Fact]
@@ -78,7 +80,7 @@ public class AddonIndexTests
 
         index.SortTemplates();
 
-        Assert.True(index.TryGetText("Enter the estate hall.", null, out var chinese, out _, out _, out _));
+        Assert.True(index.TryResolveText("Enter the estate hall.", null, (ch, _, _, _) => ch, out var chinese));
         Assert.Equal("精確", chinese);
     }
 
@@ -94,7 +96,7 @@ public class AddonIndexTests
         var live = MacroNormalizer.NormalizeKey(
             "Duty calls. Commence battle for\n“Inform the Cold?”");
 
-        Assert.True(index.TryGetText(live, null, out var chinese, out _, out _, out _));
+        Assert.True(index.TryResolveText(live, null, (ch, _, _, _) => ch, out var chinese));
         Assert.Equal("開始戰鬥。", chinese);
     }
 
@@ -110,7 +112,7 @@ public class AddonIndexTests
         var live = MacroNormalizer.NormalizeKey(
             "Duty calls.\nCommence battle for\n“Inform the Cold?”\n\nLevel: 90");
 
-        Assert.True(index.TryGetText(live, null, out var chinese, out _, out _, out _));
+        Assert.True(index.TryResolveText(live, null, (ch, _, _, _) => ch, out var chinese));
         Assert.Equal("開始戰鬥。", chinese);
     }
 
@@ -120,7 +122,7 @@ public class AddonIndexTests
         var index = new AddonIndex();
         index.AddPromptVariants("Give me  the sword.", "給我劍。", null);
 
-        Assert.True(index.TryGetText("Give me the bright sword.", null, out var chinese, out _, out _, out _));
+        Assert.True(index.TryResolveText("Give me the bright sword.", null, (ch, _, _, _) => ch, out var chinese));
         Assert.Equal("給我劍。", chinese);
     }
 
@@ -177,17 +179,18 @@ public class AddonIndexTests
         Assert.True(copy.TryGetLabel("Yes.", out var label));
         Assert.Equal("是。", label);
 
-        Assert.True(copy.TryGetText(
+        Assert.True(copy.TryResolveText(
             "Give me the sword now.",
             null,
-            out var chinese,
-            out _,
-            out var indices,
-            out var macro));
+            (ch, _, idx, m) =>
+            {
+                Assert.NotNull(idx);
+                Assert.Equal([1], idx);
+                Assert.Equal("在<Format(IntegerParameter(1),4)/>前。", m);
+                return ch;
+            },
+            out var chinese));
         Assert.Equal("現在給我。", chinese);
-        Assert.NotNull(indices);
-        Assert.Equal([1], indices);
-        Assert.Equal("在<Format(IntegerParameter(1),4)/>前。", macro);
     }
 
     private static AddonIndex RoundTrip(AddonIndex index)

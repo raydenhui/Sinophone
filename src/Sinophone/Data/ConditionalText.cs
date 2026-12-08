@@ -169,7 +169,7 @@ public static class ConditionalText
                     // than silently rendering Case(1) (e.g. a wrong destination or weapon name).
                     output.Append(text, open, afterSwitch - open);
                 }
-                else if (TryFindFirstCase(text, tagEnd + 1, switchEnd, out var caseStart, out var caseEnd))
+                else if (TryFindCase(text, tagEnd + 1, switchEnd, wantedCase: null, out var caseStart, out var caseEnd))
                 {
                     ResolveRange(
                         text, caseStart, caseEnd, output, evaluate, evaluateSwitch,
@@ -272,13 +272,15 @@ public static class ConditionalText
     }
 
     /// <summary>
-    /// Picks a specific 1-based <c>&lt;Case(n)&gt;</c> at the top level of a switch.
+    /// Picks a specific 1-based <c>&lt;Case(n)&gt;</c> at the top level of a switch, or the first
+    /// top-level case when <paramref name="wantedCase"/> is null (the fallback dumps use for values
+    /// the plugin cannot know, such as a Grand Company rank).
     /// </summary>
     private static bool TryFindCase(
         string text,
         int from,
         int end,
-        int wantedCase,
+        int? wantedCase,
         out int caseStart,
         out int caseEnd)
     {
@@ -317,13 +319,21 @@ public static class ConditionalText
             if (tagEnd < 0 || tagEnd >= end)
                 return false;
 
-            var numStart = open + 6;
-            var numEnd = tagEnd;
-            if (numEnd > numStart && text[numEnd - 1] == ')')
-                numEnd--;
+            bool isMatch;
+            if (wantedCase is { } target)
+            {
+                var numStart = open + 6;
+                var numEnd = tagEnd;
+                if (numEnd > numStart && text[numEnd - 1] == ')')
+                    numEnd--;
 
-            var isMatch = int.TryParse(text.AsSpan(numStart, numEnd - numStart).Trim(), out var caseIndex)
-                          && caseIndex == wantedCase;
+                isMatch = int.TryParse(text.AsSpan(numStart, numEnd - numStart).Trim(), out var caseIndex)
+                          && caseIndex == target;
+            }
+            else
+            {
+                isMatch = true;
+            }
 
             var depth = 1;
             var bodyEnd = -1;
@@ -359,57 +369,6 @@ public static class ConditionalText
             }
 
             index = afterClose;
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Picks the first case of a switch. The dumps use this for values the plugin
-    /// cannot know, such as a Grand Company rank.
-    /// </summary>
-    private static bool TryFindFirstCase(string text, int from, int end, out int caseStart, out int caseEnd)
-    {
-        caseStart = caseEnd = -1;
-
-        var index = from;
-        while (index < end)
-        {
-            var open = text.IndexOf('<', index);
-            if (open < 0 || open >= end)
-                return false;
-
-            if (!IsTag(text, open, end, "<Case("))
-            {
-                index = open + 1;
-                continue;
-            }
-
-            var tagEnd = text.IndexOf('>', open);
-            if (tagEnd < 0 || tagEnd >= end)
-                return false;
-
-            var depth = 1;
-            for (var i = tagEnd + 1; i < end; i++)
-            {
-                if (text[i] != '<')
-                    continue;
-
-                if (IsTag(text, i, end, "<Case("))
-                {
-                    depth++;
-                    continue;
-                }
-
-                if (!IsTag(text, i, end, "</Case") || --depth != 0)
-                    continue;
-
-                caseStart = tagEnd + 1;
-                caseEnd = i;
-                return true;
-            }
-
-            return false;
         }
 
         return false;
