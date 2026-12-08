@@ -41,6 +41,7 @@ public class RawExdTranslationLoaderTests
 
         Assert.Equal("TC", artifact.Language);
         Assert.Equal("2026.11.05", artifact.GameVersion);
+        Assert.Equal("前往花蜜棧橋", artifact.Sheets["Warp"]["10"]["Name"][0]);
         Assert.Equal("要乘船前往花蜜棧橋嗎？", artifact.Sheets["Warp"]["10"]["Question"][0]);
         Assert.Equal("高級治療藥", artifact.Sheets["Item"]["2"]["Name"][0]);
         Assert.Equal("<Format(IntegerParameter(1),FF022C)/>\uE049", artifact.Sheets["Addon"]["17"]["Text"][0]);
@@ -135,5 +136,74 @@ public class RawExdTranslationLoaderTests
         Assert.Contains("Hello, sir!", entry.EnglishVariants);
         Assert.NotNull(entry.Template);
         Assert.Contains("Hello,", entry.Template);
+    }
+
+    [Fact]
+    public void BuildArtifact_MapsSelectionAndEntityNameSheetSlots()
+    {
+        static byte[][] WithSlots(int length, params (int Index, string Text)[] entries)
+        {
+            var row = new byte[length][];
+            Array.Fill(row, []);
+            foreach (var (index, text) in entries)
+                row[index] = Utf8(text);
+            return row;
+        }
+
+        var sheetsData = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["WarpLogic"] = new() { [2] = WithSlots(14, (11, "租借陸行鳥"), (12, "是"), (13, "否")) },
+            ["CustomTalk"] = new() { [720896] = WithSlots(33, (31, "進行談話"), (32, "商店")) },
+            ["TopicSelect"] = new() { [3276802] = [Utf8("古董交易")] },
+            ["SpecialShop"] = new() { [1769473] = [Utf8("季節活動")] },
+            ["GilShop"] = new() { [262151] = [Utf8("購買道具")] },
+            ["InclusionShopCategory"] = new() { [1] = [Utf8("防護職業裝備")] },
+            ["CollectablesShop"] = new() { [3866625] = [Utf8("交換改良材料")] },
+            ["FccShop"] = new() { [2752513] = [Utf8("公會戰績交易")] },
+            ["DisposalShop"] = new() { [3473409] = [Utf8("特殊商品交易員")] },
+            ["PointMenu"] = new() { [2] = [Utf8("尋找推銷目標！")] },
+            ["PointMenuString"] = new() { [3] = [Utf8("休息中的霍比格族")] },
+            ["HalloweenNpcSelect"] = new() { [1] = [Utf8("女性角尊")] },
+            ["ChocoboTaxiStand"] = new() { [1179650] = [Utf8("格里達尼亞")] },
+            ["PlaceName"] = new() { [22] = [Utf8("利姆薩・羅敏薩")] },
+            ["ClassJob"] = new() { [1] = [Utf8("劍術士")] },
+            ["ContentFinderCondition"] = new() { [4] = [Utf8("s1d1_re"), Utf8("天然要害沙斯塔夏溶洞")] },
+            ["Quest"] = new() { [65537] = [Utf8("招募冒險者")] },
+            ["GrandCompany"] = new() { [1] = [Utf8("黑渦團")] },
+            ["FCAuthority"] = new() { [2] = [Utf8("階級設定")] },
+            ["GcArmyExpedition"] = new() { [1] = [Utf8("巡邏城內")] },
+        };
+
+        var artifact = RawExdTranslationLoader.BuildArtifact(
+            sheetsData.Keys.ToArray(),
+            sheet => sheetsData.GetValueOrDefault(sheet),
+            _ => null,
+            "en",
+            "TC",
+            "2026.11.05");
+
+        Assert.Equal("租借陸行鳥", artifact.Sheets["WarpLogic"]["2"]["Question"][0]);
+        Assert.Equal("是", artifact.Sheets["WarpLogic"]["2"]["ResponseYes"][0]);
+        Assert.Equal("否", artifact.Sheets["WarpLogic"]["2"]["ResponseNo"][0]);
+        Assert.Equal("進行談話", artifact.Sheets["CustomTalk"]["720896"]["MainOption"][0]);
+        Assert.Equal("商店", artifact.Sheets["CustomTalk"]["720896"]["SubOption"][0]);
+        Assert.Equal("古董交易", artifact.Sheets["TopicSelect"]["3276802"]["Name"][0]);
+        Assert.Equal("季節活動", artifact.Sheets["SpecialShop"]["1769473"]["Name"][0]);
+        Assert.Equal("購買道具", artifact.Sheets["GilShop"]["262151"]["Name"][0]);
+        Assert.Equal("防護職業裝備", artifact.Sheets["InclusionShopCategory"]["1"]["Name"][0]);
+        Assert.Equal("交換改良材料", artifact.Sheets["CollectablesShop"]["3866625"]["Name"][0]);
+        Assert.Equal("公會戰績交易", artifact.Sheets["FccShop"]["2752513"]["Name"][0]);
+        Assert.Equal("特殊商品交易員", artifact.Sheets["DisposalShop"]["3473409"]["ShopName"][0]);
+        Assert.Equal("尋找推銷目標！", artifact.Sheets["PointMenu"]["2"]["Unknown0"][0]);
+        Assert.Equal("休息中的霍比格族", artifact.Sheets["PointMenuString"]["3"]["Unknown0"][0]);
+        Assert.Equal("女性角尊", artifact.Sheets["HalloweenNpcSelect"]["1"]["Description"][0]);
+        Assert.Equal("格里達尼亞", artifact.Sheets["ChocoboTaxiStand"]["1179650"]["PlaceName"][0]);
+        Assert.Equal("利姆薩・羅敏薩", artifact.Sheets["PlaceName"]["22"]["Name"][0]);
+        Assert.Equal("劍術士", artifact.Sheets["ClassJob"]["1"]["Name"][0]);
+        Assert.Equal("天然要害沙斯塔夏溶洞", artifact.Sheets["ContentFinderCondition"]["4"]["Name"][0]);
+        Assert.Equal("招募冒險者", artifact.Sheets["Quest"]["65537"]["Name"][0]);
+        Assert.Equal("黑渦團", artifact.Sheets["GrandCompany"]["1"]["Name"][0]);
+        Assert.Equal("階級設定", artifact.Sheets["FCAuthority"]["2"]["Name"][0]);
+        Assert.Equal("巡邏城內", artifact.Sheets["GcArmyExpedition"]["1"]["Name"][0]);
     }
 }

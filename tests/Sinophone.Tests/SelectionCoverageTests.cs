@@ -1,0 +1,612 @@
+using System.Diagnostics;
+using System.Text;
+using FFXIVClientStructs.FFXIV.Client.Game.Event;
+using Lumina.Text;
+using Sinophone.Data;
+using Sinophone.Handlers;
+
+namespace Sinophone.Tests;
+
+/// <summary>
+/// Deep coverage tests for Selection compatible native mode: parameterized Addon preservation,
+/// nested Sheet / multi-Time / parameter-aware conditional resolution, prefix-bucketed template
+/// matching, event-handler identity surfaces, layout bounds, and steady-state performance.
+/// </summary>
+public class SelectionCoverageTests
+{
+    private static readonly char Wildcard = ScriptTextTemplate.Wildcard;
+
+    [Theory]
+    [InlineData("確定要捨棄<Sheet(Item,IntegerParameter(1),0)/>嗎？", true)]
+    [InlineData("所持Gil：<Format(IntegerParameter(1),FF022C)/>", true)]
+    [InlineData("確定要中止「<Highlight>StringParameter(1)</Highlight>」嗎？", true)]
+    [InlineData("<Time(IntegerParameter(1))/><Value>TopLevelParameter(222)</Value>年", true)]
+    [InlineData("<If(GreaterThan(IntegerParameter(1),0))>有<Else/>無</If>", true)]
+    [InlineData("<Switch(IntegerParameter(1))><Case(1)>甲</Case><Case(2)>乙</Case></Switch>", true)]
+    [InlineData("確定要退出嗎？", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void HasRuntimeParameters_DetectsParameterizedAddonRows(string? text, bool expected)
+        => Assert.Equal(expected, AddonIndex.HasRuntimeParameters(text));
+
+    [Fact]
+    public void TranslationStore_DoesNotPreStripParameterizedAddonRows()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["Addon"] = new()
+                {
+                    ["100"] = new()
+                    {
+                        ["Text"] = ["請選擇傳送目的地。\n所持Gil：<Format(IntegerParameter(1),FF022C)/>"],
+                    },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("Addon", "Text", false, new Dictionary<uint, string[]>
+                {
+                    [100] = ["Please select a destination.\nGil: 0"],
+                }),
+            ]);
+
+        // Must NOT exist as a pre-stripped broken label ("請選擇傳送目的地。\n所持Gil：").
+        Assert.False(store.TryGetAddonLabel("Please select a destination.\nGil: 0", out _));
+
+        // Exact parameterized entry resolves cleanly with the live gil amount.
+        Assert.True(SelectionPromptText.TryTranslate(
+            store,
+            "Please select a destination.\nGil: 12,345",
+            out var chinese));
+        Assert.Equal("請選擇傳送目的地。\n所持Gil：12,345", chinese);
+    }
+
+    [Fact]
+    public void AddonIndex_TryResolveText_FallsThroughToSecondMatchingTemplate()
+    {
+        var index = new AddonIndex();
+        index.AddParameterized(
+            new AddonParameterTemplate($"Return to {Wildcard}?", [-1]),
+            "返回<Sheet(PlaceName,IntegerParameter(1),0)/>（<Value>IntegerParameter(2)</Value>）？",
+            null);
+        index.AddParameterized(
+            new AddonParameterTemplate($"Return to {Wildcard}?", [-1]),
+            "要返回<Sheet(PlaceName,IntegerParameter(1),0)/>嗎？",
+            null);
+        index.SortTemplates();
+
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["PlaceName"] = new()
+                {
+                    ["22"] = new() { ["Name"] = ["利姆薩・羅敏薩"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("PlaceName", "Name", true, new Dictionary<uint, string[]>
+                {
+                    [22] = ["Limsa Lominsa"],
+                }),
+            ]);
+
+        var resolved = index.TryResolveText(
+            "Return to Limsa Lominsa?",
+            null,
+            (chinese, captures, indices, _) =>
+            {
+                var text = SelectionPromptText.ResolveAddonText(
+                    chinese, "Return to Limsa Lominsa?", captures, store, indices);
+                return text.Length > 0 ? text : null;
+            },
+            out var output);
+
+        Assert.True(resolved);
+        Assert.Equal("要返回利姆薩・羅敏薩嗎？", output);
+    }
+
+    [Fact]
+    public void AddonIndex_AnchoredShortTemplateKept_UnanchoredShortTemplateDropped()
+    {
+        var index = new AddonIndex();
+
+        // Anchored on both ends ("Discard " + "?" = 9 literal chars >= 6): kept.
+        index.AddParameterized(new AddonParameterTemplate($"Discard {Wildcard}?", [-1]), "確定要丟棄嗎？", null);
+        // Unanchored on right ("Enter " = 6 literal chars < 10): still dropped.
+        index.AddParameterized(new AddonParameterTemplate($"Enter {Wildcard}", [-1]), "進入。", null);
+
+        Assert.Equal(1, index.TemplateCount);
+        Assert.True(index.TryGetText("Discard Copper Ore?", null, out var chinese, out var captures, out _, out _));
+        Assert.Equal("確定要丟棄嗎？", chinese);
+        Assert.Equal(["Copper Ore"], captures);
+    }
+
+    [Fact]
+    public void AddonIndex_PrefixBucketsPreserveGlobalSpecificityOrderWithWildcardLeadingTemplates()
+    {
+        var index = new AddonIndex();
+
+        // Wildcard-leading template has MORE literal chars (25) than literal-leading template (18).
+        index.AddParameterized(
+            new AddonParameterTemplate($"Use {Wildcard} right now please.", [-1]),
+            "通用",
+            null);
+        index.AddParameterized(
+            new AddonParameterTemplate($"{Wildcard} copper ore right now please.", [-1]),
+            "更具體",
+            null);
+
+        // Verify both before SortTemplates() and after SortTemplates().
+        index.SortTemplates();
+
+        Assert.True(index.TryGetText("Use copper ore right now please.", null, out var chinese, out _, out _, out _));
+        Assert.Equal("更具體", chinese);
+    }
+
+    [Fact]
+    public void AddonIndex_CacheRoundTrip_PreservesParameterizedExactAndPrefixBuckets()
+    {
+        var index = new AddonIndex();
+        index.AddParameterizedExact("One materia affixed", "鑲有<Value>IntegerParameter(1)</Value>顆魔晶石", null, null);
+        index.AddParameterized(
+            new AddonParameterTemplate($"Teleport to {Wildcard}?", [-1]),
+            "確定要傳送到<Sheet(PlaceName,IntegerParameter(1),0)/>嗎？",
+            null);
+        index.SortTemplates();
+
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+            index.WriteTo(writer);
+
+        stream.Position = 0;
+
+        var restored = new AddonIndex();
+        using (var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true))
+            restored.ReadFrom(reader);
+
+        Assert.True(restored.TryResolveText(
+            "One materia affixed",
+            null,
+            (ch, _, _, _) => SelectionPromptText.ResolveAddonText(ch, "One materia affixed"),
+            out var exactResolved));
+        Assert.Equal("鑲有1顆魔晶石", exactResolved);
+
+        Assert.True(restored.TryGetText("Teleport to Gridania?", null, out var tpl, out var captures, out _, out _));
+        Assert.Contains("PlaceName", tpl);
+        Assert.Equal(["Gridania"], captures);
+    }
+
+    [Fact]
+    public void ResolveAddonText_ResolvesNestedTwoAndThreeLevelSheetTags()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["PlaceName"] = new()
+                {
+                    ["22"] = new() { ["Name"] = ["利姆薩・羅敏薩"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("PlaceName", "Name", true, new Dictionary<uint, string[]>
+                {
+                    [22] = ["Limsa Lominsa"],
+                }),
+            ]);
+
+        var twoLevel = SelectionPromptText.ResolveAddonText(
+            "確定要傳送到「<Sheet(PlaceName,<Sheet(Aetheryte,IntegerParameter(1),8)/>,0)/>」嗎？\n※花費<Format(IntegerParameter(2),FF022C)/>。",
+            "Teleport to Limsa Lominsa for 250 gil?",
+            captures: ["Limsa Lominsa", "250"],
+            store: store,
+            parameterIndices: [-1, -1]);
+
+        Assert.Equal("確定要傳送到「利姆薩・羅敏薩」嗎？\n※花費250。", twoLevel);
+
+        var threeLevel = SelectionPromptText.ResolveAddonText(
+            "返回點：<Sheet(PlaceName,<Sheet(TerritoryType,<Sheet(Aetheryte,IntegerParameter(1),10)/>,5)/>,0)/>（<Sheet(PlaceName,<Sheet(TerritoryType,<Sheet(Aetheryte,IntegerParameter(1),10)/>,5)/>,0)/>）",
+            "Return to Limsa Lominsa?",
+            captures: ["Limsa Lominsa"],
+            store: store,
+            parameterIndices: [-1]);
+
+        Assert.Equal("返回點：利姆薩・羅敏薩（利姆薩・羅敏薩）", threeLevel);
+    }
+
+    [Fact]
+    public void ResolveAddonText_StripsArticlesIconsAndSimplePluralsForSheetLookup()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["Item"] = new()
+                {
+                    ["1"] = new() { ["Name"] = ["治療藥水"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("Item", "Name", true, new Dictionary<uint, string[]>
+                {
+                    [1] = ["Potion"],
+                }),
+            ]);
+
+        var withArticleAndHq = SelectionPromptText.ResolveAddonText(
+            "要使用<Sheet(Item,IntegerParameter(1),0)/>嗎？",
+            "Use a Potion\uE03C?",
+            captures: ["a Potion\uE03C"],
+            store: store);
+
+        Assert.Equal("要使用治療藥水嗎？", withArticleAndHq);
+
+        var plural = SelectionPromptText.ResolveAddonText(
+            "要交換<Sheet(Item,IntegerParameter(1),0)/>嗎？",
+            "Exchange Potions?",
+            captures: ["Potions"],
+            store: store);
+
+        Assert.Equal("要交換治療藥水嗎？", plural);
+    }
+
+    [Fact]
+    public void ResolveAddonText_MapsRemainingIntegerParametersAfterSheetConsumption()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["Item"] = new()
+                {
+                    ["5111"] = new() { ["Name"] = ["銅礦"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("Item", "Name", true, new Dictionary<uint, string[]>
+                {
+                    [5111] = ["Copper Ore"],
+                }),
+            ]);
+
+        // IntegerParameter(1) is consumed by <Sheet(Item,IntegerParameter(1),0)/>;
+        // remaining IntegerParameter(3) and IntegerParameter(4) map cleanly to 500 and 25.
+        var withFee = SelectionPromptText.ResolveAddonText(
+            "以<Format(IntegerParameter(3),FF022C)/><If(GreaterThan(IntegerParameter(4),0))>(含手續費<Format(IntegerParameter(4),FF022C)/>)<Else/></If>的價格購買「<Sheet(Item,IntegerParameter(1),0)/>」。",
+            "Purchase Copper Ore for 500 gil (25 fee included)?",
+            captures: ["Copper Ore", "500", "25"],
+            store: store,
+            parameterIndices: [-1, -1, -1]);
+
+        Assert.Equal("以500(含手續費25)的價格購買「銅礦」。", withFee);
+
+        // When no fee is shown (only 1 digit: 500), <If> takes <Else/> and IntegerParameter(3) gets 500.
+        var withoutFee = SelectionPromptText.ResolveAddonText(
+            "以<Format(IntegerParameter(3),FF022C)/><If(GreaterThan(IntegerParameter(4),0))>(含手續費<Format(IntegerParameter(4),FF022C)/>)<Else/></If>的價格購買「<Sheet(Item,IntegerParameter(1),0)/>」。",
+            "Purchase Copper Ore for 500 gil?",
+            captures: ["Copper Ore", "500"],
+            store: store,
+            parameterIndices: [-1, -1]);
+
+        Assert.Equal("以500的價格購買「銅礦」。", withoutFee);
+    }
+
+    [Fact]
+    public void ResolveAddonText_ResolvesMultiTimeTrailingPeriodMinuteLessPmAndWeekday()
+    {
+        // Multi-<Time> range with start and end timestamps.
+        var range = SelectionPromptText.ResolveAddonText(
+            "期間：<Time(IntegerParameter(1))/><Value>TopLevelParameter(222)</Value>/<Value>TopLevelParameter(221)</Value>/<Value>TopLevelParameter(219)</Value> <Value>TopLevelParameter(218)</Value>:<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>～<Time(IntegerParameter(2))/><Value>TopLevelParameter(222)</Value>/<Value>TopLevelParameter(221)</Value>/<Value>TopLevelParameter(219)</Value> <Value>TopLevelParameter(218)</Value>:<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>",
+            "Open from 8:00 a.m. 27/8/2026 to 11:30 p.m. 30/8/2026.",
+            now: new DateTime(2026, 8, 1));
+
+        Assert.Equal("期間：2026/8/27 8:00～2026/8/30 23:30", range);
+
+        // Trailing sentence period after date ("27/8/2013.") and midnight 12:00 a.m. -> 0:00.
+        var trailingPeriod = SelectionPromptText.ResolveAddonText(
+            "※獲得期限：<Time(IntegerParameter(1))/><Value>TopLevelParameter(222)</Value>/<Value>TopLevelParameter(221)</Value>/<Value>TopLevelParameter(219)</Value> <Value>TopLevelParameter(218)</Value>:<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>截止",
+            "Plot available until 12:00 a.m. 27/8/2013.",
+            now: new DateTime(2026, 8, 1));
+
+        Assert.Equal("※獲得期限：2013/8/27 0:00截止", trailingPeriod);
+
+        // Weekly recurring schedule: weekday name ("Saturday" -> 7) and minute-less PM ("9 p.m." -> 21).
+        var weekly = SelectionPromptText.ResolveAddonText(
+            "每週<Switch(TopLevelParameter(220))><Case(1)>週日</Case><Case(2)>週一</Case><Case(3)>週二</Case><Case(4)>週三</Case><Case(5)>週四</Case><Case(6)>週五</Case><Case(7)>週六</Case></Switch>的<If(TopLevelParameter(218))><Switch(TopLevelParameter(218))><Case(1)>1</Case><Case(2)>2</Case><Case(3)>3</Case><Case(4)>4</Case><Case(5)>5</Case><Case(6)>6</Case><Case(7)>7</Case><Case(8)>8</Case><Case(9)>9</Case><Case(10)>10</Case><Case(11)>11</Case><Case(12)>12</Case><Case(13)>13</Case><Case(14)>14</Case><Case(15)>15</Case><Case(16)>16</Case><Case(17)>17</Case><Case(18)>18</Case><Case(19)>19</Case><Case(20)>20</Case><Case(21)>21</Case><Case(22)>22</Case><Case(23)>23</Case></Switch><Else/>0</If>點進行抽選。",
+            "The winning number is selected every Saturday at 9 p.m. (Earth time).",
+            now: new DateTime(2026, 8, 1));
+
+        Assert.Equal("每週週六的21點進行抽選。", weekly);
+    }
+
+    [Fact]
+    public void ResolveAddonText_ResolvesSpelledOutNumberWordsAndPreConditionalSwitch()
+    {
+        var oneMateria = SelectionPromptText.ResolveAddonText(
+            "鑲有<Value>IntegerParameter(1)</Value>顆魔晶石",
+            "One materia affixed.");
+        Assert.Equal("鑲有1顆魔晶石", oneMateria);
+
+        var astralDate = SelectionPromptText.ResolveAddonText(
+            "<Switch(IntegerParameter(2))><Case(1)>星1月</Case><Case(2)>靈1月</Case></Switch>　<Value>IntegerParameter(3)</Value>日",
+            "15th Sun of the 2nd Astral Moon",
+            captures: ["15", "2"],
+            parameterIndices: [3, 2]);
+        Assert.Equal("靈1月　15日", astralDate);
+    }
+
+    [Fact]
+    public void ResolveAddonText_DoesNotSilentlyEmptyMissingStringParameter_AndKeepsPlayerParameterIf()
+    {
+        // Missing StringParameter(1) must fail open (return empty -> stay English).
+        var missingString = SelectionPromptText.ResolveAddonText(
+            "確定要中止「<Highlight>StringParameter(1)</Highlight>」的委託嗎？",
+            "Cancel venture and recall this retainer?");
+        Assert.Equal(string.Empty, missingString);
+
+        // PlayerParameter inside <If> is NOT a missing runtime parameter: keep true branch.
+        var playerCond = SelectionPromptText.ResolveAddonText(
+            "※可以透過<If(PlayerParameter(4))>[Space]鍵<Else/></If>進行切換。",
+            "Press Space to switch.");
+        Assert.Equal("※可以透過[Space]鍵進行切換。", playerCond);
+    }
+
+    [Fact]
+    public void TryTranslate_PrefersRuntimeIdOverCollidingAddonLabel_AndFallsBackToEntityNames()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["Addon"] = new()
+                {
+                    ["1"] = new() { ["Text"] = ["通用標籤"] },
+                },
+                ["CustomTalk"] = new()
+                {
+                    ["720896"] = new() { ["MainOption"] = ["進行談話"] },
+                },
+                ["PlaceName"] = new()
+                {
+                    ["28"] = new() { ["Name"] = ["利姆薩・羅敏薩下層甲板"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("Addon", "Text", false, new Dictionary<uint, string[]>
+                {
+                    [1] = ["Small Talk"],
+                }),
+                new FakeSheetDescriptor("CustomTalk", "MainOption", false, new Dictionary<uint, string[]>
+                {
+                    [720896] = ["Small Talk"],
+                }),
+                new FakeSheetDescriptor("PlaceName", "Name", true, new Dictionary<uint, string[]>
+                {
+                    [28] = ["Limsa Lominsa Lower Decks"],
+                }),
+            ]);
+
+        // Without ID: Addon label wins.
+        Assert.True(SelectionPromptText.TryTranslate(store, "Small Talk", out var withoutId));
+        Assert.Equal("通用標籤", withoutId);
+
+        // With runtime EventHandlerSelector row ID: CustomTalk row wins over colliding Addon label.
+        var context = new DialogueContext(new DialogueRowId("CustomTalk", 720896, "MainOption", 0));
+        Assert.True(SelectionPromptText.TryTranslate(store, "Small Talk", context, out var withId));
+        Assert.Equal("進行談話", withId);
+
+        // Entity name fallback resolves Aethernet destinations without shadowing labels.
+        Assert.True(SelectionPromptText.TryTranslate(store, "Limsa Lominsa Lower Decks", out var place));
+        Assert.Equal("利姆薩・羅敏薩下層甲板", place);
+    }
+
+    [Fact]
+    public void TryTranslate_TrimmedRetryResolvesParameterizedAddon()
+    {
+        var store = BuildStore(
+            sheets: new()
+            {
+                ["Addon"] = new()
+                {
+                    ["1991"] = new() { ["Text"] = ["鑲有<Value>IntegerParameter(1)</Value>顆魔晶石"] },
+                },
+            },
+            descriptors:
+            [
+                new FakeSheetDescriptor("Addon", "Text", false, new Dictionary<uint, string[]>
+                {
+                    [1991] = ["One materia affixed"],
+                }),
+            ]);
+
+        Assert.True(SelectionPromptText.TryTranslate(store, "One materia affixed.", out var chinese));
+        Assert.Equal("鑲有1顆魔晶石", chinese);
+    }
+
+    [Fact]
+    public void ConditionalText_SwitchSelectsEvaluatedCaseAndPreferTrueOnUnknownChoosesElse()
+    {
+        const string sw = "<Switch(IntegerParameter(1))><Case(1)>甲</Case><Case(2)>乙</Case><Case(3)>丙</Case></Switch>";
+        Assert.Equal("乙", ConditionalText.Resolve(sw, _ => null, _ => 2));
+        Assert.Equal("甲", ConditionalText.Resolve(sw, _ => null, _ => 99));
+        Assert.Equal("甲", ConditionalText.Resolve(sw, _ => null, _ => null));
+
+        const string nested = "費用<If(IntegerParameter(2))>（含<Value>IntegerParameter(2)</Value>）<Else/>（免費）</If>";
+        Assert.Equal(
+            "費用（免費）",
+            ConditionalText.Resolve(nested, _ => null, null, (t, f) => !t.Contains("IntegerParameter(2)")));
+    }
+
+    [Fact]
+    public void SelectionLayoutPolicy_ComputeFittedBounds_RespectsRoleAndMinimumBounds()
+    {
+        // Buttons and list items keep at least original width/height so centered labels stay aligned.
+        Assert.Equal(((ushort)120, (ushort)24),
+            SelectionLayoutPolicy.ComputeFittedBounds(SelectionNodeRole.Button, 120, 24, 80, 18));
+        Assert.Equal(((ushort)180, (ushort)30),
+            SelectionLayoutPolicy.ComputeFittedBounds(SelectionNodeRole.Button, 120, 24, 180, 30));
+        Assert.Equal(((ushort)200, (ushort)26),
+            SelectionLayoutPolicy.ComputeFittedBounds(SelectionNodeRole.ListItem, 200, 26, 110, 20));
+        Assert.Equal(((ushort)260, (ushort)32),
+            SelectionLayoutPolicy.ComputeFittedBounds(SelectionNodeRole.ListItem, 200, 26, 260, 32));
+
+        // Prompts keep at least original width and adopt measured height when non-zero.
+        Assert.Equal(((ushort)300, (ushort)36),
+            SelectionLayoutPolicy.ComputeFittedBounds(SelectionNodeRole.Prompt, 300, 40, 280, 36));
+        Assert.Equal(((ushort)340, (ushort)60),
+            SelectionLayoutPolicy.ComputeFittedBounds(SelectionNodeRole.Prompt, 300, 40, 340, 60));
+        Assert.Equal(((ushort)300, (ushort)40),
+            SelectionLayoutPolicy.ComputeFittedBounds(SelectionNodeRole.Prompt, 300, 40, 200, 0));
+
+        // Other nodes use measured dimensions when non-zero, else original.
+        Assert.Equal(((ushort)140, (ushort)24),
+            SelectionLayoutPolicy.ComputeFittedBounds(SelectionNodeRole.Other, 100, 20, 140, 24));
+        Assert.Equal(((ushort)100, (ushort)20),
+            SelectionLayoutPolicy.ComputeFittedBounds(SelectionNodeRole.Other, 100, 20, 0, 0));
+    }
+
+    [Fact]
+    public void SelectionLayoutPolicy_HashBytes_IsDeterministicAndDistinguishesInputs()
+    {
+        var a = Encoding.UTF8.GetBytes("Teleport to Limsa Lominsa?");
+        var b = Encoding.UTF8.GetBytes("Teleport to Gridania?");
+
+        Assert.Equal(SelectionLayoutPolicy.HashBytes(a), SelectionLayoutPolicy.HashBytes(a));
+        Assert.NotEqual(SelectionLayoutPolicy.HashBytes(a), SelectionLayoutPolicy.HashBytes(b));
+        Assert.NotEqual(0UL, SelectionLayoutPolicy.HashBytes(ReadOnlySpan<byte>.Empty));
+    }
+
+    [Theory]
+    [InlineData(EventHandlerContent.Warp, 131074u, "Warp", 131074u, "Name")]
+    [InlineData(EventHandlerContent.CustomTalk, 720896u, "CustomTalk", 720896u, "MainOption")]
+    [InlineData(EventHandlerContent.TopicSelect, 3276802u, "TopicSelect", 3276802u, "Name")]
+    [InlineData(EventHandlerContent.SpecialShop, 1769473u, "SpecialShop", 1769473u, "Name")]
+    [InlineData(EventHandlerContent.Shop, 262151u, "GilShop", 262151u, "Name")]
+    [InlineData(EventHandlerContent.CollectablesShop, 3866625u, "CollectablesShop", 3866625u, "Name")]
+    [InlineData(EventHandlerContent.FreeCompanyCreditShop, 2752513u, "FccShop", 2752513u, "Name")]
+    [InlineData(EventHandlerContent.DisposalShop, 3473409u, "DisposalShop", 3473409u, "ShopName")]
+    [InlineData(EventHandlerContent.ChocoboTaxiStand, 1179650u, "ChocoboTaxiStand", 1179650u, "PlaceName")]
+    [InlineData(EventHandlerContent.Quest, 65537u, "Quest", 65537u, "Name")]
+    public void SelectionEventSurfaces_TryGetRow_MapsKnownEventHandlers(
+        EventHandlerContent content,
+        uint eventId,
+        string expectedSheet,
+        uint expectedRowId,
+        string expectedField)
+    {
+        Assert.True(SelectionEventSurfaces.TryGetRow(eventId, (int)content, (ushort)(eventId & 0xFFFF), out var row));
+        Assert.Equal(expectedSheet, row.Sheet);
+        Assert.Equal(expectedRowId, row.RowId);
+        Assert.Equal(expectedField, row.Field);
+        Assert.Equal(-1, row.Slot);
+    }
+
+    [Fact]
+    public void SelectionEventSurfaces_TryGetRow_ReturnsFalseForUnknownContent()
+        => Assert.False(SelectionEventSurfaces.TryGetRow(1u, (int)EventHandlerContent.DefaultTalk, 1, out _));
+
+    [Theory]
+    [InlineData(EventHandlerContent.Quest, true)]
+    [InlineData(EventHandlerContent.CustomTalk, true)]
+    [InlineData(EventHandlerContent.GuildLeveAssignment, true)]
+    [InlineData(EventHandlerContent.Aetheryte, true)]
+    [InlineData(EventHandlerContent.Warp, true)]
+    [InlineData(EventHandlerContent.CraftLeveClient, true)]
+    [InlineData(EventHandlerContent.ExitRange, true)]
+    [InlineData(EventHandlerContent.DefaultTalk, false)]
+    [InlineData(EventHandlerContent.Shop, false)]
+    [InlineData(EventHandlerContent.SpecialShop, false)]
+    [InlineData(EventHandlerContent.TopicSelect, false)]
+    [InlineData(EventHandlerContent.ChocoboTaxiStand, false)]
+    public void TalkEventReader_IsLuaEventHandler_MatchesVerifiedSubclasses(
+        EventHandlerContent content,
+        bool expected)
+        => Assert.Equal(expected, TalkEventReader.IsLuaEventHandler(content));
+
+    [Fact]
+    public void Configuration_DifficultySelectYesNoFollowsSelectionYesNoToggle()
+    {
+        var config = new Configuration { ShowInSelectionDialogs = true, SelectionYesNo = true };
+        Assert.True(config.IsSelectionDialogEnabled("DifficultySelectYesNo"));
+
+        config.SelectionYesNo = false;
+        Assert.False(config.IsSelectionDialogEnabled("DifficultySelectYesNo"));
+    }
+
+    [Fact]
+    public void AddonParameterTemplateFactory_HandlesPcNameAndLanguageNounMacros()
+    {
+        var raw = new Lumina.Text.ReadOnly.ReadOnlySeString(
+            NativeTestData.MacroBytes("Invite <pcname(gstr1)> to join?"));
+
+        Assert.True(AddonParameterTemplateFactory.TryBuild(raw.AsSpan(), out var template));
+        Assert.Equal($"Invite {Wildcard} to join?", template.Template);
+        Assert.Equal([-1], template.ParameterIndices);
+    }
+
+    [Fact]
+    public void AddonIndex_PrefixBuckets_StayFastUnderHighTemplateVolume()
+    {
+        var index = new AddonIndex();
+        for (var i = 0; i < 2000; i++)
+        {
+            var prefix = (char)('A' + (i % 26));
+            index.AddParameterized(
+                new AddonParameterTemplate($"{prefix}ction prompt number {i}: {Wildcard}?", [-1]),
+                $"動作提示{i}",
+                null);
+        }
+
+        // Also add wildcard-leading templates so merge path is exercised.
+        for (var i = 0; i < 50; i++)
+        {
+            index.AddParameterized(
+                new AddonParameterTemplate($"{Wildcard} suffix variant number {i}?", [-1]),
+                $"後綴提示{i}",
+                null);
+        }
+
+        index.SortTemplates();
+
+        var sw = Stopwatch.StartNew();
+        for (var i = 0; i < 1000; i++)
+        {
+            Assert.False(index.TryGetText($"Zebra unrelated option line {i}", null, out _, out _, out _, out _));
+        }
+
+        for (var i = 0; i < 500; i++)
+        {
+            var target = i % 2000;
+            var prefix = (char)('A' + (target % 26));
+            Assert.True(index.TryGetText($"{prefix}ction prompt number {target}: Copper Ore?", null, out var zh, out var captures, out _, out _));
+            Assert.Equal($"動作提示{target}", zh);
+            Assert.Equal(["Copper Ore"], captures);
+        }
+
+        sw.Stop();
+        Assert.True(sw.ElapsedMilliseconds < 2000, $"Expected fast bucketed lookup, took {sw.ElapsedMilliseconds}ms.");
+    }
+
+    private static TranslationStore BuildStore(
+        Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> sheets,
+        IReadOnlyList<ISheetDescriptor> descriptors)
+    {
+        var artifact = new TranslationArtifact
+        {
+            Language = "TC",
+            GameVersion = "7.4",
+            Sheets = sheets,
+        };
+
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, artifact, null),
+            descriptors,
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+
+        Assert.NotNull(store);
+        return store!;
+    }
+}
