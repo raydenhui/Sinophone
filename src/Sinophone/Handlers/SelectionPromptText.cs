@@ -1,4 +1,7 @@
 using Dalamud.Game.Text.Evaluator;
+using Lumina.Text.Expressions;
+using Lumina.Text.Payloads;
+using Lumina.Text.ReadOnly;
 using Sinophone.Diagnostics;
 
 namespace Sinophone.Handlers;
@@ -74,9 +77,14 @@ internal static class SelectionPromptText
         @"TopLevelParameter\((\d+)\)",
         RegexOptions.CultureInvariant);
 
-    /// <summary>A numeric date such as 8/27, 27/8, 8/27/2026, 2026-08-27 or 27.8.</summary>
+    /// <summary>
+    /// A numeric calendar date using a consistent separator: slash dates with or without a year
+    /// (8/27, 27/8, 8/27/2026, 2026/8/27), or 3-part hyphen/dot dates with a 4-digit year
+    /// (2026-08-27, 27.08.2026). Rejects 2-part version/decimal numbers (7.2), semver (7.2.1),
+    /// and plain hyphen ranges (10-12).
+    /// </summary>
     private static readonly Regex NumericDate = new(
-        @"(?<![\d/.-])(\d{1,4})[/.-](\d{1,2})(?:[/.-](\d{1,4}))?(?![\d/-]|\.\d)",
+        @"(?<![\d/.-])(?:(\d{4})([/.-])(\d{1,2})\2(\d{1,2})|(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?|(\d{1,2})([.-])(\d{1,2})\9(\d{4}))(?![\d/-]|\.\d)",
         RegexOptions.CultureInvariant);
 
     /// <summary>A Japanese date such as 2013年8月27日 or 8月27日.</summary>
@@ -390,15 +398,20 @@ internal static class SelectionPromptText
         return builder.ToString();
     }
 
+    private const int MaxMacroInspectDepth = 32;
+
     /// <summary>
     /// Evaluates the converted Chinese template with the values captured from the
-    /// live prompt. Returns null when the template cannot be evaluated here and the
-    /// caller should use the replacement path.
+    /// live prompt. Returns null when the template cannot be safely evaluated here
+    /// and the caller should fall back to <see cref="ResolveAddonText"/>.
     /// </summary>
     /// <remarks>
-    /// A <c>settime</c> template needs the unix timestamp the game passed, which the
-    /// rendered date does not hold. A <c>sheet</c> template would read the client's
-    /// own sheet, which is the wrong language. Both keep the old path.
+    /// A <c>settime</c> or time-placeholder template needs the unix timestamp the game passed,
+    /// which the rendered date does not hold. A <c>sheet</c>/<c>noun</c> template would read the
+    /// client's own sheet, which is the wrong language. Any referenced <c>lnum</c>/<c>lstr</c>
+    /// parameter that was not explicitly captured with a matching type—or any <c>switch</c> local
+    /// outside its 1-based case range—also falls back to <see cref="ResolveAddonText"/> rather
+    /// than letting default zero/empty locals render the wrong value or branch.
     /// </remarks>
     internal static string? EvaluateAddonTemplate(
         ISeStringEvaluator? evaluator,
@@ -409,13 +422,25 @@ internal static class SelectionPromptText
         if (evaluator is null || string.IsNullOrEmpty(macroTemplate))
             return null;
 
-        if (macroTemplate.Contains("settime(", StringComparison.Ordinal)
-            || macroTemplate.Contains("<sheet(", StringComparison.Ordinal))
+        ReadOnlySeString parsed;
+        try
+        {
+            parsed = ReadOnlySeString.FromMacroString(macroTemplate);
+        }
+        catch (Exception)
         {
             return null;
         }
 
-        var locals = BuildAddonLocals(values, indices);
+        var requiredNumbers = new HashSet<int>();
+        var requiredStrings = new HashSet<int>();
+        var switchChecks = new List<(int ParamIndex, int CaseCount)>();
+
+        if (!TryInspectMacroSpan(parsed.AsSpan(), requiredNumbers, requiredStrings, switchChecks, 0))
+            return null;
+
+        if (!TryBuildValidatedLocals(values, indices, requiredNumbers, requiredStrings, switchChecks, out var locals))
+            return null;
 
         try
         {
@@ -426,6 +451,217 @@ internal static class SelectionPromptText
         {
             return null;
         }
+    }
+
+    private static bool TryInspectMacroSpan(
+        ReadOnlySeStringSpan span,
+        HashSet<int> requiredNumbers,
+        HashSet<int> requiredStrings,
+        List<(int ParamIndex, int CaseCount)> switchChecks,
+        int depth)
+    {
+        if (depth > MaxMacroInspectDepth)
+            return false;
+
+        foreach (var payload in span)
+        {
+            if (payload.Type != ReadOnlySePayloadType.Macro)
+                continue;
+
+            switch (payload.MacroCode)
+            {
+                case MacroCode.SetTime:
+                case MacroCode.Sheet:
+                case MacroCode.SheetSub:
+                case MacroCode.EnNoun:
+                case MacroCode.JaNoun:
+                case MacroCode.DeNoun:
+                case MacroCode.FrNoun:
+                case MacroCode.ChNoun:
+                    return false;
+            }
+
+            var isSwitch = payload.MacroCode == MacroCode.Switch;
+            var switchParamIndex = 0;
+            var exprCount = 0;
+
+            foreach (var expr in payload)
+            {
+                if (isSwitch && exprCount == 0
+                    && expr.TryGetParameterExpression(out var switchParamType, out var switchOperand)
+                    && switchParamType == (byte)ExpressionType.LocalNumber
+                    && switchOperand.TryGetUInt(out var switchIdx)
+                    && switchIdx > 0
+                    && switchIdx <= int.MaxValue)
+                {
+                    switchParamIndex = (int)switchIdx;
+                }
+
+                if (!TryInspectMacroExpression(expr, requiredNumbers, requiredStrings, switchChecks, depth + 1))
+                    return false;
+
+                exprCount++;
+            }
+
+            if (isSwitch && switchParamIndex > 0)
+            {
+                var caseCount = exprCount - 1;
+                if (caseCount <= 0)
+                    return false;
+
+                switchChecks.Add((switchParamIndex, caseCount));
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryInspectMacroExpression(
+        ReadOnlySeExpressionSpan expr,
+        HashSet<int> requiredNumbers,
+        HashSet<int> requiredStrings,
+        List<(int ParamIndex, int CaseCount)> switchChecks,
+        int depth)
+    {
+        if (depth > MaxMacroInspectDepth)
+            return false;
+
+        if (expr.TryGetString(out var nestedSpan))
+            return TryInspectMacroSpan(nestedSpan, requiredNumbers, requiredStrings, switchChecks, depth + 1);
+
+        if (expr.TryGetPlaceholderExpression(out var placeholder))
+        {
+            // Time placeholders (Millisecond..Year) cannot be evaluated without SetTime's unix timestamp.
+            return placeholder is < (byte)ExpressionType.Millisecond or > (byte)ExpressionType.Year;
+        }
+
+        if (expr.TryGetParameterExpression(out var paramType, out var operand))
+        {
+            if (!TryInspectMacroExpression(operand, requiredNumbers, requiredStrings, switchChecks, depth + 1))
+                return false;
+
+            if (paramType == (byte)ExpressionType.LocalNumber)
+            {
+                if (!operand.TryGetUInt(out var index) || index == 0 || index > int.MaxValue)
+                    return false;
+
+                requiredNumbers.Add((int)index);
+            }
+            else if (paramType == (byte)ExpressionType.LocalString)
+            {
+                if (!operand.TryGetUInt(out var index) || index == 0 || index > int.MaxValue)
+                    return false;
+
+                requiredStrings.Add((int)index);
+            }
+
+            return true;
+        }
+
+        if (expr.TryGetBinaryExpression(out _, out var left, out var right))
+        {
+            return TryInspectMacroExpression(left, requiredNumbers, requiredStrings, switchChecks, depth + 1)
+                   && TryInspectMacroExpression(right, requiredNumbers, requiredStrings, switchChecks, depth + 1);
+        }
+
+        return true;
+    }
+
+    private static bool TryBuildValidatedLocals(
+        IReadOnlyList<string>? values,
+        IReadOnlyList<int>? indices,
+        HashSet<int> requiredNumbers,
+        HashSet<int> requiredStrings,
+        List<(int ParamIndex, int CaseCount)> switchChecks,
+        out SeStringParameter[] locals)
+    {
+        locals = [];
+
+        // A single Span<SeStringParameter> slot cannot simultaneously satisfy lnumN and lstrN.
+        foreach (var numberIndex in requiredNumbers)
+        {
+            if (requiredStrings.Contains(numberIndex))
+                return false;
+        }
+
+        var highest = 0;
+        if (indices is not null)
+        {
+            foreach (var index in indices)
+                highest = Math.Max(highest, index);
+        }
+
+        foreach (var index in requiredNumbers)
+            highest = Math.Max(highest, index);
+        foreach (var index in requiredStrings)
+            highest = Math.Max(highest, index);
+
+        if ((requiredNumbers.Count > 0 || requiredStrings.Count > 0)
+            && (values is null || indices is null))
+        {
+            return false;
+        }
+
+        if (highest == 0)
+            return true;
+
+        locals = new SeStringParameter[highest];
+        var populated = new bool[highest];
+
+        if (indices is not null && values is not null)
+        {
+            var count = Math.Min(indices.Count, values.Count);
+            for (var i = 0; i < count; i++)
+            {
+                var index = indices[i];
+                if (index <= 0 || index > locals.Length)
+                    continue;
+
+                var value = values[i].Trim();
+                if (value.Length == 0)
+                    continue;
+
+                if (requiredStrings.Contains(index))
+                {
+                    locals[index - 1] = new SeStringParameter(value);
+                    populated[index - 1] = true;
+                    continue;
+                }
+
+                var numeric = value.Replace(",", string.Empty, StringComparison.Ordinal);
+                if (uint.TryParse(numeric, out var number))
+                {
+                    locals[index - 1] = new SeStringParameter(number);
+                    populated[index - 1] = true;
+                }
+                else if (!requiredNumbers.Contains(index))
+                {
+                    locals[index - 1] = new SeStringParameter(value);
+                    populated[index - 1] = true;
+                }
+            }
+        }
+
+        foreach (var index in requiredNumbers)
+        {
+            if (index <= 0 || index > locals.Length || !populated[index - 1] || locals[index - 1].IsString)
+                return false;
+        }
+
+        foreach (var index in requiredStrings)
+        {
+            if (index <= 0 || index > locals.Length || !populated[index - 1] || !locals[index - 1].IsString)
+                return false;
+        }
+
+        foreach (var (paramIndex, caseCount) in switchChecks)
+        {
+            var selected = locals[paramIndex - 1].UIntValue;
+            if (selected == 0 || selected > (uint)caseCount)
+                return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -1499,33 +1735,44 @@ internal static class SelectionPromptText
 
         foreach (System.Text.RegularExpressions.Match match in NumericDate.Matches(text))
         {
-            var first = int.Parse(match.Groups[1].Value);
-            var second = int.Parse(match.Groups[2].Value);
-            var numericYear = now.Year;
-            var numericHasYear = match.Groups[3].Success;
+            int numericYear;
+            int first;
+            int second;
+            bool numericHasYear;
+            var yearFirst = match.Groups[1].Success;
 
-            if (match.Groups[1].Value.Length >= 4)
+            if (yearFirst)
             {
-                // Year first, as in 2026/8/27.
-                if (!numericHasYear)
-                    continue;
-
-                numericYear = first;
-                first = second;
-                second = int.Parse(match.Groups[3].Value);
+                // Year first, as in 2026/8/27, 2026-08-27, or 2026.08.27.
+                numericYear = int.Parse(match.Groups[1].Value);
+                first = int.Parse(match.Groups[3].Value);
+                second = int.Parse(match.Groups[4].Value);
+                numericHasYear = true;
             }
-            else if (numericHasYear)
+            else if (match.Groups[5].Success)
             {
-                numericYear = int.Parse(match.Groups[3].Value);
-                if (numericYear < 100)
+                // Slash date: 8/27, 27/8, 8/27/2026, or 8/27/26.
+                first = int.Parse(match.Groups[5].Value);
+                second = int.Parse(match.Groups[6].Value);
+                numericHasYear = match.Groups[7].Success;
+                numericYear = numericHasYear ? int.Parse(match.Groups[7].Value) : now.Year;
+                if (numericHasYear && numericYear < 100)
                     numericYear += 2000;
+            }
+            else
+            {
+                // 3-part dot or hyphen date with 4-digit year: 27.08.2026 or 08-27-2026.
+                first = int.Parse(match.Groups[8].Value);
+                second = int.Parse(match.Groups[10].Value);
+                numericYear = int.Parse(match.Groups[11].Value);
+                numericHasYear = true;
             }
 
             // The English client writes the month first. A number above 12 can only
             // be a day, so a client that writes the day first still reads right.
             var month = first;
             var day = second;
-            if (first > 12)
+            if (!yearFirst && first > 12)
             {
                 month = second;
                 day = first;
@@ -1541,7 +1788,7 @@ internal static class SelectionPromptText
 
     private static DateTime? BuildDate(int year, int month, int day, bool hasYear, DateTime now)
     {
-        if (month is < 1 or > 12 || day is < 1 or > 31)
+        if (year is < 1900 or > 2100 || month is < 1 or > 12 || day is < 1 or > 31)
             return null;
 
         if (day > DateTime.DaysInMonth(year, month))

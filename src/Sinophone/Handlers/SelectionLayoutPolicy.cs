@@ -25,6 +25,22 @@ internal static class SelectionLayoutPolicy
     private const ulong FnvPrime = 1099511628211UL;
 
     /// <summary>
+    /// Maps an ATK component's runtime <see cref="ComponentType"/> to its visual text role so
+    /// radio buttons (such as <c>DifficultySelectYesNo</c> difficulty options) and untyped buttons
+    /// discovered during the node tree walk keep button/list-item layout bounds.
+    /// </summary>
+    public static SelectionNodeRole RoleForComponentType(ComponentType componentType)
+        => componentType switch
+        {
+            ComponentType.Button
+                or ComponentType.CheckBox
+                or ComponentType.RadioButton
+                or ComponentType.HoldButton => SelectionNodeRole.Button,
+            ComponentType.ListItemRenderer => SelectionNodeRole.ListItem,
+            _ => SelectionNodeRole.Other,
+        };
+
+    /// <summary>
     /// Computes the draw-time box size for a translated node. Buttons and list items keep at
     /// least their original English width/height so centered labels do not shift left and list
     /// row baselines stay aligned when Chinese text is shorter than English.

@@ -1,7 +1,13 @@
 using System.Diagnostics;
 using System.Text;
+using Dalamud.Game;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.Text.Evaluator;
+using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Text;
+using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Handlers;
 
@@ -874,6 +880,238 @@ public class SelectionCoverageTests
             SelectionPromptText.ResolveAddonText(
                 "任務「StringParameter(1)」",
                 "Quest \"$100\""));
+    }
+
+    [Fact]
+    public void SelectionLayoutPolicy_RoleForComponentType_ClassifiesRadioButtonsAndControls()
+    {
+        Assert.Equal(SelectionNodeRole.Button, SelectionLayoutPolicy.RoleForComponentType(ComponentType.Button));
+        Assert.Equal(SelectionNodeRole.Button, SelectionLayoutPolicy.RoleForComponentType(ComponentType.CheckBox));
+        Assert.Equal(SelectionNodeRole.Button, SelectionLayoutPolicy.RoleForComponentType(ComponentType.RadioButton));
+        Assert.Equal(SelectionNodeRole.Button, SelectionLayoutPolicy.RoleForComponentType(ComponentType.HoldButton));
+        Assert.Equal(SelectionNodeRole.ListItem, SelectionLayoutPolicy.RoleForComponentType(ComponentType.ListItemRenderer));
+        Assert.Equal(SelectionNodeRole.Other, SelectionLayoutPolicy.RoleForComponentType(ComponentType.Base));
+        Assert.Equal(SelectionNodeRole.Other, SelectionLayoutPolicy.RoleForComponentType(ComponentType.Window));
+        Assert.Equal(SelectionNodeRole.Other, SelectionLayoutPolicy.RoleForComponentType(ComponentType.TextNineGrid));
+    }
+
+    [Fact]
+    public void EvaluateAddonTemplate_RejectsUnfilledLocalsUnsafeMacrosAndOutOfRangeSwitch()
+    {
+        var evaluator = new FakeSeStringEvaluator();
+
+        // Missing lnum1 (e.g. AddParameterizedExact with empty captures/null indices) must return null
+        // instead of letting default(SeStringParameter) render 0.
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(evaluator, "鑲有<num(lnum1)>顆魔晶石", [], null));
+        Assert.Equal(0, evaluator.CallCount);
+
+        // Missing lnum2 when only lnum1 is captured must return null (including inside <if> and <switch>).
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator,
+            "花費<kilo(lnum1,\\,)><if([lnum2>0],含<num(lnum2)>手續費,免費)>",
+            ["500"],
+            [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator,
+            "<string(lstr1)>發來了傳送到<switch(lnum2,格里達尼亞新街,彎枝牧場)>的邀請。",
+            ["Y'shtola"],
+            [1]));
+        Assert.Equal(0, evaluator.CallCount);
+
+        // Out-of-range <switch(lnum1, ...)> (0 or > case count) must return null.
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<switch(lnum1,甲,乙)>", ["0"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<switch(lnum1,甲,乙)>", ["3"], [1]));
+        Assert.Equal(0, evaluator.CallCount);
+
+        // Empty/whitespace lstr or non-numeric lnum must return null.
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "任務「<string(lstr1)>」", ["   "], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "鑲有<num(lnum1)>顆魔晶石", ["one"], [1]));
+        Assert.Equal(0, evaluator.CallCount);
+
+        // Unsafe macros (settime, standalone time placeholders, sheet, sheetsub, nested sheet, chnoun) must return null.
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<settime(lnum1)><num(t_year)>", ["123"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<num(t_hour)>:<sec(t_min)>", [], null));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<sheet(Item,lnum1,0)>", ["1"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<sheetsub(Item,lnum1,0)>", ["1"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<head(<sheet(ClassJob,lnum1,0)>)>", ["1"], [1]));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<chnoun(Item,1,lnum1,1,1)>", ["1"], [1]));
+        // Dual-typed same index (both lnum1 and lstr1) cannot fit into one Span<SeStringParameter> slot.
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<num(lnum1)>:<string(lstr1)>", ["5"], [1]));
+        Assert.Equal(0, evaluator.CallCount);
+
+        // Valid numeric + string + in-range switch + explicit 0 + numeric-looking lstr + global-only succeed.
+        Assert.Equal(
+            "EVAL:500",
+            SelectionPromptText.EvaluateAddonTemplate(evaluator, "花費<kilo(lnum1,\\,)>", ["500"], [1]));
+        Assert.Single(evaluator.LastLocals);
+        Assert.False(evaluator.LastLocals[0].IsString);
+        Assert.Equal(500u, evaluator.LastLocals[0].UIntValue);
+
+        Assert.Equal(
+            "EVAL:0",
+            SelectionPromptText.EvaluateAddonTemplate(evaluator, "<if([lnum1>0],有,無)>", ["0"], [1]));
+        Assert.Equal(0u, evaluator.LastLocals[0].UIntValue);
+
+        Assert.Equal(
+            "EVAL:Y'shtola,2",
+            SelectionPromptText.EvaluateAddonTemplate(
+                evaluator,
+                "<string(lstr1)>發來了傳送到<switch(lnum2,格里達尼亞新街,彎枝牧場)>的邀請。",
+                ["Y'shtola", "2"],
+                [1, 2]));
+        Assert.Equal(2, evaluator.LastLocals.Length);
+        Assert.True(evaluator.LastLocals[0].IsString);
+        Assert.Equal("Y'shtola", evaluator.LastLocals[0].StringValue.ExtractText());
+        Assert.False(evaluator.LastLocals[1].IsString);
+        Assert.Equal(2u, evaluator.LastLocals[1].UIntValue);
+
+        // Numeric text captured for lstr1 must stay a string parameter rather than being coerced to uint.
+        Assert.Equal(
+            "EVAL:777",
+            SelectionPromptText.EvaluateAddonTemplate(evaluator, "任務「<string(lstr1)>」", ["777"], [1]));
+        Assert.True(evaluator.LastLocals[0].IsString);
+        Assert.Equal("777", evaluator.LastLocals[0].StringValue.ExtractText());
+
+        // Global-only macro (<if(gnum4,...)>) has no required locals and evaluates cleanly.
+        Assert.Equal(
+            "EVAL:",
+            SelectionPromptText.EvaluateAddonTemplate(evaluator, "<if(gnum4,大姐,小哥)>", [], null));
+    }
+
+    [Fact]
+    public void TryTranslate_FallsBackToResolveAddonText_WhenMacroTemplateHasUnfilledLocals()
+    {
+        var artifact = new TranslationArtifact
+        {
+            Language = "TC",
+            GameVersion = "7.4",
+            Sheets = new()
+            {
+                ["Addon"] = new()
+                {
+                    ["1991"] = new() { ["Text"] = ["鑲有<Value>IntegerParameter(1)</Value>顆魔晶石"] },
+                },
+            },
+            AddonTemplates = new()
+            {
+                ["1991"] = "鑲有<num(lnum1)>顆魔晶石",
+            },
+        };
+
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, artifact, null),
+            [
+                new FakeSheetDescriptor("Addon", "Text", false, new Dictionary<uint, string[]>
+                {
+                    [1991] = ["One materia affixed"],
+                }),
+            ],
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+        Assert.NotNull(store);
+
+        var evaluator = new FakeSeStringEvaluator();
+        Assert.True(SelectionPromptText.TryTranslate(
+            store!,
+            "One materia affixed",
+            default,
+            evaluator,
+            out var chinese));
+        Assert.Equal("鑲有1顆魔晶石", chinese);
+        Assert.Equal(0, evaluator.CallCount);
+    }
+
+    [Fact]
+    public void ResolveAddonText_NumericDateRejectsVersionsAndRanges_AndParsesRealDates()
+    {
+        const string dateOnly =
+            "<Time(IntegerParameter(1))/><Value>TopLevelParameter(222)</Value>/<Value>TopLevelParameter(221)</Value>/<Value>TopLevelParameter(219)</Value>";
+        var now = new DateTime(2026, 8, 1);
+
+        // Version numbers, decimals, semver, plain hyphen ranges, mixed separators, and bogus years must NOT match.
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(dateOnly, "Available in Patch 7.2.", now: now));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(dateOnly, "Updated for version 7.2.1.", now: now));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(dateOnly, "Requires 1.5 hours.", now: now));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(dateOnly, "Open for 10-12 players.", now: now));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(dateOnly, "Ranks 1-5 receive rewards.", now: now));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(dateOnly, "Code 10-12-14 is invalid.", now: now));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(dateOnly, "Mixed 8/27-2026 date.", now: now));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(dateOnly, "Mixed 27.08-2026 date.", now: now));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(dateOnly, "Bogus 0000-01-01 date.", now: now));
+
+        // When a version number and a hyphen range precede a real date, only the real date is read.
+        Assert.Equal(
+            "2026/8/27",
+            SelectionPromptText.ResolveAddonText(
+                dateOnly,
+                "Patch 7.2 rewards for 10-12 players end on 8/27.",
+                now: now));
+
+        // Valid 3-part ISO, German dot, hyphen, and 2-digit slash dates all parse cleanly.
+        Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 2026-08-27.", now: now));
+        Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 27.08.2026.", now: now));
+        Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 08-27-2026.", now: now));
+        Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 2026/8/27.", now: now));
+        Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 8/27/26.", now: now));
+    }
+
+    private sealed class FakeSeStringEvaluator : ISeStringEvaluator
+    {
+        public int CallCount { get; private set; }
+        public SeStringParameter[] LastLocals { get; private set; } = [];
+
+        public ReadOnlySeString EvaluateMacroString(
+            string macroString,
+            Span<SeStringParameter> localParameters = default,
+            ClientLanguage? language = null)
+        {
+            CallCount++;
+            LastLocals = localParameters.ToArray();
+            var parts = new string[LastLocals.Length];
+            for (var i = 0; i < LastLocals.Length; i++)
+            {
+                parts[i] = LastLocals[i].IsString
+                    ? LastLocals[i].StringValue.ExtractText()
+                    : LastLocals[i].UIntValue.ToString();
+            }
+
+            return new ReadOnlySeString(Encoding.UTF8.GetBytes("EVAL:" + string.Join(',', parts)));
+        }
+
+        public ReadOnlySeString Evaluate(ReadOnlySeString seString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString Evaluate(ReadOnlySeStringSpan seString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString EvaluateMacroString(ReadOnlySpan<byte> macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString EvaluateFromAddon(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString EvaluateFromLobby(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public ReadOnlySeString EvaluateFromLogMessage(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public string EvaluateActStr(ActionKind actionKind, uint actionId, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public string EvaluateObjStr(ObjectKind objectKind, uint objectId, ClientLanguage? language = null)
+            => throw new NotImplementedException();
     }
 
     private static TranslationStore BuildStore(

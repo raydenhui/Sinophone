@@ -185,8 +185,8 @@ Addon names: `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIcon
 
 | Addon | Typed fields used |
 | --- | --- |
-| `SelectYesno` | `PromptText`, `YesButton`, `NoButton`, `AtkComponentButton238`, `ThirdButton`, `YesHoldButton`, `NoHoldButton`, `ConfirmCheckBox` |
-| `DifficultySelectYesNo` | Generic `RootNode` + `UldManager.NodeList` walk (follows `SelectionYesNo`) |
+| `SelectYesno` | `PromptText`, `AtkTextNode298`, `YesButton`, `NoButton`, `AtkComponentButton238`, `AtkComponentButton260`, `AtkComponentButton268`, `AtkComponentButton270`, `ConfirmCheckBox`, `AtkComponentHoldButton278`, `AtkComponentHoldButton280`, `AtkComponentHoldButton288` |
+| `DifficultySelectYesNo` | `PromptText`, `ProceedButton`, `LeaveButton` (follows `SelectionYesNo`; radio buttons and other text nodes come from the `RootNode` + `UldManager.NodeList` walk, where `ComponentType.RadioButton` components receive `SelectionNodeRole.Button`) |
 | `SelectOk` | `PromptText`, `OkButton` |
 | `SelectString` / `SelectIconString` | `PopupMenu.PopupMenu.List` item renderers, `PopupMenu.EntryNames` paired with `EventHandlerSelector.Instance()` |
 | `CutSceneSelectString` | `TextLabel->AtkTextNode`, `OptionList` |

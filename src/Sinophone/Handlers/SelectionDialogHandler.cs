@@ -130,7 +130,12 @@ public sealed class SelectionDialogHandler : IDisposable
 
         // This is a hook callback, so a throw would reach the game's frame. Wrap every
         // event here rather than in each branch: the dialogue keeps its English text.
-        HookGuard.Run(_log, "Selection dialog", () => HandleAddonEvent(eventType, args));
+        // Pass state via a value tuple + static lambda so PreDraw/PostDraw allocate nothing.
+        HookGuard.Run(
+            _log,
+            "Selection dialog",
+            (Self: this, EventType: eventType, Args: args),
+            static state => state.Self.HandleAddonEvent(state.EventType, state.Args));
     }
 
     private unsafe void HandleAddonEvent(AddonEvent eventType, AddonArgs args)
@@ -640,6 +645,12 @@ public sealed class SelectionDialogHandler : IDisposable
             AddNode(button->ButtonTextNode, SelectionNodeRole.Button);
     }
 
+    private unsafe void AddListItemNode(AtkComponentListItemRenderer* renderer)
+    {
+        if (renderer is not null && renderer->ButtonTextNode is not null)
+            AddNode(renderer->ButtonTextNode, SelectionNodeRole.ListItem);
+    }
+
     private unsafe void AddListNodes(AtkComponentList* list)
     {
         if (list is null)
@@ -647,11 +658,7 @@ public sealed class SelectionDialogHandler : IDisposable
 
         var count = list->ListLength;
         for (var i = 0; i < count; i++)
-        {
-            var renderer = list->GetItemRenderer(i);
-            if (renderer is not null && renderer->ButtonTextNode is not null)
-                AddNode(renderer->ButtonTextNode, SelectionNodeRole.ListItem);
-        }
+            AddListItemNode(list->GetItemRenderer(i));
     }
 
     private unsafe void AddNode(AtkTextNode* textNode, SelectionNodeRole role = SelectionNodeRole.Other)
@@ -692,10 +699,22 @@ public sealed class SelectionDialogHandler : IDisposable
         {
             var componentNode = (AtkComponentNode*)current;
             var component = componentNode->Component;
-            if (component is not null && component->UldManager.NodeList is not null)
+            if (component is not null)
             {
-                for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                    VisitSingleResNode(component->UldManager.NodeList[i], depth + 1);
+                // Classify button/checkbox/radio-button/hold-button/list-item components before
+                // walking their child node lists so untyped controls (such as DifficultySelectYesNo
+                // radio buttons) receive Button/ListItem layout bounds rather than Other.
+                var componentRole = SelectionLayoutPolicy.RoleForComponentType(component->GetComponentType());
+                if (componentRole == SelectionNodeRole.Button)
+                    AddButtonNode((AtkComponentButton*)component);
+                else if (componentRole == SelectionNodeRole.ListItem)
+                    AddListItemNode((AtkComponentListItemRenderer*)component);
+
+                if (component->UldManager.NodeList is not null)
+                {
+                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
+                        VisitSingleResNode(component->UldManager.NodeList[i], depth + 1);
+                }
             }
         }
 
