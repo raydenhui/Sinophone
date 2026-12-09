@@ -2,17 +2,22 @@
   {
     "Author": "raydenhui",
     "Name": "Sinophone",
-    "Punchline": "Official Chinese dialogue for FFXIV, as you play.",
-    "Description": "Shows the official Simplified or Traditional Chinese translation of FFXIV text: dialogue in an overlay or in the game's own windows, cutscene subtitles, battle talk, chat bubbles, selection dialogs, nameplates, and item tooltips. Data comes from the official CN/TC game files. Works with the English, Japanese, German, or French client.",
+    "Punchline": "Official Simplified & Traditional Chinese localization for FFXIV.",
+    "Description": "Shows the official Simplified (CN) or Traditional (TC) Chinese localization of FFXIV across story dialogue, cutscene subtitles, battle talk, chat bubbles, selection dialogs, quests, nameplates, item tooltips, actions, maps, and game UI. Supports Overlay, plugin-safe Compatible native, and Full native modes, plus one-click built-in CJK font hot-reload. Data comes from official CN/TC game files and works on English, Japanese, German, and French clients.",
     "IconUrl": "https://raw.githubusercontent.com/raydenhui/Sinophone/main/images/icon.png",
     "Tags": [
+      "ffxiv",
+      "Dalamud",
+      "plugin",
       "translation",
       "localization",
-      "chinese",
+      "Chinese",
       "cn",
       "tc",
       "dialogue",
-      "overlay"
+      "overlay",
+      "UI",
+      "Utility"
     ],
     "InternalName": "Sinophone",
     "RepoUrl": "https://github.com/raydenhui/Sinophone",

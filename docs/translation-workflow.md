@@ -58,7 +58,18 @@ flowchart LR
 | `BattleTalkHandler` | `UIModule` battle talk (`ShowBattleTalk`, `ShowBattleTalkImage`, `ShowBattleTalkSound`) | Virtual table hook at indices 198, 199, 201 | `NpcYell` row id -> dialogue lookup (id first), otherwise the normalized text; name via the line's dump alias, then `TryGetName` | UTF-8 name and text swapped before the game measures the box | A miss, a disabled setting, or a failed lookup passes the game's own pointers through; no overlay |
 | `NamePlateNameWriter` | Visible NPC / object nameplates | `INamePlateGui.OnNamePlateUpdate` | Case-insensitive `TryGetName` (with punctuation trim) | `NamePlateUpdateHandler.NameParts.Text` before game bakes plate | Skips players; misses keep English; no overlay |
 | `ItemNameHandler` | Hovered item (`ItemDetail`) | `IGameGui.HoveredItemChanged` + `IAddonLifecycle` on `ItemDetail` | Strips HQ/Collectible offsets -> `Item` sheet English name -> `TryGetName` | `ItemNameWindow` or `ItemDetail.ItemNameText`, from the Items mode | Skips `EventItem` (`>= 2,000,000`); missing `ItemNameText` node falls back to `ItemNameWindow` |
+| `ActionStatusHandler` | `ActionMenu`, `ActionDetail`, `Status` | `IAddonLifecycle` + `DrawNodeSwapper` | Raw `Action` / `ActionTransient` / `Trait` / `Status` / companion sheets paired by row id (`NativeSurfaceLookup`), plus `ActionDescriptionEvaluator` | `AtkTextNode` swapped to Chinese on `PreDraw` and restored to English on `PostDraw` | Unknown `DetailKind` values, window titles, and unresolved descriptions stay English |
+| `PlaceNameHandler` | `AreaMap`, `_NaviMap`, `_LocationTitle`, `_LocationTitleShort`, `_DTR`, `Teleport` | `IAddonLifecycle` + `DrawNodeSwapper` | `PlaceName` / `Aetheryte` lookup paired by row id and SeString text (`TryResolvePlaceNameSeString`) | `AtkTextNode` swapped to Chinese on `PreDraw` and restored to English on `PostDraw` | Unmatched place labels keep original English |
 | `ChatLogRestorer` | Story tab & yell log lines | `IChatGui.ChatMessage` | Exact match against 64-entry MRU `(Chinese, English)` history | Rewrites `IMutableChatMessage.Message` and `Sender` to English | Unmatched story messages stay as-is and log at debug level |
+
+#### What other readers see
+
+- **Overlay mode** (`Talk`, `Subtitle`, `Items`): Game EXD sheets and addon text nodes are untouched; other plugins see the client's original text.
+- **Compatible native (`InGameText`)**: All Excel sheets stay original for every Lumina and game-table reader.
+  - `SelectionDialogHandler` (`SelectYesno`, `SelectString`, `SelectIconString`, `SelectOk`, `CutSceneSelectString`, `DifficultySelectYesNo`), `ActionStatusHandler`, and `PlaceNameHandler` swap `AtkTextNode` text only for rendering on `PreDraw` and restore the original English on `PostDraw`, so other plugins reading addon nodes between frames continue to read English.
+  - `TalkHandler`, `ItemNameHandler`, and `NamePlateNameWriter` update display widgets or nameplate parts while keeping Excel sheets original (`ChatLogRestorer` restores English in the Story chat log when enabled).
+  - `ChatBubbleHandler` and `BattleTalkHandler` replace the display string passed into the bubble/battle-talk calls while leaving `NpcYell`, `Balloon`, `InstanceContentTextData`, and `ContentTalk` sheets original (`ChatLogRestorer` restores yell lines in the chat log).
+- **Full native (`NativePage`)**: Serves patched `.exd` pages through `GameFileRedirectHook`, so other plugins reading those game sheets see Chinese (readers opening raw SqPack files directly via their own Lumina instance still read original data; see [sheet-compatibility.md](sheet-compatibility.md)).
 
 ---
 
@@ -68,7 +79,7 @@ flowchart LR
 
 `RawExdTranslationLoader` reads localized text directly from installed ixion `0a0000` SqPack files (`NativeRawPageSource`) without an offline CSV or JSON step:
 
-- **Configured sheets (`SheetSpecs`)**: Reads the 33 sheets matching `SheetCatalog` by binary `ExhSchema` string column slot (`Warp` slot 1 `Question`, `Item` slot 3 `Name`, `Addon` macro templates via `SeStringTextConverter.ToAddonMacroTemplate`, etc.).
+- **Configured sheets (`SheetSpecs`)**: Reads the 53 sheets matching `SheetCatalog` by binary `ExhSchema` string column slot (`Warp` slot 1 `Question`, `Item` slot 3 `Name`, `Addon` macro templates via `SeStringTextConverter.ToAddonMacroTemplate`, etc.).
 - **Scripts (`LoadScriptSheets`)**: Scans all sheets matching `NativeSheetCatalog.IsScriptSheet` (`content`, `custom`, `cut_scene`, `dungeon`, `guild_order`, `leve`, `opening`, `quest`, `raid`, `shop`, `story`, `system`, `transport`, `warp`) and pairs each localized row with the live client's `GameData.GetFile` script EXD by `TEXT_...` key (with row-id fallback). In `quest/`, it skips `_SEQ_`, `_TODO_`, and `_QIB_` rows while keeping `_SYSTEM_` lines used in dialogue. Multi-branch client `SeString` payloads emit all variants and wildcard templates (`ScriptTextTemplate`).
 
 ### 2. Runtime updates (`NativeRawDataStore`)
