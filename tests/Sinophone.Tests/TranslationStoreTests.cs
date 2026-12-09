@@ -2895,4 +2895,101 @@ public class TranslationStoreTests
             conversion: ChineseConversion.SimplifiedToTraditional));
         Assert.Equal("確定要將虛空蔓種子種植在薩納蘭土壤G3中嗎？", chinese);
     }
+
+    [Fact]
+    public void TryGetEnglishSpeakerName_ResolvesPriorityTiersCapitalizationExclusionAndCache()
+    {
+        var enpc = new FakeSheetDescriptor("ENpcResident", "Singular", true,
+            new Dictionary<uint, string[]>
+            {
+                [1] = ["Mother Miounne"],
+                [2] = ["skywatcher"],
+                [3] = ["Y'shtola"],
+                [4] = ["MistNpc"],
+                [5] = ["Guard A"],
+                [6] = ["Guard B"],
+            });
+        var bnpc = new FakeSheetDescriptor("BNpcName", "Singular", true,
+            new Dictionary<uint, string[]>
+            {
+                [10] = ["MistMob"],
+            });
+        var item = new FakeSheetDescriptor("Item", "Name", true,
+            new Dictionary<uint, string[]>
+            {
+                [20] = ["Potion"],
+            });
+
+        var scripts = ScriptsWithKeys(
+            ("TEXT_TEST_000_010", "(-Distant Echo-)Listen well.", "(-遙遠的回音-)仔細聽好。"));
+
+        var artifacts = Artifacts(
+            null,
+            Artifact(
+                "TC",
+                scripts,
+                ("ENpcResident", "Singular", 1, "繆恩"),
+                ("ENpcResident", "Singular", 2, "天氣預報員"),
+                ("ENpcResident", "Singular", 3, "雅·修特拉"),
+                ("ENpcResident", "Singular", 4, "迷霧"),
+                ("ENpcResident", "Singular", 5, "衛兵"),
+                ("ENpcResident", "Singular", 6, "衛兵"),
+                ("BNpcName", "Singular", 10, "迷霧"),
+                ("Item", "Name", 20, "治療藥")));
+
+        var store = TranslationStore.Load(
+            [enpc, bnpc, item],
+            ChineseVariant.Traditional,
+            false,
+            artifacts,
+            new FakePluginLog());
+
+        Assert.NotNull(store);
+        Assert.True(store.TryGetEnglishSpeakerName("繆恩", out var miounne));
+        Assert.Equal("Mother Miounne", miounne);
+
+        Assert.True(store.TryGetEnglishSpeakerName("天氣預報員", out var skywatcher));
+        Assert.Equal("Skywatcher", skywatcher);
+
+        Assert.True(store.TryGetEnglishSpeakerName("雅·修特拉", out var yshtola));
+        Assert.Equal("Y'shtola", yshtola);
+
+        Assert.True(store.TryGetEnglishSpeakerName("遙遠的回音", out var alias));
+        Assert.Equal("Distant Echo", alias);
+
+        // ENpcResident takes priority over BNpcName for colliding Chinese names.
+        Assert.True(store.TryGetEnglishSpeakerName("迷霧", out var mist));
+        Assert.Equal("MistNpc", mist);
+
+        // Non-speaker sheets like Item are excluded from speaker reverse lookup.
+        Assert.False(store.TryGetEnglishSpeakerName("治療藥", out _));
+
+        // Ambiguous same-tier Chinese conflicts fail open instead of guessing.
+        Assert.False(store.TryGetEnglishSpeakerName("衛兵", out _));
+        Assert.False(store.TryGetEnglishSpeakerName("???", out _));
+
+        // Cache round-trip preserves sheet-scoped and alias lookups for reverse speaker lookup.
+        var path = Path.Combine(Path.GetTempPath(), $"sinophone-index-{Guid.NewGuid():N}.bin");
+        var log = new PluginLog(new FakePluginLog(), new Configuration(), LogCategory.Dialogue);
+        try
+        {
+            TranslationStore.SaveCache(path, "reverse-speaker", store, log);
+            Assert.True(TranslationStore.TryLoadCache(
+                path, "reverse-speaker", [enpc, bnpc, item], log, key => key, null, out var loaded));
+            Assert.NotNull(loaded);
+
+            Assert.True(loaded.TryGetEnglishSpeakerName("繆恩", out var cachedMiounne));
+            Assert.Equal("Mother Miounne", cachedMiounne);
+            Assert.True(loaded.TryGetEnglishSpeakerName("天氣預報員", out var cachedSkywatcher));
+            Assert.Equal("Skywatcher", cachedSkywatcher);
+            Assert.True(loaded.TryGetEnglishSpeakerName("遙遠的回音", out var cachedAlias));
+            Assert.Equal("Distant Echo", cachedAlias);
+            Assert.False(loaded.TryGetEnglishSpeakerName("治療藥", out _));
+            Assert.False(loaded.TryGetEnglishSpeakerName("衛兵", out _));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

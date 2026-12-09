@@ -16,7 +16,7 @@ public static class SurfaceRegistry
             SupportsOverlay: true,
             IsStoryPage: true,
             IsCompatibilitySensitive: false,
-            SupportsShowEnglish: false),
+            SupportsShowEnglish: true),
         new(
             TranslationSurface.Subtitle,
             SurfaceCategory.StoryDialogue,
@@ -183,7 +183,7 @@ public static class SurfaceRegistry
     /// and each one keeps its own mode and Show English switch.
     /// </summary>
     public static IReadOnlyList<SurfaceDescriptor> NameSurfaces { get; } =
-        Descriptors.Where(descriptor => descriptor.SupportsShowEnglish).ToArray();
+        Descriptors.Where(descriptor => descriptor.Category == SurfaceCategory.NamesWorld && descriptor.SupportsShowEnglish).ToArray();
 
     public static SurfaceDescriptor For(TranslationSurface surface)
         => BySurface[surface];

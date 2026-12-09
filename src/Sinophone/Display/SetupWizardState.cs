@@ -139,8 +139,11 @@ public sealed class SetupWizardState
 
         ComponentPresets.Apply(config, SelectedPreset);
 
-        foreach (var descriptor in SurfaceRegistry.InCategory(SurfaceCategory.NamesWorld))
-            config.SurfaceSettingsFor(descriptor.Surface).ShowEnglish = ShowEnglishShortNames;
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            if (descriptor.SupportsShowEnglish)
+                config.SurfaceSettingsFor(descriptor.Surface).ShowEnglish = ShowEnglishShortNames;
+        }
 
         config.FirstRunCompleted = true;
     }

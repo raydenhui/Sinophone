@@ -254,6 +254,7 @@ internal static class EnglishStrings
             "Font selection changed. Click Apply & reload font to load it now (no restart required).",
         SectionDisplay = "Display",
         ShowSpeakerName = "Show speaker name",
+        ShowSpeakerNameEnglish = "Show English speaker name",
         ShowSpeakerNameHint = "The Chinese name is shown with the English name in parentheses.",
         HideWhenNoTranslation = "Hide when no translation is found",
         HideWhenNoTranslationHint =

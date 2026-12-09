@@ -232,6 +232,7 @@ internal static class SimplifiedChineseStrings
         FontPendingApplyHint = "字体包选择已更改。点击“应用并重载字体”即可立即生效（无需重启游戏）。",
         SectionDisplay = "显示",
         ShowSpeakerName = "显示说话者名称",
+        ShowSpeakerNameEnglish = "同时显示说话者英文名称",
         ShowSpeakerNameHint = "中文名称会和英文名称一起显示在括号中。",
         HideWhenNoTranslation = "找不到翻译时隐藏",
         HideWhenNoTranslationHint =

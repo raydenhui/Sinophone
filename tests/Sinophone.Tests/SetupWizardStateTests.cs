@@ -118,6 +118,7 @@ public class SetupWizardStateTests
         Assert.False(config.UseFallbackVariant);
         Assert.Equal(ChineseConversion.TraditionalToSimplified, config.Conversion);
         Assert.Equal(DisplayMode.InGameText, config.TalkSettings.Mode);
+        Assert.False(config.TalkSettings.ShowEnglish);
         Assert.False(config.NameplateSettings.ShowEnglish);
         Assert.False(config.ItemNameSettings.ShowEnglish);
         Assert.False(config.ActionSettings.ShowEnglish);

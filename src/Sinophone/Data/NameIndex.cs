@@ -14,18 +14,42 @@ internal enum NameMatch
 /// </summary>
 internal sealed class NameIndex
 {
+    private static readonly string[] SpeakerSheetPriority =
+    [
+        "ENpcResident",
+        "SnipeTalkName",
+        "BNpcName",
+        "EObjName",
+    ];
+
+    private static readonly string[] ExcludedAliasSheets =
+    [
+        "Item",
+        "EventItem",
+        "MKDLore",
+        "ENpcResident",
+        "SnipeTalkName",
+        "BNpcName",
+        "EObjName",
+    ];
+
     private readonly Dictionary<string, string> _byText = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<string, string>> _bySheetText = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Sheet, uint RowId), string> _byRow = new();
+    private Dictionary<string, string>? _englishByChinese;
 
     public int Count => _byText.Count;
 
     public KanaTextAdd AddText(string key, string display)
-        => KanaText.TryAddPreferred(_byText, key, display);
+    {
+        Volatile.Write(ref _englishByChinese, null);
+        return KanaText.TryAddPreferred(_byText, key, display);
+    }
 
     /// <summary>Records a sheet-scoped name lookup so colliding sheets never shadow each other.</summary>
     public KanaTextAdd AddSheetText(string sheet, string key, string display)
     {
+        Volatile.Write(ref _englishByChinese, null);
         if (!_bySheetText.TryGetValue(sheet, out var map))
         {
             map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -49,7 +73,125 @@ internal sealed class NameIndex
 
     /// <summary>Adds a speaker alias, which never has a rival row to prefer over.</summary>
     public void AddIfMissing(string key, string display)
-        => _byText.TryAdd(key, display);
+    {
+        if (_byText.TryAdd(key, display))
+            Volatile.Write(ref _englishByChinese, null);
+    }
+
+    public bool TryGetEnglishSpeakerName(string chineseName, out string englishName)
+    {
+        englishName = string.Empty;
+        var trimmed = chineseName.Trim();
+        if (trimmed.Length == 0 || IsMask(trimmed))
+            return false;
+
+        var lookup = Volatile.Read(ref _englishByChinese);
+        if (lookup is null)
+        {
+            lookup = BuildEnglishSpeakerLookup();
+            Volatile.Write(ref _englishByChinese, lookup);
+        }
+
+        if (!lookup.TryGetValue(trimmed, out var matched) || matched.Length == 0)
+            return false;
+
+        englishName = CapitalizeLeadingLetter(matched);
+        return true;
+    }
+
+    private Dictionary<string, string> BuildEnglishSpeakerLookup()
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        var tierKeys = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var sheet in SpeakerSheetPriority)
+        {
+            if (!_bySheetText.TryGetValue(sheet, out var sheetEntries) || sheetEntries.Count == 0)
+                continue;
+
+            tierKeys.Clear();
+            foreach (var (english, chinese) in sheetEntries)
+                AddReverseCandidate(map, tierKeys, english, chinese);
+        }
+
+        tierKeys.Clear();
+        foreach (var (english, chinese) in _byText)
+        {
+            if (IsInExcludedSheet(english))
+                continue;
+
+            AddReverseCandidate(map, tierKeys, english, chinese);
+        }
+
+        return map;
+    }
+
+    private bool IsInExcludedSheet(string key)
+    {
+        foreach (var sheet in ExcludedAliasSheets)
+        {
+            if (_bySheetText.TryGetValue(sheet, out var map) && map.ContainsKey(key))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static void AddReverseCandidate(
+        Dictionary<string, string> map,
+        HashSet<string> tierKeys,
+        string english,
+        string chinese)
+    {
+        var trimmedChinese = chinese.Trim();
+        var trimmedEnglish = english.Trim();
+        if (trimmedChinese.Length == 0 || trimmedEnglish.Length == 0 || IsMask(trimmedChinese))
+            return;
+
+        if (!map.TryGetValue(trimmedChinese, out var existing))
+        {
+            map[trimmedChinese] = trimmedEnglish;
+            tierKeys.Add(trimmedChinese);
+            return;
+        }
+
+        // Keep an earlier, higher-priority tier's entry (or ambiguity sentinel).
+        if (!tierKeys.Contains(trimmedChinese))
+            return;
+
+        if (existing.Length == 0)
+            return;
+
+        if (string.Equals(existing, trimmedEnglish, StringComparison.OrdinalIgnoreCase))
+        {
+            if (char.IsUpper(trimmedEnglish[0]) && !char.IsUpper(existing[0]))
+                map[trimmedChinese] = trimmedEnglish;
+            return;
+        }
+
+        // Distinct English names share one Chinese speaker name; fail open instead of guessing.
+        map[trimmedChinese] = string.Empty;
+    }
+
+    private static bool IsMask(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (ch is not ('?' or '？'))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static string CapitalizeLeadingLetter(string value)
+        => value.Length > 0 && value[0] is >= 'a' and <= 'z'
+            ? string.Create(value.Length, value, static (span, source) =>
+            {
+                source.CopyTo(span);
+                span[0] = (char)(span[0] - 'a' + 'A');
+            })
+            : value;
 
     public void AddRow(string sheet, uint rowId, string display)
         => _byRow.TryAdd((sheet, rowId), display);
@@ -100,6 +242,7 @@ internal sealed class NameIndex
 
     public void ReadFrom(BinaryReader reader)
     {
+        Volatile.Write(ref _englishByChinese, null);
         IndexCacheFormat.ReadStrings(reader, _byText);
 
         var sheetCount = reader.ReadInt32();
