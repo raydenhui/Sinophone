@@ -10,14 +10,13 @@ The 1.0.0 definition, in the project's own words:
 - The configuration is complete and lets a player shape the display.
 - The major text that carries quest and game-story content has a translation component.
 
-Status: in progress. Scope reviewed 2026-12-09 against v0.6.1 (`main`). The native pipeline and
+Status: in progress. Scope reviewed 2026-12-09 against `main` after v0.6.1. The native pipeline and
 one-click `SinophoneCJK` font hot-reload are shipped; the first-run default preset is
 **Plugin-safe**, **Full Chinese** pages every page-capable surface, and **Story only** pages the
-story surfaces. `#300`, `#184`, `#279`, `#275`, `#250`, `#231`, and `#253` are closed, and
-`#283`–`#286` (addon-anchored overlays) are deferred past 1.0.0. Remaining 1.0.0 gates: `#287`
-(remove legacy config flags), `#252` (`coverage-baseline.json` refresh), `#306` (`SinophoneCJK`
-in-game check, closing `#298`/`#299`), `#280` (live second-plugin check), and `#288` (final
-acceptance pass).
+story surfaces. `#300`, `#184`, `#279`, `#275`, `#250`, `#231`, `#253`, `#287` (PR #352), `#252`
+(PR #353), `#306`/`#298`/`#299`, and `#280` are closed/merged, and `#283`–`#286` (addon-anchored
+overlays) are deferred past 1.0.0. Only `#288` (final smoke pass and release acceptance) and `#274`
+(epic) remain open in the `1.0.0` milestone.
 
 ## 1. Story coverage
 
@@ -26,8 +25,10 @@ After #348 and #349 on the ixion pipeline, Selection reaches 98.2 % (TC, 15,362 
 Talk / Battle talk / Chat bubbles / Item name / Nameplates are 100.0 %, and `Runtime text` is
 7 / 9 (77.8 %).
 
-The committed `tools/Sinophone.Coverage/coverage-baseline.json` still dates from 2026-11-30
-(pre-ixion). Refreshing it against v0.6.1 (`Test-Coverage.ps1 -Baseline`) is tracked in #252.
+`tools/Sinophone.Coverage/coverage-baseline.json` was refreshed in PR #353 against ixion TC
+(`2026.11.05.0000.0000`, `59,540` text entries), and `Test-Coverage.ps1 -Gate` passes cleanly.
+(`Talk (scripts)` reports 0 offline CSV cases because script dialogue is paired live from the
+client's `GameData` at runtime.)
 
 ### Required for 1.0
 
@@ -51,14 +52,43 @@ The committed `tools/Sinophone.Coverage/coverage-baseline.json` still dates from
 - [ ] **One representative story and duty sample** played with Debug logs, and every miss in that
       log triaged into fixed, `ambiguous: no speaker`, or `client label`. Two to three hours of
       story and duty content replaces a full expansion run.
-- [ ] **Coverage gate.** Refresh `tools/Sinophone.Coverage/coverage-baseline.json` against the
-      ixion pipeline (#252), keep script lines at least 97 % and Talk / Selection at least 98 %,
-      and pass `Test-Coverage.ps1 -Gate` cleanly (covering both resolved and exact counts).
+- [x] **Coverage gate.** `tools/Sinophone.Coverage/coverage-baseline.json` refreshed against the
+      ixion pipeline (PR #353, #252 closed), Talk / Battle talk / Chat bubbles / Item name /
+      Nameplates at 100.0 %, Selection at 98.2 % TC (`100.0 %` on non-Addon selection sheets), and
+      `Test-Coverage.ps1 -Gate` passing cleanly. `Talk (scripts)` is paired live from client
+      `GameData` at runtime.
 
 ### Gate
 
 - No story surface in the list above left undecided.
 - `Test-Coverage.ps1 -Gate` passes after the data changes.
+
+## Surface acceptance matrix
+
+Every component in `SurfaceRegistry` (`src/Sinophone/Display/SurfaceRegistry.cs`) and its defaults
+across `ComponentPresets` (`src/Sinophone/Display/ComponentPresets.cs`).
+
+| Surface | Available modes | Compatibility class | Full Chinese | Plugin-safe (default) | Story only | Overlay only | Font requirement | Full native apply | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `Talk` | Page, InGameText, Overlay, Off | Story | Page | InGameText | Page | Overlay | Native: CJK font; Overlay: none | Lazy `RingBuffer` sheets live via Apply; startup `HashTable` sheets need restart | Verified (overlay, native, pages) |
+| `Subtitle` | Page, InGameText, Overlay, Off | Story | Page | InGameText | Page | Overlay | Native: CJK font; Overlay: none | `RingBuffer` live / `HashTable` restart | Implemented (`#200`); final cutscene spot-check pending |
+| `ChatBubbles` | Page, InGameText, Off | Story | Page | InGameText | Page | Off | CJK font | `RingBuffer` live / `HashTable` restart | Implemented; final spot-check pending |
+| `BattleTalk` | Page, InGameText, Off | Sensitive (story) | Page | InGameText | Page | Off | CJK font | `RingBuffer` live / `HashTable` restart | Implemented; final duty spot-check pending |
+| `Selection` | Page, InGameText, Off | Sensitive | Page | InGameText | Off | Off | CJK font | `Addon` (`HashTable`) needs restart; lazy sheets live | Verified (`#348`/`#349`, `#280`) |
+| `Quests` (`Quests & Journal`) | Page, Off | Sensitive (story) | Page | Off | Page | Off | CJK font | `Quest` (`HashTable`) needs restart; lazy sheets live | Verified in Full native (`#184` closed; Compatible native deferred) |
+| `Nameplates` | Page, InGameText, Off (+ Show English) | Sensitive | Page | InGameText | Off | Off | CJK font | `ENpcResident` (`HashTable`) needs restart; lazy sheets live | Verified (`#280`); final spot-check pending |
+| `Items` | Page, InGameText, Overlay, Off (+ Show English) | Sensitive | Page | InGameText | Off | Overlay | Native: CJK font; Overlay: none | `Item` (`HashTable`) needs restart | Verified (`#280`); final spot-check pending |
+| `Actions` (`Action & status names`) | Page, InGameText, Off (+ Show English) | Sensitive | Page | InGameText | Off | Off | CJK font | `Action`/`Status` (`HashTable`) need restart | Verified (`#280`) |
+| `ActionDescriptions` | Page, InGameText, Off | Non-sensitive | Page | InGameText | Off | Off | CJK font | `RingBuffer` live / `HashTable` restart | Verified (`#280`) |
+| `Map` (`Place names`) | Page, InGameText, Off (+ Show English) | Sensitive | Page | InGameText | Off | Off | CJK font | `PlaceName` (`HashTable`) needs restart | Verified (`#280`) |
+| `Menus` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Startup `HashTable` sheets need restart | Verified (`#300` closed) |
+| `Duties` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Startup `HashTable` sheets need restart | Verified in Full native |
+| `ChatLog` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Startup `HashTable` sheets need restart | Verified in Full native |
+| `Social` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Startup `HashTable` sheets need restart | Verified in Full native |
+| `Others` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | `RingBuffer` live / `HashTable` restart | Verified in Full native |
+
+Note: `Nameplates`, `Items`, `Actions`, and `Map` support **Show English** (`中文 (English)`);
+**Full Chinese** sets `Show English = false` on Names & World surfaces.
 
 ## 2. Display correctness
 
@@ -73,10 +103,10 @@ The committed `tools/Sinophone.Coverage/coverage-baseline.json` still dates from
 - [ ] Item tooltip and nameplates: a long name, the two-language form, and a masked `???`.
 - [ ] Chat bubbles: yells and default balloons, short and long lines, several at once, and a bubble
       whose line has no translation.
-- [ ] Native "what other readers see" written per surface in
-      [translation-workflow.md](translation-workflow.md). Page mode changes the sheet for every
-      reader; text and overlay modes restore or leave the original. The Compatibility profile is a
-      later release, not a silent fallback.
+- [x] Native "what other readers see" written per surface in
+      [translation-workflow.md](translation-workflow.md). Page mode changes the sheet for readers
+      using game EXD tables, whereas Overlay and Compatible native leave sheets original and
+      restore or preserve node text for other plugins (#280 verified and closed).
 
 ## 3. Configuration
 
@@ -90,20 +120,20 @@ The committed `tools/Sinophone.Coverage/coverage-baseline.json` still dates from
       startup-loaded `HashTable` sheets; text and overlay changes apply without it.
 - [ ] Overlay: position, lock, click-through, width, font size, custom font path, per-component
       appearance overrides.
-- [ ] Game font: download the unified Sinophone CJK pack, add a `.ttmp2`, list/select/remove packs,
+- [x] Game font: download the unified Sinophone CJK pack, add a `.ttmp2`, list/select/remove packs,
       select the game's original font, and apply live with **Apply & reload font** (no restart
       required; button hides when the selection matches the active font, and removing a served pack
-      defers disk cleanup until unload). The downloaded pack carries its SIL OFL license and is
-      designed to cover window titles and tabs; #306 records the in-game check. With the original
-      font selected and applied, active routes clear without unhooking `FileThread` readers mid-session.
+      defers disk cleanup until unload). The downloaded pack carries its SIL OFL license and covers
+      window titles, tabs, and title/lobby slots (#306/#298/#299 verified in-game and closed). With
+      the original font selected and applied, active routes clear without unhooking `FileThread`
+      readers mid-session.
 - [ ] Data: variant, fallback, conversion, auto-update, manual update, and a status readout.
 - [ ] Logs: one group per component, plus diagnostics; hidden groups cost nothing.
-- [ ] Fresh-install audit: what a new player sees with no Chinese font, and with one. The defaults
-      are part of the product, not an afterthought.
-- [ ] Config version and migrations documented: selection dialogs, the dev build's all-on switch,
-      the surface preferences and story policy (version 5), the font pack list and selection plus
-      the old single-path migration, and every field that **Reset All** resets or preserves. Reset
-      leaves a working install.
+- [ ] Fresh-install audit: what a new player sees with no Chinese font, and with one (smoke test v4→v5 migration, 5-step wizard, **Skip**, and **Reset All** on latest `main`).
+- [x] Config version and migrations documented: version 5 `SurfacePreference` schema, removal of
+      legacy per-surface booleans and v1–v4 `LegacyProperties` migration (PR #352, #287 closed;
+      documented in [architecture.md](architecture.md)), font pack list and selection plus
+      single-path migration, and **Reset All** behavior.
 
 ## 4. Stability and performance
 
@@ -120,16 +150,17 @@ The committed `tools/Sinophone.Coverage/coverage-baseline.json` still dates from
 
 ## 5. Release hygiene
 
-- [ ] [architecture.md](architecture.md), [translation-workflow.md](translation-workflow.md),
+- [x] [architecture.md](architecture.md), [translation-workflow.md](translation-workflow.md),
       [testing.md](testing.md), [text-coverage.md](text-coverage.md), and `AGENTS.md` match the code.
-- [ ] The three readmes agree, including the font wording.
-- [ ] Manifest fields reviewed; the release notes list every pull request since the previous tag.
-- [ ] CI builds and tests a clean checkout; the release workflow verified on a tag.
-- [ ] The `data` release holds the ixion manifest and stays separate from the plugin `latest`
+- [x] The three readmes agree, including the font wording.
+- [x] Manifest fields reviewed (`src/Sinophone/Sinophone.json` and `pluginmaster.json` synced).
+- [ ] Release notes list every pull request since the previous tag (written at the `v1.0.0` bump).
+- [ ] CI builds and tests a clean checkout (passing); verify the release workflow on tag `v1.0.0`.
+- [x] The `data` release holds the ixion manifest and stays separate from the plugin `latest`
       release.
-- [ ] The font pack is built and checked locally, then `SinophoneCJK.zip` and its license are
+- [x] The font pack is built and checked locally, then `SinophoneCJK.zip` and its license are
       uploaded to the `font` release; no workflow builds it.
-- [ ] Non-goals written down, so 1.0 can be reached (see below).
+- [x] Non-goals written down, so 1.0 can be reached (see below).
 
 ## Non-goals for 1.0
 

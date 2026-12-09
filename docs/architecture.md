@@ -804,5 +804,5 @@ localized coverage through the normal UI.
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
 before preparing rules. The Components section hosts the presets bar, game-pages bar, and 3 class
 tables; the Data section hosts the raw EXD source downloads and technical paths. The first-run
-window applies one of four component presets. `ConfigurationMigration` maps a saved version 4
-config once.
+window applies one of four component presets. `ConfigurationMigration` maps saved versions 1–4
+into version 5 once via `LegacyProperties` and clears the legacy keys on save.
