@@ -293,7 +293,7 @@ public sealed class TalkHandler : IDisposable
     }
 
     /// <summary>The caller's values, saved before the Chinese was put in.</summary>
-    private readonly record struct SwappedValues(bool Swapped, AtkValue Text, AtkValue Name, bool HasName);
+    private readonly record struct SwappedValues(bool Swapped, bool HasText, AtkValue Text, bool HasName, AtkValue Name);
 
     /// <summary>One line an addon was laid out with: the English it read and the Chinese drawn.</summary>
     private readonly record struct LaidOutLine(string English, string Chinese);
@@ -304,14 +304,15 @@ public sealed class TalkHandler : IDisposable
         if (!swapped.Swapped || values is null)
             return;
 
-        values[TextValueIndex] = swapped.Text;
+        if (swapped.HasText)
+            values[TextValueIndex] = swapped.Text;
 
         if (swapped.HasName)
             values[NameValueIndex] = swapped.Name;
 
         _log.Debug(
-            "Layout hook: put the caller's values back; the game passes {Type}.",
-            swapped.Text.Type);
+            "Layout hook: put the caller's values back; text={HasText}, name={HasName}.",
+            swapped.HasText, swapped.HasName);
     }
 
     /// <summary>
@@ -355,10 +356,19 @@ public sealed class TalkHandler : IDisposable
 
         var isSubtitle = IsSubtitle(addonName);
         var surface = isSubtitle ? TranslationSurface.Subtitle : TranslationSurface.Talk;
-        if (!_configuration.Enabled || NativeUiPolicy.ModeFor(_configuration, surface) != DisplayMode.InGameText)
+        if (!_configuration.Enabled)
             return default;
 
-        if (!isSubtitle && NativeUiPolicy.Claims(_configuration, NativeComponent.Talk))
+        var mode = NativeUiPolicy.ModeFor(_configuration, surface);
+        if (mode == DisplayMode.NativePage)
+        {
+            if (isSubtitle || _configuration.PageAllSheets)
+                return default;
+
+            return LayOutNativePageSpeakerName(values, count);
+        }
+
+        if (mode != DisplayMode.InGameText)
             return default;
 
         var store = _getStore();
@@ -439,7 +449,12 @@ public sealed class TalkHandler : IDisposable
 
         // Save the caller's values before replacing them, so they can be put back after the game
         // has copied the Chinese.
-        var swapped = new SwappedValues(true, values[TextValueIndex], hasName ? values[NameValueIndex] : default, hasName);
+        var swapped = new SwappedValues(
+            true,
+            HasText: true,
+            values[TextValueIndex],
+            hasName,
+            hasName ? values[NameValueIndex] : default);
 
         // A plain String value is caller-owned, so the game copies it and never frees it. The
         // buffer stays alive for a few lines in case the addon keeps the pointer anyway.
@@ -476,6 +491,54 @@ public sealed class TalkHandler : IDisposable
             "(name {NameLength} chars, text {Length} chars, first line: {FirstLine}).",
             addonName, chineseName.Length, chineseText.Length,
             FirstLineOf(chineseText));
+
+        return swapped;
+    }
+
+    /// <summary>
+    /// Updates only the Talk speaker name (<c>AtkValue[1]</c>) when game pages own the dialogue
+    /// body. This ensures NPC names are still translated when name sheets are off or in compatible
+    /// native mode, and respects <see cref="Configuration.ShowSpeakerName"/> and
+    /// <see cref="SurfacePreference.ShowEnglish"/>.
+    /// </summary>
+    private unsafe SwappedValues LayOutNativePageSpeakerName(AtkValue* values, uint count)
+    {
+        if (NameValueIndex >= count)
+            return default;
+
+        var rawName = ReadStringValue(values, NameValueIndex, count);
+        if (string.IsNullOrWhiteSpace(rawName))
+            return default;
+
+        string desiredName;
+        if (!_configuration.ShowSpeakerName)
+        {
+            desiredName = string.Empty;
+        }
+        else
+        {
+            var store = _getStore();
+            if (store is null)
+                return default;
+
+            desiredName = ResolveSpeakerName(store, _configuration, rawName);
+        }
+
+        if (string.Equals(desiredName, rawName.Trim(), StringComparison.Ordinal))
+            return default;
+
+        var swapped = new SwappedValues(
+            true,
+            HasText: false,
+            default,
+            HasName: true,
+            values[NameValueIndex]);
+        values[NameValueIndex].Type = AtkValueType.String;
+        values[NameValueIndex].String = new CStringPointer((byte*)AllocateValueBuffer(desiredName));
+
+        _log.Debug(
+            "Talk layout hook (page mode): updated speaker name ({RawLength} -> {DesiredLength} chars).",
+            rawName.Length, desiredName.Length);
 
         return swapped;
     }
@@ -1118,20 +1181,31 @@ public sealed class TalkHandler : IDisposable
 
 
         var hasLineAlias = store.TryGetLineSpeakerAlias(englishText, out var aliasEnglish, out var aliasChinese);
+        string? rawSpeakerName;
+        string? dialogueSpeakerName;
         if (hasLineAlias)
         {
-            englishName = aliasEnglish;
+            rawSpeakerName = aliasEnglish;
+            dialogueSpeakerName = aliasEnglish;
         }
         else
         {
             var alias = MacroNormalizer.ExtractSpeakerPrefix(englishText);
             if (alias.Length > 0)
-                englishName = alias;
+            {
+                rawSpeakerName = alias;
+                dialogueSpeakerName = alias;
+            }
+            else
+            {
+                rawSpeakerName = englishName;
+                dialogueSpeakerName = RecoverEnglishSpeakerName(store, englishName);
+            }
         }
 
-        trace?.Input("name", englishName);
+        trace?.Input("name", dialogueSpeakerName);
 
-        var hasText = store.TryGetDialogue(englishText, in context, englishName, out var chineseText, trace);
+        var hasText = store.TryGetDialogue(englishText, in context, dialogueSpeakerName, out var chineseText, trace);
         trace?.Step("talk.text", hasText ? "hit" : "miss");
 
         if (!hasText && configuration.HideWhenNoTranslation)
@@ -1140,21 +1214,11 @@ public sealed class TalkHandler : IDisposable
             return null;
         }
 
-        var chineseName = string.Empty;
-        if (configuration.ShowSpeakerName && !string.IsNullOrWhiteSpace(englishName))
-        {
-            if (!hasLineAlias)
-                store.TryGetName(englishName, out chineseName, trace);
-            else
-                chineseName = aliasChinese;
-
-            if (chineseName.Length == 0)
-                trace?.Step("talk.name", "miss");
-        }
-
-        var speakerName = configuration.ShowSpeakerName
-            ? FormatSpeakerName(chineseName, englishName)
-            : string.Empty;
+        var speakerName = !configuration.ShowSpeakerName
+            ? string.Empty
+            : hasLineAlias
+                ? FormatSpeakerName(aliasChinese, aliasEnglish, configuration.TalkSettings.ShowEnglish)
+                : ResolveSpeakerName(store, configuration, rawSpeakerName, trace);
 
         var styledText = MacroNormalizer.ResolveIntegerParameters(chineseText, integerParameters);
         store.TryGetStyle(styledText, out var style);
@@ -1196,8 +1260,11 @@ public sealed class TalkHandler : IDisposable
             trace.Input("scriptHints", string.Join(", ", hints));
     }
 
-    /// <summary>Shows the Chinese name with the English name in parentheses.</summary>
-    internal static string FormatSpeakerName(string? chineseName, string? englishName)
+    /// <summary>
+    /// Formats a speaker name for display, appending the English name in parentheses when
+    /// <paramref name="showEnglish"/> is true and the name is not intentionally masked.
+    /// </summary>
+    internal static string FormatSpeakerName(string? chineseName, string? englishName, bool showEnglish = true)
     {
         var chinese = chineseName?.Trim() ?? string.Empty;
         var english = englishName?.Trim() ?? string.Empty;
@@ -1210,10 +1277,135 @@ public sealed class TalkHandler : IDisposable
         if (chinese.All(static ch => ch is '?' or '？'))
             return chinese;
 
-        if (english.Length == 0 || string.Equals(chinese, english, StringComparison.Ordinal))
+        if (!showEnglish || english.Length == 0 || string.Equals(chinese, english, StringComparison.Ordinal))
             return chinese;
 
         return $"{chinese} ({english})";
+    }
+
+    /// <summary>
+    /// Resolves a raw speaker name (English, bilingual <c>中文 (English)</c>, or paged Chinese)
+    /// according to <see cref="Configuration.ShowSpeakerName"/> and <see cref="Configuration.TalkSettings"/>.
+    /// </summary>
+    internal static string ResolveSpeakerName(
+        TranslationStore store,
+        Configuration configuration,
+        string? rawName,
+        FailureTrace? trace = null)
+    {
+        if (!configuration.ShowSpeakerName || string.IsNullOrWhiteSpace(rawName))
+            return string.Empty;
+
+        var showEnglish = configuration.TalkSettings.ShowEnglish;
+        var trimmed = rawName.Trim();
+
+        if (TrySplitBilingualName(trimmed, out var splitChinese, out var splitEnglish))
+            return FormatSpeakerName(splitChinese, splitEnglish, showEnglish);
+
+        if (store.TryGetName(trimmed, out var chineseName, trace))
+            return FormatSpeakerName(chineseName, trimmed, showEnglish);
+
+        if (ContainsHan(trimmed))
+        {
+            return showEnglish && store.TryGetEnglishSpeakerName(trimmed, out var reversedEnglish)
+                ? FormatSpeakerName(trimmed, reversedEnglish, showEnglish: true)
+                : trimmed;
+        }
+
+        trace?.Step("talk.name", "miss");
+        return trimmed;
+    }
+
+    /// <summary>
+    /// Extracts the English speaker name from a bilingual or Chinese-only paged speaker name so
+    /// script line disambiguation continues to match English speaker tokens.
+    /// </summary>
+    internal static string? RecoverEnglishSpeakerName(TranslationStore store, string? rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+            return rawName;
+
+        if (TrySplitBilingualName(rawName, out _, out var splitEnglish))
+            return splitEnglish;
+
+        if (ContainsHan(rawName) && store.TryGetEnglishSpeakerName(rawName, out var reversedEnglish))
+            return reversedEnglish;
+
+        return rawName;
+    }
+
+    /// <summary>
+    /// Splits a bilingual <c>中文 (English)</c> speaker string back into its Chinese and English parts.
+    /// </summary>
+    internal static bool TrySplitBilingualName(string? rawName, out string chinese, out string english)
+    {
+        chinese = string.Empty;
+        english = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(rawName))
+            return false;
+
+        var trimmed = rawName.Trim();
+        if (!trimmed.EndsWith(')'))
+            return false;
+
+        var depth = 0;
+        var openIndex = -1;
+        for (var i = trimmed.Length - 1; i >= 0; i--)
+        {
+            if (trimmed[i] == ')')
+            {
+                depth++;
+            }
+            else if (trimmed[i] == '(')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    openIndex = i;
+                    break;
+                }
+            }
+        }
+
+        if (openIndex < 2 || trimmed[openIndex - 1] != ' ')
+            return false;
+
+        var left = trimmed[..(openIndex - 1)].Trim();
+        var right = trimmed[(openIndex + 1)..^1].Trim();
+        if (left.Length == 0 || right.Length == 0 || !ContainsHan(left) || ContainsHan(right) || !ContainsLatin(right))
+            return false;
+
+        chinese = left;
+        english = right;
+        return true;
+    }
+
+    private static bool ContainsHan(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.Value is >= 0x3400 and <= 0x4DBF
+                or >= 0x4E00 and <= 0x9FFF
+                or >= 0xF900 and <= 0xFAFF
+                or >= 0x20000 and <= 0x2FA1F)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsLatin(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z'))
+                return true;
+        }
+
+        return false;
     }
 
     internal readonly record struct OverlayContent(

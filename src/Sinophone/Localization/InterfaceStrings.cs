@@ -213,6 +213,7 @@ public sealed class InterfaceStrings
     public required string FontPendingApplyHint { get; init; }
     public required string SectionDisplay { get; init; }
     public required string ShowSpeakerName { get; init; }
+    public required string ShowSpeakerNameEnglish { get; init; }
     public required string ShowSpeakerNameHint { get; init; }
     public required string HideWhenNoTranslation { get; init; }
     public required string HideWhenNoTranslationHint { get; init; }

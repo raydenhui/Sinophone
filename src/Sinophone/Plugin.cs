@@ -149,6 +149,14 @@ public sealed class Plugin : IDalamudPlugin
             _log.Debug("Migrated configuration from version {OldVersion} to version 5.", savedVersion);
         }
 
+        if (!isNewConfig && savedVersion < 6)
+        {
+            ConfigurationMigration.MigrateToV6(_configuration);
+            PluginInterface.SavePluginConfig(_configuration);
+            _log.Debug("Migrated configuration to version 6; Talk ShowEnglish: {ShowEnglish}.",
+                _configuration.TalkSettings.ShowEnglish);
+        }
+
         if (PluginInterface.IsDev && (isNewConfig || savedVersion < 3))
         {
             // A dev load turns every component on once. Release configs keep the off defaults,

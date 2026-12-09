@@ -40,6 +40,7 @@ public class ConfigurationMigrationTests
             """);
 
         Assert.Equal(DisplayMode.NativePage, configuration.TalkSettings.Mode);
+        Assert.True(configuration.TalkSettings.ShowEnglish);
         Assert.Equal(DisplayMode.NativePage, configuration.SelectionSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, configuration.BattleTalkSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, configuration.ChatBubblesSettings.Mode);
@@ -258,5 +259,44 @@ public class ConfigurationMigrationTests
         Assert.Equal(DisplayMode.Off, configuration.MenuSettings.Mode);
         Assert.Equal(StoryPagePolicy.All, configuration.StoryPages);
         Assert.Equal(5, configuration.Version);
+    }
+
+    [Fact]
+    public void MigrateToV6_RestoresTalkShowEnglish_ExceptFullChineseWithBilingualOff()
+    {
+        var pluginSafe = new Configuration { Version = 5 };
+        ComponentPresets.Apply(pluginSafe, ComponentPreset.PluginSafe);
+        pluginSafe.TalkSettings.ShowEnglish = false;
+
+        ConfigurationMigration.MigrateToV6(pluginSafe);
+
+        Assert.Equal(6, pluginSafe.Version);
+        Assert.True(pluginSafe.TalkSettings.ShowEnglish);
+
+        var storyOnly = new Configuration { Version = 5 };
+        ComponentPresets.Apply(storyOnly, ComponentPreset.StoryOnly);
+        storyOnly.TalkSettings.ShowEnglish = false;
+
+        ConfigurationMigration.MigrateToV6(storyOnly);
+
+        Assert.Equal(6, storyOnly.Version);
+        Assert.True(storyOnly.TalkSettings.ShowEnglish);
+
+        var fullChinese = new Configuration { Version = 5 };
+        ComponentPresets.Apply(fullChinese, ComponentPreset.FullChinese);
+
+        ConfigurationMigration.MigrateToV6(fullChinese);
+
+        Assert.Equal(6, fullChinese.Version);
+        Assert.False(fullChinese.TalkSettings.ShowEnglish);
+
+        var fullChineseBilingual = new Configuration { Version = 5 };
+        ComponentPresets.Apply(fullChineseBilingual, ComponentPreset.FullChinese);
+        fullChineseBilingual.NameplateSettings.ShowEnglish = true;
+
+        ConfigurationMigration.MigrateToV6(fullChineseBilingual);
+
+        Assert.Equal(6, fullChineseBilingual.Version);
+        Assert.True(fullChineseBilingual.TalkSettings.ShowEnglish);
     }
 }

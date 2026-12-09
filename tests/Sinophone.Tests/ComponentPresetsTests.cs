@@ -20,7 +20,7 @@ public class ComponentPresetsTests
         {
             var preference = config.SurfaceSettingsFor(descriptor.Surface);
             Assert.Equal(DisplayMode.NativePage, preference.Mode);
-            if (descriptor.Category == SurfaceCategory.NamesWorld)
+            if (descriptor.SupportsShowEnglish)
                 Assert.False(preference.ShowEnglish);
         }
     }
@@ -116,9 +116,18 @@ public class ComponentPresetsTests
         config.MapSettings.Mode = DisplayMode.Auto;
 
         // Surfaces without bilingual English toggle always return false.
-        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Talk));
         Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.ActionDescriptions));
         Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Menus));
+
+        // Talk supports Show English when Talk and ShowSpeakerName are enabled.
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Talk));
+        config.ShowSpeakerName = false;
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Talk));
+        config.ShowSpeakerName = true;
+        config.TalkSettings.Mode = DisplayMode.Off;
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Talk));
+        config.TalkSettings.Mode = DisplayMode.InGameText;
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.Talk));
 
         // Explicit Off disables the toggle.
         Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Nameplates));

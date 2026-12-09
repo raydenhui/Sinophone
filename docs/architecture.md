@@ -418,10 +418,16 @@ keeps the data's own paragraph breaks. When the last line would hold less than a
 width, it is rebalanced with the line before it, so one character and its mark never sit alone. A box
 that is not laid out yet leaves the line alone.
 
-The name field shows the Chinese name with the English name in brackets, the same shape the overlay
-and the nameplates use. `TalkHandler.FormatSpeakerName` builds that string, and a masked name such
-as `???` stays masked. An empty translation is never written into the values, because an empty
-string would blank the dialogue box. A debug log of the name, text, and box heights is written once
+The name field shows the Chinese name, with the English name in brackets when **Show English**
+is enabled for Talk (`TalkSettings.ShowEnglish`), using the same shape the overlay and nameplates
+use. `TalkHandler.ResolveSpeakerName` and `TalkHandler.FormatSpeakerName` build that string,
+respecting `ShowSpeakerName`, leaving masked names such as `???` masked, and resolving Chinese-only
+or bilingual names that arrive from game pages through `TranslationStore.TryGetName`,
+`TrySplitBilingualName`, or `TranslationStore.TryGetEnglishSpeakerName`. In `NativePage` mode
+(`PageAllSheets` off), `TalkHandler`'s `AtkValue` hook leaves `AtkValue[0]` untouched and still
+updates `AtkValue[1]` so speaker names translate even when name sheets are off or in compatible
+native mode. An empty translation is never written into `AtkValue[0]`, because an empty string
+would blank the dialogue box. A debug log of the name, text, and box heights is written once
 per laid-out line, so a box taller than its text can be seen in the log instead of guessed at: a box
 that keeps the English height leaves blank space above a shorter translated line, because the box
 grows upward.

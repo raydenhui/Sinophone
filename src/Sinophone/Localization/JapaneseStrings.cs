@@ -239,6 +239,7 @@ internal static class JapaneseStrings
         FontPendingApplyHint = "フォント選択が変更されました。「フォントを適用して再読込」で今すぐ反映できます（再起動不要）。",
         SectionDisplay = "表示",
         ShowSpeakerName = "話者名を表示",
+        ShowSpeakerNameEnglish = "話者の英語名も表示",
         ShowSpeakerNameHint = "中国語名は英語名とともに括弧内に表示されます。",
         HideWhenNoTranslation = "翻訳がないときは隠す",
         HideWhenNoTranslationHint =

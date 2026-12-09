@@ -127,8 +127,8 @@ public sealed partial class ConfigWindow
 
         foreach (var category in OrderedCategories)
         {
-            var hasShowEnglish = category == SurfaceCategory.NamesWorld;
             var descriptors = SurfaceRegistry.InCategory(category);
+            var hasBulkShowEnglish = descriptors.Count(static d => d.SupportsShowEnglish) > 1;
 
             ImGui.TableNextRow();
             ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, categoryHeaderColor);
@@ -142,7 +142,7 @@ public sealed partial class ConfigWindow
             DrawCategoryMode(category);
 
             ImGui.TableNextColumn();
-            if (hasShowEnglish)
+            if (hasBulkShowEnglish)
             {
                 var applicable = descriptors
                     .Where(d => ComponentPresets.CanShowEnglish(_configuration, d.Surface))
@@ -180,13 +180,18 @@ public sealed partial class ConfigWindow
                 ImGui.EndDisabled();
 
                 ImGui.TableNextColumn();
-                if (hasShowEnglish && descriptor.SupportsShowEnglish)
+                if (descriptor.SupportsShowEnglish)
                 {
                     var canShowEnglish = ComponentPresets.CanShowEnglish(_configuration, surface);
                     ImGui.BeginDisabled(!canShowEnglish);
                     Checkbox($"###{surface}ShowEnglish", preference.ShowEnglish,
                         value => preference.ShowEnglish = value);
                     ImGui.EndDisabled();
+                    if (surface == TranslationSurface.Talk
+                        && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    {
+                        ImGui.SetTooltip(text.ShowSpeakerNameHint);
+                    }
                 }
             }
         }
@@ -220,6 +225,11 @@ public sealed partial class ConfigWindow
 
         Checkbox(text.ShowSpeakerName, _configuration.ShowSpeakerName,
             value => _configuration.ShowSpeakerName = value);
+        ImGui.BeginDisabled(!ComponentPresets.CanShowEnglish(_configuration, TranslationSurface.Talk));
+        Checkbox(text.ShowSpeakerNameEnglish, _configuration.TalkSettings.ShowEnglish,
+            value => _configuration.TalkSettings.ShowEnglish = value);
+        ImGui.EndDisabled();
+        ImGui.TextDisabled(text.ShowSpeakerNameHint);
         Checkbox(text.HideWhenNoTranslation, _configuration.HideWhenNoTranslation,
             value => _configuration.HideWhenNoTranslation = value);
 

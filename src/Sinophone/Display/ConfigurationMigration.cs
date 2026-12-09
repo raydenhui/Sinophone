@@ -44,6 +44,7 @@ internal static class ConfigurationMigration
                     : nativeTextMode
                         ? DisplayMode.InGameText
                         : DisplayMode.Overlay,
+            ShowEnglish = true,
         };
 
         configuration.SubtitleSettings = new()
@@ -142,6 +143,17 @@ internal static class ConfigurationMigration
 
         configuration.LegacyProperties = null;
         configuration.Version = 5;
+    }
+
+    public static void MigrateToV6(Configuration configuration)
+    {
+        // TalkSettings.ShowEnglish was unused in v5 and defaulted to false. Restore the
+        // pre-0.6.0 default of showing the English speaker name alongside Chinese once,
+        // unless the user chose Full Chinese with bilingual names off.
+        configuration.TalkSettings.ShowEnglish =
+            ComponentPresets.DetectActivePreset(configuration) != ComponentPreset.FullChinese
+            || configuration.NameplateSettings.ShowEnglish;
+        configuration.Version = 6;
     }
 
     private static bool ReadBool(Dictionary<string, JToken>? legacy, string name, bool defaultValue)

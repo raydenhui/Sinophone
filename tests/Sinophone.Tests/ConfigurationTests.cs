@@ -16,6 +16,7 @@ public class ConfigurationTests
         Assert.False(config.UseFallbackVariant);
         Assert.True(config.DownloadBothVariants);
         Assert.Equal(DisplayMode.Overlay, config.TalkSettings.Mode);
+        Assert.True(config.TalkSettings.ShowEnglish);
         Assert.Equal(DisplayMode.Overlay, config.SubtitleSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.SelectionSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.BattleTalkSettings.Mode);
@@ -89,13 +90,14 @@ public class ConfigurationTests
         config.NormalizeSurfaceSettings();
 
         Assert.NotNull(config.TalkSettings);
+        Assert.True(config.TalkSettings.ShowEnglish);
         Assert.True(config.NameplateSettings.ShowEnglish);
         Assert.True(config.ItemNameSettings.ShowEnglish);
     }
 
     [Fact]
-    public void Version_StartsAtFive()
-        => Assert.Equal(5, new Configuration().Version);
+    public void Version_StartsAtSix()
+        => Assert.Equal(6, new Configuration().Version);
 
     [Fact]
     public void SelectionDialog_DefaultsOff_AndEveryDialogTypeIsOn()

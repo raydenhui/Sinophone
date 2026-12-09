@@ -468,21 +468,32 @@ public sealed class BattleTalkHandler : IDisposable
 
 
         var hasLineAlias = store.TryGetLineSpeakerAlias(englishText, out var aliasEnglish, out var aliasChinese);
+        string? rawSpeakerName;
+        string? dialogueSpeakerName;
         if (hasLineAlias)
         {
-            englishName = aliasEnglish;
+            rawSpeakerName = aliasEnglish;
+            dialogueSpeakerName = aliasEnglish;
         }
         else
         {
             var alias = MacroNormalizer.ExtractSpeakerPrefix(englishText);
             if (alias.Length > 0)
-                englishName = alias;
+            {
+                rawSpeakerName = alias;
+                dialogueSpeakerName = alias;
+            }
+            else
+            {
+                rawSpeakerName = englishName;
+                dialogueSpeakerName = TalkHandler.RecoverEnglishSpeakerName(store, englishName);
+            }
         }
 
 
         // Battle talk has no overlay, so a miss is not a decision to hide: the game's own line
         // simply stays. Only a translated line is replaced.
-        if (!store.TryGetDialogue(englishText, in context, englishName, out var chineseText, trace))
+        if (!store.TryGetDialogue(englishText, in context, dialogueSpeakerName, out var chineseText, trace))
         {
             trace?.Step("battle.text", "miss");
             return null;
@@ -490,18 +501,11 @@ public sealed class BattleTalkHandler : IDisposable
 
         trace?.Step("battle.text", "hit");
 
-        var chineseName = string.Empty;
-        if (configuration.ShowSpeakerName && !string.IsNullOrWhiteSpace(englishName))
-        {
-            if (!hasLineAlias)
-                store.TryGetName(englishName, out chineseName, trace);
-            else
-                chineseName = aliasChinese;
-        }
-
-        var speakerName = configuration.ShowSpeakerName
-            ? TalkHandler.FormatSpeakerName(chineseName, englishName)
-            : string.Empty;
+        var speakerName = !configuration.ShowSpeakerName
+            ? string.Empty
+            : hasLineAlias
+                ? TalkHandler.FormatSpeakerName(aliasChinese, aliasEnglish, configuration.TalkSettings.ShowEnglish)
+                : TalkHandler.ResolveSpeakerName(store, configuration, rawSpeakerName, trace);
 
         var styledText = MacroNormalizer.ResolveIntegerParameters(chineseText, integerParameters);
         return string.IsNullOrWhiteSpace(styledText)

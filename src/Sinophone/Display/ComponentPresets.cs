@@ -26,7 +26,7 @@ public static class ComponentPresets
                 {
                     var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
                     preference.Mode = descriptor.SupportsPage ? DisplayMode.NativePage : DisplayMode.Off;
-                    if (descriptor.Category == SurfaceCategory.NamesWorld)
+                    if (descriptor.SupportsShowEnglish)
                         preference.ShowEnglish = false;
                 }
 
@@ -134,6 +134,9 @@ public static class ComponentPresets
     {
         var descriptor = SurfaceRegistry.For(surface);
         if (!descriptor.SupportsShowEnglish || !configuration.Enabled || configuration.PageAllSheets)
+            return false;
+
+        if (surface == TranslationSurface.Talk && !configuration.ShowSpeakerName)
             return false;
 
         var mode = configuration.SurfaceSettingsFor(surface).Mode;

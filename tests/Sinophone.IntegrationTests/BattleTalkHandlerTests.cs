@@ -192,6 +192,23 @@ public class BattleTalkHandlerTests
     }
 
     [Fact]
+    public void Resolve_OmitsEnglishSpeakerName_WhenTalkShowEnglishIsDisabled()
+    {
+        var store = FixtureStore.Load(ChineseVariant.Traditional);
+        var name = Row("ENpcResident");
+        var configuration = new Configuration
+        {
+            BattleTalkSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+        };
+        configuration.TalkSettings.ShowEnglish = false;
+
+        var content = BattleTalkHandler.Resolve(store, configuration, Row("NpcYell").English, name.English);
+
+        Assert.NotNull(content);
+        Assert.Equal(MacroNormalizer.CleanForDisplay(name.Tc), content.Value.ChineseName);
+    }
+
+    [Fact]
     public void Resolve_LeavesTheNameOff_WhenTheSpeakerNameSettingIsOff()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);

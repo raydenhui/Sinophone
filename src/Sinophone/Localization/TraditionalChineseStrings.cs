@@ -232,6 +232,7 @@ internal static class TraditionalChineseStrings
         FontPendingApplyHint = "字型包選擇已變更。點一下「套用並重載字型」即可立即生效（無需重新啟動遊戲）。",
         SectionDisplay = "顯示",
         ShowSpeakerName = "顯示說話者名稱",
+        ShowSpeakerNameEnglish = "同時顯示說話者英文名稱",
         ShowSpeakerNameHint = "中文名稱會和英文名稱一起顯示在括號中。",
         HideWhenNoTranslation = "找不到翻譯時隱藏",
         HideWhenNoTranslationHint =

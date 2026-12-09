@@ -914,6 +914,19 @@ public sealed partial class TranslationStore
     }
 
     /// <summary>
+    /// Resolves a Chinese NPC/speaker name back to its unambiguous English name, used when a
+    /// game-page Talk box already holds Chinese and <c>Show English</c> is enabled.
+    /// </summary>
+    public bool TryGetEnglishSpeakerName(string? chineseName, out string englishName)
+    {
+        englishName = string.Empty;
+        if (string.IsNullOrWhiteSpace(chineseName))
+            return false;
+
+        return _names.TryGetEnglishSpeakerName(chineseName.Trim(), out englishName);
+    }
+
+    /// <summary>
     /// True when the store has a sheet-scoped name lookup for <paramref name="sheet"/> (or its
     /// alias such as <c>Town</c> -> <c>PlaceName</c>).
     /// </summary>

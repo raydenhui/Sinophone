@@ -35,7 +35,7 @@ public enum InterfaceLanguage
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 5;
+    public int Version { get; set; } = 6;
 
     public bool Enabled { get; set; } = true;
 
@@ -99,7 +99,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool PenumbraSuppliesFonts { get; set; }
 
     /// <summary>Saved preference for the Talk surface.</summary>
-    public SurfacePreference TalkSettings { get; set; } = new() { Mode = DisplayMode.Overlay };
+    public SurfacePreference TalkSettings { get; set; } = new() { Mode = DisplayMode.Overlay, ShowEnglish = true };
 
     public SurfacePreference SubtitleSettings { get; set; } = new() { Mode = DisplayMode.Overlay };
 
@@ -173,7 +173,7 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Replaces null surface objects left by an older or hand-edited config.</summary>
     public void NormalizeSurfaceSettings()
     {
-        TalkSettings ??= new() { Mode = DisplayMode.Overlay };
+        TalkSettings ??= new() { Mode = DisplayMode.Overlay, ShowEnglish = true };
         SubtitleSettings ??= new() { Mode = DisplayMode.Overlay };
         SelectionSettings ??= new() { Mode = DisplayMode.Off };
         BattleTalkSettings ??= new() { Mode = DisplayMode.Off };
