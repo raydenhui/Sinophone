@@ -176,9 +176,9 @@ public sealed class FirstRunWindow : Window
         if (ImGui.Button($"{text.SetupSkip}###setupSkip", new Vector2(-1f, 0f)))
         {
             _nativeFontPreview.Hide();
-            FirstRunProfiles.Apply(_configuration, FirstRunProfile.Overlay);
+            ComponentPresets.Apply(_configuration, ComponentPreset.OverlayOnly);
             _configuration.FirstRunCompleted = false;
-            _log.Info("First-run setup deferred; Overlay profile applied.");
+            _log.Info("First-run setup deferred; Overlay-only preset applied.");
             _onFinishSetup();
             IsOpen = false;
         }

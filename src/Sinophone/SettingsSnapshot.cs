@@ -17,23 +17,12 @@ internal readonly record struct SettingsSnapshot(
     bool UseFallbackVariant,
     bool DownloadBothVariants,
     bool Enabled,
-    bool ShowTargetName,
-    bool TargetNameShowEnglish,
-    bool ShowItemName,
-    bool ItemNameNativeMode,
-    bool ShowOriginal,
-    bool NativeTextMode,
-    bool SubtitleNativeTextMode,
-    bool NativeTextSharesTranslation,
     string ActiveFontPack,
-    bool ShowInChatBubbles,
-    bool ShowInSelectionDialogs,
     bool SelectionYesNo,
     bool SelectionString,
     bool SelectionIconString,
     bool SelectionOk,
     bool SelectionCutScene,
-    bool SelectionSharesTranslation,
     float FontSize,
     string CustomFontPath,
     StoryPagePolicy StoryPages,
@@ -67,23 +56,12 @@ internal readonly record struct SettingsSnapshot(
         configuration.UseFallbackVariant,
         configuration.DownloadBothVariants,
         configuration.Enabled,
-        configuration.ShowTargetName,
-        configuration.TargetNameShowEnglish,
-        configuration.ShowItemName,
-        configuration.ItemNameNativeMode,
-        configuration.ShowOriginal,
-        configuration.NativeTextMode,
-        configuration.SubtitleNativeTextMode,
-        configuration.NativeTextSharesTranslation,
         configuration.ActiveFontPack ?? string.Empty,
-        configuration.ShowInChatBubbles,
-        configuration.ShowInSelectionDialogs,
         configuration.SelectionYesNo,
         configuration.SelectionString,
         configuration.SelectionIconString,
         configuration.SelectionOk,
         configuration.SelectionCutScene,
-        configuration.SelectionSharesTranslation,
         configuration.FontSize,
         configuration.CustomFontPath ?? string.Empty,
         configuration.StoryPages,
@@ -184,7 +162,6 @@ internal readonly record struct SettingsSnapshot(
             ActionsRefresh: actionsRefresh,
             MapRefresh: mapRefresh,
             NativeTextModeChanged: TalkMode != previous.TalkMode || SubtitleMode != previous.SubtitleMode,
-            SharesTranslationChanged: NativeTextSharesTranslation != previous.NativeTextSharesTranslation,
             ChatBubbleSettingsChanged: ChatBubblesMode != previous.ChatBubblesMode,
             SelectionSettingsChanged: SelectionSettingsChanged(previous),
             PluginDisabled: previous.Enabled && !Enabled,
@@ -198,8 +175,7 @@ internal readonly record struct SettingsSnapshot(
            || SelectionString != previous.SelectionString
            || SelectionIconString != previous.SelectionIconString
            || SelectionOk != previous.SelectionOk
-           || SelectionCutScene != previous.SelectionCutScene
-           || SelectionSharesTranslation != previous.SelectionSharesTranslation;
+           || SelectionCutScene != previous.SelectionCutScene;
 
     private bool IsPageMode(DisplayMode mode)
         => mode == DisplayMode.NativePage
@@ -221,7 +197,6 @@ internal readonly record struct SettingsChanges(
     bool ActionsRefresh,
     bool MapRefresh,
     bool NativeTextModeChanged,
-    bool SharesTranslationChanged,
     bool ChatBubbleSettingsChanged,
     bool SelectionSettingsChanged,
     bool PluginDisabled,

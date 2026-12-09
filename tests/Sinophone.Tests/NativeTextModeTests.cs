@@ -15,7 +15,7 @@ public class NativeTextModeTests
     {
         var configuration = new Configuration();
         setup?.Invoke(configuration);
-        return TestConfiguration.Legacy(configuration);
+        return configuration;
     }
 
     [Fact]
@@ -25,15 +25,20 @@ public class NativeTextModeTests
     [Fact]
     public void ShouldUseNativeText_IsTrue_ForTalk_WhenTheSettingIsOn()
         => Assert.True(TalkHandler.ShouldUseNativeText(
-            Config(c => c.NativeTextMode = true), "Talk"));
+            Config(c => c.TalkSettings.Mode = DisplayMode.InGameText), "Talk"));
 
     [Fact]
     public void ShouldUseNativeText_IsTrue_ForSubtitles_WhenTheSettingIsOn()
     {
         Assert.True(TalkHandler.ShouldUseNativeText(
-            Config(c => c.SubtitleNativeTextMode = true), "TalkSubtitle"));
+            Config(c => c.SubtitleSettings.Mode = DisplayMode.InGameText), "TalkSubtitle"));
         Assert.False(TalkHandler.ShouldUseNativeText(
-            Config(c => { c.NativeTextMode = true; c.SubtitleNativeTextMode = false; }), "TalkSubtitle"));
+            Config(c =>
+            {
+                c.TalkSettings.Mode = DisplayMode.InGameText;
+                c.SubtitleSettings.Mode = DisplayMode.Overlay;
+            }),
+            "TalkSubtitle"));
     }
 
     [Theory]
@@ -42,22 +47,27 @@ public class NativeTextModeTests
     [InlineData("TalkSubtitles")]
     public void ShouldUseNativeText_IsFalse_ForEveryOtherAddon(string addonName)
         => Assert.False(TalkHandler.ShouldUseNativeText(
-            Config(c => { c.NativeTextMode = true; c.SubtitleNativeTextMode = true; }), addonName));
+            Config(c =>
+            {
+                c.TalkSettings.Mode = DisplayMode.InGameText;
+                c.SubtitleSettings.Mode = DisplayMode.InGameText;
+            }),
+            addonName));
 
     [Fact]
     public void ShouldWriteNativeText_IsTrue_ForTalk_WithoutTheValueHook()
         => Assert.True(TalkHandler.ShouldWriteNativeText(
-            Config(c => c.NativeTextMode = true), "Talk", valuesHooked: false));
+            Config(c => c.TalkSettings.Mode = DisplayMode.InGameText), "Talk", valuesHooked: false));
 
     [Fact]
     public void ShouldWriteNativeText_IsTrue_ForASubtitle_WithTheValueHook()
         => Assert.True(TalkHandler.ShouldWriteNativeText(
-            Config(c => c.SubtitleNativeTextMode = true), "TalkSubtitle", valuesHooked: true));
+            Config(c => c.SubtitleSettings.Mode = DisplayMode.InGameText), "TalkSubtitle", valuesHooked: true));
 
     [Fact]
     public void ShouldWriteNativeText_IsFalse_ForASubtitle_WithoutTheValueHook()
         => Assert.False(TalkHandler.ShouldWriteNativeText(
-            Config(c => c.SubtitleNativeTextMode = true), "TalkSubtitle", valuesHooked: false));
+            Config(c => c.SubtitleSettings.Mode = DisplayMode.InGameText), "TalkSubtitle", valuesHooked: false));
 
     [Fact]
     public void ShouldWriteNativeText_IsFalse_WhenTheSettingIsOff()
@@ -67,26 +77,23 @@ public class NativeTextModeTests
     [Fact]
     public void ShouldReapplyNativeText_IsTrue_ForTalk_WhenNativeModeIsOn()
         => Assert.True(TalkHandler.ShouldReapplyNativeText(
-            Config(c => c.NativeTextMode = true), "Talk"));
+            Config(c => c.TalkSettings.Mode = DisplayMode.InGameText), "Talk"));
 
     [Fact]
     public void ShouldReapplyNativeText_IsFalse_WhenThePluginIsDisabled()
         => Assert.False(TalkHandler.ShouldReapplyNativeText(
-            Config(c => { c.Enabled = false; c.NativeTextMode = true; }), "Talk"));
+            Config(c => { c.Enabled = false; c.TalkSettings.Mode = DisplayMode.InGameText; }), "Talk"));
 
     [Fact]
     public void ShouldReapplyNativeText_IsFalse_ForSubtitles()
         => Assert.False(TalkHandler.ShouldReapplyNativeText(
-            Config(c => c.NativeTextMode = true), "TalkSubtitle"));
+            Config(c => c.TalkSettings.Mode = DisplayMode.InGameText), "TalkSubtitle"));
 
     [Fact]
     public void SharesTranslation_IsAlwaysFalse_SoOtherPluginsReadOriginalText()
     {
-        Assert.False(TalkHandler.SharesTranslation(Config(c => c.NativeTextMode = true)));
-        Assert.False(TalkHandler.SharesTranslation(
-            Config(c => { c.NativeTextMode = true; c.NativeTextSharesTranslation = true; })));
-        Assert.False(TalkHandler.SharesTranslation(
-            Config(c => { c.NativeTextMode = false; c.NativeTextSharesTranslation = true; })));
+        Assert.False(TalkHandler.SharesTranslation(Config(c => c.TalkSettings.Mode = DisplayMode.InGameText)));
+        Assert.False(TalkHandler.SharesTranslation(Config()));
     }
 
     [Fact]
@@ -161,11 +168,12 @@ public class NativeTextSurfaceModeTests
     [Fact]
     public void PageModeStopsTheTalkTextWriter()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
+            Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         NativeUiRuntime.Serving = true;
         NativeUiRuntime.SetServed([NativeComponent.Talk]);
