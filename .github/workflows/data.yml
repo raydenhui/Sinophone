@@ -5,7 +5,9 @@ name: Data
 # without hitting rate-limited GitHub API endpoints on startup.
 on:
   schedule:
-    - cron: "0 16 * * *"
+    # Check every 4 hours at an off-peak minute so ixion's Tuesday 08:00 UTC
+    # builds and off-cycle hotfixes land in manifest.json within ~4 hours.
+    - cron: "17 */4 * * *"
   workflow_dispatch:
 
 permissions:
