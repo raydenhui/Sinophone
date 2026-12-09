@@ -1,0 +1,37 @@
+name: Feature request / 功能建議
+description: Suggest a new feature, surface, or improvement / 提出新功能、翻譯範圍或改進建議
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / 相關領域
+      options:
+        - "Story & Dialogue (劇情與對話)"
+        - "Names & World (名稱與世界)"
+        - "UI & Systems (系統與介面)"
+        - "Overlay & Appearance (覆蓋視窗與外觀)"
+        - "Game font (遊戲字型)"
+        - "Compatibility (插件相容性)"
+        - "Data & Performance (資料與效能)"
+        - "Other (其他)"
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to see? / 建議內容
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why is this useful? / 解決的問題或使用情境
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context or screenshots / 補充說明或截圖
