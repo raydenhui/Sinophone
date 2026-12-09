@@ -1,0 +1,90 @@
+name: Untranslated or wrong text / 未翻譯或翻譯錯誤
+description: Report a missing translation, wrong translation, or raw macro in game text / 回報未翻譯、翻譯錯誤或顯示原始巨集
+title: "[Text]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        CN and TC game versions trail the global server's patch schedule, so newly added or rewritten lines may stay in the original language until `ixion` data updates.
+
+        繁中（TC）與簡中（CN）版本進度落後於國際服，新版本新增或改寫的台詞在資料更新前可能會維持原文。
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Component / 元件
+      description: Where did you see this text? / 這段文字出現在哪裡？
+      options:
+        - "Talk (Story dialogue / 劇情對話)"
+        - "Cutscene subtitles (過場字幕)"
+        - "Chat bubbles (NPC 頭上氣泡)"
+        - "Battle talk (戰鬥台詞)"
+        - "Selection dialogs (選擇對話框)"
+        - "Quests & Journal (任務與日誌)"
+        - "Nameplates (NPC 與物件姓名板)"
+        - "Item tooltips (道具提示)"
+        - "Actions & status names (技能與狀態名稱)"
+        - "Action descriptions (技能說明)"
+        - "Map / Place names (地圖與地名)"
+        - "UI & Systems (Menus, Duties, Chat log, Social, Others)"
+        - "Not sure / 不確定"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Display mode / 顯示模式
+      options:
+        - "Compatible native (Plugin-safe / 相容原生)"
+        - "Full native (Game pages / 完全原生)"
+        - "Overlay (覆蓋視窗)"
+        - "Not sure / 不確定"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: client_lang
+    attributes:
+      label: Client language / 遊戲客戶端語言
+      options:
+        - "English"
+        - "Japanese (日本語)"
+        - "German (Deutsch)"
+        - "French (Français)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: variant
+    attributes:
+      label: Chinese variant / 中文來源版本
+      options:
+        - "TC (Traditional Chinese / 繁體中文)"
+        - "CN (Simplified Chinese / 简体中文)"
+        - "TC with CN fallback (繁中 + 簡中備援)"
+        - "CN with TC fallback (簡中 + 繁中備援)"
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin & data version / 插件與資料版本
+      description: "Check `/sinophone` -> Status / Data if available / 可在 `/sinophone` -> 狀態 / 資料 中查看"
+      placeholder: "e.g. Sinophone 1.0.0, TC 2026.11.05.0000.0000"
+
+  - type: textarea
+    id: original_text
+    attributes:
+      label: Original text & where it appeared / 原文內容與出現位置
+      description: Paste the exact text, the NPC / quest / duty / window name, or attach a screenshot. / 請貼上原文、NPC、任務、副本或視窗名稱，或直接貼上截圖。
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual_vs_expected
+    attributes:
+      label: What happened vs. what you expected / 實際顯示與預期結果
+      description: "For example: stayed untranslated, wrong wording, broken placeholder, or raw `<Sheet(...)>` / `<StringParameter(...)>` macro. / 例如：保持原文、用詞錯誤、參數異常或顯示原始巨集標籤。"

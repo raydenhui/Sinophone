@@ -1,0 +1,64 @@
+name: Bug report / 問題回報
+description: Report a display bug, crash, font issue, or plugin conflict / 回報顯示異常、當機、字型或插件相容性問題
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened & steps to reproduce / 問題描述與重現步驟
+      description: Describe the issue and how to reproduce it (screenshots or clips help). / 請描述發生的問題與重現方式（歡迎附上截圖）。
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior / 預期行為
+    validations:
+      required: true
+
+  - type: dropdown
+    id: preset
+    attributes:
+      label: Display mode preset / 顯示預設方案
+      options:
+        - "Plugin-safe (default / 相容模式)"
+        - "Full Chinese (全中文)"
+        - "Story only (僅看劇情)"
+        - "Overlay only (僅覆蓋視窗)"
+        - "Custom (自訂)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: font_setup
+    attributes:
+      label: Font setup / 字型設定
+      options:
+        - "Built-in Sinophone CJK font pack (內建中文字型包)"
+        - "Custom .ttmp2 via Sinophone (自訂 .ttmp2 字型包)"
+        - "Penumbra or TexTools font mod (Penumbra / TexTools 模組)"
+        - "Game original font / no Chinese font (遊戲原字型)"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Sinophone version, client language, and Chinese variant / 版本與環境
+      placeholder: "e.g. Sinophone 1.0.0, EN client, TC"
+    validations:
+      required: true
+
+  - type: input
+    id: other_plugins
+    attributes:
+      label: Relevant installed plugins (optional) / 相關已安裝插件（選填）
+      placeholder: "e.g. Penumbra, YesAlready, Lifestream, Questionable, AutoDuty"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots / 記錄檔或截圖
+      description: Paste relevant lines from `dalamud.log` or Sinophone's log file, or attach screenshots. / 請貼上 `dalamud.log` 或 Sinophone log 的相關內容，或附上截圖。
