@@ -1,34 +1,43 @@
+using Newtonsoft.Json;
 using Sinophone.Display;
 
 namespace Sinophone.Tests;
 
 public class ConfigurationMigrationTests
 {
+    private static Configuration DeserializeAndMigrate(string json)
+    {
+        var configuration = JsonConvert.DeserializeObject<Configuration>(json);
+        Assert.NotNull(configuration);
+        ConfigurationMigration.MigrateToV5(configuration!);
+        return configuration!;
+    }
+
     [Fact]
     public void NativePageSettingsBecomePageModes()
     {
-        var configuration = new Configuration
-        {
-            NativeUiEnabled = true,
-            NativeTalk = true,
-            NativeSelection = true,
-            NativeBattleTalk = true,
-            NativeChatBubbles = true,
-            NativeNames = true,
-            NativeItems = true,
-            NativeActions = true,
-            NativeMap = true,
-            NativeMenus = true,
-            ShowInTalk = true,
-            ShowInSelectionDialogs = true,
-            ShowInBattleTalk = true,
-            ShowInChatBubbles = true,
-            ShowTargetName = true,
-            ShowItemName = true,
-            ShowInTalkSubtitle = true,
-        };
-
-        ConfigurationMigration.MigrateToV5(configuration);
+        var configuration = DeserializeAndMigrate("""
+            {
+              "Version": 4,
+              "NativeUiEnabled": true,
+              "NativeTalk": true,
+              "NativeSelection": true,
+              "NativeBattleTalk": true,
+              "NativeChatBubbles": true,
+              "NativeNames": true,
+              "NativeItems": true,
+              "NativeActions": true,
+              "NativeMap": true,
+              "NativeMenus": true,
+              "ShowInTalk": true,
+              "ShowInSelectionDialogs": true,
+              "ShowInBattleTalk": true,
+              "ShowInChatBubbles": true,
+              "ShowTargetName": true,
+              "ShowItemName": true,
+              "ShowInTalkSubtitle": true
+            }
+            """);
 
         Assert.Equal(DisplayMode.NativePage, configuration.TalkSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, configuration.SelectionSettings.Mode);
@@ -37,27 +46,34 @@ public class ConfigurationMigrationTests
         Assert.Equal(DisplayMode.NativePage, configuration.NameplateSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, configuration.ItemNameSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, configuration.ActionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, configuration.ActionDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, configuration.MapSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, configuration.MenuSettings.Mode);
         Assert.Equal(StoryPagePolicy.All, configuration.StoryPages);
         Assert.True(configuration.PageSensitiveSheets);
         Assert.Equal(5, configuration.Version);
+
+        // Legacy fields must never be serialized back out after migration.
+        var reserialized = JsonConvert.SerializeObject(configuration);
+        Assert.DoesNotContain("NativeTalk", reserialized, StringComparison.Ordinal);
+        Assert.DoesNotContain("ShowInTalk", reserialized, StringComparison.Ordinal);
+        Assert.DoesNotContain("LegacyProperties", reserialized, StringComparison.Ordinal);
     }
 
     [Fact]
     public void OverlaySettingsBecomeOverlayModes()
     {
-        var configuration = new Configuration
-        {
-            ShowInTalk = true,
-            NativeTextMode = false,
-            ShowInTalkSubtitle = true,
-            SubtitleNativeTextMode = false,
-            ShowItemName = true,
-            NativeUiEnabled = false,
-        };
-
-        ConfigurationMigration.MigrateToV5(configuration);
+        var configuration = DeserializeAndMigrate("""
+            {
+              "Version": 4,
+              "ShowInTalk": true,
+              "NativeTextMode": false,
+              "ShowInTalkSubtitle": true,
+              "SubtitleNativeTextMode": false,
+              "ShowItemName": true,
+              "NativeUiEnabled": false
+            }
+            """);
 
         Assert.Equal(DisplayMode.Overlay, configuration.TalkSettings.Mode);
         Assert.Equal(DisplayMode.Overlay, configuration.SubtitleSettings.Mode);
@@ -70,22 +86,22 @@ public class ConfigurationMigrationTests
     [Fact]
     public void NativeTextSettingsBecomeInGameText()
     {
-        var configuration = new Configuration
-        {
-            ShowInTalk = true,
-            NativeTextMode = true,
-            ShowInTalkSubtitle = true,
-            SubtitleNativeTextMode = true,
-            ShowInSelectionDialogs = true,
-            ShowInBattleTalk = true,
-            ShowInChatBubbles = true,
-            ShowTargetName = true,
-            ItemNameNativeMode = true,
-            ShowItemName = true,
-            NativeUiEnabled = false,
-        };
-
-        ConfigurationMigration.MigrateToV5(configuration);
+        var configuration = DeserializeAndMigrate("""
+            {
+              "Version": 4,
+              "ShowInTalk": true,
+              "NativeTextMode": true,
+              "ShowInTalkSubtitle": true,
+              "SubtitleNativeTextMode": true,
+              "ShowInSelectionDialogs": true,
+              "ShowInBattleTalk": true,
+              "ShowInChatBubbles": true,
+              "ShowTargetName": true,
+              "ItemNameNativeMode": true,
+              "ShowItemName": true,
+              "NativeUiEnabled": false
+            }
+            """);
 
         Assert.Equal(DisplayMode.InGameText, configuration.TalkSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, configuration.SubtitleSettings.Mode);
@@ -97,21 +113,55 @@ public class ConfigurationMigrationTests
     }
 
     [Fact]
+    public void V1AndV2ConfigsInheritSelectionAndSubtitleFromNativeTextMode()
+    {
+        var v1 = DeserializeAndMigrate("""
+            {
+              "Version": 1,
+              "ShowInTalk": true,
+              "ShowInTalkSubtitle": true,
+              "NativeTextMode": true,
+              "ShowInSelectionDialogs": false,
+              "SubtitleNativeTextMode": false
+            }
+            """);
+
+        Assert.Equal(DisplayMode.InGameText, v1.TalkSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, v1.SelectionSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, v1.SubtitleSettings.Mode);
+
+        var v2 = DeserializeAndMigrate("""
+            {
+              "Version": 2,
+              "ShowInTalk": true,
+              "ShowInTalkSubtitle": true,
+              "NativeTextMode": true,
+              "ShowInSelectionDialogs": false,
+              "SubtitleNativeTextMode": false
+            }
+            """);
+
+        Assert.Equal(DisplayMode.InGameText, v2.TalkSettings.Mode);
+        Assert.Equal(DisplayMode.Off, v2.SelectionSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, v2.SubtitleSettings.Mode);
+    }
+
+    [Fact]
     public void DisabledSurfacesBecomeOff()
     {
-        var configuration = new Configuration
-        {
-            ShowInTalk = false,
-            ShowInTalkSubtitle = false,
-            ShowInSelectionDialogs = false,
-            ShowInBattleTalk = false,
-            ShowInChatBubbles = false,
-            ShowTargetName = false,
-            ShowItemName = false,
-            NativeUiEnabled = false,
-        };
-
-        ConfigurationMigration.MigrateToV5(configuration);
+        var configuration = DeserializeAndMigrate("""
+            {
+              "Version": 4,
+              "ShowInTalk": false,
+              "ShowInTalkSubtitle": false,
+              "ShowInSelectionDialogs": false,
+              "ShowInBattleTalk": false,
+              "ShowInChatBubbles": false,
+              "ShowTargetName": false,
+              "ShowItemName": false,
+              "NativeUiEnabled": false
+            }
+            """);
 
         Assert.Equal(DisplayMode.Off, configuration.TalkSettings.Mode);
         Assert.Equal(DisplayMode.Off, configuration.SubtitleSettings.Mode);
@@ -125,24 +175,24 @@ public class ConfigurationMigrationTests
     [Fact]
     public void StoryOnlyPagesDoNotEnableSensitiveSheets()
     {
-        var configuration = new Configuration
-        {
-            NativeUiEnabled = true,
-            NativeTalk = true,
-            NativeBattleTalk = true,
-            NativeChatBubbles = true,
-            NativeSelection = false,
-            NativeNames = false,
-            NativeItems = false,
-            NativeActions = false,
-            NativeMap = false,
-            NativeMenus = false,
-            ShowInTalk = true,
-            ShowInBattleTalk = true,
-            ShowInChatBubbles = true,
-        };
-
-        ConfigurationMigration.MigrateToV5(configuration);
+        var configuration = DeserializeAndMigrate("""
+            {
+              "Version": 4,
+              "NativeUiEnabled": true,
+              "NativeTalk": true,
+              "NativeBattleTalk": true,
+              "NativeChatBubbles": true,
+              "NativeSelection": false,
+              "NativeNames": false,
+              "NativeItems": false,
+              "NativeActions": false,
+              "NativeMap": false,
+              "NativeMenus": false,
+              "ShowInTalk": true,
+              "ShowInBattleTalk": true,
+              "ShowInChatBubbles": true
+            }
+            """);
 
         Assert.Equal(StoryPagePolicy.All, configuration.StoryPages);
         Assert.False(configuration.PageSensitiveSheets);
@@ -151,15 +201,15 @@ public class ConfigurationMigrationTests
     [Fact]
     public void ShortNameEnglishFlagsMoveToSurfaces()
     {
-        var configuration = new Configuration
-        {
-            TargetNameShowEnglish = false,
-            ShowOriginal = false,
-            NativeBilingualActions = false,
-            NativeBilingualMap = false,
-        };
-
-        ConfigurationMigration.MigrateToV5(configuration);
+        var configuration = DeserializeAndMigrate("""
+            {
+              "Version": 4,
+              "TargetNameShowEnglish": false,
+              "ShowOriginal": false,
+              "NativeBilingualActions": false,
+              "NativeBilingualMap": false
+            }
+            """);
 
         Assert.False(configuration.NameplateSettings.ShowEnglish);
         Assert.False(configuration.ItemNameSettings.ShowEnglish);
@@ -170,21 +220,21 @@ public class ConfigurationMigrationTests
     [Fact]
     public void BattleTalkAndChatBubblePagesKeepTheStoryPolicy()
     {
-        var configuration = new Configuration
-        {
-            NativeUiEnabled = true,
-            NativeTalk = false,
-            NativeBattleTalk = true,
-            NativeChatBubbles = true,
-            NativeSelection = false,
-            NativeNames = false,
-            NativeItems = false,
-            NativeActions = false,
-            NativeMap = false,
-            NativeMenus = false,
-        };
-
-        ConfigurationMigration.MigrateToV5(configuration);
+        var configuration = DeserializeAndMigrate("""
+            {
+              "Version": 4,
+              "NativeUiEnabled": true,
+              "NativeTalk": false,
+              "NativeBattleTalk": true,
+              "NativeChatBubbles": true,
+              "NativeSelection": false,
+              "NativeNames": false,
+              "NativeItems": false,
+              "NativeActions": false,
+              "NativeMap": false,
+              "NativeMenus": false
+            }
+            """);
 
         Assert.Equal(DisplayMode.NativePage, configuration.BattleTalkSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, configuration.ChatBubblesSettings.Mode);
@@ -192,11 +242,9 @@ public class ConfigurationMigrationTests
     }
 
     [Fact]
-    public void SyncLegacySurfaceSettings_UsesTheReleaseDefaults()
+    public void EmptyLegacyJsonMigratesToReleaseDefaults()
     {
-        var configuration = new Configuration();
-
-        ConfigurationMigration.SyncLegacySurfaceSettings(configuration);
+        var configuration = DeserializeAndMigrate("""{ "Version": 4 }""");
 
         Assert.Equal(DisplayMode.Overlay, configuration.TalkSettings.Mode);
         Assert.Equal(DisplayMode.Overlay, configuration.SubtitleSettings.Mode);
@@ -209,5 +257,6 @@ public class ConfigurationMigrationTests
         Assert.Equal(DisplayMode.Off, configuration.MapSettings.Mode);
         Assert.Equal(DisplayMode.Off, configuration.MenuSettings.Mode);
         Assert.Equal(StoryPagePolicy.All, configuration.StoryPages);
+        Assert.Equal(5, configuration.Version);
     }
 }

@@ -9,6 +9,7 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Text;
 using Lumina.Text.ReadOnly;
 using Sinophone.Data;
+using Sinophone.Display;
 using Sinophone.Handlers;
 
 namespace Sinophone.Tests;
@@ -557,7 +558,11 @@ public class SelectionCoverageTests
     [Fact]
     public void Configuration_DifficultySelectYesNoFollowsSelectionYesNoToggle()
     {
-        var config = new Configuration { ShowInSelectionDialogs = true, SelectionYesNo = true };
+        var config = new Configuration
+        {
+            SelectionSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+            SelectionYesNo = true,
+        };
         Assert.True(config.IsSelectionDialogEnabled("DifficultySelectYesNo"));
 
         config.SelectionYesNo = false;

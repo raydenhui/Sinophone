@@ -10,7 +10,8 @@ public class NativeUiPolicyTests
     [Fact]
     public void MasterSwitchGatesEveryComponent()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration { Enabled = true, NativeUiEnabled = false });
+        var configuration = new Configuration { Enabled = true, NativeUiEnabled = false };
+        configuration.TalkSettings.Mode = DisplayMode.NativePage;
 
         Assert.False(NativeUiPolicy.IsComponentEnabled(configuration, NativeComponent.Talk));
         Assert.Empty(NativeUiPolicy.EnabledRules(configuration));
@@ -19,20 +20,13 @@ public class NativeUiPolicyTests
     [Fact]
     public void TalkOwnsDefaultTalkAndAddonBelongsToSelection()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-            NativeSelection = true,
-            NativeNames = false,
-            NativeItems = false,
-            NativeActions = false,
-            NativeMap = false,
-            NativeBattleTalk = false,
-            NativeChatBubbles = false,
-            NativeMenus = false,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            SelectionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         var sheets = NativeUiPolicy.EnabledRules(configuration).Select(rule => rule.Sheet).ToHashSet();
 
@@ -45,13 +39,12 @@ public class NativeUiPolicyTests
     [Fact]
     public void SharedSheetIsServedWhenEitherOwnerIsOn()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeBattleTalk = false,
-            NativeChatBubbles = true,
-        });
+            ChatBubblesSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         var rule = NativeUiPolicy.RuleFor("NpcYell");
 
@@ -62,14 +55,13 @@ public class NativeUiPolicyTests
     [Fact]
     public void BilingualIsOnlyForShortNames()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeNames = true,
-            NativeBilingualNames = true,
-            NativeTalk = true,
-        });
+            NameplateSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         Assert.Equal(NativePageTextMode.Bilingual, NativeUiPolicy.RuleFor("ENpcResident")!.Mode(configuration));
         Assert.Equal(NativePageTextMode.Chinese, NativeUiPolicy.RuleFor("DefaultTalk")!.Mode(configuration));
@@ -90,14 +82,13 @@ public class NativeUiPolicyTests
     [Fact]
     public void BilingualIsOnlyForNameComponents()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-            NativeItems = true,
-        });
-        configuration.TalkSettings.ShowEnglish = true;
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+        };
 
         Assert.False(NativeUiPolicy.IsBilingual(configuration, NativeComponent.Talk));
         Assert.True(NativeUiPolicy.IsBilingual(configuration, NativeComponent.Items));
@@ -106,12 +97,12 @@ public class NativeUiPolicyTests
     [Fact]
     public void ClaimsNeedsTheHookToBeServing()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         NativeUiRuntime.Serving = false;
         Assert.False(NativeUiPolicy.Claims(configuration, NativeComponent.Talk));
@@ -132,13 +123,13 @@ public class NativeUiPolicyTests
     [Fact]
     public void ClaimsIsFalseForAComponentWhosePageWasNotServed()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-            NativeItems = true,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         NativeUiRuntime.Serving = true;
         NativeUiRuntime.SetServed([NativeComponent.Talk]);
@@ -178,12 +169,12 @@ public class NativeUiPolicyTests
     [Fact]
     public void ModeForUsesPageThenText()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         NativeUiRuntime.Serving = false;
         Assert.Equal(DisplayMode.InGameText, NativeUiPolicy.ModeFor(configuration, TranslationSurface.Talk));
@@ -389,12 +380,12 @@ public class NativeUiPolicyTests
     [Fact]
     public void TalkScriptRulesBindToTalkComponent()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         var rules = NativeUiPolicy.TalkScriptRules(configuration, ["quest/001/Example_00001"]);
 
@@ -408,12 +399,12 @@ public class NativeUiPolicyTests
     {
         string[] primary = ["DefaultTalk"];
         string[] fallback = ["quest/001/Example_00001"];
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         var rules = NativeUiPolicy.ScriptRules(configuration, primary.Concat(fallback));
 
@@ -424,12 +415,12 @@ public class NativeUiPolicyTests
     [Fact]
     public void TalkScriptRulesAreOffWhenTalkIsOff()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = false,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.Off },
+        };
 
         Assert.Empty(NativeUiPolicy.TalkScriptRules(configuration, ["quest/001/Example_00001"]));
     }
@@ -437,14 +428,14 @@ public class NativeUiPolicyTests
     [Fact]
     public void CustomScriptPagesFollowSelectionAndMenusWhenTalkIsOff()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = false,
-            NativeSelection = true,
-            NativeMenus = true,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            SelectionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            MenuSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         var rule = Assert.Single(NativeUiPolicy.ScriptRules(configuration, ["custom/000/Example_00001"]));
 
@@ -456,13 +447,13 @@ public class NativeUiPolicyTests
     [Fact]
     public void SelectionCoversTheSeparateMenuSheets()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeSelection = true,
-            NativeMenus = true,
-        });
+            SelectionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            MenuSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         var rules = NativeUiPolicy.EnabledRules(configuration).ToDictionary(rule => rule.Sheet);
 
@@ -498,20 +489,12 @@ public class NativeTalkPageCoverageTests
     [Fact]
     public void StoryPagesCoverEveryTalkSheetAndEveryScriptRoot()
     {
-        var configuration = TestConfiguration.Legacy(new Configuration
+        var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
-            NativeTalk = true,
-            NativeSelection = false,
-            NativeBattleTalk = false,
-            NativeChatBubbles = false,
-            NativeNames = false,
-            NativeItems = false,
-            NativeActions = false,
-            NativeMap = false,
-            NativeMenus = false,
-        });
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         Assert.Equal(StoryPagePolicy.All, configuration.StoryPages);
         Assert.All(

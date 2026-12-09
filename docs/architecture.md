@@ -84,9 +84,8 @@ src/Sinophone/
     SurfaceRegistry.cs    What each surface supports and which page component it owns.
     DisplayModeResolver.cs Picks Page, InGameText, Overlay, or Off.
     ComponentPresets.cs   The four presets, class-level mode changes, and Show English gating.
-    FirstRunProfiles.cs   Overlay, Native text, and Native story legacy/skip profiles.
     SetupWizardState.cs   State machine for the 5-step setup wizard (language, font choice, source, preset, summary).
-    ConfigurationMigration.cs Maps config version 4 fields to surface preferences.
+    ConfigurationMigration.cs Maps legacy v1–v4 fields (via JSON extension data) to v5 surface preferences.
   UI/
     UiTheme.cs            Shared colors, cards, alert banners, and sidebar navigation helpers.
     OverlayWindow.cs      The translation overlay.
@@ -332,10 +331,10 @@ saves the config:
 
 | Version | Change |
 | --- | --- |
-| 2 | Selection dialogs stop following `NativeTextMode`; the old value is kept. |
+| 2 | Selection dialogs stopped following `NativeTextMode` (upgraded during v5 migration). |
 | 3 | A dev build turns every component on once. |
-| 4 | Subtitles get their own `SubtitleNativeTextMode`, seeded from `NativeTextMode`. |
-| 5 | Per-surface booleans migrate to `SurfacePreference` modes, `StoryPages`, and `PageSensitiveSheets`. |
+| 4 | Subtitles got their own `SubtitleNativeTextMode`, seeded from `NativeTextMode` (upgraded during v5 migration). |
+| 5 | Legacy per-surface booleans migrate via `JsonExtensionData` to `SurfacePreference` modes, `StoryPages`, and `PageSensitiveSheets` and are never written back. |
 
 The font replacement's old single-path fields (`BuiltInFontEnabled`, `BuiltInFontPackPath`) are not
 versioned. `FontReplacementService.MigrateLegacySelection` imports the `.ttmp2` (or adopts the old
@@ -379,8 +378,8 @@ the last few lines.
 Compatible native mode (`InGameText`) always restores the caller's original text so other plugins
 and the game's chat log continue to read the original language (`TalkHandler.SharesTranslation`
 always returns `false`, `SelectionDialogHandler` restores on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
-`BattleTalkHandler` records lines in `ChatLogRestorer`). `NativeTextSharesTranslation` and
-`SelectionSharesTranslation` remain only as legacy configuration properties and have no UI toggle.
+`BattleTalkHandler` records lines in `ChatLogRestorer`). Legacy v1–v4 per-surface flags are read
+only once during v5 migration via JSON extension data and are never written back to disk.
 
 The game sometimes logs the text it was given: the chat log's Story tab logs NPC dialogue, and a yell
 bubble with the print-to-log flag logs the yell. Restoring the caller's values does not cover a line

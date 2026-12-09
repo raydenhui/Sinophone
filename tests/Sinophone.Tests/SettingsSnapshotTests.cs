@@ -105,19 +105,19 @@ public class SettingsSnapshotTests
     }
 
     [Theory]
-    [InlineData(nameof(Configuration.ShowItemName))]
-    [InlineData(nameof(Configuration.ItemNameNativeMode))]
-    [InlineData(nameof(Configuration.ShowOriginal))]
+    [InlineData(nameof(DisplayMode.Overlay))]
+    [InlineData(nameof(DisplayMode.InGameText))]
+    [InlineData(nameof(SurfacePreference.ShowEnglish))]
     public void Diff_RefreshesTheItemName_ForAnItemSetting(string setting)
     {
         var changes = Change(configuration =>
         {
             switch (setting)
             {
-                case nameof(Configuration.ShowItemName):
+                case nameof(DisplayMode.Overlay):
                     configuration.ItemNameSettings.Mode = DisplayMode.Overlay;
                     break;
-                case nameof(Configuration.ItemNameNativeMode):
+                case nameof(DisplayMode.InGameText):
                     configuration.ItemNameSettings.Mode = DisplayMode.InGameText;
                     break;
                 default:
@@ -131,20 +131,19 @@ public class SettingsSnapshotTests
     }
 
     [Theory]
-    [InlineData(nameof(Configuration.NativeTextMode))]
-    [InlineData(nameof(Configuration.SubtitleNativeTextMode))]
+    [InlineData(nameof(Configuration.TalkSettings))]
+    [InlineData(nameof(Configuration.SubtitleSettings))]
     public void Diff_ReportsANativeTextModeChange(string setting)
     {
         var changes = Change(configuration =>
         {
-            if (setting == nameof(Configuration.SubtitleNativeTextMode))
+            if (setting == nameof(Configuration.SubtitleSettings))
                 configuration.SubtitleSettings.Mode = DisplayMode.InGameText;
             else
                 configuration.TalkSettings.Mode = DisplayMode.InGameText;
         });
 
         Assert.True(changes.NativeTextModeChanged);
-        Assert.False(changes.SharesTranslationChanged);
     }
 
     [Fact]
@@ -252,14 +251,6 @@ public class SettingsSnapshotTests
     }
 
     [Fact]
-    public void Diff_ReportsASharedTranslationChange()
-    {
-        var changes = Change(configuration => configuration.NativeTextSharesTranslation = true);
-
-        Assert.True(changes.SharesTranslationChanged);
-    }
-
-    [Fact]
     public void Diff_ReportsAChatBubbleChange()
     {
         var changes = Change(configuration => configuration.ChatBubblesSettings.Mode = DisplayMode.InGameText);
@@ -268,20 +259,19 @@ public class SettingsSnapshotTests
     }
 
     [Theory]
-    [InlineData(nameof(Configuration.ShowInSelectionDialogs))]
+    [InlineData(nameof(Configuration.SelectionSettings))]
     [InlineData(nameof(Configuration.SelectionYesNo))]
     [InlineData(nameof(Configuration.SelectionString))]
     [InlineData(nameof(Configuration.SelectionIconString))]
     [InlineData(nameof(Configuration.SelectionOk))]
     [InlineData(nameof(Configuration.SelectionCutScene))]
-    [InlineData(nameof(Configuration.SelectionSharesTranslation))]
     public void Diff_ReportsASelectionDialogChange(string setting)
     {
         var changes = Change(configuration =>
         {
             switch (setting)
             {
-                case nameof(Configuration.ShowInSelectionDialogs):
+                case nameof(Configuration.SelectionSettings):
                     configuration.SelectionSettings.Mode = DisplayMode.InGameText;
                     break;
                 case nameof(Configuration.SelectionYesNo):
@@ -296,11 +286,8 @@ public class SettingsSnapshotTests
                 case nameof(Configuration.SelectionOk):
                     configuration.SelectionOk = false;
                     break;
-                case nameof(Configuration.SelectionCutScene):
-                    configuration.SelectionCutScene = false;
-                    break;
                 default:
-                    configuration.SelectionSharesTranslation = true;
+                    configuration.SelectionCutScene = false;
                     break;
             }
         });

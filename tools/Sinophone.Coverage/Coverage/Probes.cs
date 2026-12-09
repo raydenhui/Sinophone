@@ -45,13 +45,13 @@ internal sealed class Probes
     /// <summary>Every component switch on: this measures translation, not the settings.</summary>
     public static Configuration Configuration => new()
     {
-        ShowInTalk = true,
-        ShowInTalkSubtitle = true,
-        ShowInChatBubbles = true,
-        ShowInBattleTalk = true,
-        ShowInSelectionDialogs = true,
-        ShowTargetName = true,
-        ShowItemName = true,
+        TalkSettings = new() { Mode = Sinophone.Display.DisplayMode.InGameText },
+        SubtitleSettings = new() { Mode = Sinophone.Display.DisplayMode.InGameText },
+        ChatBubblesSettings = new() { Mode = Sinophone.Display.DisplayMode.InGameText },
+        BattleTalkSettings = new() { Mode = Sinophone.Display.DisplayMode.InGameText },
+        SelectionSettings = new() { Mode = Sinophone.Display.DisplayMode.InGameText },
+        NameplateSettings = new() { Mode = Sinophone.Display.DisplayMode.InGameText, ShowEnglish = true },
+        ItemNameSettings = new() { Mode = Sinophone.Display.DisplayMode.InGameText, ShowEnglish = true },
         ShowSpeakerName = true,
     };
 

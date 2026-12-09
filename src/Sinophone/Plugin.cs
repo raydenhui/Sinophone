@@ -122,7 +122,9 @@ public sealed class Plugin : IDalamudPlugin
 
     public Plugin()
     {
-        _configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        var loadedConfiguration = PluginInterface.GetPluginConfig() as Configuration;
+        var isNewConfig = loadedConfiguration is null;
+        _configuration = loadedConfiguration ?? new Configuration();
         _interfaceText = new InterfaceText(_configuration, () => PluginInterface.UiLanguage);
         _configuration.CustomFontPath ??= string.Empty;
         _configuration.BuiltInFontPackPath ??= string.Empty;
@@ -139,41 +141,19 @@ public sealed class Plugin : IDalamudPlugin
 
         _log = new PluginLog(Log, _configuration, LogCategory.Plugin);
 
-        // Each step tests the version the config was saved with. The dev all-on step runs
-        // last: it used to run first and set Version 3, which skipped the v2 and v4 steps.
         var savedVersion = _configuration.Version;
-
-        if (savedVersion < 2)
-        {
-            // Selection dialogs used to be tied to the Talk native text switch.
-            // Keep them on for anyone who already had native text enabled.
-            _configuration.ShowInSelectionDialogs = _configuration.NativeTextMode;
-            _configuration.Version = 2;
-            PluginInterface.SavePluginConfig(_configuration);
-            _log.Debug("Migrated configuration to version 2; selection dialogs: {Enabled}.",
-                _configuration.ShowInSelectionDialogs);
-        }
-
-        if (savedVersion < 4)
-        {
-            // Subtitles used to share Talk's NativeTextMode switch. Preserve that choice once.
-            _configuration.SubtitleNativeTextMode = _configuration.NativeTextMode;
-            _configuration.Version = 4;
-            PluginInterface.SavePluginConfig(_configuration);
-        }
-
-        if (savedVersion < 5)
+        if (!isNewConfig && savedVersion < 5)
         {
             ConfigurationMigration.MigrateToV5(_configuration);
             PluginInterface.SavePluginConfig(_configuration);
-            _log.Debug("Migrated configuration to version 5; story pages: {StoryPages}.", _configuration.StoryPages);
+            _log.Debug("Migrated configuration from version {OldVersion} to version 5.", savedVersion);
         }
 
-        if (PluginInterface.IsDev && savedVersion < 3)
+        if (PluginInterface.IsDev && (isNewConfig || savedVersion < 3))
         {
             // A dev load turns every component on once. Release configs keep the off defaults,
             // and a component turned off afterwards stays off because this runs once. It runs
-            // after the migrations so the surface preferences it sets are not recomputed.
+            // after any v1-v4 migration so the surface preferences it sets are not recomputed.
             _configuration.EnableEveryComponent();
             PluginInterface.SavePluginConfig(_configuration);
             _log.Debug("Dev build: every component is on.");
@@ -1216,13 +1196,6 @@ public sealed class Plugin : IDalamudPlugin
                 _configuration.SurfaceSettingsFor(TranslationSurface.ChatBubbles).Mode,
                 _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).Mode,
                 _configuration.SurfaceSettingsFor(TranslationSurface.Items).Mode);
-        }
-
-        if (changes.SharesTranslationChanged)
-        {
-            // Lines laid out under the old choice must not be rewritten under the new one.
-            _chatLogRestorer.Clear();
-            _log.Debug("Native text sharing changed; the chat log history was cleared.");
         }
 
         if (changes.NativeTextModeChanged || changes.PluginDisabled)

@@ -16,13 +16,10 @@ namespace Sinophone.IntegrationTests;
 [Collection("NativeUiRuntime")]
 public class ChatBubbleHandlerTests
 {
-    private static readonly Configuration Enabled = Legacy(new Configuration { ShowInChatBubbles = true });
-
-    private static Configuration Legacy(Configuration configuration)
+    private static readonly Configuration Enabled = new()
     {
-        ConfigurationMigration.SyncLegacySurfaceSettings(configuration);
-        return configuration;
-    }
+        ChatBubblesSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+    };
 
     private static (string English, string Chinese) FirstDialogue()
     {
@@ -48,7 +45,7 @@ public class ChatBubbleHandlerTests
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var (english, _) = FirstDialogue();
 
-        Assert.Null(ChatBubbleHandler.Resolve(store, Legacy(new Configuration()), english));
+        Assert.Null(ChatBubbleHandler.Resolve(store, new Configuration(), english));
     }
 
     [Fact]
@@ -56,12 +53,11 @@ public class ChatBubbleHandlerTests
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var (english, _) = FirstDialogue();
-        var configuration = Legacy(new Configuration
+        var configuration = new Configuration
         {
             NativeUiEnabled = true,
-            NativeChatBubbles = true,
-            ShowInChatBubbles = true,
-        });
+            ChatBubblesSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         NativeUiRuntime.Serving = true;
         NativeUiRuntime.SetServed([NativeComponent.ChatBubbles]);
@@ -81,7 +77,11 @@ public class ChatBubbleHandlerTests
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var (english, _) = FirstDialogue();
-        var configuration = Legacy(new Configuration { ShowInChatBubbles = true, Enabled = false });
+        var configuration = new Configuration
+        {
+            ChatBubblesSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+            Enabled = false,
+        };
 
         Assert.Null(ChatBubbleHandler.Resolve(store, configuration, english));
     }

@@ -15,19 +15,25 @@ public class ConfigurationTests
         // Off by default: loading both variants doubles load time for a few lines.
         Assert.False(config.UseFallbackVariant);
         Assert.True(config.DownloadBothVariants);
-        Assert.True(config.ShowInTalk);
-        Assert.True(config.ShowInTalkSubtitle);
-        Assert.False(config.NativeTextMode);
+        Assert.Equal(DisplayMode.Overlay, config.TalkSettings.Mode);
+        Assert.Equal(DisplayMode.Overlay, config.SubtitleSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.SelectionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.BattleTalkSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.ChatBubblesSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.NameplateSettings.Mode);
+        Assert.True(config.NameplateSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.ItemNameSettings.Mode);
+        Assert.True(config.ItemNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.ActionSettings.Mode);
+        Assert.True(config.ActionSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.ActionDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.MapSettings.Mode);
+        Assert.True(config.MapSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.MenuSettings.Mode);
         Assert.True(config.ShowSpeakerName);
         Assert.Equal(new System.Numerics.Vector4(1f, 0.84f, 0.35f, 1f), config.SpeakerNameColor);
         Assert.Equal(new System.Numerics.Vector4(1f, 1f, 1f, 1f), config.TranslatedTextColor);
         Assert.Equal(new System.Numerics.Vector4(0.72f, 0.76f, 0.82f, 1f), config.OriginalTextColor);
-        Assert.False(config.ShowTargetName);
-        Assert.True(config.TargetNameShowEnglish);
-        Assert.False(config.ShowItemName);
-        // Native item names need a font mod, so the overlay is the default mode.
-        Assert.False(config.ItemNameNativeMode);
-        Assert.False(config.ShowInSelectionDialogs);
         Assert.True(config.SelectionYesNo);
         Assert.True(config.SelectionString);
         Assert.True(config.SelectionIconString);
@@ -35,7 +41,6 @@ public class ConfigurationTests
         Assert.True(config.SelectionCutScene);
         Assert.True(config.TalkUseGlobalAppearance);
         Assert.True(config.ItemNameUseGlobalAppearance);
-        Assert.True(config.ShowOriginal);
         Assert.True(config.HideWhenNoTranslation);
         Assert.True(config.LockOverlay);
         Assert.True(config.Clickthrough);
@@ -52,8 +57,8 @@ public class ConfigurationTests
         Assert.False(config.HasTraditionalData);
         Assert.Equal(StoryPagePolicy.All, config.StoryPages);
         Assert.False(config.PageSensitiveSheets);
+        Assert.False(config.NativeUiEnabled);
         Assert.False(config.FirstRunCompleted);
-        Assert.Equal(DisplayMode.Auto, config.TalkSettings.Mode);
     }
 
     [Fact]
@@ -64,21 +69,11 @@ public class ConfigurationTests
         config.EnableEveryComponent();
 
         Assert.True(config.Enabled);
-        Assert.True(config.ShowInTalk);
-        Assert.True(config.ShowInTalkSubtitle);
-        Assert.True(config.ShowInChatBubbles);
-        Assert.True(config.ShowInBattleTalk);
-        Assert.True(config.ShowInSelectionDialogs);
-        Assert.True(config.ShowTargetName);
-        Assert.True(config.ShowItemName);
         Assert.True(config.NativeUiEnabled);
-        Assert.True(config.NativeTalk);
-        Assert.True(config.NativeNames);
-        Assert.True(config.NativeItems);
         Assert.Equal(StoryPagePolicy.All, config.StoryPages);
         Assert.True(config.PageSensitiveSheets);
-        Assert.Equal(DisplayMode.NativePage, config.TalkSettings.Mode);
-        Assert.Equal(DisplayMode.NativePage, config.MenuSettings.Mode);
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+            Assert.Equal(DisplayMode.NativePage, config.SurfaceSettingsFor(surface).Mode);
     }
 
     [Fact]
@@ -99,15 +94,15 @@ public class ConfigurationTests
     }
 
     [Fact]
-    public void Version_StartsAtTwo()
-        => Assert.Equal(2, new Configuration().Version);
+    public void Version_StartsAtFive()
+        => Assert.Equal(5, new Configuration().Version);
 
     [Fact]
     public void SelectionDialog_DefaultsOff_AndEveryDialogTypeIsOn()
     {
         var config = new Configuration();
 
-        Assert.False(config.ShowInSelectionDialogs);
+        Assert.Equal(DisplayMode.Off, config.SelectionSettings.Mode);
         Assert.True(config.IsSelectionDialogEnabled("SelectYesno"));
         Assert.True(config.IsSelectionDialogEnabled("SelectString"));
         Assert.True(config.IsSelectionDialogEnabled("SelectIconString"));

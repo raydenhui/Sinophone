@@ -1,31 +1,127 @@
+using Newtonsoft.Json.Linq;
+
 namespace Sinophone.Display;
 
-/// <summary>Maps the old per-surface booleans to the new surface preferences once.</summary>
+/// <summary>Maps legacy v1–v4 per-surface booleans to v5 <see cref="SurfacePreference"/> modes once.</summary>
 internal static class ConfigurationMigration
 {
     public static void MigrateToV5(Configuration configuration)
     {
-        SyncLegacySurfaceSettings(configuration);
-        configuration.Version = 5;
-    }
+        var legacy = configuration.LegacyProperties;
+        var nativeTextMode = ReadBool(legacy, "NativeTextMode", false);
+        var showInSelectionDialogs = configuration.Version < 2
+            ? nativeTextMode
+            : ReadBool(legacy, "ShowInSelectionDialogs", false);
+        var subtitleNativeTextMode = configuration.Version < 4
+            ? nativeTextMode
+            : ReadBool(legacy, "SubtitleNativeTextMode", false);
 
-    /// <summary>
-    /// Keeps the new surface preferences in step with the old controls until the settings UI
-    /// is replaced. The old controls are still the only UI in this slice.
-    /// </summary>
-    public static void SyncLegacySurfaceSettings(Configuration configuration)
-    {
-        configuration.TalkSettings = Talk(configuration);
-        configuration.SubtitleSettings = Subtitle(configuration);
-        configuration.SelectionSettings = Selection(configuration);
-        configuration.BattleTalkSettings = BattleTalk(configuration);
-        configuration.ChatBubblesSettings = ChatBubbles(configuration);
-        configuration.NameplateSettings = Nameplates(configuration);
-        configuration.ItemNameSettings = ItemName(configuration);
-        configuration.ActionSettings = Actions(configuration);
-        configuration.ActionDescriptionSettings = new SurfacePreference { Mode = configuration.ActionSettings.Mode };
-        configuration.MapSettings = Map(configuration);
-        configuration.MenuSettings = Menus(configuration);
+        var nativeUiEnabled = configuration.NativeUiEnabled;
+        var showInTalk = ReadBool(legacy, "ShowInTalk", true);
+        var showInTalkSubtitle = ReadBool(legacy, "ShowInTalkSubtitle", true);
+        var showInBattleTalk = ReadBool(legacy, "ShowInBattleTalk", false);
+        var showInChatBubbles = ReadBool(legacy, "ShowInChatBubbles", false);
+        var showTargetName = ReadBool(legacy, "ShowTargetName", false);
+        var showItemName = ReadBool(legacy, "ShowItemName", false);
+        var itemNameNativeMode = ReadBool(legacy, "ItemNameNativeMode", false);
+
+        var nativeTalk = ReadBool(legacy, "NativeTalk", true);
+        var nativeSelection = ReadBool(legacy, "NativeSelection", true);
+        var nativeBattleTalk = ReadBool(legacy, "NativeBattleTalk", true);
+        var nativeChatBubbles = ReadBool(legacy, "NativeChatBubbles", false);
+        var nativeNames = ReadBool(legacy, "NativeNames", true);
+        var nativeItems = ReadBool(legacy, "NativeItems", true);
+        var nativeActions = ReadBool(legacy, "NativeActions", true);
+        var nativeMap = ReadBool(legacy, "NativeMap", true);
+        var nativeMenus = ReadBool(legacy, "NativeMenus", false);
+
+        configuration.TalkSettings = new()
+        {
+            Mode = nativeUiEnabled && nativeTalk
+                ? DisplayMode.NativePage
+                : !showInTalk
+                    ? DisplayMode.Off
+                    : nativeTextMode
+                        ? DisplayMode.InGameText
+                        : DisplayMode.Overlay,
+        };
+
+        configuration.SubtitleSettings = new()
+        {
+            Mode = !showInTalkSubtitle
+                ? DisplayMode.Off
+                : subtitleNativeTextMode
+                    ? DisplayMode.InGameText
+                    : DisplayMode.Overlay,
+        };
+
+        configuration.SelectionSettings = new()
+        {
+            Mode = nativeUiEnabled && nativeSelection
+                ? DisplayMode.NativePage
+                : showInSelectionDialogs
+                    ? DisplayMode.InGameText
+                    : DisplayMode.Off,
+        };
+
+        configuration.BattleTalkSettings = new()
+        {
+            Mode = nativeUiEnabled && nativeBattleTalk
+                ? DisplayMode.NativePage
+                : showInBattleTalk
+                    ? DisplayMode.InGameText
+                    : DisplayMode.Off,
+        };
+
+        configuration.ChatBubblesSettings = new()
+        {
+            Mode = nativeUiEnabled && nativeChatBubbles
+                ? DisplayMode.NativePage
+                : showInChatBubbles
+                    ? DisplayMode.InGameText
+                    : DisplayMode.Off,
+        };
+
+        configuration.NameplateSettings = new()
+        {
+            Mode = nativeUiEnabled && nativeNames
+                ? DisplayMode.NativePage
+                : showTargetName
+                    ? DisplayMode.InGameText
+                    : DisplayMode.Off,
+            ShowEnglish = ReadBool(legacy, "TargetNameShowEnglish", true),
+        };
+
+        configuration.ItemNameSettings = new()
+        {
+            Mode = nativeUiEnabled && nativeItems
+                ? DisplayMode.NativePage
+                : itemNameNativeMode
+                    ? DisplayMode.InGameText
+                    : showItemName
+                        ? DisplayMode.Overlay
+                        : DisplayMode.Off,
+            ShowEnglish = ReadBool(legacy, "ShowOriginal", true),
+        };
+
+        configuration.ActionSettings = new()
+        {
+            Mode = nativeUiEnabled && nativeActions ? DisplayMode.NativePage : DisplayMode.Off,
+            ShowEnglish = ReadBool(legacy, "NativeBilingualActions", true),
+        };
+
+        configuration.ActionDescriptionSettings = new() { Mode = configuration.ActionSettings.Mode };
+
+        configuration.MapSettings = new()
+        {
+            Mode = nativeUiEnabled && nativeMap ? DisplayMode.NativePage : DisplayMode.Off,
+            ShowEnglish = ReadBool(legacy, "NativeBilingualMap", true),
+        };
+
+        configuration.MenuSettings = new()
+        {
+            Mode = nativeUiEnabled && nativeMenus ? DisplayMode.NativePage : DisplayMode.Off,
+        };
 
         // Any story surface can own the story-page policy. A config that never used pages
         // keeps the current value, which is All for a first release.
@@ -43,101 +139,20 @@ internal static class ConfigurationMigration
             || configuration.ActionSettings.Mode == DisplayMode.NativePage
             || configuration.MapSettings.Mode == DisplayMode.NativePage
             || configuration.MenuSettings.Mode == DisplayMode.NativePage;
+
+        configuration.LegacyProperties = null;
+        configuration.Version = 5;
     }
 
-    private static SurfacePreference Talk(Configuration c)
-        => new()
+    private static bool ReadBool(Dictionary<string, JToken>? legacy, string name, bool defaultValue)
+    {
+        if (legacy is not null
+            && legacy.TryGetValue(name, out var token)
+            && token.Type == JTokenType.Boolean)
         {
-            Mode = c.NativeUiEnabled && c.NativeTalk
-                ? DisplayMode.NativePage
-                : !c.ShowInTalk
-                    ? DisplayMode.Off
-                    : c.NativeTextMode
-                        ? DisplayMode.InGameText
-                        : DisplayMode.Overlay,
-        };
+            return token.Value<bool>();
+        }
 
-    private static SurfacePreference Subtitle(Configuration c)
-        => new()
-        {
-            Mode = !c.ShowInTalkSubtitle
-                ? DisplayMode.Off
-                : c.SubtitleNativeTextMode
-                    ? DisplayMode.InGameText
-                    : DisplayMode.Overlay,
-        };
-
-    private static SurfacePreference Selection(Configuration c)
-        => new()
-        {
-            Mode = c.NativeUiEnabled && c.NativeSelection
-                ? DisplayMode.NativePage
-                : c.ShowInSelectionDialogs
-                    ? DisplayMode.InGameText
-                    : DisplayMode.Off,
-        };
-
-    private static SurfacePreference BattleTalk(Configuration c)
-        => new()
-        {
-            Mode = c.NativeUiEnabled && c.NativeBattleTalk
-                ? DisplayMode.NativePage
-                : c.ShowInBattleTalk
-                    ? DisplayMode.InGameText
-                    : DisplayMode.Off,
-        };
-
-    private static SurfacePreference ChatBubbles(Configuration c)
-        => new()
-        {
-            Mode = c.NativeUiEnabled && c.NativeChatBubbles
-                ? DisplayMode.NativePage
-                : c.ShowInChatBubbles
-                    ? DisplayMode.InGameText
-                    : DisplayMode.Off,
-        };
-
-    private static SurfacePreference Nameplates(Configuration c)
-        => new()
-        {
-            Mode = c.NativeUiEnabled && c.NativeNames
-                ? DisplayMode.NativePage
-                : c.ShowTargetName
-                    ? DisplayMode.InGameText
-                    : DisplayMode.Off,
-            ShowEnglish = c.TargetNameShowEnglish,
-        };
-
-    private static SurfacePreference ItemName(Configuration c)
-        => new()
-        {
-            Mode = c.NativeUiEnabled && c.NativeItems
-                ? DisplayMode.NativePage
-                : c.ItemNameNativeMode
-                    ? DisplayMode.InGameText
-                    : c.ShowItemName
-                        ? DisplayMode.Overlay
-                        : DisplayMode.Off,
-            ShowEnglish = c.ShowOriginal,
-        };
-
-    private static SurfacePreference Actions(Configuration c)
-        => new()
-        {
-            Mode = c.NativeUiEnabled && c.NativeActions ? DisplayMode.NativePage : DisplayMode.Off,
-            ShowEnglish = c.NativeBilingualActions,
-        };
-
-    private static SurfacePreference Map(Configuration c)
-        => new()
-        {
-            Mode = c.NativeUiEnabled && c.NativeMap ? DisplayMode.NativePage : DisplayMode.Off,
-            ShowEnglish = c.NativeBilingualMap,
-        };
-
-    private static SurfacePreference Menus(Configuration c)
-        => new()
-        {
-            Mode = c.NativeUiEnabled && c.NativeMenus ? DisplayMode.NativePage : DisplayMode.Off,
-        };
+        return defaultValue;
+    }
 }

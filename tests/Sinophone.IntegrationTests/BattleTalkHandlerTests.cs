@@ -18,13 +18,10 @@ namespace Sinophone.IntegrationTests;
 [Collection("NativeUiRuntime")]
 public class BattleTalkHandlerTests
 {
-    private static readonly Configuration Enabled = Legacy(new Configuration { ShowInBattleTalk = true });
-
-    private static Configuration Legacy(Configuration configuration)
+    private static readonly Configuration Enabled = new()
     {
-        ConfigurationMigration.SyncLegacySurfaceSettings(configuration);
-        return configuration;
-    }
+        BattleTalkSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+    };
 
     private static FixtureData.FixtureRow Row(string sheet)
         => FixtureData.Current.Rows.First(r => r.Sheet == sheet);
@@ -132,19 +129,18 @@ public class BattleTalkHandlerTests
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var row = Row("NpcYell");
 
-        Assert.Null(BattleTalkHandler.Resolve(store, Legacy(new Configuration()), row.English, null));
+        Assert.Null(BattleTalkHandler.Resolve(store, new Configuration(), row.English, null));
     }
 
     [Fact]
     public void Resolve_ReturnsNull_WhenAPageOwnsBattleTalk()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
-        var configuration = Legacy(new Configuration
+        var configuration = new Configuration
         {
             NativeUiEnabled = true,
-            NativeBattleTalk = true,
-            ShowInBattleTalk = true,
-        });
+            BattleTalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
 
         NativeUiRuntime.Serving = true;
         NativeUiRuntime.SetServed([NativeComponent.BattleTalk]);
@@ -199,7 +195,11 @@ public class BattleTalkHandlerTests
     public void Resolve_LeavesTheNameOff_WhenTheSpeakerNameSettingIsOff()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
-        var configuration = Legacy(new Configuration { ShowInBattleTalk = true, ShowSpeakerName = false });
+        var configuration = new Configuration
+        {
+            BattleTalkSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+            ShowSpeakerName = false,
+        };
 
         var content = BattleTalkHandler.Resolve(store, configuration, Row("NpcYell").English, "Chocobokeep");
 

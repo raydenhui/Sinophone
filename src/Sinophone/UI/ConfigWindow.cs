@@ -975,48 +975,25 @@ public sealed partial class ConfigWindow : Window
         _configuration.DownloadBothVariants = defaults.DownloadBothVariants;
         _configuration.StoryPages = defaults.StoryPages;
         _configuration.PageSensitiveSheets = defaults.PageSensitiveSheets;
+        _configuration.PageAllSheets = defaults.PageAllSheets;
         _configuration.NativeUiEnabled = defaults.NativeUiEnabled;
-        _configuration.NativeTalk = defaults.NativeTalk;
-        _configuration.NativeSelection = defaults.NativeSelection;
-        _configuration.NativeBattleTalk = defaults.NativeBattleTalk;
-        _configuration.NativeChatBubbles = defaults.NativeChatBubbles;
-        _configuration.NativeNames = defaults.NativeNames;
-        _configuration.NativeItems = defaults.NativeItems;
-        _configuration.NativeActions = defaults.NativeActions;
-        _configuration.NativeMap = defaults.NativeMap;
-        _configuration.NativeMenus = defaults.NativeMenus;
-        _configuration.NativeBilingualNames = defaults.NativeBilingualNames;
-        _configuration.NativeBilingualItems = defaults.NativeBilingualItems;
-        _configuration.NativeBilingualActions = defaults.NativeBilingualActions;
-        _configuration.NativeBilingualMap = defaults.NativeBilingualMap;
-        _configuration.ShowInTalk = defaults.ShowInTalk;
-        _configuration.ShowInTalkSubtitle = defaults.ShowInTalkSubtitle;
-        _configuration.ShowInChatBubbles = defaults.ShowInChatBubbles;
-        _configuration.ShowInBattleTalk = defaults.ShowInBattleTalk;
-        _configuration.NativeTextMode = defaults.NativeTextMode;
-        _configuration.SubtitleNativeTextMode = defaults.SubtitleNativeTextMode;
-        _configuration.NativeTextSharesTranslation = defaults.NativeTextSharesTranslation;
         _configuration.ShowSpeakerName = defaults.ShowSpeakerName;
         _configuration.SpeakerNameColor = defaults.SpeakerNameColor;
         _configuration.TranslatedTextColor = defaults.TranslatedTextColor;
         _configuration.OriginalTextColor = defaults.OriginalTextColor;
-        _configuration.ShowTargetName = defaults.ShowTargetName;
-        _configuration.TargetNameShowEnglish = defaults.TargetNameShowEnglish;
-        _configuration.ShowItemName = defaults.ShowItemName;
-        _configuration.ItemNameNativeMode = defaults.ItemNameNativeMode;
-        _configuration.ShowInSelectionDialogs = defaults.ShowInSelectionDialogs;
         _configuration.SelectionYesNo = defaults.SelectionYesNo;
         _configuration.SelectionString = defaults.SelectionString;
         _configuration.SelectionIconString = defaults.SelectionIconString;
         _configuration.SelectionOk = defaults.SelectionOk;
         _configuration.SelectionCutScene = defaults.SelectionCutScene;
-        _configuration.SelectionSharesTranslation = defaults.SelectionSharesTranslation;
-        _configuration.ShowOriginal = defaults.ShowOriginal;
 
-        // Rebuild the per-surface preferences from the legacy defaults. Using
-        // SurfacePreference's own defaults would leave every surface on Auto, which
-        // resolves to native text when no page is serving.
-        ConfigurationMigration.SyncLegacySurfaceSettings(_configuration);
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+        {
+            var source = defaults.SurfaceSettingsFor(surface);
+            var target = _configuration.SurfaceSettingsFor(surface);
+            target.Mode = source.Mode;
+            target.ShowEnglish = source.ShowEnglish;
+        }
         _configuration.HideWhenNoTranslation = defaults.HideWhenNoTranslation;
         _configuration.LockOverlay = defaults.LockOverlay;
         _configuration.Clickthrough = defaults.Clickthrough;

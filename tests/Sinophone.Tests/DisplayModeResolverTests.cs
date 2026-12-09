@@ -8,6 +8,7 @@ public class DisplayModeResolverTests
     {
         StoryPages = StoryPagePolicy.All,
         TalkSettings = new SurfacePreference { Mode = DisplayMode.Auto },
+        ChatBubblesSettings = new SurfacePreference { Mode = DisplayMode.Auto },
     };
 
     private static Configuration Compatibility => new()
@@ -43,6 +44,7 @@ public class DisplayModeResolverTests
     public void AutoStoryPolicyFollowsAutomationDetection()
     {
         var configuration = new Configuration { StoryPages = StoryPagePolicy.Auto };
+        configuration.TalkSettings.Mode = DisplayMode.Auto;
 
         Assert.Equal(
             DisplayMode.NativePage,
@@ -56,6 +58,7 @@ public class DisplayModeResolverTests
     public void SensitiveSurfaceNeedsTheAdvancedPageSwitch()
     {
         var compatibility = new Configuration { StoryPages = StoryPagePolicy.None };
+        compatibility.SelectionSettings.Mode = DisplayMode.Auto;
 
         Assert.Equal(DisplayMode.InGameText, Resolve(compatibility, TranslationSurface.Selection, pageServed: true).Mode);
         Assert.Equal(DisplayMode.NativePage, Resolve(compatibility, TranslationSurface.Selection, pageServed: true, sensitivePages: true).Mode);
@@ -103,9 +106,12 @@ public class DisplayModeResolverTests
     public void StoryPagesCoverBattleTalkWithoutTheSensitiveSwitch()
     {
         var configuration = new Configuration { StoryPages = StoryPagePolicy.All };
+        configuration.BattleTalkSettings.Mode = DisplayMode.Auto;
 
         Assert.Equal(DisplayMode.NativePage, Resolve(configuration, TranslationSurface.BattleTalk, pageServed: true).Mode);
-        Assert.Equal(DisplayMode.InGameText, Resolve(new Configuration { StoryPages = StoryPagePolicy.None }, TranslationSurface.BattleTalk, pageServed: true).Mode);
+        var compatibility = new Configuration { StoryPages = StoryPagePolicy.None };
+        compatibility.BattleTalkSettings.Mode = DisplayMode.Auto;
+        Assert.Equal(DisplayMode.InGameText, Resolve(compatibility, TranslationSurface.BattleTalk, pageServed: true).Mode);
     }
 
     [Fact]
