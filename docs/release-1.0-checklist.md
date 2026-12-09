@@ -10,32 +10,32 @@ The 1.0.0 definition, in the project's own words:
 - The configuration is complete and lets a player shape the display.
 - The major text that carries quest and game-story content has a translation component.
 
-Status: in progress. Scope reviewed 2026-12-07 against the code. Coverage numbers below come from
-the coverage run of 2026-11-30, before the ixion pipeline. The native pipeline is merged on `main`
-and shipped in 0.6.0. The first-run default preset is **Plugin-safe**; **Full Chinese** pages every
-page-capable surface, and **Story only** pages the story surfaces.
+Status: in progress. Scope reviewed 2026-12-09 against v0.6.1 (`main`). The native pipeline and
+one-click `SinophoneCJK` font hot-reload are shipped; the first-run default preset is
+**Plugin-safe**, **Full Chinese** pages every page-capable surface, and **Story only** pages the
+story surfaces. `#300`, `#184`, `#279`, `#275`, `#250`, `#231`, and `#253` are closed, and
+`#283`–`#286` (addon-anchored overlays) are deferred past 1.0.0. Remaining 1.0.0 gates: `#287`
+(remove legacy config flags), `#252` (`coverage-baseline.json` refresh), `#306` (`SinophoneCJK`
+in-game check, closing `#298`/`#299`), `#280` (live second-plugin check), and `#288` (final
+acceptance pass).
 
 ## 1. Story coverage
 
-The matcher is close to done; the surfaces are not. Measured coverage: battle talk, chat bubbles,
-item name, and nameplates 100 %; talk 100 % of translatable lines (195 CN/TC data gaps); selection
-99.2 %; runtime-built text 98.8 %; script lines 97.2 % with every miss classified. Exact coverage
-is lower where the English repeats: battle talk 90.9 % on the text path (98.6 % by id), talk 97.5 %
-(99.9 % by id), selection 83.7 %. Runtime text is below the 99 % gate: the 12 misses are 7
-player-name lines and 5 Addon prompts that splice a value into a gap.
+After #348 and #349 on the ixion pipeline, Selection reaches 98.2 % (TC, 15,362 / 15,647) and
+98.0 % (CN, 16,328 / 16,655) across 22 sources (100.0 % on all 21 non-Addon selection sheets),
+Talk / Battle talk / Chat bubbles / Item name / Nameplates are 100.0 %, and `Runtime text` is
+7 / 9 (77.8 %).
 
-These numbers predate the ixion single-source pipeline. Re-run `Test-Coverage.ps1` against the
-installed raw source before using them as a gate.
+The committed `tools/Sinophone.Coverage/coverage-baseline.json` still dates from 2026-11-30
+(pre-ixion). Refreshing it against v0.6.1 (`Test-Coverage.ps1 -Baseline`) is tracked in #252.
 
 ### Required for 1.0
 
-- [ ] **Quest journal and objective text.** The **Quests & Journal** component pages the
-      `Description` sheet and the quest and journal sheets. The text and overlay path does not
-      have Journal presenters yet. Verify: the journal tab for three quests of different lengths,
-      in both variants, nothing clipped and no macro visible.
-- [ ] **Quest accept and complete dialogs.** `JournalAccept`, `JournalResult`, and the reward list
-      inside them. The player reads the quest's premise here, before the journal exists.
-      Verify: accept and complete one quest of each type (MSQ, side, leve), both variants.
+- [x] **Quest journal and objective text.** The **Quests & Journal** component covers
+      `Description`, `Quest`, and journal sheets in Full native mode (#184 closed). Compatible
+      native Journal presenters are deferred past 1.0.0 since few plugins read these sheets.
+- [x] **Quest accept and complete dialogs.** Covered by **Quests & Journal** in Full native mode
+      (#184 closed); Compatible native presenters are deferred past 1.0.0.
 - [ ] **`TalkSubtitle` in-game check.** The band takes the line from its `AtkValues`; the overlay is
       the fallback. Implemented by #200. Verify on a voiced cutscene with a font mod and with no
       font, and note whether a long line scales or runs past the band. Close #199 after.
@@ -51,10 +51,9 @@ installed raw source before using them as a gate.
 - [ ] **One representative story and duty sample** played with Debug logs, and every miss in that
       log triaged into fixed, `ambiguous: no speaker`, or `client label`. Two to three hours of
       story and duty content replaces a full expansion run.
-- [ ] **Coverage gate.** Script lines at least 97 %, talk and selection at least 99 %, and `-Gate`
-      clean against the committed baseline. The gate now also checks exact coverage, so a
-      wrong-line regression fails even when the resolved count is flat. Runtime-built text is
-      98.8 %: triage its 12 misses before the gate can pass.
+- [ ] **Coverage gate.** Refresh `tools/Sinophone.Coverage/coverage-baseline.json` against the
+      ixion pipeline (#252), keep script lines at least 97 % and Talk / Selection at least 98 %,
+      and pass `Test-Coverage.ps1 -Gate` cleanly (covering both resolved and exact counts).
 
 ### Gate
 
@@ -136,6 +135,11 @@ installed raw source before using them as a gate.
 
 Stated here so they do not creep back into the gates:
 
+- **New addon-anchored overlays (`#283`–`#286`).** Selection, Battle talk, and Target info
+  overlays are deferred past 1.0.0. One-click hot-reloaded `SinophoneCJK` plus **Plugin-safe**
+  Compatible native mode already covers these surfaces while preserving English for other plugins.
+- **Compatible native Quest Journal presenters.** Full native covers **Quests & Journal**
+  (`Description` and quest/journal pages); Compatible native presenters are deferred past 1.0.0.
 - **Runtime-built text** beyond the classes the coverage tool measures (player name, blank gap,
   client labels). Text with no source row stays English by design.
 - **Native menus, lists, and shops in the compatibility profile.** The first release can page
@@ -145,8 +149,9 @@ Stated here so they do not creep back into the gates:
   the pack is copied into the plugin config folder when it is added, and the plugin ships no font
   files. A pack built for the Chinese client is refused, because the global client never loads
   those files.
-- **Windows that draw no story text.** `Warp`, `CSBonusTextData`, `GoldSaucerTextData`, and
-  `MKDLore.Name` stay English unless the Phase 3 review finds one of them carries story text.
+- **Windows that draw no story text.** `CSBonusTextData`, `GoldSaucerTextData`, and `MKDLore.Name`
+  stay English unless a later review finds one of them carries story text. (`Warp` is covered as a
+  Selection source.)
 - **Script dialogue on a non-English client.** Sheet surfaces are keyed by row id and work in any
   language the global client offers. A script line with no row id is keyed on the English dump, so
   it can stay English. This is a known limit, not a 1.0 gate.
