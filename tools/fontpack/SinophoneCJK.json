@@ -70,7 +70,7 @@
                                                                                }
                                                               },
                                            "renderer":  2,
-                                           "size":  11.0,
+                                           "size":  10,
                                            "wrapModifiers":  {
                                                                  "baselineShift":  0,
                                                                  "codepoints":  [
@@ -80,7 +80,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -156,7 +156,7 @@
                                                                                }
                                                               },
                                            "renderer":  2,
-                                           "size":  13.0,
+                                           "size":  12,
                                            "wrapModifiers":  {
                                                                  "baselineShift":  0,
                                                                  "codepoints":  [
@@ -166,7 +166,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -242,7 +242,7 @@
                                                                                }
                                                               },
                                            "renderer":  2,
-                                           "size":  15.0,
+                                           "size":  14,
                                            "wrapModifiers":  {
                                                                  "baselineShift":  0,
                                                                  "codepoints":  [
@@ -252,7 +252,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -328,7 +328,7 @@
                                                                                }
                                                               },
                                            "renderer":  2,
-                                           "size":  19.0,
+                                           "size":  18,
                                            "wrapModifiers":  {
                                                                  "baselineShift":  0,
                                                                  "codepoints":  [
@@ -338,7 +338,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  2
                                                              }
                                        }
                                    ],
@@ -414,7 +414,7 @@
                                                                                }
                                                               },
                                            "renderer":  2,
-                                           "size":  36,
+                                           "size":  35,
                                            "wrapModifiers":  {
                                                                  "baselineShift":  -1,
                                                                  "codepoints":  [
@@ -424,7 +424,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  2,
-                                                                 "letterSpacing":  -1
+                                                                 "letterSpacing":  2
                                                              }
                                        }
                                    ],
@@ -518,7 +518,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -612,7 +612,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -706,7 +706,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -846,7 +846,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  3,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  2
                                                              }
                                        }
                                    ],
@@ -1124,7 +1124,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -1200,7 +1200,7 @@
                                                                                }
                                                               },
                                            "renderer":  2,
-                                           "size":  13.0,
+                                           "size":  12,
                                            "wrapModifiers":  {
                                                                  "baselineShift":  1,
                                                                  "codepoints":  [
@@ -1218,7 +1218,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -1294,7 +1294,7 @@
                                                                                }
                                                               },
                                            "renderer":  2,
-                                           "size":  15.0,
+                                           "size":  14,
                                            "wrapModifiers":  {
                                                                  "baselineShift":  1,
                                                                  "codepoints":  [
@@ -1312,7 +1312,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -1388,7 +1388,7 @@
                                                                                }
                                                               },
                                            "renderer":  2,
-                                           "size":  20.0,
+                                           "size":  18,
                                            "wrapModifiers":  {
                                                                  "baselineShift":  1,
                                                                  "codepoints":  [
@@ -1406,7 +1406,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  0
+                                                                 "letterSpacing":  2
                                                              }
                                        }
                                    ],
@@ -1482,7 +1482,7 @@
                                                                                }
                                                               },
                                            "renderer":  2,
-                                           "size":  36,
+                                           "size":  35,
                                            "wrapModifiers":  {
                                                                  "baselineShift":  2,
                                                                  "codepoints":  [
@@ -1500,7 +1500,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  2,
-                                                                 "letterSpacing":  -2
+                                                                 "letterSpacing":  2
                                                              }
                                        }
                                    ],
@@ -1594,7 +1594,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  0,
-                                                                 "letterSpacing":  -1
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -1688,7 +1688,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  0,
-                                                                 "letterSpacing":  -1
+                                                                 "letterSpacing":  1
                                                              }
                                        }
                                    ],
@@ -1782,7 +1782,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  1,
-                                                                 "letterSpacing":  -1
+                                                                 "letterSpacing":  2
                                                              }
                                        }
                                    ],
@@ -1876,7 +1876,7 @@
                                                                                     ]
                                                                                 ],
                                                                  "horizontalOffset":  2,
-                                                                 "letterSpacing":  -2
+                                                                 "letterSpacing":  2
                                                              }
                                        }
                                    ],
