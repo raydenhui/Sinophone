@@ -160,6 +160,28 @@ public class NativeTextModeTests
         Assert.Equal((ushort)0, TalkHandler.ComputeRepairedTalkWidth(720, 900, 80f));
         Assert.Equal((ushort)0, TalkHandler.ComputeRepairedTalkWidth(20, 200, 10f));
     }
+
+    [Theory]
+    [InlineData("I'm afraid you're early for the drawing, sir.", true)]
+    [InlineData("Möchtest du einen Spielschein kaufen?", true)]
+    [InlineData("Bonjour à tous !", true)]
+    [InlineData("くじテンダー", true)]
+    [InlineData("いらっしゃいませ。漢字付き", true)]
+    [InlineData("現在還沒到開獎時間。", false)]
+    [InlineData("目前持有 100 MGP。", false)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    [InlineData("...", false)]
+    [InlineData("……", false)]
+    [InlineData("?!", false)]
+    [InlineData("1234", false)]
+    public void NeedsNativePageFallback_DetectsUntranslatedLinesWithoutTriggeringOnChineseOrPunctuation(
+        string? text,
+        bool expected)
+    {
+        Assert.Equal(expected, TalkHandler.NeedsNativePageFallback(text));
+    }
 }
 
 [Collection("NativeUiRuntime")]

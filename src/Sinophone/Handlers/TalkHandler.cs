@@ -5,6 +5,7 @@ using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using InteropGenerator.Runtime;
 
+using Sinophone.Data;
 using Sinophone.Diagnostics;
 
 namespace Sinophone.Handlers;
@@ -360,24 +361,32 @@ public sealed class TalkHandler : IDisposable
             return default;
 
         var mode = NativeUiPolicy.ModeFor(_configuration, surface);
+        var isNativePageFallback = false;
+        string? englishText = null;
         if (mode == DisplayMode.NativePage)
         {
             if (isSubtitle || _configuration.PageAllSheets)
                 return default;
 
-            return LayOutNativePageSpeakerName(values, count);
-        }
+            englishText = ReadStringValue(values, TextValueIndex, count);
+            if (!NeedsNativePageFallback(englishText))
+                return LayOutNativePageSpeakerName(values, count);
 
-        if (mode != DisplayMode.InGameText)
+            isNativePageFallback = true;
+            _log.Debug("Talk layout hook (page mode): line is untranslated; falling back to store lookup.");
+        }
+        else if (mode != DisplayMode.InGameText)
+        {
             return default;
+        }
 
         var store = _getStore();
         if (store is null)
-            return default;
+            return isNativePageFallback ? LayOutNativePageSpeakerName(values, count) : default;
 
-        var englishText = ReadStringValue(values, TextValueIndex, count);
+        englishText ??= ReadStringValue(values, TextValueIndex, count);
         if (string.IsNullOrWhiteSpace(englishText))
-            return default;
+            return isNativePageFallback ? LayOutNativePageSpeakerName(values, count) : default;
 
         // A subtitle has no speaker name. Reading index 1 there would either be empty or
         // another value that is not a name.
@@ -388,7 +397,7 @@ public sealed class TalkHandler : IDisposable
         var context = ReadTalkContext(store, addonName, englishText);
 
         var trace = BeginTrace(addonName, englishText, englishName);
-        trace?.Input("path", "native");
+        trace?.Input("path", isNativePageFallback ? "native-page-fallback" : "native");
         DescribeContext(trace, context);
 
         var content = Resolve(
@@ -406,7 +415,7 @@ public sealed class TalkHandler : IDisposable
         {
             trace?.Step("display.native", "no-text");
             trace?.Finish(FailureOutcome.Miss, "no-translation");
-            return default;
+            return isNativePageFallback ? LayOutNativePageSpeakerName(values, count) : default;
         }
 
         trace?.Step("display.native", "written");
@@ -470,12 +479,16 @@ public sealed class TalkHandler : IDisposable
         // The game logs NPC dialogue into the Story tab from the text it was given. Remember both
         // forms and the name, so the log message can be put back to English. A subtitle is
         // remembered too: whether the game logs one is not confirmed yet, and a remembered line
-        // the log never shows costs only a slot.
-        _chatLogRestorer.Remember(chineseText, englishText);
-        _chatLogRestorer.Remember(content.Value.ChineseText, englishText);
+        // the log never shows costs only a slot. Native-page fallback skips this so unpaged Talk
+        // lines match paged Talk lines in the Story chat log.
+        if (!isNativePageFallback)
+        {
+            _chatLogRestorer.Remember(chineseText, englishText);
+            _chatLogRestorer.Remember(content.Value.ChineseText, englishText);
 
-        if (hasName && !string.IsNullOrWhiteSpace(englishName))
-            _chatLogRestorer.Remember(chineseName, englishName);
+            if (hasName && !string.IsNullOrWhiteSpace(englishName))
+                _chatLogRestorer.Remember(chineseName, englishName);
+        }
 
         _laidOutLines[addonName] = new LaidOutLine(englishText, chineseText);
         _layoutLogPending = !isSubtitle;
@@ -487,8 +500,9 @@ public sealed class TalkHandler : IDisposable
         _overlay.Hide();
 
         _log.Debug(
-            "{Addon} layout hook: supplied the Chinese line in the AtkValues before layout " +
-            "(name {NameLength} chars, text {Length} chars, first line: {FirstLine}).",
+            isNativePageFallback
+                ? "{Addon} layout hook (page fallback): supplied the Chinese line in the AtkValues before layout (name {NameLength} chars, text {Length} chars, first line: {FirstLine})."
+                : "{Addon} layout hook: supplied the Chinese line in the AtkValues before layout (name {NameLength} chars, text {Length} chars, first line: {FirstLine}).",
             addonName, chineseName.Length, chineseText.Length,
             FirstLineOf(chineseText));
 
@@ -1379,6 +1393,28 @@ public sealed class TalkHandler : IDisposable
         chinese = left;
         english = right;
         return true;
+    }
+
+    internal static bool NeedsNativePageFallback(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        if (KanaText.HasKana(text))
+            return true;
+
+        return !ContainsHan(text) && ContainsLetter(text);
+    }
+
+    private static bool ContainsLetter(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (Rune.IsLetter(rune))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool ContainsHan(string text)
