@@ -33,7 +33,8 @@ public sealed record NativeSheetRule(
     NativeComponent[] Components,
     bool Bilingual,
     int[]? BilingualStringSlots = null,
-    ScriptRowFilter RowFilter = ScriptRowFilter.All)
+    ScriptRowFilter RowFilter = ScriptRowFilter.All,
+    RowFilterMode FilterMode = RowFilterMode.None)
 {
     public bool IsEnabled(Configuration configuration)
         => Components.Any(component => NativeUiPolicy.IsComponentEnabled(configuration, component));
@@ -81,7 +82,7 @@ public static class NativeUiPolicy
     /// Bump when script-root ownership or row-level filtering changes so cached route manifests
     /// regenerate cleanly.
     /// </summary>
-    public const int ScriptPolicyVersion = 3;
+    public const int ScriptPolicyVersion = 4;
 
     private static readonly NativeSheetRule[] RuleList =
     [
@@ -121,7 +122,7 @@ public static class NativeUiPolicy
         new("PointMenuString", [NativeComponent.Selection], false),
         new("HalloweenNpcSelect", [NativeComponent.Selection], false),
         new("GimmickYesNo", [NativeComponent.Selection], false),
-        new("GoldSaucerTalk", [NativeComponent.Selection], false),
+        new("GoldSaucerTalk", [NativeComponent.Talk, NativeComponent.Selection], false, FilterMode: RowFilterMode.ChoiceColumns),
 
         // Story & Dialogue: Battle talk & Chat bubbles
         new("NpcYell", [NativeComponent.BattleTalk, NativeComponent.ChatBubbles], false),
@@ -548,13 +549,40 @@ public static class NativeUiPolicy
         => RulesBySheet.GetValueOrDefault(sheet);
 
     public static IReadOnlyList<NativeSheetRule> EnabledRules(Configuration configuration)
-        => RuleList.Where(rule => rule.IsEnabled(configuration)).ToArray();
+        => RuleList
+            .Where(rule => rule.IsEnabled(configuration))
+            .Select(rule => WithEffectiveRowFilter(configuration, rule))
+            .Where(rule => rule.RowFilter != ScriptRowFilter.None)
+            .ToArray();
+
+    private static NativeSheetRule WithEffectiveRowFilter(Configuration configuration, NativeSheetRule rule)
+    {
+        if (rule.FilterMode != RowFilterMode.ChoiceColumns)
+            return rule;
+
+        if (configuration.PageAllSheets)
+            return rule with { RowFilter = ScriptRowFilter.All, FilterMode = RowFilterMode.None };
+
+        var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk);
+        var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
+        if (dialogue && selection)
+            return rule with { RowFilter = ScriptRowFilter.All, FilterMode = RowFilterMode.None };
+
+        var filter = ScriptRowFilter.None;
+        if (dialogue)
+            filter |= ScriptRowFilter.Dialogue;
+        if (selection)
+            filter |= ScriptRowFilter.Selection;
+
+        return rule with { RowFilter = filter };
+    }
 
     /// <summary>
     /// Script pages and the components that can show them. Shared story script roots
-    /// (<c>quest/</c>, <c>story/</c>, <c>opening/</c>, and <c>cut_scene/</c>) carry a row-level
-    /// <see cref="ScriptRowFilter"/> so dialogue, journal/objectives, in-quest choices, battle
-    /// talk, and balloons stay separated when only a subset of those components is enabled. Menu
+    /// (<c>quest/</c>, <c>story/</c>, <c>opening/</c>, <c>cut_scene/</c>, <c>warp/</c>,
+    /// <c>raid/</c>, and <c>transport/ChocoboTaxiStand</c>) carry a row-level
+    /// <see cref="ScriptRowFilter"/> so dialogue, journal/objectives, choices, battle talk,
+    /// and balloons stay separated when only a subset of those components is enabled. Pure menu
     /// and prompt script roots follow Selection (plus Menus, Map, and Duties where applicable).
     /// The first string column is the dump text key and is never written.
     /// </summary>
@@ -581,7 +609,8 @@ public static class NativeUiPolicy
             if (rowFilter == ScriptRowFilter.None)
                 continue;
 
-            rules.Add(new NativeSheetRule(sheetName, enabled, false, RowFilter: rowFilter));
+            var filterMode = rowFilter == ScriptRowFilter.All ? RowFilterMode.None : RowFilterMode.ScriptKey;
+            rules.Add(new NativeSheetRule(sheetName, enabled, false, RowFilter: rowFilter, FilterMode: filterMode));
         }
 
         rules.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Sheet, right.Sheet));
@@ -604,6 +633,9 @@ public static class NativeUiPolicy
         return scripts.Count == 0 ? rules : rules.Concat(scripts).ToArray();
     }
 
+    private static bool IsChocoboTaxiStandScript(string sheetName)
+        => string.Equals(sheetName, "transport/ChocoboTaxiStand", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Owners of a script sheet based on its folder root.</summary>
     public static NativeComponent[] ScriptOwnersFor(string sheetName)
     {
@@ -621,18 +653,24 @@ public static class NativeUiPolicy
             ],
             "dungeon" => [NativeComponent.Talk, NativeComponent.Duties],
             "leve" or "system" => [NativeComponent.Selection],
-            "guild_order" or "content" or "raid" => [NativeComponent.Selection, NativeComponent.Duties],
+            "guild_order" or "content" => [NativeComponent.Selection, NativeComponent.Duties],
+            "raid" => [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Duties],
             "custom" or "shop" => [NativeComponent.Selection, NativeComponent.Menus],
-            "transport" or "warp" => [NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
+            "transport" => IsChocoboTaxiStandScript(sheetName)
+                ? [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus]
+                : [NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
+            "warp" => [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
             _ => [NativeComponent.Talk],
         };
     }
 
     /// <summary>
     /// Row categories that should be translated inside <paramref name="sheetName"/> for the active
-    /// configuration. Shared story roots (<c>quest/</c>, <c>story/</c>, <c>opening/</c>,
-    /// <c>cut_scene/</c>) filter rows by their column-0 script key; menu/service roots and
-    /// <see cref="Configuration.PageAllSheets"/> translate all rows when enabled.
+    /// configuration. Shared story and mixed NPC/menu roots (<c>quest/</c>, <c>story/</c>,
+    /// <c>opening/</c>, <c>cut_scene/</c>, <c>warp/</c>, <c>raid/</c>, and
+    /// <c>transport/ChocoboTaxiStand</c>) filter rows by their column-0 script key; remaining
+    /// menu/service roots and <see cref="Configuration.PageAllSheets"/> translate all rows when
+    /// enabled.
     /// </summary>
     public static ScriptRowFilter ScriptRowFilterFor(Configuration configuration, string sheetName)
     {
@@ -667,6 +705,42 @@ public static class NativeUiPolicy
             {
                 var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk)
                                || IsComponentEnabled(configuration, NativeComponent.Subtitles);
+                var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
+                if (dialogue && selection)
+                    return ScriptRowFilter.All;
+
+                var filter = ScriptRowFilter.None;
+                if (dialogue)
+                    filter |= ScriptRowFilter.Dialogue;
+                if (selection)
+                    filter |= ScriptRowFilter.Selection;
+                return filter;
+            }
+
+            case "warp":
+            case "transport" when IsChocoboTaxiStandScript(sheetName):
+            {
+                var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk);
+                var selection = IsComponentEnabled(configuration, NativeComponent.Selection)
+                                || IsComponentEnabled(configuration, NativeComponent.Map)
+                                || IsComponentEnabled(configuration, NativeComponent.Menus);
+                if (dialogue && selection)
+                    return ScriptRowFilter.All;
+
+                var filter = ScriptRowFilter.None;
+                if (dialogue)
+                    filter |= ScriptRowFilter.Dialogue;
+                if (selection)
+                    filter |= ScriptRowFilter.Selection;
+                return filter;
+            }
+
+            case "raid":
+            {
+                if (IsComponentEnabled(configuration, NativeComponent.Duties))
+                    return ScriptRowFilter.All;
+
+                var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk);
                 var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
                 if (dialogue && selection)
                     return ScriptRowFilter.All;

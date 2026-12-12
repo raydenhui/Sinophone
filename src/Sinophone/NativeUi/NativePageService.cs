@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 15;
+    private const int FormatVersion = 16;
 
     private static readonly HashSet<int> ScriptDisplaySlots = [1];
 
@@ -563,6 +563,9 @@ public sealed class NativePageService : IDisposable
 
                 var mode = _configuration.PageAllSheets ? NativePageTextMode.Chinese : rule.Mode(_configuration);
                 var rowFilter = _configuration.PageAllSheets ? ScriptRowFilter.All : rule.RowFilter;
+                var filterMode = _configuration.PageAllSheets || rowFilter == ScriptRowFilter.All
+                    ? RowFilterMode.None
+                    : (rule.FilterMode == RowFilterMode.None ? RowFilterMode.ScriptKey : rule.FilterMode);
                 var bucket = mode == NativePageTextMode.Bilingual
                     ? NativePagePool.BucketBilingual
                     : ScriptRowClassifier.BucketFor(rowFilter);
@@ -662,7 +665,8 @@ public sealed class NativePageService : IDisposable
                         targetCache,
                         skipped,
                         bilingualSlots,
-                        rowFilter);
+                        rowFilter,
+                        filterMode);
                 }
                 else
                 {
@@ -678,7 +682,8 @@ public sealed class NativePageService : IDisposable
                         bilingualSlots,
                         rowFilter,
                         targetCache,
-                        skipped);
+                        skipped,
+                        filterMode);
                 }
 
                 if (noMatchingRows)
@@ -1317,7 +1322,8 @@ public sealed class NativePageService : IDisposable
         Func<string, string>? convertOutput,
         IReadOnlySet<int>? bilingualSlots,
         ScriptRowFilter rowFilter,
-        List<string> skipped)
+        List<string> skipped,
+        RowFilterMode rowFilterMode = RowFilterMode.ScriptKey)
     {
         byte[]? data = null;
         if (primaryRawBytes is not null)
@@ -1354,10 +1360,13 @@ public sealed class NativePageService : IDisposable
                 return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
             }
 
-            var filtered = ExdPageBuilder.FilterScriptRows(data, gameBytes, schema, rowFilter, page);
+            var filtered = rowFilterMode == RowFilterMode.ChoiceColumns
+                ? ExdPageBuilder.FilterChoiceRows(data, gameBytes, schema, rowFilter, page)
+                : ExdPageBuilder.FilterScriptRows(data, gameBytes, schema, rowFilter, page);
             if (filtered.Error is not null)
             {
-                skipped.Add($"{pagePath}: script row filter failed: {filtered.Error}");
+                var label = rowFilterMode == RowFilterMode.ChoiceColumns ? "choice" : "script";
+                skipped.Add($"{pagePath}: {label} row filter failed: {filtered.Error}");
                 return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
             }
 
@@ -1414,7 +1423,8 @@ public sealed class NativePageService : IDisposable
         NativePageCache cache,
         List<string> skipped,
         IReadOnlySet<int>? bilingualSlots,
-        ScriptRowFilter rowFilter)
+        ScriptRowFilter rowFilter,
+        RowFilterMode filterMode = RowFilterMode.ScriptKey)
     {
         var suffix = schema.PageSuffix(language);
         var prepared = new List<(string Path, byte[] Data)>(schema.Pages.Length);
@@ -1436,7 +1446,10 @@ public sealed class NativePageService : IDisposable
                 }
 
                 gameBytes = gameFile.Data;
-                if (!ExdPageBuilder.HasMatchingScriptRow(gameBytes, schema, rowFilter))
+                var hasMatch = filterMode == RowFilterMode.ChoiceColumns
+                    ? ExdPageBuilder.HasMatchingChoiceRow(gameBytes, schema, rowFilter)
+                    : ExdPageBuilder.HasMatchingScriptRow(gameBytes, schema, rowFilter);
+                if (!hasMatch)
                 {
                     prepared.Add((pagePath, gameBytes));
                     continue;
@@ -1476,7 +1489,8 @@ public sealed class NativePageService : IDisposable
                 convertOutput,
                 bilingualSlots,
                 rowFilter,
-                skipped);
+                skipped,
+                filterMode);
             if (built.Failed)
                 return (0, false, false);
 
@@ -1526,7 +1540,8 @@ public sealed class NativePageService : IDisposable
         IReadOnlySet<int>? bilingualSlots,
         ScriptRowFilter rowFilter,
         NativePageCache cache,
-        List<string> skipped)
+        List<string> skipped,
+        RowFilterMode filterMode = RowFilterMode.ScriptKey)
     {
         var suffix = targetSchema.PageSuffix(language);
         var isScriptSheet = NativeSheetCatalog.IsScriptSheet(rule.Sheet);
@@ -1547,11 +1562,16 @@ public sealed class NativePageService : IDisposable
                 return (0, false, false);
             }
 
-            if (rowFilter != ScriptRowFilter.All
-                && !ExdPageBuilder.HasMatchingScriptRow(game.Data, targetSchema, rowFilter))
+            if (rowFilter != ScriptRowFilter.All)
             {
-                prepared.Add((pagePath, game.Data));
-                continue;
+                var hasMatch = filterMode == RowFilterMode.ChoiceColumns
+                    ? ExdPageBuilder.HasMatchingChoiceRow(game.Data, targetSchema, rowFilter)
+                    : ExdPageBuilder.HasMatchingScriptRow(game.Data, targetSchema, rowFilter);
+                if (!hasMatch)
+                {
+                    prepared.Add((pagePath, game.Data));
+                    continue;
+                }
             }
 
             if (!loadedRawStrings)
@@ -1577,7 +1597,8 @@ public sealed class NativePageService : IDisposable
                 allowedSlots,
                 bilingualSlots,
                 rowFilter,
-                matchByScriptKey: isScriptSheet);
+                matchByScriptKey: isScriptSheet,
+                rowFilterMode: filterMode);
 
             if (patched.Error is not null)
             {
@@ -1926,7 +1947,10 @@ public sealed class NativePageService : IDisposable
                 var mode = _configuration.PageAllSheets
                     ? NativePageTextMode.Chinese
                     : rule.Mode(_configuration);
-                return $"{rule.Sheet}:{(int)mode}";
+                var rowFilterPart = !_configuration.PageAllSheets && rule.RowFilter != ScriptRowFilter.All
+                    ? $":f{(int)rule.RowFilter:x}"
+                    : string.Empty;
+                return $"{rule.Sheet}:{(int)mode}{rowFilterPart}";
             })
             .OrderBy(static value => value, StringComparer.Ordinal);
 

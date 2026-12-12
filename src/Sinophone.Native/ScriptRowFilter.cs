@@ -19,6 +19,17 @@ public enum ScriptRowFilter
 }
 
 /// <summary>
+/// Selects how a multi-component sheet filters rows when only a subset of its owner components is
+/// enabled.
+/// </summary>
+public enum RowFilterMode
+{
+    None = 0,
+    ScriptKey = 1,
+    ChoiceColumns = 2,
+}
+
+/// <summary>
 /// Classifies rows inside shared script EXD sheets using the underscore-delimited segments of
 /// their column-0 script text key (for example <c>TEXT_CLSARC000_00021_SEQ_00</c>).
 /// </summary>
