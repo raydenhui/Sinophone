@@ -228,8 +228,8 @@ public class NativeUiPolicyTests
         Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("quest/000/ClsAcn001_00001"));
         Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("story/000/Prologue_00001"));
         Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("opening/000/Opening_00001"));
-        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("leve/000/Leve_00001"));
-        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("guild_order/000/Order_00001"));
+        Assert.DoesNotContain(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("leve/000/Leve_00001"));
+        Assert.DoesNotContain(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("guild_order/000/Order_00001"));
 
         string[] sheetNames =
         [
@@ -482,12 +482,218 @@ public class NativeUiPolicyTests
         => Assert.Equal(
             NativeUiPolicy.Rules.Count,
             NativeUiPolicy.Rules.Select(rule => rule.Sheet).Distinct(StringComparer.Ordinal).Count());
+
+    [Fact]
+    public void StoryDialogueWithoutSelectionExcludesSelectionSheetsAndMenuScripts()
+    {
+        var config = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+        };
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+            config.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+
+        config.TalkSettings.Mode = DisplayMode.NativePage;
+        config.SubtitleSettings.Mode = DisplayMode.NativePage;
+        config.BattleTalkSettings.Mode = DisplayMode.NativePage;
+        config.ChatBubblesSettings.Mode = DisplayMode.NativePage;
+        config.QuestSettings.Mode = DisplayMode.NativePage;
+
+        var enabledSheets = NativeUiPolicy.EnabledRules(config)
+            .Select(rule => rule.Sheet)
+            .ToHashSet(StringComparer.Ordinal);
+
+        string[] forbiddenSelectionSheets =
+        [
+            "GimmickYesNo",
+            "GoldSaucerTalk",
+            "GoldSaucerTextData",
+            "Addon",
+            "CustomTalk",
+            "Warp",
+            "WarpLogic",
+            "PreHandler",
+            "PointMenu",
+            "PointMenuString",
+            "HalloweenNpcSelect",
+        ];
+
+        foreach (var sheet in forbiddenSelectionSheets)
+            Assert.DoesNotContain(sheet, enabledSheets);
+
+        var allRootSamples = NativeSheetCatalog.ScriptRoots
+            .Select(root => $"{root}/001/Example_00001")
+            .ToArray();
+
+        var enabledScriptRules = NativeUiPolicy.ScriptRules(config, allRootSamples);
+        var enabledScriptRoots = enabledScriptRules
+            .Select(rule => rule.Sheet.Split('/', 2)[0])
+            .OrderBy(static root => root, StringComparer.Ordinal)
+            .ToArray();
+
+        string[] expectedDialogueRoots = ["cut_scene", "dungeon", "opening", "quest", "story"];
+        Assert.Equal(expectedDialogueRoots, enabledScriptRoots);
+
+        // Shared story roots must strip Selection rows when Selection is Off.
+        var byRoot = enabledScriptRules.ToDictionary(rule => rule.Sheet.Split('/', 2)[0], StringComparer.Ordinal);
+        Assert.Equal(
+            ScriptRowFilter.Dialogue | ScriptRowFilter.Quest | ScriptRowFilter.BattleTalk | ScriptRowFilter.ChatBubbles,
+            byRoot["quest"].RowFilter);
+        Assert.Equal(
+            ScriptRowFilter.Dialogue | ScriptRowFilter.Quest | ScriptRowFilter.BattleTalk | ScriptRowFilter.ChatBubbles,
+            byRoot["story"].RowFilter);
+        Assert.Equal(
+            ScriptRowFilter.Dialogue | ScriptRowFilter.Quest | ScriptRowFilter.BattleTalk | ScriptRowFilter.ChatBubbles,
+            byRoot["opening"].RowFilter);
+        Assert.Equal(ScriptRowFilter.Dialogue, byRoot["cut_scene"].RowFilter);
+        Assert.Equal(ScriptRowFilter.All, byRoot["dungeon"].RowFilter);
+    }
+
+    [Fact]
+    public void EveryScriptRootMapsToExpectedOwnersAndTrackedScriptComponents()
+    {
+        NativeComponent[] questOwners =
+        [
+            NativeComponent.Talk,
+            NativeComponent.Quests,
+            NativeComponent.Selection,
+            NativeComponent.BattleTalk,
+            NativeComponent.ChatBubbles,
+        ];
+
+        var expectedOwners = new Dictionary<string, NativeComponent[]>(StringComparer.Ordinal)
+        {
+            ["cut_scene"] = [NativeComponent.Talk, NativeComponent.Subtitles, NativeComponent.Selection],
+            ["quest"] = questOwners,
+            ["story"] = questOwners,
+            ["opening"] = questOwners,
+            ["dungeon"] = [NativeComponent.Talk, NativeComponent.Duties],
+            ["leve"] = [NativeComponent.Selection],
+            ["system"] = [NativeComponent.Selection],
+            ["guild_order"] = [NativeComponent.Selection, NativeComponent.Duties],
+            ["content"] = [NativeComponent.Selection, NativeComponent.Duties],
+            ["raid"] = [NativeComponent.Selection, NativeComponent.Duties],
+            ["custom"] = [NativeComponent.Selection, NativeComponent.Menus],
+            ["shop"] = [NativeComponent.Selection, NativeComponent.Menus],
+            ["transport"] = [NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
+            ["warp"] = [NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
+        };
+
+        Assert.Equal(NativeSheetCatalog.ScriptRoots.Count, expectedOwners.Count);
+
+        var allEnabled = new Configuration { Enabled = true };
+        allEnabled.EnableEveryComponent();
+        var trackedComponents = NativeUiPolicy.ScriptComponents(allEnabled).ToHashSet();
+
+        foreach (var root in NativeSheetCatalog.ScriptRoots)
+        {
+            var actual = NativeUiPolicy.ScriptOwnersFor($"{root}/001/Example_00001");
+            Assert.Equal(expectedOwners[root], actual);
+            Assert.All(actual, component => Assert.Contains(component, trackedComponents));
+        }
+    }
+
+    [Fact]
+    public void SelectionOwnsSelectionSheetsMenuRootsAndRowFilteredStoryChoices()
+    {
+        var config = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+        };
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+            config.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+
+        config.SelectionSettings.Mode = DisplayMode.NativePage;
+
+        var enabledSheets = NativeUiPolicy.EnabledRules(config)
+            .Select(rule => rule.Sheet)
+            .ToHashSet(StringComparer.Ordinal);
+
+        string[] expectedSelectionSheets =
+        [
+            "GimmickYesNo",
+            "GoldSaucerTalk",
+            "Warp",
+            "WarpLogic",
+            "CustomTalk",
+            "Addon",
+            "PreHandler",
+            "PointMenu",
+            "PointMenuString",
+            "HalloweenNpcSelect",
+        ];
+
+        Assert.Equal(expectedSelectionSheets.OrderBy(static s => s, StringComparer.Ordinal), enabledSheets.OrderBy(static s => s, StringComparer.Ordinal));
+
+        var allRootSamples = NativeSheetCatalog.ScriptRoots
+            .Select(root => $"{root}/001/Example_00001")
+            .ToArray();
+
+        var rulesByRoot = NativeUiPolicy.ScriptRules(config, allRootSamples)
+            .ToDictionary(rule => rule.Sheet.Split('/', 2)[0], StringComparer.Ordinal);
+
+        string[] expectedFullMenuRoots =
+        [
+            "content",
+            "custom",
+            "guild_order",
+            "leve",
+            "raid",
+            "shop",
+            "system",
+            "transport",
+            "warp",
+        ];
+        string[] expectedRowFilteredRoots =
+        [
+            "cut_scene",
+            "opening",
+            "quest",
+            "story",
+        ];
+
+        Assert.Equal(
+            expectedFullMenuRoots.Concat(expectedRowFilteredRoots).OrderBy(static r => r, StringComparer.Ordinal),
+            rulesByRoot.Keys.OrderBy(static r => r, StringComparer.Ordinal));
+
+        foreach (var root in expectedFullMenuRoots)
+            Assert.Equal(ScriptRowFilter.All, rulesByRoot[root].RowFilter);
+
+        foreach (var root in expectedRowFilteredRoots)
+            Assert.Equal(ScriptRowFilter.Selection, rulesByRoot[root].RowFilter);
+
+        Assert.DoesNotContain("dungeon", rulesByRoot.Keys);
+    }
+
+    [Fact]
+    public void GoldSaucerTextDataBelongsToSocialNotTalk()
+    {
+        var rule = NativeUiPolicy.RuleFor("GoldSaucerTextData");
+
+        Assert.NotNull(rule);
+        Assert.Equal([NativeComponent.Social], rule.Components);
+    }
+
+    [Fact]
+    public void NonSelectionMultiOwnerStaticRulesAreOnlyExpectedSharedSheets()
+    {
+        var multiOwner = NativeUiPolicy.Rules
+            .Where(static rule => rule.Components.Length > 1)
+            .ToDictionary(static rule => rule.Sheet, static rule => rule.Components, StringComparer.Ordinal);
+
+        Assert.Equal(3, multiOwner.Count);
+        Assert.Equal([NativeComponent.Selection, NativeComponent.Menus], multiOwner["CustomTalk"]);
+        Assert.Equal([NativeComponent.Selection, NativeComponent.Menus], multiOwner["Addon"]);
+        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.ChatBubbles], multiOwner["NpcYell"]);
+    }
 }
 
 public class NativeTalkPageCoverageTests
 {
     [Fact]
-    public void StoryPagesCoverEveryTalkSheetAndEveryScriptRoot()
+    public void StoryPagesCoverEveryTalkSheetAndDialogueScriptRoot()
     {
         var configuration = new Configuration
         {
@@ -506,8 +712,13 @@ public class NativeTalkPageCoverageTests
             .ToArray();
 
         var scriptRules = NativeUiPolicy.ScriptRules(configuration, sheets);
+        var enabledRoots = scriptRules
+            .Select(rule => rule.Sheet.Split('/', 2)[0])
+            .OrderBy(static root => root, StringComparer.Ordinal)
+            .ToArray();
 
-        Assert.Equal(NativeSheetCatalog.ScriptRoots.Count, scriptRules.Count);
+        string[] expectedDialogueRoots = ["cut_scene", "dungeon", "opening", "quest", "story"];
+        Assert.Equal(expectedDialogueRoots, enabledRoots);
         Assert.All(scriptRules, rule => Assert.Contains(NativeComponent.Talk, rule.Components));
     }
 

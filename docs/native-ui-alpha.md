@@ -98,6 +98,17 @@ Rules:
 - **Bilingual sheets (`BuildBilingualFromRaw`)**: short name slots (`Name`, `Singular`, `PlaceName`)
   are combined with live game English strings into `中文 (English)` while preserving descriptions
   as Chinese only (`NativeUiPolicy.BilingualStringSlots`).
+- **Row-filtered script pages (`FilterScriptRows` / `ScriptRowClassifier`)**: shared story script
+  sheets (`quest/`, `story/`, `opening/`, and `cut_scene/`) store NPC dialogue, journal steps
+  (`_SEQ_`), objectives (`_TODO_`, `_DUMMYTODO_`, `_SAYTODO_`), in-quest/cutscene choices (`_Q1_`,
+  `_A1_`, `_CHOICE*`, `_YESNO*`, `_PROMPT_`), battle talk (`_BATTLETALK_`, `_QIB_`), and balloons
+  (`_BALLOON_`) in the same `.exd` file. When only a subset of those components is enabled,
+  `NativeUiPolicy.ScriptRowFilterFor` computes a `ScriptRowFilter` mask, and
+  `ExdPageBuilder.FilterScriptRows` (plus `PatchFromRawStrings` on cross-patch layouts) translates
+  only rows whose column-0 script key matches that mask while keeping disallowed rows in live
+  client bytes. Filtered pages live in their own deterministic pool bucket (`f_<hex>`); sheets
+  with zero matching rows are skipped without writing files. When all row categories are enabled
+  (or `PageAllSheets` is on), the sheet reuses the standard `z` bucket unchanged.
 - **Cross-patch sheets (`PatchFromRawStrings`)**: when a newer game client adds or shifts columns,
   rows are matched by row ID and string slot index so translations remain usable without crashing.
 - A protected column is never touched (`NativeProtection`), and subrow sheets (`Variant != 1`) keep
@@ -205,11 +216,16 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
   technical paths.
 - Textual macros are converted through `NativeMacroText` and Lumina. The checked-in CN samples and
   real `DefaultTalk` macro rows encode and validate.
-- The Talk preset now includes every script page under `content/`, `custom/`, `cut_scene/`,
-  `dungeon/`, `guild_order/`, `leve/`, `opening/`, `quest/`, `raid/`, `shop/`, `story/`, `system/`,
-  `transport/`, and `warp/`. The first string column of those pages is the text key; only the
-  remaining text columns are written. This covers side quest and extra-content dialogue as well as
-  the static Talk sheets.
+- Shared story script pages under `quest/`, `story/`, `opening/`, and `cut_scene/` use row-level
+  filtering (`ScriptRowFilter` / `ScriptRowClassifier`) based on each row's column-0 script key so
+  Talk dialogue, Quests (`_SEQ_`, `_TODO_`), in-quest/cutscene Selection (`_Q1_`, `_A1_`,
+  `_CHOICE*`, `_YESNO*`, `_PROMPT_`), BattleTalk (`_BATTLETALK_`, `_QIB_`), and ChatBubbles
+  (`_BALLOON_`) can be enabled independently without leaking rows from disabled components.
+  `dungeon/` follows Talk and Duties, while menu and prompt script pages under `leve/`, `system/`,
+  `guild_order/`, `content/`, `raid/`, `custom/`, `shop/`, `transport/`, and `warp/` follow
+  Selection (and Menus, Map, or Duties where applicable) so turning Selection off keeps those menus
+  in English. The first string column of script pages is the text key and is always preserved from
+  the live game; only the remaining text columns are written.
 - Gubal is detected and native pages stay off, so two `.exd` redirects do not fight.
 
 The alpha still has deliberate gaps:
@@ -315,6 +331,7 @@ src/Sinophone.Native/
   NativeProtection.cs        sheets and columns the builder never writes
   NativeSeString.cs          payload length validation
   NativeSheetCatalog.cs      script roots and script sheet recognition
+  ScriptRowFilter.cs         row-level script key classification and filter buckets
   NativeTextScript.cs        Han script detection and OpenCC literal conversion
   ExhSchema.cs               EXH reader
   ExdFile.cs                 EXD reader/builder

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace Sinophone.Native;
 
@@ -120,6 +121,298 @@ public static class ExdPageBuilder
         {
             return new NativePageBuildResult { Data = original, Error = ex.Message };
         }
+    }
+
+    /// <summary>
+    /// Fast check for whether any single-row entry in a live script EXD page belongs to a row
+    /// category enabled by <paramref name="allowedRows"/>. Lets callers skip raw reading and disk
+    /// writes for script sheets with zero matching rows.
+    /// </summary>
+    public static bool HasMatchingScriptRow(
+        ReadOnlySpan<byte> gamePage,
+        ExhSchema schema,
+        ScriptRowFilter allowedRows)
+    {
+        if (allowedRows == ScriptRowFilter.None)
+            return false;
+
+        if (allowedRows == ScriptRowFilter.All)
+            return true;
+
+        if (schema.StringColumns.Length < 2)
+            return false;
+
+        try
+        {
+            var game = ExdFile.Parse(gamePage);
+            var keyOffset = schema.StringColumns[0].Offset;
+            var textOffset = schema.StringColumns[1].Offset;
+
+            foreach (var row in game.Rows)
+            {
+                if (row.SubRowCount != 1 || row.Payload.Length < schema.FixedSize)
+                    continue;
+
+                var fixedPart = row.Payload.AsSpan(0, schema.FixedSize);
+                var pool = row.Payload.AsSpan(schema.FixedSize);
+                var keyBytes = ReadPoolCell(fixedPart, pool, keyOffset, row.Key);
+                if (keyBytes.IsEmpty && ReadPoolCell(fixedPart, pool, textOffset, row.Key).IsEmpty)
+                    continue;
+
+                if (ScriptRowClassifier.MatchesUtf8(keyBytes, allowedRows))
+                    return true;
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Builds a row-filtered script EXD page from a raw CN/TC page and the live client's page.
+    /// Rows whose column-0 script key belongs to <paramref name="allowedRows"/> take Chinese
+    /// display text from the raw page (keeping column 0 and non-string bytes from the live page,
+    /// and falling back to live text when a raw cell is empty). Every other row keeps the live
+    /// client's row byte for byte.
+    /// </summary>
+    public static NativePageBuildResult FilterScriptRows(
+        ReadOnlySpan<byte> rawPage,
+        ReadOnlySpan<byte> gamePage,
+        ExhSchema schema,
+        ScriptRowFilter allowedRows,
+        ExhPage? expectedPage = null)
+    {
+        if (allowedRows == ScriptRowFilter.All)
+            return FillEmptyCells(rawPage, gamePage, schema, expectedPage);
+
+        byte[] liveOriginal = gamePage.ToArray();
+        if (allowedRows == ScriptRowFilter.None)
+            return new NativePageBuildResult { Data = liveOriginal };
+
+        if (schema.StringColumns.Length < 2)
+        {
+            return new NativePageBuildResult
+            {
+                Data = liveOriginal,
+                Error = "Script row filtering requires at least two string columns.",
+            };
+        }
+
+        try
+        {
+            var raw = ExdFile.Parse(rawPage);
+            var game = ExdFile.Parse(liveOriginal);
+
+            var rawRowsById = new Dictionary<uint, ExdRow>(raw.Rows.Count);
+            foreach (var row in raw.Rows)
+                rawRowsById[row.Key] = row;
+
+            Dictionary<string, ExdRow>? rawRowsByScriptKey = null;
+            var keyOffset = schema.StringColumns[0].Offset;
+
+            var rows = new List<ExdRow>(game.Rows.Count);
+            var patched = 0;
+            var kept = 0;
+            var added = 0;
+
+            foreach (var gameRow in game.Rows)
+            {
+                if (gameRow.SubRowCount != 1 || gameRow.Payload.Length < schema.FixedSize)
+                {
+                    rows.Add(gameRow);
+                    kept++;
+                    continue;
+                }
+
+                var gameFixed = gameRow.Payload.AsSpan(0, schema.FixedSize);
+                var gamePool = gameRow.Payload.AsSpan(schema.FixedSize);
+                var gameKeyBytes = ReadPoolCell(gameFixed, gamePool, keyOffset, gameRow.Key);
+
+                if (!ScriptRowClassifier.MatchesUtf8(gameKeyBytes, allowedRows))
+                {
+                    rows.Add(gameRow);
+                    kept++;
+                    continue;
+                }
+
+                if (!TryFindMatchingRawScriptRow(
+                        rawRowsById,
+                        raw.Rows,
+                        ref rawRowsByScriptKey,
+                        gameRow.Key,
+                        gameKeyBytes,
+                        schema,
+                        allowedRows,
+                        out var rawRow))
+                {
+                    rows.Add(gameRow);
+                    added++;
+                    continue;
+                }
+
+                var mergedRow = MergeScriptRow(gameRow, rawRow, schema, ref patched);
+                if (ReferenceEquals(mergedRow, gameRow))
+                    kept++;
+
+                rows.Add(mergedRow);
+            }
+
+            if (patched == 0)
+            {
+                return new NativePageBuildResult
+                {
+                    Data = liveOriginal,
+                    Changed = false,
+                    KeptCells = kept,
+                    AddedRows = added,
+                };
+            }
+
+            if (expectedPage is { } expected && !CarriesExpectedPage(rows, expected, game.Rows))
+            {
+                return new NativePageBuildResult
+                {
+                    Data = liveOriginal,
+                    Error =
+                        $"The filtered page does not hold the {expected.RowCount} row(s) expected at {expected.StartId}.",
+                };
+            }
+
+            var built = new ExdFile(rows).Build();
+            ExdFile.Parse(built);
+
+            return new NativePageBuildResult
+            {
+                Data = built,
+                Changed = true,
+                PatchedCells = patched,
+                KeptCells = kept,
+                AddedRows = added,
+            };
+        }
+        catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+        {
+            return new NativePageBuildResult { Data = liveOriginal, Error = ex.Message };
+        }
+    }
+
+    private static bool TryFindMatchingRawScriptRow(
+        Dictionary<uint, ExdRow> rawRowsById,
+        IReadOnlyList<ExdRow> allRawRows,
+        ref Dictionary<string, ExdRow>? rawRowsByScriptKey,
+        uint rowId,
+        ReadOnlySpan<byte> gameKeyBytes,
+        ExhSchema schema,
+        ScriptRowFilter allowedRows,
+        out ExdRow rawRow)
+    {
+        var keyOffset = schema.StringColumns[0].Offset;
+
+        if (rawRowsById.TryGetValue(rowId, out var byId)
+            && byId.SubRowCount == 1
+            && byId.Payload.Length >= schema.FixedSize)
+        {
+            var rawKeyBytes = ReadPoolCell(
+                byId.Payload.AsSpan(0, schema.FixedSize),
+                byId.Payload.AsSpan(schema.FixedSize),
+                keyOffset,
+                byId.Key);
+
+            if (gameKeyBytes.IsEmpty)
+            {
+                if (rawKeyBytes.IsEmpty || ScriptRowClassifier.MatchesUtf8(rawKeyBytes, allowedRows))
+                {
+                    rawRow = byId;
+                    return true;
+                }
+
+                rawRow = null!;
+                return false;
+            }
+
+            if (rawKeyBytes.SequenceEqual(gameKeyBytes))
+            {
+                rawRow = byId;
+                return true;
+            }
+        }
+
+        if (!gameKeyBytes.IsEmpty)
+        {
+            if (rawRowsByScriptKey is null)
+            {
+                rawRowsByScriptKey = new Dictionary<string, ExdRow>(allRawRows.Count, StringComparer.Ordinal);
+                foreach (var candidate in allRawRows)
+                {
+                    if (candidate.SubRowCount != 1 || candidate.Payload.Length < schema.FixedSize)
+                        continue;
+
+                    var candidateKey = ReadPoolCell(
+                        candidate.Payload.AsSpan(0, schema.FixedSize),
+                        candidate.Payload.AsSpan(schema.FixedSize),
+                        keyOffset,
+                        candidate.Key);
+                    if (!candidateKey.IsEmpty)
+                        rawRowsByScriptKey.TryAdd(Encoding.UTF8.GetString(candidateKey), candidate);
+                }
+            }
+
+            if (rawRowsByScriptKey.TryGetValue(Encoding.UTF8.GetString(gameKeyBytes), out var byKey))
+            {
+                rawRow = byKey;
+                return true;
+            }
+        }
+
+        rawRow = null!;
+        return false;
+    }
+
+    private static ExdRow MergeScriptRow(
+        ExdRow gameRow,
+        ExdRow rawRow,
+        ExhSchema schema,
+        ref int patched)
+    {
+        var fixedPart = gameRow.Payload.AsSpan(0, schema.FixedSize).ToArray();
+        var gamePool = gameRow.Payload.AsSpan(schema.FixedSize);
+        var rawFixed = rawRow.Payload.AsSpan(0, schema.FixedSize);
+        var rawPool = rawRow.Payload.AsSpan(schema.FixedSize);
+        var targetPool = new List<byte>(rawPool.Length);
+        var rowChanged = false;
+
+        for (var slot = 0; slot < schema.StringColumns.Length; slot++)
+        {
+            var column = schema.StringColumns[slot];
+            var gameCell = ReadPoolCell(fixedPart, gamePool, column.Offset, gameRow.Key);
+            var chosen = gameCell;
+
+            if (slot > 0)
+            {
+                var rawCell = ReadPoolCell(rawFixed, rawPool, column.Offset, rawRow.Key);
+                if (!rawCell.IsEmpty && !rawCell.SequenceEqual(gameCell))
+                {
+                    chosen = rawCell;
+                    rowChanged = true;
+                    patched++;
+                }
+            }
+
+            BigEndian.WriteUInt32(fixedPart, column.Offset, (uint)targetPool.Count);
+            targetPool.AddRange(chosen.ToArray());
+            targetPool.Add(0);
+        }
+
+        if (!rowChanged)
+            return gameRow;
+
+        var payload = new byte[fixedPart.Length + targetPool.Count];
+        fixedPart.CopyTo(payload, 0);
+        targetPool.CopyTo(payload, fixedPart.Length);
+        return new ExdRow(gameRow.Key, gameRow.SubRowCount, payload, ExdFile.PaddingFor(payload.Length));
     }
 
     /// <summary>
@@ -319,8 +612,9 @@ public static class ExdPageBuilder
         var targetPool = new List<byte>(pool.Length);
         var changed = false;
 
-        foreach (var column in schema.StringColumns)
+        for (var slot = 0; slot < schema.StringColumns.Length; slot++)
         {
+            var column = schema.StringColumns[slot];
             var pointer = BigEndian.UInt32(fixedPart, column.Offset);
             if (pointer > pool.Length)
                 throw new NativeFormatException($"Row {row.Key} has a string pointer outside its pool.");
@@ -344,6 +638,17 @@ public static class ExdPageBuilder
                         if (!NativeTextScript.IsProbablyUntranslated(fallbackText))
                         {
                             replacement = NativeTextScript.ConvertLiterals(fallbackText, convertFallback);
+                            changed = true;
+                            filled++;
+                        }
+                        else if (slot == 0
+                                 && primaryText.IsEmpty
+                                 && schema.StringColumns.Length >= 2
+                                 && IsScriptKeyBytes(fallbackText))
+                        {
+                            // Preserve fallback script keys when primary holds empty stub rows so
+                            // downstream script row filtering can match and verify by column 0.
+                            replacement = fallbackText.ToArray();
                             changed = true;
                             filled++;
                         }
@@ -591,9 +896,28 @@ public static class ExdPageBuilder
         Func<string, string>? convertOutput = null,
         NativePageTextMode mode = NativePageTextMode.Chinese,
         IReadOnlySet<int>? allowedStringSlots = null,
-        IReadOnlySet<int>? bilingualStringSlots = null)
+        IReadOnlySet<int>? bilingualStringSlots = null,
+        ScriptRowFilter scriptRowFilter = ScriptRowFilter.All,
+        bool matchByScriptKey = false)
     {
         byte[] original = gamePage.ToArray();
+        if (scriptRowFilter == ScriptRowFilter.None)
+            return new NativePageBuildResult { Data = original };
+
+        if (scriptRowFilter != ScriptRowFilter.All && targetSchema.StringColumns.Length < 2)
+        {
+            return new NativePageBuildResult
+            {
+                Data = original,
+                Error = "Script row filtering requires at least two string columns.",
+            };
+        }
+
+        var useScriptKey = (matchByScriptKey || scriptRowFilter != ScriptRowFilter.All)
+                           && targetSchema.StringColumns.Length >= 2;
+        var keyColIndex = useScriptKey ? targetSchema.StringColumns[0].Index : -1;
+        Dictionary<string, Dictionary<int, byte[]>>? primaryByScriptKey = null;
+        Dictionary<string, Dictionary<int, byte[]>>? fallbackByScriptKey = null;
 
         try
         {
@@ -618,12 +942,53 @@ public static class ExdPageBuilder
 
                 var fixedPart = row.Payload.AsSpan(0, targetSchema.FixedSize).ToArray();
                 var sourcePool = row.Payload.AsSpan(targetSchema.FixedSize);
+
+                ReadOnlySpan<byte> gameKeyBytes = default;
+                if (useScriptKey)
+                {
+                    gameKeyBytes = ReadPoolCell(
+                        fixedPart,
+                        sourcePool,
+                        targetSchema.StringColumns[0].Offset,
+                        row.Key);
+
+                    if (scriptRowFilter != ScriptRowFilter.All
+                        && !ScriptRowClassifier.MatchesUtf8(gameKeyBytes, scriptRowFilter))
+                    {
+                        rows.Add(row);
+                        kept++;
+                        continue;
+                    }
+                }
+
                 var targetPool = new List<byte>(sourcePool.Length);
 
                 Dictionary<int, byte[]>? primaryRow = null;
                 Dictionary<int, byte[]>? fallbackRow = null;
-                primaryByColIdx?.TryGetValue(row.Key, out primaryRow);
-                fallbackByColIdx?.TryGetValue(row.Key, out fallbackRow);
+                if (useScriptKey)
+                {
+                    TryFindRawRowByScriptKey(
+                        primaryByColIdx,
+                        ref primaryByScriptKey,
+                        row.Key,
+                        gameKeyBytes,
+                        keyColIndex,
+                        scriptRowFilter,
+                        out primaryRow);
+                    TryFindRawRowByScriptKey(
+                        fallbackByColIdx,
+                        ref fallbackByScriptKey,
+                        row.Key,
+                        gameKeyBytes,
+                        keyColIndex,
+                        scriptRowFilter,
+                        out fallbackRow);
+                }
+                else
+                {
+                    primaryByColIdx?.TryGetValue(row.Key, out primaryRow);
+                    fallbackByColIdx?.TryGetValue(row.Key, out fallbackRow);
+                }
 
                 for (var slot = 0; slot < targetSchema.StringColumns.Length; slot++)
                 {
@@ -631,7 +996,8 @@ public static class ExdPageBuilder
                     var originalText = ReadPoolCell(fixedPart, sourcePool, column.Offset, row.Key).ToArray();
                     var replacement = originalText;
 
-                    if (allowedStringSlots is null || allowedStringSlots.Contains(slot))
+                    if (!(useScriptKey && slot == 0)
+                        && (allowedStringSlots is null || allowedStringSlots.Contains(slot)))
                     {
                         byte[]? rawCell = null;
                         if (primaryRow is not null
@@ -732,6 +1098,74 @@ public static class ExdPageBuilder
         {
             return new NativePageBuildResult { Data = original, Error = ex.Message };
         }
+    }
+
+    private static bool IsScriptKeyBytes(ReadOnlySpan<byte> value)
+        => value.Length > 5
+           && (value[0] is (byte)'T' or (byte)'t')
+           && (value[1] is (byte)'E' or (byte)'e')
+           && (value[2] is (byte)'X' or (byte)'x')
+           && (value[3] is (byte)'T' or (byte)'t')
+           && value[4] == (byte)'_';
+
+    private static bool TryFindRawRowByScriptKey(
+        IReadOnlyDictionary<uint, Dictionary<int, byte[]>>? sourceByColIdx,
+        ref Dictionary<string, Dictionary<int, byte[]>>? sourceByScriptKey,
+        uint rowId,
+        ReadOnlySpan<byte> gameKeyBytes,
+        int keyColIndex,
+        ScriptRowFilter scriptRowFilter,
+        out Dictionary<int, byte[]>? matchedRow)
+    {
+        matchedRow = null;
+        if (sourceByColIdx is null)
+            return false;
+
+        if (sourceByColIdx.TryGetValue(rowId, out var byId))
+        {
+            byId.TryGetValue(keyColIndex, out var rawKey);
+            if (gameKeyBytes.IsEmpty)
+            {
+                if (rawKey is null
+                    || rawKey.Length == 0
+                    || ScriptRowClassifier.MatchesUtf8(rawKey, scriptRowFilter))
+                {
+                    matchedRow = byId;
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (rawKey is not null && rawKey.AsSpan().SequenceEqual(gameKeyBytes))
+            {
+                matchedRow = byId;
+                return true;
+            }
+        }
+
+        if (!gameKeyBytes.IsEmpty)
+        {
+            if (sourceByScriptKey is null)
+            {
+                sourceByScriptKey = new Dictionary<string, Dictionary<int, byte[]>>(
+                    sourceByColIdx.Count,
+                    StringComparer.Ordinal);
+                foreach (var candidate in sourceByColIdx.Values)
+                {
+                    if (candidate.TryGetValue(keyColIndex, out var candidateKey) && candidateKey.Length > 0)
+                        sourceByScriptKey.TryAdd(Encoding.UTF8.GetString(candidateKey), candidate);
+                }
+            }
+
+            if (sourceByScriptKey.TryGetValue(Encoding.UTF8.GetString(gameKeyBytes), out var byKey))
+            {
+                matchedRow = byKey;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
