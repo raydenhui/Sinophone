@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 14;
+    private const int FormatVersion = 15;
 
     private static readonly HashSet<int> ScriptDisplaySlots = [1];
 
@@ -545,11 +545,15 @@ public sealed class NativePageService : IDisposable
 
         var written = new Dictionary<string, (string Sheet, string Bucket)>(StringComparer.OrdinalIgnoreCase);
         var skipped = new List<string>();
+        var handledSheets = new HashSet<string>(StringComparer.Ordinal);
         var servedSheets = new HashSet<string>(StringComparer.Ordinal);
         var completeSheets = new HashSet<string>(StringComparer.Ordinal);
         var changedSheets = new HashSet<string>(StringComparer.Ordinal);
         var rulePages = new List<(NativeSheetRule Rule, string Bucket, List<string> Paths)>();
         var otherSheetsWritten = 0;
+        Func<string, string>? convertOutput = _configuration.Conversion != ChineseConversion.None
+            ? ConvertOutputText
+            : null;
 
         try
         {
@@ -558,27 +562,38 @@ public sealed class NativePageService : IDisposable
                 token.ThrowIfCancellationRequested();
 
                 var mode = _configuration.PageAllSheets ? NativePageTextMode.Chinese : rule.Mode(_configuration);
+                var rowFilter = _configuration.PageAllSheets ? ScriptRowFilter.All : rule.RowFilter;
                 var bucket = mode == NativePageTextMode.Bilingual
                     ? NativePagePool.BucketBilingual
-                    : NativePagePool.BucketChinese;
+                    : ScriptRowClassifier.BucketFor(rowFilter);
                 var entryKey = NativePagePool.EntryKey(bucket, rule.Sheet);
 
-                if (poolIndex.Sheets.TryGetValue(entryKey, out var cached)
-                    && pool.HasAllPages(bucket, cached.Pages))
+                if (poolIndex.Sheets.TryGetValue(entryKey, out var cached))
                 {
-                    foreach (var path in cached.Pages)
-                        written[path] = (rule.Sheet, bucket);
+                    if (!cached.Changed && cached.Pages.Count == 0)
+                    {
+                        handledSheets.Add(rule.Sheet);
+                        continue;
+                    }
 
-                    servedSheets.Add(rule.Sheet);
-                    completeSheets.Add(rule.Sheet);
-                    if (cached.Changed)
-                        changedSheets.Add(rule.Sheet);
-                    rulePages.Add((rule, bucket, cached.Pages));
-                    continue;
+                    if (pool.HasAllPages(bucket, cached.Pages))
+                    {
+                        foreach (var path in cached.Pages)
+                            written[path] = (rule.Sheet, bucket);
+
+                        handledSheets.Add(rule.Sheet);
+                        servedSheets.Add(rule.Sheet);
+                        completeSheets.Add(rule.Sheet);
+                        if (cached.Changed)
+                            changedSheets.Add(rule.Sheet);
+                        rulePages.Add((rule, bucket, cached.Pages));
+                        continue;
+                    }
                 }
 
                 if (poolIndex.Skipped.TryGetValue(entryKey, out var cachedSkip))
                 {
+                    handledSheets.Add(rule.Sheet);
                     skipped.Add(cachedSkip);
                     continue;
                 }
@@ -587,6 +602,7 @@ public sealed class NativePageService : IDisposable
                 if (exh is null)
                 {
                     var reason = $"{rule.Sheet}: no EXH";
+                    handledSheets.Add(rule.Sheet);
                     skipped.Add(reason);
                     poolIndex.Skipped[entryKey] = reason;
                     indexDirty = true;
@@ -601,6 +617,7 @@ public sealed class NativePageService : IDisposable
                 catch (NativeFormatException ex)
                 {
                     var reason = $"{rule.Sheet}: {ex.Message}";
+                    handledSheets.Add(rule.Sheet);
                     skipped.Add(reason);
                     poolIndex.Skipped[entryKey] = reason;
                     indexDirty = true;
@@ -614,44 +631,67 @@ public sealed class NativePageService : IDisposable
                 var targetCache = pool.CacheFor(bucket);
                 var bilingualSlots = mode == NativePageTextMode.Bilingual ? rule.BilingualSlotSet() : null;
 
-                var primaryRawCompatible = rawSource is not null
-                                           && rawSource.TryGetSchema(rule.Sheet, out var sourceSchema)
-                                           && NativeRawPageSource.CompatibleLayout(schema, sourceSchema);
+                ExhSchema? sourceSchema = null;
+                var primaryHasSchema = rawSource is not null
+                                       && rawSource.TryGetSchema(rule.Sheet, out sourceSchema);
+                var primaryRawCompatible = primaryHasSchema
+                                           && NativeRawPageSource.CompatibleLayout(schema, sourceSchema!);
                 var fallbackRawCompatible = fallbackRawSource is not null
                                             && fallbackRawSource.TryGetSchema(rule.Sheet, out var fallbackSchema)
                                             && NativeRawPageSource.CompatibleLayout(schema, fallbackSchema);
+                // When the primary archive has a script sheet whose row count differs from live
+                // (for example TC trailing Global on an edited quest), patch row-by-row via
+                // script keys so primary translations are kept and fallback fills only missing rows.
+                var preferCrossPatchForPrimaryScript = !primaryRawCompatible
+                                                       && primaryHasSchema
+                                                       && NativeSheetCatalog.IsScriptSheet(rule.Sheet);
 
                 int builtPages;
                 bool anyChanged;
-                if (primaryRawCompatible || fallbackRawCompatible)
+                bool noMatchingRows;
+                if ((primaryRawCompatible || fallbackRawCompatible) && !preferCrossPatchForPrimaryScript)
                 {
-                    builtPages = PrepareRawRule(
+                    (builtPages, anyChanged, noMatchingRows) = PrepareRawRule(
                         rule,
                         schema,
                         language,
                         primaryRawCompatible ? rawSource : null,
                         fallbackRawCompatible ? fallbackRawSource : null,
                         ConvertFallback,
-                        _configuration.Conversion != ChineseConversion.None ? ConvertOutputText : null,
+                        convertOutput,
                         targetCache,
                         skipped,
-                        bilingualSlots);
-                    anyChanged = builtPages > 0;
+                        bilingualSlots,
+                        rowFilter);
                 }
                 else
                 {
-                    (builtPages, anyChanged) = PrepareCrossPatchRule(
+                    (builtPages, anyChanged, noMatchingRows) = PrepareCrossPatchRule(
                         rule,
                         schema,
                         language,
                         rawSource,
                         fallbackRawSource,
                         ConvertFallback,
-                        _configuration.Conversion != ChineseConversion.None ? ConvertOutputText : null,
+                        convertOutput,
                         mode,
                         bilingualSlots,
+                        rowFilter,
                         targetCache,
                         skipped);
+                }
+
+                if (noMatchingRows)
+                {
+                    handledSheets.Add(rule.Sheet);
+                    poolIndex.Sheets[entryKey] = new PoolSheetEntry
+                    {
+                        Pages = [],
+                        Changed = false,
+                    };
+                    poolIndex.Skipped.Remove(entryKey);
+                    indexDirty = true;
+                    continue;
                 }
 
                 if (rulePaths.Count > 0 && builtPages == rulePaths.Count)
@@ -659,6 +699,7 @@ public sealed class NativePageService : IDisposable
                     foreach (var path in rulePaths)
                         written[path] = (rule.Sheet, bucket);
 
+                    handledSheets.Add(rule.Sheet);
                     servedSheets.Add(rule.Sheet);
                     completeSheets.Add(rule.Sheet);
                     if (anyChanged)
@@ -678,6 +719,7 @@ public sealed class NativePageService : IDisposable
                 foreach (var path in rulePaths)
                     targetCache.Delete(path);
 
+                handledSheets.Add(rule.Sheet);
                 skipped.Add($"{rule.Sheet}: incomplete page set");
             }
 
@@ -692,9 +734,11 @@ public sealed class NativePageService : IDisposable
                     rawSource,
                     fallbackRawSource,
                     ConvertFallback,
+                    convertOutput,
                     token,
                     skipped,
                     written,
+                    handledSheets,
                     servedSheets,
                     completeSheets,
                     changedSheets);
@@ -713,9 +757,11 @@ public sealed class NativePageService : IDisposable
                     rawSource,
                     fallbackRawSource,
                     ConvertFallback,
+                    convertOutput,
                     token,
                     skipped,
                     written,
+                    handledSheets,
                     servedSheets,
                     completeSheets,
                     changedSheets,
@@ -863,9 +909,11 @@ public sealed class NativePageService : IDisposable
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
         Func<string, string> convertFallback,
+        Func<string, string>? convertOutput,
         CancellationToken token,
         List<string> skipped,
         Dictionary<string, (string Sheet, string Bucket)> written,
+        HashSet<string> handledSheets,
         HashSet<string> servedSheets,
         HashSet<string> completeSheets,
         HashSet<string> changedSheets)
@@ -879,7 +927,7 @@ public sealed class NativePageService : IDisposable
         {
             token.ThrowIfCancellationRequested();
 
-            if (servedSheets.Contains(name))
+            if (handledSheets.Contains(name) || servedSheets.Contains(name))
                 continue;
 
             var entryKey = NativePagePool.EntryKey(bucket, name);
@@ -889,6 +937,7 @@ public sealed class NativePageService : IDisposable
                 foreach (var path in cached.Pages)
                     written[path] = (name, bucket);
 
+                handledSheets.Add(name);
                 servedSheets.Add(name);
                 completeSheets.Add(name);
                 if (cached.Changed)
@@ -900,14 +949,15 @@ public sealed class NativePageService : IDisposable
 
             if (poolIndex.Skipped.TryGetValue(entryKey, out var cachedSkip))
             {
+                handledSheets.Add(name);
                 skipped.Add(cachedSkip);
                 continue;
             }
 
             if (!PrepareRawSheetFromSource(
-                    name, bucket, pool.ChineseCache, language, raw, fallbackRaw, convertFallback,
-                    token, skipped, written, servedSheets, completeSheets, changedSheets,
-                    poolIndex, entryKey, ref indexDirty, out var sheetPages, out _))
+                    name, bucket, pool.ChineseCache, language, raw, fallbackRaw, convertFallback, convertOutput,
+                    ScriptRowFilter.All, token, skipped, written, handledSheets, servedSheets, completeSheets,
+                    changedSheets, poolIndex, entryKey, ref indexDirty, out var sheetPages, out _))
             {
                 continue;
             }
@@ -930,9 +980,11 @@ public sealed class NativePageService : IDisposable
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
         Func<string, string> convertFallback,
+        Func<string, string>? convertOutput,
         CancellationToken token,
         List<string> skipped,
         Dictionary<string, (string Sheet, string Bucket)> written,
+        HashSet<string> handledSheets,
         HashSet<string> servedSheets,
         HashSet<string> completeSheets,
         HashSet<string> changedSheets,
@@ -942,23 +994,27 @@ public sealed class NativePageService : IDisposable
         var scriptSheets = 0;
         var otherSheets = 0;
         var indexDirty = false;
-        const string bucket = NativePagePool.BucketChinese;
 
         foreach (var name in _dataManager.GameData.Excel.SheetNames)
         {
             token.ThrowIfCancellationRequested();
 
-            if (servedSheets.Contains(name))
+            if (handledSheets.Contains(name) || servedSheets.Contains(name))
                 continue;
 
             var isScript = NativeSheetCatalog.IsScriptSheet(name);
             NativeComponent[] owners;
+            ScriptRowFilter rowFilter;
             if (isScript)
             {
                 owners = NativeUiPolicy.ScriptOwnersFor(name)
                     .Where(component => NativeUiPolicy.IsComponentEnabled(_configuration, component))
                     .ToArray();
                 if (owners.Length == 0)
+                    continue;
+
+                rowFilter = NativeUiPolicy.ScriptRowFilterFor(_configuration, name);
+                if (rowFilter == ScriptRowFilter.None)
                     continue;
             }
             else
@@ -967,42 +1023,54 @@ public sealed class NativePageService : IDisposable
                     continue;
 
                 owners = [NativeComponent.Others];
+                rowFilter = ScriptRowFilter.All;
             }
 
+            var bucket = ScriptRowClassifier.BucketFor(rowFilter);
             var entryKey = NativePagePool.EntryKey(bucket, name);
-            if (poolIndex.Sheets.TryGetValue(entryKey, out var cached)
-                && pool.HasAllPages(bucket, cached.Pages))
+            if (poolIndex.Sheets.TryGetValue(entryKey, out var cached))
             {
-                foreach (var path in cached.Pages)
-                    written[path] = (name, bucket);
+                if (!cached.Changed && cached.Pages.Count == 0)
+                {
+                    handledSheets.Add(name);
+                    continue;
+                }
 
-                servedSheets.Add(name);
-                completeSheets.Add(name);
-                if (cached.Changed)
-                    changedSheets.Add(name);
-                rulePages.Add((new NativeSheetRule(name, owners, false), bucket, cached.Pages));
-                if (isScript)
-                    scriptSheets++;
-                else
-                    otherSheets++;
-                continue;
+                if (pool.HasAllPages(bucket, cached.Pages))
+                {
+                    foreach (var path in cached.Pages)
+                        written[path] = (name, bucket);
+
+                    handledSheets.Add(name);
+                    servedSheets.Add(name);
+                    completeSheets.Add(name);
+                    if (cached.Changed)
+                        changedSheets.Add(name);
+                    rulePages.Add((new NativeSheetRule(name, owners, false, RowFilter: rowFilter), bucket, cached.Pages));
+                    if (isScript)
+                        scriptSheets++;
+                    else
+                        otherSheets++;
+                    continue;
+                }
             }
 
             if (poolIndex.Skipped.TryGetValue(entryKey, out var cachedSkip))
             {
+                handledSheets.Add(name);
                 skipped.Add(cachedSkip);
                 continue;
             }
 
             if (!PrepareRawSheetFromSource(
-                    name, bucket, pool.ChineseCache, language, raw, fallbackRaw, convertFallback,
-                    token, skipped, written, servedSheets, completeSheets, changedSheets,
+                    name, bucket, pool.CacheFor(bucket), language, raw, fallbackRaw, convertFallback, convertOutput,
+                    rowFilter, token, skipped, written, handledSheets, servedSheets, completeSheets, changedSheets,
                     poolIndex, entryKey, ref indexDirty, out _, out var sheetPaths))
             {
                 continue;
             }
 
-            rulePages.Add((new NativeSheetRule(name, owners, false), bucket, sheetPaths));
+            rulePages.Add((new NativeSheetRule(name, owners, false, RowFilter: rowFilter), bucket, sheetPaths));
             if (isScript)
                 scriptSheets++;
             else
@@ -1020,9 +1088,12 @@ public sealed class NativePageService : IDisposable
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
         Func<string, string> convertFallback,
+        Func<string, string>? convertOutput,
+        ScriptRowFilter rowFilter,
         CancellationToken token,
         List<string> skipped,
         Dictionary<string, (string Sheet, string Bucket)> written,
+        HashSet<string> handledSheets,
         HashSet<string> servedSheets,
         HashSet<string> completeSheets,
         HashSet<string> changedSheets,
@@ -1047,6 +1118,7 @@ public sealed class NativePageService : IDisposable
         catch (NativeFormatException ex)
         {
             var reason = $"{name}: {ex.Message}";
+            handledSheets.Add(name);
             skipped.Add(reason);
             poolIndex.Skipped[entryKey] = reason;
             indexDirty = true;
@@ -1070,6 +1142,7 @@ public sealed class NativePageService : IDisposable
         if (!primaryOk && !fallbackOk)
         {
             var reason = $"{name}: raw row layout differs";
+            handledSheets.Add(name);
             skipped.Add(reason);
             poolIndex.Skipped[entryKey] = reason;
             indexDirty = true;
@@ -1077,35 +1150,51 @@ public sealed class NativePageService : IDisposable
         }
 
         var suffix = schema.PageSuffix(language);
+        var prepared = new List<(string Path, byte[] Data)>(schema.Pages.Length);
         var complete = true;
+        var anyPageChanged = rowFilter == ScriptRowFilter.All;
         var filledCells = 0;
         var addedRows = 0;
         foreach (var page in schema.Pages)
         {
             token.ThrowIfCancellationRequested();
-            byte[]? data = null;
-
-            if (primaryOk
-                && raw!.TryRead(name, page.StartId, out var primaryBytes)
-                && NativeRawPageSource.CarriesExpectedRows(primaryBytes, page))
+            var path = $"exd/{name}_{page.StartId}{suffix}.exd";
+            byte[]? gameBytes = null;
+            if (rowFilter != ScriptRowFilter.All)
             {
-                data = primaryBytes;
-                if (fallbackOk && fallbackRaw!.TryRead(name, page.StartId, out var fbBytes))
+                var gameFile = _dataManager.GameData.GetFile(path);
+                if (gameFile is null)
                 {
-                    var mergedFb = ExdPageBuilder.MergeFallbackRaw(data, fbBytes, schema, convertFallback);
-                    if (mergedFb.Error is null)
-                        data = mergedFb.Data;
+                    var reason = $"{path}: live page missing";
+                    skipped.Add(reason);
+                    complete = false;
+                    break;
+                }
+
+                gameBytes = gameFile.Data;
+                if (!ExdPageBuilder.HasMatchingScriptRow(gameBytes, schema, rowFilter))
+                {
+                    prepared.Add((path, gameBytes));
+                    continue;
                 }
             }
-            else if (fallbackOk
-                     && fallbackRaw!.TryRead(name, page.StartId, out var fbOnlyBytes)
-                     && NativeRawPageSource.CarriesExpectedRows(fbOnlyBytes, page))
+
+            byte[]? primaryBytes = null;
+            if (primaryOk
+                && raw!.TryRead(name, page.StartId, out var primaryCandidate)
+                && NativeRawPageSource.CarriesExpectedRows(primaryCandidate, page))
             {
-                var converted = ExdPageBuilder.ConvertRawPage(fbOnlyBytes, schema, convertFallback);
-                data = converted.Error is null ? converted.Data : fbOnlyBytes;
+                primaryBytes = primaryCandidate;
             }
 
-            if (data is null)
+            byte[]? fallbackBytes = null;
+            if (fallbackOk && fallbackRaw!.TryRead(name, page.StartId, out var fbCandidate))
+            {
+                if (primaryBytes is not null || NativeRawPageSource.CarriesExpectedRows(fbCandidate, page))
+                    fallbackBytes = fbCandidate;
+            }
+
+            if (primaryBytes is null && fallbackBytes is null)
             {
                 // A sheet is served whole or not at all. A missing page must not leave the
                 // rest of the sheet in the cache.
@@ -1117,26 +1206,62 @@ public sealed class NativePageService : IDisposable
                 break;
             }
 
-            var path = $"exd/{name}_{page.StartId}{suffix}.exd";
-            var merged = FillEmptyCellsFromGame(path, schema, page, data, skipped);
-            filledCells += merged.PatchedCells;
-            addedRows += merged.AddedRows;
-            if (cache.Write(path, merged.Data))
-                sheetPaths.Add(path);
+            gameBytes ??= _dataManager.GameData.GetFile(path)?.Data;
+            var built = BuildRawPage(
+                path,
+                schema,
+                page,
+                primaryBytes,
+                fallbackBytes,
+                gameBytes,
+                convertFallback,
+                convertOutput,
+                bilingualSlots: null,
+                rowFilter,
+                skipped);
+            if (built.Failed)
+            {
+                complete = false;
+                break;
+            }
+
+            filledCells += built.FilledCells;
+            addedRows += built.AddedRows;
+            anyPageChanged |= built.Changed;
+            prepared.Add((path, built.Data));
         }
 
         if (!complete)
+            return false;
+
+        if (rowFilter != ScriptRowFilter.All && !anyPageChanged)
         {
-            // A sheet is served whole or not at all: half a set leaves the game reading pages
-            // from two different data versions.
-            foreach (var path in sheetPaths)
+            handledSheets.Add(name);
+            poolIndex.Sheets[entryKey] = new PoolSheetEntry
             {
-                cache.Delete(path);
-                written.Remove(path);
+                Pages = [],
+                Changed = false,
+            };
+            poolIndex.Skipped.Remove(entryKey);
+            indexDirty = true;
+            return false;
+        }
+
+        foreach (var (path, data) in prepared)
+        {
+            if (!cache.Write(path, data))
+            {
+                foreach (var writtenPath in sheetPaths)
+                {
+                    cache.Delete(writtenPath);
+                    written.Remove(writtenPath);
+                }
+
+                sheetPaths.Clear();
+                return false;
             }
 
-            sheetPaths.Clear();
-            return false;
+            sheetPaths.Add(path);
         }
 
         if (sheetPaths.Count == 0)
@@ -1154,6 +1279,7 @@ public sealed class NativePageService : IDisposable
         foreach (var path in sheetPaths)
             written[path] = (name, bucket);
 
+        handledSheets.Add(name);
         servedSheets.Add(name);
         completeSheets.Add(name);
         changedSheets.Add(name);
@@ -1169,45 +1295,115 @@ public sealed class NativePageService : IDisposable
         return true;
     }
 
+    internal readonly record struct RawPageBuildOutcome(
+        byte[] Data,
+        bool Changed,
+        bool Failed,
+        int FilledCells,
+        int AddedRows);
+
     /// <summary>
-    /// Keeps the raw page's Chinese and takes the live client's text for cells the raw page leaves
-    /// empty. It also adds a row the raw page lacks, because a row missing from the page is a row
-    /// the game's lookup cannot find: the configuration sharing window came out blank this way.
+    /// Combines primary/fallback raw EXD bytes with optional OpenCC conversion, live-page fill or
+    /// script row-level filtering, and optional bilingual formatting.
     /// </summary>
-    private NativePageBuildResult FillEmptyCellsFromGame(
-        string gamePath,
+    internal static RawPageBuildOutcome BuildRawPage(
+        string pagePath,
         ExhSchema schema,
         ExhPage page,
-        byte[] rawPage,
+        byte[]? primaryRawBytes,
+        byte[]? fallbackRawBytes,
+        byte[]? gameBytes,
+        Func<string, string> convertFallback,
+        Func<string, string>? convertOutput,
+        IReadOnlySet<int>? bilingualSlots,
+        ScriptRowFilter rowFilter,
         List<string> skipped)
     {
-        try
+        byte[]? data = null;
+        if (primaryRawBytes is not null)
         {
-            var game = _dataManager.GameData.GetFile(gamePath);
-            if (game is null)
-                return new NativePageBuildResult { Data = rawPage };
-
-            var filled = ExdPageBuilder.FillEmptyCells(rawPage, game.Data, schema, page);
-            if (filled.Error is not null)
+            data = primaryRawBytes;
+            if (fallbackRawBytes is not null)
             {
-                skipped.Add($"{gamePath}: live rows kept: {filled.Error}");
-                return new NativePageBuildResult { Data = rawPage };
+                var mergedFb = ExdPageBuilder.MergeFallbackRaw(data, fallbackRawBytes, schema, convertFallback);
+                if (mergedFb.Error is null)
+                    data = mergedFb.Data;
+            }
+        }
+        else if (fallbackRawBytes is not null)
+        {
+            var converted = ExdPageBuilder.ConvertRawPage(fallbackRawBytes, schema, convertFallback);
+            data = converted.Error is null ? converted.Data : fallbackRawBytes;
+        }
+
+        if (data is null)
+            return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
+
+        if (convertOutput is not null)
+        {
+            var outConverted = ExdPageBuilder.ConvertRawPage(data, schema, convertOutput);
+            if (outConverted.Error is null)
+                data = outConverted.Data;
+        }
+
+        if (rowFilter != ScriptRowFilter.All)
+        {
+            if (gameBytes is null)
+            {
+                skipped.Add($"{pagePath}: live page missing");
+                return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
             }
 
-            return filled;
+            var filtered = ExdPageBuilder.FilterScriptRows(data, gameBytes, schema, rowFilter, page);
+            if (filtered.Error is not null)
+            {
+                skipped.Add($"{pagePath}: script row filter failed: {filtered.Error}");
+                return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
+            }
+
+            return new RawPageBuildOutcome(
+                filtered.Data,
+                filtered.Changed,
+                Failed: false,
+                FilledCells: 0,
+                AddedRows: filtered.AddedRows);
         }
-        catch (Exception ex)
+
+        var filledCells = 0;
+        var addedRows = 0;
+        if (gameBytes is not null)
         {
-            _log.Debug(ex, "Native pages: could not merge the live page into {Path}.", gamePath);
-            return new NativePageBuildResult { Data = rawPage };
+            var filled = ExdPageBuilder.FillEmptyCells(data, gameBytes, schema, page);
+            if (filled.Error is not null)
+            {
+                skipped.Add($"{pagePath}: live rows kept: {filled.Error}");
+            }
+            else
+            {
+                data = filled.Data;
+                filledCells = filled.PatchedCells;
+                addedRows = filled.AddedRows;
+            }
         }
+
+        if (bilingualSlots is { Count: > 0 } && gameBytes is not null)
+        {
+            var combined = ExdPageBuilder.BuildBilingualFromRaw(data, gameBytes, schema, bilingualSlots, page);
+            if (combined.Error is null)
+                data = combined.Data;
+            else
+                skipped.Add($"{pagePath}: bilingual skipped: {combined.Error}");
+        }
+
+        return new RawPageBuildOutcome(data, Changed: true, Failed: false, filledCells, addedRows);
     }
 
     /// <summary>
-    /// Copies every target page of one sheet from the raw CN/TC archive, applies bilingual text
-    /// when requested, and fills any missing/empty cells from the live game page.
+    /// Copies every target page of one sheet from the raw CN/TC archive, applies row-level script
+    /// filtering or bilingual text when requested, and fills any missing/empty cells from the live
+    /// game page.
     /// </summary>
-    private int PrepareRawRule(
+    private (int BuiltPages, bool AnyChanged, bool NoMatchingRows) PrepareRawRule(
         NativeSheetRule rule,
         ExhSchema schema,
         string language,
@@ -1217,77 +1413,88 @@ public sealed class NativePageService : IDisposable
         Func<string, string>? convertOutput,
         NativePageCache cache,
         List<string> skipped,
-        IReadOnlySet<int>? bilingualSlots)
+        IReadOnlySet<int>? bilingualSlots,
+        ScriptRowFilter rowFilter)
     {
         var suffix = schema.PageSuffix(language);
-        var prepared = new List<(string Path, byte[] Data)>();
+        var prepared = new List<(string Path, byte[] Data)>(schema.Pages.Length);
         var filledCells = 0;
         var addedRows = 0;
+        var anyChanged = rowFilter == ScriptRowFilter.All;
 
         foreach (var page in schema.Pages)
         {
-            byte[]? data = null;
-            if (raw is not null
-                && raw.TryRead(rule.Sheet, page.StartId, out var primaryBytes)
-                && NativeRawPageSource.CarriesExpectedRows(primaryBytes, page))
-            {
-                data = primaryBytes;
-                if (fallbackRaw is not null && fallbackRaw.TryRead(rule.Sheet, page.StartId, out var fbBytes))
-                {
-                    var mergedFb = ExdPageBuilder.MergeFallbackRaw(data, fbBytes, schema, convertFallback);
-                    if (mergedFb.Error is null)
-                        data = mergedFb.Data;
-                }
-            }
-            else if (fallbackRaw is not null
-                     && fallbackRaw.TryRead(rule.Sheet, page.StartId, out var fbOnlyBytes)
-                     && NativeRawPageSource.CarriesExpectedRows(fbOnlyBytes, page))
-            {
-                var converted = ExdPageBuilder.ConvertRawPage(fbOnlyBytes, schema, convertFallback);
-                data = converted.Error is null ? converted.Data : fbOnlyBytes;
-            }
-
-            if (data is null)
-            {
-                skipped.Add($"{rule.Sheet}: raw page {page.StartId} missing");
-                return 0;
-            }
-
-            if (convertOutput is not null)
-            {
-                var outConverted = ExdPageBuilder.ConvertRawPage(data, schema, convertOutput);
-                if (outConverted.Error is null)
-                    data = outConverted.Data;
-            }
-
             var pagePath = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
-            var merged = FillEmptyCellsFromGame(pagePath, schema, page, data, skipped);
-            data = merged.Data;
-            filledCells += merged.PatchedCells;
-            addedRows += merged.AddedRows;
-
-            if (bilingualSlots is { Count: > 0 })
+            byte[]? gameBytes = null;
+            if (rowFilter != ScriptRowFilter.All)
             {
                 var gameFile = _dataManager.GameData.GetFile(pagePath);
-                if (gameFile is not null)
+                if (gameFile is null)
                 {
-                    var combined = ExdPageBuilder.BuildBilingualFromRaw(data, gameFile.Data, schema, bilingualSlots, page);
-                    if (combined.Error is null)
-                        data = combined.Data;
-                    else
-                        skipped.Add($"{pagePath}: bilingual skipped: {combined.Error}");
+                    skipped.Add($"{pagePath}: live page missing");
+                    return (0, false, false);
+                }
+
+                gameBytes = gameFile.Data;
+                if (!ExdPageBuilder.HasMatchingScriptRow(gameBytes, schema, rowFilter))
+                {
+                    prepared.Add((pagePath, gameBytes));
+                    continue;
                 }
             }
 
-            prepared.Add((pagePath, data));
+            byte[]? primaryBytes = null;
+            if (raw is not null
+                && raw.TryRead(rule.Sheet, page.StartId, out var primaryCandidate)
+                && NativeRawPageSource.CarriesExpectedRows(primaryCandidate, page))
+            {
+                primaryBytes = primaryCandidate;
+            }
+
+            byte[]? fallbackBytes = null;
+            if (fallbackRaw is not null && fallbackRaw.TryRead(rule.Sheet, page.StartId, out var fbCandidate))
+            {
+                if (primaryBytes is not null || NativeRawPageSource.CarriesExpectedRows(fbCandidate, page))
+                    fallbackBytes = fbCandidate;
+            }
+
+            if (primaryBytes is null && fallbackBytes is null)
+            {
+                skipped.Add($"{rule.Sheet}: raw page {page.StartId} missing");
+                return (0, false, false);
+            }
+
+            gameBytes ??= _dataManager.GameData.GetFile(pagePath)?.Data;
+            var built = BuildRawPage(
+                pagePath,
+                schema,
+                page,
+                primaryBytes,
+                fallbackBytes,
+                gameBytes,
+                convertFallback,
+                convertOutput,
+                bilingualSlots,
+                rowFilter,
+                skipped);
+            if (built.Failed)
+                return (0, false, false);
+
+            filledCells += built.FilledCells;
+            addedRows += built.AddedRows;
+            anyChanged |= built.Changed;
+            prepared.Add((pagePath, built.Data));
         }
+
+        if (rowFilter != ScriptRowFilter.All && !anyChanged)
+            return (0, false, true);
 
         foreach (var (path, data) in prepared)
         {
             if (!cache.Write(path, data))
             {
                 skipped.Add($"{path}: raw write failed");
-                return 0;
+                return (0, false, false);
             }
         }
 
@@ -1300,14 +1507,14 @@ public sealed class NativePageService : IDisposable
                 filledCells);
         }
 
-        return prepared.Count;
+        return (prepared.Count, anyChanged, false);
     }
 
     /// <summary>
     /// Cross-patch fallback when the raw archive's EXH layout differs from the live client.
     /// Reads raw SeString cells by EXH column index and patches each live page row-by-row.
     /// </summary>
-    private (int Pages, bool Changed) PrepareCrossPatchRule(
+    private (int Pages, bool Changed, bool NoMatchingRows) PrepareCrossPatchRule(
         NativeSheetRule rule,
         ExhSchema targetSchema,
         string language,
@@ -1317,21 +1524,18 @@ public sealed class NativePageService : IDisposable
         Func<string, string>? convertOutput,
         NativePageTextMode mode,
         IReadOnlySet<int>? bilingualSlots,
+        ScriptRowFilter rowFilter,
         NativePageCache cache,
         List<string> skipped)
     {
-        var primaryByCol = raw?.ReadSheetStringsByColumnIndex(rule.Sheet);
-        var fallbackByCol = fallbackRaw?.ReadSheetStringsByColumnIndex(rule.Sheet);
-        if (primaryByCol is null && fallbackByCol is null)
-        {
-            skipped.Add($"{rule.Sheet}: raw row layout differs");
-            return (0, false);
-        }
-
         var suffix = targetSchema.PageSuffix(language);
-        var allowedSlots = NativeSheetCatalog.IsScriptSheet(rule.Sheet) ? ScriptDisplaySlots : null;
-        var written = 0;
+        var isScriptSheet = NativeSheetCatalog.IsScriptSheet(rule.Sheet);
+        var allowedSlots = isScriptSheet ? ScriptDisplaySlots : null;
+        var prepared = new List<(string Path, byte[] Data)>(targetSchema.Pages.Length);
         var changed = false;
+        var loadedRawStrings = false;
+        Dictionary<uint, Dictionary<int, byte[]>>? primaryByCol = null;
+        Dictionary<uint, Dictionary<int, byte[]>>? fallbackByCol = null;
 
         foreach (var page in targetSchema.Pages)
         {
@@ -1340,7 +1544,26 @@ public sealed class NativePageService : IDisposable
             if (game is null)
             {
                 skipped.Add($"{pagePath}: live page missing");
-                return (0, false);
+                return (0, false, false);
+            }
+
+            if (rowFilter != ScriptRowFilter.All
+                && !ExdPageBuilder.HasMatchingScriptRow(game.Data, targetSchema, rowFilter))
+            {
+                prepared.Add((pagePath, game.Data));
+                continue;
+            }
+
+            if (!loadedRawStrings)
+            {
+                primaryByCol = raw?.ReadSheetStringsByColumnIndex(rule.Sheet);
+                fallbackByCol = fallbackRaw?.ReadSheetStringsByColumnIndex(rule.Sheet);
+                loadedRawStrings = true;
+                if (primaryByCol is null && fallbackByCol is null)
+                {
+                    skipped.Add($"{rule.Sheet}: raw row layout differs");
+                    return (0, false, false);
+                }
             }
 
             var patched = ExdPageBuilder.PatchFromRawStrings(
@@ -1352,25 +1575,33 @@ public sealed class NativePageService : IDisposable
                 convertOutput,
                 mode,
                 allowedSlots,
-                bilingualSlots);
+                bilingualSlots,
+                rowFilter,
+                matchByScriptKey: isScriptSheet);
 
             if (patched.Error is not null)
             {
                 skipped.Add($"{pagePath}: {patched.Error}");
-                return (0, false);
+                return (0, false, false);
             }
 
-            if (!cache.Write(pagePath, patched.Data))
-            {
-                skipped.Add($"{pagePath}: cross-patch write failed");
-                return (0, false);
-            }
-
-            written++;
+            prepared.Add((pagePath, patched.Data));
             changed |= patched.Changed;
         }
 
-        return (written, changed);
+        if (rowFilter != ScriptRowFilter.All && !changed)
+            return (0, false, true);
+
+        foreach (var (path, data) in prepared)
+        {
+            if (!cache.Write(path, data))
+            {
+                skipped.Add($"{path}: cross-patch write failed");
+                return (0, false, false);
+            }
+        }
+
+        return (prepared.Count, changed, false);
     }
 
     private void PollPreparation()
@@ -1710,6 +1941,7 @@ public sealed class NativePageService : IDisposable
         var othersPart = NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others) ? "|others:1" : string.Empty;
 
         return environmentKey
+               + "|policy:" + NativeUiPolicy.ScriptPolicyVersion
                + "|rules:" + string.Join("|", parts)
                + scriptPart
                + allPart

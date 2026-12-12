@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -42,6 +43,7 @@ public sealed class NativePagePool
 
     private readonly string _configsRoot;
     private readonly string _indexPath;
+    private readonly ConcurrentDictionary<string, NativePageCache> _caches = new(StringComparer.Ordinal);
 
     public NativePagePool(string environmentRoot)
     {
@@ -50,6 +52,8 @@ public sealed class NativePagePool
         _indexPath = Path.Combine(Root, "pool.json");
         ChineseCache = new NativePageCache(Path.Combine(Root, BucketChinese));
         BilingualCache = new NativePageCache(Path.Combine(Root, BucketBilingual));
+        _caches[BucketChinese] = ChineseCache;
+        _caches[BucketBilingual] = BilingualCache;
     }
 
     public string Root { get; }
@@ -59,9 +63,32 @@ public sealed class NativePagePool
     public NativePageCache BilingualCache { get; }
 
     public NativePageCache CacheFor(string bucket)
-        => string.Equals(bucket, BucketBilingual, StringComparison.Ordinal)
-            ? BilingualCache
-            : ChineseCache;
+    {
+        if (string.Equals(bucket, BucketBilingual, StringComparison.Ordinal))
+            return BilingualCache;
+
+        if (string.IsNullOrEmpty(bucket) || string.Equals(bucket, BucketChinese, StringComparison.Ordinal))
+            return ChineseCache;
+
+        if (!IsValidBucketName(bucket))
+            throw new ArgumentException($"Invalid native page pool bucket name '{bucket}'.", nameof(bucket));
+
+        return _caches.GetOrAdd(bucket, name => new NativePageCache(Path.Combine(Root, name)));
+    }
+
+    public static bool IsValidBucketName(string bucket)
+    {
+        if (string.IsNullOrEmpty(bucket) || bucket.Length > 32)
+            return false;
+
+        foreach (var ch in bucket)
+        {
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'))
+                return false;
+        }
+
+        return true;
+    }
 
     public static string EnvironmentDirectoryName(string environmentKey)
     {

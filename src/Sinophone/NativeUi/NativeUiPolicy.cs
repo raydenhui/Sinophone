@@ -32,7 +32,8 @@ public sealed record NativeSheetRule(
     string Sheet,
     NativeComponent[] Components,
     bool Bilingual,
-    int[]? BilingualStringSlots = null)
+    int[]? BilingualStringSlots = null,
+    ScriptRowFilter RowFilter = ScriptRowFilter.All)
 {
     public bool IsEnabled(Configuration configuration)
         => Components.Any(component => NativeUiPolicy.IsComponentEnabled(configuration, component));
@@ -76,6 +77,12 @@ public static class NativeUiRuntime
 /// <summary>What the native page service owns, and how a component maps to settings.</summary>
 public static class NativeUiPolicy
 {
+    /// <summary>
+    /// Bump when script-root ownership or row-level filtering changes so cached route manifests
+    /// regenerate cleanly.
+    /// </summary>
+    public const int ScriptPolicyVersion = 3;
+
     private static readonly NativeSheetRule[] RuleList =
     [
         // Story & Dialogue: Talk
@@ -83,8 +90,6 @@ public static class NativeUiPolicy
         new("GimmickTalk", [NativeComponent.Talk], false),
         new("GuildleveAssignmentTalk", [NativeComponent.Talk], false),
         new("CraftLeveTalk", [NativeComponent.Talk], false),
-        new("GimmickYesNo", [NativeComponent.Talk, NativeComponent.Selection], false),
-        new("GoldSaucerTalk", [NativeComponent.Talk, NativeComponent.Selection], false),
         new("MassivePcContentTextData", [NativeComponent.Talk], false),
         new("SnipeTalk", [NativeComponent.Talk], false),
         new("WKSMissionText", [NativeComponent.Talk], false),
@@ -99,7 +104,6 @@ public static class NativeUiPolicy
         new("AnimaWeapon5SpiritTalkParam", [NativeComponent.Talk], false),
         new("AnimaWeaponFUITalkParam", [NativeComponent.Talk], false),
         new("CSBonusTextData", [NativeComponent.Talk], false),
-        new("GoldSaucerTextData", [NativeComponent.Talk], false),
 
         // Story & Dialogue: Subtitles
         new("MovieSubtitle", [NativeComponent.Subtitles], false),
@@ -116,6 +120,8 @@ public static class NativeUiPolicy
         new("PointMenu", [NativeComponent.Selection], false),
         new("PointMenuString", [NativeComponent.Selection], false),
         new("HalloweenNpcSelect", [NativeComponent.Selection], false),
+        new("GimmickYesNo", [NativeComponent.Selection], false),
+        new("GoldSaucerTalk", [NativeComponent.Selection], false),
 
         // Story & Dialogue: Battle talk & Chat bubbles
         new("NpcYell", [NativeComponent.BattleTalk, NativeComponent.ChatBubbles], false),
@@ -498,6 +504,7 @@ public static class NativeUiPolicy
         new("RacingChocoboNameCategory", [NativeComponent.Social], false),
         new("RacingChocoboParam", [NativeComponent.Social], false),
         new("GoldSaucerArcadeMachine", [NativeComponent.Social], false),
+        new("GoldSaucerTextData", [NativeComponent.Social], false),
         new("GFateClimbing", [NativeComponent.Social], false),
         new("GFateStelth", [NativeComponent.Social], false),
         new("FashionCheckThemeCategory", [NativeComponent.Social], false),
@@ -544,9 +551,12 @@ public static class NativeUiPolicy
         => RuleList.Where(rule => rule.IsEnabled(configuration)).ToArray();
 
     /// <summary>
-    /// Script pages and the components that can show them. Quest and duty pages belong to Talk;
-    /// custom and shop pages also carry choices and menus, so they follow Selection and Menus even
-    /// when Talk is off. The first string column is the dump text key and is never written.
+    /// Script pages and the components that can show them. Shared story script roots
+    /// (<c>quest/</c>, <c>story/</c>, <c>opening/</c>, and <c>cut_scene/</c>) carry a row-level
+    /// <see cref="ScriptRowFilter"/> so dialogue, journal/objectives, in-quest choices, battle
+    /// talk, and balloons stay separated when only a subset of those components is enabled. Menu
+    /// and prompt script roots follow Selection (plus Menus, Map, and Duties where applicable).
+    /// The first string column is the dump text key and is never written.
     /// </summary>
     public static IReadOnlyList<NativeSheetRule> ScriptRules(
         Configuration configuration,
@@ -564,8 +574,14 @@ public static class NativeUiPolicy
                 .Where(component => IsComponentEnabled(configuration, component))
                 .ToArray();
 
-            if (enabled.Length > 0)
-                rules.Add(new NativeSheetRule(sheetName, enabled, false));
+            if (enabled.Length == 0)
+                continue;
+
+            var rowFilter = ScriptRowFilterFor(configuration, sheetName);
+            if (rowFilter == ScriptRowFilter.None)
+                continue;
+
+            rules.Add(new NativeSheetRule(sheetName, enabled, false, RowFilter: rowFilter));
         }
 
         rules.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Sheet, right.Sheet));
@@ -594,24 +610,80 @@ public static class NativeUiPolicy
         var root = sheetName.Split('/', 2)[0];
         return root switch
         {
-            "cut_scene" => [NativeComponent.Talk, NativeComponent.Subtitles],
-            "quest" or "story" or "opening" or "leve" => [NativeComponent.Talk, NativeComponent.Quests],
-            "guild_order" => [NativeComponent.Talk, NativeComponent.Quests, NativeComponent.Duties],
-            "content" or "dungeon" or "raid" => [NativeComponent.Talk, NativeComponent.Duties],
-            "custom" or "shop" or "system" =>
+            "cut_scene" => [NativeComponent.Talk, NativeComponent.Subtitles, NativeComponent.Selection],
+            "quest" or "story" or "opening" =>
             [
                 NativeComponent.Talk,
+                NativeComponent.Quests,
                 NativeComponent.Selection,
-                NativeComponent.Menus,
+                NativeComponent.BattleTalk,
+                NativeComponent.ChatBubbles,
             ],
-            "transport" or "warp" =>
-            [
-                NativeComponent.Talk,
-                NativeComponent.Map,
-                NativeComponent.Menus,
-            ],
+            "dungeon" => [NativeComponent.Talk, NativeComponent.Duties],
+            "leve" or "system" => [NativeComponent.Selection],
+            "guild_order" or "content" or "raid" => [NativeComponent.Selection, NativeComponent.Duties],
+            "custom" or "shop" => [NativeComponent.Selection, NativeComponent.Menus],
+            "transport" or "warp" => [NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
             _ => [NativeComponent.Talk],
         };
+    }
+
+    /// <summary>
+    /// Row categories that should be translated inside <paramref name="sheetName"/> for the active
+    /// configuration. Shared story roots (<c>quest/</c>, <c>story/</c>, <c>opening/</c>,
+    /// <c>cut_scene/</c>) filter rows by their column-0 script key; menu/service roots and
+    /// <see cref="Configuration.PageAllSheets"/> translate all rows when enabled.
+    /// </summary>
+    public static ScriptRowFilter ScriptRowFilterFor(Configuration configuration, string sheetName)
+    {
+        if (!NativeSheetCatalog.IsScriptSheet(sheetName))
+            return ScriptRowFilter.All;
+
+        if (configuration.PageAllSheets)
+            return ScriptRowFilter.All;
+
+        var root = sheetName.Split('/', 2)[0];
+        switch (root)
+        {
+            case "quest":
+            case "story":
+            case "opening":
+            {
+                var filter = ScriptRowFilter.None;
+                if (IsComponentEnabled(configuration, NativeComponent.Talk))
+                    filter |= ScriptRowFilter.Dialogue;
+                if (IsComponentEnabled(configuration, NativeComponent.Quests))
+                    filter |= ScriptRowFilter.Quest;
+                if (IsComponentEnabled(configuration, NativeComponent.Selection))
+                    filter |= ScriptRowFilter.Selection;
+                if (IsComponentEnabled(configuration, NativeComponent.BattleTalk))
+                    filter |= ScriptRowFilter.BattleTalk;
+                if (IsComponentEnabled(configuration, NativeComponent.ChatBubbles))
+                    filter |= ScriptRowFilter.ChatBubbles;
+                return filter;
+            }
+
+            case "cut_scene":
+            {
+                var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk)
+                               || IsComponentEnabled(configuration, NativeComponent.Subtitles);
+                var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
+                if (dialogue && selection)
+                    return ScriptRowFilter.All;
+
+                var filter = ScriptRowFilter.None;
+                if (dialogue)
+                    filter |= ScriptRowFilter.Dialogue;
+                if (selection)
+                    filter |= ScriptRowFilter.Selection;
+                return filter;
+            }
+
+            default:
+                return ScriptOwnersFor(sheetName).Any(component => IsComponentEnabled(configuration, component))
+                    ? ScriptRowFilter.All
+                    : ScriptRowFilter.None;
+        }
     }
 
     /// <summary>The script component groups that change the page cache key.</summary>
@@ -621,6 +693,8 @@ public static class NativeUiPolicy
                 NativeComponent.Talk,
                 NativeComponent.Subtitles,
                 NativeComponent.Selection,
+                NativeComponent.BattleTalk,
+                NativeComponent.ChatBubbles,
                 NativeComponent.Quests,
                 NativeComponent.Duties,
                 NativeComponent.Menus,
