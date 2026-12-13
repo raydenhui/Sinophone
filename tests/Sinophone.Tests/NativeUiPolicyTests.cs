@@ -74,15 +74,32 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void NameComponentsAreTheFourNameSurfaces()
+    public void NameComponentsAreTheSevenBilingualPageSurfaces()
     {
         TranslationSurface[] expectedSurfaces =
-            [TranslationSurface.Nameplates, TranslationSurface.Items, TranslationSurface.Actions, TranslationSurface.Map];
+        [
+            TranslationSurface.Quests,
+            TranslationSurface.Nameplates,
+            TranslationSurface.Items,
+            TranslationSurface.Actions,
+            TranslationSurface.StatusNames,
+            TranslationSurface.Map,
+            TranslationSurface.Duties,
+        ];
         NativeComponent[] expectedComponents =
-            [NativeComponent.Names, NativeComponent.Items, NativeComponent.Actions, NativeComponent.Map];
+        [
+            NativeComponent.Quests,
+            NativeComponent.Names,
+            NativeComponent.Items,
+            NativeComponent.Actions,
+            NativeComponent.StatusNames,
+            NativeComponent.Map,
+            NativeComponent.Duties,
+        ];
 
         Assert.Equal(expectedSurfaces, SurfaceRegistry.NameSurfaces.Select(descriptor => descriptor.Surface));
         Assert.Equal(expectedComponents, NativeUiPolicy.NameComponents);
+        Assert.DoesNotContain(NativeComponent.Talk, NativeUiPolicy.NameComponents);
     }
 
     [Fact]
@@ -160,16 +177,28 @@ public class NativeUiPolicyTests
         Assert.Equal(TranslationSurface.BattleTalk, NativeUiPolicy.SurfaceFor(NativeComponent.BattleTalk));
         Assert.Equal(TranslationSurface.ChatBubbles, NativeUiPolicy.SurfaceFor(NativeComponent.ChatBubbles));
         Assert.Equal(TranslationSurface.Quests, NativeUiPolicy.SurfaceFor(NativeComponent.Quests));
+        Assert.Equal(TranslationSurface.QuestDetails, NativeUiPolicy.SurfaceFor(NativeComponent.QuestDetails));
         Assert.Equal(TranslationSurface.Nameplates, NativeUiPolicy.SurfaceFor(NativeComponent.Names));
+        Assert.Equal(TranslationSurface.CollectibleNames, NativeUiPolicy.SurfaceFor(NativeComponent.CollectibleNames));
         Assert.Equal(TranslationSurface.Items, NativeUiPolicy.SurfaceFor(NativeComponent.Items));
+        Assert.Equal(TranslationSurface.ItemDescriptions, NativeUiPolicy.SurfaceFor(NativeComponent.ItemDescriptions));
         Assert.Equal(TranslationSurface.Actions, NativeUiPolicy.SurfaceFor(NativeComponent.Actions));
         Assert.Equal(TranslationSurface.ActionDescriptions, NativeUiPolicy.SurfaceFor(NativeComponent.ActionDescriptions));
+        Assert.Equal(TranslationSurface.StatusNames, NativeUiPolicy.SurfaceFor(NativeComponent.StatusNames));
+        Assert.Equal(TranslationSurface.StatusDescriptions, NativeUiPolicy.SurfaceFor(NativeComponent.StatusDescriptions));
         Assert.Equal(TranslationSurface.Map, NativeUiPolicy.SurfaceFor(NativeComponent.Map));
         Assert.Equal(TranslationSurface.Menus, NativeUiPolicy.SurfaceFor(NativeComponent.Menus));
         Assert.Equal(TranslationSurface.Duties, NativeUiPolicy.SurfaceFor(NativeComponent.Duties));
+        Assert.Equal(TranslationSurface.DutyDescriptions, NativeUiPolicy.SurfaceFor(NativeComponent.DutyDescriptions));
         Assert.Equal(TranslationSurface.ChatLog, NativeUiPolicy.SurfaceFor(NativeComponent.ChatLog));
         Assert.Equal(TranslationSurface.Social, NativeUiPolicy.SurfaceFor(NativeComponent.Social));
         Assert.Equal(TranslationSurface.Others, NativeUiPolicy.SurfaceFor(NativeComponent.Others));
+
+        var mapped = Enum.GetValues<NativeComponent>()
+            .Select(NativeUiPolicy.SurfaceFor)
+            .ToArray();
+        Assert.All(mapped, surface => Assert.NotNull(surface));
+        Assert.Equal(22, mapped.Distinct().Count());
     }
 
     [Fact]
@@ -219,7 +248,7 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void QuestsComponentOwnsQuestAndStoryScriptSheetsEvenWhenTalkIsOff()
+    public void QuestDetailsComponentOwnsQuestAndStoryScriptSheetsEvenWhenTalkIsOff()
     {
         var config = new Configuration
         {
@@ -228,14 +257,15 @@ public class NativeUiPolicyTests
         };
         foreach (var surface in Enum.GetValues<TranslationSurface>())
             config.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
-        config.QuestSettings.Mode = DisplayMode.NativePage;
+        config.QuestDetailSettings.Mode = DisplayMode.NativePage;
 
-        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptComponents(config));
-        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("quest/000/ClsAcn001_00001"));
-        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("story/000/Prologue_00001"));
-        Assert.Contains(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("opening/000/Opening_00001"));
-        Assert.DoesNotContain(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("leve/000/Leve_00001"));
-        Assert.DoesNotContain(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("guild_order/000/Order_00001"));
+        Assert.Contains(NativeComponent.QuestDetails, NativeUiPolicy.ScriptComponents(config));
+        Assert.Contains(NativeComponent.QuestDetails, NativeUiPolicy.ScriptOwnersFor("quest/000/ClsAcn001_00001"));
+        Assert.Contains(NativeComponent.QuestDetails, NativeUiPolicy.ScriptOwnersFor("story/000/Prologue_00001"));
+        Assert.Contains(NativeComponent.QuestDetails, NativeUiPolicy.ScriptOwnersFor("opening/000/Opening_00001"));
+        Assert.DoesNotContain(NativeComponent.QuestDetails, NativeUiPolicy.ScriptOwnersFor("leve/000/Leve_00001"));
+        Assert.DoesNotContain(NativeComponent.QuestDetails, NativeUiPolicy.ScriptOwnersFor("guild_order/000/Order_00001"));
+        Assert.DoesNotContain(NativeComponent.Quests, NativeUiPolicy.ScriptOwnersFor("quest/000/ClsAcn001_00001"));
 
         string[] sheetNames =
         [
@@ -247,9 +277,19 @@ public class NativeUiPolicyTests
         Assert.Contains(expanded, r => r.Sheet == "quest/000/ClsAcn001_00001");
         Assert.DoesNotContain(expanded, r => r.Sheet == "custom/000/CmnDef_00001");
         Assert.DoesNotContain(expanded, r => r.Sheet == "ScenarioTree");
-        Assert.Contains(expanded, r => r.Sheet == "QuestChapter");
+        Assert.DoesNotContain(expanded, r => r.Sheet == "QuestChapter");
         Assert.Contains(expanded, r => r.Sheet == "ContentTodo");
         Assert.Contains(expanded, r => r.Sheet == "Snipe");
+
+        // Quests owns Quest/QuestChapter titles, not quest/ scripts or journal detail sheets.
+        config.QuestDetailSettings.Mode = DisplayMode.Off;
+        config.QuestSettings.Mode = DisplayMode.NativePage;
+        var questNamesExpanded = NativeUiPolicy.ExpandScripts(config, NativeUiPolicy.EnabledRules(config), sheetNames);
+        Assert.DoesNotContain(questNamesExpanded, r => r.Sheet == "quest/000/ClsAcn001_00001");
+        Assert.Contains(questNamesExpanded, r => r.Sheet == "Quest");
+        Assert.Contains(questNamesExpanded, r => r.Sheet == "QuestChapter");
+        Assert.DoesNotContain(questNamesExpanded, r => r.Sheet == "ContentTodo");
+        Assert.DoesNotContain(questNamesExpanded, r => r.Sheet == "Snipe");
     }
 
     [Fact]
@@ -353,16 +393,16 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void CategoriesContainAll16SurfacesWithoutDuplicates()
+    public void CategoriesContainAll22SurfacesWithoutDuplicates()
     {
         var story = SurfaceRegistry.InCategory(SurfaceCategory.StoryDialogue);
         var names = SurfaceRegistry.InCategory(SurfaceCategory.NamesWorld);
         var ui = SurfaceRegistry.InCategory(SurfaceCategory.UiSystems);
 
-        Assert.Equal(6, story.Count);
-        Assert.Equal(5, names.Count);
-        Assert.Equal(5, ui.Count);
-        Assert.Equal(16, story.Concat(names).Concat(ui).Select(d => d.Surface).Distinct().Count());
+        Assert.Equal(7, story.Count);
+        Assert.Equal(9, names.Count);
+        Assert.Equal(6, ui.Count);
+        Assert.Equal(22, story.Concat(names).Concat(ui).Select(d => d.Surface).Distinct().Count());
     }
 
     [Fact]
@@ -507,6 +547,7 @@ public class NativeUiPolicyTests
         config.BattleTalkSettings.Mode = DisplayMode.NativePage;
         config.ChatBubblesSettings.Mode = DisplayMode.NativePage;
         config.QuestSettings.Mode = DisplayMode.NativePage;
+        config.QuestDetailSettings.Mode = DisplayMode.NativePage;
 
         var enabledRuleList = NativeUiPolicy.EnabledRules(config);
         var enabledSheets = enabledRuleList
@@ -601,7 +642,7 @@ public class NativeUiPolicyTests
         NativeComponent[] questOwners =
         [
             NativeComponent.Talk,
-            NativeComponent.Quests,
+            NativeComponent.QuestDetails,
             NativeComponent.Selection,
             NativeComponent.BattleTalk,
             NativeComponent.ChatBubbles,
@@ -630,6 +671,7 @@ public class NativeUiPolicyTests
         var allEnabled = new Configuration { Enabled = true };
         allEnabled.EnableEveryComponent();
         var trackedComponents = NativeUiPolicy.ScriptComponents(allEnabled).ToHashSet();
+        Assert.DoesNotContain(NativeComponent.Quests, trackedComponents);
         Assert.DoesNotContain(NativeComponent.Duties, trackedComponents);
         Assert.DoesNotContain(NativeComponent.Map, trackedComponents);
 
@@ -751,27 +793,49 @@ public class NativeUiPolicyTests
     [Fact]
     public void NonSelectionMultiOwnerStaticRulesAreOnlyExpectedSharedSheets()
     {
-        var multiOwner = NativeUiPolicy.Rules
+        var multiOwnerRules = NativeUiPolicy.Rules
             .Where(static rule => rule.Components.Length > 1)
-            .ToDictionary(static rule => rule.Sheet, static rule => rule.Components, StringComparer.Ordinal);
+            .ToArray();
 
-        Assert.Equal(9, multiOwner.Count);
-        Assert.Equal([NativeComponent.Talk, NativeComponent.Selection], multiOwner["GoldSaucerTalk"]);
-        Assert.Equal([NativeComponent.Talk, NativeComponent.Selection], multiOwner["FateEvent"]);
-        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.ChatBubbles], multiOwner["NpcYell"]);
-        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.Duties], multiOwner["InstanceContentTextData"]);
-        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.Duties], multiOwner["MassivePcContentTextData"]);
-        Assert.Equal([NativeComponent.Duties, NativeComponent.BattleTalk], multiOwner["PublicContentTextData"]);
-        Assert.Equal([NativeComponent.Talk, NativeComponent.Duties], multiOwner["WKSText"]);
-        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.Talk], multiOwner["ContentTalk"]);
-        Assert.Equal([NativeComponent.Talk, NativeComponent.Quests], multiOwner["GimmickBill"]);
+        Assert.Equal(39, multiOwnerRules.Length);
+
+        var nonSlotGroup = multiOwnerRules
+            .Where(static rule => rule.SlotGroups is null)
+            .ToDictionary(static rule => rule.Sheet, static rule => rule.Components, StringComparer.Ordinal);
+        Assert.Equal(9, nonSlotGroup.Count);
+        Assert.Equal([NativeComponent.Talk, NativeComponent.Selection], nonSlotGroup["GoldSaucerTalk"]);
+        Assert.Equal([NativeComponent.Talk, NativeComponent.Selection], nonSlotGroup["FateEvent"]);
+        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.ChatBubbles], nonSlotGroup["NpcYell"]);
+        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.DutyDescriptions], nonSlotGroup["InstanceContentTextData"]);
+        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.DutyDescriptions], nonSlotGroup["MassivePcContentTextData"]);
+        Assert.Equal([NativeComponent.DutyDescriptions, NativeComponent.BattleTalk], nonSlotGroup["PublicContentTextData"]);
+        Assert.Equal([NativeComponent.Talk, NativeComponent.DutyDescriptions], nonSlotGroup["WKSText"]);
+        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.Talk], nonSlotGroup["ContentTalk"]);
+        Assert.Equal([NativeComponent.Talk, NativeComponent.QuestDetails], nonSlotGroup["GimmickBill"]);
+
+        var slotGroupRules = multiOwnerRules
+            .Where(static rule => rule.SlotGroups is { Length: > 0 })
+            .ToArray();
+        Assert.Equal(30, slotGroupRules.Length);
+        Assert.Equal(6, slotGroupRules.Count(r => r.Components.SequenceEqual([NativeComponent.Items, NativeComponent.ItemDescriptions])));
+        Assert.Equal(1, slotGroupRules.Count(r => r.Components.SequenceEqual([NativeComponent.StatusNames, NativeComponent.StatusDescriptions])));
+        Assert.Equal(16, slotGroupRules.Count(r => r.Components.SequenceEqual([NativeComponent.Actions, NativeComponent.ActionDescriptions])));
+        Assert.Equal(7, slotGroupRules.Count(r => r.Components.SequenceEqual([NativeComponent.Duties, NativeComponent.DutyDescriptions])));
+
+        Assert.All(slotGroupRules, rule =>
+        {
+            Assert.Equal(rule.Components, rule.SlotGroups!.Select(g => g.Component).ToArray());
+            var allSlots = rule.SlotGroups!.SelectMany(g => g.Slots).ToArray();
+            Assert.All(rule.SlotGroups!, g => Assert.NotEmpty(g.Slots));
+            Assert.Equal(allSlots.Length, allSlots.Distinct().Count());
+        });
     }
 
     [Fact]
     public void PrimarySheetForSelectionIsWarpAndPlaceNameBilingualSlotIsNameOnly()
     {
         Assert.Equal("Warp", NativeUiPolicy.PrimarySheet(NativeComponent.Selection));
-        Assert.True(NativeUiPolicy.ScriptPolicyVersion >= 5);
+        Assert.True(NativeUiPolicy.ScriptPolicyVersion >= 6);
 
         var placeName = NativeUiPolicy.RuleFor("PlaceName");
         Assert.NotNull(placeName);
@@ -787,12 +851,12 @@ public class NativeUiPolicyTests
     [InlineData("EventPathMove", NativeComponent.Selection)]
     [InlineData("OpenContentCandidateName", NativeComponent.Selection)]
     [InlineData("CustomTalk", NativeComponent.Selection)]
-    [InlineData("Snipe", NativeComponent.Quests)]
+    [InlineData("Snipe", NativeComponent.QuestDetails)]
     [InlineData("EventSituationIconTooltip", NativeComponent.Map)]
-    [InlineData("AnimaWeapon5Param", NativeComponent.Items)]
-    [InlineData("AnimaWeapon5PatternGroup", NativeComponent.Items)]
-    [InlineData("InclusionShopWelcomText", NativeComponent.Items)]
-    [InlineData("HugeCraftworksNpc", NativeComponent.Items)]
+    [InlineData("AnimaWeapon5Param", NativeComponent.ItemDescriptions)]
+    [InlineData("AnimaWeapon5PatternGroup", NativeComponent.ItemDescriptions)]
+    [InlineData("InclusionShopWelcomText", NativeComponent.ItemDescriptions)]
+    [InlineData("HugeCraftworksNpc", NativeComponent.ItemDescriptions)]
     [InlineData("KTGTypeWordTextData", NativeComponent.Social)]
     [InlineData("RideShootingTextData", NativeComponent.Social)]
     [InlineData("Treasure", NativeComponent.Names)]
@@ -803,11 +867,11 @@ public class NativeUiPolicyTests
     [InlineData("HowTo", NativeComponent.Menus)]
     [InlineData("GuideTitle", NativeComponent.Menus)]
     [InlineData("MultipleHelp", NativeComponent.Menus)]
-    [InlineData("PartyContentTextData", NativeComponent.Duties)]
-    [InlineData("HWDDevLevelWebText", NativeComponent.Duties)]
-    [InlineData("WKSMissionText", NativeComponent.Duties)]
-    [InlineData("WKSEmergencyInfoText", NativeComponent.Duties)]
-    [InlineData("CSBonusTextData", NativeComponent.Duties)]
+    [InlineData("PartyContentTextData", NativeComponent.DutyDescriptions)]
+    [InlineData("HWDDevLevelWebText", NativeComponent.DutyDescriptions)]
+    [InlineData("WKSMissionText", NativeComponent.DutyDescriptions)]
+    [InlineData("WKSEmergencyInfoText", NativeComponent.DutyDescriptions)]
+    [InlineData("CSBonusTextData", NativeComponent.DutyDescriptions)]
     [InlineData("DeepDungeon", NativeComponent.Duties)]
     public void PromotedAndReassignedStaticSheetsHaveExpectedSingleOwner(string sheet, NativeComponent expectedOwner)
     {
@@ -870,6 +934,174 @@ public class NativeUiPolicyTests
         Assert.Equal(RowFilterMode.None, fatePageAll.FilterMode);
         Assert.Null(fatePageAll.AllowedStringSlots);
     }
+
+    [Fact]
+    public void SlotGroups_ComputeEffectiveAllowedStringSlotsForPartialAllAndPageAllSheets()
+    {
+        static Configuration Only(params TranslationSurface[] surfaces)
+        {
+            var cfg = new Configuration { Enabled = true, NativeUiEnabled = true };
+            foreach (var surface in Enum.GetValues<TranslationSurface>())
+                cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+            foreach (var surface in surfaces)
+                cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.NativePage;
+            return cfg;
+        }
+
+        static NativeSheetRule EffectiveRule(Configuration cfg, string sheet)
+            => Assert.Single(NativeUiPolicy.EnabledRules(cfg), r => string.Equals(r.Sheet, sheet, StringComparison.Ordinal));
+
+        (string Sheet, TranslationSurface NameSurface, int[] NameSlots, TranslationSurface DescSurface, int[] DescSlots)[] cases =
+        [
+            ("Item", TranslationSurface.Items, [0, 1, 3], TranslationSurface.ItemDescriptions, [2]),
+            ("Status", TranslationSurface.StatusNames, [0], TranslationSurface.StatusDescriptions, [1]),
+            ("CraftAction", TranslationSurface.Actions, [0], TranslationSurface.ActionDescriptions, [1]),
+            ("MKDSupportJob", TranslationSurface.Actions, [0, 1, 2], TranslationSurface.ActionDescriptions, [3]),
+            ("ContentRoulette", TranslationSurface.Duties, [0, 1, 2, 4], TranslationSurface.DutyDescriptions, [3]),
+            ("Achievement", TranslationSurface.Duties, [0], TranslationSurface.DutyDescriptions, [1]),
+        ];
+
+        var pageAll = new Configuration { Enabled = true, NativeUiEnabled = false, PageAllSheets = true };
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+            pageAll.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+
+        foreach (var (sheet, nameSurface, nameSlots, descSurface, descSlots) in cases)
+        {
+            // Name owner only -> exact name slots
+            var nameOnlyRule = EffectiveRule(Only(nameSurface), sheet);
+            Assert.Equal(nameSlots, nameOnlyRule.AllowedStringSlots);
+
+            // Description owner only -> exact description slots
+            var descOnlyRule = EffectiveRule(Only(descSurface), sheet);
+            Assert.Equal(descSlots, descOnlyRule.AllowedStringSlots);
+
+            // Both owners enabled -> AllowedStringSlots cleared to null (reuses full bucket)
+            var bothRule = EffectiveRule(Only(nameSurface, descSurface), sheet);
+            Assert.Null(bothRule.AllowedStringSlots);
+
+            // PageAllSheets -> AllowedStringSlots cleared to null even with individual surfaces Off
+            var pageAllRule = EffectiveRule(pageAll, sheet);
+            Assert.Null(pageAllRule.AllowedStringSlots);
+            Assert.Equal(ScriptRowFilter.All, pageAllRule.RowFilter);
+            Assert.Equal(RowFilterMode.None, pageAllRule.FilterMode);
+        }
+    }
+
+    [Fact]
+    public void NativeSheetRuleMode_ReturnsChineseWhenBilingualOwnerIsOffOrBilingualSlotsDoNotIntersectAllowedSlots()
+    {
+        static Configuration MakeConfig(
+            DisplayMode itemsMode,
+            bool itemsShowEnglish,
+            DisplayMode itemDescMode,
+            DisplayMode statusNamesMode = DisplayMode.Off,
+            bool statusNamesShowEnglish = true,
+            DisplayMode statusDescMode = DisplayMode.Off)
+        {
+            var cfg = new Configuration { Enabled = true, NativeUiEnabled = true };
+            foreach (var surface in Enum.GetValues<TranslationSurface>())
+                cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+            cfg.ItemNameSettings.Mode = itemsMode;
+            cfg.ItemNameSettings.ShowEnglish = itemsShowEnglish;
+            cfg.ItemDescriptionSettings.Mode = itemDescMode;
+            cfg.StatusNameSettings.Mode = statusNamesMode;
+            cfg.StatusNameSettings.ShowEnglish = statusNamesShowEnglish;
+            cfg.StatusDescriptionSettings.Mode = statusDescMode;
+            return cfg;
+        }
+
+        // Items=Off (even with ShowEnglish=true) + ItemDescriptions=Page -> Chinese mode on Item.
+        var itemDescOnlyCfg = MakeConfig(DisplayMode.Off, itemsShowEnglish: true, DisplayMode.NativePage);
+        var itemDescRule = Assert.Single(NativeUiPolicy.EnabledRules(itemDescOnlyCfg), r => r.Sheet == "Item");
+        Assert.NotNull(itemDescRule.AllowedStringSlots);
+        Assert.Equal([2], itemDescRule.AllowedStringSlots);
+        Assert.Equal(NativePageTextMode.Chinese, itemDescRule.Mode(itemDescOnlyCfg));
+
+        // Items=Page (ShowEnglish=true) + ItemDescriptions=Off -> Bilingual mode on Item.
+        var itemNamesOnlyCfg = MakeConfig(DisplayMode.NativePage, itemsShowEnglish: true, DisplayMode.Off);
+        var itemNamesRule = Assert.Single(NativeUiPolicy.EnabledRules(itemNamesOnlyCfg), r => r.Sheet == "Item");
+        Assert.NotNull(itemNamesRule.AllowedStringSlots);
+        Assert.Equal([0, 1, 3], itemNamesRule.AllowedStringSlots);
+        Assert.Equal(NativePageTextMode.Bilingual, itemNamesRule.Mode(itemNamesOnlyCfg));
+
+        // StatusNames=Off (ShowEnglish=true) + StatusDescriptions=Page -> Chinese mode on Status.
+        var statusDescOnlyCfg = MakeConfig(
+            DisplayMode.Off, false, DisplayMode.Off,
+            statusNamesMode: DisplayMode.Off, statusNamesShowEnglish: true, statusDescMode: DisplayMode.NativePage);
+        var statusDescRule = Assert.Single(NativeUiPolicy.EnabledRules(statusDescOnlyCfg), r => r.Sheet == "Status");
+        Assert.NotNull(statusDescRule.AllowedStringSlots);
+        Assert.Equal([1], statusDescRule.AllowedStringSlots);
+        Assert.Equal(NativePageTextMode.Chinese, statusDescRule.Mode(statusDescOnlyCfg));
+
+        // StatusNames=Page (ShowEnglish=true) + StatusDescriptions=Off -> Bilingual mode on Status.
+        var statusNamesOnlyCfg = MakeConfig(
+            DisplayMode.Off, false, DisplayMode.Off,
+            statusNamesMode: DisplayMode.NativePage, statusNamesShowEnglish: true, statusDescMode: DisplayMode.Off);
+        var statusNamesRule = Assert.Single(NativeUiPolicy.EnabledRules(statusNamesOnlyCfg), r => r.Sheet == "Status");
+        Assert.NotNull(statusNamesRule.AllowedStringSlots);
+        Assert.Equal([0], statusNamesRule.AllowedStringSlots);
+        Assert.Equal(NativePageTextMode.Bilingual, statusNamesRule.Mode(statusNamesOnlyCfg));
+
+        // Disjoint AllowedStringSlots vs BilingualStringSlots returns Chinese even when bilingual owner is enabled with ShowEnglish=true.
+        var disjointRule = new NativeSheetRule(
+            "SyntheticDisjoint",
+            [NativeComponent.Items],
+            Bilingual: true,
+            BilingualStringSlots: [0, 3],
+            AllowedStringSlots: [2]);
+        Assert.Equal(NativePageTextMode.Chinese, disjointRule.Mode(itemNamesOnlyCfg));
+    }
+
+    [Fact]
+    public void QuestAndContentFinderCondition_HaveExpectedBilingualSlotsAndModes()
+    {
+        var questRule = NativeUiPolicy.RuleFor("Quest");
+        Assert.NotNull(questRule);
+        Assert.True(questRule.Bilingual);
+        Assert.NotNull(questRule.BilingualStringSlots);
+        Assert.Equal([0], questRule.BilingualStringSlots);
+        Assert.Equal([NativeComponent.Quests], questRule.Components);
+
+        var cfcRule = NativeUiPolicy.RuleFor("ContentFinderCondition");
+        Assert.NotNull(cfcRule);
+        Assert.True(cfcRule.Bilingual);
+        Assert.NotNull(cfcRule.BilingualStringSlots);
+        Assert.Equal([1, 2], cfcRule.BilingualStringSlots);
+        // Slot 0 is ShortCode and must never be bilingualized.
+        Assert.DoesNotContain(0, cfcRule.BilingualStringSlots);
+        Assert.Equal([NativeComponent.Duties], cfcRule.Components);
+
+        var config = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            QuestSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            DutySettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+        };
+        Assert.Equal(NativePageTextMode.Bilingual, questRule.Mode(config));
+        Assert.Equal(NativePageTextMode.Bilingual, cfcRule.Mode(config));
+
+        config.QuestSettings.ShowEnglish = false;
+        config.DutySettings.ShowEnglish = false;
+        Assert.Equal(NativePageTextMode.Chinese, questRule.Mode(config));
+        Assert.Equal(NativePageTextMode.Chinese, cfcRule.Mode(config));
+
+        // Verify total rule count and bilingual rule count stay intact.
+        Assert.Equal(421, NativeUiPolicy.Rules.Count);
+        Assert.Equal(14, NativeUiPolicy.Rules.Count(static rule => rule.Bilingual));
+    }
+
+    [Fact]
+    public void PrimarySheet_MapsAllSixNewComponentsToExpectedSheets()
+    {
+        Assert.Equal("Fate", NativeUiPolicy.PrimarySheet(NativeComponent.QuestDetails));
+        Assert.Equal("Mount", NativeUiPolicy.PrimarySheet(NativeComponent.CollectibleNames));
+        Assert.Equal("EventItemHelp", NativeUiPolicy.PrimarySheet(NativeComponent.ItemDescriptions));
+        Assert.Equal("Status", NativeUiPolicy.PrimarySheet(NativeComponent.StatusNames));
+        Assert.Equal("Status", NativeUiPolicy.PrimarySheet(NativeComponent.StatusDescriptions));
+        Assert.Equal("ContentFinderConditionTransient", NativeUiPolicy.PrimarySheet(NativeComponent.DutyDescriptions));
+        Assert.Equal(string.Empty, NativeUiPolicy.PrimarySheet(NativeComponent.Others));
+    }
 }
 
 public class NativeTalkPageCoverageTests
@@ -919,17 +1151,12 @@ public class NativeTalkPageCoverageTests
     }
 
     [Fact]
-    public void All16ComponentsOnEnablesBilingualAndAllowsOthers()
+    public void All22ComponentsOnEnablesBilingualAndAllowsOthers()
     {
         var configuration = new Configuration { Enabled = true };
         configuration.EnableEveryComponent();
 
-        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.ActionDescriptions));
-        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Others));
-        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Subtitles));
-        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Quests));
-        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Duties));
-        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.ChatLog));
-        Assert.True(NativeUiPolicy.PageRequested(configuration, NativeComponent.Social));
+        foreach (var component in Enum.GetValues<NativeComponent>())
+            Assert.True(NativeUiPolicy.PageRequested(configuration, component));
     }
 }

@@ -795,7 +795,7 @@ public class ScriptRowFilterTests : IDisposable
         var manifest = new ActivePageManifest
         {
             Key = "talk-only",
-            FormatVersion = 17,
+            FormatVersion = 18,
             Sheets = 1,
             Pages = 1,
             Components = ["Talk"],
@@ -805,7 +805,7 @@ public class ScriptRowFilterTests : IDisposable
             },
         };
         Assert.True(pool.SaveManifest("talk-only", manifest));
-        Assert.True(pool.TryLoadManifest("talk-only", 17, out _, out var talkRoutes));
+        Assert.True(pool.TryLoadManifest("talk-only", 18, out _, out var talkRoutes));
         Assert.Equal([2], File.ReadAllBytes(talkRoutes[gamePath]));
 
         // Switching the same game path to another filter bucket produces a changed sheet for live RingBuffer flush.
@@ -817,11 +817,11 @@ public class ScriptRowFilterTests : IDisposable
         Assert.Equal(["quest/000/Example_00001"], changedSheets);
 
         // Empty-filter cached entry round-trips cleanly in pool.json.
-        var index = new PoolIndex { FormatVersion = 17 };
+        var index = new PoolIndex { FormatVersion = 18 };
         index.Sheets[NativePagePool.EntryKey(ScriptRowClassifier.BucketFor(ScriptRowFilter.Selection), "quest/000/NoChoices_00001")] =
             new PoolSheetEntry { Pages = [], Changed = false };
         Assert.True(pool.SaveIndex(index));
-        var reloaded = pool.LoadIndex(17);
+        var reloaded = pool.LoadIndex(18);
         var emptyEntry = Assert.Contains("f_4:quest/000/NoChoices_00001", reloaded.Sheets);
         Assert.Empty(emptyEntry.Pages);
         Assert.False(emptyEntry.Changed);
@@ -888,7 +888,7 @@ public class ScriptRowFilterTests : IDisposable
     }
 
     [Fact]
-    public void ScriptRowFilterFor_SeparatesTalkQuestsSelectionBattleTalkChatBubblesAndSubtitles()
+    public void ScriptRowFilterFor_SeparatesTalkQuestDetailsSelectionBattleTalkChatBubblesAndSubtitles()
     {
         static Configuration Only(params TranslationSurface[] surfaces)
         {
@@ -901,13 +901,14 @@ public class ScriptRowFilterTests : IDisposable
         }
 
         Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "quest/000/Q_00001"));
-        Assert.Equal(ScriptRowFilter.Quest | ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Quests), "quest/000/Q_00001"));
+        Assert.Equal(ScriptRowFilter.Quest | ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.QuestDetails), "quest/000/Q_00001"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Quests), "quest/000/Q_00001"));
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "quest/000/Q_00001"));
         Assert.Equal(ScriptRowFilter.BattleTalk, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.BattleTalk), "quest/000/Q_00001"));
         Assert.Equal(ScriptRowFilter.ChatBubbles, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.ChatBubbles), "quest/000/Q_00001"));
         Assert.Equal(
             ScriptRowFilter.Dialogue | ScriptRowFilter.Quest | ScriptRowFilter.Ui,
-            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Quests), "quest/000/Q_00001"));
+            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.QuestDetails), "quest/000/Q_00001"));
 
         // cut_scene: Dialogue owned by Talk or Subtitles; Selection owned by Selection; both -> All.
         Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Subtitle), "cut_scene/060/VoiceMan_06000"));
@@ -915,6 +916,7 @@ public class ScriptRowFilterTests : IDisposable
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "cut_scene/060/VoiceMan_06000"));
         Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Subtitle, TranslationSurface.Selection), "cut_scene/060/VoiceMan_06000"));
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Quests), "cut_scene/060/VoiceMan_06000"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.QuestDetails), "cut_scene/060/VoiceMan_06000"));
     }
 
     // -------------------------------------------------------------------------
@@ -1010,13 +1012,13 @@ public class ScriptRowFilterTests : IDisposable
             var manifest = new ActivePageManifest
             {
                 Key = configKey,
-                FormatVersion = 17,
+                FormatVersion = 18,
                 Sheets = manifestRoutes.Count,
                 Pages = manifestRoutes.Count,
                 Routes = manifestRoutes,
             };
             Assert.True(pool.SaveManifest(configKey, manifest));
-            Assert.True(pool.TryLoadManifest(configKey, 17, out _, out var resolvedRoutes));
+            Assert.True(pool.TryLoadManifest(configKey, 18, out _, out var resolvedRoutes));
             resolver.Update(resolvedRoutes);
             return resolvedRoutes;
         }
@@ -1529,7 +1531,7 @@ public class ScriptRowFilterTests : IDisposable
             var manifest = new ActivePageManifest
             {
                 Key = key,
-                FormatVersion = 17,
+                FormatVersion = 18,
                 Sheets = 1,
                 Pages = 1,
                 Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -1538,7 +1540,7 @@ public class ScriptRowFilterTests : IDisposable
                 },
             };
             Assert.True(pool.SaveManifest(key, manifest));
-            Assert.True(pool.TryLoadManifest(key, 17, out _, out var resolvedRoutes));
+            Assert.True(pool.TryLoadManifest(key, 18, out _, out var resolvedRoutes));
             resolver.Update(resolvedRoutes);
             return resolvedRoutes;
         }
