@@ -119,9 +119,22 @@ public class SetupWizardStateTests
         Assert.Equal(ChineseConversion.TraditionalToSimplified, config.Conversion);
         Assert.Equal(DisplayMode.InGameText, config.TalkSettings.Mode);
         Assert.False(config.TalkSettings.ShowEnglish);
+        Assert.False(config.QuestSettings.ShowEnglish);
         Assert.False(config.NameplateSettings.ShowEnglish);
         Assert.False(config.ItemNameSettings.ShowEnglish);
         Assert.False(config.ActionSettings.ShowEnglish);
+        Assert.False(config.StatusNameSettings.ShowEnglish);
         Assert.False(config.MapSettings.ShowEnglish);
+        Assert.False(config.DutySettings.ShowEnglish);
+
+        state.ShowEnglishShortNames = true;
+        state.SelectedPreset = ComponentPreset.FullChinese;
+        state.ApplyTo(config);
+
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            if (descriptor.SupportsShowEnglish)
+                Assert.True(config.SurfaceSettingsFor(descriptor.Surface).ShowEnglish);
+        }
     }
 }

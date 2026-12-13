@@ -11,6 +11,8 @@ namespace Sinophone;
 /// added to both, or the change is silently ignored. Conversion was once missing from the old
 /// hand-written snapshot and a change to it reloaded no data.
 /// </remarks>
+internal readonly record struct SurfaceSnapshot(DisplayMode Mode, bool ShowEnglish);
+
 internal readonly record struct SettingsSnapshot(
     ChineseVariant Variant,
     ChineseConversion Conversion,
@@ -29,65 +31,49 @@ internal readonly record struct SettingsSnapshot(
     bool PageSensitiveSheets,
     bool PageAllSheets,
     bool NativeUiEnabled,
-    DisplayMode TalkMode,
-    DisplayMode SubtitleMode,
-    DisplayMode SelectionMode,
-    DisplayMode BattleTalkMode,
-    DisplayMode ChatBubblesMode,
-    DisplayMode NameplatesMode,
-    DisplayMode ItemsMode,
-    DisplayMode ActionsMode,
-    DisplayMode ActionDescriptionsMode,
-    DisplayMode MapMode,
-    DisplayMode MenusMode,
-    DisplayMode QuestsMode,
-    DisplayMode DutiesMode,
-    DisplayMode ChatLogMode,
-    DisplayMode SocialMode,
-    DisplayMode OthersMode,
-    bool NameplatesShowEnglish,
-    bool ItemsShowEnglish,
-    bool ActionsShowEnglish,
-    bool MapShowEnglish)
+    SurfaceSnapshot[] Surfaces)
 {
-    public static SettingsSnapshot Capture(Configuration configuration) => new(
-        configuration.Variant,
-        configuration.Conversion,
-        configuration.UseFallbackVariant,
-        configuration.DownloadBothVariants,
-        configuration.Enabled,
-        configuration.ActiveFontPack ?? string.Empty,
-        configuration.SelectionYesNo,
-        configuration.SelectionString,
-        configuration.SelectionIconString,
-        configuration.SelectionOk,
-        configuration.SelectionCutScene,
-        configuration.FontSize,
-        configuration.CustomFontPath ?? string.Empty,
-        configuration.StoryPages,
-        configuration.PageSensitiveSheets,
-        configuration.PageAllSheets,
-        configuration.NativeUiEnabled,
-        configuration.SurfaceSettingsFor(TranslationSurface.Talk).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Subtitle).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Selection).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.BattleTalk).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.ChatBubbles).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Items).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Actions).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.ActionDescriptions).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Map).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Menus).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Quests).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Duties).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.ChatLog).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Social).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Others).Mode,
-        configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish,
-        configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish,
-        configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish,
-        configuration.SurfaceSettingsFor(TranslationSurface.Map).ShowEnglish);
+    private static readonly Dictionary<TranslationSurface, int> SurfaceIndex = BuildSurfaceIndex();
+
+    public static SettingsSnapshot Capture(Configuration configuration)
+    {
+        var descriptors = SurfaceRegistry.All;
+        var surfaces = new SurfaceSnapshot[descriptors.Count];
+        for (var i = 0; i < descriptors.Count; i++)
+        {
+            var preference = configuration.SurfaceSettingsFor(descriptors[i].Surface);
+            surfaces[i] = new SurfaceSnapshot(preference.Mode, preference.ShowEnglish);
+        }
+
+        return new SettingsSnapshot(
+            configuration.Variant,
+            configuration.Conversion,
+            configuration.UseFallbackVariant,
+            configuration.DownloadBothVariants,
+            configuration.Enabled,
+            configuration.ActiveFontPack ?? string.Empty,
+            configuration.SelectionYesNo,
+            configuration.SelectionString,
+            configuration.SelectionIconString,
+            configuration.SelectionOk,
+            configuration.SelectionCutScene,
+            configuration.FontSize,
+            configuration.CustomFontPath ?? string.Empty,
+            configuration.StoryPages,
+            configuration.PageSensitiveSheets,
+            configuration.PageAllSheets,
+            configuration.NativeUiEnabled,
+            surfaces);
+    }
+
+    internal SurfaceSnapshot Surface(TranslationSurface surface)
+        => SurfaceIndex.TryGetValue(surface, out var index) ? SurfaceAt(index) : default;
+
+    internal DisplayMode ModeOf(TranslationSurface surface)
+        => Surface(surface).Mode;
+
+    internal bool ShowEnglishOf(TranslationSurface surface)
+        => Surface(surface).ShowEnglish;
 
     /// <summary>What changed between <paramref name="previous"/> and this snapshot.</summary>
     public SettingsChanges Diff(SettingsSnapshot previous)
@@ -100,27 +86,44 @@ internal readonly record struct SettingsSnapshot(
                           || Math.Abs(FontSize - previous.FontSize) > 0.01f
                           || PathChanged(CustomFontPath, previous.CustomFontPath);
 
-        var targetNameEnglishChanged = NameplatesShowEnglish != previous.NameplatesShowEnglish;
+        var nameplates = Surface(TranslationSurface.Nameplates);
+        var previousNameplates = previous.Surface(TranslationSurface.Nameplates);
+        var targetNameEnglishChanged = nameplates.ShowEnglish != previousNameplates.ShowEnglish;
         var targetRefresh = storeReload
                             || Enabled != previous.Enabled
-                            || NameplatesMode != previous.NameplatesMode
+                            || nameplates.Mode != previousNameplates.Mode
                             || targetNameEnglishChanged;
 
+        var items = Surface(TranslationSurface.Items);
+        var previousItems = previous.Surface(TranslationSurface.Items);
         var itemRefresh = storeReload
                           || Enabled != previous.Enabled
-                          || ItemsMode != previous.ItemsMode
-                          || ItemsShowEnglish != previous.ItemsShowEnglish;
+                          || items.Mode != previousItems.Mode
+                          || items.ShowEnglish != previousItems.ShowEnglish;
 
+        var actions = Surface(TranslationSurface.Actions);
+        var previousActions = previous.Surface(TranslationSurface.Actions);
+        var actionDescriptions = Surface(TranslationSurface.ActionDescriptions);
+        var previousActionDescriptions = previous.Surface(TranslationSurface.ActionDescriptions);
+        var statusNames = Surface(TranslationSurface.StatusNames);
+        var previousStatusNames = previous.Surface(TranslationSurface.StatusNames);
+        var statusDescriptions = Surface(TranslationSurface.StatusDescriptions);
+        var previousStatusDescriptions = previous.Surface(TranslationSurface.StatusDescriptions);
         var actionsRefresh = storeReload
                              || Enabled != previous.Enabled
-                             || ActionsMode != previous.ActionsMode
-                             || ActionDescriptionsMode != previous.ActionDescriptionsMode
-                             || ActionsShowEnglish != previous.ActionsShowEnglish;
+                             || actions.Mode != previousActions.Mode
+                             || actionDescriptions.Mode != previousActionDescriptions.Mode
+                             || actions.ShowEnglish != previousActions.ShowEnglish
+                             || statusNames.Mode != previousStatusNames.Mode
+                             || statusDescriptions.Mode != previousStatusDescriptions.Mode
+                             || statusNames.ShowEnglish != previousStatusNames.ShowEnglish;
 
+        var map = Surface(TranslationSurface.Map);
+        var previousMap = previous.Surface(TranslationSurface.Map);
         var mapRefresh = storeReload
                          || Enabled != previous.Enabled
-                         || MapMode != previous.MapMode
-                         || MapShowEnglish != previous.MapShowEnglish;
+                         || map.Mode != previousMap.Mode
+                         || map.ShowEnglish != previousMap.ShowEnglish;
 
         var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
                                   || StoryPages != previous.StoryPages
@@ -130,26 +133,7 @@ internal readonly record struct SettingsSnapshot(
                                       && (UseFallbackVariant != previous.UseFallbackVariant
                                           || Variant != previous.Variant
                                           || Conversion != previous.Conversion))
-                                  || IsPageMode(TalkMode) != previous.IsPageMode(previous.TalkMode)
-                                  || IsPageMode(SubtitleMode) != previous.IsPageMode(previous.SubtitleMode)
-                                  || IsPageMode(BattleTalkMode) != previous.IsPageMode(previous.BattleTalkMode)
-                                  || IsPageMode(ChatBubblesMode) != previous.IsPageMode(previous.ChatBubblesMode)
-                                  || IsPageMode(SelectionMode) != previous.IsPageMode(previous.SelectionMode)
-                                  || IsPageMode(NameplatesMode) != previous.IsPageMode(previous.NameplatesMode)
-                                  || IsPageMode(ItemsMode) != previous.IsPageMode(previous.ItemsMode)
-                                  || IsPageMode(ActionsMode) != previous.IsPageMode(previous.ActionsMode)
-                                  || IsPageMode(ActionDescriptionsMode) != previous.IsPageMode(previous.ActionDescriptionsMode)
-                                  || IsPageMode(MapMode) != previous.IsPageMode(previous.MapMode)
-                                  || IsPageMode(MenusMode) != previous.IsPageMode(previous.MenusMode)
-                                  || IsPageMode(QuestsMode) != previous.IsPageMode(previous.QuestsMode)
-                                  || IsPageMode(DutiesMode) != previous.IsPageMode(previous.DutiesMode)
-                                  || IsPageMode(ChatLogMode) != previous.IsPageMode(previous.ChatLogMode)
-                                  || IsPageMode(SocialMode) != previous.IsPageMode(previous.SocialMode)
-                                  || IsPageMode(OthersMode) != previous.IsPageMode(previous.OthersMode)
-                                  || (IsPageMode(NameplatesMode) && NameplatesShowEnglish != previous.NameplatesShowEnglish)
-                                  || (IsPageMode(ItemsMode) && ItemsShowEnglish != previous.ItemsShowEnglish)
-                                  || (IsPageMode(ActionsMode) && ActionsShowEnglish != previous.ActionsShowEnglish)
-                                  || (IsPageMode(MapMode) && MapShowEnglish != previous.MapShowEnglish);
+                                  || AnySurfacePageSettingChanged(previous);
 
         return new SettingsChanges(
             StoreReload: storeReload,
@@ -161,16 +145,43 @@ internal readonly record struct SettingsSnapshot(
             ItemRefresh: itemRefresh,
             ActionsRefresh: actionsRefresh,
             MapRefresh: mapRefresh,
-            NativeTextModeChanged: TalkMode != previous.TalkMode || SubtitleMode != previous.SubtitleMode,
-            ChatBubbleSettingsChanged: ChatBubblesMode != previous.ChatBubblesMode,
+            NativeTextModeChanged: ModeOf(TranslationSurface.Talk) != previous.ModeOf(TranslationSurface.Talk)
+                                   || ModeOf(TranslationSurface.Subtitle) != previous.ModeOf(TranslationSurface.Subtitle),
+            ChatBubbleSettingsChanged: ModeOf(TranslationSurface.ChatBubbles) != previous.ModeOf(TranslationSurface.ChatBubbles),
             SelectionSettingsChanged: SelectionSettingsChanged(previous),
             PluginDisabled: previous.Enabled && !Enabled,
             PluginPowerChanged: Enabled != previous.Enabled,
             FontPackChanged: PathChanged(ActiveFontPack, previous.ActiveFontPack));
     }
 
+    private bool AnySurfacePageSettingChanged(SettingsSnapshot previous)
+    {
+        var descriptors = SurfaceRegistry.All;
+        for (var i = 0; i < descriptors.Count; i++)
+        {
+            var descriptor = descriptors[i];
+            var current = SurfaceAt(i);
+            var prior = previous.SurfaceAt(i);
+
+            var currentPage = IsPageMode(current.Mode);
+            var priorPage = previous.IsPageMode(prior.Mode);
+            if (currentPage != priorPage)
+                return true;
+
+            if (descriptor.SupportsBilingualPage && currentPage && current.ShowEnglish != prior.ShowEnglish)
+                return true;
+        }
+
+        return false;
+    }
+
+    private SurfaceSnapshot SurfaceAt(int index)
+        => Surfaces is not null && (uint)index < (uint)Surfaces.Length
+            ? Surfaces[index]
+            : default;
+
     private bool SelectionSettingsChanged(SettingsSnapshot previous)
-        => SelectionMode != previous.SelectionMode
+        => ModeOf(TranslationSurface.Selection) != previous.ModeOf(TranslationSurface.Selection)
            || SelectionYesNo != previous.SelectionYesNo
            || SelectionString != previous.SelectionString
            || SelectionIconString != previous.SelectionIconString
@@ -183,6 +194,15 @@ internal readonly record struct SettingsSnapshot(
 
     private static bool PathChanged(string current, string previous)
         => !string.Equals(current, previous, StringComparison.OrdinalIgnoreCase);
+
+    private static Dictionary<TranslationSurface, int> BuildSurfaceIndex()
+    {
+        var descriptors = SurfaceRegistry.All;
+        var index = new Dictionary<TranslationSurface, int>(descriptors.Count);
+        for (var i = 0; i < descriptors.Count; i++)
+            index[descriptors[i].Surface] = i;
+        return index;
+    }
 }
 
 /// <summary>The work a settings change needs, worked out once per comparison.</summary>

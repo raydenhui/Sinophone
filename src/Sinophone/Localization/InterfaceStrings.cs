@@ -65,8 +65,26 @@ public sealed class InterfaceStrings
     public required string CategoryStoryDialogue { get; init; }
     public required string CategoryNamesWorld { get; init; }
     public required string CategoryUiSystems { get; init; }
+    public required string GroupQuests { get; init; }
+    public required string GroupNames { get; init; }
+    public required string GroupItems { get; init; }
+    public required string GroupActions { get; init; }
+    public required string GroupStatuses { get; init; }
+    public required string GroupDuties { get; init; }
     public required string SurfaceQuests { get; init; }
+    public required string SurfaceQuestNames { get; init; }
+    public required string SurfaceQuestDetails { get; init; }
+    public required string SurfaceNameplates { get; init; }
+    public required string SurfaceCollectibleNames { get; init; }
+    public required string SurfaceItemNames { get; init; }
+    public required string SurfaceItemDescriptions { get; init; }
+    public required string SurfaceActionNames { get; init; }
+    public required string SurfaceActionDescriptions { get; init; }
+    public required string SurfaceStatusNames { get; init; }
+    public required string SurfaceStatusDescriptions { get; init; }
     public required string SurfaceDuties { get; init; }
+    public required string SurfaceDutyNames { get; init; }
+    public required string SurfaceDutyDescriptions { get; init; }
     public required string SurfaceChatLog { get; init; }
     public required string SurfaceSocial { get; init; }
     public required string SurfaceOthers { get; init; }

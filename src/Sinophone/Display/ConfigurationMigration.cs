@@ -2,9 +2,55 @@ using Newtonsoft.Json.Linq;
 
 namespace Sinophone.Display;
 
-/// <summary>Maps legacy v1–v4 per-surface booleans to v5 <see cref="SurfacePreference"/> modes once.</summary>
+/// <summary>Migrates older saved configurations forward to <see cref="Configuration.CurrentVersion"/>.</summary>
 internal static class ConfigurationMigration
 {
+    private static readonly TranslationSurface[] V5Surfaces =
+    [
+        TranslationSurface.Talk,
+        TranslationSurface.Subtitle,
+        TranslationSurface.Selection,
+        TranslationSurface.BattleTalk,
+        TranslationSurface.ChatBubbles,
+        TranslationSurface.Quests,
+        TranslationSurface.Nameplates,
+        TranslationSurface.Items,
+        TranslationSurface.Actions,
+        TranslationSurface.ActionDescriptions,
+        TranslationSurface.Map,
+        TranslationSurface.Menus,
+        TranslationSurface.Duties,
+        TranslationSurface.ChatLog,
+        TranslationSurface.Social,
+        TranslationSurface.Others,
+    ];
+
+    /// <summary>Runs any pending version migrations in order. Returns true when the configuration changed.</summary>
+    public static bool Migrate(Configuration configuration)
+    {
+        var migrated = false;
+
+        if (configuration.Version < 5)
+        {
+            MigrateToV5(configuration);
+            migrated = true;
+        }
+
+        if (configuration.Version < 6)
+        {
+            MigrateToV6(configuration);
+            migrated = true;
+        }
+
+        if (configuration.Version < 7)
+        {
+            MigrateToV7(configuration);
+            migrated = true;
+        }
+
+        return migrated;
+    }
+
     public static void MigrateToV5(Configuration configuration)
     {
         var legacy = configuration.LegacyProperties;
@@ -149,12 +195,62 @@ internal static class ConfigurationMigration
     {
         // TalkSettings.ShowEnglish was unused in v5 and defaulted to false. Restore the
         // pre-0.6.0 default of showing the English speaker name alongside Chinese once,
-        // unless the user chose Full Chinese with bilingual names off.
+        // unless the user chose Full Chinese with bilingual names off. Check only the v5
+        // surfaces so a v5 JSON file missing v7 properties still matches Full Chinese.
         configuration.TalkSettings.ShowEnglish =
-            ComponentPresets.DetectActivePreset(configuration) != ComponentPreset.FullChinese
+            !IsFullChineseBeforeV7(configuration)
             || configuration.NameplateSettings.ShowEnglish;
         configuration.Version = 6;
     }
+
+    public static void MigrateToV7(Configuration configuration)
+    {
+        configuration.NormalizeSurfaceSettings();
+
+        // Split existing v6 components cleanly without turning on bilingual suffixes unexpectedly
+        // or enabling page-only detail surfaces for users who only used InGameText or Overlay.
+        configuration.QuestDetailSettings.Mode = configuration.QuestSettings.Mode;
+        configuration.QuestSettings.ShowEnglish = false;
+
+        configuration.DutyDescriptionSettings.Mode = configuration.DutySettings.Mode;
+        configuration.DutySettings.ShowEnglish = false;
+
+        configuration.ItemDescriptionSettings.Mode = IsNativePageOrAuto(
+            configuration.ItemNameSettings.Mode,
+            configuration.NativeUiEnabled)
+            ? DisplayMode.NativePage
+            : DisplayMode.Off;
+
+        configuration.CollectibleNameSettings.Mode = IsNativePageOrAuto(
+            configuration.NameplateSettings.Mode,
+            configuration.NativeUiEnabled)
+            ? DisplayMode.NativePage
+            : DisplayMode.Off;
+
+        configuration.StatusNameSettings.Mode = configuration.ActionSettings.Mode;
+        configuration.StatusNameSettings.ShowEnglish = configuration.ActionSettings.ShowEnglish;
+        configuration.StatusDescriptionSettings.Mode = configuration.ActionDescriptionSettings.Mode;
+
+        configuration.Version = 7;
+    }
+
+    private static bool IsFullChineseBeforeV7(Configuration configuration)
+    {
+        if (!configuration.Enabled || configuration.PageAllSheets || !configuration.NativeUiEnabled)
+            return false;
+
+        foreach (var surface in V5Surfaces)
+        {
+            if (ComponentPresets.EffectiveUiMode(configuration, surface) != DisplayMode.NativePage)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsNativePageOrAuto(DisplayMode mode, bool nativeUiEnabled)
+        => mode == DisplayMode.NativePage
+           || (mode == DisplayMode.Auto && nativeUiEnabled);
 
     private static bool ReadBool(Dictionary<string, JToken>? legacy, string name, bool defaultValue)
     {

@@ -73,16 +73,30 @@ public static class ComponentPresets
         }
     }
 
-    public static IReadOnlyList<DisplayMode> AvailableModesForCategory(SurfaceCategory category)
+    public static DisplayMode EffectiveUiMode(Configuration configuration, TranslationSurface surface)
     {
-        var modes = new List<DisplayMode> { DisplayMode.Off, DisplayMode.NativePage };
-        var descriptors = SurfaceRegistry.InCategory(category);
-        if (descriptors.Any(d => d.SupportsInGameText))
-            modes.Add(DisplayMode.InGameText);
-        if (descriptors.Any(d => d.SupportsOverlay))
-            modes.Add(DisplayMode.Overlay);
-        return modes;
+        var descriptor = SurfaceRegistry.For(surface);
+        if (configuration.PageAllSheets && descriptor.SupportsPage)
+            return DisplayMode.NativePage;
+
+        var mode = configuration.SurfaceSettingsFor(surface).Mode;
+        if (mode != DisplayMode.Auto)
+            return mode;
+
+        if (descriptor.SupportsPage && configuration.NativeUiEnabled)
+            return DisplayMode.NativePage;
+        if (descriptor.SupportsInGameText)
+            return DisplayMode.InGameText;
+        if (descriptor.SupportsOverlay)
+            return DisplayMode.Overlay;
+        return DisplayMode.Off;
     }
+
+    public static IReadOnlyList<DisplayMode> AvailableModesForCategory(SurfaceCategory category)
+        => AvailableModesFor(SurfaceRegistry.InCategory(category));
+
+    public static IReadOnlyList<DisplayMode> AvailableModesForGroup(SurfaceGroup group)
+        => AvailableModesFor(SurfaceRegistry.ChildrenOf(group));
 
     public static void SetCategoryMode(Configuration configuration, SurfaceCategory category, DisplayMode mode)
     {
@@ -94,6 +108,40 @@ public static class ComponentPresets
             var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
             preference.Mode = SupportsMode(descriptor, mode) ? mode : DisplayMode.Off;
         }
+    }
+
+    public static void SetGroupMode(Configuration configuration, SurfaceGroup group, DisplayMode mode)
+    {
+        var children = SurfaceRegistry.ChildrenOf(group);
+        if (children.Count == 0)
+            return;
+
+        if (mode == DisplayMode.NativePage && !configuration.NativeUiEnabled)
+            configuration.NativeUiEnabled = true;
+
+        foreach (var descriptor in children)
+        {
+            var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
+            preference.Mode = SupportsMode(descriptor, mode) ? mode : DisplayMode.Off;
+        }
+    }
+
+    private static IReadOnlyList<DisplayMode> AvailableModesFor(IReadOnlyList<SurfaceDescriptor> descriptors)
+    {
+        var page = false;
+        var text = false;
+        var overlay = false;
+        foreach (var descriptor in descriptors)
+        {
+            if (descriptor.SupportsPage)
+                page = true;
+            if (descriptor.SupportsInGameText)
+                text = true;
+            if (descriptor.SupportsOverlay)
+                overlay = true;
+        }
+
+        return DisplayModeOptions.Canonical(page, text, overlay);
     }
 
     private static bool SupportsMode(SurfaceDescriptor descriptor, DisplayMode mode)
@@ -125,6 +173,94 @@ public static class ComponentPresets
     }
 
     /// <summary>
+    /// Returns the shared <see cref="DisplayMode"/> across all children of <paramref name="group"/>,
+    /// or <see langword="null"/> when the children are in mixed modes (or the group has no children).
+    /// </summary>
+    public static DisplayMode? GetGroupMode(
+        Configuration configuration,
+        SurfaceGroup group,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+    {
+        DisplayMode? shared = null;
+        foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
+        {
+            var mode = effectiveMode is not null
+                ? effectiveMode(descriptor.Surface)
+                : EffectiveUiMode(configuration, descriptor.Surface);
+            if (shared is null)
+                shared = mode;
+            else if (shared != mode)
+                return null;
+        }
+
+        return shared;
+    }
+
+    /// <summary>True when at least one child of <paramref name="group"/> supports Show English.</summary>
+    public static bool GroupSupportsShowEnglish(SurfaceGroup group)
+    {
+        foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
+        {
+            if (descriptor.SupportsShowEnglish)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>True when at least one child of <paramref name="group"/> can currently use Show English.</summary>
+    public static bool GroupCanShowEnglish(
+        Configuration configuration,
+        SurfaceGroup group,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+    {
+        foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
+        {
+            if (CanShowEnglishWithMode(configuration, descriptor, effectiveMode))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// True when at least one child of <paramref name="group"/> can use Show English and every
+    /// applicable child currently has Show English enabled.
+    /// </summary>
+    public static bool GetGroupShowEnglish(
+        Configuration configuration,
+        SurfaceGroup group,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+    {
+        var anyApplicable = false;
+        foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
+        {
+            if (!CanShowEnglishWithMode(configuration, descriptor, effectiveMode))
+                continue;
+
+            anyApplicable = true;
+            if (!configuration.SurfaceSettingsFor(descriptor.Surface).ShowEnglish)
+                return false;
+        }
+
+        return anyApplicable;
+    }
+
+    /// <summary>Sets Show English on every applicable child of <paramref name="group"/>.</summary>
+    public static void SetGroupShowEnglish(
+        Configuration configuration,
+        SurfaceGroup group,
+        bool showEnglish,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+    {
+        foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
+        {
+            if (CanShowEnglishWithMode(configuration, descriptor, effectiveMode))
+                configuration.SurfaceSettingsFor(descriptor.Surface).ShowEnglish = showEnglish;
+        }
+    }
+
+    /// <summary>
     /// True when the <c>Show English</c> toggle has an active effect for <paramref name="surface"/>.
     /// Disabled when the surface does not support bilingual names, translation is off, the surface
     /// resolves to Off (including page-only surfaces when game pages are off), or every-sheet raw
@@ -140,6 +276,35 @@ public static class ComponentPresets
             return false;
 
         var mode = configuration.SurfaceSettingsFor(surface).Mode;
+        if (mode == DisplayMode.Off)
+            return false;
+
+        if (mode == DisplayMode.NativePage && !configuration.NativeUiEnabled)
+            return descriptor.SupportsInGameText || descriptor.SupportsOverlay;
+
+        if (mode == DisplayMode.Auto)
+            return (descriptor.SupportsPage && configuration.NativeUiEnabled)
+                   || descriptor.SupportsInGameText
+                   || descriptor.SupportsOverlay;
+
+        return true;
+    }
+
+    private static bool CanShowEnglishWithMode(
+        Configuration configuration,
+        SurfaceDescriptor descriptor,
+        Func<TranslationSurface, DisplayMode>? effectiveMode)
+    {
+        if (effectiveMode is null)
+            return CanShowEnglish(configuration, descriptor.Surface);
+
+        if (!descriptor.SupportsShowEnglish || !configuration.Enabled || configuration.PageAllSheets)
+            return false;
+
+        if (descriptor.Surface == TranslationSurface.Talk && !configuration.ShowSpeakerName)
+            return false;
+
+        var mode = effectiveMode(descriptor.Surface);
         if (mode == DisplayMode.Off)
             return false;
 
@@ -181,7 +346,7 @@ public static class ComponentPresets
         foreach (var descriptor in SurfaceRegistry.All)
         {
             var expected = ExpectedModeFor(preset, descriptor);
-            var actual = EffectivePresetMode(configuration, descriptor);
+            var actual = EffectiveUiMode(configuration, descriptor.Surface);
             if (actual != expected)
                 return false;
         }
@@ -200,19 +365,4 @@ public static class ComponentPresets
             ComponentPreset.OverlayOnly => descriptor.SupportsOverlay ? DisplayMode.Overlay : DisplayMode.Off,
             _ => DisplayMode.Off,
         };
-
-    private static DisplayMode EffectivePresetMode(Configuration configuration, SurfaceDescriptor descriptor)
-    {
-        var mode = configuration.SurfaceSettingsFor(descriptor.Surface).Mode;
-        if (mode != DisplayMode.Auto)
-            return mode;
-
-        if (descriptor.SupportsPage && configuration.NativeUiEnabled)
-            return DisplayMode.NativePage;
-        if (descriptor.SupportsInGameText)
-            return DisplayMode.InGameText;
-        if (descriptor.SupportsOverlay)
-            return DisplayMode.Overlay;
-        return DisplayMode.Off;
-    }
 }
