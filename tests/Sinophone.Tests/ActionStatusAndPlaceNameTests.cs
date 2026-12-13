@@ -454,4 +454,161 @@ public class ActionStatusAndPlaceNameTests
         Assert.Equal("效率：100", ActionDescriptionEvaluator.TryEvaluateLumina(luminaTemplate, new PlayerParameterContext(22, 90, 90)));
         Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum99==1],A,B)>", new PlayerParameterContext(8, 40, 40)));
     }
+
+    [Fact]
+    public void TryResolveStatusTooltip_HandlesMixedModeChineseAndBilingualTitlesSafely()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Status"] = new()
+            {
+                [42] = [Utf8("再生"), Utf8("持續恢復體力")],
+                [102] = [Utf8("傷害提高"), Utf8("傷害輸出提高")],
+                [103] = [Utf8("傷害提高 (強)"), Utf8("傷害輸出大幅提高")],
+            },
+        };
+
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [],
+            [],
+            [],
+            [(42, "Regen"), (102, "Damage Up (I)"), (103, "Damage Up (II)")],
+            [],
+            [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        // 1. Mixed mode (StatusNames = NativePage Chinese-only, StatusDescriptions = InGameText).
+        Assert.True(lookup.TryResolveStatusTooltip(
+            "再生\nRestores HP over time.",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out var chineseTitleResult));
+        Assert.Equal("再生\n持續恢復體力", chineseTitleResult);
+
+        // 2. Mixed mode (StatusNames = NativePage bilingual, StatusDescriptions = InGameText).
+        Assert.True(lookup.TryResolveStatusTooltip(
+            "再生 (Regen)\nRestores HP over time.",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out var bilingualTitleResult));
+        Assert.Equal("再生 (Regen)\n持續恢復體力", bilingualTitleResult);
+
+        // 3. Bilingual status whose English name contains inner parentheses.
+        Assert.True(lookup.TryResolveStatusTooltip(
+            "傷害提高 (Damage Up (I))\nIncreases damage dealt.",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out var innerParenResult));
+        Assert.Equal("傷害提高 (Damage Up (I))\n傷害輸出提高", innerParenResult);
+
+        // 4. Bilingual status whose Chinese name also contains parentheses.
+        Assert.True(lookup.TryResolveStatusTooltip(
+            "傷害提高 (強) (Damage Up (II))\nGreatly increases damage dealt.",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out var chineseInnerParenResult));
+        Assert.Equal("傷害提高 (強) (Damage Up (II))\n傷害輸出大幅提高", chineseInnerParenResult);
+
+        // 5. Already-translated mixed-mode tooltips return false (no redundant swap).
+        Assert.False(lookup.TryResolveStatusTooltip(
+            "再生 (Regen)\n持續恢復體力",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out _));
+        Assert.False(lookup.TryResolveStatusTooltip(
+            "再生\n持續恢復體力",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out _));
+
+        // 6. translateName: true, showEnglish: true on already-bilingual title must not double-wrap.
+        Assert.True(lookup.TryResolveStatusTooltip(
+            "再生 (Regen)\nRestores HP over time.",
+            translateName: true,
+            translateDescription: true,
+            showEnglish: true,
+            out var noDoubleWrap));
+        Assert.Equal("再生 (Regen)\n持續恢復體力", noDoubleWrap);
+
+        // 7. translateName: true, showEnglish: true on Chinese-only title must not produce "再生 (再生)".
+        Assert.True(lookup.TryResolveStatusTooltip(
+            "再生\nRestores HP over time.",
+            translateName: true,
+            translateDescription: true,
+            showEnglish: true,
+            out var chineseOnlyNoDouble));
+        Assert.Equal("再生\n持續恢復體力", chineseOnlyNoDouble);
+
+        // 8. Unrelated tooltip whose trailing parenthetical happens to match a known status name returns false.
+        Assert.False(lookup.TryResolveStatusTooltip(
+            "Random Tooltip (Regen)\nHint",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out _));
+        Assert.False(lookup.TryResolveStatusTooltip(
+            "Random Tooltip (Regen)\nHint",
+            translateName: true,
+            translateDescription: true,
+            showEnglish: true,
+            out _));
+    }
+
+    [Fact]
+    public void TryResolveStatusTooltip_DirectConstructorFallbackResolvesChineseAndBilingualTitles()
+    {
+        var statusByName = new Dictionary<string, StatusLookupEntry>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Regen Empty"] = new("再生", string.Empty),
+            ["Regen"] = new("再生", "持續恢復體力"),
+            ["Damage Up (I)"] = new("傷害提高", "傷害輸出提高"),
+        };
+
+        var emptyUint = new Dictionary<uint, string>();
+        var emptyText = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        var directLookup = new NativeSurfaceLookup(
+            actionById: emptyUint,
+            actionDescById: emptyUint,
+            traitById: emptyUint,
+            mainCommandById: emptyUint,
+            mainCommandDescById: emptyUint,
+            actionNameByText: emptyText,
+            statusByName: statusByName,
+            placeNameByText: emptyText);
+
+        // Chinese-only title resolves via _statusByChineseName and prefers the non-empty description.
+        Assert.True(directLookup.TryResolveStatusTooltip(
+            "再生\nRestores HP over time.",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out var chineseResult));
+        Assert.Equal("再生\n持續恢復體力", chineseResult);
+
+        // Bilingual title with inner parentheses resolves cleanly.
+        Assert.True(directLookup.TryResolveStatusTooltip(
+            "傷害提高 (Damage Up (I))\nIncreases damage dealt.",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out var bilingualResult));
+        Assert.Equal("傷害提高 (Damage Up (I))\n傷害輸出提高", bilingualResult);
+
+        // Unrelated parenthetical still rejected on direct constructor path.
+        Assert.False(directLookup.TryResolveStatusTooltip(
+            "Random Tooltip (Regen)\nHint",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out _));
+    }
 }

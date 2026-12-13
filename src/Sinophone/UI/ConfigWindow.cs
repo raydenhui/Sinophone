@@ -52,6 +52,8 @@ public sealed partial class ConfigWindow : Window
     private readonly NativeFontCheckPreview _nativeFontPreview;
     private readonly Action _openFirstRun;
     private readonly FileDialogManager _fileDialog = new();
+    private readonly ComponentGroupUiState _groupUiState = new();
+    private readonly Func<TranslationSurface, DisplayMode> _effectiveUiMode;
     private ConfigSection _selectedSection = ConfigSection.General;
 
     private InterfaceStrings Text => _text.Strings;
@@ -134,6 +136,7 @@ public sealed partial class ConfigWindow : Window
         _nativePageService = nativePageService;
         _nativeFontPreview = nativeFontPreview;
         _openFirstRun = openFirstRun;
+        _effectiveUiMode = EffectiveUiMode;
 
         Size = new Vector2(860f, 680f);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -146,6 +149,9 @@ public sealed partial class ConfigWindow : Window
         ShowCloseButton = true;
         RespectCloseHotkey = true;
     }
+
+    internal void OnBulkSettingsChanged()
+        => _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
 
     public override void Draw()
     {
@@ -1026,6 +1032,7 @@ public sealed partial class ConfigWindow : Window
         _configuration.CustomFontPath = defaults.CustomFontPath;
         _configuration.ActiveFontPack = defaults.ActiveFontPack;
         _configuration.CheckForDataUpdates = defaults.CheckForDataUpdates;
+        _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
         _applySettings();
     }
 }

@@ -602,6 +602,7 @@ public sealed class NativeSurfaceLookup
 
     private readonly IReadOnlyDictionary<DetailKind, Dictionary<uint, string>> _extraNamesByKind;
     private readonly IReadOnlyDictionary<DetailKind, Dictionary<uint, DescSource>> _descSourcesByKind;
+    private readonly IReadOnlyDictionary<string, StatusLookupEntry> _statusByChineseName;
 
     public NativeSurfaceLookup(
         IReadOnlyDictionary<uint, string> actionById,
@@ -630,7 +631,8 @@ public sealed class NativeSurfaceLookup
             petActionById,
             petActionDescById,
             extraNamesByKind: null,
-            descSourcesByKind: null)
+            descSourcesByKind: null,
+            statusByChineseName: null)
     {
     }
 
@@ -648,7 +650,8 @@ public sealed class NativeSurfaceLookup
         IReadOnlyDictionary<uint, string>? petActionById,
         IReadOnlyDictionary<uint, string>? petActionDescById,
         IReadOnlyDictionary<DetailKind, Dictionary<uint, string>>? extraNamesByKind,
-        IReadOnlyDictionary<DetailKind, Dictionary<uint, DescSource>>? descSourcesByKind)
+        IReadOnlyDictionary<DetailKind, Dictionary<uint, DescSource>>? descSourcesByKind,
+        IReadOnlyDictionary<string, StatusLookupEntry>? statusByChineseName = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -670,6 +673,26 @@ public sealed class NativeSurfaceLookup
             [DetailKind.GeneralAction] = SeedMacroDescs(GeneralActionDescById),
             [DetailKind.PetOrder] = SeedMacroDescs(PetActionDescById),
         };
+        _statusByChineseName = statusByChineseName ?? BuildStatusByChineseName(statusByName);
+    }
+
+    private static Dictionary<string, StatusLookupEntry> BuildStatusByChineseName(
+        IReadOnlyDictionary<string, StatusLookupEntry> statusByName)
+    {
+        var byChinese = new Dictionary<string, StatusLookupEntry>(statusByName.Count, StringComparer.Ordinal);
+        foreach (var entry in statusByName.Values)
+        {
+            if (string.IsNullOrWhiteSpace(entry.ChineseName))
+                continue;
+
+            if (!byChinese.TryGetValue(entry.ChineseName, out var existing)
+                || (string.IsNullOrEmpty(existing.CleanDescription) && !string.IsNullOrEmpty(entry.CleanDescription)))
+            {
+                byChinese[entry.ChineseName] = entry;
+            }
+        }
+
+        return byChinese;
     }
 
     private static Dictionary<uint, DescSource> SeedMacroDescs(IReadOnlyDictionary<uint, string> map)
@@ -828,11 +851,11 @@ public sealed class NativeSurfaceLookup
 
         var newlineIndex = englishText.IndexOfAny(['\r', '\n']);
         var title = (newlineIndex < 0 ? englishText : englishText[..newlineIndex]).Trim();
-        if (title.Length == 0 || !StatusByName.TryGetValue(title, out var entry))
+        if (title.Length == 0 || !TryLookupStatusTitle(title, out var entry, out var englishTitle))
             return false;
 
         var titleText = translateName
-            ? FormatBilingual(entry.ChineseName, title, showEnglish)
+            ? FormatBilingual(entry.ChineseName, englishTitle, showEnglish)
             : title;
 
         if (newlineIndex < 0)
@@ -850,6 +873,90 @@ public sealed class NativeSurfaceLookup
         var rest = englishText[newlineIndex..];
         formatted = titleText + rest;
         return !string.Equals(formatted, englishText, StringComparison.Ordinal);
+    }
+
+    private bool TryLookupStatusTitle(
+        string title,
+        out StatusLookupEntry entry,
+        out string? englishTitle)
+    {
+        if (StatusByName.TryGetValue(title, out entry))
+        {
+            englishTitle = string.Equals(title, entry.ChineseName, StringComparison.Ordinal)
+                ? null
+                : title;
+            return true;
+        }
+
+        if (_statusByChineseName.TryGetValue(title, out entry))
+        {
+            englishTitle = null;
+            return true;
+        }
+
+        // Mixed mode (StatusNames = NativePage bilingual + StatusDescriptions = InGameText):
+        // the live tooltip title is already formatted as "中文 (English)" by the native page.
+        if (title.Length >= 5 && title[^1] == ')')
+        {
+            var hasChineseFallback = false;
+            StatusLookupEntry fallbackEntry = default;
+            string? fallbackEnglish = null;
+
+            var searchFrom = 0;
+            while (searchFrom < title.Length)
+            {
+                var openIdx = title.IndexOf(" (", searchFrom, StringComparison.Ordinal);
+                if (openIdx <= 0)
+                    break;
+
+                var prefix = title[..openIdx].Trim();
+                var suffix = title[(openIdx + 2)..^1].Trim();
+                if (prefix.Length > 0 && suffix.Length > 0)
+                {
+                    if (StatusByName.TryGetValue(suffix, out var byEnglish)
+                        && string.Equals(prefix, byEnglish.ChineseName, StringComparison.Ordinal))
+                    {
+                        entry = byEnglish;
+                        englishTitle = suffix;
+                        return true;
+                    }
+
+                    // Keep scanning so a later split can match an exact (Chinese, English) pair;
+                    // overwriting retains the longest Chinese prefix if we fall back after the loop.
+                    if (_statusByChineseName.TryGetValue(prefix, out var byChinese)
+                        && ContainsCjk(prefix))
+                    {
+                        hasChineseFallback = true;
+                        fallbackEntry = byChinese;
+                        fallbackEnglish = suffix;
+                    }
+                }
+
+                searchFrom = openIdx + 2;
+            }
+
+            if (hasChineseFallback)
+            {
+                entry = fallbackEntry;
+                englishTitle = fallbackEnglish;
+                return true;
+            }
+        }
+
+        entry = default;
+        englishTitle = null;
+        return false;
+    }
+
+    private static bool ContainsCjk(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (ch is (>= '\u4E00' and <= '\u9FFF') or (>= '\u3400' and <= '\u4DBF'))
+                return true;
+        }
+
+        return false;
     }
 
     public bool TryResolvePlaceName(string? englishText, bool showEnglish, out string formatted)
@@ -1438,6 +1545,7 @@ public sealed class NativeSurfaceLookup
         descSourcesByKind[DetailKind.MainCommand] = mainCommandDescSources;
 
         var statusByName = new Dictionary<string, StatusLookupEntry>(StringComparer.OrdinalIgnoreCase);
+        var statusByChineseName = new Dictionary<string, StatusLookupEntry>(StringComparer.Ordinal);
         foreach (var (id, en) in englishStatuses)
         {
             var cnName = ResolveRawName("Status", id, 0);
@@ -1451,8 +1559,19 @@ public sealed class NativeSurfaceLookup
                 cleanDesc = ExtractPlainText(descBytes).Trim();
             }
 
-            statusByName.TryAdd(en.Trim(), new StatusLookupEntry(cnName, cleanDesc));
+            var entry = new StatusLookupEntry(cnName, cleanDesc);
+            statusByName.TryAdd(en.Trim(), entry);
+            if (!statusByChineseName.TryGetValue(cnName, out var existingCn)
+                || (string.IsNullOrEmpty(existingCn.CleanDescription) && !string.IsNullOrEmpty(cleanDesc)))
+            {
+                statusByChineseName[cnName] = entry;
+            }
         }
+
+        // Index Chinese names after English keys so mixed-mode Status tooltips
+        // (StatusNames = NativePage, StatusDescriptions = InGameText) resolve cleanly.
+        foreach (var (cnName, entry) in statusByChineseName)
+            statusByName.TryAdd(cnName, entry);
 
         var placeNameByText = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (id, sheet, en) in englishPlaces)
@@ -1476,7 +1595,8 @@ public sealed class NativeSurfaceLookup
             petActionById,
             petActionDescById,
             extraNamesByKind,
-            descSourcesByKind);
+            descSourcesByKind,
+            statusByChineseName);
     }
 
     private bool TryGetFirstDesc(

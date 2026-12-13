@@ -83,9 +83,12 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         _swapper.ClearAddon(ActionDetailAddon);
         _swapper.ClearAddon(TooltipAddon);
         _swapper.ClearAddon(ActionMenuAddon);
-        TranslateAddon(ActionDetailAddon);
-        TranslateAddon(TooltipAddon);
-        TranslateAddon(ActionMenuAddon);
+        if (IsActionEnabled())
+            TranslateAddon(ActionDetailAddon);
+        if (IsStatusEnabled())
+            TranslateAddon(TooltipAddon);
+        if (IsActionNameEnabled())
+            TranslateAddon(ActionMenuAddon);
     }
 
     public void RestoreAll()
@@ -97,16 +100,30 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         _swapper.RestoreAll();
     }
 
-    private bool IsNameEnabled()
+    private bool IsActionNameEnabled()
         => _configuration.Enabled
            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Actions) == DisplayMode.InGameText;
 
-    private bool IsDescriptionEnabled()
+    private bool IsActionDescriptionEnabled()
         => _configuration.Enabled
            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ActionDescriptions) == DisplayMode.InGameText;
 
+    private bool IsStatusNameEnabled()
+        => _configuration.Enabled
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusNames) == DisplayMode.InGameText;
+
+    private bool IsStatusDescriptionEnabled()
+        => _configuration.Enabled
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusDescriptions) == DisplayMode.InGameText;
+
+    private bool IsActionEnabled()
+        => IsActionNameEnabled() || IsActionDescriptionEnabled();
+
+    private bool IsStatusEnabled()
+        => IsStatusNameEnabled() || IsStatusDescriptionEnabled();
+
     private bool IsEnabled()
-        => IsNameEnabled() || IsDescriptionEnabled();
+        => IsActionEnabled() || IsStatusEnabled();
 
     private void OnHoveredActionChanged(object? sender, HoveredAction hovered)
     {
@@ -117,7 +134,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         HookGuard.Run(_log, "Action detail", () =>
         {
-            if (!IsEnabled())
+            if (!IsActionEnabled())
             {
                 _swapper.ClearAddon(ActionDetailAddon);
                 return;
@@ -141,14 +158,14 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         if (eventType == AddonEvent.PreDraw)
         {
-            if (!IsEnabled())
-            {
-                _swapper.ClearAddon(addonName);
-                return;
-            }
-
             if (string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal))
             {
+                if (!IsActionEnabled())
+                {
+                    _swapper.ClearAddon(ActionDetailAddon);
+                    return;
+                }
+
                 var live = _gameGui.HoveredAction;
                 var hovered = live.DetailKind != DetailKind.None ? live : _lastHovered;
                 var hoverKey = hovered is not null
@@ -165,6 +182,13 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                     TranslateActionDetail(hovered);
                 }
 
+                return;
+            }
+
+            var isTooltip = string.Equals(addonName, TooltipAddon, StringComparison.Ordinal);
+            if (isTooltip ? !IsStatusEnabled() : !IsActionNameEnabled())
+            {
+                _swapper.ClearAddon(addonName);
                 return;
             }
 
@@ -216,11 +240,11 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (addon is null || !addon->IsVisible)
             return;
 
-        var translateNames = IsNameEnabled();
-        var translateDescriptions = IsDescriptionEnabled();
         var isTooltip = string.Equals(addonName, TooltipAddon, StringComparison.Ordinal);
+        var translateNames = isTooltip ? IsStatusNameEnabled() : IsActionNameEnabled();
+        var translateDescriptions = isTooltip && IsStatusDescriptionEnabled();
 
-        if (!isTooltip && !translateNames)
+        if (!translateNames && !translateDescriptions)
         {
             _swapper.MarkScanned(addonName, clearDirty: true);
             return;
@@ -246,7 +270,8 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             nodes = _swapper.CollectTextNodes(addon);
         }
 
-        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish;
+        var showEnglish = _configuration.SurfaceSettingsFor(
+            isTooltip ? TranslationSurface.StatusNames : TranslationSurface.Actions).ShowEnglish;
 
         foreach (var address in nodes)
         {
@@ -344,8 +369,8 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             return;
         }
 
-        var translateNames = IsNameEnabled();
-        var translateDescriptions = IsDescriptionEnabled();
+        var translateNames = IsActionNameEnabled();
+        var translateDescriptions = IsActionDescriptionEnabled();
 
         if (translateNames && titleCandidate is not null)
             _swapper.SwapText(ActionDetailAddon, titleCandidate, resolved.FormattedName, NodeFitMode.GrowSingleLine);
