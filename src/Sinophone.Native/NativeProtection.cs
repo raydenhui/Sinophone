@@ -29,18 +29,47 @@ public sealed class NativeProtection
             _columns[sheet] = new HashSet<int>(columns);
     }
 
-    /// <summary>The default alpha list. It deliberately stays short.</summary>
-    public static IReadOnlyList<string> DefaultSheets { get; } = [];
+    /// <summary>
+    /// Sheets blocked from native-page replacement. CN raw pages replace global sqex.to URLs in
+    /// <c>WebURL</c> and English slash subcommands in <c>TextCommandParam</c>.
+    /// </summary>
+    public static IReadOnlyList<string> DefaultSheets { get; } =
+    [
+        "WebURL",
+        "TextCommandParam",
+    ];
 
     /// <summary>
-    /// CustomTalk and Quest hold script-instruction columns as strings. Only their Name column is
-    /// display text. CustomTalk's Name is column index 2 and its script columns start at 3; Quest's
-    /// Name is index 0 and its script columns start at 50.
+    /// Verified non-display string columns (script opcodes, internal IDs, audio/VFX paths,
+    /// slash commands, and short codes) that must keep the live client's bytes.
     /// </summary>
     private static readonly Dictionary<string, IEnumerable<int>> DefaultColumns = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["CustomTalk"] = Enumerable.Range(3, 96),
-        ["Quest"] = Enumerable.Range(50, 100),
+        // Col 2 is the internal script Name and 3..32 are script instructions; 64/65 are display options.
+        ["CustomTalk"] = Enumerable.Range(2, 31),
+        // Col 1 is internal Id and 50..149 are script instructions; 0 is display Name.
+        ["Quest"] = [1, .. Enumerable.Range(50, 100)],
+        // Col 1 is WarpName and 3..12 are script functions; 23..25 are Question/Yes/No.
+        ["WarpLogic"] = [1, .. Enumerable.Range(3, 10)],
+        ["Mount"] = Enumerable.Range(18, 3),
+        ["QTE"] = Enumerable.Range(6, 3),
+        ["ChatBubbleType"] = Enumerable.Range(2, 3),
+        ["LotteryExchangeShop"] = [129],
+        ["Perform"] = [0],
+        ["PerformGuideScore"] = [0],
+        ["Aetheryte"] = [17],
+        ["Hud"] = [1, 2],
+        ["ConfigKey"] = [0],
+        ["ContentFinderCondition"] = [0],
+        ["ContentGauge"] = [4],
+        ["GroupPoseFrame"] = [2],
+        ["Snipe"] = Enumerable.Range(11, 4),
+        ["EventVfx"] = [2],
+        ["ClassJob"] = [1, 30],
+        ["MKDSupportJob"] = [4],
+        ["MYCWarResultNotebook"] = [8],
+        // Keep English commands and aliases; only col 7 (Description) translates.
+        ["TextCommand"] = [5, 6, 8, 9],
     };
 
     public static NativeProtection Default { get; } = new(
@@ -48,9 +77,56 @@ public sealed class NativeProtection
         protectedColumns: DefaultColumns);
 
     public bool IsProtected(string sheet, int columnIndex)
-        => _sheets.Contains(sheet)
+        => BlocksSheet(sheet)
            || (_columns.TryGetValue(sheet, out var columns) && columns.Contains(columnIndex));
 
     /// <summary>True when the whole sheet is protected, so the builder can skip the file.</summary>
-    public bool BlocksSheet(string sheet) => _sheets.Contains(sheet);
+    public bool BlocksSheet(string sheet)
+        => !string.IsNullOrEmpty(sheet) && _sheets.Contains(sheet);
+
+    /// <summary>True when the whole sheet is blocked from native-page replacement.</summary>
+    public bool IsBlockedSheet(string sheetName) => BlocksSheet(sheetName);
+
+    /// <summary>True when the sheet is blocked or defines any protected column indices.</summary>
+    public bool HasProtectedColumns(string sheetName)
+        => !string.IsNullOrEmpty(sheetName)
+           && (_sheets.Contains(sheetName) || _columns.ContainsKey(sheetName));
+
+    /// <summary>
+    /// Returns the string-column slot indices (<c>0..StringColumns.Length - 1</c>) allowed for
+    /// <paramref name="sheetName"/> after removing protected columns and intersecting with
+    /// <paramref name="requestedSlots"/>. Returns <see langword="null"/> when every string slot is
+    /// allowed and unprotected, or an empty set when the sheet or every slot is blocked.
+    /// </summary>
+    public HashSet<int>? AllowedStringSlotsFor(
+        string sheetName,
+        ExhSchema schema,
+        IReadOnlySet<int>? requestedSlots = null)
+    {
+        if (BlocksSheet(sheetName))
+            return [];
+
+        var totalSlots = schema.StringColumns.Length;
+        if (totalSlots == 0)
+            return null;
+
+        _columns.TryGetValue(sheetName, out var protectedCols);
+        if (protectedCols is null && requestedSlots is null)
+            return null;
+
+        var allowed = new HashSet<int>(totalSlots);
+        for (var slot = 0; slot < totalSlots; slot++)
+        {
+            if (requestedSlots is not null && !requestedSlots.Contains(slot))
+                continue;
+
+            var columnIndex = schema.StringColumns[slot].Index;
+            if (protectedCols is not null && protectedCols.Contains(columnIndex))
+                continue;
+
+            allowed.Add(slot);
+        }
+
+        return allowed.Count == totalSlots ? null : allowed;
+    }
 }

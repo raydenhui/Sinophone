@@ -423,4 +423,363 @@ public class ExdPageBuilderTests
         Assert.NotNull(corrupt.Error);
         Assert.Equal(primary, corrupt.Data);
     }
+
+    // -------------------------------------------------------------------------
+    // MergeSelectedSlots
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void MergeSelectedSlots_PreservesFixedBytesAndProtectedSlots_AndFallsBackWhenRawCellEmpty()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(16, [0, 4, 8], [(100, 3)], 1));
+
+        static byte[] RowPayload(uint tag, string s0, string s1, string s2)
+        {
+            var payload = NativeTestData.BuildPayload(16, [0, 4, 8], s0, s1, s2);
+            BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(12), tag);
+            return payload;
+        }
+
+        var gamePage = NativeTestData.BuildExd(
+        [
+            (100u, RowPayload(0x11223344u, "OPCODE_A", "Open Label", "Fallback Text"), 0),
+            (101u, RowPayload(0x55667788u, "OPCODE_B", "Only In Live", "Live Note"), 0),
+            (102u, RowPayload(0x99AABBCCu, "OPCODE_C", "Already Same", "Already Same"), 0),
+        ]);
+
+        var rawPage = NativeTestData.BuildExd(
+        [
+            // Raw modifies slot 0 (protected), translates slot 1 (allowed), leaves slot 2 empty (allowed).
+            (100u, RowPayload(0xDEADBEEFu, "CN_OPCODE_A", "開放標籤", ""), 0),
+            (102u, RowPayload(0xCAFEBABEu, "CN_OPCODE_C", "Already Same", "Already Same"), 0),
+        ]);
+
+        var result = ExdPageBuilder.MergeSelectedSlots(
+            rawPage,
+            gamePage,
+            schema,
+            allowedStringSlots: new HashSet<int>([1, 2]),
+            expectedPage: new ExhPage(100, 3));
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(1, result.PatchedCells);
+        Assert.Equal(1, result.AddedRows);
+
+        // Fixed bytes and protected slot 0 keep live client bytes; allowed slot 1 patches; empty raw slot 2 keeps live.
+        var parsedRow100 = ExdFile.Parse(result.Data).Rows.Single(r => r.Key == 100);
+        Assert.Equal(0x11223344u, BinaryPrimitives.ReadUInt32BigEndian(parsedRow100.Payload.AsSpan(12)));
+        Assert.Equal("OPCODE_A", NativeTestData.ReadString(result.Data, 100, 16, 0));
+        Assert.Equal("開放標籤", NativeTestData.ReadString(result.Data, 100, 16, 4));
+        Assert.Equal("Fallback Text", NativeTestData.ReadString(result.Data, 100, 16, 8));
+
+        // Missing raw row 101 stays intact from live page.
+        Assert.Equal("Only In Live", NativeTestData.ReadString(result.Data, 101, 16, 4));
+
+        // Row 102 had only protected slot 0 differing, so it stays unchanged with live fixed bytes.
+        var parsedRow102 = ExdFile.Parse(result.Data).Rows.Single(r => r.Key == 102);
+        Assert.Equal(0x99AABBCCu, BinaryPrimitives.ReadUInt32BigEndian(parsedRow102.Payload.AsSpan(12)));
+        Assert.Equal("OPCODE_C", NativeTestData.ReadString(result.Data, 102, 16, 0));
+    }
+
+    [Fact]
+    public void MergeSelectedSlots_HandlesEmptyAllowedSetAndExpectedPageMismatch()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(100, 1)], 1));
+        var gamePage = NativeTestData.BuildExd([(100u, NativeTestData.BuildPayload(12, [0, 4], "A", "B"), 0)]);
+        var rawPage = NativeTestData.BuildExd([(100u, NativeTestData.BuildPayload(12, [0, 4], "甲", "乙"), 0)]);
+
+        var empty = ExdPageBuilder.MergeSelectedSlots(rawPage, gamePage, schema, new HashSet<int>());
+        Assert.Null(empty.Error);
+        Assert.False(empty.Changed);
+        Assert.Equal(gamePage, empty.Data);
+
+        var badExpected = ExdPageBuilder.MergeSelectedSlots(
+            rawPage,
+            gamePage,
+            schema,
+            new HashSet<int>([0]),
+            expectedPage: new ExhPage(200, 1));
+        Assert.NotNull(badExpected.Error);
+        Assert.False(badExpected.Changed);
+        Assert.Equal(gamePage, badExpected.Data);
+    }
+
+    // -------------------------------------------------------------------------
+    // NpcYell OutputType row filtering
+    // -------------------------------------------------------------------------
+
+    private const int NpcYellFixedSize = 12;
+    private const int NpcYellOutputOffset = 8;
+
+    private static ExhSchema BuildNpcYellSchema(ushort col4Kind = 3, bool includeCol4 = true)
+    {
+        (ushort Kind, int Offset)[] cols = includeCol4
+            ? [(0, 0), (3, 4), (3, 5), (3, 6), (col4Kind, NpcYellOutputOffset)]
+            : [(0, 0), (3, 4), (3, 5), (3, 6)];
+        return ExhSchema.Parse(NativeTestData.BuildExhWithColumns(NpcYellFixedSize, cols, [(1, 6)], 1));
+    }
+
+    private static byte[] BuildNpcYellPayload(string text, byte outputType)
+    {
+        var payload = NativeTestData.BuildPayload(NpcYellFixedSize, [0], text);
+        payload[NpcYellOutputOffset] = outputType;
+        return payload;
+    }
+
+    [Fact]
+    public void NpcYellRowFiltering_SplitsBalloonBattleTalkAndCombinedFlags_AndFailsClosedOnBadSchema()
+    {
+        var schema = BuildNpcYellSchema();
+        var live = NativeTestData.BuildExd(
+        [
+            (1u, BuildNpcYellPayload("Log only", 0x01), 0),
+            (2u, BuildNpcYellPayload("Balloon 0x02", 0x02), 0),
+            (3u, BuildNpcYellPayload("Log+Balloon 0x03", 0x03), 0),
+            (4u, BuildNpcYellPayload("BattleTalk 0x04", 0x04), 0),
+            (5u, BuildNpcYellPayload("Log+BattleTalk 0x05", 0x05), 0),
+            (6u, BuildNpcYellPayload("All flags 0x07", 0x07), 0),
+        ]);
+        var raw = NativeTestData.BuildExd(
+        [
+            (1u, BuildNpcYellPayload("僅日誌", 0x01), 0),
+            (2u, BuildNpcYellPayload("氣泡2", 0x02), 0),
+            (3u, BuildNpcYellPayload("氣泡3", 0x03), 0),
+            (4u, BuildNpcYellPayload("戰鬥對話4", 0x04), 0),
+            (5u, BuildNpcYellPayload("戰鬥對話5", 0x05), 0),
+            (6u, BuildNpcYellPayload("雙標記7", 0x07), 0),
+        ]);
+
+        Assert.True(ExdPageBuilder.HasMatchingNpcYellRow(live, schema, ScriptRowFilter.ChatBubbles));
+        Assert.True(ExdPageBuilder.HasMatchingNpcYellRow(live, schema, ScriptRowFilter.BattleTalk));
+        Assert.False(ExdPageBuilder.HasMatchingNpcYellRow(live, schema, ScriptRowFilter.Dialogue));
+        Assert.False(ExdPageBuilder.HasMatchingNpcYellRow(live, schema, ScriptRowFilter.None));
+        Assert.True(ExdPageBuilder.HasMatchingNpcYellRow(live, schema, ScriptRowFilter.All));
+
+        var bubblesOnly = ExdPageBuilder.FilterNpcYellRows(
+            raw, live, schema, ScriptRowFilter.ChatBubbles, new ExhPage(1, 6));
+        Assert.Null(bubblesOnly.Error);
+        Assert.True(bubblesOnly.Changed);
+        Assert.Equal(3, bubblesOnly.PatchedCells);
+        Assert.Equal("Log only", NativeTestData.ReadString(bubblesOnly.Data, 1, NpcYellFixedSize, 0));
+        Assert.Equal("氣泡2", NativeTestData.ReadString(bubblesOnly.Data, 2, NpcYellFixedSize, 0));
+        Assert.Equal("氣泡3", NativeTestData.ReadString(bubblesOnly.Data, 3, NpcYellFixedSize, 0));
+        Assert.Equal("BattleTalk 0x04", NativeTestData.ReadString(bubblesOnly.Data, 4, NpcYellFixedSize, 0));
+        Assert.Equal("Log+BattleTalk 0x05", NativeTestData.ReadString(bubblesOnly.Data, 5, NpcYellFixedSize, 0));
+        Assert.Equal("雙標記7", NativeTestData.ReadString(bubblesOnly.Data, 6, NpcYellFixedSize, 0));
+
+        var battleOnly = ExdPageBuilder.FilterNpcYellRows(
+            raw, live, schema, ScriptRowFilter.BattleTalk, new ExhPage(1, 6));
+        Assert.Null(battleOnly.Error);
+        Assert.True(battleOnly.Changed);
+        Assert.Equal(3, battleOnly.PatchedCells);
+        Assert.Equal("Log only", NativeTestData.ReadString(battleOnly.Data, 1, NpcYellFixedSize, 0));
+        Assert.Equal("Balloon 0x02", NativeTestData.ReadString(battleOnly.Data, 2, NpcYellFixedSize, 0));
+        Assert.Equal("Log+Balloon 0x03", NativeTestData.ReadString(battleOnly.Data, 3, NpcYellFixedSize, 0));
+        Assert.Equal("戰鬥對話4", NativeTestData.ReadString(battleOnly.Data, 4, NpcYellFixedSize, 0));
+        Assert.Equal("戰鬥對話5", NativeTestData.ReadString(battleOnly.Data, 5, NpcYellFixedSize, 0));
+        Assert.Equal("雙標記7", NativeTestData.ReadString(battleOnly.Data, 6, NpcYellFixedSize, 0));
+
+        // Missing or wrong-kind EXH col 4 fails closed.
+        var missingCol4 = BuildNpcYellSchema(includeCol4: false);
+        var wrongKindCol4 = BuildNpcYellSchema(col4Kind: 6);
+        Assert.False(ExdPageBuilder.HasMatchingNpcYellRow(live, missingCol4, ScriptRowFilter.BattleTalk));
+        Assert.False(ExdPageBuilder.HasMatchingNpcYellRow(live, wrongKindCol4, ScriptRowFilter.BattleTalk));
+
+        var failedMissing = ExdPageBuilder.FilterNpcYellRows(raw, live, missingCol4, ScriptRowFilter.BattleTalk);
+        Assert.NotNull(failedMissing.Error);
+        Assert.False(failedMissing.Changed);
+        Assert.Equal(live, failedMissing.Data);
+
+        var failedWrongKind = ExdPageBuilder.FilterNpcYellRows(raw, live, wrongKindCol4, ScriptRowFilter.BattleTalk);
+        Assert.NotNull(failedWrongKind.Error);
+        Assert.False(failedWrongKind.Changed);
+        Assert.Equal(live, failedWrongKind.Data);
+    }
+
+    // -------------------------------------------------------------------------
+    // FateEvent per-cell WidgetType filtering
+    // -------------------------------------------------------------------------
+
+    private const int FateEventFixedSize = 48;
+    private static readonly int[] FateEventTextOffsets = [0, 4, 8, 12, 16, 20, 24, 28];
+    private static readonly int[] FateEventWidgetOffsets = [32, 33, 34, 35, 36, 37, 38, 39];
+
+    private static ExhSchema BuildFateEventSchema(ushort widgetKind = 3, int textSlotCount = 8)
+    {
+        var cols = new List<(ushort Kind, int Offset)>(56 + textSlotCount);
+        for (var i = 0; i < 48; i++)
+            cols.Add((3, 40)); // filler fixed columns 0..47
+        for (var i = 0; i < 8; i++)
+            cols.Add((widgetKind, FateEventWidgetOffsets[i])); // EXH cols 48..55: WidgetType[0..7]
+        for (var i = 0; i < textSlotCount; i++)
+            cols.Add((0, FateEventTextOffsets[i])); // EXH cols 56..63: Text[0..7]
+
+        return ExhSchema.Parse(NativeTestData.BuildExhWithColumns(FateEventFixedSize, cols.ToArray(), [(10, 2)], 1));
+    }
+
+    private static byte[] BuildFateEventPayload(byte[] widgetTypes, string[] texts)
+    {
+        var payload = NativeTestData.BuildPayload(FateEventFixedSize, FateEventTextOffsets, texts);
+        for (var i = 0; i < 8; i++)
+            payload[FateEventWidgetOffsets[i]] = widgetTypes[i];
+        return payload;
+    }
+
+    [Fact]
+    public void FateEventCellFiltering_FiltersPerCellByWidgetType_AndFailsClosedOnSchemaMismatch()
+    {
+        var schema = BuildFateEventSchema();
+
+        // Row 10 mixes Dialogue widgets (0, 1), Selection widgets (2, 3), and an unknown widget (4) in one row.
+        // Row 11 has matching widget 2 but empty text on slot 0 (must not trigger HasMatchingFateEventRow by itself).
+        byte[] widgets10 = [0, 1, 2, 3, 4, 0, 2, 0];
+        var live = NativeTestData.BuildExd(
+        [
+            (10u, BuildFateEventPayload(widgets10, ["Talk 0", "Talk 1", "Choice 2", "Choice 3", "Other 4", "", "", ""]), 0),
+            (11u, BuildFateEventPayload([2, 0, 0, 0, 0, 0, 0, 0], ["", "", "", "", "", "", "", ""]), 0),
+        ]);
+        var raw = NativeTestData.BuildExd(
+        [
+            (10u, BuildFateEventPayload(widgets10, ["對話0", "對話1", "選項2", "選項3", "其他4", "", "", ""]), 0),
+            (11u, BuildFateEventPayload([2, 0, 0, 0, 0, 0, 0, 0], ["", "", "", "", "", "", "", ""]), 0),
+        ]);
+
+        Assert.True(ExdPageBuilder.HasMatchingFateEventRow(live, schema, ScriptRowFilter.Dialogue));
+        Assert.True(ExdPageBuilder.HasMatchingFateEventRow(live, schema, ScriptRowFilter.Selection));
+        Assert.False(ExdPageBuilder.HasMatchingFateEventRow(live, schema, ScriptRowFilter.Quest));
+
+        // Empty-only page returns false for HasMatchingFateEventRow even when widgetType matches.
+        var emptyOnlyLive = NativeTestData.BuildExd(
+        [
+            (11u, BuildFateEventPayload([2, 0, 0, 0, 0, 0, 0, 0], ["", "", "", "", "", "", "", ""]), 0),
+        ]);
+        Assert.False(ExdPageBuilder.HasMatchingFateEventRow(emptyOnlyLive, schema, ScriptRowFilter.Selection));
+
+        // Dialogue only patches slots 0 & 1 (WidgetType 0, 1) while leaving slots 2, 3, 4 English.
+        var dialogue = ExdPageBuilder.FilterFateEventCells(
+            raw, live, schema, ScriptRowFilter.Dialogue, new ExhPage(10, 2));
+        Assert.Null(dialogue.Error);
+        Assert.True(dialogue.Changed);
+        Assert.Equal(2, dialogue.PatchedCells);
+        Assert.Equal("對話0", NativeTestData.ReadString(dialogue.Data, 10, FateEventFixedSize, FateEventTextOffsets[0]));
+        Assert.Equal("對話1", NativeTestData.ReadString(dialogue.Data, 10, FateEventFixedSize, FateEventTextOffsets[1]));
+        Assert.Equal("Choice 2", NativeTestData.ReadString(dialogue.Data, 10, FateEventFixedSize, FateEventTextOffsets[2]));
+        Assert.Equal("Choice 3", NativeTestData.ReadString(dialogue.Data, 10, FateEventFixedSize, FateEventTextOffsets[3]));
+        Assert.Equal("Other 4", NativeTestData.ReadString(dialogue.Data, 10, FateEventFixedSize, FateEventTextOffsets[4]));
+
+        // Selection only patches slots 2 & 3 (WidgetType 2, 3), and allowedStringSlots restricts further to slot 2.
+        var selectionSlot2 = ExdPageBuilder.FilterFateEventCells(
+            raw, live, schema, ScriptRowFilter.Selection, new ExhPage(10, 2), allowedStringSlots: new HashSet<int>([0, 2]));
+        Assert.Null(selectionSlot2.Error);
+        Assert.True(selectionSlot2.Changed);
+        Assert.Equal(1, selectionSlot2.PatchedCells);
+        Assert.Equal("Talk 0", NativeTestData.ReadString(selectionSlot2.Data, 10, FateEventFixedSize, FateEventTextOffsets[0]));
+        Assert.Equal("選項2", NativeTestData.ReadString(selectionSlot2.Data, 10, FateEventFixedSize, FateEventTextOffsets[2]));
+        Assert.Equal("Choice 3", NativeTestData.ReadString(selectionSlot2.Data, 10, FateEventFixedSize, FateEventTextOffsets[3]));
+
+        // Schema mismatches fail closed.
+        var wrongWidgetKind = BuildFateEventSchema(widgetKind: 6);
+        var wrongTextCount = BuildFateEventSchema(textSlotCount: 7);
+        var shiftedTextIndices = ExhSchema.Parse(NativeTestData.BuildExh(FateEventFixedSize, FateEventTextOffsets, [(10, 2)], 1));
+
+        Assert.False(ExdPageBuilder.HasMatchingFateEventRow(live, wrongWidgetKind, ScriptRowFilter.Dialogue));
+        Assert.False(ExdPageBuilder.HasMatchingFateEventRow(live, wrongTextCount, ScriptRowFilter.Dialogue));
+        Assert.False(ExdPageBuilder.HasMatchingFateEventRow(live, shiftedTextIndices, ScriptRowFilter.Dialogue));
+
+        var failed = ExdPageBuilder.FilterFateEventCells(raw, live, wrongWidgetKind, ScriptRowFilter.Dialogue);
+        Assert.NotNull(failed.Error);
+        Assert.False(failed.Changed);
+        Assert.Equal(live, failed.Data);
+    }
+
+    // -------------------------------------------------------------------------
+    // PatchFromRawStrings with NpcYellOutput, FateEventWidget, and allowedStringSlots
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void PatchFromRawStrings_SupportsNpcYellOutput_FateEventWidget_AndAllowedStringSlots()
+    {
+        // 1. NpcYellOutput works on a 1-string-column schema and filters by col 4 OutputType.
+        var yellSchema = BuildNpcYellSchema();
+        var yellLive = NativeTestData.BuildExd(
+        [
+            (1u, BuildNpcYellPayload("Bubble yell", 0x02), 0),
+            (2u, BuildNpcYellPayload("Battle yell", 0x04), 0),
+            (3u, BuildNpcYellPayload("Both yell", 0x07), 0),
+        ]);
+        var yellRaw = new Dictionary<uint, Dictionary<int, byte[]>>
+        {
+            [1] = new() { [0] = System.Text.Encoding.UTF8.GetBytes("氣泡喊話") },
+            [2] = new() { [0] = System.Text.Encoding.UTF8.GetBytes("戰鬥喊話") },
+            [3] = new() { [0] = System.Text.Encoding.UTF8.GetBytes("雙向喊話") },
+        };
+
+        var yellPatched = ExdPageBuilder.PatchFromRawStrings(
+            yellLive,
+            yellSchema,
+            yellRaw,
+            null,
+            scriptRowFilter: ScriptRowFilter.BattleTalk,
+            rowFilterMode: RowFilterMode.NpcYellOutput);
+        Assert.Null(yellPatched.Error);
+        Assert.True(yellPatched.Changed);
+        Assert.Equal("Bubble yell", NativeTestData.ReadString(yellPatched.Data, 1, NpcYellFixedSize, 0));
+        Assert.Equal("戰鬥喊話", NativeTestData.ReadString(yellPatched.Data, 2, NpcYellFixedSize, 0));
+        Assert.Equal("雙向喊話", NativeTestData.ReadString(yellPatched.Data, 3, NpcYellFixedSize, 0));
+
+        // Missing col 4 fails closed in PatchFromRawStrings too.
+        var badYell = ExdPageBuilder.PatchFromRawStrings(
+            yellLive,
+            BuildNpcYellSchema(includeCol4: false),
+            yellRaw,
+            null,
+            scriptRowFilter: ScriptRowFilter.BattleTalk,
+            rowFilterMode: RowFilterMode.NpcYellOutput);
+        Assert.NotNull(badYell.Error);
+        Assert.False(badYell.Changed);
+
+        // 2. FateEventWidget filters per cell and honors allowedStringSlots.
+        var fateSchema = BuildFateEventSchema();
+        var fateLive = NativeTestData.BuildExd(
+        [
+            (10u, BuildFateEventPayload([0, 1, 2, 3, 0, 0, 0, 0], ["Talk 0", "Talk 1", "Choice 2", "Choice 3", "", "", "", ""]), 0),
+        ]);
+        var fateRaw = new Dictionary<uint, Dictionary<int, byte[]>>
+        {
+            [10] = new()
+            {
+                [56] = System.Text.Encoding.UTF8.GetBytes("對話0"),
+                [57] = System.Text.Encoding.UTF8.GetBytes("對話1"),
+                [58] = System.Text.Encoding.UTF8.GetBytes("選項2"),
+                [59] = System.Text.Encoding.UTF8.GetBytes("選項3"),
+            },
+        };
+
+        var fatePatched = ExdPageBuilder.PatchFromRawStrings(
+            fateLive,
+            fateSchema,
+            fateRaw,
+            null,
+            allowedStringSlots: new HashSet<int>([0, 2]),
+            scriptRowFilter: ScriptRowFilter.Selection,
+            rowFilterMode: RowFilterMode.FateEventWidget);
+        Assert.Null(fatePatched.Error);
+        Assert.True(fatePatched.Changed);
+        Assert.Equal(1, fatePatched.PatchedCells);
+        Assert.Equal("Talk 0", NativeTestData.ReadString(fatePatched.Data, 10, FateEventFixedSize, FateEventTextOffsets[0]));
+        Assert.Equal("選項2", NativeTestData.ReadString(fatePatched.Data, 10, FateEventFixedSize, FateEventTextOffsets[2]));
+        Assert.Equal("Choice 3", NativeTestData.ReadString(fatePatched.Data, 10, FateEventFixedSize, FateEventTextOffsets[3]));
+
+        // 3. Empty allowedStringSlots returns unchanged without error.
+        var emptyAllowed = ExdPageBuilder.PatchFromRawStrings(
+            OriginalPage(),
+            Schema(),
+            NativeTestData.BuildRawStrings(new Dictionary<uint, string[]> { [10] = ["你好", "世界"] }),
+            null,
+            allowedStringSlots: new HashSet<int>());
+        Assert.Null(emptyAllowed.Error);
+        Assert.False(emptyAllowed.Changed);
+        Assert.Equal(OriginalPage(), emptyAllowed.Data);
+    }
 }
