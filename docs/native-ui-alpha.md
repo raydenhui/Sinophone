@@ -95,32 +95,63 @@ Rules:
 - **Layout-compatible Chinese-only sheets (`ConvertRawPage` / `MergeFallbackRaw`)**: when target and
   raw EXH schemas share fixed size, string offsets, and row ranges, raw pages serve directly, with
   OpenCC script conversion and missing cells filled from fallback raw or live game rows.
-- **Bilingual sheets (`BuildBilingualFromRaw`)**: short name slots (`Name`, `Singular`, `PlaceName`)
-  are combined with live game English strings into `中文 (English)` while preserving descriptions
-  as Chinese only (`NativeUiPolicy.BilingualStringSlots`).
-- **Row-filtered script pages (`FilterScriptRows` / `ScriptRowClassifier`)**: shared story and
-  mixed NPC/menu script sheets (`quest/`, `story/`, `opening/`, `cut_scene/`, `warp/`, `raid/`,
-  and `transport/ChocoboTaxiStand`) store NPC dialogue, journal steps (`_SEQ_`), objectives
-  (`_TODO_`, `_DUMMYTODO_`, `_SAYTODO_`), choices (`_Q1_`, `_A1_`, `_CHOICE*`, `_YESNO*`,
-  `_PROMPT_`), battle talk (`_BATTLETALK_`, `_QIB_`), and balloons (`_BALLOON_`) in the same
-  `.exd` file. When only a subset of those components is enabled,
-  `NativeUiPolicy.ScriptRowFilterFor` computes a `ScriptRowFilter` mask, and
-  `ExdPageBuilder.FilterScriptRows` (plus `PatchFromRawStrings` on cross-patch layouts) translates
-  only rows whose column-0 script key matches that mask while keeping disallowed rows in live
-  client bytes. Filtered pages live in their own deterministic pool bucket (`f_<hex>`); sheets
-  with zero matching rows are skipped without writing files. When all row categories are enabled
-  (or `PageAllSheets` is on), the sheet reuses the standard `z` bucket unchanged.
+- **Bilingual sheets (`BuildBilingualFromRaw`)**: short name slots (`Name`, `Singular`, `PlaceName`
+  slot 0) combine with live game English strings into `中文 (English)`. Descriptions stay Chinese
+  only (`NativeUiPolicy.BilingualStringSlots`). When slot filtering or column protection restricts a
+  sheet, only slots allowed by both sets are bilingualized.
+- **Row-filtered script pages (`FilterScriptRows` / `ScriptRowClassifier`)**: twelve shared script
+  roots use row-level filtering: `quest/`, `story/`, `opening/`, `cut_scene/`, `warp/`, `raid/`,
+  `transport/`, `custom/`, `content/`, `leve/`, `guild_order/`, and `shop/`. `ScriptRowClassifier`
+  reads each row's column-0 script key and maps it to the 6-flag `ScriptRowFilter`:
+  - `Dialogue` (default NPC speech and narration),
+  - `Quest` (`_SEQ_`, `_TODO*`, `_DUMMYTODO_`, `_DAMMYTODO_`, `_DUNMMYTODO_`, `_SAYTODO_`),
+  - `Selection` (`_Q1_`, `_A1_`, 2-digit `_Q00`/`_A01` tokens, `_CHOICE*`, `_YESNO*`, `_PROMPT_`,
+    `*MENU`, `_CHECKBOX_`, `_CONFIRMINATION_`, contextual `_YES`/`_NO`, and Aetheryte menu tokens),
+  - `BattleTalk` (`_BATTLETALK_`, `_QIB_`, `_DEAD`),
+  - `ChatBubbles` (`_BALLOON_`), and
+  - `Ui` (`_UI_` plus `QIB` gauge, screen-text, and ballista rows).
+
+  When only a subset of a root's owner components is enabled, `NativeUiPolicy.ScriptRowFilterFor`
+  computes a mask. `ExdPageBuilder.FilterScriptRows` (and `PatchFromRawStrings` on cross-patch
+  layouts) translates only matching rows and keeps disallowed rows in live client bytes. Sheets with
+  zero matching rows are skipped without writing files.
 - **Choice-column row filtering (`FilterChoiceRows` / `RowFilterMode.ChoiceColumns`)**:
   `GoldSaucerTalk` stores NPC speech in slot 0 (`Message`) and optional selection choices in slots
-  `1..10`. When only `Talk` or only `Selection` is enabled in native-page mode, `FilterChoiceRows`
-  (and `PatchFromRawStrings` with `RowFilterMode.ChoiceColumns`) classifies each row by checking
-  slots `1..N`: rows with any non-empty choice belong to `Selection`, and rows with text only in
-  slot 0 belong to `Dialogue`. Unlike script sheets, all string slots of a matched row—including
-  slot 0—are translated by row ID.
+  `1..10`. When only `Talk` or only `Selection` uses native pages, `FilterChoiceRows` (and
+  `PatchFromRawStrings` with `RowFilterMode.ChoiceColumns`) checks slots `1..N`. Rows with any
+  non-empty choice belong to `Selection`. Rows with text only in slot 0 belong to `Dialogue`.
+  Matching rows translate all allowed string slots (including slot 0) by row ID.
+- **NpcYell output-flag filtering (`FilterNpcYellRows` / `RowFilterMode.NpcYellOutput`)**:
+  `NpcYell` mixes overhead chat bubbles and battle talk in one sheet. When only `BattleTalk` or only
+  `ChatBubbles` uses native pages, `FilterNpcYellRows` (and `PatchFromRawStrings` with
+  `RowFilterMode.NpcYellOutput`) reads the live `OutputType` byte at EXH column 4 via
+  `ExhSchema.TryGetColumnOffset`. Bit `0x02` (`ShowBalloon`) maps to `ChatBubbles`, bit `0x04`
+  (`ShowBattleTalk`) maps to `BattleTalk`, and rows carrying both flags (`0x07`) match either owner.
+  If column 4 is missing or is not a byte, filtering fails closed.
+- **FateEvent per-cell filtering (`FilterFateEventCells` / `RowFilterMode.FateEventWidget`)**:
+  `FateEvent` stores eight text slots (`Text[0..7]`, EXH columns 56..63) paired with
+  `EventParameters[0..7].WidgetType` (EXH byte columns 48..55). When only `Talk` or only `Selection`
+  uses native pages, `FilterFateEventCells` (and `PatchFromRawStrings` with
+  `RowFilterMode.FateEventWidget`) filters cell by cell. `WidgetType` 0 and 1 translate under `Talk`
+  (`Dialogue`), while 2 and 3 translate under `Selection`. Non-matching cells keep live client
+  bytes, and a schema mismatch fails closed.
+- **Slot-filtered merges (`MergeSelectedSlots`) and `NativeProtection`**: when a sheet has protected
+  internal columns or a subset of allowed string slots, `ExdPageBuilder.MergeSelectedSlots` starts
+  from the live client's rows and fixed bytes and replaces only the allowed string slots with
+  non-empty raw cells. `NativeProtection.Default` is enforced across `BuildRawPage`,
+  `PatchFromRawStrings`, and `PrepareRawSheetFromSource` (including `Others` and `PageAllSheets`).
+  Whole blocked sheets (`WebURL` and `TextCommandParam`) are skipped so global URLs and English
+  slash subcommands stay intact. Protected internal columns keep their live client bytes in
+  `CustomTalk` (cols `2..32`, leaving display options `64` and `65` open), `Quest` (`1` and
+  `50..149`), `WarpLogic` (`1` and `3..12`), and `TextCommand` (`5, 6, 8, 9`, so only `Description`
+  col `7` translates). Asset paths, short codes, and internal tags are also protected in `Mount`
+  (`18..20`), `ContentFinderCondition` (`0`), `Snipe` (`11..14`), `QTE` (`6..8`), `ChatBubbleType`
+  (`2..4`), `LotteryExchangeShop` (`129`), `Perform` (`0`), `PerformGuideScore` (`0`), `Aetheryte`
+  (`17`), `Hud` (`1..2`), `ConfigKey` (`0`), `ContentGauge` (`4`), `GroupPoseFrame` (`2`),
+  `EventVfx` (`2`), `ClassJob` (`1, 30`), `MKDSupportJob` (`4`), and `MYCWarResultNotebook` (`8`).
 - **Cross-patch sheets (`PatchFromRawStrings`)**: when a newer game client adds or shifts columns,
-  rows are matched by row ID and string slot index so translations remain usable without crashing.
-- A protected column is never touched (`NativeProtection`), and subrow sheets (`Variant != 1`) keep
-  safe fallback behavior.
+  rows match by row ID and string slot index while honoring all four `RowFilterMode` modes and
+  `NativeProtection`. Subrow sheets (`Variant != 1`) keep safe fallback behavior.
 
 The redirect points the game's file descriptor at the prepared page and calls the game's own
 dispatcher, which parses the page and fills the Excel resource handle. The game's loose-file branch
@@ -162,15 +193,27 @@ game is running, and startup reads prepared files via the persistent `GameFileRe
 lock-free `GameFileRedirectResolver`.
 
 The cache key covers the game data version, variant, raw source version (and fallback raw version),
-page format, conversion, client language, and the enabled component set. Prepared `.exd` files live in a shared per-environment pool (`NativePagePool` under
-`native/pages/p_<hash>/z` and `.../b`, indexed by `pool.json`), with lightweight route manifests in
-`configs/`. Switching components or toggling **Use native pages** stages pending changes behind
-**Apply game pages** (shown only when pending changes exist, and hidden again if reverted back).
-Clicking **Apply game pages** reuses already-built sheets from the pool, builds only newly enabled
-sheets, swaps active routes atomically, flushes affected unpinned lazy-loaded (`RingBuffer`) EXD
-sheet caches via `ExdCacheReloader`, and raises `RoutesApplied` so plugin-managed handlers refresh.
-Startup-loaded `HashTable` sheets (`Addon`, `Action`, `ENpcResident`, `PlaceName`, `Quest`, etc.)
-still require a game restart (`ExdModule::ChangeLanguage` crashes mid-world; see
+page format, conversion, client language, and the enabled component set (including allowed-slot
+masks when a rule restricts string slots). Prepared `.exd` files live in a shared per-environment
+pool (`NativePagePool` under `native/pages/p_<hash>/`, indexed by `pool.json`), with lightweight
+route manifests in `configs/`. `NativePagePool.BucketFor` assigns each build a deterministic,
+collision-free bucket directory:
+
+- `z` for all-row, all-slot Chinese-only pages.
+- `b` for all-row, all-slot bilingual pages using the sheet's default bilingual slots.
+- `f_<hex>` for row-filtered Chinese-only pages with all string slots allowed.
+- `m_<z|b>_r<rowHex>_s<slotMask>` (plus `_b<biMask>` for custom bilingual slot sets, or a SHA-256
+  fallback `m_<z|b>_h<20hex>` if the name exceeds 32 characters) whenever slot filtering,
+  row-filtered bilingual mode, or custom bilingual slot sets apply.
+
+This keeps slot-filtered and bilingual builds from colliding in `b` or `z`. Switching components or
+toggling **Use native pages** stages pending changes behind **Apply game pages** (shown only when
+pending changes exist, and hidden again if reverted back). Clicking **Apply game pages** reuses
+already-built sheets from the pool, builds only newly enabled sheets, swaps active routes
+atomically, flushes affected unpinned lazy-loaded (`RingBuffer`) EXD sheet caches via
+`ExdCacheReloader`, and raises `RoutesApplied` so plugin-managed handlers refresh. Startup-loaded
+`HashTable` sheets (`Addon`, `Action`, `ENpcResident`, `PlaceName`, `Quest`, etc.) still require a
+game restart (`ExdModule::ChangeLanguage` crashes mid-world; see
 [docs/clientstructs.md](clientstructs.md)). Pressing **Rebuild cache** explicitly clears and
 rebuilds the active environment pool.
 
@@ -211,12 +254,35 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
   chat log, social, and others can be enabled separately.
 - Short names use `NativePageTextMode.Bilingual`, which writes `中文 (English)` with the game's own
   original bytes. A masked name stays masked.
-- Selection and menu rules include the separate sheets, not only `Addon`: `Warp`, `CustomTalk`,
-  `SpecialShop`, `TopicSelect`, `InclusionShopCategory`, `Treasure`, `GimmickBill`, `MainCommand`,
-  `ContentFinderCondition`, and `Aetheryte`. `CustomTalk` keeps its `Name` and protects its
-  script-opcode columns.
-- Existing handlers check `NativeUiPolicy.Claims`. When the native page is serving, the handler
-  stops, so one line is never written twice. A missing raw source or a failed preparation leaves
+- `Addon` belongs to `Menus` only, so the **Story only** preset (`Selection` on, `Menus` off) does
+  not leak the entire game HUD into Chinese. `SelectionDialogHandler`'s native-page fallback covers
+  `Addon`-backed prompts when `Menus` is off. `CustomTalk` belongs to `Selection` only and protects
+  its internal script-ID and opcode columns (`2..32`) while keeping `MainOption` (`64`) and
+  `SubOption` (`65`) translatable.
+- Static sheet ownership aligns each sheet with its in-game surface:
+  - Row/cell-filtered shared sheets: `NpcYell` (`BattleTalk`, `ChatBubbles` via `NpcYellOutput`),
+    `FateEvent` (`Talk`, `Selection` via `FateEventWidget`), and `GoldSaucerTalk` (`Talk`,
+    `Selection` via `ChoiceColumns`).
+  - Reassigned duty, dialogue, item, name, menu, and social sheets: `InstanceContentTextData` and
+    `MassivePcContentTextData` (`BattleTalk`, `Duties`), `PublicContentTextData` (`Duties`,
+    `BattleTalk`), `ContentTalk` (`BattleTalk`, `Talk`), `WKSText` (`Talk`, `Duties`),
+    `PartyContentTextData` / `HWDDevLevelWebText` / `WKSMissionText` / `WKSEmergencyInfoText` /
+    `CSBonusTextData` / `DeepDungeon` (`Duties`), `GimmickBill` (`Talk`, `Quests`), `Treasure`
+    (`Names`), `QuickChatTransient` (`Menus`), `InclusionShopWelcomText` and `HugeCraftworksNpc`
+    (`Items`), and `RideShootingTextData` (`Social`).
+  - Cross-system guides and tutorials (`Description*`, `HowTo*`, `Guide*`, `MultipleHelp*`,
+    `ContentsTutorial*`, `EventTutorial*`) moved from `Quests` to `Menus` so `Story only` does not
+    leak PvP, Mahjong, Housing, or Raid guides.
+  - Promoted from `Others`: `EventPathMove` and `OpenContentCandidateName` (`Selection`), `Snipe`
+    (`Quests`, VFX cols `11..14` protected), `EventSituationIconTooltip` (`Map`),
+    `AnimaWeapon5Param` and `AnimaWeapon5PatternGroup` (`Items`), and `KTGTypeWordTextData`
+    (`Social`).
+  - Removed internal-ID-only `TerritoryType` and `ScenarioTree` from `NativeUiPolicy.RuleList`
+    (zero Han text; avoids overwriting live global zone and tree flags). `PlaceName` bilingual
+    slots were fixed from `[0, 2]` to `[0]`.
+- Existing handlers check `NativeUiPolicy.Claims`. When a native page is serving, compatible-native
+  handlers stop so one line is never written twice (except the explicit `NativePage` fallbacks
+  below when `PageAllSheets` is off). A missing raw source or a failed preparation leaves
   `NativeUiRuntime.Serving` false and the old handler keeps working.
 - The **Components** section has the game-pages bar (master switch, **Apply game pages** when pending, **Rebuild cache**, **Clear prepared pages**, status)
   and the per-surface mode and **Show English** table; the **Testing** section has the
@@ -224,28 +290,41 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
   technical paths.
 - Textual macros are converted through `NativeMacroText` and Lumina. The checked-in CN samples and
   real `DefaultTalk` macro rows encode and validate.
-- Shared story and mixed NPC/menu script pages under `quest/`, `story/`, `opening/`, `cut_scene/`,
-  `warp/`, `raid/`, and `transport/ChocoboTaxiStand` use row-level filtering (`ScriptRowFilter` /
-  `ScriptRowClassifier`) based on each row's column-0 script key so Talk dialogue, Quests
-  (`_SEQ_`, `_TODO_`), choices (`_Q1_`, `_A1_`, `_CHOICE*`, `_YESNO*`, `_PROMPT_`), BattleTalk
-  (`_BATTLETALK_`, `_QIB_`), and ChatBubbles (`_BALLOON_`) can be enabled independently without
-  leaking rows from disabled components. `GoldSaucerTalk` uses choice-column row filtering
-  (`FilterChoiceRows`) for the same boundary between `Talk` and `Selection`. `dungeon/` follows
-  Talk and Duties, while pure menu and prompt script pages under `leve/`, `system/`,
-  `guild_order/`, `content/`, `custom/`, `shop/`, and the rest of `transport/` (such as
-  `Aetheryte*`) follow Selection (and Menus, Map, or Duties where applicable) so turning Selection
-  off keeps those menus in English. The first string column of script pages is the text key and is
-  always preserved from the live game; only the remaining text columns are written.
-- When `Talk` is in native-page mode (and `PageAllSheets` is off), `TalkHandler`'s `AtkValue` hook
-  checks `NeedsNativePageFallback`: if `AtkValue[0]` is still untranslated (for example from an
-  unpaged `custom/` or `content/` sheet or a choice-bearing prompt), it falls back to
-  `TranslationStore` lookup without registering the pair in `ChatLogRestorer`.
+- All twelve mixed script roots use row-level filtering (`FilterScriptRows` / `ScriptRowClassifier`
+  with the 6-flag `ScriptRowFilter`): `quest/`, `story/`, and `opening/` (`Talk`, `Quests`,
+  `Selection`, `BattleTalk`, `ChatBubbles`); `cut_scene/` (`Talk`, `Subtitles`, `Selection`);
+  `warp/`, `raid/`, `transport/` (`ChocoboTaxiStand` and `Aetheryte*`), `content/`, `leve/`, and
+  `guild_order/` (`Talk`, `Selection`); `custom/` (`Talk`, `Selection`, `Menus`); and `shop/`
+  (`Selection`, `Menus`). `dungeon/` follows `Talk` and `Subtitles` (not `Duties`). `system/`
+  follows `Selection`. Two couplings are inherent to FFXIV's files: `cut_scene/VoiceMan_*` dialogue
+  rows feed both `Talk` and `TalkSubtitle`, and `quest/` `SYSTEM` YesNo prompts share keys with
+  Talk narration. The first string column of script pages is the text key and is always kept from
+  the live game; only the remaining text columns are written.
+- When `PageAllSheets` is off, three handlers keep lightweight `NativePage` fallbacks so lines from
+  disabled co-owner sheets stay translated:
+  - **`TalkHandler` (`Talk` and `TalkSubtitle`)**: checks `NeedsNativePageFallback`
+    (`NativePageFallbackText.NeedsFallback`), which detects kana, non-Han letters, and mixed Han +
+    non-CJK prose (catching untranslated English lines that hold a paged Han `<Sheet(...)/>` name
+    while ignoring bilingual `中文 (English)` annotations, acronyms, tech tokens, and embedded proper
+    names). Untranslated `Talk` and `TalkSubtitle` lines fall back to `TranslationStore` without
+    registering in `ChatLogRestorer`. `Talk` also updates `AtkValue[1]` for speaker names even when
+    the body is already Chinese; `TalkSubtitle` skips line wrapping and speaker names.
+  - **`SelectionDialogHandler`**: stays active across all six selection dialogs (`SelectYesno`,
+    `DifficultySelectYesNo`, `SelectString`, `SelectIconString`, `SelectOk`,
+    `CutSceneSelectString`). It skips nodes that are already Chinese and translates untranslated
+    `Addon` prompts (when `Menus` is off), `EventHandlerSelector` shop/map/duty items (when
+    co-owners are off), and `quest/` `SYSTEM` YesNo prompts (when `Talk` is off) via its normal
+    `PreDraw`/`PostDraw` swap-and-restore path.
+  - **`BattleTalkHandler`**: stays active to translate and format speaker names via
+    `TalkHandler.ResolveSpeakerName` (even when native pages already translated the body) and falls
+    back to `TranslationStore` (without `ChatLogRestorer`) when the body text still triggers
+    `NativePageFallbackText.NeedsFallback`.
 - Gubal is detected and native pages stay off, so two `.exd` redirects do not fight.
 
 The alpha still has deliberate gaps:
 
-- Quest and story script pages are included with the Quests component, and `Description` is a
-  page rule. The in-game journal panels still need a check.
+- Quest and story script pages are included with the Quests component, and guide sheets such as
+  `Description` belong to `Menus`. The in-game journal panels still need a check.
 - The data workflow publishes the ixion manifest on the `data` release. `NativeRawDataStore`
   downloads the CN/TC archives into `native/raw`; the **Data** section also has a download button.
   There is no native pack.
@@ -383,9 +462,10 @@ reads its own pages instead of a set the new rules would no longer write.
 The CN/TC client trails the live game, so a raw page can leave a cell empty, lack a row the live
 client has, or contain extra CN/TC-only rows. A window added after the CN/TC version then draws
 nothing at all, because the game's lookup cannot find a row the page does not hold.
-`PrepareEverySheet` and `PrepareRawRule` pass each raw page through `ExdPageBuilder.FillEmptyCells`,
-which iterates the live game's rows: it keeps every non-empty Chinese cell byte for byte, fills
-empty cells and missing rows from the live page, and drops rows absent from the live page. The
-output therefore matches the live game's exact row set, including sparse sheets. Both paths log the
-rows and cells taken from the live page, per sheet. The configuration sharing window came out blank
-this way before the fill.
+`PrepareEverySheet` and `PrepareRawRule` pass each raw page through `ExdPageBuilder.FillEmptyCells`
+(or `ExdPageBuilder.MergeSelectedSlots` when `NativeProtection` or a rule restricts writable string
+slots). Both iterate the live game's rows: they keep allowed non-empty Chinese cells byte for byte,
+fill empty cells and missing rows from the live page, keep protected or disallowed columns in live
+bytes, and drop rows absent from the live page. The output therefore matches the live game's exact
+row set, including sparse sheets. Both paths log the rows and cells taken from the live page, per
+sheet. The configuration sharing window came out blank this way before the fill.

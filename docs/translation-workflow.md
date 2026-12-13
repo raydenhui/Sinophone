@@ -53,9 +53,9 @@ flowchart LR
 | Component | In-game target | Hook mechanism | Search method | Display output | Fallback behavior |
 | --- | --- | --- | --- | --- | --- |
 | `TalkHandler` | `Talk`, `TalkSubtitle` | `IAddonLifecycle` + each addon's own `VirtualTable` (`OnSetup`, `OnRefresh`) | ID-first (`LuaTexts` key + row id / `EventFramework` row / cutscene sheet row), ambiguous script disambiguation, exact text, player placeholder, script template, branch-neutral | `OverlayWindow`, native text (`AtkValue` / nodes), or native pages, from the Talk mode: `InGameText` writes nodes, `TalkSubtitle` is laid out from its values | Text-node segment retry with the same context; `NativeTextWriter.WriteFitted` node fallback; `OverlayWindow`; optional English when `HideWhenNoTranslation` is off |
-| `SelectionDialogHandler` | `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString`, `SelectOk`, `CutSceneSelectString` | `IAddonLifecycle` (`PostSetup`, `PostRefresh`, `PreDraw`, `PostDraw`, `PostHide`, `PostClose`, `PreFinalize`) | ID-first (`NameById`, `DialogueById` via `EventHandlerSelector` / cutscene row) -> `Addon` label -> dialogue lookup with scene and event script hints -> multi-template `AddonIndex.TryResolveText` -> punctuation trim (dialogue + Addon template) -> short label `+ "."` -> entity `NameIndex` fallback | `AtkTextNode` swapped to Chinese on `PreDraw` and restored to English on `PostDraw` | Unresolved templates or misses leave original English; `FitPromptLines` and `SelectionLayoutPolicy` preserve node alignment |
+| `SelectionDialogHandler` | `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString`, `SelectOk`, `CutSceneSelectString` | `IAddonLifecycle` (`PostSetup`, `PostRefresh`, `PreDraw`, `PostDraw`, `PostHide`, `PostClose`, `PreFinalize`) | ID-first (`NameById`, `DialogueById` via `EventHandlerSelector` / cutscene row) -> `Addon` label -> dialogue lookup with scene and event script hints -> multi-template `AddonIndex.TryResolveText` -> punctuation trim (dialogue + Addon template) -> short label `+ "."` -> entity `NameIndex` fallback | `AtkTextNode` swapped to Chinese on `PreDraw` and restored to English on `PostDraw` | Unresolved templates or misses leave original English; `FitPromptLines` and `SelectionLayoutPolicy` preserve node alignment; runs as a `NativePage` fallback when `PageAllSheets` is off |
 | `ChatBubbleHandler` | `_MiniTalk` (yells & default balloons) | `NpcYellBalloon.OpenBalloon` detour + `IAddonLifecycle` on `_MiniTalk` | Yells: `NpcYell.YellInfo` row ID -> dialogue lookup; Default balloons: plain text -> dialogue lookup | Yells: pre-layout text replacement; Balloons: in-place `BubbleTextNode` + `BubbleLayout.FitTo` | Misses keep English and are hashed so they are not re-queried every frame; no overlay |
-| `BattleTalkHandler` | `UIModule` battle talk (`ShowBattleTalk`, `ShowBattleTalkImage`, `ShowBattleTalkSound`) | Virtual table hook at indices 198, 199, 201 | `NpcYell` row id -> dialogue lookup (id first), otherwise the normalized text; name via the line's dump alias, then `TryGetName` | UTF-8 name and text swapped before the game measures the box | A miss, a disabled setting, or a failed lookup passes the game's own pointers through; no overlay |
+| `BattleTalkHandler` | `UIModule` battle talk (`ShowBattleTalk`, `ShowBattleTalkImage`, `ShowBattleTalkSound`) | Virtual table hook at indices 198, 199, 201 | `NpcYell` row id -> dialogue lookup (id first), otherwise the normalized text; name via the line's dump alias, then `TryGetName` | UTF-8 name and text swapped before the game measures the box | A miss, a disabled setting, or a failed lookup passes the game's own pointers through; formats speaker names and translates missed lines in `NativePage` mode when `PageAllSheets` is off; no overlay |
 | `NamePlateNameWriter` | Visible NPC / object nameplates | `INamePlateGui.OnNamePlateUpdate` | Case-insensitive `TryGetName` (with punctuation trim) | `NamePlateUpdateHandler.NameParts.Text` before game bakes plate | Skips players; misses keep English; no overlay |
 | `ItemNameHandler` | Hovered item (`ItemDetail`) | `IGameGui.HoveredItemChanged` + `IAddonLifecycle` on `ItemDetail` | Strips HQ/Collectible offsets -> `Item` sheet English name -> `TryGetName` | `ItemNameWindow` or `ItemDetail.ItemNameText`, from the Items mode | Skips `EventItem` (`>= 2,000,000`); missing `ItemNameText` node falls back to `ItemNameWindow` |
 | `ActionStatusHandler` | `ActionMenu`, `ActionDetail`, `Status` | `IAddonLifecycle` + `DrawNodeSwapper` | Raw `Action` / `ActionTransient` / `Trait` / `Status` / companion sheets paired by row id (`NativeSurfaceLookup`), plus `ActionDescriptionEvaluator` | `AtkTextNode` swapped to Chinese on `PreDraw` and restored to English on `PostDraw` | Unknown `DetailKind` values, window titles, and unresolved descriptions stay English |
@@ -80,7 +80,7 @@ flowchart LR
 `RawExdTranslationLoader` reads localized text directly from installed ixion `0a0000` SqPack files (`NativeRawPageSource`) without an offline CSV or JSON step:
 
 - **Configured sheets (`SheetSpecs`)**: Reads the 53 sheets matching `SheetCatalog` by binary `ExhSchema` string column slot (`Warp` slot 1 `Question`, `Item` slot 3 `Name`, `Addon` macro templates via `SeStringTextConverter.ToAddonMacroTemplate`, etc.).
-- **Scripts (`LoadScriptSheets`)**: Scans all sheets matching `NativeSheetCatalog.IsScriptSheet` (`content`, `custom`, `cut_scene`, `dungeon`, `guild_order`, `leve`, `opening`, `quest`, `raid`, `shop`, `story`, `system`, `transport`, `warp`) and pairs each localized row with the live client's `GameData.GetFile` script EXD by `TEXT_...` key (with row-id fallback). In `quest/`, it skips `_SEQ_`, `_TODO_`, and `_QIB_` rows while keeping `_SYSTEM_` lines used in dialogue. Multi-branch client `SeString` payloads emit all variants and wildcard templates (`ScriptTextTemplate`).
+- **Scripts (`LoadScriptSheets`)**: Scans all sheets matching `NativeSheetCatalog.IsScriptSheet` (`content`, `custom`, `cut_scene`, `dungeon`, `guild_order`, `leve`, `opening`, `quest`, `raid`, `shop`, `story`, `system`, `transport`, `warp`) and pairs each localized row with the live client's `GameData.GetFile` script EXD by `TEXT_...` key (with row-id fallback). In `quest/`, it skips `_SEQ_`, `_TODO_`, `_DUMMYTODO_`, `_SAYTODO_`, and `_QIB_TODO` rows while keeping `_SYSTEM_` lines and non-TODO `_QIB_` battle-talk rows. Multi-branch client `SeString` payloads emit all variants and wildcard templates (`ScriptTextTemplate`).
 
 ### 2. Runtime updates (`NativeRawDataStore`)
 
@@ -316,7 +316,7 @@ sequenceDiagram
 - **Oblique / multi-node fallback**: When `AtkValue[0]` misses in `OnAddonEvent` (e.g. a line with oblique formatting split across nodes where `AtkValue[0]` only holds the first segment), `GetTextNodeCandidates` reads `AtkTextNode220`, `228`, `238`, `240`, and `248` via `ReadOnlySeStringSpan.ExtractText()` and retries `Resolve` (excluding the speaker name node first, then including all segments).
 - **Pre-layout CJK wrapping (`CjkLineWrapper`)**: In the `AtkValue` hook for `Talk` only, wraps Chinese to `nodeWidth - nodeFontSize` using `AtkTextNode.GetTextDrawSize`, keeping closing punctuation (`。，、．；：？！）］｝」』】〉》”’…`) off line starts, opening punctuation (`（［｛「『【〈《“‘`) off line ends, and rebalancing last lines shorter than 1/4 width. A `TalkSubtitle` line is not wrapped: its band is one line, and `SubtitleMaxWidth`/`SubtitleScale` decide the fit.
 - **Speaker formatting**: `TalkHandler.ResolveSpeakerName` and `FormatSpeakerName` follow `ShowSpeakerName` and `TalkSettings.ShowEnglish` (`{chinese} ({english})` when on, `{chinese}` when off), leave masked names (`???`) unrevealed, and omit brackets when Chinese equals English. When `Talk` is in `NativePage` mode, `TalkHandler`'s `AtkValue` hook updates `AtkValue[1]` and handles English, bilingual (`TrySplitBilingualName`), or Chinese-only (`TranslationStore.TryGetEnglishSpeakerName`) speaker strings.
-- **Native-page lookup fallback (`NeedsNativePageFallback`)**: When `Talk` is in `NativePage` mode (and `PageAllSheets` is off), some Talk lines come from sheets intentionally left off Talk pages so menu prompts stay English when `Selection` is off (for example `custom/` or `content/`). Choice-bearing `GoldSaucerTalk` prompts behave the same way when `Selection` is off. If `AtkValue[0]` still holds kana or non-Han letters (`NeedsNativePageFallback`), `TalkHandler`'s `AtkValue` hook falls back to `TranslationStore` (`Resolve`) to supply the translated text and speaker name. It skips `ChatLogRestorer` registration so unpaged lines match paged Talk lines in the Story chat log, and falls back to `LayOutNativePageSpeakerName` on a lookup miss.
+- **Native-page lookup fallback (`NeedsNativePageFallback`)**: When `Talk` or `Subtitles` is in `NativePage` mode (and `PageAllSheets` is off), `TalkHandler`'s `AtkValue` hook checks `NeedsNativePageFallback` (`NativePageFallbackText.NeedsFallback`). It returns true for kana, non-Han letters, and mixed Han + non-CJK prose. That catches untranslated English lines even when a paged `<Sheet(...)/>` substitution inserts Han text. It still ignores bilingual `中文 (English)` annotations, uppercase acronyms (`HQ`, `MGP`, `FFXIV`), camelCase or short tech tokens (`PvP`, `iLv`, `Lv`, `Gil`), and capitalized proper names inside Chinese sentences. When a line needs fallback—such as a choice-bearing `GoldSaucerTalk` prompt when `Selection` is off, or a `TalkSubtitle` drawn from `InstanceContentTextData`, `dungeon/`, or `quest/` narration when co-owners are off—the hook falls back to `TranslationStore` (`Resolve`) without registering the line in `ChatLogRestorer`. On `Talk`, a lookup miss or an already-Chinese body still runs `LayOutNativePageSpeakerName` to update `AtkValue[1]`. On `TalkSubtitle`, the hook skips `CjkLineWrapper` and never touches speaker names.
 - **Overlay fallback**: `OverlayWindow` displays Chinese only, or falls back to original English when `HideWhenNoTranslation` is false.
 
 ---
@@ -356,6 +356,7 @@ Covers `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString
 - On `PreDraw`, `SyncBeforeDraw` checks the cached addon address, store instance, and each tracked/missed node's FNV-1a byte fingerprint without allocating strings; it re-runs `Translate` only when something changed (such as list scrolling or late `CutSceneSelectString` population), then `ApplyForDraw` writes the cached Chinese bytes and fitted dimensions (`SelectionLayoutPolicy.ComputeFittedBounds`), restoring already-swapped nodes before any fallback re-translate.
 - On `PostDraw`, `RestoreAfterDraw` always puts the original English bytes and node dimensions back immediately after drawing.
 - On `PreFinalize` (not `PostHide`/`PostClose`, to avoid dropping state for recycled nodes), clears tracked translations.
+- **Native-page fallback (`IsNativePageFallback`)**: When `Selection` is in `NativePage` mode and `PageAllSheets` is off, `SelectionDialogHandler` stays active across all six selection addons (`ShouldHandleAddon`; per-dialog checkboxes still gate `InGameText` mode). `Translate` checks each node through `ShouldTranslateText` (`NativePageFallbackText.NeedsFallback`). It skips nodes that are already Chinese, drops stale translations on scroll, and defers `EventHandlerSelector` and cutscene context reads until an untranslated node appears. This covers `Addon`-backed prompts when `Menus` is off (since `Addon` belongs to `Menus` only), `EventHandlerSelector` shop/map/duty items when co-owners are off, and `quest/` `SYSTEM` YesNo prompts when `Talk` is off. Fallback nodes use the normal `PreDraw`/`PostDraw` swap-and-restore path and re-sync if the mode toggles while a dialog is open. Fallback runs log once per refresh and tag failure traces with `path=native-page-fallback`.
 
 #### Search & parameter resolution (`TryTranslate` & `ResolveAddonText`)
 
@@ -463,14 +464,17 @@ Native only; off by default and needs a Chinese font.
 ```mermaid
 flowchart TD
     Game["UIModule.ShowBattleTalk / ShowBattleTalkImage / ShowBattleTalkSound"] --> Hook["BattleTalkHandler detour"]
-    Hook --> Enabled{"Enabled && BattleTalk mode InGameText?"}
-    Enabled -- No --> Orig["Call the original with the game's pointers"]
-    Enabled -- Yes --> Read["Read NpcYell.Instance().YellInfo for a row with ShowBattleTalk"]
+    Hook --> Enabled{"Enabled && BattleTalk mode?"}
+    Enabled -- Off or PageAllSheets --> Orig["Call the original with the game's pointers"]
+    Enabled -- InGameText --> Read["Read NpcYell.Instance().YellInfo for a row with ShowBattleTalk"]
     Read --> Resolve["Resolve (store, config, text, name, context, MessageParams)"]
     Resolve --> Hit{"Translated?"}
     Hit -- No --> Orig
     Hit -- Yes --> Swap["Allocate UTF-8 Chinese name and text; keep the last 8 buffers"]
     Swap --> Orig2["Call the original with the Chinese; the game sizes its own box"]
+    Enabled -- "NativePage (!PageAllSheets)" --> NP["ResolveNativePage (fallback if untranslated + format speaker name)"]
+    NP -- No changes --> Orig
+    NP -- Changed text or name --> Swap
 ```
 
 - **Hook**: the three virtual functions come from `UIModule.Instance()`'s virtual table (indices 198,
@@ -478,7 +482,17 @@ flowchart TD
   failure, because throwing inside the game's own call is not allowed.
 - **Lookup**: `Resolve` checks `Enabled` and `BattleTalk mode InGameText`, looks the line up by `NpcYell` row id
   first and by text second, substitutes `MessageParams` through `ResolveIntegerParameters`, and formats
-  the name through `TalkHandler.FormatSpeakerName` when `ShowSpeakerName` is on.
+  the name through `TalkHandler.FormatSpeakerName` when `ShowSpeakerName` is on. `RawExdTranslationLoader`
+  keeps non-TODO `_QIB_` rows in `quest/` (skipping only `_SEQ_`, `_TODO_`, `_DUMMYTODO_`, `_SAYTODO_`,
+  and `_QIB_TODO`), so quest instance battle-talk lines are available to both `InGameText` and `NativePage`
+  fallback lookups.
+- **Native-page mode (`ResolveNativePage`)**: when `BattleTalk` uses `NativePage` mode and
+  `PageAllSheets` is off, `BattleTalkHandler` stays active (`IsNativePageMode`). If the body text
+  still triggers `NativePageFallbackText.NeedsFallback` (for example from a disabled co-owner sheet or
+  a missed row), it falls back to `TranslationStore` without registering the pair in `ChatLogRestorer`.
+  Even when native pages already translated the body, `ResolveNativePageSpeakerName` translates and
+  formats the speaker name through `TalkHandler.ResolveSpeakerName` (following `ShowSpeakerName`,
+  `ShowEnglish`, and `HideSpeakerName`) so speaker names do not stay English when `Names` is off.
 - **Name source**: `NpcYellInfo.Name`, unless the `HideSpeakerName` flag is set. A masked `???` stays
   masked.
 - **Buffers**: `Marshal.AllocHGlobal`, last eight kept, freed on dispose. The game copies the line into

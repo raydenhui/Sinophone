@@ -70,6 +70,7 @@ src/Sinophone/
     PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, and Teleport in compatible native mode.
     DrawNodeSwapper.cs    Shared PreDraw byte-buffer swapper with linear visited-node walk and TextFitter column truncation; restores original English on hide/close/disable/dispose.
     TextFitter.cs         Binary-search text truncation helper for fixed-width column labels.
+    NativePageFallbackText.cs Detects untranslated text in NativePage mode, including mixed Han and non-CJK prose.
     HookGuard.cs          Runs a hook callback so a throw does not reach the game's frame.
   Localization/
     InterfaceLanguageResolver.cs Maps Dalamud's UI language code to the four settings languages.
@@ -153,8 +154,9 @@ keeps the sheet name and the row id the game's `LuaTexts` map uses. The client's
 travels in the artifact as the fallback key, not the only identity.
 
 `quest/` also holds journal steps, objectives, and unused entries, which no Talk window shows.
-The loader skips keys with `_SEQ_`, `_TODO_`, or `_QIB_`. `_SYSTEM_` keys are kept, because quest
-objects and story triggers draw them in the Talk window. It is the largest part of the artifact.
+The loader skips keys with `_SEQ_`, `_TODO_`, `_DUMMYTODO_`, `_SAYTODO_`, or `_QIB_TODO`.
+`_SYSTEM_` keys and non-TODO `_QIB_` battle-talk rows are kept. It is the largest part of the
+artifact.
 
 ### Id-first dialogue lookup
 
@@ -424,9 +426,13 @@ use. `TalkHandler.ResolveSpeakerName` and `TalkHandler.FormatSpeakerName` build 
 respecting `ShowSpeakerName`, leaving masked names such as `???` masked, and resolving Chinese-only
 or bilingual names that arrive from game pages through `TranslationStore.TryGetName`,
 `TrySplitBilingualName`, or `TranslationStore.TryGetEnglishSpeakerName`. In `NativePage` mode
-(`PageAllSheets` off), `TalkHandler`'s `AtkValue` hook leaves `AtkValue[0]` untouched and still
+(`PageAllSheets` off), `TalkHandler`'s `AtkValue` hook runs `NeedsNativePageFallback` (via
+`NativePageFallbackText.NeedsFallback`) on both `Talk` and `TalkSubtitle`. When `AtkValue[0]` still
+holds untranslated text—including mixed Han and non-CJK prose after a paged `<Sheet(...)/>`
+substitution—it falls back to `TranslationStore` without registering in `ChatLogRestorer`. When
+`AtkValue[0]` is already Chinese (or lookup misses), `Talk` leaves `AtkValue[0]` untouched and still
 updates `AtkValue[1]` so speaker names translate even when name sheets are off or in compatible
-native mode. An empty translation is never written into `AtkValue[0]`, because an empty string
+native mode; `TalkSubtitle` skips wrapping and speaker names. An empty translation is never written into `AtkValue[0]`, because an empty string
 would blank the dialogue box. A debug log of the name, text, and box heights is written once
 per laid-out line, so a box taller than its text can be seen in the log instead of guessed at: a box
 that keeps the English height leaves blank space above a shorter translated line, because the box
@@ -443,7 +449,12 @@ Chinese into the node on `PreDraw`, and restores the original English on `PostDr
 so other plugins always read English. There is no overlay for these surfaces.
 `IsSelectionDialogEnabled` selects which of the dialogs are translated
 (`DifficultySelectYesNo` follows `SelectionYesNo`). Turning the switch off calls
-`RestoreAll` so an open dialog gets the game's text back.
+`RestoreAll` so an open dialog gets the game's text back. When `Selection` is in `NativePage`
+mode (and `PageAllSheets` is off), `SelectionDialogHandler` stays active across all six dialogs as
+a fallback. It skips nodes that are already Chinese (`NativePageFallbackText.NeedsFallback`) and
+defers event and cutscene context reads until an untranslated node appears. Unpaged `Addon`
+prompts, `EventHandlerSelector` items from disabled co-owner sheets, and `quest/` `SYSTEM` YesNo
+prompts then translate through the same `PreDraw`/`PostDraw` swap-and-restore path.
 
 Identity runs before text lookup. For open selection menus, `TalkEventReader` reads
 `EventHandlerSelector.Instance()` and `SelectionLayoutPolicy.BuildSelectorRowMap` pairs
@@ -701,6 +712,14 @@ keeps a masked `???` masked.
 The id comes first: a yell with a row id passes `DialogueRowId("NpcYell", rowId, "Text")`, which
 separates two yells with the same English line. Everything else falls back to the normalized text.
 
+In `NativePage` mode (when `PageAllSheets` is off), `BattleTalkHandler` stays active through
+`ResolveNativePage`. If the body text still looks untranslated
+(`NativePageFallbackText.NeedsFallback`), it falls back to `TranslationStore` without registering
+the line in `ChatLogRestorer`. Even when native pages already translated the body,
+`ResolveNativePageSpeakerName` translates or formats the speaker name through
+`TalkHandler.ResolveSpeakerName` (following `ShowSpeakerName`, `ShowEnglish`, and
+`HideSpeakerName`) so speaker names stay localized when `Names` is off.
+
 `ChatBubbleHandler` filters the same `NpcYell` rows on the balloon flag, so a yell with both flags is
 written once per surface and neither handler fights the other. A line turned off mid-display stays
 Chinese until its box hides; the next line is English.
@@ -792,7 +811,19 @@ Two files hold the same configured sheet list: `SheetCatalog.Create` and `RawExd
 
 ## Native UI
 
-The native UI pipeline lives in `src/Sinophone.Native`, a plain `net10.0` library with no Dalamud dependencies. It parses EXH schemas and EXD pages, patches raw string columns, filters rows in shared script sheets (`ScriptRowClassifier` / `ExdPageBuilder.FilterScriptRows`) and choice-column dialogue sheets (`ExdPageBuilder.FilterChoiceRows`), builds bilingual pages (`ExdPageBuilder.BuildBilingualFromRaw`), performs cross-patch string porting (`ExdPageBuilder.PatchFromRawStrings`), and manages a shared page pool (`NativePagePool`).
+The native UI pipeline lives in `src/Sinophone.Native`, a plain `net10.0` library with no Dalamud
+dependencies. It parses EXH schemas (including non-string column offsets via
+`ExhSchema.TryGetColumnOffset`) and EXD pages. `ExdPageBuilder` filters rows and cells in shared
+sheets: `FilterScriptRows` (using the 6-flag `ScriptRowClassifier`), `FilterChoiceRows`
+(`GoldSaucerTalk`), `FilterNpcYellRows` (`NpcYell` via EXH `OutputType` col 4), and
+`FilterFateEventCells` (`FateEvent` via `EventParameters[0..7].WidgetType`). It also merges
+selected string slots (`MergeSelectedSlots`), builds bilingual pages (`BuildBilingualFromRaw`),
+and ports strings across patch layouts (`PatchFromRawStrings`). `NativeProtection.Default` skips
+blocked sheets (`WebURL`, `TextCommandParam`) and preserves live client bytes for protected
+internal columns across `BuildRawPage`, `PatchFromRawStrings`, and `PrepareRawSheetFromSource`.
+`NativePagePool` stores prepared pages in collision-free buckets (`NativePagePool.BucketFor`: `z`,
+`b`, `f_<hex>`, and composite `m_<z|b>_...`) so row-filtered, slot-filtered, and bilingual builds
+never overwrite each other.
 
 `src/Sinophone/NativeUi` is the product layer. `NativePageService` prepares enabled sheets from `NativeRawDataStore`, serves them through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source version, fallback version/flag, conversion, client language, and enabled rules. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist, while **Rebuild cache** clears and rebuilds the pool). On runtime route changes, `NativePageService` swaps routes via `GameFileRedirectResolver`, flushes affected unpinned lazy-loaded (`RingBuffer`) sheet caches through `ExdCacheReloader` / `ExdCacheFlushPolicy`, and raises `RoutesApplied` to refresh plugin-managed handlers; `HashTable`-backed sheets loaded at startup still require a game restart (`ExdModule::ChangeLanguage` crashes mid-world; see [docs/clientstructs.md](clientstructs.md)). When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See [docs/native-ui-alpha.md](native-ui-alpha.md) for details.
 
