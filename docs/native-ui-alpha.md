@@ -96,9 +96,13 @@ Rules:
   raw EXH schemas share fixed size, string offsets, and row ranges, raw pages serve directly, with
   OpenCC script conversion and missing cells filled from fallback raw or live game rows.
 - **Bilingual sheets (`BuildBilingualFromRaw`)**: short name slots (`Name`, `Singular`, `PlaceName`
-  slot 0) combine with live game English strings into `中文 (English)`. Descriptions stay Chinese
-  only (`NativeUiPolicy.BilingualStringSlots`). When slot filtering or column protection restricts a
-  sheet, only slots allowed by both sets are bilingualized.
+  slot `0`, `Quest` slot `0`, and `ContentFinderCondition` slots `[1, 2]` — never slot `0`
+  `ShortCode`) combine with live game English strings into `中文 (English)`. Descriptions stay
+  Chinese only (`NativeUiPolicy.BilingualStringSlots`). `NativeSheetRule.Mode` enables bilingual
+  mode only when an enabled owner component with `SupportsBilingualPage` has **Show English** on, so
+  enabling only a description sub-component (`ItemDescriptions`, `StatusDescriptions`) stays Chinese.
+  When slot filtering or column protection restricts a sheet, only slots allowed by both sets are
+  bilingualized.
 - **Row-filtered script pages (`FilterScriptRows` / `ScriptRowClassifier`)**: twelve shared script
   roots use row-level filtering: `quest/`, `story/`, `opening/`, `cut_scene/`, `warp/`, `raid/`,
   `transport/`, `custom/`, `content/`, `leve/`, `guild_order/`, and `shop/`. `ScriptRowClassifier`
@@ -149,6 +153,25 @@ Rules:
   (`2..4`), `LotteryExchangeShop` (`129`), `Perform` (`0`), `PerformGuideScore` (`0`), `Aetheryte`
   (`17`), `Hud` (`1..2`), `ConfigKey` (`0`), `ContentGauge` (`4`), `GroupPoseFrame` (`2`),
   `EventVfx` (`2`), `ClassJob` (`1, 30`), `MKDSupportJob` (`4`), and `MYCWarResultNotebook` (`8`).
+- **Column-slot splitting (`SheetSlotGroup`)**: shared sheets that mix names and descriptions attach
+  `SheetSlotGroup(NativeComponent, int[] Slots)` entries to `NativeSheetRule.SlotGroups`. When every
+  slot-group owner is enabled, `AllowedStringSlots` stays null and reuses the fast full-sheet `z` or
+  `b` pool bucket. When only a subset is enabled, `WithEffectiveRowFilter` unions the enabled owners'
+  slots into `AllowedStringSlots`, and `MergeSelectedSlots` writes only those slots while keeping
+  disallowed slots in live client bytes:
+  - `Items` vs `ItemDescriptions`: `Item` (`[0, 1, 3]` vs `[2]`, bilingual `[0, 3]`), `Glasses`
+    (`[0, 1, 3]` vs `[2]`), `DeepDungeonItem` and `DeepDungeonEquipment` (`[0, 1, 2]` vs `[3]`),
+    `Orchestrion` (`[0]` vs `[1]`), and `TripleTriadCard` (`[0, 1]` vs `[2]`).
+  - `StatusNames` vs `StatusDescriptions`: `Status` (`[0]` vs `[1]`, bilingual `[0]`).
+  - `Actions` vs `ActionDescriptions`: 16 same-sheet action tables — 13 two-slot sheets (`[0]` vs
+    `[1]`: `CraftAction`, `GeneralAction`, `BuddyAction`, `PetAction`, `CompanyAction`,
+    `ExtraCommand`, `BaseParam`, `MKDTrait`, `ClassJobActionUICategory`, `DeepDungeonFloorEffectUI`,
+    `MiniGameTurnBreakAction`, `MiniGameTurnBreakStatus`, and `DeepDungeon4GimmickEffectTransient`)
+    and 3 four/five-slot sheets (`[0, 1, 2]` vs `[3]`: `MKDSupportJob` with slot `4` protected,
+    `DeepDungeonDemiclone`, and `DeepDungeonMagicStone`).
+  - `Duties` vs `DutyDescriptions`: `ContentRoulette` (`[0, 1, 2, 4]` vs `[3]`), plus `Achievement`,
+    `ContentsNote`, `DpsChallenge`, `AOZScore`, `ManeuversArmor`, and `IKDContentBonus` (`[0]` vs
+    `[1]`).
 - **Cross-patch sheets (`PatchFromRawStrings`)**: when a newer game client adds or shifts columns,
   rows match by row ID and string slot index while honoring all four `RowFilterMode` modes and
   `NativeProtection`. Subrow sheets (`Variant != 1`) keep safe fallback behavior.
@@ -249,9 +272,12 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
 - `NativePageService` prepares the enabled sheets from the installed raw source and the live target
   EXH/EXD, writes a cache keyed by game version, variant, raw source version, conversion, client
   language, and the enabled rules, then serves the pages through the game file reader.
-- `NativeUiPolicy` maps each settings group to sheets. Talk, subtitles, selection, battle talk,
-  chat bubbles, quests, names, items, actions, action descriptions, place names, menus, duties,
-  chat log, social, and others can be enabled separately.
+- `NativeUiPolicy` maps 22 components across 3 categories and 6 expandable groups: 10 standalone
+  leaves (`Talk`, `Subtitles`, `ChatBubbles`, `BattleTalk`, `Selection`, `Map`, `Menus`, `ChatLog`,
+  `Social`, `Others`) plus `Quests` (`Quests`, `QuestDetails`), `Names` (`Names`,
+  `CollectibleNames`), `Items` (`Items`, `ItemDescriptions`), `Actions` (`Actions`,
+  `ActionDescriptions`), `Statuses` (`StatusNames`, `StatusDescriptions`), and `Duties` (`Duties`,
+  `DutyDescriptions`). Each component can be enabled separately.
 - Short names use `NativePageTextMode.Bilingual`, which writes `中文 (English)` with the game's own
   original bytes. A masked name stays masked.
 - `Addon` belongs to `Menus` only, so the **Story only** preset (`Selection` on, `Menus` off) does
@@ -264,19 +290,20 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
     `FateEvent` (`Talk`, `Selection` via `FateEventWidget`), and `GoldSaucerTalk` (`Talk`,
     `Selection` via `ChoiceColumns`).
   - Reassigned duty, dialogue, item, name, menu, and social sheets: `InstanceContentTextData` and
-    `MassivePcContentTextData` (`BattleTalk`, `Duties`), `PublicContentTextData` (`Duties`,
-    `BattleTalk`), `ContentTalk` (`BattleTalk`, `Talk`), `WKSText` (`Talk`, `Duties`),
-    `PartyContentTextData` / `HWDDevLevelWebText` / `WKSMissionText` / `WKSEmergencyInfoText` /
-    `CSBonusTextData` / `DeepDungeon` (`Duties`), `GimmickBill` (`Talk`, `Quests`), `Treasure`
-    (`Names`), `QuickChatTransient` (`Menus`), `InclusionShopWelcomText` and `HugeCraftworksNpc`
-    (`Items`), and `RideShootingTextData` (`Social`).
+    `MassivePcContentTextData` (`BattleTalk`, `DutyDescriptions`), `PublicContentTextData`
+    (`DutyDescriptions`, `BattleTalk`), `ContentTalk` (`BattleTalk`, `Talk`), `WKSText` (`Talk`,
+    `DutyDescriptions`), `PartyContentTextData` / `HWDDevLevelWebText` / `WKSMissionText` /
+    `WKSEmergencyInfoText` / `CSBonusTextData` (`DutyDescriptions`), `DeepDungeon` (`Duties`),
+    `GimmickBill` (`Talk`, `QuestDetails`), `Treasure` (`Names`), `QuickChatTransient` (`Menus`),
+    `InclusionShopWelcomText` and `HugeCraftworksNpc` (`ItemDescriptions`), and
+    `RideShootingTextData` (`Social`).
   - Cross-system guides and tutorials (`Description*`, `HowTo*`, `Guide*`, `MultipleHelp*`,
     `ContentsTutorial*`, `EventTutorial*`) moved from `Quests` to `Menus` so `Story only` does not
     leak PvP, Mahjong, Housing, or Raid guides.
   - Promoted from `Others`: `EventPathMove` and `OpenContentCandidateName` (`Selection`), `Snipe`
-    (`Quests`, VFX cols `11..14` protected), `EventSituationIconTooltip` (`Map`),
-    `AnimaWeapon5Param` and `AnimaWeapon5PatternGroup` (`Items`), and `KTGTypeWordTextData`
-    (`Social`).
+    (`QuestDetails`, VFX cols `11..14` protected), `EventSituationIconTooltip` (`Map`),
+    `AnimaWeapon5Param` and `AnimaWeapon5PatternGroup` (`ItemDescriptions`), and
+    `KTGTypeWordTextData` (`Social`).
   - Removed internal-ID-only `TerritoryType` and `ScenarioTree` from `NativeUiPolicy.RuleList`
     (zero Han text; avoids overwriting live global zone and tree flags). `PlaceName` bilingual
     slots were fixed from `[0, 2]` to `[0]`.
@@ -291,8 +318,9 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
 - Textual macros are converted through `NativeMacroText` and Lumina. The checked-in CN samples and
   real `DefaultTalk` macro rows encode and validate.
 - All twelve mixed script roots use row-level filtering (`FilterScriptRows` / `ScriptRowClassifier`
-  with the 6-flag `ScriptRowFilter`): `quest/`, `story/`, and `opening/` (`Talk`, `Quests`,
-  `Selection`, `BattleTalk`, `ChatBubbles`); `cut_scene/` (`Talk`, `Subtitles`, `Selection`);
+  with the 6-flag `ScriptRowFilter`): `quest/`, `story/`, and `opening/` (`Talk`, `QuestDetails`
+  for `_SEQ_`/`_TODO_` `ScriptRowFilter.Quest` rows, `Selection`, `BattleTalk`, `ChatBubbles`);
+  `cut_scene/` (`Talk`, `Subtitles`, `Selection`);
   `warp/`, `raid/`, `transport/` (`ChocoboTaxiStand` and `Aetheryte*`), `content/`, `leve/`, and
   `guild_order/` (`Talk`, `Selection`); `custom/` (`Talk`, `Selection`, `Menus`); and `shop/`
   (`Selection`, `Menus`). `dungeon/` follows `Talk` and `Subtitles` (not `Duties`). `system/`
@@ -323,8 +351,9 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
 
 The alpha still has deliberate gaps:
 
-- Quest and story script pages are included with the Quests component, and guide sheets such as
-  `Description` belong to `Menus`. The in-game journal panels still need a check.
+- Quest and story script pages (`_SEQ_`/`_TODO_` rows) belong to `QuestDetails`
+  (`Journal & objectives`), while `Quests` owns quest titles and journal headers, and guide sheets
+  such as `Description` belong to `Menus`. The in-game journal panels still need a check.
 - The data workflow publishes the ixion manifest on the `data` release. `NativeRawDataStore`
   downloads the CN/TC archives into `native/raw`; the **Data** section also has a download button.
   There is no native pack.
@@ -371,13 +400,17 @@ rebuilds the cache.
 ## Display profiles
 
 The **Components** section provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
-**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 16 components into three
-classes (**Story & Dialogue**, **Names & World**, **UI & Systems**) with per-class bulk mode
-combos and per-surface mode selectors (`Off`, `Full native (replaces data)`,
-`Compatible native (plugin-safe)`, `Overlay`), plus a **Show English** checkbox on the four name
-surfaces (nameplates, item names, actions, and place names). **Replace every sheet** (`PageAllSheets`)
-is available in the developer **Testing → Native page** sub-tab. Legacy `Auto`, `StoryPages`, and
-`PageSensitiveSheets` fields remain in `Configuration` for version-5 migration compatibility.
+**Story only (Minimal)**, **Overlay only (No font mod)**) and organizes all 22 components into three
+categories (**Story & Dialogue**, **Names & World**, **UI & Systems**) with 6 expandable groups
+(**Quests & Journal**, **Names & Entities**, **Items & Shops**, **Actions**, **Statuses & Buffs**,
+and **Duties & Contents**). Each category and group has a bulk mode combo, and each leaf row has its
+own mode selector (`Off`, `Full native (replaces data)`, `Compatible native (plugin-safe)`,
+`Overlay`). **Show English** toggles appear on Talk speaker names and on the 7 bilingual-page
+surfaces (quest names, nameplates, item names, action names, status names, place names, and duty
+names), including collapsed group headers. **Replace every sheet** (`PageAllSheets`) is available in
+the developer **Testing → Native page** sub-tab. Legacy `Auto`, `StoryPages`, and
+`PageSensitiveSheets` fields remain in `Configuration` for version-5 migration compatibility, and
+version 7 migrates saved v6 settings losslessly into the split sub-components.
 
 `NativeUiPolicy.ModeFor` is the runtime decision, and the page service asks `PageRequested` before
 preparing a rule. When `PageAllSheets` is on, it overrides every per-surface mode. Pending game-page
