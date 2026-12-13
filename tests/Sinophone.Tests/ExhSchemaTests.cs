@@ -72,4 +72,62 @@ public class ExhSchemaTests
         Assert.True(schema.HasColumnIndex(1));
         Assert.False(schema.HasColumnIndex(8));
     }
+
+    [Fact]
+    public void ColumnsAndTryGetLookupsPreserveStringAndNonStringColumns()
+    {
+        var data = NativeTestData.BuildExhWithColumns(
+            fixedSize: 20,
+            columns:
+            [
+                (0, 0),   // col 0: string at offset 0
+                (3, 8),   // col 1: uint8 at offset 8
+                (6, 12),  // col 2: uint32 at offset 12
+                (0, 4),   // col 3: string at offset 4
+                (3, 9),   // col 4: uint8 at offset 9 (e.g. NpcYell.OutputType)
+            ],
+            pages: [(0, 10)],
+            1);
+
+        var schema = ExhSchema.Parse(data);
+
+        Assert.Equal(5, schema.Columns.Length);
+        Assert.Equal(new ExhColumn(0, 0, 0), schema.Columns[0]);
+        Assert.Equal(new ExhColumn(1, 8, 3), schema.Columns[1]);
+        Assert.Equal(new ExhColumn(2, 12, 6), schema.Columns[2]);
+        Assert.Equal(new ExhColumn(3, 4, 0), schema.Columns[3]);
+        Assert.Equal(new ExhColumn(4, 9, 3), schema.Columns[4]);
+
+        // StringColumns holds only kind == 0 columns with their original EXH indices.
+        Assert.Equal([new ExhColumn(0, 0, 0), new ExhColumn(3, 4, 0)], schema.StringColumns);
+        Assert.True(schema.HasColumnIndex(0));
+        Assert.True(schema.HasColumnIndex(3));
+        Assert.False(schema.HasColumnIndex(1));
+        Assert.False(schema.HasColumnIndex(4));
+
+        Assert.True(schema.TryGetColumn(0, out var col0));
+        Assert.Equal(new ExhColumn(0, 0, 0), col0);
+        Assert.True(schema.TryGetColumn(4, out var col4));
+        Assert.Equal(new ExhColumn(4, 9, 3), col4);
+
+        Assert.True(schema.TryGetColumnOffset(2, out var kind2, out var offset2));
+        Assert.Equal((ushort)6, kind2);
+        Assert.Equal(12, offset2);
+
+        Assert.True(schema.TryGetColumnOffset(4, out var kind4, out var offset4));
+        Assert.Equal((ushort)3, kind4);
+        Assert.Equal(9, offset4);
+
+        Assert.False(schema.TryGetColumn(-1, out var negCol));
+        Assert.Equal(default, negCol);
+        Assert.False(schema.TryGetColumn(5, out var oobCol));
+        Assert.Equal(default, oobCol);
+
+        Assert.False(schema.TryGetColumnOffset(-1, out var negKind, out var negOffset));
+        Assert.Equal((ushort)0, negKind);
+        Assert.Equal(0, negOffset);
+        Assert.False(schema.TryGetColumnOffset(5, out var oobKind, out var oobOffset));
+        Assert.Equal((ushort)0, oobKind);
+        Assert.Equal(0, oobOffset);
+    }
 }

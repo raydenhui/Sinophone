@@ -90,6 +90,152 @@ public sealed class NativePagePool
         return true;
     }
 
+    /// <summary>
+    /// Builds a deterministic, collision-free pool bucket name covering text mode, row filter,
+    /// allowed string slots, and optional per-config bilingual slots. Pass <see langword="null"/>
+    /// for <paramref name="effectiveBilingualSlots"/> when the sheet uses its fixed default
+    /// bilingual slots unchanged so all-row/all-slot bilingual builds reuse bucket <c>b</c>.
+    /// </summary>
+    public static string BucketFor(
+        NativePageTextMode mode,
+        ScriptRowFilter rowFilter,
+        IReadOnlySet<int>? allowedSlots,
+        int totalStringColumns,
+        IReadOnlySet<int>? effectiveBilingualSlots = null)
+    {
+        var normalizedFilter = rowFilter & ScriptRowFilter.All;
+        var allRows = normalizedFilter == ScriptRowFilter.All;
+        var allSlots = CoversAllSlots(allowedSlots, totalStringColumns);
+
+        if (mode == NativePageTextMode.Chinese)
+        {
+            if (allRows && allSlots)
+                return BucketChinese;
+
+            if (!allRows && allSlots)
+                return ScriptRowClassifier.BucketFor(normalizedFilter);
+
+            return FormatCompositeBucket(
+                modeTag: "z",
+                normalizedFilter,
+                allowedSlots,
+                allSlots,
+                effectiveBilingualSlots: null,
+                hasCustomBilingualSlots: false,
+                totalStringColumns);
+        }
+
+        var hasCustomBilingualSlots = effectiveBilingualSlots is not null
+                                      && !CoversAllSlots(effectiveBilingualSlots, totalStringColumns);
+
+        if (allRows && allSlots && !hasCustomBilingualSlots)
+            return BucketBilingual;
+
+        return FormatCompositeBucket(
+            modeTag: "b",
+            normalizedFilter,
+            allowedSlots,
+            allSlots,
+            effectiveBilingualSlots,
+            hasCustomBilingualSlots,
+            totalStringColumns);
+    }
+
+    private static bool CoversAllSlots(IReadOnlySet<int>? slots, int totalStringColumns)
+    {
+        if (slots is null)
+            return true;
+
+        if (totalStringColumns <= 0)
+            return false;
+
+        for (var i = 0; i < totalStringColumns; i++)
+        {
+            if (!slots.Contains(i))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static string FormatCompositeBucket(
+        string modeTag,
+        ScriptRowFilter normalizedFilter,
+        IReadOnlySet<int>? allowedSlots,
+        bool allSlots,
+        IReadOnlySet<int>? effectiveBilingualSlots,
+        bool hasCustomBilingualSlots,
+        int totalStringColumns)
+    {
+        var rowHex = $"{(int)normalizedFilter:x}";
+        var slotPart = allSlots ? "all" : FormatSlotToken(allowedSlots!, totalStringColumns);
+        var candidate = hasCustomBilingualSlots
+            ? $"m_{modeTag}_r{rowHex}_s{slotPart}_b{FormatSlotToken(effectiveBilingualSlots!, totalStringColumns)}"
+            : $"m_{modeTag}_r{rowHex}_s{slotPart}";
+
+        if (candidate.Length <= 32)
+            return candidate;
+
+        var canonical = string.Concat(
+            "m|",
+            modeTag,
+            "|r",
+            rowHex,
+            "|s",
+            CanonicalSlotsKey(allowedSlots, allSlots, totalStringColumns),
+            "|b",
+            CanonicalSlotsKey(effectiveBilingualSlots, !hasCustomBilingualSlots, totalStringColumns));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
+        return $"m_{modeTag}_h{Convert.ToHexString(hash.AsSpan(0, 10)).ToLowerInvariant()}";
+    }
+
+    private static string FormatSlotToken(IReadOnlySet<int> slots, int totalStringColumns)
+    {
+        var sorted = CollectValidSlots(slots, totalStringColumns);
+        if (sorted.Count == 0)
+            return "0";
+
+        if (totalStringColumns <= 64 && sorted[^1] < 64)
+        {
+            ulong mask = 0;
+            foreach (var slot in sorted)
+                mask |= 1UL << slot;
+
+            return mask.ToString("x");
+        }
+
+        var joined = string.Join(",", sorted);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(joined));
+        return "h" + Convert.ToHexString(hash.AsSpan(0, 6)).ToLowerInvariant();
+    }
+
+    private static string CanonicalSlotsKey(IReadOnlySet<int>? slots, bool isAll, int totalStringColumns)
+    {
+        if (isAll || slots is null)
+            return "all";
+
+        var sorted = CollectValidSlots(slots, totalStringColumns);
+        return sorted.Count == 0 ? "none" : string.Join(",", sorted);
+    }
+
+    private static List<int> CollectValidSlots(IReadOnlySet<int> slots, int totalStringColumns)
+    {
+        var list = new List<int>(slots.Count);
+        foreach (var slot in slots)
+        {
+            if (slot < 0)
+                continue;
+
+            if (totalStringColumns > 0 && slot >= totalStringColumns)
+                continue;
+
+            list.Add(slot);
+        }
+
+        list.Sort();
+        return list;
+    }
+
     public static string EnvironmentDirectoryName(string environmentKey)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(environmentKey));

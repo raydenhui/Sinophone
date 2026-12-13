@@ -52,24 +52,30 @@ public class RawExdTranslationLoaderTests
     [Fact]
     public void BuildArtifact_PairsScriptRowsByKeyAndFiltersQuestJournalEntries()
     {
-        var exh = NativeTestData.BuildExh(8, [0, 4], [(1, 3)], 1);
+        var exh = NativeTestData.BuildExh(8, [0, 4], [(1, 8)], 1);
         var exd = NativeTestData.BuildExd(
         [
             (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_001_SEQ_10", "Journal objective"), 0),
             (2u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_001_TODO_20", "Todo line"), 0),
-            (3u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_001_QIB_30", "Unused QIB"), 0),
+            (3u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_001_QIB_30", "Hold the line!"), 0),
             (4u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_001_SYSTEM_40", "Examine the console."), 0),
             (5u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_001_NPC_50", "Welcome back!"), 0),
+            (6u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_001_QIB_TODO_60", "Defeat the invaders"), 0),
+            (7u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_001_DUMMYTODO_70", "Dummy todo"), 0),
+            (8u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_001_SAYTODO_80", "Say todo"), 0),
         ]);
 
-        // Reorder localized rows slightly and include all five keys.
+        // Reorder localized rows slightly and include all eight keys.
         var questRows = new Dictionary<uint, byte[][]>
         {
             [1] = [Utf8("TEXT_Q_001_SEQ_10"), Utf8("任務步驟")],
             [2] = [Utf8("TEXT_Q_001_TODO_20"), Utf8("任務目標")],
-            [3] = [Utf8("TEXT_Q_001_QIB_30"), Utf8("廢棄文字")],
+            [3] = [Utf8("TEXT_Q_001_QIB_30"), Utf8("守住防線！")],
             [4] = [Utf8("TEXT_Q_001_SYSTEM_40"), Utf8("調查了操作台。")],
             [10] = [Utf8("TEXT_Q_001_NPC_50"), MacroBytes("歡迎回來，<pcname(gstr1)>！")],
+            [11] = [Utf8("TEXT_Q_001_QIB_TODO_60"), Utf8("打倒侵略者")],
+            [12] = [Utf8("TEXT_Q_001_DUMMYTODO_70"), Utf8("占位目標")],
+            [13] = [Utf8("TEXT_Q_001_SAYTODO_80"), Utf8("對話目標")],
         };
 
         var artifact = RawExdTranslationLoader.BuildArtifact(
@@ -87,7 +93,14 @@ public class RawExdTranslationLoaderTests
 
         Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_001_SEQ_10"));
         Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_001_TODO_20"));
-        Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_001_QIB_30"));
+        Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_001_QIB_TODO_60"));
+        Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_001_DUMMYTODO_70"));
+        Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_001_SAYTODO_80"));
+
+        Assert.True(artifact.Scripts.TryGetValue("TEXT_Q_001_QIB_30", out var qib));
+        Assert.Equal("Hold the line!", qib.English);
+        Assert.Equal("守住防線！", qib.Text);
+
         Assert.True(artifact.Scripts.TryGetValue("TEXT_Q_001_SYSTEM_40", out var sys));
         Assert.Equal("Examine the console.", sys.English);
         Assert.Equal("調查了操作台。", sys.Text);
@@ -95,6 +108,7 @@ public class RawExdTranslationLoaderTests
         Assert.True(artifact.Scripts.TryGetValue("TEXT_Q_001_NPC_50", out var npc));
         Assert.Equal("Welcome back!", npc.English);
         Assert.Equal("歡迎回來，<Highlight>ObjectParameter(1)</Highlight>！", npc.Text);
+        Assert.True(TranslationStore.IndexFormatVersion >= 17);
     }
 
     [Fact]

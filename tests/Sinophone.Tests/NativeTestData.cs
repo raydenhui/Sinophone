@@ -52,6 +52,48 @@ internal static class NativeTestData
         return data;
     }
 
+    public static byte[] BuildExhWithColumns(
+        int fixedSize,
+        (ushort Kind, int Offset)[] columns,
+        (uint StartId, uint RowCount)[] pages,
+        params int[] languages)
+    {
+        var columnStart = 32;
+        var pageStart = columnStart + columns.Length * 4;
+        var languageStart = pageStart + pages.Length * 8;
+        var total = languageStart + languages.Length * 2;
+        var data = new byte[total];
+
+        data[0] = (byte)'E';
+        data[1] = (byte)'X';
+        data[2] = (byte)'H';
+        data[3] = (byte)'F';
+        data[4] = 0;
+        data[5] = 3;
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(6), (ushort)fixedSize);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(8), (ushort)columns.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(10), (ushort)pages.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(12), (ushort)languages.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(16), 1);
+
+        for (var i = 0; i < columns.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(columnStart + i * 4), columns[i].Kind);
+            BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(columnStart + i * 4 + 2), (ushort)columns[i].Offset);
+        }
+
+        for (var i = 0; i < pages.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(pageStart + i * 8), pages[i].StartId);
+            BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(pageStart + i * 8 + 4), pages[i].RowCount);
+        }
+
+        for (var i = 0; i < languages.Length; i++)
+            BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(languageStart + i * 2), (ushort)languages[i]);
+
+        return data;
+    }
+
     /// <summary>Builds a payload with a fixed part and one string pool.</summary>
     public static byte[] BuildPayload(
         int fixedSize,

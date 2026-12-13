@@ -15,18 +15,21 @@ public enum ScriptRowFilter
     Selection = 1 << 2,
     BattleTalk = 1 << 3,
     ChatBubbles = 1 << 4,
-    All = Dialogue | Quest | Selection | BattleTalk | ChatBubbles,
+    Ui = 1 << 5,
+    All = Dialogue | Quest | Selection | BattleTalk | ChatBubbles | Ui,
 }
 
 /// <summary>
-/// Selects how a multi-component sheet filters rows when only a subset of its owner components is
-/// enabled.
+/// Selects how a multi-component sheet filters rows or cells when only a subset of its owner
+/// components is enabled.
 /// </summary>
 public enum RowFilterMode
 {
     None = 0,
     ScriptKey = 1,
     ChoiceColumns = 2,
+    NpcYellOutput = 3,
+    FateEventWidget = 4,
 }
 
 /// <summary>
@@ -42,21 +45,31 @@ public static class ScriptRowClassifier
             return ScriptRowFilter.Dialogue;
 
         // Standard FFXIV script keys begin with TEXT_<SHEET>_...; skip those two prefix segments
-        // so a sheet identifier cannot be mistaken for a row-category token.
+        // so a sheet identifier cannot be mistaken for a row-category token. Keep the sheet token
+        // so Aetheryte-specific menu words do not affect unrelated scripts.
         var startOffset = 0;
+        ReadOnlySpan<char> sheetToken = default;
         if (TryReadSegment(scriptKey, 0, out var first, out var afterFirst)
             && first.Equals("TEXT", StringComparison.OrdinalIgnoreCase)
             && afterFirst < scriptKey.Length
-            && TryReadSegment(scriptKey, afterFirst, out _, out var afterSecond))
+            && TryReadSegment(scriptKey, afterFirst, out var second, out var afterSecond))
         {
+            sheetToken = second;
             startOffset = afterSecond;
         }
 
+        var isAetheryte = sheetToken.StartsWith("AETHERYTE", StringComparison.OrdinalIgnoreCase);
         var hasSelection = false;
         var hasChatBubbles = false;
         var hasBattleTalk = false;
         var hasQib = false;
+        var hasQibBook = false;
+        var hasQibUi = false;
         var hasSystem = false;
+        var hasUi = false;
+        var hasExplain = false;
+        var hasTalkYesNo = false;
+        var hasYesNoContext = sheetToken.Equals("EXITRANGE", StringComparison.OrdinalIgnoreCase);
 
         ReadOnlySpan<char> previous = default;
         var pos = startOffset;
@@ -72,10 +85,29 @@ public static class ScriptRowClassifier
             if (IsQuestSegment(segment))
                 return ScriptRowFilter.Quest;
 
-            if (IsSelectionSegment(segment)
-                || (previous.Equals("EVENTAREA", StringComparison.OrdinalIgnoreCase)
-                    && segment.Equals("WARP", StringComparison.OrdinalIgnoreCase))
-                || IsStandaloneAnswerSegment(previous, segment, scriptKey, pos))
+            if (segment.Equals("EXPLAIN", StringComparison.OrdinalIgnoreCase))
+                hasExplain = true;
+
+            if (IsYesNoContextSegment(segment))
+                hasYesNoContext = true;
+
+            var precededByTalk = previous.Equals("TALK", StringComparison.OrdinalIgnoreCase);
+            if (precededByTalk
+                && (segment.Equals("YESNO", StringComparison.OrdinalIgnoreCase)
+                    || segment.Equals("YESNOCHECK", StringComparison.OrdinalIgnoreCase)))
+            {
+                // TALK_YESNO_* (such as TALK_YESNO_NO) is NPC dialogue reacting to a player choice.
+                hasTalkYesNo = true;
+            }
+            else if (IsSelectionMatch(
+                         previous,
+                         segment,
+                         scriptKey,
+                         pos,
+                         isAetheryte,
+                         hasExplain,
+                         hasTalkYesNo,
+                         hasYesNoContext))
             {
                 hasSelection = true;
             }
@@ -85,7 +117,8 @@ public static class ScriptRowClassifier
             }
             else if (segment.Equals("BATTLETALK", StringComparison.OrdinalIgnoreCase)
                      || (previous.Equals("BATTLE", StringComparison.OrdinalIgnoreCase)
-                         && segment.Equals("TALK", StringComparison.OrdinalIgnoreCase)))
+                         && segment.Equals("TALK", StringComparison.OrdinalIgnoreCase))
+                     || (!precededByTalk && segment.Equals("DEAD", StringComparison.OrdinalIgnoreCase)))
             {
                 hasBattleTalk = true;
             }
@@ -97,6 +130,20 @@ public static class ScriptRowClassifier
             {
                 hasSystem = true;
             }
+            else if (segment.Equals("UI", StringComparison.OrdinalIgnoreCase))
+            {
+                hasUi = true;
+            }
+            else if (IsWordOrNumbered(segment, "BOOK"))
+            {
+                hasQibBook = true;
+            }
+            else if (IsWordOrNumbered(segment, "GAUGE")
+                     || IsWordOrNumbered(segment, "SCREENTEXT")
+                     || IsWordOrNumbered(segment, "BALLISTA"))
+            {
+                hasQibUi = true;
+            }
 
             previous = segment;
         }
@@ -107,8 +154,20 @@ public static class ScriptRowClassifier
         if (hasChatBubbles)
             return ScriptRowFilter.ChatBubbles;
 
-        if (hasBattleTalk || (hasQib && !hasSystem))
+        if (hasBattleTalk)
             return ScriptRowFilter.BattleTalk;
+
+        if (hasQib)
+        {
+            if (hasQibUi)
+                return ScriptRowFilter.Ui;
+
+            if (!hasSystem && !hasQibBook)
+                return ScriptRowFilter.BattleTalk;
+        }
+
+        if (hasUi)
+            return ScriptRowFilter.Ui;
 
         return ScriptRowFilter.Dialogue;
     }
@@ -194,66 +253,145 @@ public static class ScriptRowClassifier
         if (segment.Equals("SEQ", StringComparison.OrdinalIgnoreCase)
             || segment.Equals("TODO", StringComparison.OrdinalIgnoreCase)
             || segment.Equals("DUMMYTODO", StringComparison.OrdinalIgnoreCase)
+            || segment.Equals("DAMMYTODO", StringComparison.OrdinalIgnoreCase)
+            || segment.Equals("DUNMMYTODO", StringComparison.OrdinalIgnoreCase)
             || segment.Equals("SAYTODO", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
         // Matches TODO001 / TODO01 etc., while rejecting unrelated words starting with TODO.
-        return segment.Length > 4
-               && segment[..4].Equals("TODO", StringComparison.OrdinalIgnoreCase)
-               && AllAsciiDigits(segment[4..]);
+        return IsWordOrNumbered(segment, "TODO");
     }
 
     private static bool IsBalloonSegment(ReadOnlySpan<char> segment)
+        => IsWordOrNumbered(segment, "BALLOON");
+
+    private static bool IsYesNoContextSegment(ReadOnlySpan<char> segment)
+        => segment.EndsWith("MENU", StringComparison.OrdinalIgnoreCase)
+           || segment.Equals("CONFIRM", StringComparison.OrdinalIgnoreCase)
+           || segment.Equals("CONFIRMINATION", StringComparison.OrdinalIgnoreCase)
+           || segment.Equals("EXCHANGE", StringComparison.OrdinalIgnoreCase)
+           || segment.Equals("RETURN", StringComparison.OrdinalIgnoreCase)
+           || segment.Equals("DISMOUNT", StringComparison.OrdinalIgnoreCase)
+           || segment.Equals("EXITCONTENT", StringComparison.OrdinalIgnoreCase)
+           || segment.Equals("EXITRANGE", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSelectionMatch(
+        ReadOnlySpan<char> previous,
+        ReadOnlySpan<char> segment,
+        ReadOnlySpan<char> scriptKey,
+        int nextPos,
+        bool isAetheryte,
+        bool hasExplain,
+        bool hasTalkYesNo,
+        bool hasYesNoContext)
     {
-        if (segment.Equals("BALLOON", StringComparison.OrdinalIgnoreCase))
+        if (segment.Equals("Q", StringComparison.OrdinalIgnoreCase))
+            return !previous.Equals("TALK", StringComparison.OrdinalIgnoreCase);
+
+        if (IsPrefixedChoiceNumber(segment, 'Q', 'q') || IsQuestionAnswerPair(segment))
             return true;
 
-        return segment.Length > 7
-               && segment[..7].Equals("BALLOON", StringComparison.OrdinalIgnoreCase)
-               && AllAsciiDigits(segment[7..]);
-    }
+        // EXPLAIN_TRAIN_A1..A6 are multi-page NPC explanations, not selection answers.
+        if (IsPrefixedChoiceNumber(segment, 'A', 'a'))
+            return !hasExplain;
 
-    private static bool IsSelectionSegment(ReadOnlySpan<char> segment)
-    {
-        if (segment.Equals("Q", StringComparison.OrdinalIgnoreCase)
-            || IsQuestionOrAnswerNumber(segment)
-            || IsQuestionAnswerPair(segment))
-        {
-            return true;
-        }
+        if (segment.Equals("SELECT", StringComparison.OrdinalIgnoreCase))
+            return !previous.Equals("NOT", StringComparison.OrdinalIgnoreCase);
 
         if (segment.Equals("YESNO", StringComparison.OrdinalIgnoreCase)
             || segment.Equals("YESNOCHECK", StringComparison.OrdinalIgnoreCase)
-            || segment.Equals("SELECT", StringComparison.OrdinalIgnoreCase)
             || segment.Equals("SELECTION", StringComparison.OrdinalIgnoreCase)
             || segment.Equals("CHOICE", StringComparison.OrdinalIgnoreCase)
             || segment.Equals("PROMPT", StringComparison.OrdinalIgnoreCase)
-            || segment.Equals("CONFIRM", StringComparison.OrdinalIgnoreCase))
+            || segment.Equals("CONFIRM", StringComparison.OrdinalIgnoreCase)
+            || segment.Equals("CONFIRMINATION", StringComparison.OrdinalIgnoreCase)
+            || segment.Equals("CHECKBOX", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        // Matches CHOICE1, CHOICE1Q1, CHOICE1A2, CHOICE2A1, etc.
-        if (segment.Length > 6
-            && segment[..6].Equals("CHOICE", StringComparison.OrdinalIgnoreCase))
+        // Exact or suffix MENU matches STARTMENU, ABOUTMENU, RULEMENU, CHALLENGEMENU, MAINMENU,
+        // and EXPLAIN_MENU without matching NPC names such as MEMENUGU or MENUKI.
+        if (segment.EndsWith("MENU", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (IsChoiceNumberSegment(segment))
+            return true;
+
+        if (previous.Equals("START", StringComparison.OrdinalIgnoreCase)
+            && IsWordOrNumbered(segment, "SHOP"))
         {
-            var rest = segment[6..];
-            var digitCount = 0;
-            while (digitCount < rest.Length && IsAsciiDigit(rest[digitCount]))
-                digitCount++;
-
-            if (digitCount == 0)
-                return false;
-
-            if (digitCount == rest.Length)
-                return true;
-
-            return IsQuestionOrAnswerNumber(rest[digitCount..]);
+            return true;
         }
 
-        return false;
+        if (segment.Equals("WARP", StringComparison.OrdinalIgnoreCase))
+            return isAetheryte || previous.Equals("EVENTAREA", StringComparison.OrdinalIgnoreCase);
+
+        if (segment.Equals("AETHERNET", StringComparison.OrdinalIgnoreCase)
+            || (isAetheryte && segment.Equals("REGISTER", StringComparison.OrdinalIgnoreCase))
+            || (previous.Equals("MOVE", StringComparison.OrdinalIgnoreCase)
+                && segment.Equals("INSTANCE", StringComparison.OrdinalIgnoreCase))
+            || IsC1WSegment(segment))
+        {
+            return true;
+        }
+
+        if (segment.Equals("YES", StringComparison.OrdinalIgnoreCase)
+            || segment.Equals("NO", StringComparison.OrdinalIgnoreCase))
+        {
+            if (hasTalkYesNo || previous.Equals("TALK", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (TryReadSegment(scriptKey, nextPos, out var next, out _)
+                && next.Equals("TALK", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return nextPos >= scriptKey.Length || hasYesNoContext;
+        }
+
+        return !hasExplain && IsStandaloneAnswerSegment(previous, segment, scriptKey, nextPos);
+    }
+
+    private static bool IsChoiceNumberSegment(ReadOnlySpan<char> segment)
+    {
+        // Matches CHOICE1, CHOICE1Q1, CHOICE1A2, CHOICE2A1, etc.
+        if (segment.Length <= 6
+            || !segment[..6].Equals("CHOICE", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var rest = segment[6..];
+        var digitCount = 0;
+        while (digitCount < rest.Length && IsAsciiDigit(rest[digitCount]))
+            digitCount++;
+
+        if (digitCount == 0)
+            return false;
+
+        if (digitCount == rest.Length)
+            return true;
+
+        return IsQuestionOrAnswerNumber(rest[digitCount..]);
+    }
+
+    private static bool IsC1WSegment(ReadOnlySpan<char> segment)
+        => segment.Length >= 4
+           && segment[..3].Equals("C1W", StringComparison.OrdinalIgnoreCase)
+           && AllAsciiDigits(segment[3..]);
+
+    private static bool IsWordOrNumbered(ReadOnlySpan<char> segment, ReadOnlySpan<char> word)
+    {
+        if (segment.Equals(word, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return segment.Length > word.Length
+               && segment[..word.Length].Equals(word, StringComparison.OrdinalIgnoreCase)
+               && AllAsciiDigits(segment[word.Length..]);
     }
 
     /// <summary>
@@ -291,25 +429,31 @@ public static class ScriptRowClassifier
         if (aIndex < 2 || aIndex >= segment.Length - 1)
             return false;
 
-        return IsQuestionOrAnswerNumber(segment[..aIndex])
-               && IsQuestionOrAnswerNumber(segment[aIndex..]);
+        return IsPrefixedChoiceNumber(segment[..aIndex], 'Q', 'q')
+               && IsPrefixedChoiceNumber(segment[aIndex..], 'A', 'a');
     }
 
     /// <summary>
-    /// Matches <c>Q0</c>..<c>Q999</c> and <c>A0</c>..<c>A999</c>. Multi-digit zero-padded dialogue
-    /// sequence ids such as <c>Q00010</c>, <c>A00010</c>, and <c>A00910</c> are excluded.
+    /// Matches 1- and 2-digit choice tokens (<c>Q0..Q99</c>, <c>A0..A99</c>, including
+    /// <c>Q00</c> and <c>A01..A09</c>) and non-zero-padded multi-digit ids such as <c>Q100</c>.
+    /// Longer zero-padded dialogue sequence ids such as <c>Q00010</c>, <c>A00010</c>, and
+    /// <c>A00910</c> are excluded.
     /// </summary>
     private static bool IsQuestionOrAnswerNumber(ReadOnlySpan<char> segment)
+        => IsPrefixedChoiceNumber(segment, 'Q', 'q')
+           || IsPrefixedChoiceNumber(segment, 'A', 'a');
+
+    private static bool IsPrefixedChoiceNumber(ReadOnlySpan<char> segment, char upper, char lower)
     {
         if (segment.Length < 2)
             return false;
 
         var prefix = segment[0];
-        if (prefix is not ('Q' or 'q' or 'A' or 'a'))
+        if (prefix != upper && prefix != lower)
             return false;
 
-        if (segment.Length == 2)
-            return IsAsciiDigit(segment[1]);
+        if (segment.Length <= 3)
+            return AllAsciiDigits(segment[1..]);
 
         if (segment[1] < '1' || segment[1] > '9')
             return false;

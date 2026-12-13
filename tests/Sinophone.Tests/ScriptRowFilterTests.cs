@@ -83,8 +83,69 @@ public class ScriptRowFilterTests : IDisposable
     [InlineData("TEXT_FESEST102_00557_NONOTTA_000_030", ScriptRowFilter.Dialogue)]
     [InlineData("TEXT_Q_001_SEQUENCE_00", ScriptRowFilter.Dialogue)]
     [InlineData("TEXT_Q_001_TODOROKI_000_01", ScriptRowFilter.Dialogue)]
-    [InlineData("TEXT_Q_001_Q00_000_1", ScriptRowFilter.Dialogue)]
-    [InlineData("TEXT_Q_001_A00_000_1", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_Q00_000_1", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_A00_000_1", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_FESHLW801_04655_Q00_000", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_CUSTOM_001_A01_000", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_CUSTOM_001_A99_000", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_Q000_000_1", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_A000_000_1", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_EXPLAIN_TRAIN_A1", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_EXPLAIN_TRAIN_A6", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_EXPLAIN_MENU", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_NOT_SELECT_001", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_TALK_YESNO_NO", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_TALK_YESNO_YES", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_TALK_YESNOCHECK_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_TALK_Q_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_YES_TALK_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_NO_TALK_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_TALK_YES_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_TALK_NO_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_TALK_DEAD_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_NPC_DEAD_01", ScriptRowFilter.BattleTalk)]
+    [InlineData("TEXT_CUSTOM_001_STARTMENU_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_CUSTOM_001_ABOUTMENU_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_CUSTOM_001_RULEMENU_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_CUSTOM_001_CHALLENGEMENU_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_CUSTOM_001_MAINMENU_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_CUSTOM_001_MENU_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_000_YES", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_000_NO", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_EXCHANGE_YES_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_RETURN_NO_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_DISMOUNT_YES_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_EXITCONTENT_NO_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_EXITRANGE_001_YES_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_YES_000_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_NO_000_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_CUSTOM_001_CHECKBOX_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_CUSTOM_001_CONFIRMINATION_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_SHOP_001_START_SHOP", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_SHOP_001_START_SHOP1", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_SHOP_001_SHOP_TALK", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_AETHERYTE_001_WARP_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_AETHERYTE_001_REGISTER_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_AETHERYTE_001_MOVE_INSTANCE_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_AETHERYTE_001_AETHERNET_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_AETHERYTE_001_C1W0", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_AETHERYTE_001_C1W12", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_AETHERYTE_001_STOP_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_AETHERYTE_001_FIRST_OPEN", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_AETHERYTE_001_FULL_OPEN", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_WARP_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_REGISTER_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_CUSTOM_001_UI_HEADER", ScriptRowFilter.Ui)]
+    [InlineData("TEXT_Q_001_DAMMYTODO_01", ScriptRowFilter.Quest)]
+    [InlineData("TEXT_Q_001_DUNMMYTODO_01", ScriptRowFilter.Quest)]
+    [InlineData("TEXT_Q_001_QIB_BOOK_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_QIB_BOOK2_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_QIB_BOOK_BATTLETALK_01", ScriptRowFilter.BattleTalk)]
+    [InlineData("TEXT_Q_001_QIB_GAUGE_01", ScriptRowFilter.Ui)]
+    [InlineData("TEXT_Q_001_QIB_GAUGE02_01", ScriptRowFilter.Ui)]
+    [InlineData("TEXT_Q_001_QIB_SCREENTEXT_01", ScriptRowFilter.Ui)]
+    [InlineData("TEXT_Q_001_QIB_BALLISTA_01", ScriptRowFilter.Ui)]
+    [InlineData("TEXT_Q_001_QIB_BALLISTA2_01", ScriptRowFilter.Ui)]
     [InlineData("TEXT_Q_001_A1B_000_1", ScriptRowFilter.Dialogue)]
     [InlineData("TEXT_Q_001_CHOICEABC_000_1", ScriptRowFilter.Dialogue)]
     [InlineData("TEXT_TODO_001_NPC_00", ScriptRowFilter.Dialogue)]
@@ -93,6 +154,8 @@ public class ScriptRowFilterTests : IDisposable
     [InlineData("", ScriptRowFilter.Dialogue)]
     public void Classify_AssignsExpectedRowCategory(string key, ScriptRowFilter expected)
     {
+        Assert.Equal(0x3F, (int)ScriptRowFilter.All);
+        Assert.Equal(1 << 5, (int)ScriptRowFilter.Ui);
         Assert.Equal(expected, ScriptRowClassifier.Classify(key));
         Assert.Equal(expected, ScriptRowClassifier.ClassifyUtf8(Encoding.UTF8.GetBytes(key)));
         Assert.True(ScriptRowClassifier.Matches(key, expected));
@@ -732,7 +795,7 @@ public class ScriptRowFilterTests : IDisposable
         var manifest = new ActivePageManifest
         {
             Key = "talk-only",
-            FormatVersion = 16,
+            FormatVersion = 17,
             Sheets = 1,
             Pages = 1,
             Components = ["Talk"],
@@ -742,7 +805,7 @@ public class ScriptRowFilterTests : IDisposable
             },
         };
         Assert.True(pool.SaveManifest("talk-only", manifest));
-        Assert.True(pool.TryLoadManifest("talk-only", 16, out _, out var talkRoutes));
+        Assert.True(pool.TryLoadManifest("talk-only", 17, out _, out var talkRoutes));
         Assert.Equal([2], File.ReadAllBytes(talkRoutes[gamePath]));
 
         // Switching the same game path to another filter bucket produces a changed sheet for live RingBuffer flush.
@@ -754,11 +817,11 @@ public class ScriptRowFilterTests : IDisposable
         Assert.Equal(["quest/000/Example_00001"], changedSheets);
 
         // Empty-filter cached entry round-trips cleanly in pool.json.
-        var index = new PoolIndex { FormatVersion = 16 };
+        var index = new PoolIndex { FormatVersion = 17 };
         index.Sheets[NativePagePool.EntryKey(ScriptRowClassifier.BucketFor(ScriptRowFilter.Selection), "quest/000/NoChoices_00001")] =
             new PoolSheetEntry { Pages = [], Changed = false };
         Assert.True(pool.SaveIndex(index));
-        var reloaded = pool.LoadIndex(16);
+        var reloaded = pool.LoadIndex(17);
         var emptyEntry = Assert.Contains("f_4:quest/000/NoChoices_00001", reloaded.Sheets);
         Assert.Empty(emptyEntry.Pages);
         Assert.False(emptyEntry.Changed);
@@ -838,12 +901,12 @@ public class ScriptRowFilterTests : IDisposable
         }
 
         Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "quest/000/Q_00001"));
-        Assert.Equal(ScriptRowFilter.Quest, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Quests), "quest/000/Q_00001"));
+        Assert.Equal(ScriptRowFilter.Quest | ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Quests), "quest/000/Q_00001"));
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "quest/000/Q_00001"));
         Assert.Equal(ScriptRowFilter.BattleTalk, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.BattleTalk), "quest/000/Q_00001"));
         Assert.Equal(ScriptRowFilter.ChatBubbles, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.ChatBubbles), "quest/000/Q_00001"));
         Assert.Equal(
-            ScriptRowFilter.Dialogue | ScriptRowFilter.Quest,
+            ScriptRowFilter.Dialogue | ScriptRowFilter.Quest | ScriptRowFilter.Ui,
             NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Quests), "quest/000/Q_00001"));
 
         // cut_scene: Dialogue owned by Talk or Subtitles; Selection owned by Selection; both -> All.
@@ -947,13 +1010,13 @@ public class ScriptRowFilterTests : IDisposable
             var manifest = new ActivePageManifest
             {
                 Key = configKey,
-                FormatVersion = 16,
+                FormatVersion = 17,
                 Sheets = manifestRoutes.Count,
                 Pages = manifestRoutes.Count,
                 Routes = manifestRoutes,
             };
             Assert.True(pool.SaveManifest(configKey, manifest));
-            Assert.True(pool.TryLoadManifest(configKey, 16, out _, out var resolvedRoutes));
+            Assert.True(pool.TryLoadManifest(configKey, 17, out _, out var resolvedRoutes));
             resolver.Update(resolvedRoutes);
             return resolvedRoutes;
         }
@@ -1361,27 +1424,59 @@ public class ScriptRowFilterTests : IDisposable
         // warp/
         Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "warp/000/Warp_00001"));
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "warp/000/Warp_00001"));
-        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "warp/000/Warp_00001"));
-        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "warp/000/Warp_00001"));
-        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Map), "warp/000/Warp_00001"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "warp/000/Warp_00001"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "warp/000/Warp_00001"));
+        Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Map), "warp/000/Warp_00001"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), "warp/000/Warp_00001"));
 
         // raid/
         Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "raid/000/Raid_00001"));
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "raid/000/Raid_00001"));
-        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Duties), "raid/000/Raid_00001"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Duties), "raid/000/Raid_00001"));
         Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), "raid/000/Raid_00001"));
 
-        // transport/ChocoboTaxiStand vs transport/Aetheryte
+        // transport/ChocoboTaxiStand and transport/Aetheryte share Talk + Selection row filtering.
         Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "transport/ChocoboTaxiStand"));
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "transport/ChocoboTaxiStand"));
-        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "transport/ChocoboTaxiStand"));
-        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "transport/ChocoboTaxiStand"));
-        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Menus), "transport/ChocoboTaxiStand"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "transport/ChocoboTaxiStand"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "transport/ChocoboTaxiStand"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), "transport/ChocoboTaxiStand"));
 
-        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "transport/Aetheryte"));
-        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "transport/Aetheryte"));
-        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "transport/Aetheryte"));
-        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), "transport/Aetheryte"));
+
+        // custom/ (Talk + Selection + Menus) and shop/ (Selection + Menus)
+        Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "custom/000/Cmn_00001"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "custom/000/Cmn_00001"));
+        Assert.Equal(ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "custom/000/Cmn_00001"));
+        Assert.Equal(
+            ScriptRowFilter.Dialogue | ScriptRowFilter.Ui,
+            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Menus), "custom/000/Cmn_00001"));
+        Assert.Equal(
+            ScriptRowFilter.All,
+            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection, TranslationSurface.Menus), "custom/000/Cmn_00001"));
+
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "shop/000/Shop_00001"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "shop/000/Shop_00001"));
+        Assert.Equal(ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "shop/000/Shop_00001"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection, TranslationSurface.Menus), "shop/000/Shop_00001"));
+
+        // content/, leve/, guild_order/ (Talk + Selection) and dungeon/ (Talk + Subtitles -> All)
+        foreach (var root in new[] { "content", "leve", "guild_order" })
+        {
+            var sheet = $"{root}/000/Example_00001";
+            Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), sheet));
+            Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), sheet));
+            Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Duties), sheet));
+            Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), sheet));
+        }
+
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "dungeon/000/Dgn_00001"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Subtitle), "dungeon/000/Dgn_00001"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Duties), "dungeon/000/Dgn_00001"));
     }
 
     [Fact]
@@ -1434,7 +1529,7 @@ public class ScriptRowFilterTests : IDisposable
             var manifest = new ActivePageManifest
             {
                 Key = key,
-                FormatVersion = 16,
+                FormatVersion = 17,
                 Sheets = 1,
                 Pages = 1,
                 Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -1443,7 +1538,7 @@ public class ScriptRowFilterTests : IDisposable
                 },
             };
             Assert.True(pool.SaveManifest(key, manifest));
-            Assert.True(pool.TryLoadManifest(key, 16, out _, out var resolvedRoutes));
+            Assert.True(pool.TryLoadManifest(key, 17, out _, out var resolvedRoutes));
             resolver.Update(resolvedRoutes);
             return resolvedRoutes;
         }

@@ -176,4 +176,132 @@ public sealed class NativePagePoolTests : IDisposable
 
         Assert.Empty(Directory.EnumerateDirectories(_root));
     }
+
+    [Fact]
+    public void BucketFor_ReusesStandardBucketsAndBuildsValidCompositeBuckets()
+    {
+        // Chinese + All + all slots (null or full slot set) -> "z"
+        Assert.Equal("z", NativePagePool.BucketFor(NativePageTextMode.Chinese, ScriptRowFilter.All, null, 4));
+        Assert.Equal("z", NativePagePool.BucketFor(NativePageTextMode.Chinese, ScriptRowFilter.All, new HashSet<int>([0, 1, 2, 3]), 4));
+
+        // Bilingual + All + all slots + default or full bilingual slots -> "b"
+        Assert.Equal("b", NativePagePool.BucketFor(NativePageTextMode.Bilingual, ScriptRowFilter.All, null, 4));
+        Assert.Equal(
+            "b",
+            NativePagePool.BucketFor(
+                NativePageTextMode.Bilingual,
+                ScriptRowFilter.All,
+                new HashSet<int>([0, 1, 2, 3]),
+                4,
+                new HashSet<int>([0, 1, 2, 3])));
+
+        // Chinese + partial row filter + all slots -> "f_<hex>"
+        Assert.Equal(
+            "f_1",
+            NativePagePool.BucketFor(NativePageTextMode.Chinese, ScriptRowFilter.Dialogue, null, 2));
+        Assert.Equal(
+            "f_22",
+            NativePagePool.BucketFor(NativePageTextMode.Chinese, ScriptRowFilter.Quest | ScriptRowFilter.Ui, null, 2));
+
+        // Chinese + slot subset -> "m_z_r<hex>_s<mask>"
+        Assert.Equal(
+            "m_z_r3f_s5",
+            NativePagePool.BucketFor(NativePageTextMode.Chinese, ScriptRowFilter.All, new HashSet<int>([0, 2]), 4));
+        Assert.Equal(
+            "m_z_r1_s2",
+            NativePagePool.BucketFor(NativePageTextMode.Chinese, ScriptRowFilter.Dialogue, new HashSet<int>([1]), 4));
+
+        // Bilingual + partial row filter -> "m_b_r<hex>_sall"
+        Assert.Equal(
+            "m_b_r4_sall",
+            NativePagePool.BucketFor(NativePageTextMode.Bilingual, ScriptRowFilter.Selection, null, 4));
+
+        // Bilingual + slot subset + custom bilingual slots -> "m_b_r<hex>_s<mask>_b<biMask>"
+        Assert.Equal(
+            "m_b_r3f_s5_b1",
+            NativePagePool.BucketFor(
+                NativePageTextMode.Bilingual,
+                ScriptRowFilter.All,
+                new HashSet<int>([0, 2]),
+                4,
+                new HashSet<int>([0])));
+
+        // Empty allowed/bilingual slot sets encode as 0.
+        Assert.Equal(
+            "m_z_r3f_s0",
+            NativePagePool.BucketFor(NativePageTextMode.Chinese, ScriptRowFilter.All, new HashSet<int>(), 4));
+        Assert.Equal(
+            "m_b_r3f_s5_b0",
+            NativePagePool.BucketFor(
+                NativePageTextMode.Bilingual,
+                ScriptRowFilter.All,
+                new HashSet<int>([0, 2]),
+                4,
+                new HashSet<int>()));
+    }
+
+    [Fact]
+    public void BucketFor_IsCollisionFreeAndAlwaysProducesValidShortBucketNames()
+    {
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        NativePageTextMode[] modes = [NativePageTextMode.Chinese, NativePageTextMode.Bilingual];
+        ScriptRowFilter[] filters =
+        [
+            ScriptRowFilter.All,
+            ScriptRowFilter.Dialogue,
+            ScriptRowFilter.Selection,
+            ScriptRowFilter.BattleTalk,
+            ScriptRowFilter.ChatBubbles,
+            ScriptRowFilter.Quest | ScriptRowFilter.Ui,
+        ];
+        IReadOnlySet<int>?[] slotSets =
+        [
+            null,
+            new HashSet<int>(),
+            new HashSet<int>([0]),
+            new HashSet<int>([1]),
+            new HashSet<int>([0, 2]),
+            new HashSet<int>([0, 70]),
+            new HashSet<int>([0, 71]),
+        ];
+
+        foreach (var mode in modes)
+        {
+            foreach (var filter in filters)
+            {
+                foreach (var allowed in slotSets)
+                {
+                    IReadOnlySet<int>?[] biOptions = mode == NativePageTextMode.Bilingual
+                        ? [null, new HashSet<int>(), new HashSet<int>([0]), new HashSet<int>([0, 70])]
+                        : [null];
+
+                    foreach (var bi in biOptions)
+                    {
+                        var bucket = NativePagePool.BucketFor(mode, filter, allowed, totalStringColumns: 0, bi);
+                        Assert.True(NativePagePool.IsValidBucketName(bucket), $"Invalid bucket '{bucket}'");
+                        Assert.InRange(bucket.Length, 1, 32);
+
+                        var desc = $"{mode}|{(int)filter}|{FormatSet(allowed)}|{FormatSet(bi)}";
+                        if (seen.TryGetValue(bucket, out var prev))
+                            Assert.Fail($"Bucket collision '{bucket}' between [{prev}] and [{desc}]");
+                        seen[bucket] = desc;
+                    }
+                }
+            }
+        }
+
+        // Long composite key (> 32 chars) hashes cleanly to m_b_h<20hex> (25 chars).
+        var hashed = NativePagePool.BucketFor(
+            NativePageTextMode.Bilingual,
+            ScriptRowFilter.Dialogue | ScriptRowFilter.Ui,
+            new HashSet<int>([0, 70]),
+            totalStringColumns: 0,
+            new HashSet<int>([0, 70]));
+        Assert.StartsWith("m_b_h", hashed, StringComparison.Ordinal);
+        Assert.Equal(25, hashed.Length);
+        Assert.True(NativePagePool.IsValidBucketName(hashed));
+
+        static string FormatSet(IReadOnlySet<int>? set)
+            => set is null ? "null" : string.Join(",", set.OrderBy(static x => x));
+    }
 }

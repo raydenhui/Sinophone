@@ -1,7 +1,7 @@
 namespace Sinophone.Native;
 
-/// <summary>One string column in an EXH sheet: the column index and its pointer offset.</summary>
-public readonly record struct ExhColumn(int Index, int Offset);
+/// <summary>One column in an EXH sheet: the column index, its row offset, and its EXH type kind.</summary>
+public readonly record struct ExhColumn(int Index, int Offset, ushort Kind = 0);
 
 /// <summary>One EXD page: the first row id, also the number in its file name, and its row count.</summary>
 public readonly record struct ExhPage(uint StartId, uint RowCount);
@@ -12,7 +12,8 @@ public readonly record struct ExhPage(uint StartId, uint RowCount);
 /// <remarks>
 /// The header is 32 bytes: magic and version, four counts, the sheet variant, then the column,
 /// page, and language tables. Only string columns (kind 0) carry a pointer into the row's string
-/// pool.
+/// pool, while fixed columns (such as byte flags) are retained so row/cell filters can read their
+/// offsets dynamically across patches.
 /// </remarks>
 public sealed class ExhSchema
 {
@@ -21,12 +22,14 @@ public sealed class ExhSchema
     private ExhSchema(
         int fixedSize,
         int variant,
+        ExhColumn[] columns,
         ExhColumn[] stringColumns,
         ExhPage[] pages,
         int[] languages)
     {
         FixedSize = fixedSize;
         Variant = variant;
+        Columns = columns;
         StringColumns = stringColumns;
         Pages = pages;
         Languages = languages;
@@ -35,6 +38,9 @@ public sealed class ExhSchema
     public int FixedSize { get; }
 
     public int Variant { get; }
+
+    /// <summary>Every column defined in the EXH header, indexed by EXH column index.</summary>
+    public ExhColumn[] Columns { get; }
 
     public ExhColumn[] StringColumns { get; }
 
@@ -46,6 +52,34 @@ public sealed class ExhSchema
 
     public bool HasColumnIndex(int index)
         => StringColumns.Any(column => column.Index == index);
+
+    /// <summary>Looks up any EXH column definition (string or fixed) by its EXH column index.</summary>
+    public bool TryGetColumn(int columnIndex, out ExhColumn column)
+    {
+        if ((uint)columnIndex < (uint)Columns.Length)
+        {
+            column = Columns[columnIndex];
+            return true;
+        }
+
+        column = default;
+        return false;
+    }
+
+    /// <summary>Looks up a column's EXH type kind and row byte offset by its EXH column index.</summary>
+    public bool TryGetColumnOffset(int columnIndex, out ushort kind, out int offset)
+    {
+        if (TryGetColumn(columnIndex, out var column))
+        {
+            kind = column.Kind;
+            offset = column.Offset;
+            return true;
+        }
+
+        kind = 0;
+        offset = 0;
+        return false;
+    }
 
     /// <summary>
     /// The page with this first row id, when the sheet has one. A page the game asks for is named
@@ -114,19 +148,23 @@ public sealed class ExhSchema
         if (languageEnd > data.Length)
             throw new NativeFormatException("The EXH tables are cut off.");
 
-        var columns = new List<ExhColumn>(columnCount);
+        var allColumns = new ExhColumn[columnCount];
+        var stringColumns = new List<ExhColumn>(columnCount);
         for (var i = 0; i < columnCount; i++)
         {
             var at = columnStart + i * 4;
             var kind = BigEndian.UInt16(data, at);
             var offset = BigEndian.UInt16(data, at + 2);
+            var column = new ExhColumn(i, offset, kind);
+            allColumns[i] = column;
+
             if (kind != 0)
                 continue;
 
             if (offset + 4 > fixedSize)
                 throw new NativeFormatException($"EXH string offset {offset} is outside the fixed row.");
 
-            columns.Add(new ExhColumn(i, offset));
+            stringColumns.Add(column);
         }
 
         var pages = new ExhPage[pageCount];
@@ -140,6 +178,6 @@ public sealed class ExhSchema
         for (var i = 0; i < languageCount; i++)
             languages[i] = BigEndian.UInt16(data, languageStart + i * 2);
 
-        return new ExhSchema(fixedSize, variant, columns.ToArray(), pages, languages);
+        return new ExhSchema(fixedSize, variant, allColumns, stringColumns.ToArray(), pages, languages);
     }
 }
