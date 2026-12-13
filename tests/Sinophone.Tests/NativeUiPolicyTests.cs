@@ -500,14 +500,19 @@ public class NativeUiPolicyTests
         config.ChatBubblesSettings.Mode = DisplayMode.NativePage;
         config.QuestSettings.Mode = DisplayMode.NativePage;
 
-        var enabledSheets = NativeUiPolicy.EnabledRules(config)
+        var enabledRuleList = NativeUiPolicy.EnabledRules(config);
+        var enabledSheets = enabledRuleList
             .Select(rule => rule.Sheet)
             .ToHashSet(StringComparer.Ordinal);
+
+        Assert.Contains("GoldSaucerTalk", enabledSheets);
+        var goldSaucerRule = Assert.Single(enabledRuleList, rule => string.Equals(rule.Sheet, "GoldSaucerTalk", StringComparison.Ordinal));
+        Assert.Equal(ScriptRowFilter.Dialogue, goldSaucerRule.RowFilter);
+        Assert.Equal(RowFilterMode.ChoiceColumns, goldSaucerRule.FilterMode);
 
         string[] forbiddenSelectionSheets =
         [
             "GimmickYesNo",
-            "GoldSaucerTalk",
             "GoldSaucerTextData",
             "Addon",
             "CustomTalk",
@@ -532,7 +537,7 @@ public class NativeUiPolicyTests
             .OrderBy(static root => root, StringComparer.Ordinal)
             .ToArray();
 
-        string[] expectedDialogueRoots = ["cut_scene", "dungeon", "opening", "quest", "story"];
+        string[] expectedDialogueRoots = ["cut_scene", "dungeon", "opening", "quest", "raid", "story", "warp"];
         Assert.Equal(expectedDialogueRoots, enabledScriptRoots);
 
         // Shared story roots must strip Selection rows when Selection is Off.
@@ -547,7 +552,15 @@ public class NativeUiPolicyTests
             ScriptRowFilter.Dialogue | ScriptRowFilter.Quest | ScriptRowFilter.BattleTalk | ScriptRowFilter.ChatBubbles,
             byRoot["opening"].RowFilter);
         Assert.Equal(ScriptRowFilter.Dialogue, byRoot["cut_scene"].RowFilter);
+        Assert.Equal(ScriptRowFilter.Dialogue, byRoot["raid"].RowFilter);
+        Assert.Equal(ScriptRowFilter.Dialogue, byRoot["warp"].RowFilter);
         Assert.Equal(ScriptRowFilter.All, byRoot["dungeon"].RowFilter);
+
+        var transportRules = NativeUiPolicy.ScriptRules(config, ["transport/ChocoboTaxiStand", "transport/Aetheryte"]);
+        var taxiRule = Assert.Single(transportRules);
+        Assert.Equal("transport/ChocoboTaxiStand", taxiRule.Sheet);
+        Assert.Equal(ScriptRowFilter.Dialogue, taxiRule.RowFilter);
+        Assert.Equal(RowFilterMode.ScriptKey, taxiRule.FilterMode);
     }
 
     [Fact]
@@ -573,11 +586,11 @@ public class NativeUiPolicyTests
             ["system"] = [NativeComponent.Selection],
             ["guild_order"] = [NativeComponent.Selection, NativeComponent.Duties],
             ["content"] = [NativeComponent.Selection, NativeComponent.Duties],
-            ["raid"] = [NativeComponent.Selection, NativeComponent.Duties],
+            ["raid"] = [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Duties],
             ["custom"] = [NativeComponent.Selection, NativeComponent.Menus],
             ["shop"] = [NativeComponent.Selection, NativeComponent.Menus],
             ["transport"] = [NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
-            ["warp"] = [NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
+            ["warp"] = [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
         };
 
         Assert.Equal(NativeSheetCatalog.ScriptRoots.Count, expectedOwners.Count);
@@ -592,6 +605,13 @@ public class NativeUiPolicyTests
             Assert.Equal(expectedOwners[root], actual);
             Assert.All(actual, component => Assert.Contains(component, trackedComponents));
         }
+
+        Assert.Equal(
+            [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
+            NativeUiPolicy.ScriptOwnersFor("transport/ChocoboTaxiStand"));
+        Assert.Equal(
+            [NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
+            NativeUiPolicy.ScriptOwnersFor("transport/Aetheryte"));
     }
 
     [Fact]
@@ -607,7 +627,8 @@ public class NativeUiPolicyTests
 
         config.SelectionSettings.Mode = DisplayMode.NativePage;
 
-        var enabledSheets = NativeUiPolicy.EnabledRules(config)
+        var enabledRuleList = NativeUiPolicy.EnabledRules(config);
+        var enabledSheets = enabledRuleList
             .Select(rule => rule.Sheet)
             .ToHashSet(StringComparer.Ordinal);
 
@@ -627,6 +648,10 @@ public class NativeUiPolicyTests
 
         Assert.Equal(expectedSelectionSheets.OrderBy(static s => s, StringComparer.Ordinal), enabledSheets.OrderBy(static s => s, StringComparer.Ordinal));
 
+        var goldSaucerRule = Assert.Single(enabledRuleList, rule => string.Equals(rule.Sheet, "GoldSaucerTalk", StringComparison.Ordinal));
+        Assert.Equal(ScriptRowFilter.Selection, goldSaucerRule.RowFilter);
+        Assert.Equal(RowFilterMode.ChoiceColumns, goldSaucerRule.FilterMode);
+
         var allRootSamples = NativeSheetCatalog.ScriptRoots
             .Select(root => $"{root}/001/Example_00001")
             .ToArray();
@@ -640,18 +665,18 @@ public class NativeUiPolicyTests
             "custom",
             "guild_order",
             "leve",
-            "raid",
             "shop",
             "system",
             "transport",
-            "warp",
         ];
         string[] expectedRowFilteredRoots =
         [
             "cut_scene",
             "opening",
             "quest",
+            "raid",
             "story",
+            "warp",
         ];
 
         Assert.Equal(
@@ -665,6 +690,13 @@ public class NativeUiPolicyTests
             Assert.Equal(ScriptRowFilter.Selection, rulesByRoot[root].RowFilter);
 
         Assert.DoesNotContain("dungeon", rulesByRoot.Keys);
+
+        var transportRules = NativeUiPolicy.ScriptRules(config, ["transport/ChocoboTaxiStand", "transport/Aetheryte"])
+            .ToDictionary(rule => rule.Sheet, StringComparer.Ordinal);
+        Assert.Equal(ScriptRowFilter.Selection, transportRules["transport/ChocoboTaxiStand"].RowFilter);
+        Assert.Equal(RowFilterMode.ScriptKey, transportRules["transport/ChocoboTaxiStand"].FilterMode);
+        Assert.Equal(ScriptRowFilter.All, transportRules["transport/Aetheryte"].RowFilter);
+        Assert.Equal(RowFilterMode.None, transportRules["transport/Aetheryte"].FilterMode);
     }
 
     [Fact]
@@ -683,7 +715,8 @@ public class NativeUiPolicyTests
             .Where(static rule => rule.Components.Length > 1)
             .ToDictionary(static rule => rule.Sheet, static rule => rule.Components, StringComparer.Ordinal);
 
-        Assert.Equal(3, multiOwner.Count);
+        Assert.Equal(4, multiOwner.Count);
+        Assert.Equal([NativeComponent.Talk, NativeComponent.Selection], multiOwner["GoldSaucerTalk"]);
         Assert.Equal([NativeComponent.Selection, NativeComponent.Menus], multiOwner["CustomTalk"]);
         Assert.Equal([NativeComponent.Selection, NativeComponent.Menus], multiOwner["Addon"]);
         Assert.Equal([NativeComponent.BattleTalk, NativeComponent.ChatBubbles], multiOwner["NpcYell"]);
@@ -717,7 +750,7 @@ public class NativeTalkPageCoverageTests
             .OrderBy(static root => root, StringComparer.Ordinal)
             .ToArray();
 
-        string[] expectedDialogueRoots = ["cut_scene", "dungeon", "opening", "quest", "story"];
+        string[] expectedDialogueRoots = ["cut_scene", "dungeon", "opening", "quest", "raid", "story", "warp"];
         Assert.Equal(expectedDialogueRoots, enabledRoots);
         Assert.All(scriptRules, rule => Assert.Contains(NativeComponent.Talk, rule.Components));
     }

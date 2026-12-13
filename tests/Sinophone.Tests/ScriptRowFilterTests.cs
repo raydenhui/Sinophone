@@ -732,7 +732,7 @@ public class ScriptRowFilterTests : IDisposable
         var manifest = new ActivePageManifest
         {
             Key = "talk-only",
-            FormatVersion = 15,
+            FormatVersion = 16,
             Sheets = 1,
             Pages = 1,
             Components = ["Talk"],
@@ -742,7 +742,7 @@ public class ScriptRowFilterTests : IDisposable
             },
         };
         Assert.True(pool.SaveManifest("talk-only", manifest));
-        Assert.True(pool.TryLoadManifest("talk-only", 15, out _, out var talkRoutes));
+        Assert.True(pool.TryLoadManifest("talk-only", 16, out _, out var talkRoutes));
         Assert.Equal([2], File.ReadAllBytes(talkRoutes[gamePath]));
 
         // Switching the same game path to another filter bucket produces a changed sheet for live RingBuffer flush.
@@ -754,11 +754,11 @@ public class ScriptRowFilterTests : IDisposable
         Assert.Equal(["quest/000/Example_00001"], changedSheets);
 
         // Empty-filter cached entry round-trips cleanly in pool.json.
-        var index = new PoolIndex { FormatVersion = 15 };
+        var index = new PoolIndex { FormatVersion = 16 };
         index.Sheets[NativePagePool.EntryKey(ScriptRowClassifier.BucketFor(ScriptRowFilter.Selection), "quest/000/NoChoices_00001")] =
             new PoolSheetEntry { Pages = [], Changed = false };
         Assert.True(pool.SaveIndex(index));
-        var reloaded = pool.LoadIndex(15);
+        var reloaded = pool.LoadIndex(16);
         var emptyEntry = Assert.Contains("f_4:quest/000/NoChoices_00001", reloaded.Sheets);
         Assert.Empty(emptyEntry.Pages);
         Assert.False(emptyEntry.Changed);
@@ -947,13 +947,13 @@ public class ScriptRowFilterTests : IDisposable
             var manifest = new ActivePageManifest
             {
                 Key = configKey,
-                FormatVersion = 15,
+                FormatVersion = 16,
                 Sheets = manifestRoutes.Count,
                 Pages = manifestRoutes.Count,
                 Routes = manifestRoutes,
             };
             Assert.True(pool.SaveManifest(configKey, manifest));
-            Assert.True(pool.TryLoadManifest(configKey, 15, out _, out var resolvedRoutes));
+            Assert.True(pool.TryLoadManifest(configKey, 16, out _, out var resolvedRoutes));
             resolver.Update(resolvedRoutes);
             return resolvedRoutes;
         }
@@ -1016,8 +1016,549 @@ public class ScriptRowFilterTests : IDisposable
     }
 
     // -------------------------------------------------------------------------
+    // 9. ChoiceColumns row filtering (GoldSaucerTalk) & mixed Talk scripts
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void FilterChoiceRows_SeparatesDialogueAndSelectionRowsAndPreservesMacrosAndFixedBytes()
+    {
+        var enMacro = NativeTestData.MacroBytes("Early again, <if(gnum4,madam,sir)>?");
+        var zhMacro = NativeTestData.MacroBytes("來早了嗎，<if(gnum4,小姐,先生)>？");
+        var choiceEnMacro = NativeTestData.MacroBytes("Try <if(gnum4,hers,his)> luck.");
+        var choiceZhMacro = NativeTestData.MacroBytes("試試<if(gnum4,她,他)>的運氣。");
+
+        var (schema, live, raw) = BuildChoiceSheet(enMacro, zhMacro, choiceEnMacro, choiceZhMacro);
+        var page = new ExhPage(100, 5);
+
+        Assert.True(ExdPageBuilder.HasMatchingChoiceRow(live, schema, ScriptRowFilter.Dialogue));
+        Assert.True(ExdPageBuilder.HasMatchingChoiceRow(live, schema, ScriptRowFilter.Selection));
+        Assert.True(ExdPageBuilder.HasMatchingChoiceRow(live, schema, ScriptRowFilter.All));
+        Assert.False(ExdPageBuilder.HasMatchingChoiceRow(live, schema, ScriptRowFilter.None));
+
+        // Dialogue-only EXD has no Selection match; Selection-only EXD has no Dialogue match.
+        var dialogueOnlyExd = NativeTestData.BuildExd(
+        [
+            (100u, BuildChoicePayload(0x100u), 0),
+            (101u, BuildChoiceStringPayload(0x101u, "Pure dialogue line."), 0),
+        ]);
+        Assert.True(ExdPageBuilder.HasMatchingChoiceRow(dialogueOnlyExd, schema, ScriptRowFilter.Dialogue));
+        Assert.False(ExdPageBuilder.HasMatchingChoiceRow(dialogueOnlyExd, schema, ScriptRowFilter.Selection));
+
+        var selectionOnlyExd = NativeTestData.BuildExd(
+        [
+            (100u, BuildChoicePayload(0x100u), 0),
+            (103u, BuildChoiceStringPayload(0x103u, "Buy?", "Yes", "No"), 0),
+        ]);
+        Assert.False(ExdPageBuilder.HasMatchingChoiceRow(selectionOnlyExd, schema, ScriptRowFilter.Dialogue));
+        Assert.True(ExdPageBuilder.HasMatchingChoiceRow(selectionOnlyExd, schema, ScriptRowFilter.Selection));
+
+        // 1. Dialogue filter: translates only pure Dialogue rows (101, 102); keeps Selection rows (103, 104) English.
+        var dialogueResult = ExdPageBuilder.FilterChoiceRows(raw, live, schema, ScriptRowFilter.Dialogue, page);
+        Assert.Null(dialogueResult.Error);
+        Assert.True(dialogueResult.Changed);
+        Assert.Equal("", NativeTestData.ReadString(dialogueResult.Data, 100, ChoiceFixedSize, 0));
+        Assert.Equal("你太早來了吧。", NativeTestData.ReadString(dialogueResult.Data, 101, ChoiceFixedSize, 0));
+        Assert.Equal("", NativeTestData.ReadString(dialogueResult.Data, 101, ChoiceFixedSize, 4));
+        Assert.Equal(zhMacro, ReadRawCellBytes(dialogueResult.Data, 102, ChoiceFixedSize, 0));
+        Assert.Equal("Buy a Jumbo Cactpot ticket?", NativeTestData.ReadString(dialogueResult.Data, 103, ChoiceFixedSize, 0));
+        Assert.Equal("Buy", NativeTestData.ReadString(dialogueResult.Data, 103, ChoiceFixedSize, 4));
+        Assert.Equal("Cancel", NativeTestData.ReadString(dialogueResult.Data, 103, ChoiceFixedSize, 8));
+        Assert.Equal("Pick a line.", NativeTestData.ReadString(dialogueResult.Data, 104, ChoiceFixedSize, 0));
+        Assert.Equal(choiceEnMacro, ReadRawCellBytes(dialogueResult.Data, 104, ChoiceFixedSize, 4));
+        Assert.Equal("Exit", NativeTestData.ReadString(dialogueResult.Data, 104, ChoiceFixedSize, 40));
+
+        // Fixed non-string bytes remain untouched on every row.
+        var parsedDialogue = ExdFile.Parse(dialogueResult.Data);
+        for (var i = 0; i < 5; i++)
+            Assert.Equal((uint)(0x100 + i), BinaryPrimitives.ReadUInt32BigEndian(parsedDialogue.Rows[i].Payload.AsSpan(44, 4)));
+
+        // 2. Selection filter: translates Selection prompts and choice columns (103, 104); keeps Dialogue rows (101, 102) English.
+        var selectionResult = ExdPageBuilder.FilterChoiceRows(raw, live, schema, ScriptRowFilter.Selection, page);
+        Assert.Null(selectionResult.Error);
+        Assert.True(selectionResult.Changed);
+        Assert.Equal("You are early for the drawing.", NativeTestData.ReadString(selectionResult.Data, 101, ChoiceFixedSize, 0));
+        Assert.Equal(enMacro, ReadRawCellBytes(selectionResult.Data, 102, ChoiceFixedSize, 0));
+        Assert.Equal("要購買仙人仙彩嗎？", NativeTestData.ReadString(selectionResult.Data, 103, ChoiceFixedSize, 0));
+        Assert.Equal("購買", NativeTestData.ReadString(selectionResult.Data, 103, ChoiceFixedSize, 4));
+        Assert.Equal("取消", NativeTestData.ReadString(selectionResult.Data, 103, ChoiceFixedSize, 8));
+        Assert.Equal("選擇一條。", NativeTestData.ReadString(selectionResult.Data, 104, ChoiceFixedSize, 0));
+        Assert.Equal(choiceZhMacro, ReadRawCellBytes(selectionResult.Data, 104, ChoiceFixedSize, 4));
+        Assert.Equal("離開", NativeTestData.ReadString(selectionResult.Data, 104, ChoiceFixedSize, 40));
+
+        // 3. All filter delegates to FillEmptyCells (returns raw directly when no cell is empty); None keeps live bytes.
+        var allResult = ExdPageBuilder.FilterChoiceRows(raw, live, schema, ScriptRowFilter.All, page);
+        Assert.Null(allResult.Error);
+        Assert.False(allResult.Changed);
+        Assert.Equal("你太早來了吧。", NativeTestData.ReadString(allResult.Data, 101, ChoiceFixedSize, 0));
+        Assert.Equal("要購買仙人仙彩嗎？", NativeTestData.ReadString(allResult.Data, 103, ChoiceFixedSize, 0));
+        Assert.Equal("購買", NativeTestData.ReadString(allResult.Data, 103, ChoiceFixedSize, 4));
+
+        var noneResult = ExdPageBuilder.FilterChoiceRows(raw, live, schema, ScriptRowFilter.None, page);
+        Assert.Null(noneResult.Error);
+        Assert.False(noneResult.Changed);
+        Assert.Equal(live, noneResult.Data);
+    }
+
+    [Fact]
+    public void FilterChoiceRows_FailsClosedOnSingleColumnCorruptBytesAndPageMismatch()
+    {
+        var oneColSchema = ExhSchema.Parse(NativeTestData.BuildExh(4, [0], [(0, 1)], 1));
+        var oneColLive = NativeTestData.BuildExd([(0u, NativeTestData.BuildPayload(4, [0], "Hello"), 0)]);
+        var oneColRaw = NativeTestData.BuildExd([(0u, NativeTestData.BuildPayload(4, [0], "你好"), 0)]);
+
+        Assert.False(ExdPageBuilder.HasMatchingChoiceRow(oneColLive, oneColSchema, ScriptRowFilter.Dialogue));
+        var oneColResult = ExdPageBuilder.FilterChoiceRows(
+            oneColRaw, oneColLive, oneColSchema, ScriptRowFilter.Dialogue, new ExhPage(0, 1));
+        Assert.NotNull(oneColResult.Error);
+        Assert.Contains("at least two string columns", oneColResult.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(oneColLive, oneColResult.Data);
+
+        var (schema, live, raw) = BuildChoiceSheet();
+        byte[] corrupt = [1, 2, 3, 4];
+        Assert.False(ExdPageBuilder.HasMatchingChoiceRow(corrupt, schema, ScriptRowFilter.Dialogue));
+        var corruptResult = ExdPageBuilder.FilterChoiceRows(raw, corrupt, schema, ScriptRowFilter.Dialogue);
+        Assert.NotNull(corruptResult.Error);
+        Assert.Equal(corrupt, corruptResult.Data);
+
+        var mismatchResult = ExdPageBuilder.FilterChoiceRows(
+            raw, live, schema, ScriptRowFilter.Dialogue, new ExhPage(999, 5));
+        Assert.NotNull(mismatchResult.Error);
+        Assert.Equal(live, mismatchResult.Data);
+    }
+
+    [Fact]
+    public void PatchFromRawStrings_ChoiceColumns_PatchesSlot0ByRowIdWithFallbackAndConversion()
+    {
+        var (schema, live, _) = BuildChoiceSheet();
+
+        var primaryStrings = NativeTestData.BuildRawStrings(new Dictionary<uint, string[]>
+        {
+            // Row 101 has no primary translation (matches live or empty); fallback fills it.
+            [102] = ["简体提示"],
+            [103] = ["要购买吗？", "购买", "取消"],
+        });
+        var fallbackStrings = NativeTestData.BuildRawStrings(new Dictionary<uint, string[]>
+        {
+            [101] = ["你来早了。"],
+            [104] = ["选一个", "简体选项", "", "", "", "", "", "", "", "", "退出"],
+        });
+
+        static string Convert(string s)
+            => s.Replace("简", "簡").Replace("体", "體").Replace("来", "來")
+                .Replace("购", "購").Replace("买", "買").Replace("吗", "嗎")
+                .Replace("选", "選").Replace("个", "個").Replace("项", "項");
+
+        var dialoguePatched = ExdPageBuilder.PatchFromRawStrings(
+            live,
+            schema,
+            primaryStrings,
+            fallbackStrings,
+            convertFallback: Convert,
+            convertOutput: Convert,
+            scriptRowFilter: ScriptRowFilter.Dialogue,
+            rowFilterMode: RowFilterMode.ChoiceColumns);
+
+        Assert.Null(dialoguePatched.Error);
+        Assert.True(dialoguePatched.Changed);
+        Assert.Equal("你來早了。", NativeTestData.ReadString(dialoguePatched.Data, 101, ChoiceFixedSize, 0));
+        Assert.Equal("簡體提示", NativeTestData.ReadString(dialoguePatched.Data, 102, ChoiceFixedSize, 0));
+        // Selection rows stayed English
+        Assert.Equal("Buy a Jumbo Cactpot ticket?", NativeTestData.ReadString(dialoguePatched.Data, 103, ChoiceFixedSize, 0));
+        Assert.Equal("Buy", NativeTestData.ReadString(dialoguePatched.Data, 103, ChoiceFixedSize, 4));
+        Assert.Equal("Pick a line.", NativeTestData.ReadString(dialoguePatched.Data, 104, ChoiceFixedSize, 0));
+        Assert.Equal("Exit", NativeTestData.ReadString(dialoguePatched.Data, 104, ChoiceFixedSize, 40));
+
+        var selectionPatched = ExdPageBuilder.PatchFromRawStrings(
+            live,
+            schema,
+            primaryStrings,
+            fallbackStrings,
+            convertFallback: Convert,
+            convertOutput: Convert,
+            scriptRowFilter: ScriptRowFilter.Selection,
+            rowFilterMode: RowFilterMode.ChoiceColumns);
+
+        Assert.Null(selectionPatched.Error);
+        Assert.True(selectionPatched.Changed);
+        // Dialogue rows stayed English
+        Assert.Equal("You are early for the drawing.", NativeTestData.ReadString(selectionPatched.Data, 101, ChoiceFixedSize, 0));
+        // Selection rows patched slot 0 AND choice slots
+        Assert.Equal("要購買嗎？", NativeTestData.ReadString(selectionPatched.Data, 103, ChoiceFixedSize, 0));
+        Assert.Equal("購買", NativeTestData.ReadString(selectionPatched.Data, 103, ChoiceFixedSize, 4));
+        Assert.Equal("取消", NativeTestData.ReadString(selectionPatched.Data, 103, ChoiceFixedSize, 8));
+        Assert.Equal("選一個", NativeTestData.ReadString(selectionPatched.Data, 104, ChoiceFixedSize, 0));
+        Assert.Equal("簡體選項", NativeTestData.ReadString(selectionPatched.Data, 104, ChoiceFixedSize, 4));
+        Assert.Equal("退出", NativeTestData.ReadString(selectionPatched.Data, 104, ChoiceFixedSize, 40));
+
+        // Fail closed on <2 string columns
+        var oneColSchema = ExhSchema.Parse(NativeTestData.BuildExh(4, [0], [(0, 1)], 1));
+        var oneColLive = NativeTestData.BuildExd([(0u, NativeTestData.BuildPayload(4, [0], "Hello"), 0)]);
+        var oneColRaw = NativeTestData.BuildRawStrings(new Dictionary<uint, string[]> { [0] = ["你好"] });
+        var failClosed = ExdPageBuilder.PatchFromRawStrings(
+            oneColLive,
+            oneColSchema,
+            oneColRaw,
+            null,
+            scriptRowFilter: ScriptRowFilter.Dialogue,
+            rowFilterMode: RowFilterMode.ChoiceColumns);
+        Assert.NotNull(failClosed.Error);
+        Assert.Contains("Choice row filtering requires", failClosed.Error, StringComparison.Ordinal);
+        Assert.Equal(oneColLive, failClosed.Data);
+    }
+
+    [Fact]
+    public void BuildRawPage_ChoiceColumns_RespectsDialogueAndSelectionAndFailsWithoutLivePage()
+    {
+        var (schema, live, _) = BuildChoiceSheet();
+        var page = new ExhPage(100, 5);
+
+        var primary = NativeTestData.BuildExd(
+        [
+            (100u, BuildChoicePayload(0x100u), 0),
+            (101u, BuildChoiceStringPayload(0x101u, "Untranslated"), 0),
+            (102u, BuildChoiceStringPayload(0x102u, "简体对话"), 0),
+            (103u, BuildChoiceStringPayload(0x103u, "要购买吗？", "购买", "取消"), 0),
+            (104u, BuildChoicePayload(0x104u), 0),
+        ]);
+        var fallback = NativeTestData.BuildExd(
+        [
+            (100u, BuildChoicePayload(0x100u), 0),
+            (101u, BuildChoiceStringPayload(0x101u, "你来早了。"), 0),
+            (102u, BuildChoiceStringPayload(0x102u, "对话"), 0),
+            (103u, BuildChoiceStringPayload(0x103u, "要买吗？", "买", "取消"), 0),
+            (104u, BuildChoiceStringPayload(0x104u, "选一条", "选项一", "", "", "", "", "", "", "", "", "退出"), 0),
+        ]);
+
+        static string Convert(string s)
+            => s.Replace("简", "簡").Replace("体", "體").Replace("对", "對").Replace("话", "話")
+                .Replace("来", "來").Replace("购", "購").Replace("买", "買").Replace("吗", "嗎")
+                .Replace("选", "選").Replace("条", "條").Replace("项", "項");
+
+        var skipped = new List<string>();
+        var dialogueOutcome = NativePageService.BuildRawPage(
+            "exd/GoldSaucerTalk_100_en.exd",
+            schema,
+            page,
+            primary,
+            fallback,
+            live,
+            Convert,
+            Convert,
+            bilingualSlots: null,
+            rowFilter: ScriptRowFilter.Dialogue,
+            skipped,
+            rowFilterMode: RowFilterMode.ChoiceColumns);
+
+        Assert.False(dialogueOutcome.Failed);
+        Assert.True(dialogueOutcome.Changed);
+        Assert.Empty(skipped);
+        Assert.Equal("你來早了。", NativeTestData.ReadString(dialogueOutcome.Data, 101, ChoiceFixedSize, 0));
+        Assert.Equal("簡體對話", NativeTestData.ReadString(dialogueOutcome.Data, 102, ChoiceFixedSize, 0));
+        Assert.Equal("Buy a Jumbo Cactpot ticket?", NativeTestData.ReadString(dialogueOutcome.Data, 103, ChoiceFixedSize, 0));
+        Assert.Equal("Buy", NativeTestData.ReadString(dialogueOutcome.Data, 103, ChoiceFixedSize, 4));
+
+        var selectionOutcome = NativePageService.BuildRawPage(
+            "exd/GoldSaucerTalk_100_en.exd",
+            schema,
+            page,
+            primary,
+            fallback,
+            live,
+            Convert,
+            Convert,
+            bilingualSlots: null,
+            rowFilter: ScriptRowFilter.Selection,
+            skipped,
+            rowFilterMode: RowFilterMode.ChoiceColumns);
+
+        Assert.False(selectionOutcome.Failed);
+        Assert.True(selectionOutcome.Changed);
+        Assert.Equal("You are early for the drawing.", NativeTestData.ReadString(selectionOutcome.Data, 101, ChoiceFixedSize, 0));
+        Assert.Equal("要購買嗎？", NativeTestData.ReadString(selectionOutcome.Data, 103, ChoiceFixedSize, 0));
+        Assert.Equal("購買", NativeTestData.ReadString(selectionOutcome.Data, 103, ChoiceFixedSize, 4));
+        Assert.Equal("選一條", NativeTestData.ReadString(selectionOutcome.Data, 104, ChoiceFixedSize, 0));
+
+        // When no Dialogue rows change, Changed is false without writing live Selection diffs.
+        var unchangedOutcome = NativePageService.BuildRawPage(
+            "exd/GoldSaucerTalk_100_en.exd",
+            schema,
+            page,
+            live,
+            fallbackRawBytes: null,
+            live,
+            static s => s,
+            convertOutput: null,
+            bilingualSlots: null,
+            rowFilter: ScriptRowFilter.Dialogue,
+            skipped,
+            rowFilterMode: RowFilterMode.ChoiceColumns);
+        Assert.False(unchangedOutcome.Failed);
+        Assert.False(unchangedOutcome.Changed);
+
+        // Missing live gameBytes fails closed for ChoiceColumns.
+        var missingSkipped = new List<string>();
+        var missingOutcome = NativePageService.BuildRawPage(
+            "exd/GoldSaucerTalk_100_en.exd",
+            schema,
+            page,
+            primary,
+            fallback,
+            gameBytes: null,
+            static s => s,
+            convertOutput: null,
+            bilingualSlots: null,
+            rowFilter: ScriptRowFilter.Dialogue,
+            missingSkipped,
+            rowFilterMode: RowFilterMode.ChoiceColumns);
+        Assert.True(missingOutcome.Failed);
+        Assert.Single(missingSkipped);
+        Assert.Contains("live page missing", missingSkipped[0]);
+    }
+
+    [Fact]
+    public void GoldSaucerTalkAndMixedScripts_EffectiveRulesAndRowFiltersBehaveSafely()
+    {
+        static Configuration Only(params TranslationSurface[] surfaces)
+        {
+            var cfg = new Configuration { Enabled = true, NativeUiEnabled = true };
+            foreach (var surface in Enum.GetValues<TranslationSurface>())
+                cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+            foreach (var surface in surfaces)
+                cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.NativePage;
+            return cfg;
+        }
+
+        static NativeSheetRule GoldSaucerRule(Configuration cfg)
+            => Assert.Single(
+                NativeUiPolicy.EnabledRules(cfg),
+                rule => string.Equals(rule.Sheet, "GoldSaucerTalk", StringComparison.Ordinal));
+
+        var talkRule = GoldSaucerRule(Only(TranslationSurface.Talk));
+        Assert.Equal(ScriptRowFilter.Dialogue, talkRule.RowFilter);
+        Assert.Equal(RowFilterMode.ChoiceColumns, talkRule.FilterMode);
+
+        var selectionRule = GoldSaucerRule(Only(TranslationSurface.Selection));
+        Assert.Equal(ScriptRowFilter.Selection, selectionRule.RowFilter);
+        Assert.Equal(RowFilterMode.ChoiceColumns, selectionRule.FilterMode);
+
+        var bothRule = GoldSaucerRule(Only(TranslationSurface.Talk, TranslationSurface.Selection));
+        Assert.Equal(ScriptRowFilter.All, bothRule.RowFilter);
+        Assert.Equal(RowFilterMode.None, bothRule.FilterMode);
+
+        var fullChinese = new Configuration { Enabled = true };
+        ComponentPresets.Apply(fullChinese, ComponentPreset.FullChinese);
+        var fullRule = GoldSaucerRule(fullChinese);
+        Assert.Equal(ScriptRowFilter.All, fullRule.RowFilter);
+        Assert.Equal(RowFilterMode.None, fullRule.FilterMode);
+
+        var pageAll = new Configuration { Enabled = true, NativeUiEnabled = false, PageAllSheets = true };
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+            pageAll.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+        var pageAllRule = GoldSaucerRule(pageAll);
+        Assert.Equal(ScriptRowFilter.All, pageAllRule.RowFilter);
+        Assert.Equal(RowFilterMode.None, pageAllRule.FilterMode);
+
+        // warp/
+        Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "warp/000/Warp_00001"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "warp/000/Warp_00001"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "warp/000/Warp_00001"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "warp/000/Warp_00001"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Map), "warp/000/Warp_00001"));
+
+        // raid/
+        Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "raid/000/Raid_00001"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "raid/000/Raid_00001"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Duties), "raid/000/Raid_00001"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), "raid/000/Raid_00001"));
+
+        // transport/ChocoboTaxiStand vs transport/Aetheryte
+        Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "transport/ChocoboTaxiStand"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "transport/ChocoboTaxiStand"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "transport/ChocoboTaxiStand"));
+        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "transport/ChocoboTaxiStand"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Menus), "transport/ChocoboTaxiStand"));
+
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "transport/Aetheryte"));
+    }
+
+    [Fact]
+    public void EndToEnd_GoldSaucerTalkRouteSwap_ServesDialogueSelectionAndAllInIsolatedBuckets()
+    {
+        var (schema, live, raw) = BuildChoiceSheet();
+        var pool = new NativePagePool(Path.Combine(_tempRoot, "goldsaucer-pool"));
+        var resolver = new GameFileRedirectResolver();
+        const string gamePath = "exd/GoldSaucerTalk_100_en.exd";
+
+        static Configuration ConfigWith(params TranslationSurface[] surfaces)
+        {
+            var cfg = new Configuration { Enabled = true, NativeUiEnabled = true };
+            foreach (var surface in Enum.GetValues<TranslationSurface>())
+                cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+            foreach (var surface in surfaces)
+                cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.NativePage;
+            return cfg;
+        }
+
+        Dictionary<string, string> PrepareGoldSaucer(string key, Configuration cfg)
+        {
+            var rule = Assert.Single(
+                NativeUiPolicy.EnabledRules(cfg),
+                r => string.Equals(r.Sheet, "GoldSaucerTalk", StringComparison.Ordinal));
+            var bucket = ScriptRowClassifier.BucketFor(rule.RowFilter);
+            var skipped = new List<string>();
+
+            Assert.True(rule.RowFilter == ScriptRowFilter.All || ExdPageBuilder.HasMatchingChoiceRow(live, schema, rule.RowFilter));
+
+            var outcome = NativePageService.BuildRawPage(
+                gamePath,
+                schema,
+                schema.Pages[0],
+                raw,
+                null,
+                live,
+                static s => s,
+                null,
+                null,
+                rule.RowFilter,
+                skipped,
+                rule.FilterMode);
+
+            Assert.False(outcome.Failed);
+            Assert.True(outcome.Changed);
+            Assert.Empty(skipped);
+            Assert.True(pool.CacheFor(bucket).Write(gamePath, outcome.Data));
+
+            var manifest = new ActivePageManifest
+            {
+                Key = key,
+                FormatVersion = 16,
+                Sheets = 1,
+                Pages = 1,
+                Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [gamePath] = NativePagePool.RelativePoolPath(bucket, gamePath),
+                },
+            };
+            Assert.True(pool.SaveManifest(key, manifest));
+            Assert.True(pool.TryLoadManifest(key, 16, out _, out var resolvedRoutes));
+            resolver.Update(resolvedRoutes);
+            return resolvedRoutes;
+        }
+
+        var talkRoutes = PrepareGoldSaucer("talk-only", ConfigWith(TranslationSurface.Talk));
+        var talkPath = resolver.Resolve(gamePath);
+        Assert.NotNull(talkPath);
+        Assert.Contains($"{Path.DirectorySeparatorChar}f_1{Path.DirectorySeparatorChar}", talkPath, StringComparison.Ordinal);
+        var talkBytes = File.ReadAllBytes(talkPath);
+        Assert.Equal("你太早來了吧。", NativeTestData.ReadString(talkBytes, 101, ChoiceFixedSize, 0));
+        Assert.Equal("Buy a Jumbo Cactpot ticket?", NativeTestData.ReadString(talkBytes, 103, ChoiceFixedSize, 0));
+        Assert.Equal("Buy", NativeTestData.ReadString(talkBytes, 103, ChoiceFixedSize, 4));
+
+        var selRoutes = PrepareGoldSaucer("sel-only", ConfigWith(TranslationSurface.Selection));
+        var selPath = resolver.Resolve(gamePath);
+        Assert.NotNull(selPath);
+        Assert.Contains($"{Path.DirectorySeparatorChar}f_4{Path.DirectorySeparatorChar}", selPath, StringComparison.Ordinal);
+        var selBytes = File.ReadAllBytes(selPath);
+        Assert.Equal("You are early for the drawing.", NativeTestData.ReadString(selBytes, 101, ChoiceFixedSize, 0));
+        Assert.Equal("要購買仙人仙彩嗎？", NativeTestData.ReadString(selBytes, 103, ChoiceFixedSize, 0));
+        Assert.Equal("購買", NativeTestData.ReadString(selBytes, 103, ChoiceFixedSize, 4));
+
+        var bothRoutes = PrepareGoldSaucer("both", ConfigWith(TranslationSurface.Talk, TranslationSurface.Selection));
+        var bothPath = resolver.Resolve(gamePath);
+        Assert.NotNull(bothPath);
+        Assert.Contains($"{Path.DirectorySeparatorChar}z{Path.DirectorySeparatorChar}", bothPath, StringComparison.Ordinal);
+        var bothBytes = File.ReadAllBytes(bothPath);
+        Assert.Equal("你太早來了吧。", NativeTestData.ReadString(bothBytes, 101, ChoiceFixedSize, 0));
+        Assert.Equal("要購買仙人仙彩嗎？", NativeTestData.ReadString(bothBytes, 103, ChoiceFixedSize, 0));
+        Assert.Equal("購買", NativeTestData.ReadString(bothBytes, 103, ChoiceFixedSize, 4));
+
+        Assert.Equal(["GoldSaucerTalk"], ExdCacheFlushPolicy.ComputeChangedSheets(talkRoutes, selRoutes));
+        Assert.Equal(["GoldSaucerTalk"], ExdCacheFlushPolicy.ComputeChangedSheets(selRoutes, bothRoutes));
+        Assert.NotEqual(talkPath, selPath);
+        Assert.NotEqual(selPath, bothPath);
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private static readonly int[] ChoiceSheetOffsets = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40];
+    private const int ChoiceFixedSize = 48;
+
+    private static (ExhSchema Schema, byte[] Live, byte[] Raw) BuildChoiceSheet(
+        byte[]? liveDialogueMacro = null,
+        byte[]? rawDialogueMacro = null,
+        byte[]? liveChoiceMacro = null,
+        byte[]? rawChoiceMacro = null)
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(ChoiceFixedSize, ChoiceSheetOffsets, [(100, 5)], 1));
+
+        var live = NativeTestData.BuildExd(
+        [
+            (100u, BuildChoicePayload(0x100u), 0),
+            (101u, BuildChoiceStringPayload(0x101u, "You are early for the drawing."), 0),
+            (102u, liveDialogueMacro is null
+                ? BuildChoiceStringPayload(0x102u, "Please wait a moment.")
+                : BuildChoicePayload(0x102u, liveDialogueMacro), 0),
+            (103u, BuildChoiceStringPayload(0x103u, "Buy a Jumbo Cactpot ticket?", "Buy", "Cancel"), 0),
+            (104u, BuildChoicePayload(
+                0x104u,
+                Encoding.UTF8.GetBytes("Pick a line."),
+                liveChoiceMacro ?? Encoding.UTF8.GetBytes("Choice 1"),
+                [], [], [], [], [], [], [], [],
+                Encoding.UTF8.GetBytes("Exit")), 0),
+        ]);
+
+        var raw = NativeTestData.BuildExd(
+        [
+            (100u, BuildChoicePayload(0x100u), 0),
+            (101u, BuildChoiceStringPayload(0x101u, "你太早來了吧。"), 0),
+            (102u, rawDialogueMacro is null
+                ? BuildChoiceStringPayload(0x102u, "請稍候。")
+                : BuildChoicePayload(0x102u, rawDialogueMacro), 0),
+            (103u, BuildChoiceStringPayload(0x103u, "要購買仙人仙彩嗎？", "購買", "取消"), 0),
+            (104u, BuildChoicePayload(
+                0x104u,
+                Encoding.UTF8.GetBytes("選擇一條。"),
+                rawChoiceMacro ?? Encoding.UTF8.GetBytes("選項一"),
+                [], [], [], [], [], [], [], [],
+                Encoding.UTF8.GetBytes("離開")), 0),
+        ]);
+
+        return (schema, live, raw);
+    }
+
+    private static byte[] BuildChoiceStringPayload(uint tag, string message, params string[] choices)
+    {
+        var cells = new byte[1 + choices.Length][];
+        cells[0] = Encoding.UTF8.GetBytes(message);
+        for (var i = 0; i < choices.Length; i++)
+            cells[i + 1] = Encoding.UTF8.GetBytes(choices[i]);
+
+        return BuildChoicePayload(tag, cells);
+    }
+
+    private static byte[] BuildChoicePayload(uint tag, params byte[][] cells)
+    {
+        var pool = new List<byte>();
+        var fixedPart = new byte[ChoiceFixedSize];
+        for (var i = 0; i < ChoiceSheetOffsets.Length; i++)
+        {
+            var cell = i < cells.Length ? cells[i] : [];
+            BinaryPrimitives.WriteUInt32BigEndian(fixedPart.AsSpan(ChoiceSheetOffsets[i], 4), (uint)pool.Count);
+            pool.AddRange(cell);
+            pool.Add(0);
+        }
+
+        BinaryPrimitives.WriteUInt32BigEndian(fixedPart.AsSpan(44, 4), tag);
+        var payload = new byte[ChoiceFixedSize + pool.Count];
+        fixedPart.CopyTo(payload, 0);
+        pool.CopyTo(payload, ChoiceFixedSize);
+        return payload;
+    }
 
     private static byte[] BuildRowWithFixedTag(string key, string text, uint tag)
     {

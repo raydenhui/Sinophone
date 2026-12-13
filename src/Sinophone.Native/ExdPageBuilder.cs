@@ -416,6 +416,224 @@ public static class ExdPageBuilder
     }
 
     /// <summary>
+    /// Fast check for whether any single-row entry in a choice-capable sheet (such as
+    /// <c>GoldSaucerTalk</c>) belongs to a category enabled by <paramref name="allowedRows"/>.
+    /// </summary>
+    public static bool HasMatchingChoiceRow(
+        ReadOnlySpan<byte> gamePage,
+        ExhSchema schema,
+        ScriptRowFilter allowedRows)
+    {
+        if (allowedRows == ScriptRowFilter.None)
+            return false;
+
+        if (allowedRows == ScriptRowFilter.All)
+            return true;
+
+        if (schema.StringColumns.Length < 2)
+            return false;
+
+        try
+        {
+            var game = ExdFile.Parse(gamePage);
+            foreach (var row in game.Rows)
+            {
+                if (row.SubRowCount != 1 || row.Payload.Length < schema.FixedSize)
+                    continue;
+
+                var fixedPart = row.Payload.AsSpan(0, schema.FixedSize);
+                var pool = row.Payload.AsSpan(schema.FixedSize);
+                if ((ClassifyChoiceRow(fixedPart, pool, schema, row.Key) & allowedRows) != 0)
+                    return true;
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Builds a row-filtered page for a sheet whose rows hold dialogue in slot 0 and optional
+    /// selection choices in slots 1..N (such as <c>GoldSaucerTalk</c>). Rows with any non-empty
+    /// choice column are classified as <see cref="ScriptRowFilter.Selection"/>; rows with text only
+    /// in slot 0 are <see cref="ScriptRowFilter.Dialogue"/>. Matching rows take all string slots
+    /// (including slot 0) from <paramref name="rawPage"/> by row ID; non-matching rows keep the
+    /// live client bytes.
+    /// </summary>
+    public static NativePageBuildResult FilterChoiceRows(
+        ReadOnlySpan<byte> rawPage,
+        ReadOnlySpan<byte> gamePage,
+        ExhSchema schema,
+        ScriptRowFilter allowedRows,
+        ExhPage? expectedPage = null)
+    {
+        if (allowedRows == ScriptRowFilter.All)
+            return FillEmptyCells(rawPage, gamePage, schema, expectedPage);
+
+        byte[] liveOriginal = gamePage.ToArray();
+        if (allowedRows == ScriptRowFilter.None)
+            return new NativePageBuildResult { Data = liveOriginal };
+
+        if (schema.StringColumns.Length < 2)
+        {
+            return new NativePageBuildResult
+            {
+                Data = liveOriginal,
+                Error = "Choice row filtering requires at least two string columns.",
+            };
+        }
+
+        try
+        {
+            var raw = ExdFile.Parse(rawPage);
+            var game = ExdFile.Parse(liveOriginal);
+
+            var rawRowsById = new Dictionary<uint, ExdRow>(raw.Rows.Count);
+            foreach (var row in raw.Rows)
+                rawRowsById[row.Key] = row;
+
+            var rows = new List<ExdRow>(game.Rows.Count);
+            var patched = 0;
+            var kept = 0;
+            var added = 0;
+
+            foreach (var gameRow in game.Rows)
+            {
+                if (gameRow.SubRowCount != 1 || gameRow.Payload.Length < schema.FixedSize)
+                {
+                    rows.Add(gameRow);
+                    kept++;
+                    continue;
+                }
+
+                var gameFixed = gameRow.Payload.AsSpan(0, schema.FixedSize);
+                var gamePool = gameRow.Payload.AsSpan(schema.FixedSize);
+                var category = ClassifyChoiceRow(gameFixed, gamePool, schema, gameRow.Key);
+
+                if ((category & allowedRows) == 0)
+                {
+                    rows.Add(gameRow);
+                    kept++;
+                    continue;
+                }
+
+                if (!rawRowsById.TryGetValue(gameRow.Key, out var rawRow)
+                    || rawRow.SubRowCount != 1
+                    || rawRow.Payload.Length < schema.FixedSize)
+                {
+                    rows.Add(gameRow);
+                    added++;
+                    continue;
+                }
+
+                var mergedRow = MergeChoiceRow(gameRow, rawRow, schema, ref patched);
+                if (ReferenceEquals(mergedRow, gameRow))
+                    kept++;
+
+                rows.Add(mergedRow);
+            }
+
+            if (patched == 0)
+            {
+                return new NativePageBuildResult
+                {
+                    Data = liveOriginal,
+                    Changed = false,
+                    KeptCells = kept,
+                    AddedRows = added,
+                };
+            }
+
+            if (expectedPage is { } expected && !CarriesExpectedPage(rows, expected, game.Rows))
+            {
+                return new NativePageBuildResult
+                {
+                    Data = liveOriginal,
+                    Error =
+                        $"The filtered page does not hold the {expected.RowCount} row(s) expected at {expected.StartId}.",
+                };
+            }
+
+            var built = new ExdFile(rows).Build();
+            ExdFile.Parse(built);
+
+            return new NativePageBuildResult
+            {
+                Data = built,
+                Changed = true,
+                PatchedCells = patched,
+                KeptCells = kept,
+                AddedRows = added,
+            };
+        }
+        catch (Exception ex) when (ex is NativeFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+        {
+            return new NativePageBuildResult { Data = liveOriginal, Error = ex.Message };
+        }
+    }
+
+    private static ScriptRowFilter ClassifyChoiceRow(
+        ReadOnlySpan<byte> rowFixed,
+        ReadOnlySpan<byte> pool,
+        ExhSchema schema,
+        uint rowKey)
+    {
+        for (var slot = 1; slot < schema.StringColumns.Length; slot++)
+        {
+            if (!ReadPoolCell(rowFixed, pool, schema.StringColumns[slot].Offset, rowKey).IsEmpty)
+                return ScriptRowFilter.Selection;
+        }
+
+        return ReadPoolCell(rowFixed, pool, schema.StringColumns[0].Offset, rowKey).IsEmpty
+            ? ScriptRowFilter.None
+            : ScriptRowFilter.Dialogue;
+    }
+
+    private static ExdRow MergeChoiceRow(
+        ExdRow gameRow,
+        ExdRow rawRow,
+        ExhSchema schema,
+        ref int patched)
+    {
+        var fixedPart = gameRow.Payload.AsSpan(0, schema.FixedSize).ToArray();
+        var gamePool = gameRow.Payload.AsSpan(schema.FixedSize);
+        var rawFixed = rawRow.Payload.AsSpan(0, schema.FixedSize);
+        var rawPool = rawRow.Payload.AsSpan(schema.FixedSize);
+        var targetPool = new List<byte>(rawPool.Length);
+        var rowChanged = false;
+
+        for (var slot = 0; slot < schema.StringColumns.Length; slot++)
+        {
+            var column = schema.StringColumns[slot];
+            var gameCell = ReadPoolCell(fixedPart, gamePool, column.Offset, gameRow.Key);
+            var chosen = gameCell;
+
+            var rawCell = ReadPoolCell(rawFixed, rawPool, column.Offset, rawRow.Key);
+            if (!rawCell.IsEmpty && !rawCell.SequenceEqual(gameCell))
+            {
+                chosen = rawCell;
+                rowChanged = true;
+                patched++;
+            }
+
+            BigEndian.WriteUInt32(fixedPart, column.Offset, (uint)targetPool.Count);
+            targetPool.AddRange(chosen.ToArray());
+            targetPool.Add(0);
+        }
+
+        if (!rowChanged)
+            return gameRow;
+
+        var payload = new byte[fixedPart.Length + targetPool.Count];
+        fixedPart.CopyTo(payload, 0);
+        targetPool.CopyTo(payload, fixedPart.Length);
+        return new ExdRow(gameRow.Key, gameRow.SubRowCount, payload, ExdFile.PaddingFor(payload.Length));
+    }
+
+    /// <summary>
     /// Converts every literal UTF-8 text span in a raw fallback page (for example CN raw EXD when
     /// the user selected Traditional Chinese) while keeping every SeString macro untouched.
     /// </summary>
@@ -898,7 +1116,8 @@ public static class ExdPageBuilder
         IReadOnlySet<int>? allowedStringSlots = null,
         IReadOnlySet<int>? bilingualStringSlots = null,
         ScriptRowFilter scriptRowFilter = ScriptRowFilter.All,
-        bool matchByScriptKey = false)
+        bool matchByScriptKey = false,
+        RowFilterMode rowFilterMode = RowFilterMode.ScriptKey)
     {
         byte[] original = gamePage.ToArray();
         if (scriptRowFilter == ScriptRowFilter.None)
@@ -909,11 +1128,16 @@ public static class ExdPageBuilder
             return new NativePageBuildResult
             {
                 Data = original,
-                Error = "Script row filtering requires at least two string columns.",
+                Error = rowFilterMode == RowFilterMode.ChoiceColumns
+                    ? "Choice row filtering requires at least two string columns."
+                    : "Script row filtering requires at least two string columns.",
             };
         }
 
-        var useScriptKey = (matchByScriptKey || scriptRowFilter != ScriptRowFilter.All)
+        var isChoiceFilter = scriptRowFilter != ScriptRowFilter.All
+                             && rowFilterMode == RowFilterMode.ChoiceColumns;
+        var useScriptKey = !isChoiceFilter
+                           && (matchByScriptKey || scriptRowFilter != ScriptRowFilter.All)
                            && targetSchema.StringColumns.Length >= 2;
         var keyColIndex = useScriptKey ? targetSchema.StringColumns[0].Index : -1;
         Dictionary<string, Dictionary<int, byte[]>>? primaryByScriptKey = null;
@@ -944,7 +1168,17 @@ public static class ExdPageBuilder
                 var sourcePool = row.Payload.AsSpan(targetSchema.FixedSize);
 
                 ReadOnlySpan<byte> gameKeyBytes = default;
-                if (useScriptKey)
+                if (isChoiceFilter)
+                {
+                    var category = ClassifyChoiceRow(fixedPart, sourcePool, targetSchema, row.Key);
+                    if ((category & scriptRowFilter) == 0)
+                    {
+                        rows.Add(row);
+                        kept++;
+                        continue;
+                    }
+                }
+                else if (useScriptKey)
                 {
                     gameKeyBytes = ReadPoolCell(
                         fixedPart,

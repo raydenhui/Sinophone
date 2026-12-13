@@ -98,17 +98,25 @@ Rules:
 - **Bilingual sheets (`BuildBilingualFromRaw`)**: short name slots (`Name`, `Singular`, `PlaceName`)
   are combined with live game English strings into `中文 (English)` while preserving descriptions
   as Chinese only (`NativeUiPolicy.BilingualStringSlots`).
-- **Row-filtered script pages (`FilterScriptRows` / `ScriptRowClassifier`)**: shared story script
-  sheets (`quest/`, `story/`, `opening/`, and `cut_scene/`) store NPC dialogue, journal steps
-  (`_SEQ_`), objectives (`_TODO_`, `_DUMMYTODO_`, `_SAYTODO_`), in-quest/cutscene choices (`_Q1_`,
-  `_A1_`, `_CHOICE*`, `_YESNO*`, `_PROMPT_`), battle talk (`_BATTLETALK_`, `_QIB_`), and balloons
-  (`_BALLOON_`) in the same `.exd` file. When only a subset of those components is enabled,
+- **Row-filtered script pages (`FilterScriptRows` / `ScriptRowClassifier`)**: shared story and
+  mixed NPC/menu script sheets (`quest/`, `story/`, `opening/`, `cut_scene/`, `warp/`, `raid/`,
+  and `transport/ChocoboTaxiStand`) store NPC dialogue, journal steps (`_SEQ_`), objectives
+  (`_TODO_`, `_DUMMYTODO_`, `_SAYTODO_`), choices (`_Q1_`, `_A1_`, `_CHOICE*`, `_YESNO*`,
+  `_PROMPT_`), battle talk (`_BATTLETALK_`, `_QIB_`), and balloons (`_BALLOON_`) in the same
+  `.exd` file. When only a subset of those components is enabled,
   `NativeUiPolicy.ScriptRowFilterFor` computes a `ScriptRowFilter` mask, and
   `ExdPageBuilder.FilterScriptRows` (plus `PatchFromRawStrings` on cross-patch layouts) translates
   only rows whose column-0 script key matches that mask while keeping disallowed rows in live
   client bytes. Filtered pages live in their own deterministic pool bucket (`f_<hex>`); sheets
   with zero matching rows are skipped without writing files. When all row categories are enabled
   (or `PageAllSheets` is on), the sheet reuses the standard `z` bucket unchanged.
+- **Choice-column row filtering (`FilterChoiceRows` / `RowFilterMode.ChoiceColumns`)**:
+  `GoldSaucerTalk` stores NPC speech in slot 0 (`Message`) and optional selection choices in slots
+  `1..10`. When only `Talk` or only `Selection` is enabled in native-page mode, `FilterChoiceRows`
+  (and `PatchFromRawStrings` with `RowFilterMode.ChoiceColumns`) classifies each row by checking
+  slots `1..N`: rows with any non-empty choice belong to `Selection`, and rows with text only in
+  slot 0 belong to `Dialogue`. Unlike script sheets, all string slots of a matched row—including
+  slot 0—are translated by row ID.
 - **Cross-patch sheets (`PatchFromRawStrings`)**: when a newer game client adds or shifts columns,
   rows are matched by row ID and string slot index so translations remain usable without crashing.
 - A protected column is never touched (`NativeProtection`), and subrow sheets (`Variant != 1`) keep
@@ -216,16 +224,22 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
   technical paths.
 - Textual macros are converted through `NativeMacroText` and Lumina. The checked-in CN samples and
   real `DefaultTalk` macro rows encode and validate.
-- Shared story script pages under `quest/`, `story/`, `opening/`, and `cut_scene/` use row-level
-  filtering (`ScriptRowFilter` / `ScriptRowClassifier`) based on each row's column-0 script key so
-  Talk dialogue, Quests (`_SEQ_`, `_TODO_`), in-quest/cutscene Selection (`_Q1_`, `_A1_`,
-  `_CHOICE*`, `_YESNO*`, `_PROMPT_`), BattleTalk (`_BATTLETALK_`, `_QIB_`), and ChatBubbles
-  (`_BALLOON_`) can be enabled independently without leaking rows from disabled components.
-  `dungeon/` follows Talk and Duties, while menu and prompt script pages under `leve/`, `system/`,
-  `guild_order/`, `content/`, `raid/`, `custom/`, `shop/`, `transport/`, and `warp/` follow
-  Selection (and Menus, Map, or Duties where applicable) so turning Selection off keeps those menus
-  in English. The first string column of script pages is the text key and is always preserved from
-  the live game; only the remaining text columns are written.
+- Shared story and mixed NPC/menu script pages under `quest/`, `story/`, `opening/`, `cut_scene/`,
+  `warp/`, `raid/`, and `transport/ChocoboTaxiStand` use row-level filtering (`ScriptRowFilter` /
+  `ScriptRowClassifier`) based on each row's column-0 script key so Talk dialogue, Quests
+  (`_SEQ_`, `_TODO_`), choices (`_Q1_`, `_A1_`, `_CHOICE*`, `_YESNO*`, `_PROMPT_`), BattleTalk
+  (`_BATTLETALK_`, `_QIB_`), and ChatBubbles (`_BALLOON_`) can be enabled independently without
+  leaking rows from disabled components. `GoldSaucerTalk` uses choice-column row filtering
+  (`FilterChoiceRows`) for the same boundary between `Talk` and `Selection`. `dungeon/` follows
+  Talk and Duties, while pure menu and prompt script pages under `leve/`, `system/`,
+  `guild_order/`, `content/`, `custom/`, `shop/`, and the rest of `transport/` (such as
+  `Aetheryte*`) follow Selection (and Menus, Map, or Duties where applicable) so turning Selection
+  off keeps those menus in English. The first string column of script pages is the text key and is
+  always preserved from the live game; only the remaining text columns are written.
+- When `Talk` is in native-page mode (and `PageAllSheets` is off), `TalkHandler`'s `AtkValue` hook
+  checks `NeedsNativePageFallback`: if `AtkValue[0]` is still untranslated (for example from an
+  unpaged `custom/` or `content/` sheet or a choice-bearing prompt), it falls back to
+  `TranslationStore` lookup without registering the pair in `ChatLogRestorer`.
 - Gubal is detected and native pages stay off, so two `.exd` redirects do not fight.
 
 The alpha still has deliberate gaps:
