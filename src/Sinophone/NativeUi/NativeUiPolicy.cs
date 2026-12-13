@@ -34,7 +34,8 @@ public sealed record NativeSheetRule(
     bool Bilingual,
     int[]? BilingualStringSlots = null,
     ScriptRowFilter RowFilter = ScriptRowFilter.All,
-    RowFilterMode FilterMode = RowFilterMode.None)
+    RowFilterMode FilterMode = RowFilterMode.None,
+    int[]? AllowedStringSlots = null)
 {
     public bool IsEnabled(Configuration configuration)
         => Components.Any(component => NativeUiPolicy.IsComponentEnabled(configuration, component));
@@ -48,6 +49,11 @@ public sealed record NativeSheetRule(
     public IReadOnlySet<int>? BilingualSlotSet()
         => BilingualStringSlots is { Length: > 0 }
             ? new HashSet<int>(BilingualStringSlots)
+            : null;
+
+    public HashSet<int>? AllowedSlotSet()
+        => AllowedStringSlots is { Length: > 0 }
+            ? new HashSet<int>(AllowedStringSlots)
             : null;
 }
 
@@ -82,29 +88,20 @@ public static class NativeUiPolicy
     /// Bump when script-root ownership or row-level filtering changes so cached route manifests
     /// regenerate cleanly.
     /// </summary>
-    public const int ScriptPolicyVersion = 4;
+    public const int ScriptPolicyVersion = 5;
 
     private static readonly NativeSheetRule[] RuleList =
     [
         // Story & Dialogue: Talk
         new("DefaultTalk", [NativeComponent.Talk], false),
         new("GimmickTalk", [NativeComponent.Talk], false),
+        new("GimmickBill", [NativeComponent.Talk, NativeComponent.Quests], false),
         new("GuildleveAssignmentTalk", [NativeComponent.Talk], false),
         new("CraftLeveTalk", [NativeComponent.Talk], false),
-        new("MassivePcContentTextData", [NativeComponent.Talk], false),
         new("SnipeTalk", [NativeComponent.Talk], false),
-        new("WKSMissionText", [NativeComponent.Talk], false),
-        new("WKSText", [NativeComponent.Talk], false),
-        new("WKSEmergencyInfoText", [NativeComponent.Talk], false),
-        new("HWDDevLevelWebText", [NativeComponent.Talk], false),
-        new("InclusionShopWelcomText", [NativeComponent.Talk], false),
-        new("QuickChatTransient", [NativeComponent.Talk], false),
-        new("PublicContentTextData", [NativeComponent.Talk], false),
-        new("PartyContentTextData", [NativeComponent.Talk], false),
-        new("RideShootingTextData", [NativeComponent.Talk], false),
+        new("WKSText", [NativeComponent.Talk, NativeComponent.Duties], false),
         new("AnimaWeapon5SpiritTalkParam", [NativeComponent.Talk], false),
         new("AnimaWeaponFUITalkParam", [NativeComponent.Talk], false),
-        new("CSBonusTextData", [NativeComponent.Talk], false),
 
         // Story & Dialogue: Subtitles
         new("MovieSubtitle", [NativeComponent.Subtitles], false),
@@ -115,19 +112,22 @@ public static class NativeUiPolicy
         // Story & Dialogue: Selection
         new("Warp", [NativeComponent.Selection], false),
         new("WarpLogic", [NativeComponent.Selection], false),
-        new("CustomTalk", [NativeComponent.Selection, NativeComponent.Menus], false),
-        new("Addon", [NativeComponent.Selection, NativeComponent.Menus], false),
+        new("CustomTalk", [NativeComponent.Selection], false),
         new("PreHandler", [NativeComponent.Selection], false),
         new("PointMenu", [NativeComponent.Selection], false),
         new("PointMenuString", [NativeComponent.Selection], false),
         new("HalloweenNpcSelect", [NativeComponent.Selection], false),
         new("GimmickYesNo", [NativeComponent.Selection], false),
+        new("EventPathMove", [NativeComponent.Selection], false),
+        new("OpenContentCandidateName", [NativeComponent.Selection], false),
         new("GoldSaucerTalk", [NativeComponent.Talk, NativeComponent.Selection], false, FilterMode: RowFilterMode.ChoiceColumns),
+        new("FateEvent", [NativeComponent.Talk, NativeComponent.Selection], false, FilterMode: RowFilterMode.FateEventWidget),
 
         // Story & Dialogue: Battle talk & Chat bubbles
-        new("NpcYell", [NativeComponent.BattleTalk, NativeComponent.ChatBubbles], false),
-        new("InstanceContentTextData", [NativeComponent.BattleTalk], false),
-        new("ContentTalk", [NativeComponent.BattleTalk], false),
+        new("NpcYell", [NativeComponent.BattleTalk, NativeComponent.ChatBubbles], false, FilterMode: RowFilterMode.NpcYellOutput),
+        new("InstanceContentTextData", [NativeComponent.BattleTalk, NativeComponent.Duties], false),
+        new("MassivePcContentTextData", [NativeComponent.BattleTalk, NativeComponent.Duties], false),
+        new("ContentTalk", [NativeComponent.BattleTalk, NativeComponent.Talk], false),
         new("Balloon", [NativeComponent.ChatBubbles], false),
         new("ChatBubbleSampeTextList", [NativeComponent.ChatBubbles], false),
         new("ChatBubbleType", [NativeComponent.ChatBubbles], false),
@@ -137,7 +137,6 @@ public static class NativeUiPolicy
         new("CompleteJournal", [NativeComponent.Quests], false),
         new("CompleteJournalCategory", [NativeComponent.Quests], false),
         new("QuestChapter", [NativeComponent.Quests], false),
-        new("ScenarioTree", [NativeComponent.Quests], false),
         new("ScenarioTreeTips", [NativeComponent.Quests], false),
         new("ScenarioTreeTipsClassQuest", [NativeComponent.Quests], false),
         new("ContentTodo", [NativeComponent.Quests], false),
@@ -162,7 +161,6 @@ public static class NativeUiPolicy
         new("GuildleveAssignment", [NativeComponent.Quests], false),
         new("GuildOrder", [NativeComponent.Quests], false),
         new("Fate", [NativeComponent.Quests], false),
-        new("FateEvent", [NativeComponent.Quests], false),
         new("DynamicEvent", [NativeComponent.Quests], false),
         new("DynamicEventEnemyType", [NativeComponent.Quests], false),
         new("DynamicEventSingleBattle", [NativeComponent.Quests], false),
@@ -182,22 +180,9 @@ public static class NativeUiPolicy
         new("RelicNoteCategory", [NativeComponent.Quests], false),
         new("SkyIsland2Mission", [NativeComponent.Quests], false),
         new("SkyIsland2MissionDetail", [NativeComponent.Quests], false),
-        new("Description", [NativeComponent.Quests], false),
-        new("DescriptionStandAloneTransient", [NativeComponent.Quests], false),
-        new("DescriptionString", [NativeComponent.Quests], false),
+        new("Snipe", [NativeComponent.Quests], false),
         new("LoadingTips", [NativeComponent.Quests], false),
         new("LoadingTipsSub", [NativeComponent.Quests], false),
-        new("ContentsTutorial", [NativeComponent.Quests], false),
-        new("ContentsTutorialPage", [NativeComponent.Quests], false),
-        new("EventTutorial", [NativeComponent.Quests], false),
-        new("EventTutorialPage", [NativeComponent.Quests], false),
-        new("HowTo", [NativeComponent.Quests], false),
-        new("HowToCategory", [NativeComponent.Quests], false),
-        new("HowToPage", [NativeComponent.Quests], false),
-        new("GuideTitle", [NativeComponent.Quests], false),
-        new("GuidePageString", [NativeComponent.Quests], false),
-        new("MultipleHelp", [NativeComponent.Quests], false),
-        new("MultipleHelpString", [NativeComponent.Quests], false),
         new("Adventure", [NativeComponent.Quests], false),
 
         // Names & World: Names
@@ -205,6 +190,7 @@ public static class NativeUiPolicy
         new("BNpcName", [NativeComponent.Names], true, [0]),
         new("EObjName", [NativeComponent.Names], true, [0]),
         new("SnipeTalkName", [NativeComponent.Names], true, [0]),
+        new("Treasure", [NativeComponent.Names], false),
         new("Companion", [NativeComponent.Names], false),
         new("CompanionMove", [NativeComponent.Names], false),
         new("CompanionTransient", [NativeComponent.Names], false),
@@ -224,7 +210,6 @@ public static class NativeUiPolicy
         new("CharaMakeName", [NativeComponent.Names], false),
         new("CharaMakeType", [NativeComponent.Names], false),
         new("DawnMemberUIParam", [NativeComponent.Names], false),
-        new("HugeCraftworksNpc", [NativeComponent.Names], false),
         new("EmjVoiceNpc", [NativeComponent.Names], false),
         new("Title", [NativeComponent.Names], false),
         new("OnlineStatus", [NativeComponent.Names], false),
@@ -251,6 +236,7 @@ public static class NativeUiPolicy
         new("FccShop", [NativeComponent.Items], false),
         new("GCShopItemCategory", [NativeComponent.Items], false),
         new("InclusionShop", [NativeComponent.Items], false),
+        new("InclusionShopWelcomText", [NativeComponent.Items], false),
         new("LotteryExchangeShop", [NativeComponent.Items], false),
         new("FittingShopCategory", [NativeComponent.Items], false),
         new("FittingShopItemSet", [NativeComponent.Items], false),
@@ -276,7 +262,10 @@ public static class NativeUiPolicy
         new("CompanyCraftManufactoryState", [NativeComponent.Items], false),
         new("CompanyCraftType", [NativeComponent.Items], false),
         new("BankaCraftWorks", [NativeComponent.Items], false),
+        new("HugeCraftworksNpc", [NativeComponent.Items], false),
         new("SharlayanCraftWorks", [NativeComponent.Items], false),
+        new("AnimaWeapon5Param", [NativeComponent.Items], false),
+        new("AnimaWeapon5PatternGroup", [NativeComponent.Items], false),
         new("ValentionSweetsMaterial", [NativeComponent.Items], false),
         new("ValentionSweetsRecipe", [NativeComponent.Items], false),
         new("Orchestrion", [NativeComponent.Items], false),
@@ -319,7 +308,6 @@ public static class NativeUiPolicy
         new("MKDTrait", [NativeComponent.Actions], false),
         new("MiniGameTurnBreakAction", [NativeComponent.Actions], false),
         new("MiniGameTurnBreakStatus", [NativeComponent.Actions], false),
-        new("DeepDungeon", [NativeComponent.Actions], false),
         new("DeepDungeon4GimmickEffectTransient", [NativeComponent.ActionDescriptions], false),
         new("DeepDungeonDemiclone", [NativeComponent.Actions], false),
         new("DeepDungeonFloorEffectUI", [NativeComponent.Actions], false),
@@ -331,15 +319,15 @@ public static class NativeUiPolicy
         new("PerformTransient", [NativeComponent.ActionDescriptions], false),
 
         // Names & World: Map & Places
-        new("PlaceName", [NativeComponent.Map], true, [0, 2]),
+        new("PlaceName", [NativeComponent.Map], true, [0]),
         new("Aetheryte", [NativeComponent.Map], true, [0]),
-        // The Map sheet's only string column is an internal path ("f1t1/00"), so its map name
-        // comes from PlaceName. Keep TerritoryType Chinese/raw without bilingual formatting.
-        new("TerritoryType", [NativeComponent.Map], false),
+        // Map and TerritoryType hold only internal paths/IDs (no localized display text), so map
+        // names come from PlaceName and those sheets stay untouched.
         new("Town", [NativeComponent.Map], false),
         new("Weather", [NativeComponent.Map], false),
         new("ExVersion", [NativeComponent.Map], false),
         new("ChocoboTaxiStand", [NativeComponent.Map], false),
+        new("EventSituationIconTooltip", [NativeComponent.Map], false),
         new("FishingSpot", [NativeComponent.Map], false),
         new("GatheringPointName", [NativeComponent.Map], false),
         new("FieldMarker", [NativeComponent.Map], false),
@@ -359,13 +347,12 @@ public static class NativeUiPolicy
         new("WKSPlanetSelect", [NativeComponent.Map], false),
 
         // UI & Systems: Menus & HUD
-        new("GimmickBill", [NativeComponent.Menus], false),
+        new("Addon", [NativeComponent.Menus], false),
+        new("AddonTransient", [NativeComponent.Menus], false),
         new("SpecialShop", [NativeComponent.Menus], false),
         new("TopicSelect", [NativeComponent.Menus], false),
         new("InclusionShopCategory", [NativeComponent.Menus], false),
-        new("Treasure", [NativeComponent.Menus], false),
         new("MainCommand", [NativeComponent.Menus], false),
-        new("AddonTransient", [NativeComponent.Menus], false),
         new("MainCommandCategory", [NativeComponent.Menus], false),
         new("Hud", [NativeComponent.Menus], false),
         new("ConfigKey", [NativeComponent.Menus], false),
@@ -373,6 +360,7 @@ public static class NativeUiPolicy
         new("Error", [NativeComponent.Menus], false),
         new("Completion", [NativeComponent.Menus], false),
         new("QuickChat", [NativeComponent.Menus], false),
+        new("QuickChatTransient", [NativeComponent.Menus], false),
         new("TextCommand", [NativeComponent.Menus], false),
         new("TextCommandParam", [NativeComponent.Menus], false),
         new("ColorFilter", [NativeComponent.Menus], false),
@@ -383,6 +371,20 @@ public static class NativeUiPolicy
         new("CreditCast", [NativeComponent.Menus], false),
         new("CreditListText", [NativeComponent.Menus], false),
         new("QTE", [NativeComponent.Menus], false),
+        new("Description", [NativeComponent.Menus], false),
+        new("DescriptionStandAloneTransient", [NativeComponent.Menus], false),
+        new("DescriptionString", [NativeComponent.Menus], false),
+        new("ContentsTutorial", [NativeComponent.Menus], false),
+        new("ContentsTutorialPage", [NativeComponent.Menus], false),
+        new("EventTutorial", [NativeComponent.Menus], false),
+        new("EventTutorialPage", [NativeComponent.Menus], false),
+        new("HowTo", [NativeComponent.Menus], false),
+        new("HowToCategory", [NativeComponent.Menus], false),
+        new("HowToPage", [NativeComponent.Menus], false),
+        new("GuideTitle", [NativeComponent.Menus], false),
+        new("GuidePageString", [NativeComponent.Menus], false),
+        new("MultipleHelp", [NativeComponent.Menus], false),
+        new("MultipleHelpString", [NativeComponent.Menus], false),
 
         // UI & Systems: Duties, PvP & Achievements
         new("ContentFinderCondition", [NativeComponent.Duties], false),
@@ -395,8 +397,12 @@ public static class NativeUiPolicy
         new("ContentType", [NativeComponent.Duties], false),
         new("ContentUICategory", [NativeComponent.Duties], false),
         new("PublicContent", [NativeComponent.Duties], false),
+        new("PublicContentTextData", [NativeComponent.Duties, NativeComponent.BattleTalk], false),
         new("MassivePcContent", [NativeComponent.Duties], false),
+        new("PartyContentTextData", [NativeComponent.Duties], false),
         new("PartyContentTransient", [NativeComponent.Duties], false),
+        new("DeepDungeon", [NativeComponent.Duties], false),
+        new("CSBonusTextData", [NativeComponent.Duties], false),
         new("DpsChallenge", [NativeComponent.Duties], false),
         new("AOZScore", [NativeComponent.Duties], false),
         new("ColosseumMatchRank", [NativeComponent.Duties], false),
@@ -411,9 +417,11 @@ public static class NativeUiPolicy
         new("WKSAchievement", [NativeComponent.Duties], false),
         new("WKSCosmoToolName", [NativeComponent.Duties], false),
         new("WKSDevGrade", [NativeComponent.Duties], false),
+        new("WKSEmergencyInfoText", [NativeComponent.Duties], false),
         new("WKSFateControl", [NativeComponent.Duties], false),
         new("WKSItemSubCategory", [NativeComponent.Duties], false),
         new("WKSMechaEventData", [NativeComponent.Duties], false),
+        new("WKSMissionText", [NativeComponent.Duties], false),
         new("WKSMissionUnit", [NativeComponent.Duties], false),
         new("WKSNextPlanetGuidance", [NativeComponent.Duties], false),
         new("WKSPioneeringTrailString", [NativeComponent.Duties], false),
@@ -423,6 +431,7 @@ public static class NativeUiPolicy
         new("MKDRelicGrowth2Monster", [NativeComponent.Duties], false),
         new("HWDAnnounce", [NativeComponent.Duties], false),
         new("HWDCrafterSupplyTerm", [NativeComponent.Duties], false),
+        new("HWDDevLevelWebText", [NativeComponent.Duties], false),
         new("HWDGathereInspectTerm", [NativeComponent.Duties], false),
         new("HWDInfoBoardArticle", [NativeComponent.Duties], false),
         new("HWDInfoBoardArticleTransient", [NativeComponent.Duties], false),
@@ -506,6 +515,7 @@ public static class NativeUiPolicy
         new("RacingChocoboParam", [NativeComponent.Social], false),
         new("GoldSaucerArcadeMachine", [NativeComponent.Social], false),
         new("GoldSaucerTextData", [NativeComponent.Social], false),
+        new("RideShootingTextData", [NativeComponent.Social], false),
         new("GFateClimbing", [NativeComponent.Social], false),
         new("GFateStelth", [NativeComponent.Social], false),
         new("FashionCheckThemeCategory", [NativeComponent.Social], false),
@@ -515,6 +525,7 @@ public static class NativeUiPolicy
         new("EmjAddon", [NativeComponent.Social], false),
         new("EmjCostumeData", [NativeComponent.Social], false),
         new("FGSAddon", [NativeComponent.Social], false),
+        new("KTGTypeWordTextData", [NativeComponent.Social], false),
         new("CircleActivity", [NativeComponent.Social], false),
         new("Omikuji", [NativeComponent.Social], false),
         new("OmikujiGuidance", [NativeComponent.Social], false),
@@ -557,34 +568,64 @@ public static class NativeUiPolicy
 
     private static NativeSheetRule WithEffectiveRowFilter(Configuration configuration, NativeSheetRule rule)
     {
-        if (rule.FilterMode != RowFilterMode.ChoiceColumns)
+        if (configuration.PageAllSheets)
+        {
+            return rule.FilterMode == RowFilterMode.None && rule.AllowedStringSlots is null
+                ? rule
+                : rule with { RowFilter = ScriptRowFilter.All, FilterMode = RowFilterMode.None, AllowedStringSlots = null };
+        }
+
+        if (rule.FilterMode == RowFilterMode.None)
             return rule;
 
-        if (configuration.PageAllSheets)
-            return rule with { RowFilter = ScriptRowFilter.All, FilterMode = RowFilterMode.None };
+        switch (rule.FilterMode)
+        {
+            case RowFilterMode.ChoiceColumns:
+            case RowFilterMode.FateEventWidget:
+            {
+                var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk);
+                var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
+                if (dialogue && selection)
+                    return rule with { RowFilter = ScriptRowFilter.All, FilterMode = RowFilterMode.None };
 
-        var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk);
-        var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
-        if (dialogue && selection)
-            return rule with { RowFilter = ScriptRowFilter.All, FilterMode = RowFilterMode.None };
+                var filter = ScriptRowFilter.None;
+                if (dialogue)
+                    filter |= ScriptRowFilter.Dialogue;
+                if (selection)
+                    filter |= ScriptRowFilter.Selection;
 
-        var filter = ScriptRowFilter.None;
-        if (dialogue)
-            filter |= ScriptRowFilter.Dialogue;
-        if (selection)
-            filter |= ScriptRowFilter.Selection;
+                return rule with { RowFilter = filter };
+            }
 
-        return rule with { RowFilter = filter };
+            case RowFilterMode.NpcYellOutput:
+            {
+                var battleTalk = IsComponentEnabled(configuration, NativeComponent.BattleTalk);
+                var chatBubbles = IsComponentEnabled(configuration, NativeComponent.ChatBubbles);
+                if (battleTalk && chatBubbles)
+                    return rule with { RowFilter = ScriptRowFilter.All, FilterMode = RowFilterMode.None };
+
+                var filter = ScriptRowFilter.None;
+                if (battleTalk)
+                    filter |= ScriptRowFilter.BattleTalk;
+                if (chatBubbles)
+                    filter |= ScriptRowFilter.ChatBubbles;
+
+                return rule with { RowFilter = filter };
+            }
+
+            default:
+                return rule;
+        }
     }
 
     /// <summary>
-    /// Script pages and the components that can show them. Shared story script roots
-    /// (<c>quest/</c>, <c>story/</c>, <c>opening/</c>, <c>cut_scene/</c>, <c>warp/</c>,
-    /// <c>raid/</c>, and <c>transport/ChocoboTaxiStand</c>) carry a row-level
-    /// <see cref="ScriptRowFilter"/> so dialogue, journal/objectives, choices, battle talk,
-    /// and balloons stay separated when only a subset of those components is enabled. Pure menu
-    /// and prompt script roots follow Selection (plus Menus, Map, and Duties where applicable).
-    /// The first string column is the dump text key and is never written.
+    /// Script pages and the components that can show them. Shared story and mixed NPC/menu script
+    /// roots (<c>quest/</c>, <c>story/</c>, <c>opening/</c>, <c>cut_scene/</c>, <c>custom/</c>,
+    /// <c>content/</c>, <c>raid/</c>, <c>warp/</c>, <c>transport/</c>, <c>leve/</c>,
+    /// <c>guild_order/</c>, and <c>shop/</c>) carry a row-level <see cref="ScriptRowFilter"/> so
+    /// dialogue, journal/objectives, choices, battle talk, bubbles, and UI rows stay separated
+    /// when only a subset of those components is enabled. The first string column is the dump
+    /// text key and is never written.
     /// </summary>
     public static IReadOnlyList<NativeSheetRule> ScriptRules(
         Configuration configuration,
@@ -633,9 +674,6 @@ public static class NativeUiPolicy
         return scripts.Count == 0 ? rules : rules.Concat(scripts).ToArray();
     }
 
-    private static bool IsChocoboTaxiStandScript(string sheetName)
-        => string.Equals(sheetName, "transport/ChocoboTaxiStand", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>Owners of a script sheet based on its folder root.</summary>
     public static NativeComponent[] ScriptOwnersFor(string sheetName)
     {
@@ -651,26 +689,21 @@ public static class NativeUiPolicy
                 NativeComponent.BattleTalk,
                 NativeComponent.ChatBubbles,
             ],
-            "dungeon" => [NativeComponent.Talk, NativeComponent.Duties],
-            "leve" or "system" => [NativeComponent.Selection],
-            "guild_order" or "content" => [NativeComponent.Selection, NativeComponent.Duties],
-            "raid" => [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Duties],
-            "custom" or "shop" => [NativeComponent.Selection, NativeComponent.Menus],
-            "transport" => IsChocoboTaxiStandScript(sheetName)
-                ? [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus]
-                : [NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
-            "warp" => [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Map, NativeComponent.Menus],
+            "dungeon" => [NativeComponent.Talk, NativeComponent.Subtitles],
+            "raid" or "warp" or "transport" or "content" or "leve" or "guild_order" =>
+                [NativeComponent.Talk, NativeComponent.Selection],
+            "custom" => [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Menus],
+            "shop" => [NativeComponent.Selection, NativeComponent.Menus],
+            "system" => [NativeComponent.Selection],
             _ => [NativeComponent.Talk],
         };
     }
 
     /// <summary>
     /// Row categories that should be translated inside <paramref name="sheetName"/> for the active
-    /// configuration. Shared story and mixed NPC/menu roots (<c>quest/</c>, <c>story/</c>,
-    /// <c>opening/</c>, <c>cut_scene/</c>, <c>warp/</c>, <c>raid/</c>, and
-    /// <c>transport/ChocoboTaxiStand</c>) filter rows by their column-0 script key; remaining
-    /// menu/service roots and <see cref="Configuration.PageAllSheets"/> translate all rows when
-    /// enabled.
+    /// configuration. Shared story and mixed NPC/menu roots filter rows by their column-0 script
+    /// key; single-category roots (<c>dungeon/</c>, <c>system/</c>) and
+    /// <see cref="Configuration.PageAllSheets"/> translate all rows when enabled.
     /// </summary>
     public static ScriptRowFilter ScriptRowFilterFor(Configuration configuration, string sheetName)
     {
@@ -691,7 +724,7 @@ public static class NativeUiPolicy
                 if (IsComponentEnabled(configuration, NativeComponent.Talk))
                     filter |= ScriptRowFilter.Dialogue;
                 if (IsComponentEnabled(configuration, NativeComponent.Quests))
-                    filter |= ScriptRowFilter.Quest;
+                    filter |= ScriptRowFilter.Quest | ScriptRowFilter.Ui;
                 if (IsComponentEnabled(configuration, NativeComponent.Selection))
                     filter |= ScriptRowFilter.Selection;
                 if (IsComponentEnabled(configuration, NativeComponent.BattleTalk))
@@ -717,13 +750,15 @@ public static class NativeUiPolicy
                 return filter;
             }
 
+            case "raid":
             case "warp":
-            case "transport" when IsChocoboTaxiStandScript(sheetName):
+            case "transport":
+            case "content":
+            case "leve":
+            case "guild_order":
             {
                 var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk);
-                var selection = IsComponentEnabled(configuration, NativeComponent.Selection)
-                                || IsComponentEnabled(configuration, NativeComponent.Map)
-                                || IsComponentEnabled(configuration, NativeComponent.Menus);
+                var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
                 if (dialogue && selection)
                     return ScriptRowFilter.All;
 
@@ -735,14 +770,12 @@ public static class NativeUiPolicy
                 return filter;
             }
 
-            case "raid":
+            case "custom":
             {
-                if (IsComponentEnabled(configuration, NativeComponent.Duties))
-                    return ScriptRowFilter.All;
-
                 var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk);
                 var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
-                if (dialogue && selection)
+                var ui = IsComponentEnabled(configuration, NativeComponent.Menus);
+                if (dialogue && selection && ui)
                     return ScriptRowFilter.All;
 
                 var filter = ScriptRowFilter.None;
@@ -750,6 +783,23 @@ public static class NativeUiPolicy
                     filter |= ScriptRowFilter.Dialogue;
                 if (selection)
                     filter |= ScriptRowFilter.Selection;
+                if (ui)
+                    filter |= ScriptRowFilter.Ui;
+                return filter;
+            }
+
+            case "shop":
+            {
+                var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
+                var ui = IsComponentEnabled(configuration, NativeComponent.Menus);
+                if (selection && ui)
+                    return ScriptRowFilter.All;
+
+                var filter = ScriptRowFilter.None;
+                if (selection)
+                    filter |= ScriptRowFilter.Selection;
+                if (ui)
+                    filter |= ScriptRowFilter.Ui;
                 return filter;
             }
 
@@ -770,9 +820,7 @@ public static class NativeUiPolicy
                 NativeComponent.BattleTalk,
                 NativeComponent.ChatBubbles,
                 NativeComponent.Quests,
-                NativeComponent.Duties,
                 NativeComponent.Menus,
-                NativeComponent.Map,
             }
             .Where(component => IsComponentEnabled(configuration, component))
             .ToArray();
@@ -871,7 +919,7 @@ public static class NativeUiPolicy
         {
             NativeComponent.Talk => "DefaultTalk",
             NativeComponent.Subtitles => "MovieSubtitle",
-            NativeComponent.Selection => "Addon",
+            NativeComponent.Selection => "Warp",
             NativeComponent.BattleTalk => "NpcYell",
             NativeComponent.ChatBubbles => "Balloon",
             NativeComponent.Quests => "Quest",
