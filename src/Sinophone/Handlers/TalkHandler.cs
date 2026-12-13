@@ -365,15 +365,17 @@ public sealed class TalkHandler : IDisposable
         string? englishText = null;
         if (mode == DisplayMode.NativePage)
         {
-            if (isSubtitle || _configuration.PageAllSheets)
+            if (_configuration.PageAllSheets)
                 return default;
 
             englishText = ReadStringValue(values, TextValueIndex, count);
             if (!NeedsNativePageFallback(englishText))
-                return LayOutNativePageSpeakerName(values, count);
+                return isSubtitle ? default : LayOutNativePageSpeakerName(values, count);
 
             isNativePageFallback = true;
-            _log.Debug("Talk layout hook (page mode): line is untranslated; falling back to store lookup.");
+            _log.Debug(
+                "{Addon} layout hook (page mode): line is untranslated; falling back to store lookup.",
+                addonName);
         }
         else if (mode != DisplayMode.InGameText)
         {
@@ -382,11 +384,11 @@ public sealed class TalkHandler : IDisposable
 
         var store = _getStore();
         if (store is null)
-            return isNativePageFallback ? LayOutNativePageSpeakerName(values, count) : default;
+            return isNativePageFallback && !isSubtitle ? LayOutNativePageSpeakerName(values, count) : default;
 
         englishText ??= ReadStringValue(values, TextValueIndex, count);
         if (string.IsNullOrWhiteSpace(englishText))
-            return isNativePageFallback ? LayOutNativePageSpeakerName(values, count) : default;
+            return isNativePageFallback && !isSubtitle ? LayOutNativePageSpeakerName(values, count) : default;
 
         // A subtitle has no speaker name. Reading index 1 there would either be empty or
         // another value that is not a name.
@@ -415,7 +417,7 @@ public sealed class TalkHandler : IDisposable
         {
             trace?.Step("display.native", "no-text");
             trace?.Finish(FailureOutcome.Miss, "no-translation");
-            return isNativePageFallback ? LayOutNativePageSpeakerName(values, count) : default;
+            return isNativePageFallback && !isSubtitle ? LayOutNativePageSpeakerName(values, count) : default;
         }
 
         trace?.Step("display.native", "written");
@@ -1395,43 +1397,27 @@ public sealed class TalkHandler : IDisposable
         return true;
     }
 
-    internal static bool NeedsNativePageFallback(string? text)
+    /// <summary>
+    /// True when <paramref name="addonName"/> is running in native-page mode and should check
+    /// untranslated lines against <see cref="TranslationStore"/>.
+    /// </summary>
+    internal static bool ShouldTryNativePageFallback(Configuration configuration, string addonName)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        if (!configuration.Enabled || configuration.PageAllSheets)
             return false;
 
-        if (KanaText.HasKana(text))
-            return true;
+        if (!IsTalk(addonName) && !IsSubtitle(addonName))
+            return false;
 
-        return !ContainsHan(text) && ContainsLetter(text);
+        var surface = IsSubtitle(addonName) ? TranslationSurface.Subtitle : TranslationSurface.Talk;
+        return NativeUiPolicy.ModeFor(configuration, surface) == DisplayMode.NativePage;
     }
 
-    private static bool ContainsLetter(string text)
-    {
-        foreach (var rune in text.EnumerateRunes())
-        {
-            if (Rune.IsLetter(rune))
-                return true;
-        }
-
-        return false;
-    }
+    internal static bool NeedsNativePageFallback(string? text)
+        => NativePageFallbackText.NeedsFallback(text);
 
     private static bool ContainsHan(string text)
-    {
-        foreach (var rune in text.EnumerateRunes())
-        {
-            if (rune.Value is >= 0x3400 and <= 0x4DBF
-                or >= 0x4E00 and <= 0x9FFF
-                or >= 0xF900 and <= 0xFAFF
-                or >= 0x20000 and <= 0x2FA1F)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+        => NativePageFallbackText.ContainsHan(text);
 
     private static bool ContainsLatin(string text)
     {

@@ -146,9 +146,20 @@ public sealed class BattleTalkHandler : IDisposable
         }
     }
 
+    internal static bool IsNativePageMode(Configuration configuration)
+        => configuration.Enabled
+           && !configuration.PageAllSheets
+           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.BattleTalk) == DisplayMode.NativePage;
+
     private bool IsConfigured()
-        => _configuration.Enabled
-           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText;
+    {
+        if (!_configuration.Enabled)
+            return false;
+
+        var mode = NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk);
+        return mode == DisplayMode.InGameText
+               || (mode == DisplayMode.NativePage && !_configuration.PageAllSheets);
+    }
 
     /// <summary>Number of battle talk lines this handler replaced.</summary>
     public int TranslatedLineCount { get; private set; }
@@ -329,8 +340,11 @@ public sealed class BattleTalkHandler : IDisposable
         if (!IsEnabled() || !text.HasValue)
             return false;
 
+        var mode = NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk);
+        var isNativePage = mode == DisplayMode.NativePage && !_configuration.PageAllSheets;
         var store = _getStore();
-        if (store is null)
+
+        if (!isNativePage && store is null)
         {
             // The index is still loading. A line that plays now stays English; the log says why, so
             // a report of a missed line can be told apart from a hook that never fired.
@@ -338,24 +352,39 @@ public sealed class BattleTalkHandler : IDisposable
             return false;
         }
 
-        var english = MemoryHelper.ReadStringNullTerminated((nint)text.Value).Trim();
-        if (english.Length == 0)
+        var rawText = MemoryHelper.ReadStringNullTerminated((nint)text.Value).Trim();
+        if (rawText.Length == 0)
             return false;
 
-        var englishName = name.HasValue
+        var originalName = name.HasValue
             ? MemoryHelper.ReadStringNullTerminated((nint)name.Value).Trim()
             : string.Empty;
+        var effectiveName = originalName;
 
-        var yell = ReadYell(english, out var context, out var parameters);
+        var yell = ReadYell(rawText, out var context, out var parameters);
         if (yell.HideSpeakerName)
-            englishName = string.Empty;
-        else if (englishName.Length == 0 && yell.Name.Length > 0)
-            englishName = yell.Name;
+            effectiveName = string.Empty;
+        else if (effectiveName.Length == 0 && yell.Name.Length > 0)
+            effectiveName = yell.Name;
 
-        var trace = _failures?.Begin("battle", nameof(BattleTalkHandler), english);
+        if (isNativePage)
+        {
+            return TryTranslateNativePage(
+                store,
+                rawText,
+                effectiveName,
+                originalName,
+                yell.HideSpeakerName,
+                context,
+                parameters,
+                ref chineseName,
+                ref chineseText);
+        }
+
+        var trace = _failures?.Begin("battle", nameof(BattleTalkHandler), rawText);
         if (trace is not null)
         {
-            trace.Input("name", englishName);
+            trace.Input("name", effectiveName);
             if (context.Row is { } row)
             {
                 trace.Input("sheet", row.Sheet);
@@ -363,11 +392,11 @@ public sealed class BattleTalkHandler : IDisposable
             }
         }
 
-        var content = Resolve(store, _configuration, english, englishName, context, parameters, trace);
+        var content = Resolve(store!, _configuration, rawText, effectiveName, context, parameters, trace);
         if (content is null)
         {
             trace?.Finish(FailureOutcome.Miss, "no-translation");
-            _log.Debug("Battle talk: no translation for a line: {FirstLine}", TalkHandler.FirstLineOf(english));
+            _log.Debug("Battle talk: no translation for a line: {FirstLine}", TalkHandler.FirstLineOf(rawText));
             return false;
         }
 
@@ -380,9 +409,9 @@ public sealed class BattleTalkHandler : IDisposable
 
         trace?.Finish(FailureOutcome.Hit);
 
-        _chatLogRestorer?.Remember(styled.ChineseText, english);
-        if (!string.IsNullOrWhiteSpace(englishName) && styled.ChineseName.Length > 0)
-            _chatLogRestorer?.Remember(styled.ChineseName, englishName);
+        _chatLogRestorer?.Remember(styled.ChineseText, rawText);
+        if (!string.IsNullOrWhiteSpace(effectiveName) && styled.ChineseName.Length > 0)
+            _chatLogRestorer?.Remember(styled.ChineseName, effectiveName);
 
         chineseText = Allocate(styled.ChineseText);
 
@@ -397,6 +426,99 @@ public sealed class BattleTalkHandler : IDisposable
         _log.Debug(
             "Battle talk: replaced a line before the game measured it ({Length} chars, name: {HasName}).",
             styled.ChineseText.Length, styled.ChineseName.Length > 0);
+
+        return true;
+    }
+
+    private unsafe bool TryTranslateNativePage(
+        TranslationStore? store,
+        string rawText,
+        string effectiveName,
+        string originalName,
+        bool hideSpeakerName,
+        DialogueContext context,
+        IReadOnlyList<int>? parameters,
+        ref CStringPointer chineseName,
+        ref CStringPointer chineseText)
+    {
+        var needsFallback = NativePageFallbackText.NeedsFallback(rawText);
+        FailureTrace? trace = null;
+        if (needsFallback)
+        {
+            _log.Debug("Battle talk (page mode): line is untranslated; falling back to store lookup.");
+            if (store is null)
+            {
+                _log.Debug(
+                    "Battle talk (page mode): the translation store is not ready yet; leaving the line English.");
+            }
+            else
+            {
+                trace = _failures?.Begin("battle", nameof(BattleTalkHandler), rawText);
+                if (trace is not null)
+                {
+                    trace.Input("path", "native-page-fallback");
+                    trace.Input("name", effectiveName);
+                    if (context.Row is { } row)
+                    {
+                        trace.Input("sheet", row.Sheet);
+                        trace.Input("row", row.RowId.ToString());
+                    }
+                }
+            }
+        }
+
+        var resolution = ResolveNativePage(
+            store,
+            _configuration,
+            rawText,
+            effectiveName,
+            originalName,
+            hideSpeakerName,
+            context,
+            parameters,
+            trace);
+
+        if (needsFallback)
+        {
+            if (resolution.Text is not null)
+            {
+                trace?.Finish(FailureOutcome.Hit);
+            }
+            else if (store is not null)
+            {
+                trace?.Finish(FailureOutcome.Miss, "no-translation");
+                _log.Debug(
+                    "Battle talk (page fallback): no translation for a line: {FirstLine}",
+                    TalkHandler.FirstLineOf(rawText));
+            }
+        }
+
+        if (!resolution.HasChanges)
+            return false;
+
+        // Native-page fallback skips ChatLogRestorer so unpaged lines match paged BattleTalk lines
+        // in the chat log.
+        if (resolution.Text is not null)
+        {
+            chineseText = Allocate(resolution.Text);
+            TranslatedLineCount++;
+        }
+
+        if (resolution.SpeakerName is not null)
+            chineseName = Allocate(resolution.SpeakerName);
+
+        if (resolution.Text is not null)
+        {
+            _log.Debug(
+                "Battle talk (page fallback): replaced a line before the game measured it ({Length} chars, name: {HasName}).",
+                resolution.Text.Length, resolution.SpeakerName is not null);
+        }
+        else if (resolution.SpeakerName is not null)
+        {
+            _log.Debug(
+                "Battle talk (page mode): updated speaker name ({RawLength} -> {DesiredLength} chars).",
+                originalName.Length, resolution.SpeakerName.Length);
+        }
 
         return true;
     }
@@ -445,6 +567,93 @@ public sealed class BattleTalkHandler : IDisposable
         => (outputType & GameNpcYell.NpcYellOutputFlags.ShowBattleTalk) != 0;
 
     /// <summary>
+    /// Result of inspecting one battle talk line in <see cref="DisplayMode.NativePage"/> mode.
+    /// Either half is null when the game's own pointer should stay untouched.
+    /// </summary>
+    internal readonly record struct NativePageResolution(
+        string? Text,
+        string? SpeakerName,
+        bool IsFallback)
+    {
+        public bool HasChanges => Text is not null || SpeakerName is not null;
+    }
+
+    /// <summary>
+    /// Resolves a battle talk line in <see cref="DisplayMode.NativePage"/> mode: falls back to
+    /// <see cref="TranslationStore"/> when the line still holds untranslated text, and formats or
+    /// translates the speaker name even when the body text is already translated by native pages.
+    /// </summary>
+    internal static NativePageResolution ResolveNativePage(
+        TranslationStore? store,
+        Configuration configuration,
+        string? rawText,
+        string? effectiveName,
+        string? originalName = null,
+        bool hideSpeakerName = false,
+        DialogueContext context = default,
+        IReadOnlyList<int>? integerParameters = null,
+        FailureTrace? trace = null)
+    {
+        if (!IsNativePageMode(configuration) || string.IsNullOrWhiteSpace(rawText))
+            return default;
+
+        var gameName = originalName ?? effectiveName;
+        if (!NativePageFallbackText.NeedsFallback(rawText))
+        {
+            var speakerName = ResolveNativePageSpeakerName(
+                store, configuration, gameName, hideSpeakerName, trace);
+            return new NativePageResolution(Text: null, SpeakerName: speakerName, IsFallback: false);
+        }
+
+        if (store is not null)
+        {
+            var content = ResolveDialogue(
+                store, configuration, rawText, effectiveName, context, integerParameters, trace);
+            if (content is { ChineseText.Length: > 0 } styled)
+            {
+                string? speakerName = null;
+                if (!configuration.ShowSpeakerName || hideSpeakerName)
+                    speakerName = string.Empty;
+                else if (styled.ChineseName.Length > 0)
+                    speakerName = styled.ChineseName;
+
+                return new NativePageResolution(styled.ChineseText, speakerName, IsFallback: true);
+            }
+        }
+
+        var fallbackSpeaker = ResolveNativePageSpeakerName(
+            store, configuration, gameName, hideSpeakerName, trace);
+        return new NativePageResolution(Text: null, SpeakerName: fallbackSpeaker, IsFallback: true);
+    }
+
+    /// <summary>
+    /// Resolves the speaker name for a battle talk line whose body text stays as-is in
+    /// <see cref="DisplayMode.NativePage"/> mode. Returns null when the name needs no change.
+    /// </summary>
+    internal static string? ResolveNativePageSpeakerName(
+        TranslationStore? store,
+        Configuration configuration,
+        string? rawName,
+        bool hideSpeakerName = false,
+        FailureTrace? trace = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+            return null;
+
+        var trimmed = rawName.Trim();
+        if (!configuration.ShowSpeakerName || hideSpeakerName)
+            return string.Empty;
+
+        if (store is null)
+            return null;
+
+        var desiredName = TalkHandler.ResolveSpeakerName(store, configuration, trimmed, trace);
+        return string.Equals(desiredName, trimmed, StringComparison.Ordinal)
+            ? null
+            : desiredName;
+    }
+
+    /// <summary>
     /// The Chinese for one battle talk line, or null when it should stay English. Pure apart from
     /// the store lookup, so tests can call it without a live game.
     /// </summary>
@@ -463,9 +672,20 @@ public sealed class BattleTalkHandler : IDisposable
             return null;
         }
 
+        return ResolveDialogue(store, configuration, englishText, englishName, context, integerParameters, trace);
+    }
+
+    private static TalkHandler.OverlayContent? ResolveDialogue(
+        TranslationStore store,
+        Configuration configuration,
+        string? englishText,
+        string? englishName,
+        DialogueContext context,
+        IReadOnlyList<int>? integerParameters,
+        FailureTrace? trace)
+    {
         if (string.IsNullOrWhiteSpace(englishText))
             return null;
-
 
         var hasLineAlias = store.TryGetLineSpeakerAlias(englishText, out var aliasEnglish, out var aliasChinese);
         string? rawSpeakerName;
@@ -489,7 +709,6 @@ public sealed class BattleTalkHandler : IDisposable
                 dialogueSpeakerName = TalkHandler.RecoverEnglishSpeakerName(store, englishName);
             }
         }
-
 
         // Battle talk has no overlay, so a miss is not a decision to hide: the game's own line
         // simply stays. Only a translated line is replaced.

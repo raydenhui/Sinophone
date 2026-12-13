@@ -14,7 +14,8 @@ namespace Sinophone.Data;
 /// </summary>
 public static class RawExdTranslationLoader
 {
-    private static readonly string[] QuestSkippedMarkers = ["_SEQ_", "_TODO_", "_QIB_"];
+    private static readonly string[] QuestSkippedMarkers =
+        ["_SEQ_", "_TODO_", "_DUMMYTODO_", "_SAYTODO_", "_QIB_TODO"];
 
     internal readonly record struct RawFieldSpec(string FieldName, int[] StringSlots);
 

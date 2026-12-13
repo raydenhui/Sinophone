@@ -219,7 +219,7 @@ public sealed class SelectionDialogHandler : IDisposable
         if (addon is null)
             return;
 
-        LogAtkValues(addonName, addon);
+        var isNativePageFallback = IsNativePageFallback(_configuration);
 
         _nodes.Clear();
         _nodeSet.Clear();
@@ -246,18 +246,17 @@ public sealed class SelectionDialogHandler : IDisposable
         if (traceNodes)
             _log.Debug("CutSceneSelectString scan: {Count} text nodes.", _nodes.Count);
 
-        // The live cutscene task is not always there when the options appear, but every option
-        // comes from the same scene. One unambiguous option can name the scene for the rest.
-        var dialogCutscene = ReadDialogCutscene(store);
-        if (dialogCutscene != 0)
-        {
-            _log.Debug(
-                "Selection dialog {Addon}: using scene {Scene} from the dialog text.",
-                addonName, dialogCutscene);
-        }
-
         var scriptHints = DialogScriptHints(addonName);
-        var selectorRowsByText = ReadSelectorRowMap(addonName, addon, store, scriptHints);
+        uint dialogCutscene = 0;
+        Dictionary<string, DialogueRowId>? selectorRowsByText = null;
+        var lookupContextReady = false;
+        var loggedFallback = false;
+
+        if (!isNativePageFallback)
+        {
+            ReadLookupContext(addonName, addon, store, scriptHints, out dialogCutscene, out selectorRowsByText);
+            lookupContextReady = true;
+        }
 
         var addonAddress = (nint)addon;
         if (!_states.TryGetValue(addonName, out var state) || state.AddonAddress != addonAddress)
@@ -266,7 +265,10 @@ public sealed class SelectionDialogHandler : IDisposable
             _states[addonName] = state;
         }
 
+        var sameState = ReferenceEquals(state.Store, store)
+                        && state.IsNativePageFallback == isNativePageFallback;
         state.Store = store;
+        state.IsNativePageFallback = isNativePageFallback;
         var existing = state.Translations;
         var observed = state.Observed;
 
@@ -290,7 +292,8 @@ public sealed class SelectionDialogHandler : IDisposable
                 continue;
             }
 
-            if (existing.TryGetValue(nodeAddress, out var currentEntry)
+            if (sameState
+                && existing.TryGetValue(nodeAddress, out var currentEntry)
                 && (rawSpan.SequenceEqual(currentEntry.OriginalBytes)
                     || rawSpan.SequenceEqual(currentEntry.ChineseBytes)))
             {
@@ -302,20 +305,37 @@ public sealed class SelectionDialogHandler : IDisposable
 
             var rawHash = SelectionLayoutPolicy.HashBytes(rawSpan);
             var rawFingerprint = new NodeFingerprint(rawHash, rawSpan.Length);
-            if (observed.TryGetValue(nodeAddress, out var previousFingerprint)
+            if (sameState
+                && observed.TryGetValue(nodeAddress, out var previousFingerprint)
                 && previousFingerprint == rawFingerprint
-                && !existing.ContainsKey(nodeAddress)
-                && ReferenceEquals(state.Store, store))
+                && !existing.ContainsKey(nodeAddress))
             {
-                // This node still holds the exact same bytes we already saw and left English.
+                // This node still holds the exact same bytes we already saw and left untouched.
                 continue;
             }
 
             observed[nodeAddress] = rawFingerprint;
 
             var source = TalkHandler.ExtractPlainText(rawSpan);
-            if (string.IsNullOrWhiteSpace(source))
+            if (!ShouldTranslateText(isNativePageFallback, source))
+            {
+                existing.Remove(nodeAddress);
                 continue;
+            }
+
+            if (isNativePageFallback && !loggedFallback)
+            {
+                loggedFallback = true;
+                _log.Debug(
+                    "Selection dialog {Addon} (page mode): untranslated text detected; falling back to store lookup.",
+                    addonName);
+            }
+
+            if (!lookupContextReady)
+            {
+                ReadLookupContext(addonName, addon, store, scriptHints, out dialogCutscene, out selectorRowsByText);
+                lookupContextReady = true;
+            }
 
             if (traceNodes)
                 _log.Debug("CutSceneSelectString node {NodeId}: {Text}", nodeId, source);
@@ -346,6 +366,8 @@ public sealed class SelectionDialogHandler : IDisposable
             {
                 trace.Input("addon", addonName);
                 trace.Input("node", nodeId.ToString());
+                if (isNativePageFallback)
+                    trace.Input("path", "native-page-fallback");
                 if (context.Row is { } row)
                 {
                     trace.Input("sheet", row.Sheet);
@@ -392,9 +414,35 @@ public sealed class SelectionDialogHandler : IDisposable
 
             existing[nodeAddress] = entry;
             trace?.Finish(FailureOutcome.Hit);
-            _log.Debug("Selection dialog {Addon} node {NodeId}: {Source} -> {Chinese}",
+            _log.Debug(
+                isNativePageFallback
+                    ? "Selection dialog {Addon} (page fallback) node {NodeId}: {Source} -> {Chinese}"
+                    : "Selection dialog {Addon} node {NodeId}: {Source} -> {Chinese}",
                 addonName, nodeId, source, fitted);
         }
+    }
+
+    private unsafe void ReadLookupContext(
+        string addonName,
+        AtkUnitBase* addon,
+        TranslationStore store,
+        List<string> scriptHints,
+        out uint dialogCutscene,
+        out Dictionary<string, DialogueRowId>? selectorRowsByText)
+    {
+        LogAtkValues(addonName, addon);
+
+        // The live cutscene task is not always there when the options appear, but every option
+        // comes from the same scene. One unambiguous option can name the scene for the rest.
+        dialogCutscene = ReadDialogCutscene(store);
+        if (dialogCutscene != 0)
+        {
+            _log.Debug(
+                "Selection dialog {Addon}: using scene {Scene} from the dialog text.",
+                addonName, dialogCutscene);
+        }
+
+        selectorRowsByText = ReadSelectorRowMap(addonName, addon, store, scriptHints);
     }
 
     private static void PruneMissingNodes<T>(Dictionary<nint, T> tracked, HashSet<nint> liveNodes)
@@ -722,10 +770,38 @@ public sealed class SelectionDialogHandler : IDisposable
             CollectTextNodes(current->ChildNode, depth + 1);
     }
 
+    internal static bool IsSelectionAddon(string addonName)
+        => addonName is "SelectYesno"
+            or "DifficultySelectYesNo"
+            or "SelectString"
+            or "SelectIconString"
+            or "SelectOk"
+            or "CutSceneSelectString";
+
+    internal static bool IsNativePageFallback(Configuration configuration)
+        => configuration.Enabled
+           && !configuration.PageAllSheets
+           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Selection) == DisplayMode.NativePage;
+
+    internal static bool ShouldHandleAddon(Configuration configuration, string addonName)
+    {
+        if (!configuration.Enabled || !IsSelectionAddon(addonName))
+            return false;
+
+        var mode = NativeUiPolicy.ModeFor(configuration, TranslationSurface.Selection);
+        if (mode == DisplayMode.InGameText)
+            return configuration.IsSelectionDialogEnabled(addonName);
+
+        return mode == DisplayMode.NativePage && !configuration.PageAllSheets;
+    }
+
+    internal static bool ShouldTranslateText(bool isNativePageFallback, string? text)
+        => !isNativePageFallback
+            ? !string.IsNullOrWhiteSpace(text)
+            : NativePageFallbackText.NeedsFallback(text);
+
     private bool IsEnabled(string addonName)
-        => _configuration.Enabled
-           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Selection) == DisplayMode.InGameText
-           && _configuration.IsSelectionDialogEnabled(addonName);
+        => ShouldHandleAddon(_configuration, addonName);
 
     /// <summary>
     /// Fast zero-allocation <c>PreDraw</c> sync: skips walking the node tree when the store is
@@ -753,10 +829,14 @@ public sealed class SelectionDialogHandler : IDisposable
         _waitingForStore.Remove(addonName);
 
         var addonAddress = (nint)addon;
+        var isNativePageFallback = IsNativePageFallback(_configuration);
         if (!_states.TryGetValue(addonName, out var state)
             || state.AddonAddress != addonAddress
-            || !ReferenceEquals(state.Store, store))
+            || !ReferenceEquals(state.Store, store)
+            || state.IsNativePageFallback != isNativePageFallback)
         {
+            RestoreAfterDraw(addonName, addon);
+            _states.Remove(addonName);
             Translate(addonName, addon);
             return;
         }
@@ -1025,6 +1105,7 @@ public sealed class SelectionDialogHandler : IDisposable
     {
         public nint AddonAddress { get; } = addonAddress;
         public TranslationStore? Store { get; set; }
+        public bool IsNativePageFallback { get; set; }
         public Dictionary<nint, NodeTranslation> Translations { get; } = [];
         public Dictionary<nint, NodeFingerprint> Observed { get; } = [];
     }
