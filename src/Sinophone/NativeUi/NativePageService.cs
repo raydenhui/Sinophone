@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 17;
+    private const int FormatVersion = 18;
 
     private static readonly HashSet<int> ScriptDisplaySlots = [1];
 
@@ -821,7 +821,8 @@ public sealed class NativePageService : IDisposable
                 servedSheets,
                 completeSheets,
                 changedSheets,
-                otherSheetsWritten))
+                otherSheetsWritten,
+                rules))
             .ToArray();
 
         // Keep every built file in the shared pool, and include only served components in this
@@ -909,7 +910,8 @@ public sealed class NativePageService : IDisposable
         HashSet<string> servedSheets,
         HashSet<string> completeSheets,
         HashSet<string> changedSheets,
-        int otherSheetsWritten)
+        int otherSheetsWritten,
+        IReadOnlyList<NativeSheetRule>? rules = null)
     {
         if (!NativeUiPolicy.IsComponentEnabled(configuration, component))
             return false;
@@ -918,8 +920,11 @@ public sealed class NativePageService : IDisposable
             return otherSheetsWritten > 0;
 
         var primary = NativeUiPolicy.PrimarySheet(component);
-        if (IsSheetServedAndChanged(primary, servedSheets, completeSheets, changedSheets))
+        if (IsSheetServedAndChanged(primary, servedSheets, completeSheets, changedSheets)
+            && IsSheetRuleActiveForComponent(primary, component, configuration, rules))
+        {
             return true;
+        }
 
         if (component == NativeComponent.Subtitles)
         {
@@ -936,6 +941,74 @@ public sealed class NativePageService : IDisposable
                        && changedSheets.Contains(sheet)
                        && NativeSheetCatalog.IsScriptSheet(sheet)
                        && NativeUiPolicy.ScriptOwnersFor(sheet).Contains(NativeComponent.Selection));
+        }
+
+        if (component == NativeComponent.QuestDetails)
+        {
+            return IsSheetServedAndChanged("Leve", servedSheets, completeSheets, changedSheets)
+                   || servedSheets.Any(sheet =>
+                       completeSheets.Contains(sheet)
+                       && changedSheets.Contains(sheet)
+                       && sheet.StartsWith("quest/", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (component == NativeComponent.CollectibleNames)
+        {
+            return IsSheetServedAndChanged("Title", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.ItemDescriptions)
+        {
+            return IsSheetServedAndChanged("Item", servedSheets, completeSheets, changedSheets)
+                   && IsSheetRuleActiveForComponent("Item", NativeComponent.ItemDescriptions, configuration, rules);
+        }
+
+        if (component == NativeComponent.DutyDescriptions)
+        {
+            return IsSheetServedAndChanged("Achievement", servedSheets, completeSheets, changedSheets)
+                   && IsSheetRuleActiveForComponent("Achievement", NativeComponent.DutyDescriptions, configuration, rules);
+        }
+
+        return false;
+    }
+
+    private static bool IsSheetRuleActiveForComponent(
+        string sheet,
+        NativeComponent component,
+        Configuration configuration,
+        IReadOnlyList<NativeSheetRule>? rules)
+    {
+        if (!NativeUiPolicy.IsComponentEnabled(configuration, component))
+            return false;
+
+        if (rules is null)
+            return true;
+
+        foreach (var rule in rules)
+        {
+            if (!string.Equals(rule.Sheet, sheet, StringComparison.Ordinal))
+                continue;
+
+            if (!rule.Components.Contains(component))
+                continue;
+
+            if (configuration.PageAllSheets
+                || rule.AllowedStringSlots is null
+                || rule.SlotGroups is not { Length: > 0 })
+            {
+                return true;
+            }
+
+            foreach (var group in rule.SlotGroups)
+            {
+                if (group.Component == component
+                    && group.Slots.Any(slot => rule.AllowedStringSlots.Contains(slot)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         return false;
@@ -1793,7 +1866,7 @@ public sealed class NativePageService : IDisposable
             changed |= patched.Changed;
         }
 
-        if (rowFilter != ScriptRowFilter.All && !changed)
+        if ((rowFilter != ScriptRowFilter.All || allowedStringSlots is not null) && !changed)
             return (0, false, true);
 
         foreach (var (path, data) in prepared)

@@ -142,19 +142,13 @@ public sealed class Plugin : IDalamudPlugin
         _log = new PluginLog(Log, _configuration, LogCategory.Plugin);
 
         var savedVersion = _configuration.Version;
-        if (!isNewConfig && savedVersion < 5)
+        if (!isNewConfig && ConfigurationMigration.Migrate(_configuration))
         {
-            ConfigurationMigration.MigrateToV5(_configuration);
             PluginInterface.SavePluginConfig(_configuration);
-            _log.Debug("Migrated configuration from version {OldVersion} to version 5.", savedVersion);
-        }
-
-        if (!isNewConfig && savedVersion < 6)
-        {
-            ConfigurationMigration.MigrateToV6(_configuration);
-            PluginInterface.SavePluginConfig(_configuration);
-            _log.Debug("Migrated configuration to version 6; Talk ShowEnglish: {ShowEnglish}.",
-                _configuration.TalkSettings.ShowEnglish);
+            _log.Debug(
+                "Migrated configuration from version {OldVersion} to version {NewVersion}.",
+                savedVersion,
+                _configuration.Version);
         }
 
         if (PluginInterface.IsDev && (isNewConfig || savedVersion < 3))
@@ -663,6 +657,8 @@ public sealed class Plugin : IDalamudPlugin
             _nativeWasServing = nativeServing;
             _overlay.Hide();
             _itemNameHandler.Refresh();
+            _actionStatusHandler.Refresh();
+            _placeNameHandler.Refresh();
             RefreshNamePlates();
         }
 
@@ -713,6 +709,8 @@ public sealed class Plugin : IDalamudPlugin
         if (!_configuration.Enabled
             || (NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Actions) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ActionDescriptions) != DisplayMode.InGameText
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusNames) != DisplayMode.InGameText
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusDescriptions) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Map) != DisplayMode.InGameText))
         {
             return;
@@ -1163,6 +1161,7 @@ public sealed class Plugin : IDalamudPlugin
                              && NativeUiPolicy.EnabledRules(_configuration).Count > 0;
 
         ApplySettings();
+        _configWindow.OnBulkSettingsChanged();
 
         if (pagesRequested)
         {

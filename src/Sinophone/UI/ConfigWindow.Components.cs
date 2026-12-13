@@ -4,14 +4,13 @@ namespace Sinophone.UI;
 
 public sealed partial class ConfigWindow
 {
-    private static readonly DisplayMode[] PageStoryModes =
-        [DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText, DisplayMode.Overlay];
+    private const float LeafTextIndent = 24f;
+    private const float ChildTextIndent = 38f;
+    private const float ChildGuideLineOffset = 18f;
 
-    private static readonly DisplayMode[] PageOrTextModes =
-        [DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText];
-
-    private static readonly DisplayMode[] PageOnlyModes =
-        [DisplayMode.Off, DisplayMode.NativePage];
+    private static readonly Vector4 CategoryHeaderBg = new(0.20f, 0.22f, 0.27f, 0.55f);
+    private static readonly Vector4 ChildRowBg = new(0.14f, 0.16f, 0.20f, 0.35f);
+    private static readonly Vector4 ChildGuideLineColor = new(0.45f, 0.48f, 0.55f, 0.35f);
 
     private static readonly SurfaceCategory[] OrderedCategories =
     [
@@ -90,6 +89,7 @@ public sealed partial class ConfigWindow
         if (ImGui.Button($"{label}###preset_{preset}", new Vector2(-1f, 0f)))
         {
             ComponentPresets.Apply(_configuration, preset);
+            _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
             _applySettings();
         }
 
@@ -123,12 +123,16 @@ public sealed partial class ConfigWindow
         ImGui.TableSetupColumn(text.ShowEnglishColumn, ImGuiTableColumnFlags.WidthFixed, showEnglishColumnWidth);
         ImGui.TableHeadersRow();
 
-        var categoryHeaderColor = ImGui.GetColorU32(new Vector4(0.20f, 0.22f, 0.27f, 0.55f));
+        var categoryHeaderColor = ImGui.GetColorU32(CategoryHeaderBg);
+        var childRowBgColor = ImGui.GetColorU32(ChildRowBg);
+        var childGuideColor = ImGui.GetColorU32(ChildGuideLineColor);
+        var cellPaddingY = ImGui.GetStyle().CellPadding.Y;
+        var frameHeight = ImGui.GetFrameHeight();
 
         foreach (var category in OrderedCategories)
         {
             var descriptors = SurfaceRegistry.InCategory(category);
-            var hasBulkShowEnglish = descriptors.Count(static d => d.SupportsShowEnglish) > 1;
+            var hasBulkShowEnglish = CountShowEnglishSupported(descriptors) > 1;
 
             ImGui.TableNextRow();
             ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, categoryHeaderColor);
@@ -144,54 +148,46 @@ public sealed partial class ConfigWindow
             ImGui.TableNextColumn();
             if (hasBulkShowEnglish)
             {
-                var applicable = descriptors
-                    .Where(d => ComponentPresets.CanShowEnglish(_configuration, d.Surface))
-                    .ToArray();
-                var anyApplicable = applicable.Length > 0;
-                var allShowEnglish = anyApplicable
-                                     && applicable.All(d => _configuration.SurfaceSettingsFor(d.Surface).ShowEnglish);
-                ImGui.BeginDisabled(!anyApplicable);
-                Checkbox($"###{category}AllShowEnglish", allShowEnglish, value =>
+                var anyApplicable = false;
+                var allShowEnglish = true;
+                foreach (var descriptor in descriptors)
                 {
-                    foreach (var descriptor in applicable)
-                        _configuration.SurfaceSettingsFor(descriptor.Surface).ShowEnglish = value;
+                    if (!ComponentPresets.CanShowEnglish(_configuration, descriptor.Surface))
+                        continue;
+
+                    anyApplicable = true;
+                    if (!_configuration.SurfaceSettingsFor(descriptor.Surface).ShowEnglish)
+                        allShowEnglish = false;
+                }
+
+                ImGui.BeginDisabled(!anyApplicable);
+                Checkbox($"###{category}AllShowEnglish", anyApplicable && allShowEnglish, value =>
+                {
+                    foreach (var descriptor in descriptors)
+                    {
+                        if (ComponentPresets.CanShowEnglish(_configuration, descriptor.Surface))
+                            _configuration.SurfaceSettingsFor(descriptor.Surface).ShowEnglish = value;
+                    }
                 });
                 ImGui.EndDisabled();
             }
 
-            foreach (var descriptor in descriptors)
+            foreach (var item in SurfaceRegistry.DisplayItemsInCategory(category))
             {
-                var surface = descriptor.Surface;
-                var preference = _configuration.SurfaceSettingsFor(surface);
-                var overriddenByAllSheets = _configuration.PageAllSheets && descriptor.SupportsPage;
-
-                ImGui.TableNextRow();
-
-                ImGui.TableNextColumn();
-                ImGui.Indent(14f);
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextUnformatted(SurfaceLabel(surface));
-                ImGui.Unindent(14f);
-
-                ImGui.TableNextColumn();
-                ImGui.SetNextItemWidth(-1f);
-                ImGui.BeginDisabled(overriddenByAllSheets);
-                DrawSurfaceMode(surface, ModesFor(surface), overriddenByAllSheets ? DisplayMode.NativePage : null);
-                ImGui.EndDisabled();
-
-                ImGui.TableNextColumn();
-                if (descriptor.SupportsShowEnglish)
+                if (item.IsGroup)
                 {
-                    var canShowEnglish = ComponentPresets.CanShowEnglish(_configuration, surface);
-                    ImGui.BeginDisabled(!canShowEnglish);
-                    Checkbox($"###{surface}ShowEnglish", preference.ShowEnglish,
-                        value => preference.ShowEnglish = value);
-                    ImGui.EndDisabled();
-                    if (surface == TranslationSurface.Talk
-                        && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    {
-                        ImGui.SetTooltip(text.ShowSpeakerNameHint);
-                    }
+                    DrawComponentGroupRows(item.Group, childRowBgColor, childGuideColor, cellPaddingY, frameHeight);
+                }
+                else if (item.Leaf is { } leaf)
+                {
+                    DrawSurfaceRow(
+                        SurfaceRegistry.For(leaf),
+                        isChild: false,
+                        SurfaceGroup.None,
+                        childRowBgColor,
+                        childGuideColor,
+                        cellPaddingY,
+                        frameHeight);
                 }
             }
         }
@@ -199,9 +195,181 @@ public sealed partial class ConfigWindow
         ImGui.EndTable();
     }
 
+    private void DrawComponentGroupRows(
+        SurfaceGroup group,
+        uint childRowBgColor,
+        uint childGuideColor,
+        float cellPaddingY,
+        float frameHeight)
+    {
+        var children = SurfaceRegistry.ChildrenOf(group);
+        var expanded = _groupUiState.IsExpanded(group, _configuration, _effectiveUiMode);
+        var currentMode = ComponentPresets.GetGroupMode(_configuration, group, _effectiveUiMode);
+        var allOverriddenByAllSheets = _configuration.PageAllSheets && AllChildrenSupportPage(children);
+
+        ImGui.TableNextRow();
+
+        // Col 0: clickable FontAwesome chevron + group label aligned with standalone leaves.
+        ImGui.TableNextColumn();
+        var startPos = ImGui.GetCursorScreenPos();
+        var clicked = ImGui.Selectable(
+            $"###groupToggle_{group}",
+            false,
+            ImGuiSelectableFlags.None,
+            new Vector2(0f, frameHeight));
+        var rectMin = ImGui.GetItemRectMin();
+        var rectMax = ImGui.GetItemRectMax();
+        var nextCursor = ImGui.GetCursorScreenPos();
+
+        var chevron = expanded ? FontAwesomeIcon.ChevronDown : FontAwesomeIcon.ChevronRight;
+        using (_fontManager.IconFixedHandle.Push())
+        {
+            var iconY = rectMin.Y + (rectMax.Y - rectMin.Y - ImGui.GetTextLineHeight()) * 0.5f;
+            ImGui.SetCursorScreenPos(new Vector2(startPos.X + 4f, iconY));
+            ImGui.TextColored(MutedTextColor, chevron.ToIconString());
+        }
+
+        var labelY = rectMin.Y + (rectMax.Y - rectMin.Y - ImGui.GetTextLineHeight()) * 0.5f;
+        ImGui.SetCursorScreenPos(new Vector2(startPos.X + LeafTextIndent, labelY));
+        ImGui.TextUnformatted(GroupLabel(group));
+        ImGui.SetCursorScreenPos(nextCursor);
+
+        if (clicked)
+            _groupUiState.Toggle(group);
+
+        // Col 1: group mode combo, showing a child breakdown tooltip when collapsed and mixed.
+        ImGui.TableNextColumn();
+        ImGui.SetNextItemWidth(-1f);
+        var displayedMode = allOverriddenByAllSheets ? DisplayMode.NativePage : currentMode;
+        var modeLabel = displayedMode is { } resolvedMode ? ModeLabel(resolvedMode) : Text.ModeMixed;
+
+        ImGui.BeginDisabled(allOverriddenByAllSheets);
+        var comboOpen = ImGui.BeginCombo($"###group_{group}Mode", modeLabel);
+        if (comboOpen)
+        {
+            foreach (var option in ComponentPresets.AvailableModesForGroup(group))
+            {
+                if (!ImGui.Selectable(ModeLabel(option), displayedMode == option))
+                    continue;
+
+                var wasAllOff = AreAllChildrenOff(children);
+                ComponentPresets.SetGroupMode(_configuration, group, option);
+                var isNowMixed = ComponentPresets.GetGroupMode(_configuration, group, _effectiveUiMode) is null;
+                _groupUiState.OnGroupModeChanged(group, wasAllOff, option, isNowMixed);
+                _applySettings();
+            }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.EndDisabled();
+
+        if (!comboOpen
+            && !expanded
+            && !allOverriddenByAllSheets
+            && currentMode is null
+            && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            ImGui.BeginTooltip();
+            foreach (var child in children)
+            {
+                var childMode = EffectiveUiMode(child.Surface);
+                ImGui.TextUnformatted($"{SurfaceLabel(child.Surface)}: {ModeLabel(childMode)}");
+            }
+
+            ImGui.EndTooltip();
+        }
+
+        // Col 2: group-level Show English checkbox when at least one child supports it.
+        ImGui.TableNextColumn();
+        if (ComponentPresets.GroupSupportsShowEnglish(group))
+        {
+            var canShowEnglish = ComponentPresets.GroupCanShowEnglish(_configuration, group, _effectiveUiMode);
+            var showEnglish = ComponentPresets.GetGroupShowEnglish(_configuration, group, _effectiveUiMode);
+            ImGui.BeginDisabled(!canShowEnglish);
+            Checkbox($"###group_{group}ShowEnglish", showEnglish, value =>
+                ComponentPresets.SetGroupShowEnglish(_configuration, group, value, _effectiveUiMode));
+            ImGui.EndDisabled();
+        }
+
+        if (_groupUiState.IsExpanded(group, _configuration, _effectiveUiMode))
+        {
+            foreach (var child in children)
+            {
+                DrawSurfaceRow(
+                    child,
+                    isChild: true,
+                    group,
+                    childRowBgColor,
+                    childGuideColor,
+                    cellPaddingY,
+                    frameHeight);
+            }
+        }
+    }
+
+    private void DrawSurfaceRow(
+        SurfaceDescriptor descriptor,
+        bool isChild,
+        SurfaceGroup group,
+        uint childRowBgColor,
+        uint childGuideColor,
+        float cellPaddingY,
+        float frameHeight)
+    {
+        var surface = descriptor.Surface;
+        var preference = _configuration.SurfaceSettingsFor(surface);
+        var overriddenByAllSheets = _configuration.PageAllSheets && descriptor.SupportsPage;
+
+        ImGui.TableNextRow();
+        if (isChild)
+            ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, childRowBgColor);
+
+        ImGui.TableNextColumn();
+        if (isChild)
+        {
+            var cellStart = ImGui.GetCursorScreenPos();
+            var guideX = cellStart.X + ChildGuideLineOffset;
+            var lineTop = cellStart.Y - cellPaddingY;
+            var lineBottom = cellStart.Y + frameHeight + cellPaddingY;
+            ImGui.GetWindowDrawList().AddLine(
+                new Vector2(guideX, lineTop),
+                new Vector2(guideX, lineBottom),
+                childGuideColor,
+                1f);
+        }
+
+        var indent = isChild ? ChildTextIndent : LeafTextIndent;
+        ImGui.Indent(indent);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(SurfaceLabel(surface));
+        ImGui.Unindent(indent);
+
+        ImGui.TableNextColumn();
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.BeginDisabled(overriddenByAllSheets);
+        DrawSurfaceMode(descriptor, group, overriddenByAllSheets ? DisplayMode.NativePage : null);
+        ImGui.EndDisabled();
+
+        ImGui.TableNextColumn();
+        if (descriptor.SupportsShowEnglish)
+        {
+            var canShowEnglish = ComponentPresets.CanShowEnglish(_configuration, surface);
+            ImGui.BeginDisabled(!canShowEnglish);
+            Checkbox($"###{surface}ShowEnglish", preference.ShowEnglish,
+                value => preference.ShowEnglish = value);
+            ImGui.EndDisabled();
+            if (surface == TranslationSurface.Talk
+                && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            {
+                ImGui.SetTooltip(Text.ShowSpeakerNameHint);
+            }
+        }
+    }
+
     private void DrawCategoryMode(SurfaceCategory category)
     {
-        var current = ComponentPresets.GetCategoryMode(_configuration, category, EffectiveUiMode);
+        var current = ComponentPresets.GetCategoryMode(_configuration, category, _effectiveUiMode);
         var label = current is { } mode ? ModeLabel(mode) : Text.ModeMixed;
 
         if (!ImGui.BeginCombo($"###{category}BulkMode", label))
@@ -213,6 +381,7 @@ public sealed partial class ConfigWindow
                 continue;
 
             ComponentPresets.SetCategoryMode(_configuration, category, option);
+            _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
             _applySettings();
         }
 
@@ -298,39 +467,47 @@ public sealed partial class ConfigWindow
     }
 
     private DisplayMode EffectiveUiMode(TranslationSurface surface)
+        => ComponentPresets.EffectiveUiMode(_configuration, surface);
+
+    private static int CountShowEnglishSupported(IReadOnlyList<SurfaceDescriptor> descriptors)
     {
-        var descriptor = SurfaceRegistry.For(surface);
-        if (_configuration.PageAllSheets && descriptor.SupportsPage)
-            return DisplayMode.NativePage;
+        var count = 0;
+        foreach (var descriptor in descriptors)
+        {
+            if (descriptor.SupportsShowEnglish)
+                count++;
+        }
 
-        var mode = _configuration.SurfaceSettingsFor(surface).Mode;
-        if (mode != DisplayMode.Auto)
-            return mode;
-
-        if (descriptor.SupportsPage && _configuration.NativeUiEnabled)
-            return DisplayMode.NativePage;
-        if (descriptor.SupportsInGameText)
-            return DisplayMode.InGameText;
-        if (descriptor.SupportsOverlay)
-            return DisplayMode.Overlay;
-        return DisplayMode.Off;
+        return count;
     }
 
-    private static IReadOnlyList<DisplayMode> ModesFor(TranslationSurface surface)
-        => surface switch
+    private static bool AllChildrenSupportPage(IReadOnlyList<SurfaceDescriptor> children)
+    {
+        if (children.Count == 0)
+            return false;
+
+        foreach (var child in children)
         {
-            TranslationSurface.Talk => PageStoryModes,
-            TranslationSurface.Subtitle => PageStoryModes,
-            TranslationSurface.ChatBubbles => PageOrTextModes,
-            TranslationSurface.BattleTalk => PageOrTextModes,
-            TranslationSurface.Selection => PageOrTextModes,
-            TranslationSurface.Nameplates => PageOrTextModes,
-            TranslationSurface.Items => PageStoryModes,
-            TranslationSurface.Actions => PageOrTextModes,
-            TranslationSurface.ActionDescriptions => PageOrTextModes,
-            TranslationSurface.Map => PageOrTextModes,
-            _ => PageOnlyModes,
-        };
+            if (!child.SupportsPage)
+                return false;
+        }
+
+        return true;
+    }
+
+    private bool AreAllChildrenOff(IReadOnlyList<SurfaceDescriptor> children)
+    {
+        if (children.Count == 0)
+            return false;
+
+        foreach (var child in children)
+        {
+            if (EffectiveUiMode(child.Surface) != DisplayMode.Off)
+                return false;
+        }
+
+        return true;
+    }
 
     private string CategoryLabel(SurfaceCategory category)
         => category switch
@@ -341,6 +518,18 @@ public sealed partial class ConfigWindow
             _ => category.ToString(),
         };
 
+    private string GroupLabel(SurfaceGroup group)
+        => group switch
+        {
+            SurfaceGroup.Quests => Text.GroupQuests,
+            SurfaceGroup.Names => Text.GroupNames,
+            SurfaceGroup.Items => Text.GroupItems,
+            SurfaceGroup.Actions => Text.GroupActions,
+            SurfaceGroup.Statuses => Text.GroupStatuses,
+            SurfaceGroup.Duties => Text.GroupDuties,
+            _ => group.ToString(),
+        };
+
     private string SurfaceLabel(TranslationSurface surface)
         => surface switch
         {
@@ -349,14 +538,20 @@ public sealed partial class ConfigWindow
             TranslationSurface.ChatBubbles => Text.TabChatBubbles,
             TranslationSurface.BattleTalk => Text.TabBattleTalk,
             TranslationSurface.Selection => Text.TabSelection,
-            TranslationSurface.Quests => Text.SurfaceQuests,
-            TranslationSurface.Nameplates => Text.TabNameplates,
-            TranslationSurface.Items => Text.TabItemName,
-            TranslationSurface.Actions => Text.NativeActions,
-            TranslationSurface.ActionDescriptions => Text.NativeActionDescriptions,
+            TranslationSurface.Quests => Text.SurfaceQuestNames,
+            TranslationSurface.QuestDetails => Text.SurfaceQuestDetails,
+            TranslationSurface.Nameplates => Text.SurfaceNameplates,
+            TranslationSurface.CollectibleNames => Text.SurfaceCollectibleNames,
+            TranslationSurface.Items => Text.SurfaceItemNames,
+            TranslationSurface.ItemDescriptions => Text.SurfaceItemDescriptions,
+            TranslationSurface.Actions => Text.SurfaceActionNames,
+            TranslationSurface.ActionDescriptions => Text.SurfaceActionDescriptions,
+            TranslationSurface.StatusNames => Text.SurfaceStatusNames,
+            TranslationSurface.StatusDescriptions => Text.SurfaceStatusDescriptions,
             TranslationSurface.Map => Text.NativeMap,
             TranslationSurface.Menus => Text.NativeMenus,
-            TranslationSurface.Duties => Text.SurfaceDuties,
+            TranslationSurface.Duties => Text.SurfaceDutyNames,
+            TranslationSurface.DutyDescriptions => Text.SurfaceDutyDescriptions,
             TranslationSurface.ChatLog => Text.SurfaceChatLog,
             TranslationSurface.Social => Text.SurfaceSocial,
             TranslationSurface.Others => Text.SurfaceOthers,
@@ -364,17 +559,18 @@ public sealed partial class ConfigWindow
         };
 
     private void DrawSurfaceMode(
-        TranslationSurface surface,
-        IReadOnlyList<DisplayMode> modes,
+        SurfaceDescriptor descriptor,
+        SurfaceGroup group,
         DisplayMode? forcedDisplay = null)
     {
+        var surface = descriptor.Surface;
         var preference = _configuration.SurfaceSettingsFor(surface);
         var displayed = forcedDisplay ?? EffectiveUiMode(surface);
 
         if (!ImGui.BeginCombo($"###{surface}Mode", ModeLabel(displayed)))
             return;
 
-        foreach (var mode in modes)
+        foreach (var mode in descriptor.AvailableModes())
         {
             if (!ImGui.Selectable(ModeLabel(mode), displayed == mode))
                 continue;
@@ -382,6 +578,8 @@ public sealed partial class ConfigWindow
             preference.Mode = mode;
             if (mode == DisplayMode.NativePage && !_configuration.NativeUiEnabled)
                 _configuration.NativeUiEnabled = true;
+            if (group != SurfaceGroup.None)
+                _groupUiState.OnChildModeChanged(group);
             _applySettings();
         }
 

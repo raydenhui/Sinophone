@@ -22,7 +22,16 @@ public enum NativeComponent
     ChatLog,
     Social,
     Others,
+    QuestDetails,
+    CollectibleNames,
+    ItemDescriptions,
+    StatusNames,
+    StatusDescriptions,
+    DutyDescriptions,
 }
+
+/// <summary>Maps one owner component to the zero-based string slots it controls on a shared sheet.</summary>
+public readonly record struct SheetSlotGroup(NativeComponent Component, int[] Slots);
 
 /// <summary>
 /// Which native sheets a component owns, and which string slots carry short names eligible for
@@ -35,16 +44,29 @@ public sealed record NativeSheetRule(
     int[]? BilingualStringSlots = null,
     ScriptRowFilter RowFilter = ScriptRowFilter.All,
     RowFilterMode FilterMode = RowFilterMode.None,
-    int[]? AllowedStringSlots = null)
+    int[]? AllowedStringSlots = null,
+    SheetSlotGroup[]? SlotGroups = null)
 {
     public bool IsEnabled(Configuration configuration)
         => Components.Any(component => NativeUiPolicy.IsComponentEnabled(configuration, component));
 
     public NativePageTextMode Mode(Configuration configuration)
-        => Bilingual
-           && Components.Any(component => NativeUiPolicy.IsBilingual(configuration, component))
-            ? NativePageTextMode.Bilingual
-            : NativePageTextMode.Chinese;
+    {
+        if (!Bilingual
+            || !Components.Any(component => NativeUiPolicy.IsBilingual(configuration, component)))
+        {
+            return NativePageTextMode.Chinese;
+        }
+
+        if (AllowedStringSlots is { Length: > 0 }
+            && BilingualStringSlots is { Length: > 0 }
+            && !BilingualStringSlots.Any(slot => AllowedStringSlots.Contains(slot)))
+        {
+            return NativePageTextMode.Chinese;
+        }
+
+        return NativePageTextMode.Bilingual;
+    }
 
     public IReadOnlySet<int>? BilingualSlotSet()
         => BilingualStringSlots is { Length: > 0 }
@@ -88,18 +110,18 @@ public static class NativeUiPolicy
     /// Bump when script-root ownership or row-level filtering changes so cached route manifests
     /// regenerate cleanly.
     /// </summary>
-    public const int ScriptPolicyVersion = 5;
+    public const int ScriptPolicyVersion = 6;
 
     private static readonly NativeSheetRule[] RuleList =
     [
         // Story & Dialogue: Talk
         new("DefaultTalk", [NativeComponent.Talk], false),
         new("GimmickTalk", [NativeComponent.Talk], false),
-        new("GimmickBill", [NativeComponent.Talk, NativeComponent.Quests], false),
+        new("GimmickBill", [NativeComponent.Talk, NativeComponent.QuestDetails], false),
         new("GuildleveAssignmentTalk", [NativeComponent.Talk], false),
         new("CraftLeveTalk", [NativeComponent.Talk], false),
         new("SnipeTalk", [NativeComponent.Talk], false),
-        new("WKSText", [NativeComponent.Talk, NativeComponent.Duties], false),
+        new("WKSText", [NativeComponent.Talk, NativeComponent.DutyDescriptions], false),
         new("AnimaWeapon5SpiritTalkParam", [NativeComponent.Talk], false),
         new("AnimaWeaponFUITalkParam", [NativeComponent.Talk], false),
 
@@ -125,193 +147,193 @@ public static class NativeUiPolicy
 
         // Story & Dialogue: Battle talk & Chat bubbles
         new("NpcYell", [NativeComponent.BattleTalk, NativeComponent.ChatBubbles], false, FilterMode: RowFilterMode.NpcYellOutput),
-        new("InstanceContentTextData", [NativeComponent.BattleTalk, NativeComponent.Duties], false),
-        new("MassivePcContentTextData", [NativeComponent.BattleTalk, NativeComponent.Duties], false),
+        new("InstanceContentTextData", [NativeComponent.BattleTalk, NativeComponent.DutyDescriptions], false),
+        new("MassivePcContentTextData", [NativeComponent.BattleTalk, NativeComponent.DutyDescriptions], false),
         new("ContentTalk", [NativeComponent.BattleTalk, NativeComponent.Talk], false),
         new("Balloon", [NativeComponent.ChatBubbles], false),
         new("ChatBubbleSampeTextList", [NativeComponent.ChatBubbles], false),
         new("ChatBubbleType", [NativeComponent.ChatBubbles], false),
 
-        // Story & Dialogue: Quests & Journal
-        new("Quest", [NativeComponent.Quests], false),
+        // Story & Dialogue: Quests & Journal (Quest names vs Journal & objectives)
+        new("Quest", [NativeComponent.Quests], true, [0]),
         new("CompleteJournal", [NativeComponent.Quests], false),
         new("CompleteJournalCategory", [NativeComponent.Quests], false),
         new("QuestChapter", [NativeComponent.Quests], false),
-        new("ScenarioTreeTips", [NativeComponent.Quests], false),
-        new("ScenarioTreeTipsClassQuest", [NativeComponent.Quests], false),
-        new("ContentTodo", [NativeComponent.Quests], false),
-        new("MassivePcContentTodo", [NativeComponent.Quests], false),
-        new("QuestCustomTodo", [NativeComponent.Quests], false),
+        new("ScenarioTreeTips", [NativeComponent.QuestDetails], false),
+        new("ScenarioTreeTipsClassQuest", [NativeComponent.QuestDetails], false),
+        new("ContentTodo", [NativeComponent.QuestDetails], false),
+        new("MassivePcContentTodo", [NativeComponent.QuestDetails], false),
+        new("QuestCustomTodo", [NativeComponent.QuestDetails], false),
         new("QuestSelectTitle", [NativeComponent.Quests], false),
-        new("WKSMissionToDo", [NativeComponent.Quests], false),
+        new("WKSMissionToDo", [NativeComponent.QuestDetails], false),
         new("DeliveryQuest", [NativeComponent.Quests], false),
         new("LegacyQuest", [NativeComponent.Quests], false),
         new("JournalCategory", [NativeComponent.Quests], false),
         new("JournalGenre", [NativeComponent.Quests], false),
         new("JournalSection", [NativeComponent.Quests], false),
-        new("QuestRedoChapterUI", [NativeComponent.Quests], false),
+        new("QuestRedoChapterUI", [NativeComponent.QuestDetails], false),
         new("QuestRedoChapterUICategory", [NativeComponent.Quests], false),
         new("QuestRedoChapterUITab", [NativeComponent.Quests], false),
-        new("QuestRewardOther", [NativeComponent.Quests], false),
+        new("QuestRewardOther", [NativeComponent.QuestDetails], false),
         new("ScenarioType", [NativeComponent.Quests], false),
-        new("Leve", [NativeComponent.Quests], false),
-        new("LeveAssignmentType", [NativeComponent.Quests], false),
-        new("LeveClient", [NativeComponent.Quests], false),
-        new("LeveString", [NativeComponent.Quests], false),
-        new("GuildleveAssignment", [NativeComponent.Quests], false),
-        new("GuildOrder", [NativeComponent.Quests], false),
-        new("Fate", [NativeComponent.Quests], false),
-        new("DynamicEvent", [NativeComponent.Quests], false),
-        new("DynamicEventEnemyType", [NativeComponent.Quests], false),
-        new("DynamicEventSingleBattle", [NativeComponent.Quests], false),
-        new("BeastTribe", [NativeComponent.Quests], false),
-        new("BeastReputationRank", [NativeComponent.Quests], false),
-        new("AkatsukiNoteString", [NativeComponent.Quests], false),
-        new("MYCWarResultNotebook", [NativeComponent.Quests], false),
-        new("VVDNotebookContents", [NativeComponent.Quests], false),
-        new("VVDNotebookSeries", [NativeComponent.Quests], false),
-        new("VVDVoteRouteLabel", [NativeComponent.Quests], false),
-        new("MKDLore", [NativeComponent.Quests], false),
-        new("McGuffinUIData", [NativeComponent.Quests], false),
-        new("MonsterNote", [NativeComponent.Quests], false),
-        new("WeeklyBingoText", [NativeComponent.Quests], false),
-        new("PhantomWeaponExTodo", [NativeComponent.Quests], false),
-        new("PhantomWeaponExTodoDetailTxt", [NativeComponent.Quests], false),
-        new("RelicNoteCategory", [NativeComponent.Quests], false),
-        new("SkyIsland2Mission", [NativeComponent.Quests], false),
-        new("SkyIsland2MissionDetail", [NativeComponent.Quests], false),
-        new("Snipe", [NativeComponent.Quests], false),
-        new("LoadingTips", [NativeComponent.Quests], false),
-        new("LoadingTipsSub", [NativeComponent.Quests], false),
-        new("Adventure", [NativeComponent.Quests], false),
+        new("Leve", [NativeComponent.QuestDetails], false),
+        new("LeveAssignmentType", [NativeComponent.QuestDetails], false),
+        new("LeveClient", [NativeComponent.QuestDetails], false),
+        new("LeveString", [NativeComponent.QuestDetails], false),
+        new("GuildleveAssignment", [NativeComponent.QuestDetails], false),
+        new("GuildOrder", [NativeComponent.QuestDetails], false),
+        new("Fate", [NativeComponent.QuestDetails], false),
+        new("DynamicEvent", [NativeComponent.QuestDetails], false),
+        new("DynamicEventEnemyType", [NativeComponent.QuestDetails], false),
+        new("DynamicEventSingleBattle", [NativeComponent.QuestDetails], false),
+        new("BeastTribe", [NativeComponent.QuestDetails], false),
+        new("BeastReputationRank", [NativeComponent.QuestDetails], false),
+        new("AkatsukiNoteString", [NativeComponent.QuestDetails], false),
+        new("MYCWarResultNotebook", [NativeComponent.QuestDetails], false),
+        new("VVDNotebookContents", [NativeComponent.QuestDetails], false),
+        new("VVDNotebookSeries", [NativeComponent.QuestDetails], false),
+        new("VVDVoteRouteLabel", [NativeComponent.QuestDetails], false),
+        new("MKDLore", [NativeComponent.QuestDetails], false),
+        new("McGuffinUIData", [NativeComponent.QuestDetails], false),
+        new("MonsterNote", [NativeComponent.QuestDetails], false),
+        new("WeeklyBingoText", [NativeComponent.QuestDetails], false),
+        new("PhantomWeaponExTodo", [NativeComponent.QuestDetails], false),
+        new("PhantomWeaponExTodoDetailTxt", [NativeComponent.QuestDetails], false),
+        new("RelicNoteCategory", [NativeComponent.QuestDetails], false),
+        new("SkyIsland2Mission", [NativeComponent.QuestDetails], false),
+        new("SkyIsland2MissionDetail", [NativeComponent.QuestDetails], false),
+        new("Snipe", [NativeComponent.QuestDetails], false),
+        new("LoadingTips", [NativeComponent.QuestDetails], false),
+        new("LoadingTipsSub", [NativeComponent.QuestDetails], false),
+        new("Adventure", [NativeComponent.QuestDetails], false),
 
-        // Names & World: Names
+        // Names & World: Names & Collectibles
         new("ENpcResident", [NativeComponent.Names], true, [0]),
         new("BNpcName", [NativeComponent.Names], true, [0]),
         new("EObjName", [NativeComponent.Names], true, [0]),
         new("SnipeTalkName", [NativeComponent.Names], true, [0]),
         new("Treasure", [NativeComponent.Names], false),
-        new("Companion", [NativeComponent.Names], false),
-        new("CompanionMove", [NativeComponent.Names], false),
-        new("CompanionTransient", [NativeComponent.Names], false),
-        new("Mount", [NativeComponent.Names], false),
-        new("MountTransient", [NativeComponent.Names], false),
+        new("Companion", [NativeComponent.CollectibleNames], false),
+        new("CompanionMove", [NativeComponent.CollectibleNames], false),
+        new("CompanionTransient", [NativeComponent.CollectibleNames], false),
+        new("Mount", [NativeComponent.CollectibleNames], false),
+        new("MountTransient", [NativeComponent.CollectibleNames], false),
         new("Pet", [NativeComponent.Names], false),
         new("PetMirage", [NativeComponent.Names], false),
-        new("MinionRace", [NativeComponent.Names], false),
-        new("MinionRules", [NativeComponent.Names], false),
-        new("MinionSkillType", [NativeComponent.Names], false),
-        new("MinionStage", [NativeComponent.Names], false),
-        new("Ornament", [NativeComponent.Names], false),
-        new("OrnamentTransient", [NativeComponent.Names], false),
-        new("Race", [NativeComponent.Names], false),
-        new("Tribe", [NativeComponent.Names], false),
-        new("GuardianDeity", [NativeComponent.Names], false),
-        new("CharaMakeName", [NativeComponent.Names], false),
-        new("CharaMakeType", [NativeComponent.Names], false),
+        new("MinionRace", [NativeComponent.CollectibleNames], false),
+        new("MinionRules", [NativeComponent.CollectibleNames], false),
+        new("MinionSkillType", [NativeComponent.CollectibleNames], false),
+        new("MinionStage", [NativeComponent.CollectibleNames], false),
+        new("Ornament", [NativeComponent.CollectibleNames], false),
+        new("OrnamentTransient", [NativeComponent.CollectibleNames], false),
+        new("Race", [NativeComponent.CollectibleNames], false),
+        new("Tribe", [NativeComponent.CollectibleNames], false),
+        new("GuardianDeity", [NativeComponent.CollectibleNames], false),
+        new("CharaMakeName", [NativeComponent.CollectibleNames], false),
+        new("CharaMakeType", [NativeComponent.CollectibleNames], false),
         new("DawnMemberUIParam", [NativeComponent.Names], false),
         new("EmjVoiceNpc", [NativeComponent.Names], false),
-        new("Title", [NativeComponent.Names], false),
-        new("OnlineStatus", [NativeComponent.Names], false),
+        new("Title", [NativeComponent.CollectibleNames], false),
+        new("OnlineStatus", [NativeComponent.CollectibleNames], false),
 
-        // Names & World: Items & Shops
-        new("Item", [NativeComponent.Items], true, [0, 3]),
+        // Names & World: Items & Shops (Item names vs Item descriptions & details)
+        new("Item", [NativeComponent.Items, NativeComponent.ItemDescriptions], true, [0, 3], SlotGroups: [new(NativeComponent.Items, [0, 1, 3]), new(NativeComponent.ItemDescriptions, [2])]),
         new("EventItem", [NativeComponent.Items], true, [0, 2]),
-        new("EventItemCategory", [NativeComponent.Items], false),
-        new("EventItemHelp", [NativeComponent.Items], false),
-        new("ItemSearchCategory", [NativeComponent.Items], false),
-        new("ItemSeries", [NativeComponent.Items], false),
-        new("ItemSpecialBonus", [NativeComponent.Items], false),
-        new("ItemUICategory", [NativeComponent.Items], false),
-        new("CabinetSubCategory", [NativeComponent.Items], false),
+        new("EventItemCategory", [NativeComponent.ItemDescriptions], false),
+        new("EventItemHelp", [NativeComponent.ItemDescriptions], false),
+        new("ItemSearchCategory", [NativeComponent.ItemDescriptions], false),
+        new("ItemSeries", [NativeComponent.ItemDescriptions], false),
+        new("ItemSpecialBonus", [NativeComponent.ItemDescriptions], false),
+        new("ItemUICategory", [NativeComponent.ItemDescriptions], false),
+        new("CabinetSubCategory", [NativeComponent.ItemDescriptions], false),
         new("Stain", [NativeComponent.Items], false),
-        new("Glasses", [NativeComponent.Items], false),
+        new("Glasses", [NativeComponent.Items, NativeComponent.ItemDescriptions], false, SlotGroups: [new(NativeComponent.Items, [0, 1, 3]), new(NativeComponent.ItemDescriptions, [2])]),
         new("GlassesStyle", [NativeComponent.Items], false),
-        new("SpecialShopItemCategory", [NativeComponent.Items], false),
-        new("GilShop", [NativeComponent.Items], false),
-        new("CollectablesShop", [NativeComponent.Items], false),
-        new("CollectablesShopItemGroup", [NativeComponent.Items], false),
-        new("DisposalShop", [NativeComponent.Items], false),
-        new("DisposalShopFilterType", [NativeComponent.Items], false),
-        new("FccShop", [NativeComponent.Items], false),
-        new("GCShopItemCategory", [NativeComponent.Items], false),
-        new("InclusionShop", [NativeComponent.Items], false),
-        new("InclusionShopWelcomText", [NativeComponent.Items], false),
-        new("LotteryExchangeShop", [NativeComponent.Items], false),
-        new("FittingShopCategory", [NativeComponent.Items], false),
-        new("FittingShopItemSet", [NativeComponent.Items], false),
-        new("TomestoneConvert", [NativeComponent.Items], false),
+        new("SpecialShopItemCategory", [NativeComponent.ItemDescriptions], false),
+        new("GilShop", [NativeComponent.ItemDescriptions], false),
+        new("CollectablesShop", [NativeComponent.ItemDescriptions], false),
+        new("CollectablesShopItemGroup", [NativeComponent.ItemDescriptions], false),
+        new("DisposalShop", [NativeComponent.ItemDescriptions], false),
+        new("DisposalShopFilterType", [NativeComponent.ItemDescriptions], false),
+        new("FccShop", [NativeComponent.ItemDescriptions], false),
+        new("GCShopItemCategory", [NativeComponent.ItemDescriptions], false),
+        new("InclusionShop", [NativeComponent.ItemDescriptions], false),
+        new("InclusionShopWelcomText", [NativeComponent.ItemDescriptions], false),
+        new("LotteryExchangeShop", [NativeComponent.ItemDescriptions], false),
+        new("FittingShopCategory", [NativeComponent.ItemDescriptions], false),
+        new("FittingShopItemSet", [NativeComponent.ItemDescriptions], false),
+        new("TomestoneConvert", [NativeComponent.ItemDescriptions], false),
         new("BuddyEquip", [NativeComponent.Items], false),
         new("EurekaAetherItem", [NativeComponent.Items], false),
-        new("DeepDungeonItem", [NativeComponent.Items], false),
-        new("DeepDungeonEquipment", [NativeComponent.Items], false),
-        new("MYCTemporaryItemUICategory", [NativeComponent.Items], false),
-        new("FishParameter", [NativeComponent.Items], false),
-        new("SpearfishingComboTarget", [NativeComponent.Items], false),
-        new("SpearfishingEcology", [NativeComponent.Items], false),
-        new("SpearfishingItem", [NativeComponent.Items], false),
-        new("AquariumWater", [NativeComponent.Items], false),
-        new("FurnitureCatalogCategory", [NativeComponent.Items], false),
-        new("YardCatalogCategory", [NativeComponent.Items], false),
-        new("SecretRecipeBook", [NativeComponent.Items], false),
-        new("RecipeSubCategory", [NativeComponent.Items], false),
-        new("NotebookDivision", [NativeComponent.Items], false),
-        new("NotebookDivisionCategory", [NativeComponent.Items], false),
-        new("CompanyCraftDraft", [NativeComponent.Items], false),
-        new("CompanyCraftDraftCategory", [NativeComponent.Items], false),
-        new("CompanyCraftManufactoryState", [NativeComponent.Items], false),
-        new("CompanyCraftType", [NativeComponent.Items], false),
-        new("BankaCraftWorks", [NativeComponent.Items], false),
-        new("HugeCraftworksNpc", [NativeComponent.Items], false),
-        new("SharlayanCraftWorks", [NativeComponent.Items], false),
-        new("AnimaWeapon5Param", [NativeComponent.Items], false),
-        new("AnimaWeapon5PatternGroup", [NativeComponent.Items], false),
-        new("ValentionSweetsMaterial", [NativeComponent.Items], false),
-        new("ValentionSweetsRecipe", [NativeComponent.Items], false),
-        new("Orchestrion", [NativeComponent.Items], false),
-        new("OrchestrionCategory", [NativeComponent.Items], false),
-        new("TripleTriadCard", [NativeComponent.Items], false),
-        new("TripleTriadCardType", [NativeComponent.Items], false),
+        new("DeepDungeonItem", [NativeComponent.Items, NativeComponent.ItemDescriptions], false, SlotGroups: [new(NativeComponent.Items, [0, 1, 2]), new(NativeComponent.ItemDescriptions, [3])]),
+        new("DeepDungeonEquipment", [NativeComponent.Items, NativeComponent.ItemDescriptions], false, SlotGroups: [new(NativeComponent.Items, [0, 1, 2]), new(NativeComponent.ItemDescriptions, [3])]),
+        new("MYCTemporaryItemUICategory", [NativeComponent.ItemDescriptions], false),
+        new("FishParameter", [NativeComponent.ItemDescriptions], false),
+        new("SpearfishingComboTarget", [NativeComponent.ItemDescriptions], false),
+        new("SpearfishingEcology", [NativeComponent.ItemDescriptions], false),
+        new("SpearfishingItem", [NativeComponent.ItemDescriptions], false),
+        new("AquariumWater", [NativeComponent.ItemDescriptions], false),
+        new("FurnitureCatalogCategory", [NativeComponent.ItemDescriptions], false),
+        new("YardCatalogCategory", [NativeComponent.ItemDescriptions], false),
+        new("SecretRecipeBook", [NativeComponent.ItemDescriptions], false),
+        new("RecipeSubCategory", [NativeComponent.ItemDescriptions], false),
+        new("NotebookDivision", [NativeComponent.ItemDescriptions], false),
+        new("NotebookDivisionCategory", [NativeComponent.ItemDescriptions], false),
+        new("CompanyCraftDraft", [NativeComponent.ItemDescriptions], false),
+        new("CompanyCraftDraftCategory", [NativeComponent.ItemDescriptions], false),
+        new("CompanyCraftManufactoryState", [NativeComponent.ItemDescriptions], false),
+        new("CompanyCraftType", [NativeComponent.ItemDescriptions], false),
+        new("BankaCraftWorks", [NativeComponent.ItemDescriptions], false),
+        new("HugeCraftworksNpc", [NativeComponent.ItemDescriptions], false),
+        new("SharlayanCraftWorks", [NativeComponent.ItemDescriptions], false),
+        new("AnimaWeapon5Param", [NativeComponent.ItemDescriptions], false),
+        new("AnimaWeapon5PatternGroup", [NativeComponent.ItemDescriptions], false),
+        new("ValentionSweetsMaterial", [NativeComponent.ItemDescriptions], false),
+        new("ValentionSweetsRecipe", [NativeComponent.ItemDescriptions], false),
+        new("Orchestrion", [NativeComponent.Items, NativeComponent.ItemDescriptions], false, SlotGroups: [new(NativeComponent.Items, [0]), new(NativeComponent.ItemDescriptions, [1])]),
+        new("OrchestrionCategory", [NativeComponent.ItemDescriptions], false),
+        new("TripleTriadCard", [NativeComponent.Items, NativeComponent.ItemDescriptions], false, SlotGroups: [new(NativeComponent.Items, [0, 1]), new(NativeComponent.ItemDescriptions, [2])]),
+        new("TripleTriadCardType", [NativeComponent.ItemDescriptions], false),
 
         // Names & World: Actions, Jobs & Status
         new("Action", [NativeComponent.Actions], true, [0]),
         new("ActionTransient", [NativeComponent.ActionDescriptions], false),
-        new("Status", [NativeComponent.Actions], true, [0]),
+        new("Status", [NativeComponent.StatusNames, NativeComponent.StatusDescriptions], true, [0], SlotGroups: [new(NativeComponent.StatusNames, [0]), new(NativeComponent.StatusDescriptions, [1])]),
         new("Trait", [NativeComponent.Actions], true, [0]),
         new("ClassJob", [NativeComponent.Actions], true, [0]),
         new("ActionCategory", [NativeComponent.Actions], false),
         new("ActionComboRoute", [NativeComponent.Actions], false),
         new("ActionComboRouteTransient", [NativeComponent.ActionDescriptions], false),
-        new("CraftAction", [NativeComponent.Actions], false),
-        new("GeneralAction", [NativeComponent.Actions], false),
-        new("BuddyAction", [NativeComponent.Actions], false),
-        new("PetAction", [NativeComponent.Actions], false),
-        new("CompanyAction", [NativeComponent.Actions], false),
+        new("CraftAction", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
+        new("GeneralAction", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
+        new("BuddyAction", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
+        new("PetAction", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
+        new("CompanyAction", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
         new("BgcArmyAction", [NativeComponent.Actions], false),
         new("BgcArmyActionTransient", [NativeComponent.ActionDescriptions], false),
         new("AozActionTransient", [NativeComponent.ActionDescriptions], false),
         new("EventAction", [NativeComponent.Actions], false),
-        new("ExtraCommand", [NativeComponent.Actions], false),
+        new("ExtraCommand", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
         new("TraitTransient", [NativeComponent.ActionDescriptions], false),
         new("PvPSelectTrait", [NativeComponent.Actions], false),
         new("PvPSelectTraitTransient", [NativeComponent.ActionDescriptions], false),
-        new("ClassJobActionUICategory", [NativeComponent.Actions], false),
+        new("ClassJobActionUICategory", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
         new("ClassJobCategory", [NativeComponent.Actions], false),
-        new("BaseParam", [NativeComponent.Actions], false),
+        new("BaseParam", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
         new("AttackType", [NativeComponent.Actions], false),
         new("GatheringCondition", [NativeComponent.Actions], false),
         new("GatheringPointBonusType", [NativeComponent.Actions], false),
         new("GatheringSubCategory", [NativeComponent.Actions], false),
         new("GatheringType", [NativeComponent.Actions], false),
         new("CraftType", [NativeComponent.Actions], false),
-        new("MKDSupportJob", [NativeComponent.Actions], false),
-        new("MKDTrait", [NativeComponent.Actions], false),
-        new("MiniGameTurnBreakAction", [NativeComponent.Actions], false),
-        new("MiniGameTurnBreakStatus", [NativeComponent.Actions], false),
-        new("DeepDungeon4GimmickEffectTransient", [NativeComponent.ActionDescriptions], false),
-        new("DeepDungeonDemiclone", [NativeComponent.Actions], false),
-        new("DeepDungeonFloorEffectUI", [NativeComponent.Actions], false),
-        new("DeepDungeonMagicStone", [NativeComponent.Actions], false),
+        new("MKDSupportJob", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0, 1, 2]), new(NativeComponent.ActionDescriptions, [3])]),
+        new("MKDTrait", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
+        new("MiniGameTurnBreakAction", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
+        new("MiniGameTurnBreakStatus", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
+        new("DeepDungeon4GimmickEffectTransient", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
+        new("DeepDungeonDemiclone", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0, 1, 2]), new(NativeComponent.ActionDescriptions, [3])]),
+        new("DeepDungeonFloorEffectUI", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0]), new(NativeComponent.ActionDescriptions, [1])]),
+        new("DeepDungeonMagicStone", [NativeComponent.Actions, NativeComponent.ActionDescriptions], false, SlotGroups: [new(NativeComponent.Actions, [0, 1, 2]), new(NativeComponent.ActionDescriptions, [3])]),
         new("EurekaMagiciteItemType", [NativeComponent.Actions], false),
         new("Relic6Magicite", [NativeComponent.Actions], false),
         new("Perform", [NativeComponent.Actions], false),
@@ -386,57 +408,57 @@ public static class NativeUiPolicy
         new("MultipleHelp", [NativeComponent.Menus], false),
         new("MultipleHelpString", [NativeComponent.Menus], false),
 
-        // UI & Systems: Duties, PvP & Achievements
-        new("ContentFinderCondition", [NativeComponent.Duties], false),
-        new("ContentFinderConditionTransient", [NativeComponent.Duties], false),
+        // UI & Systems: Duties, PvP & Achievements (Duty names vs Duty descriptions & details)
+        new("ContentFinderCondition", [NativeComponent.Duties], true, [1, 2]),
+        new("ContentFinderConditionTransient", [NativeComponent.DutyDescriptions], false),
         new("ContentEntry", [NativeComponent.Duties], false),
-        new("ContentGauge", [NativeComponent.Duties], false),
-        new("ContentRoulette", [NativeComponent.Duties], false),
-        new("ContentsNote", [NativeComponent.Duties], false),
-        new("ContentsNoteCategory", [NativeComponent.Duties], false),
+        new("ContentGauge", [NativeComponent.DutyDescriptions], false),
+        new("ContentRoulette", [NativeComponent.Duties, NativeComponent.DutyDescriptions], false, SlotGroups: [new(NativeComponent.Duties, [0, 1, 2, 4]), new(NativeComponent.DutyDescriptions, [3])]),
+        new("ContentsNote", [NativeComponent.Duties, NativeComponent.DutyDescriptions], false, SlotGroups: [new(NativeComponent.Duties, [0]), new(NativeComponent.DutyDescriptions, [1])]),
+        new("ContentsNoteCategory", [NativeComponent.DutyDescriptions], false),
         new("ContentType", [NativeComponent.Duties], false),
         new("ContentUICategory", [NativeComponent.Duties], false),
         new("PublicContent", [NativeComponent.Duties], false),
-        new("PublicContentTextData", [NativeComponent.Duties, NativeComponent.BattleTalk], false),
+        new("PublicContentTextData", [NativeComponent.DutyDescriptions, NativeComponent.BattleTalk], false),
         new("MassivePcContent", [NativeComponent.Duties], false),
-        new("PartyContentTextData", [NativeComponent.Duties], false),
-        new("PartyContentTransient", [NativeComponent.Duties], false),
+        new("PartyContentTextData", [NativeComponent.DutyDescriptions], false),
+        new("PartyContentTransient", [NativeComponent.DutyDescriptions], false),
         new("DeepDungeon", [NativeComponent.Duties], false),
-        new("CSBonusTextData", [NativeComponent.Duties], false),
-        new("DpsChallenge", [NativeComponent.Duties], false),
-        new("AOZScore", [NativeComponent.Duties], false),
-        new("ColosseumMatchRank", [NativeComponent.Duties], false),
-        new("PvPRankTransient", [NativeComponent.Duties], false),
-        new("ManeuversArmor", [NativeComponent.Duties], false),
-        new("XPVPGroupActivity", [NativeComponent.Duties], false),
-        new("Achievement", [NativeComponent.Duties], false),
-        new("AchievementCategory", [NativeComponent.Duties], false),
-        new("AchievementKind", [NativeComponent.Duties], false),
-        new("IKDContentBonus", [NativeComponent.Duties], false),
-        new("IKDPlayerMissionCondition", [NativeComponent.Duties], false),
-        new("WKSAchievement", [NativeComponent.Duties], false),
-        new("WKSCosmoToolName", [NativeComponent.Duties], false),
-        new("WKSDevGrade", [NativeComponent.Duties], false),
-        new("WKSEmergencyInfoText", [NativeComponent.Duties], false),
-        new("WKSFateControl", [NativeComponent.Duties], false),
-        new("WKSItemSubCategory", [NativeComponent.Duties], false),
-        new("WKSMechaEventData", [NativeComponent.Duties], false),
-        new("WKSMissionText", [NativeComponent.Duties], false),
-        new("WKSMissionUnit", [NativeComponent.Duties], false),
-        new("WKSNextPlanetGuidance", [NativeComponent.Duties], false),
-        new("WKSPioneeringTrailString", [NativeComponent.Duties], false),
-        new("WKSPraiseUI", [NativeComponent.Duties], false),
-        new("MKDRelicGrowth2Category", [NativeComponent.Duties], false),
-        new("MKDRelicGrowth2ContentList", [NativeComponent.Duties], false),
-        new("MKDRelicGrowth2Monster", [NativeComponent.Duties], false),
-        new("HWDAnnounce", [NativeComponent.Duties], false),
-        new("HWDCrafterSupplyTerm", [NativeComponent.Duties], false),
-        new("HWDDevLevelWebText", [NativeComponent.Duties], false),
-        new("HWDGathereInspectTerm", [NativeComponent.Duties], false),
-        new("HWDInfoBoardArticle", [NativeComponent.Duties], false),
-        new("HWDInfoBoardArticleTransient", [NativeComponent.Duties], false),
-        new("HWDInfoBoardArticleType", [NativeComponent.Duties], false),
-        new("HWDInfoBoardBackNumber", [NativeComponent.Duties], false),
+        new("CSBonusTextData", [NativeComponent.DutyDescriptions], false),
+        new("DpsChallenge", [NativeComponent.Duties, NativeComponent.DutyDescriptions], false, SlotGroups: [new(NativeComponent.Duties, [0]), new(NativeComponent.DutyDescriptions, [1])]),
+        new("AOZScore", [NativeComponent.Duties, NativeComponent.DutyDescriptions], false, SlotGroups: [new(NativeComponent.Duties, [0]), new(NativeComponent.DutyDescriptions, [1])]),
+        new("ColosseumMatchRank", [NativeComponent.DutyDescriptions], false),
+        new("PvPRankTransient", [NativeComponent.DutyDescriptions], false),
+        new("ManeuversArmor", [NativeComponent.Duties, NativeComponent.DutyDescriptions], false, SlotGroups: [new(NativeComponent.Duties, [0]), new(NativeComponent.DutyDescriptions, [1])]),
+        new("XPVPGroupActivity", [NativeComponent.DutyDescriptions], false),
+        new("Achievement", [NativeComponent.Duties, NativeComponent.DutyDescriptions], false, SlotGroups: [new(NativeComponent.Duties, [0]), new(NativeComponent.DutyDescriptions, [1])]),
+        new("AchievementCategory", [NativeComponent.DutyDescriptions], false),
+        new("AchievementKind", [NativeComponent.DutyDescriptions], false),
+        new("IKDContentBonus", [NativeComponent.Duties, NativeComponent.DutyDescriptions], false, SlotGroups: [new(NativeComponent.Duties, [0]), new(NativeComponent.DutyDescriptions, [1])]),
+        new("IKDPlayerMissionCondition", [NativeComponent.DutyDescriptions], false),
+        new("WKSAchievement", [NativeComponent.DutyDescriptions], false),
+        new("WKSCosmoToolName", [NativeComponent.DutyDescriptions], false),
+        new("WKSDevGrade", [NativeComponent.DutyDescriptions], false),
+        new("WKSEmergencyInfoText", [NativeComponent.DutyDescriptions], false),
+        new("WKSFateControl", [NativeComponent.DutyDescriptions], false),
+        new("WKSItemSubCategory", [NativeComponent.DutyDescriptions], false),
+        new("WKSMechaEventData", [NativeComponent.DutyDescriptions], false),
+        new("WKSMissionText", [NativeComponent.DutyDescriptions], false),
+        new("WKSMissionUnit", [NativeComponent.DutyDescriptions], false),
+        new("WKSNextPlanetGuidance", [NativeComponent.DutyDescriptions], false),
+        new("WKSPioneeringTrailString", [NativeComponent.DutyDescriptions], false),
+        new("WKSPraiseUI", [NativeComponent.DutyDescriptions], false),
+        new("MKDRelicGrowth2Category", [NativeComponent.DutyDescriptions], false),
+        new("MKDRelicGrowth2ContentList", [NativeComponent.DutyDescriptions], false),
+        new("MKDRelicGrowth2Monster", [NativeComponent.DutyDescriptions], false),
+        new("HWDAnnounce", [NativeComponent.DutyDescriptions], false),
+        new("HWDCrafterSupplyTerm", [NativeComponent.DutyDescriptions], false),
+        new("HWDDevLevelWebText", [NativeComponent.DutyDescriptions], false),
+        new("HWDGathereInspectTerm", [NativeComponent.DutyDescriptions], false),
+        new("HWDInfoBoardArticle", [NativeComponent.DutyDescriptions], false),
+        new("HWDInfoBoardArticleTransient", [NativeComponent.DutyDescriptions], false),
+        new("HWDInfoBoardArticleType", [NativeComponent.DutyDescriptions], false),
+        new("HWDInfoBoardBackNumber", [NativeComponent.DutyDescriptions], false),
 
         // UI & Systems: Chat log & System messages
         new("LogMessage", [NativeComponent.ChatLog], false),
@@ -575,6 +597,42 @@ public static class NativeUiPolicy
                 : rule with { RowFilter = ScriptRowFilter.All, FilterMode = RowFilterMode.None, AllowedStringSlots = null };
         }
 
+        if (rule.SlotGroups is { Length: > 0 } slotGroups)
+        {
+            var allEnabled = true;
+            for (var i = 0; i < slotGroups.Length; i++)
+            {
+                if (!IsComponentEnabled(configuration, slotGroups[i].Component))
+                {
+                    allEnabled = false;
+                    break;
+                }
+            }
+
+            if (allEnabled)
+            {
+                if (rule.AllowedStringSlots is not null)
+                    rule = rule with { AllowedStringSlots = null };
+            }
+            else
+            {
+                var slots = new SortedSet<int>();
+                foreach (var group in slotGroups)
+                {
+                    if (!IsComponentEnabled(configuration, group.Component))
+                        continue;
+
+                    foreach (var slot in group.Slots)
+                        slots.Add(slot);
+                }
+
+                if (slots.Count == 0)
+                    return rule with { RowFilter = ScriptRowFilter.None, AllowedStringSlots = null };
+
+                rule = rule with { AllowedStringSlots = slots.ToArray() };
+            }
+        }
+
         if (rule.FilterMode == RowFilterMode.None)
             return rule;
 
@@ -684,7 +742,7 @@ public static class NativeUiPolicy
             "quest" or "story" or "opening" =>
             [
                 NativeComponent.Talk,
-                NativeComponent.Quests,
+                NativeComponent.QuestDetails,
                 NativeComponent.Selection,
                 NativeComponent.BattleTalk,
                 NativeComponent.ChatBubbles,
@@ -723,7 +781,7 @@ public static class NativeUiPolicy
                 var filter = ScriptRowFilter.None;
                 if (IsComponentEnabled(configuration, NativeComponent.Talk))
                     filter |= ScriptRowFilter.Dialogue;
-                if (IsComponentEnabled(configuration, NativeComponent.Quests))
+                if (IsComponentEnabled(configuration, NativeComponent.QuestDetails))
                     filter |= ScriptRowFilter.Quest | ScriptRowFilter.Ui;
                 if (IsComponentEnabled(configuration, NativeComponent.Selection))
                     filter |= ScriptRowFilter.Selection;
@@ -819,7 +877,7 @@ public static class NativeUiPolicy
                 NativeComponent.Selection,
                 NativeComponent.BattleTalk,
                 NativeComponent.ChatBubbles,
-                NativeComponent.Quests,
+                NativeComponent.QuestDetails,
                 NativeComponent.Menus,
             }
             .Where(component => IsComponentEnabled(configuration, component))
@@ -839,13 +897,19 @@ public static class NativeUiPolicy
             NativeComponent.BattleTalk => TranslationSurface.BattleTalk,
             NativeComponent.ChatBubbles => TranslationSurface.ChatBubbles,
             NativeComponent.Quests => TranslationSurface.Quests,
+            NativeComponent.QuestDetails => TranslationSurface.QuestDetails,
             NativeComponent.Names => TranslationSurface.Nameplates,
+            NativeComponent.CollectibleNames => TranslationSurface.CollectibleNames,
             NativeComponent.Items => TranslationSurface.Items,
+            NativeComponent.ItemDescriptions => TranslationSurface.ItemDescriptions,
             NativeComponent.Actions => TranslationSurface.Actions,
             NativeComponent.ActionDescriptions => TranslationSurface.ActionDescriptions,
+            NativeComponent.StatusNames => TranslationSurface.StatusNames,
+            NativeComponent.StatusDescriptions => TranslationSurface.StatusDescriptions,
             NativeComponent.Map => TranslationSurface.Map,
             NativeComponent.Menus => TranslationSurface.Menus,
             NativeComponent.Duties => TranslationSurface.Duties,
+            NativeComponent.DutyDescriptions => TranslationSurface.DutyDescriptions,
             NativeComponent.ChatLog => TranslationSurface.ChatLog,
             NativeComponent.Social => TranslationSurface.Social,
             NativeComponent.Others => TranslationSurface.Others,
@@ -923,13 +987,19 @@ public static class NativeUiPolicy
             NativeComponent.BattleTalk => "NpcYell",
             NativeComponent.ChatBubbles => "Balloon",
             NativeComponent.Quests => "Quest",
+            NativeComponent.QuestDetails => "Fate",
             NativeComponent.Names => "ENpcResident",
+            NativeComponent.CollectibleNames => "Mount",
             NativeComponent.Items => "Item",
+            NativeComponent.ItemDescriptions => "EventItemHelp",
             NativeComponent.Actions => "Action",
             NativeComponent.ActionDescriptions => "ActionTransient",
+            NativeComponent.StatusNames => "Status",
+            NativeComponent.StatusDescriptions => "Status",
             NativeComponent.Map => "PlaceName",
             NativeComponent.Menus => "Addon",
             NativeComponent.Duties => "ContentFinderCondition",
+            NativeComponent.DutyDescriptions => "ContentFinderConditionTransient",
             NativeComponent.ChatLog => "LogMessage",
             NativeComponent.Social => "Emote",
             _ => string.Empty,

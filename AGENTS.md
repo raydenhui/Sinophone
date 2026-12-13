@@ -49,7 +49,14 @@ dialogue lookup, overlay behavior, native text mode, and runtime data updates.
 The native UI pipeline is part of `main`. Its library is `src/Sinophone.Native`; its product
 layer is `src/Sinophone/NativeUi`; its design and notes are in
 [docs/native-ui-alpha.md](docs/native-ui-alpha.md). The **Components** section owns the presets bar (`ComponentPresets`),
-the game-pages controls, and the 3-class component groups (Story & Dialogue, Names & World, UI & Systems, covering 16 components including `Others`) with class-level bulk mode combos; the developer `Replace every sheet` override (`PageAllSheets`) lives in the Testing section (`Native page` sub-tab), and the **Data** section owns the raw EXD source downloads and technical paths. Each surface has one
+the game-pages controls, and 3 categories (`Story & Dialogue`, `Names & World`, `UI & Systems`)
+covering 22 components (including `Others`) and 6 expandable groups (`Quests & Journal`,
+`Names & Entities`, `Items & Shops`, `Actions`, `Statuses & Buffs`, and `Duties & Contents`) with
+category- and group-level bulk mode combos. Shared EXD sheets that mix names and descriptions (such
+as `Item`, `Status`, and same-sheet action and duty tables) split writable string columns by owner
+through `SheetSlotGroup` rules in `NativeUiPolicy`. The developer `Replace every sheet` override
+(`PageAllSheets`) lives in the Testing section (`Native page` sub-tab), and the **Data** section
+owns the raw EXD source downloads and technical paths. Each surface has one
 owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off (with `PageAllSheets`
 overriding all component settings), and a handler must check `NativeUiPolicy.Claims` before
 stopping. The first-run window is a 5-step wizard (language, font choice, source, preset, summary)

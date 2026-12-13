@@ -23,14 +23,25 @@ public class ConfigurationTests
         Assert.Equal(DisplayMode.Off, config.ChatBubblesSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.NameplateSettings.Mode);
         Assert.True(config.NameplateSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.CollectibleNameSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.ItemNameSettings.Mode);
         Assert.True(config.ItemNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.ActionSettings.Mode);
         Assert.True(config.ActionSettings.ShowEnglish);
         Assert.Equal(DisplayMode.Off, config.ActionDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.StatusNameSettings.Mode);
+        Assert.True(config.StatusNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.StatusDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.MapSettings.Mode);
         Assert.True(config.MapSettings.ShowEnglish);
         Assert.Equal(DisplayMode.Off, config.MenuSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.QuestSettings.Mode);
+        Assert.False(config.QuestSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.QuestDetailSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.DutySettings.Mode);
+        Assert.False(config.DutySettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.DutyDescriptionSettings.Mode);
         Assert.True(config.ShowSpeakerName);
         Assert.Equal(new System.Numerics.Vector4(1f, 0.84f, 0.35f, 1f), config.SpeakerNameColor);
         Assert.Equal(new System.Numerics.Vector4(1f, 1f, 1f, 1f), config.TranslatedTextColor);
@@ -84,7 +95,15 @@ public class ConfigurationTests
         {
             TalkSettings = null!,
             NameplateSettings = null!,
+            CollectibleNameSettings = null!,
             ItemNameSettings = null!,
+            ItemDescriptionSettings = null!,
+            StatusNameSettings = null!,
+            StatusDescriptionSettings = null!,
+            QuestSettings = null!,
+            QuestDetailSettings = null!,
+            DutySettings = null!,
+            DutyDescriptionSettings = null!,
         };
 
         config.NormalizeSurfaceSettings();
@@ -92,12 +111,26 @@ public class ConfigurationTests
         Assert.NotNull(config.TalkSettings);
         Assert.True(config.TalkSettings.ShowEnglish);
         Assert.True(config.NameplateSettings.ShowEnglish);
+        Assert.NotNull(config.CollectibleNameSettings);
         Assert.True(config.ItemNameSettings.ShowEnglish);
+        Assert.NotNull(config.ItemDescriptionSettings);
+        Assert.NotNull(config.StatusNameSettings);
+        Assert.True(config.StatusNameSettings.ShowEnglish);
+        Assert.NotNull(config.StatusDescriptionSettings);
+        Assert.NotNull(config.QuestSettings);
+        Assert.False(config.QuestSettings.ShowEnglish);
+        Assert.NotNull(config.QuestDetailSettings);
+        Assert.NotNull(config.DutySettings);
+        Assert.False(config.DutySettings.ShowEnglish);
+        Assert.NotNull(config.DutyDescriptionSettings);
     }
 
     [Fact]
-    public void Version_StartsAtSix()
-        => Assert.Equal(6, new Configuration().Version);
+    public void Version_StartsAtSeven()
+    {
+        Assert.Equal(7, Configuration.CurrentVersion);
+        Assert.Equal(7, new Configuration().Version);
+    }
 
     [Fact]
     public void SelectionDialog_DefaultsOff_AndEveryDialogTypeIsOn()

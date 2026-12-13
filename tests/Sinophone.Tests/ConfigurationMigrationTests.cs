@@ -299,4 +299,214 @@ public class ConfigurationMigrationTests
         Assert.Equal(6, fullChineseBilingual.Version);
         Assert.True(fullChineseBilingual.TalkSettings.ShowEnglish);
     }
+
+    [Fact]
+    public void Migrate_V6ToV7_PreservesModesLosslesslyAndLeavesQuestAndDutyShowEnglishFalse()
+    {
+        var config = new Configuration
+        {
+            Version = 6,
+            Enabled = true,
+            NativeUiEnabled = true,
+            QuestSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            DutySettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            NameplateSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = false },
+            ActionSettings = new SurfacePreference { Mode = DisplayMode.InGameText, ShowEnglish = false },
+            ActionDescriptionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
+
+        var changed = ConfigurationMigration.Migrate(config);
+
+        Assert.True(changed);
+        Assert.Equal(7, config.Version);
+        Assert.Equal(DisplayMode.NativePage, config.QuestDetailSettings.Mode);
+        Assert.False(config.QuestSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.NativePage, config.DutyDescriptionSettings.Mode);
+        Assert.False(config.DutySettings.ShowEnglish);
+        Assert.Equal(DisplayMode.NativePage, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.StatusNameSettings.Mode);
+        Assert.False(config.StatusNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.NativePage, config.StatusDescriptionSettings.Mode);
+    }
+
+    [Theory]
+    [InlineData(DisplayMode.NativePage, true, DisplayMode.NativePage)]
+    [InlineData(DisplayMode.NativePage, false, DisplayMode.NativePage)]
+    [InlineData(DisplayMode.Auto, true, DisplayMode.NativePage)]
+    [InlineData(DisplayMode.Auto, false, DisplayMode.Off)]
+    [InlineData(DisplayMode.InGameText, true, DisplayMode.Off)]
+    [InlineData(DisplayMode.Overlay, true, DisplayMode.Off)]
+    [InlineData(DisplayMode.Off, true, DisplayMode.Off)]
+    public void MigrateToV7_MapsItemDescriptionAndCollectibleNameFromParentMode(
+        DisplayMode parentMode,
+        bool nativeUiEnabled,
+        DisplayMode expectedChildMode)
+    {
+        var config = new Configuration
+        {
+            Version = 6,
+            NativeUiEnabled = nativeUiEnabled,
+            ItemNameSettings = new SurfacePreference { Mode = parentMode, ShowEnglish = true },
+            NameplateSettings = new SurfacePreference { Mode = parentMode, ShowEnglish = true },
+            ActionSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            ActionDescriptionSettings = new SurfacePreference { Mode = DisplayMode.Off },
+        };
+
+        ConfigurationMigration.MigrateToV7(config);
+
+        Assert.Equal(7, config.Version);
+        Assert.Equal(expectedChildMode, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(expectedChildMode, config.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.StatusNameSettings.Mode);
+        Assert.True(config.StatusNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.StatusDescriptionSettings.Mode);
+    }
+
+    [Fact]
+    public void Migrate_IsIdempotentOnV7AndPreservesCustomizedV7Settings()
+    {
+        var config = new Configuration
+        {
+            Version = 7,
+            Enabled = true,
+            NativeUiEnabled = true,
+            QuestSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            QuestDetailSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            DutySettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            DutyDescriptionSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            ItemDescriptionSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            NameplateSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            CollectibleNameSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            ActionSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            ActionDescriptionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            StatusNameSettings = new SurfacePreference { Mode = DisplayMode.Off, ShowEnglish = false },
+            StatusDescriptionSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+        };
+
+        Assert.False(ConfigurationMigration.Migrate(config));
+        Assert.Equal(7, config.Version);
+        Assert.True(config.QuestSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.QuestDetailSettings.Mode);
+        Assert.True(config.DutySettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.DutyDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.StatusNameSettings.Mode);
+        Assert.False(config.StatusNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.InGameText, config.StatusDescriptionSettings.Mode);
+    }
+
+    [Fact]
+    public void Migrate_V5FullChineseJsonMissingV7Fields_DetectsFullChineseBeforeV7Runs()
+    {
+        // Deserialized v5 JSON has only the 16 v5 surfaces; the 6 new v7 surfaces start at Off defaults.
+        const string v5FullChineseJson = """
+            {
+              "Version": 5,
+              "Enabled": true,
+              "NativeUiEnabled": true,
+              "StoryPages": 1,
+              "TalkSettings": { "Mode": 2, "ShowEnglish": false },
+              "SubtitleSettings": { "Mode": 2, "ShowEnglish": false },
+              "SelectionSettings": { "Mode": 2, "ShowEnglish": false },
+              "BattleTalkSettings": { "Mode": 2, "ShowEnglish": false },
+              "ChatBubblesSettings": { "Mode": 2, "ShowEnglish": false },
+              "QuestSettings": { "Mode": 2, "ShowEnglish": true },
+              "NameplateSettings": { "Mode": 2, "ShowEnglish": false },
+              "ItemNameSettings": { "Mode": 2, "ShowEnglish": false },
+              "ActionSettings": { "Mode": 2, "ShowEnglish": false },
+              "ActionDescriptionSettings": { "Mode": 2, "ShowEnglish": false },
+              "MapSettings": { "Mode": 2, "ShowEnglish": false },
+              "MenuSettings": { "Mode": 2, "ShowEnglish": false },
+              "DutySettings": { "Mode": 2, "ShowEnglish": true },
+              "ChatLogSettings": { "Mode": 2, "ShowEnglish": false },
+              "SocialSettings": { "Mode": 2, "ShowEnglish": false },
+              "OtherSettings": { "Mode": 2, "ShowEnglish": false }
+            }
+            """;
+
+        var config = JsonConvert.DeserializeObject<Configuration>(v5FullChineseJson);
+        Assert.NotNull(config);
+
+        Assert.True(ConfigurationMigration.Migrate(config!));
+        Assert.Equal(7, config!.Version);
+
+        // v6 must detect FullChinese on the 16 v5 surfaces and keep TalkSettings.ShowEnglish false.
+        Assert.False(config.TalkSettings.ShowEnglish);
+
+        // v7 populates all 6 new surfaces cleanly so the upgraded config still matches FullChinese.
+        Assert.Equal(DisplayMode.NativePage, config.QuestDetailSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.StatusNameSettings.Mode);
+        Assert.False(config.StatusNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.NativePage, config.StatusDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.DutyDescriptionSettings.Mode);
+        Assert.False(config.QuestSettings.ShowEnglish);
+        Assert.False(config.DutySettings.ShowEnglish);
+        Assert.Equal(ComponentPreset.FullChinese, ComponentPresets.DetectActivePreset(config));
+    }
+
+    [Fact]
+    public void Migrate_V5PluginSafeJsonAndV4Json_UpgradeCleanlyToV7()
+    {
+        const string v5PluginSafeJson = """
+            {
+              "Version": 5,
+              "Enabled": true,
+              "NativeUiEnabled": false,
+              "TalkSettings": { "Mode": 3, "ShowEnglish": false },
+              "SubtitleSettings": { "Mode": 3, "ShowEnglish": false },
+              "SelectionSettings": { "Mode": 3, "ShowEnglish": false },
+              "BattleTalkSettings": { "Mode": 3, "ShowEnglish": false },
+              "ChatBubblesSettings": { "Mode": 3, "ShowEnglish": false },
+              "QuestSettings": { "Mode": 0, "ShowEnglish": false },
+              "NameplateSettings": { "Mode": 3, "ShowEnglish": true },
+              "ItemNameSettings": { "Mode": 3, "ShowEnglish": true },
+              "ActionSettings": { "Mode": 3, "ShowEnglish": true },
+              "ActionDescriptionSettings": { "Mode": 3, "ShowEnglish": false },
+              "MapSettings": { "Mode": 3, "ShowEnglish": true },
+              "MenuSettings": { "Mode": 0, "ShowEnglish": false },
+              "DutySettings": { "Mode": 0, "ShowEnglish": false },
+              "ChatLogSettings": { "Mode": 0, "ShowEnglish": false },
+              "SocialSettings": { "Mode": 0, "ShowEnglish": false },
+              "OtherSettings": { "Mode": 0, "ShowEnglish": false }
+            }
+            """;
+
+        var pluginSafe = JsonConvert.DeserializeObject<Configuration>(v5PluginSafeJson)!;
+        Assert.True(ConfigurationMigration.Migrate(pluginSafe));
+        Assert.Equal(7, pluginSafe.Version);
+        Assert.True(pluginSafe.TalkSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.InGameText, pluginSafe.StatusNameSettings.Mode);
+        Assert.True(pluginSafe.StatusNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.InGameText, pluginSafe.StatusDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.QuestDetailSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.DutyDescriptionSettings.Mode);
+        Assert.Equal(ComponentPreset.PluginSafe, ComponentPresets.DetectActivePreset(pluginSafe));
+
+        // v4 runs v5 -> v6 -> v7 in one Migrate call.
+        var v4 = JsonConvert.DeserializeObject<Configuration>("""
+            {
+              "Version": 4,
+              "NativeUiEnabled": true,
+              "NativeActions": true,
+              "NativeBilingualActions": false,
+              "NativeItems": true,
+              "NativeNames": true
+            }
+            """)!;
+        Assert.True(ConfigurationMigration.Migrate(v4));
+        Assert.Equal(7, v4.Version);
+        Assert.Equal(DisplayMode.NativePage, v4.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, v4.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, v4.StatusNameSettings.Mode);
+        Assert.False(v4.StatusNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.NativePage, v4.StatusDescriptionSettings.Mode);
+    }
 }

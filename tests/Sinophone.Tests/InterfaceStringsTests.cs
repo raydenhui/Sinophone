@@ -52,6 +52,44 @@ public class InterfaceStringsTests
         => Assert.Same(InterfaceStrings.For(InterfaceLanguage.English),
             InterfaceStrings.For(InterfaceLanguage.Auto));
 
+    [Theory]
+    [MemberData(nameof(Languages))]
+    public void ComponentGroupHeadersAndSubLabels_AreFilledAndDistinct(InterfaceLanguage language)
+    {
+        var strings = InterfaceStrings.For(language);
+
+        string[] groupHeaders =
+        [
+            strings.GroupQuests,
+            strings.GroupNames,
+            strings.GroupItems,
+            strings.GroupActions,
+            strings.GroupStatuses,
+            strings.GroupDuties,
+        ];
+        Assert.All(groupHeaders, value => Assert.False(string.IsNullOrWhiteSpace(value)));
+        Assert.Equal(groupHeaders.Length, groupHeaders.Distinct(StringComparer.Ordinal).Count());
+
+        (string Name, string Detail)[] pairs =
+        [
+            (strings.SurfaceQuestNames, strings.SurfaceQuestDetails),
+            (strings.SurfaceNameplates, strings.SurfaceCollectibleNames),
+            (strings.SurfaceItemNames, strings.SurfaceItemDescriptions),
+            (strings.SurfaceActionNames, strings.SurfaceActionDescriptions),
+            (strings.SurfaceStatusNames, strings.SurfaceStatusDescriptions),
+            (strings.SurfaceDutyNames, strings.SurfaceDutyDescriptions),
+        ];
+
+        foreach (var (name, detail) in pairs)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(name));
+            Assert.False(string.IsNullOrWhiteSpace(detail));
+            Assert.NotEqual(name, detail);
+        }
+
+        Assert.False(string.IsNullOrWhiteSpace(strings.SetupShowEnglishShortNamesHint));
+    }
+
     private static HashSet<int> Placeholders(string text)
         => Regex.Matches(text, @"\{(\d+)")
             .Select(static match => int.Parse(match.Groups[1].Value))

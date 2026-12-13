@@ -410,4 +410,113 @@ public class SettingsSnapshotPageTests
 
         Assert.False(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
     }
+
+    [Fact]
+    public void Capture_StoresAll22SurfacesAndDetectsPageTransitionsOnNewSurfaces()
+    {
+        var configuration = new Configuration { NativeUiEnabled = true };
+        var captured = SettingsSnapshot.Capture(configuration);
+
+        Assert.Equal(22, captured.Surfaces.Length);
+        Assert.Equal(SurfaceRegistry.All.Count, captured.Surfaces.Length);
+
+        foreach (var surface in new[]
+        {
+            TranslationSurface.QuestDetails,
+            TranslationSurface.CollectibleNames,
+            TranslationSurface.ItemDescriptions,
+            TranslationSurface.StatusNames,
+            TranslationSurface.StatusDescriptions,
+            TranslationSurface.DutyDescriptions,
+        })
+        {
+            var cfg = new Configuration { NativeUiEnabled = true };
+            var before = SettingsSnapshot.Capture(cfg);
+            Assert.Equal(DisplayMode.Off, before.ModeOf(surface));
+
+            cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.NativePage;
+            var after = SettingsSnapshot.Capture(cfg);
+            Assert.Equal(DisplayMode.NativePage, after.ModeOf(surface));
+            Assert.True(after.Diff(before).PageSettingsChanged);
+        }
+    }
+
+    [Fact]
+    public void Diff_TalkShowEnglish_NeverTriggersPageSettingsChanged()
+    {
+        var configuration = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+        };
+        var before = SettingsSnapshot.Capture(configuration);
+
+        configuration.TalkSettings.ShowEnglish = false;
+        var changes = SettingsSnapshot.Capture(configuration).Diff(before);
+
+        Assert.False(changes.PageSettingsChanged);
+    }
+
+    [Theory]
+    [InlineData(TranslationSurface.Quests)]
+    [InlineData(TranslationSurface.Nameplates)]
+    [InlineData(TranslationSurface.Items)]
+    [InlineData(TranslationSurface.Actions)]
+    [InlineData(TranslationSurface.StatusNames)]
+    [InlineData(TranslationSurface.Map)]
+    [InlineData(TranslationSurface.Duties)]
+    public void Diff_SupportsBilingualPageSurfaces_TriggerPageSettingsChangedOnlyInPageMode(TranslationSurface surface)
+    {
+        // In NativePage mode: toggling ShowEnglish flags PageSettingsChanged.
+        var pageConfig = new Configuration { Enabled = true, NativeUiEnabled = true };
+        pageConfig.SurfaceSettingsFor(surface).Mode = DisplayMode.NativePage;
+        pageConfig.SurfaceSettingsFor(surface).ShowEnglish = false;
+        var beforePage = SettingsSnapshot.Capture(pageConfig);
+
+        pageConfig.SurfaceSettingsFor(surface).ShowEnglish = true;
+        Assert.True(SettingsSnapshot.Capture(pageConfig).Diff(beforePage).PageSettingsChanged);
+
+        // In Auto mode with NativeUiEnabled=true: also resolves to page mode, so ShowEnglish flags PageSettingsChanged.
+        var autoPageConfig = new Configuration { Enabled = true, NativeUiEnabled = true };
+        autoPageConfig.SurfaceSettingsFor(surface).Mode = DisplayMode.Auto;
+        autoPageConfig.SurfaceSettingsFor(surface).ShowEnglish = false;
+        var beforeAutoPage = SettingsSnapshot.Capture(autoPageConfig);
+
+        autoPageConfig.SurfaceSettingsFor(surface).ShowEnglish = true;
+        Assert.True(SettingsSnapshot.Capture(autoPageConfig).Diff(beforeAutoPage).PageSettingsChanged);
+
+        // Outside page mode (Off): toggling ShowEnglish does NOT flag PageSettingsChanged.
+        var offConfig = new Configuration { Enabled = true, NativeUiEnabled = true };
+        offConfig.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+        offConfig.SurfaceSettingsFor(surface).ShowEnglish = false;
+        var beforeOff = SettingsSnapshot.Capture(offConfig);
+
+        offConfig.SurfaceSettingsFor(surface).ShowEnglish = true;
+        Assert.False(SettingsSnapshot.Capture(offConfig).Diff(beforeOff).PageSettingsChanged);
+    }
+
+    [Fact]
+    public void Diff_StatusNamesAndStatusDescriptions_TriggerActionsRefresh()
+    {
+        var baseConfig = new Configuration { Enabled = true, NativeUiEnabled = false };
+        var beforeStatusNameMode = SettingsSnapshot.Capture(baseConfig);
+        baseConfig.StatusNameSettings.Mode = DisplayMode.InGameText;
+        var statusNameModeChanges = SettingsSnapshot.Capture(baseConfig).Diff(beforeStatusNameMode);
+        Assert.True(statusNameModeChanges.ActionsRefresh);
+        Assert.False(statusNameModeChanges.TargetRefresh);
+        Assert.False(statusNameModeChanges.ItemRefresh);
+        Assert.False(statusNameModeChanges.MapRefresh);
+
+        var beforeStatusDescMode = SettingsSnapshot.Capture(baseConfig);
+        baseConfig.StatusDescriptionSettings.Mode = DisplayMode.InGameText;
+        var statusDescModeChanges = SettingsSnapshot.Capture(baseConfig).Diff(beforeStatusDescMode);
+        Assert.True(statusDescModeChanges.ActionsRefresh);
+
+        var beforeStatusShowEnglish = SettingsSnapshot.Capture(baseConfig);
+        baseConfig.StatusNameSettings.ShowEnglish = !baseConfig.StatusNameSettings.ShowEnglish;
+        var statusShowEnglishChanges = SettingsSnapshot.Capture(baseConfig).Diff(beforeStatusShowEnglish);
+        Assert.True(statusShowEnglishChanges.ActionsRefresh);
+        Assert.False(statusShowEnglishChanges.PageSettingsChanged);
+    }
 }

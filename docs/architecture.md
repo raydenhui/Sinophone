@@ -66,7 +66,7 @@ src/Sinophone/
     SelectionPromptText.cs  The dialog's lookup, template fill, date, and line fitting.
     NamePlateNameWriter.cs Translates the game's nameplates through Dalamud's nameplate API.
     ItemNameHandler.cs    Watches the hovered item. Feeds the item name window or the game tooltip.
-    ActionStatusHandler.cs Translates ActionDetail, Tooltip (statuses), and ActionMenu in compatible native mode.
+    ActionStatusHandler.cs Translates ActionDetail, ActionMenu, and Tooltip (statuses, including mixed-mode status titles) in compatible native mode.
     PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, and Teleport in compatible native mode.
     DrawNodeSwapper.cs    Shared PreDraw byte-buffer swapper with linear visited-node walk and TextFitter column truncation; restores original English on hide/close/disable/dispose.
     TextFitter.cs         Binary-search text truncation helper for fixed-width column labels.
@@ -81,12 +81,13 @@ src/Sinophone/
     TraditionalChineseStrings.cs  Traditional Chinese table.
     JapaneseStrings.cs    Japanese table.
   Display/
-    SurfaceModel.cs       Surface, mode, story-policy, preference, and decision types.
-    SurfaceRegistry.cs    What each surface supports and which page component it owns.
+    SurfaceModel.cs       Surface, group, mode, story-policy, preference, and decision types.
+    SurfaceRegistry.cs    What each of the 22 surfaces and 6 groups supports and which page component it owns.
+    ComponentGroupUiState.cs Ephemeral expand/collapse state for expandable component groups.
     DisplayModeResolver.cs Picks Page, InGameText, Overlay, or Off.
-    ComponentPresets.cs   The four presets, class-level mode changes, and Show English gating.
+    ComponentPresets.cs   The four presets, category- and group-level mode changes, and Show English gating.
     SetupWizardState.cs   State machine for the 5-step setup wizard (language, font choice, source, preset, summary).
-    ConfigurationMigration.cs Maps legacy v1–v4 fields (via JSON extension data) to v5 surface preferences.
+    ConfigurationMigration.cs Migrates v1–v6 configs forward to v7 (v5 surface preferences, v6 Talk ShowEnglish, v7 lossless group splits).
   UI/
     UiTheme.cs            Shared colors, cards, alert banners, and sidebar navigation helpers.
     OverlayWindow.cs      The translation overlay.
@@ -94,7 +95,7 @@ src/Sinophone/
     FirstRunWindow.cs     5-step setup wizard matching ConfigWindow, paired with NativeFontCheckPreview.
     NativeFontCheckPreview.cs Displays the live _TextGimmickHint FFXIV banner with Chinese text for game-font checks.
     ConfigWindow.cs       Settings window: sidebar navigation shell, cards, General, Game font, Appearance, Data, Logs, and Status sections.
-    ConfigWindow.Components.cs  Presets card, per-surface mode table, and surface options.
+    ConfigWindow.Components.cs  Presets card, expandable component-group mode table, and surface options.
     ConfigWindow.NativeUi.cs    Game-pages card (Components) and raw-source card (Data).
     ConfigWindow.Testing.cs     The dev-only testing view and its run controls.
     FontManager.cs        CJK font loading and font atlas rebuilds.
@@ -106,7 +107,7 @@ src/Sinophone/
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
     NativeSurfaceLookup.cs Background-built lookup maps for compatible native Action/Status and PlaceName handlers.
-    NativeUiPolicy.cs     Page requests, runtime claims, and sheet rules.
+    NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits.
     GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
     GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
 ```
@@ -328,15 +329,17 @@ English and Japanese use the default font, which already covers the game's own s
 
 ### Configuration and migrations
 
-`Configuration.Version` records the one-time migrations a config has had. Each step runs once and
-saves the config:
+`Configuration.Version` records the one-time migrations a config has had. On startup,
+`ConfigurationMigration.Migrate` runs every pending step in order and saves the config:
 
 | Version | Change |
 | --- | --- |
 | 2 | Selection dialogs stopped following `NativeTextMode` (upgraded during v5 migration). |
-| 3 | A dev build turns every component on once. |
+| 3 | A dev build turns every component on once (`EnableEveryComponent` loops `SurfaceRegistry.All`). |
 | 4 | Subtitles got their own `SubtitleNativeTextMode`, seeded from `NativeTextMode` (upgraded during v5 migration). |
 | 5 | Legacy per-surface booleans migrate via `JsonExtensionData` to `SurfacePreference` modes, `StoryPages`, and `PageSensitiveSheets` and are never written back. |
+| 6 | `TalkSettings.ShowEnglish` defaults back to `true` unless the user chose Full Chinese with bilingual names off. |
+| 7 | Lossless split into 22 components across 6 expandable groups while keeping all 16 existing JSON property names. `QuestDetailSettings` copies `QuestSettings.Mode` (with `QuestSettings.ShowEnglish = false`). `DutyDescriptionSettings` copies `DutySettings.Mode` (with `DutySettings.ShowEnglish = false`). `ItemDescriptionSettings` and `CollectibleNameSettings` become `NativePage` only when `ItemNameSettings` / `NameplateSettings` used `NativePage` (or `Auto` with `NativeUiEnabled`), else `Off`. `StatusNameSettings` copies `ActionSettings` (`Mode` and `ShowEnglish`) and `StatusDescriptionSettings` copies `ActionDescriptionSettings.Mode`. |
 
 The font replacement's old single-path fields (`BuiltInFontEnabled`, `BuiltInFontPackPath`) are not
 versioned. `FontReplacementService.MigrateLegacySelection` imports the `.ttmp2` (or adopts the old
@@ -346,14 +349,36 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 ### Native text mode
 
 The Components section provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
-**Story only (Minimal)**, **Overlay only (No font mod)**) and groups all 16 surfaces into one
-aligned 3-column table organized under three classes (**Story & Dialogue**, **Names & World**,
-**UI & Systems**) with per-class bulk mode combos, per-row mode selectors (`Full native (replaces data)`,
-`Compatible native (plugin-safe)`, `Overlay`, `Off`), and **Show English** switches on **Names & World**
-(bulk header and per-row toggles for nameplates, item names, actions, and place names). Changing one
-row does not change another. Prepared `.exd` files are stored in a shared per-environment pool
-(`NativePagePool`), so toggling component modes reuses previously prepared pages instead of
-rebuilding every sheet from scratch.
+**Story only (Minimal)**, **Overlay only (No font mod)**) and organizes all 22 surfaces into one
+aligned 3-column table under three categories (**Story & Dialogue**, **Names & World**,
+**UI & Systems**). Six related pairs appear as expandable `SurfaceGroup` rows (**Quests & Journal**,
+**Names & Entities**, **Items & Shops**, **Actions**, **Statuses & Buffs**, and
+**Duties & Contents**) alongside 10 standalone leaf rows. Each category and group has a bulk mode
+combo (`ComponentPresets`), and each leaf row offers the modes from
+`SurfaceDescriptor.AvailableModes()` (`Full native (replaces data)`,
+`Compatible native (plugin-safe)`, `Overlay`, `Off`). **Show English** toggles appear on every
+surface with `SupportsShowEnglish`, including collapsed group headers; page-level bilingual EXD
+output is gated independently by `SurfaceDescriptor.SupportsBilingualPage` (7 surfaces: `Quests`,
+`Nameplates`, `Items`, `Actions`, `StatusNames`, `Map`, and `Duties`, while `Talk` stays speaker
+name only). `SettingsSnapshot` captures `(Mode, ShowEnglish)` across `SurfaceRegistry.All` and
+checks `SupportsBilingualPage` before flagging `PageSettingsChanged`.
+
+`ComponentGroupUiState` keeps the expand/collapse state for the 6 groups in memory (not saved in
+`Configuration`):
+
+- Groups in a mixed child state start expanded; uniform groups (all off or all in one mode) start
+  collapsed.
+- Picking an enabled mode on a parent group that was all off (or ending in a mixed state)
+  auto-expands the group; setting the parent group to `Off` auto-collapses it.
+- Clicking the FontAwesome chevron or group label always toggles expansion manually, even when all
+  children are `Off`.
+- Editing an individual child never auto-collapses its parent group.
+- Applying a preset or category bulk change collapses groups that became all `Off`, expands groups
+  that became mixed, and leaves uniformly enabled groups as they were.
+
+Changing one leaf row does not change another. Prepared `.exd` files are stored in a shared
+per-environment pool (`NativePagePool`), so toggling component modes reuses previously prepared
+pages instead of rebuilding every sheet from scratch.
 `TranslationSurface.Talk` mode `InGameText` writes into the Talk box; mode `Overlay` keeps the
 plugin window. `TranslationSurface.Subtitle`
 uses `NativePage`/`InGameText`/`Overlay` for `TalkSubtitle`. The first-run **Full Chinese** preset
@@ -825,21 +850,42 @@ internal columns across `BuildRawPage`, `PatchFromRawStrings`, and `PrepareRawSh
 `b`, `f_<hex>`, and composite `m_<z|b>_...`) so row-filtered, slot-filtered, and bilingual builds
 never overwrite each other.
 
-`src/Sinophone/NativeUi` is the product layer. `NativePageService` prepares enabled sheets from `NativeRawDataStore`, serves them through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source version, fallback version/flag, conversion, client language, and enabled rules. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist, while **Rebuild cache** clears and rebuilds the pool). On runtime route changes, `NativePageService` swaps routes via `GameFileRedirectResolver`, flushes affected unpinned lazy-loaded (`RingBuffer`) sheet caches through `ExdCacheReloader` / `ExdCacheFlushPolicy`, and raises `RoutesApplied` to refresh plugin-managed handlers; `HashTable`-backed sheets loaded at startup still require a game restart (`ExdModule::ChangeLanguage` crashes mid-world; see [docs/clientstructs.md](clientstructs.md)). When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See [docs/native-ui-alpha.md](native-ui-alpha.md) for details.
+`src/Sinophone/NativeUi` is the product layer. `NativeUiPolicy` maps all 22 components to static
+sheets, script roots, and `SheetSlotGroup` column splits for shared name/description sheets.
+`NativePageService` prepares enabled sheets from `NativeRawDataStore`, serves them through
+`GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source version,
+fallback version/flag, conversion, client language, and enabled rules. Game-page edits stage behind
+**Apply game pages** (shown only when pending changes exist, while **Rebuild cache** clears and
+rebuilds the pool). On runtime route changes, `NativePageService` swaps routes via
+`GameFileRedirectResolver`, flushes affected unpinned lazy-loaded (`RingBuffer`) sheet caches
+through `ExdCacheReloader` / `ExdCacheFlushPolicy`, and raises `RoutesApplied` to refresh
+plugin-managed handlers; `HashTable`-backed sheets loaded at startup still require a game restart
+(`ExdModule::ChangeLanguage` crashes mid-world; see [docs/clientstructs.md](clientstructs.md)).
+When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated
+(`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with
+OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See
+[docs/native-ui-alpha.md](native-ui-alpha.md) for details.
 
-`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 16 surfaces across 3
-categories (`StoryDialogue`, `NamesWorld`, `UiSystems`), including separate **Action & status names**
-(`Actions`) and **Action descriptions** (`ActionDescriptions`) surfaces, `ComponentPresets` provides
-4 presets and class-level bulk changes, and `DisplayModeResolver` picks Page, InGameText, Overlay, or Off.
-Configuration version 5 stores one `SurfacePreference` per surface and maps the old per-surface
-booleans in `ConfigurationMigration`. Turning on `PageAllSheets` (**Replace every sheet**, in the
-developer Testing → Native page sub-tab) overrides all per-surface settings and serves every
-compatible sheet as a game page; enabling all components including `Others` achieves the same
-localized coverage through the normal UI.
+`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 22 leaf surfaces across
+3 categories (`StoryDialogue`, `NamesWorld`, `UiSystems`) and 6 expandable `SurfaceGroup` groups
+(`Quests`, `Names`, `Items`, `Actions`, `Statuses`, `Duties`). `SurfaceDescriptor.SupportsBilingualPage`
+decouples bilingual EXD page support from `SurfaceCategory.NamesWorld`, enabling bilingual pages on
+7 name surfaces (`Quests`, `Nameplates`, `Items`, `Actions`, `StatusNames`, `Map`, and `Duties`)
+while keeping `Talk` speaker-name only. `ComponentGroupUiState` manages the ephemeral
+expand/collapse state of the 6 groups in the settings window. `ComponentPresets` provides 4 presets
+plus category- and group-level bulk mode and **Show English** helpers, and `DisplayModeResolver`
+picks `NativePage`, `InGameText`, `Overlay`, or `Off`. Configuration version 7 stores one
+`SurfacePreference` per surface (preserving all 16 existing JSON property names), and
+`ConfigurationMigration.Migrate` upgrades saved versions 1–6 forward through v5, v6, and v7
+losslessly. Turning on `PageAllSheets` (**Replace every sheet**, in the developer
+Testing → Native page sub-tab) overrides all per-surface settings and serves every compatible sheet
+as a game page; enabling all components including `Others` achieves the same localized coverage
+through the normal UI.
 
 `NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
-before preparing rules. The Components section hosts the presets bar, game-pages bar, and 3 class
-tables; the Data section hosts the raw EXD source downloads and technical paths. The first-run
-window applies one of four component presets. `ConfigurationMigration` maps saved versions 1–4
-into version 5 once via `LegacyProperties` and clears the legacy keys on save.
+before preparing rules. The Components section hosts the presets bar, game-pages bar, and 3 category
+sections with expandable component groups; the Data section hosts the raw EXD source downloads and
+technical paths. The first-run window applies one of four component presets. `ConfigurationMigration`
+maps saved versions 1–4 into version 5 once via `LegacyProperties` (clearing legacy keys on save),
+then runs v6 and v7 migrations in order.
