@@ -163,20 +163,27 @@ internal sealed unsafe class DrawNodeSwapper
                 return;
             }
 
-            if (node->NodeText.AsSpan().SequenceEqual(existing.ChineseBytes))
-                RestoreSwap(node, existing);
+            RestoreSwap(node, existing);
         }
 
         var originalSpan = node->NodeText.AsSpan();
         if (originalSpan.IsEmpty)
             return;
 
+        // Cache pristine ULD defaults on first encounter per addon lifetime so reused tooltip
+        // nodes (ActionDetail, Tooltip) never inherit a shrunk FontSize from an earlier hover.
+        if (!state.Defaults.TryGetValue(address, out var defaults))
+        {
+            defaults = new NodeStyleDefaults(node->FontSize, node->LineSpacing, node->TextFlags);
+            state.Defaults[address] = defaults;
+        }
+
         var originalUtf8 = CopyNullTerminated(originalSpan);
-        var originalFlags = node->TextFlags;
+        var originalFlags = defaults.Flags;
         var originalWidth = node->Width;
         var originalHeight = node->Height;
-        var originalFontSize = node->FontSize;
-        var originalLineSpacing = node->LineSpacing;
+        var originalFontSize = defaults.FontSize;
+        var originalLineSpacing = defaults.LineSpacing;
 
         var chosenUtf8 = chineseUtf8;
         ushort fittedWidth = originalWidth;
@@ -226,11 +233,12 @@ internal sealed unsafe class DrawNodeSwapper
         }
         else
         {
+            var wrapWidth = ComputeWrapWidth(node, originalWidth, explicitFitWidth);
             var maxHeight = originalHeight + maxWrapExtraHeight;
             var fitSucceeded = TryFitWrap(
                 node,
                 chosenUtf8,
-                originalWidth,
+                wrapWidth,
                 maxHeight,
                 originalFontSize,
                 originalLineSpacing,
@@ -243,7 +251,7 @@ internal sealed unsafe class DrawNodeSwapper
                 if (TryFitWrap(
                         node,
                         compactFallbackUtf8,
-                        originalWidth,
+                        wrapWidth,
                         maxHeight,
                         originalFontSize,
                         originalLineSpacing,
@@ -269,8 +277,9 @@ internal sealed unsafe class DrawNodeSwapper
                 return;
             }
 
+            fittedWidth = wrapWidth;
             fittedHeight = fittedHeight > originalHeight ? fittedHeight : originalHeight;
-            node->Width = originalWidth;
+            node->Width = fittedWidth;
             node->Height = fittedHeight;
         }
 
@@ -291,10 +300,33 @@ internal sealed unsafe class DrawNodeSwapper
             skipResize);
     }
 
+    private static ushort ComputeWrapWidth(AtkTextNode* node, ushort originalWidth, ushort explicitFitWidth)
+    {
+        var parent = node->ParentNode;
+        var parentWidth = parent is not null ? (float)parent->Width : 0f;
+        var rightLimit = float.MaxValue;
+        var nodeTop = node->Y;
+        var nodeBottom = nodeTop + MathF.Max(node->Height, 16f);
+
+        for (var sib = node->PrevSiblingNode; sib is not null; sib = sib->PrevSiblingNode)
+        {
+            if (IsBlockingRightSibling(node, sib, nodeTop, nodeBottom) && sib->X < rightLimit)
+                rightLimit = sib->X;
+        }
+
+        for (var sib = node->NextSiblingNode; sib is not null; sib = sib->NextSiblingNode)
+        {
+            if (IsBlockingRightSibling(node, sib, nodeTop, nodeBottom) && sib->X < rightLimit)
+                rightLimit = sib->X;
+        }
+
+        return DrawNodeWrapPolicy.ComputeWrapWidth(originalWidth, explicitFitWidth, node->X, parentWidth, rightLimit);
+    }
+
     private static bool TryFitWrap(
         AtkTextNode* node,
         byte[] candidateUtf8,
-        ushort originalWidth,
+        ushort wrapWidth,
         int maxHeight,
         byte originalFontSize,
         byte originalLineSpacing,
@@ -302,33 +334,24 @@ internal sealed unsafe class DrawNodeSwapper
         out byte fittedLineSpacing,
         out ushort fittedHeight)
     {
-        var startSize = originalFontSize > 0 ? originalFontSize : (byte)12;
-        var minSize = (byte)Math.Min(startSize, (byte)10);
-
-        for (int size = startSize; size >= minSize; size--)
-        {
-            var spacing = size == startSize || originalLineSpacing == 0
-                ? originalLineSpacing
-                : (byte)Math.Max(size + 2, (int)Math.Round(originalLineSpacing * (size / (double)startSize)));
-
-            node->FontSize = (byte)size;
-            node->LineSpacing = spacing;
-            node->Width = originalWidth;
-            node->SetText(candidateUtf8);
-            node->ResizeNodeForCurrentText();
-            if (node->Height <= maxHeight)
+        var address = (nint)node;
+        return DrawNodeWrapPolicy.TryChooseWrapFit(
+            originalFontSize,
+            originalLineSpacing,
+            maxHeight,
+            (size, spacing) =>
             {
-                fittedFontSize = (byte)size;
-                fittedLineSpacing = spacing;
-                fittedHeight = node->Height;
-                return true;
-            }
-        }
-
-        fittedFontSize = originalFontSize;
-        fittedLineSpacing = originalLineSpacing;
-        fittedHeight = node->Height;
-        return false;
+                var current = (AtkTextNode*)address;
+                current->FontSize = size;
+                current->LineSpacing = spacing;
+                current->Width = wrapWidth;
+                current->SetText(candidateUtf8);
+                current->ResizeNodeForCurrentText();
+                return current->Height;
+            },
+            out fittedFontSize,
+            out fittedLineSpacing,
+            out fittedHeight);
     }
 
     /// <summary>
@@ -495,6 +518,8 @@ internal sealed unsafe class DrawNodeSwapper
     {
         node->FontSize = swap.FittedFontSize;
         node->LineSpacing = swap.FittedLineSpacing;
+        node->TextFlags = swap.FittedFlags;
+        node->Width = swap.FittedWidth;
         if (!node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
         {
             node->SetText(swap.ChineseUtf8);
@@ -509,15 +534,45 @@ internal sealed unsafe class DrawNodeSwapper
 
     private static void RestoreSwap(AtkTextNode* node, NodeSwap swap)
     {
-        if (!node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
+        if (node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
+        {
+            node->FontSize = swap.OriginalFontSize;
+            node->LineSpacing = swap.OriginalLineSpacing;
+            node->TextFlags = swap.OriginalFlags;
+            node->Width = swap.OriginalWidth;
+            node->Height = swap.OriginalHeight;
+            node->SetText(swap.OriginalUtf8);
             return;
+        }
 
-        node->FontSize = swap.OriginalFontSize;
-        node->LineSpacing = swap.OriginalLineSpacing;
-        node->TextFlags = swap.OriginalFlags;
-        node->Width = swap.OriginalWidth;
-        node->Height = swap.OriginalHeight;
-        node->SetText(swap.OriginalUtf8);
+        // FFXIV overwrites NodeText on reused tooltip nodes without resetting FontSize or
+        // LineSpacing; leave the game's new text alone while restoring any styles we changed.
+        var styleRestored = false;
+        if (swap.FittedFontSize != swap.OriginalFontSize && node->FontSize == swap.FittedFontSize)
+        {
+            node->FontSize = swap.OriginalFontSize;
+            styleRestored = true;
+        }
+
+        if (swap.FittedLineSpacing != swap.OriginalLineSpacing && node->LineSpacing == swap.FittedLineSpacing)
+        {
+            node->LineSpacing = swap.OriginalLineSpacing;
+            styleRestored = true;
+        }
+
+        if (swap.FittedFlags != swap.OriginalFlags && node->TextFlags == swap.FittedFlags)
+        {
+            node->TextFlags = swap.OriginalFlags;
+            styleRestored = true;
+        }
+
+        if (styleRestored)
+        {
+            if (swap.FittedWidth != swap.OriginalWidth && node->Width == swap.FittedWidth)
+                node->Width = swap.OriginalWidth;
+
+            node->ResizeNodeForCurrentText();
+        }
     }
 
     public static byte[] ToNullTerminatedUtf8(string text)
@@ -538,9 +593,15 @@ internal sealed unsafe class DrawNodeSwapper
     private sealed class AddonState
     {
         public Dictionary<nint, NodeSwap> Swaps { get; } = [];
+        public Dictionary<nint, NodeStyleDefaults> Defaults { get; } = [];
         public bool Dirty { get; set; } = true;
         public long LastScanTickMs { get; set; }
     }
+
+    private readonly record struct NodeStyleDefaults(
+        byte FontSize,
+        byte LineSpacing,
+        TextFlags Flags);
 
     private sealed record NodeSwap(
         string DisplayKey,

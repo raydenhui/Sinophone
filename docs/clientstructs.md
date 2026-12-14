@@ -177,6 +177,7 @@ mean its fields are named or stable; check the assembly before relying on a fiel
 - The tooltip rewrites its own name while open, so reapply on `PreDraw`, the same guarded per-frame
   write as `Talk`.
 - On hide and finalize, drop the saved text; the node may already belong to another addon.
+- **`ActionDetail` ULD node ids (Used):** `ui/uld/ActionDetail.uld` stores the title in node `5` (`MultiLine | WordWrap`), the category/subtitle in node `6` (single-line), and the action description in node `19` (`MultiLine | WordWrap`, `FontSize = 12`, `LineSpacing = 14`, container `w = 374`). `ActionStatusHandler` targets node `19` directly instead of the longest string so short descriptions are not beaten by category/affinity labels or IDs appended by other plugins.
 
 ### 4.5 Selection dialogs
 
