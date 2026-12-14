@@ -31,6 +31,8 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     private readonly Func<NativeSurfaceLookup?> _getLookup;
     private readonly PluginLog _log;
     private readonly DrawNodeSwapper _swapper = new();
+    private readonly List<ActionDetailNodeInfo> _detailNodeInfos = [];
+    private readonly List<nint> _detailNodeAddresses = [];
     private readonly EventHandler<HoveredAction> _onHoveredActionChanged;
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
@@ -323,33 +325,74 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             return;
         }
 
-        var nodes = _swapper.CollectTextNodes(addon);
         AtkTextNode* titleCandidate = null;
         string? titleMatchedText = null;
-        AtkTextNode* descriptionCandidate = null;
-        var longestDescriptionLength = 0;
-
-        foreach (var address in nodes)
+        var titleById = addon->GetTextNodeById(DrawNodeWrapPolicy.ActionDetailTitleNodeId);
+        if (titleById is not null && titleById->AtkResNode.IsVisible())
         {
-            var node = (AtkTextNode*)address;
-            var text = node->NodeText.ToString();
-            if (string.IsNullOrWhiteSpace(text))
-                continue;
-
-            var trimmed = text.Trim();
-            if (titleCandidate is null && MatchesAnyTitle(trimmed, englishPrimary, englishSecondary))
+            var titleText = titleById->NodeText.ToString();
+            if (!string.IsNullOrWhiteSpace(titleText))
             {
-                titleCandidate = node;
-                titleMatchedText = trimmed;
-                continue;
+                var trimmed = titleText.Trim();
+                if (MatchesAnyTitle(trimmed, englishPrimary, englishSecondary))
+                {
+                    titleCandidate = titleById;
+                    titleMatchedText = trimmed;
+                }
+            }
+        }
+
+        AtkTextNode* descriptionCandidate = null;
+        var descById = addon->GetTextNodeById(DrawNodeWrapPolicy.ActionDetailDescriptionNodeId);
+        if (descById is not null
+            && descById != titleCandidate
+            && descById->AtkResNode.IsVisible()
+            && !string.IsNullOrWhiteSpace(descById->NodeText.ToString()))
+        {
+            descriptionCandidate = descById;
+        }
+
+        if (titleCandidate is null || descriptionCandidate is null)
+        {
+            var nodes = _swapper.CollectTextNodes(addon);
+            _detailNodeInfos.Clear();
+            _detailNodeAddresses.Clear();
+
+            foreach (var address in nodes)
+            {
+                var node = (AtkTextNode*)address;
+                var text = node->NodeText.ToString();
+                if (string.IsNullOrWhiteSpace(text))
+                    continue;
+
+                var trimmed = text.Trim();
+                var isTitle = node == titleCandidate;
+                if (titleCandidate is null && MatchesAnyTitle(trimmed, englishPrimary, englishSecondary))
+                {
+                    titleCandidate = node;
+                    titleMatchedText = trimmed;
+                    isTitle = true;
+                }
+
+                if (descriptionCandidate is null)
+                {
+                    _detailNodeAddresses.Add(address);
+                    _detailNodeInfos.Add(new ActionDetailNodeInfo(
+                        node->AtkResNode.NodeId,
+                        node->AtkResNode.IsVisible(),
+                        (node->TextFlags & TextFlags.MultiLine) != 0,
+                        isTitle,
+                        trimmed));
+                }
             }
 
-            if (trimmed.Length > longestDescriptionLength
-                && trimmed.Length >= 20
-                && !IsMetadataLabel(trimmed))
+            if (descriptionCandidate is null && _detailNodeInfos.Count > 0)
             {
-                longestDescriptionLength = trimmed.Length;
-                descriptionCandidate = node;
+                var selected = DrawNodeWrapPolicy.SelectActionDetailDescriptionIndex(
+                    System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_detailNodeInfos),
+                    IsMetadataLabel);
+                if (selected >= 0)
+                    descriptionCandidate = (AtkTextNode*)_detailNodeAddresses[selected];
             }
         }
 
