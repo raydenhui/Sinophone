@@ -194,7 +194,6 @@ public static class NativeUiPolicy
         new("VVDNotebookSeries", [NativeComponent.QuestDetails], false),
         new("VVDVoteRouteLabel", [NativeComponent.QuestDetails], false),
         new("MKDLore", [NativeComponent.QuestDetails], false),
-        new("McGuffinUIData", [NativeComponent.QuestDetails], false),
         new("MonsterNote", [NativeComponent.QuestDetails], false),
         new("WeeklyBingoText", [NativeComponent.QuestDetails], false),
         new("PhantomWeaponExTodo", [NativeComponent.QuestDetails], false),
@@ -239,6 +238,7 @@ public static class NativeUiPolicy
         // Names & World: Items & Shops (Item names vs Item descriptions & details)
         new("Item", [NativeComponent.Items, NativeComponent.ItemDescriptions], true, [0, 3], SlotGroups: [new(NativeComponent.Items, [0, 1, 3]), new(NativeComponent.ItemDescriptions, [2])]),
         new("EventItem", [NativeComponent.Items], true, [0, 2]),
+        new("McGuffinUIData", [NativeComponent.Items], true, [0]),
         new("EventItemCategory", [NativeComponent.ItemDescriptions], false),
         new("EventItemHelp", [NativeComponent.ItemDescriptions], false),
         new("ItemSearchCategory", [NativeComponent.ItemDescriptions], false),
