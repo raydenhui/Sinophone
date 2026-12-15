@@ -416,7 +416,22 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         var translateDescriptions = IsActionDescriptionEnabled();
 
         if (translateNames && titleCandidate is not null)
+        {
+            if (titleCandidate == titleById
+                && DrawNodeWrapPolicy.TryRepairNarrowActionDetailTitleSize(
+                    titleCandidate->Width,
+                    titleCandidate->Height,
+                    titleCandidate->X,
+                    titleCandidate->ParentNode is not null ? titleCandidate->ParentNode->Width : 0f,
+                    out var repairedWidth,
+                    out var repairedHeight))
+            {
+                titleCandidate->Width = repairedWidth;
+                titleCandidate->Height = repairedHeight;
+            }
+
             _swapper.SwapText(ActionDetailAddon, titleCandidate, resolved.FormattedName, NodeFitMode.GrowSingleLine);
+        }
 
         if (translateDescriptions && descriptionCandidate is not null && resolved.EncodedDescriptionUtf8 is { } descBytes)
         {
@@ -462,16 +477,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     }
 
     private static bool MatchesAnyTitle(string trimmedNodeText, string? primary, string? secondary)
-    {
-        if (!string.IsNullOrWhiteSpace(primary)
-            && string.Equals(trimmedNodeText, primary.Trim(), StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return !string.IsNullOrWhiteSpace(secondary)
-               && string.Equals(trimmedNodeText, secondary.Trim(), StringComparison.OrdinalIgnoreCase);
-    }
+        => DrawNodeWrapPolicy.MatchesActionTitle(trimmedNodeText, primary, secondary);
 
     private static bool IsMetadataLabel(string trimmed)
         => trimmed.StartsWith("Cast", StringComparison.OrdinalIgnoreCase)

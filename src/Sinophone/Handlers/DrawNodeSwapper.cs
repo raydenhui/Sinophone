@@ -220,10 +220,10 @@ internal sealed unsafe class DrawNodeSwapper
         }
         else if (fitMode == NodeFitMode.GrowSingleLine)
         {
-            node->SetText(chosenUtf8);
-            node->ResizeNodeForCurrentText();
             fittedFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
             node->TextFlags = fittedFlags;
+            node->SetText(chosenUtf8);
+            node->ResizeNodeForCurrentText();
             ushort w = 0;
             ushort h = 0;
             node->GetTextDrawSize(&w, &h);
@@ -547,31 +547,40 @@ internal sealed unsafe class DrawNodeSwapper
 
         // FFXIV overwrites NodeText on reused tooltip nodes without resetting FontSize or
         // LineSpacing; leave the game's new text alone while restoring any styles we changed.
-        var styleRestored = false;
+        var fontSizeRestored = false;
         if (swap.FittedFontSize != swap.OriginalFontSize && node->FontSize == swap.FittedFontSize)
         {
             node->FontSize = swap.OriginalFontSize;
-            styleRestored = true;
+            fontSizeRestored = true;
         }
 
+        var lineSpacingRestored = false;
         if (swap.FittedLineSpacing != swap.OriginalLineSpacing && node->LineSpacing == swap.FittedLineSpacing)
         {
             node->LineSpacing = swap.OriginalLineSpacing;
-            styleRestored = true;
+            lineSpacingRestored = true;
         }
 
+        var flagsRestored = false;
         if (swap.FittedFlags != swap.OriginalFlags && node->TextFlags == swap.FittedFlags)
         {
             node->TextFlags = swap.OriginalFlags;
-            styleRestored = true;
+            flagsRestored = true;
         }
 
-        if (styleRestored)
+        if ((fontSizeRestored || lineSpacingRestored || flagsRestored)
+            && swap.FittedWidth != swap.OriginalWidth
+            && node->Width == swap.FittedWidth)
         {
-            if (swap.FittedWidth != swap.OriginalWidth && node->Width == swap.FittedWidth)
-                node->Width = swap.OriginalWidth;
+            node->Width = swap.OriginalWidth;
+        }
 
+        if (DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored, lineSpacingRestored, swap.SkipResize))
+        {
+            var beforeWidth = node->Width;
             node->ResizeNodeForCurrentText();
+            if (node->Width < beforeWidth)
+                node->Width = beforeWidth;
         }
     }
 
