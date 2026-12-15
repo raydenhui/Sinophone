@@ -1,0 +1,250 @@
+using Sinophone.Handlers;
+
+namespace Sinophone.Tests;
+
+public class ActionDetailLayoutPolicyTests
+{
+    private static ActionDetailChildLayout[] CreateStandardChildren(
+        ushort descContainerHeight,
+        float footerOffset,
+        ushort rootHeight)
+        =>
+        [
+            new(2, 0f, 59, IsDescriptionContainer: false),
+            new(7, 38f, 21, IsDescriptionContainer: false),
+            new(10, 38f, 21, IsDescriptionContainer: false),
+            new(13, 60f, 45, IsDescriptionContainer: false),
+            new(17, 106f, descContainerHeight, IsDescriptionContainer: true),
+            new(20, 102f, 21, IsDescriptionContainer: false),
+            new(21, footerOffset, 20, IsDescriptionContainer: false),
+            new(27, footerOffset + 17f, 16, IsDescriptionContainer: false),
+            new(30, 0f, rootHeight, IsDescriptionContainer: false),
+            new(31, 0f, 10, IsDescriptionContainer: false),
+            new(32, 0f, rootHeight, IsDescriptionContainer: false),
+        ];
+
+    [Fact]
+    public void ComputeVerticalReflow_GrowsTooltipAndPushesFootersDownForTallerChinese()
+    {
+        // Byregot's Blessing style case: 5 English lines (72px) -> 6 Chinese lines (86px), +14px.
+        var children = CreateStandardChildren(descContainerHeight: 78, footerOffset: 188f, rootHeight: 234);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 78,
+            descNodeY: 6f,
+            originalDescHeight: 72,
+            fittedDescHeight: 86,
+            rootHeight: 234,
+            rootChildren: children,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var newRootHeight,
+            out var newAddonY);
+
+        Assert.Equal(14, delta);
+        Assert.Equal((ushort)248, newRootHeight);
+        Assert.Equal((short)100, newAddonY);
+
+        var byNodeId = adjustments.ToDictionary(a => children[a.Index].NodeId);
+        Assert.Equal(5, byNodeId.Count);
+        Assert.Equal((ushort)92, byNodeId[17].AdjustedHeight);
+        Assert.Equal(202f, byNodeId[21].AdjustedY);
+        Assert.Equal(219f, byNodeId[27].AdjustedY);
+        Assert.Equal((ushort)248, byNodeId[30].AdjustedHeight);
+        Assert.Equal((ushort)248, byNodeId[32].AdjustedHeight);
+        Assert.False(byNodeId.ContainsKey(2));
+        Assert.False(byNodeId.ContainsKey(13));
+        Assert.False(byNodeId.ContainsKey(20));
+        Assert.False(byNodeId.ContainsKey(31));
+    }
+
+    [Fact]
+    public void ComputeVerticalReflow_ShrinksTooltipAndPullsFootersUpForShorterChinese()
+    {
+        // Precise Touch style case: 8 English lines (114px) -> 5 Chinese lines (72px), -42px.
+        var children = CreateStandardChildren(descContainerHeight: 120, footerOffset: 230f, rootHeight: 276);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 120,
+            descNodeY: 6f,
+            originalDescHeight: 114,
+            fittedDescHeight: 72,
+            rootHeight: 276,
+            rootChildren: children,
+            addonY: 120,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var newRootHeight,
+            out var newAddonY);
+
+        Assert.Equal(-42, delta);
+        Assert.Equal((ushort)234, newRootHeight);
+        Assert.Equal((short)120, newAddonY);
+
+        var byNodeId = adjustments.ToDictionary(a => children[a.Index].NodeId);
+        Assert.Equal(5, byNodeId.Count);
+        Assert.Equal((ushort)78, byNodeId[17].AdjustedHeight);
+        Assert.Equal(188f, byNodeId[21].AdjustedY);
+        Assert.Equal(205f, byNodeId[27].AdjustedY);
+        Assert.Equal((ushort)234, byNodeId[30].AdjustedHeight);
+        Assert.Equal((ushort)234, byNodeId[32].AdjustedHeight);
+    }
+
+    [Fact]
+    public void ComputeVerticalReflow_ReturnsZeroWhenHeightUnchanged()
+    {
+        var children = CreateStandardChildren(descContainerHeight: 78, footerOffset: 188f, rootHeight: 234);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 78,
+            descNodeY: 6f,
+            originalDescHeight: 72,
+            fittedDescHeight: 72,
+            rootHeight: 234,
+            rootChildren: children,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var newRootHeight,
+            out var newAddonY);
+
+        Assert.Equal(0, delta);
+        Assert.Equal((ushort)234, newRootHeight);
+        Assert.Equal((short)100, newAddonY);
+        Assert.Empty(adjustments);
+    }
+
+    [Fact]
+    public void ComputeVerticalReflow_SkipsShrinkingDefault24PxContainerWhileStillReflowingFootersAndBackground()
+    {
+        // ULD leaves node 17 at 24px even when node 19 is 114px tall; do not shrink node 17 below 24px.
+        var children = CreateStandardChildren(descContainerHeight: 24, footerOffset: 230f, rootHeight: 276);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 24,
+            descNodeY: 6f,
+            originalDescHeight: 114,
+            fittedDescHeight: 72,
+            rootHeight: 276,
+            rootChildren: children,
+            addonY: 120,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var newRootHeight,
+            out _);
+
+        Assert.Equal(-42, delta);
+        Assert.Equal((ushort)234, newRootHeight);
+
+        var byNodeId = adjustments.ToDictionary(a => children[a.Index].NodeId);
+        Assert.Equal(4, byNodeId.Count);
+        Assert.False(byNodeId.ContainsKey(17));
+        Assert.Equal(188f, byNodeId[21].AdjustedY);
+        Assert.Equal(205f, byNodeId[27].AdjustedY);
+        Assert.Equal((ushort)234, byNodeId[30].AdjustedHeight);
+        Assert.Equal((ushort)234, byNodeId[32].AdjustedHeight);
+    }
+
+    [Fact]
+    public void ComputeVerticalReflow_ClampsAddonYWhenGrowingPastScreenBottomAndLeavesUnchangedWhenShrinking()
+    {
+        var growChildren = CreateStandardChildren(descContainerHeight: 78, footerOffset: 188f, rootHeight: 234);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var growDelta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 78,
+            descNodeY: 6f,
+            originalDescHeight: 72,
+            fittedDescHeight: 100,
+            rootHeight: 234,
+            rootChildren: growChildren,
+            addonY: 850,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var grownRootHeight,
+            out var clampedAddonY);
+
+        Assert.Equal(28, growDelta);
+        Assert.Equal((ushort)262, grownRootHeight);
+        Assert.Equal((short)818, clampedAddonY);
+
+        var shrinkChildren = CreateStandardChildren(descContainerHeight: 120, footerOffset: 230f, rootHeight: 276);
+        var shrinkDelta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 120,
+            descNodeY: 6f,
+            originalDescHeight: 114,
+            fittedDescHeight: 72,
+            rootHeight: 276,
+            rootChildren: shrinkChildren,
+            addonY: 850,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var shrunkRootHeight,
+            out var shrinkAddonY);
+
+        Assert.Equal(-42, shrinkDelta);
+        Assert.Equal((ushort)234, shrunkRootHeight);
+        Assert.Equal((short)850, shrinkAddonY);
+    }
+
+    [Fact]
+    public void ComputeVerticalReflow_ClampsExtremeDeltasToPolicyBounds()
+    {
+        var children = CreateStandardChildren(descContainerHeight: 78, footerOffset: 188f, rootHeight: 234);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var maxGrowDelta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 78,
+            descNodeY: 6f,
+            originalDescHeight: 72,
+            fittedDescHeight: 500,
+            rootHeight: 234,
+            rootChildren: children,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var grownRootHeight,
+            out _);
+
+        Assert.Equal(ActionDetailLayoutPolicy.MaxExtraDescriptionHeight, maxGrowDelta);
+        Assert.Equal((ushort)(234 + ActionDetailLayoutPolicy.MaxExtraDescriptionHeight), grownRootHeight);
+
+        var minChildren = CreateStandardChildren(descContainerHeight: 220, footerOffset: 330f, rootHeight: 260);
+        var maxShrinkDelta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 220,
+            descNodeY: 6f,
+            originalDescHeight: 250,
+            fittedDescHeight: 18,
+            rootHeight: 260,
+            rootChildren: minChildren,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var shrunkRootHeight,
+            out _);
+
+        Assert.Equal(-(260 - ActionDetailLayoutPolicy.MinTooltipHeight), maxShrinkDelta);
+        Assert.Equal(ActionDetailLayoutPolicy.MinTooltipHeight, shrunkRootHeight);
+    }
+}
