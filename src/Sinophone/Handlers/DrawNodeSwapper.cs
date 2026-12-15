@@ -72,6 +72,12 @@ internal sealed unsafe class DrawNodeSwapper
     public bool HasEntries(string addonName)
         => _addons.TryGetValue(addonName, out var state) && state.Swaps.Count > 0;
 
+    public bool HasIntactSwap(string addonName, AtkTextNode* node)
+        => node is not null
+           && _addons.TryGetValue(addonName, out var state)
+           && state.Swaps.TryGetValue((nint)node, out var swap)
+           && node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes);
+
     public bool ShouldRetryEmptyScan(string addonName, long minIntervalMs)
     {
         if (!_addons.TryGetValue(addonName, out var state))
@@ -125,7 +131,7 @@ internal sealed unsafe class DrawNodeSwapper
     public int GetColumnMaxWidth(AtkTextNode* node)
         => node is null ? 0 : ComputeColumnMaxWidth(node, node->Width, node->TextFlags);
 
-    public void SwapUtf8(
+    public bool SwapUtf8(
         string addonName,
         AtkTextNode* node,
         string displayKey,
@@ -133,10 +139,11 @@ internal sealed unsafe class DrawNodeSwapper
         NodeFitMode fitMode = NodeFitMode.GrowSingleLine,
         ushort maxWrapExtraHeight = 32,
         ushort explicitFitWidth = 0,
-        byte[]? compactFallbackUtf8 = null)
-        => SwapUtf8Core(addonName, node, displayKey, chineseUtf8, fitMode, maxWrapExtraHeight, explicitFitWidth, compactFallbackUtf8);
+        byte[]? compactFallbackUtf8 = null,
+        bool allowShrinkHeight = false)
+        => SwapUtf8Core(addonName, node, displayKey, chineseUtf8, fitMode, maxWrapExtraHeight, explicitFitWidth, compactFallbackUtf8, allowShrinkHeight);
 
-    private void SwapUtf8Core(
+    private bool SwapUtf8Core(
         string addonName,
         AtkTextNode* node,
         string displayKey,
@@ -144,10 +151,11 @@ internal sealed unsafe class DrawNodeSwapper
         NodeFitMode fitMode,
         ushort maxWrapExtraHeight,
         ushort explicitFitWidth,
-        byte[]? compactFallbackUtf8 = null)
+        byte[]? compactFallbackUtf8 = null,
+        bool allowShrinkHeight = false)
     {
         if (node is null || chineseUtf8.Length <= 1)
-            return;
+            return false;
 
         var state = GetOrAddState(addonName);
         var entries = state.Swaps;
@@ -160,7 +168,7 @@ internal sealed unsafe class DrawNodeSwapper
                 && node->NodeText.AsSpan().SequenceEqual(existing.ChineseBytes))
             {
                 ApplySwap(node, existing);
-                return;
+                return true;
             }
 
             RestoreSwap(node, existing);
@@ -168,7 +176,7 @@ internal sealed unsafe class DrawNodeSwapper
 
         var originalSpan = node->NodeText.AsSpan();
         if (originalSpan.IsEmpty)
-            return;
+            return false;
 
         // Cache pristine ULD defaults on first encounter per addon lifetime so reused tooltip
         // nodes (ActionDetail, Tooltip) never inherit a shrunk FontSize from an earlier hover.
@@ -220,10 +228,10 @@ internal sealed unsafe class DrawNodeSwapper
         }
         else if (fitMode == NodeFitMode.GrowSingleLine)
         {
-            node->SetText(chosenUtf8);
-            node->ResizeNodeForCurrentText();
             fittedFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
             node->TextFlags = fittedFlags;
+            node->SetText(chosenUtf8);
+            node->ResizeNodeForCurrentText();
             ushort w = 0;
             ushort h = 0;
             node->GetTextDrawSize(&w, &h);
@@ -274,11 +282,11 @@ internal sealed unsafe class DrawNodeSwapper
                 node->Height = originalHeight;
                 node->SetText(originalUtf8);
                 entries.Remove(address);
-                return;
+                return false;
             }
 
             fittedWidth = wrapWidth;
-            fittedHeight = fittedHeight > originalHeight ? fittedHeight : originalHeight;
+            fittedHeight = allowShrinkHeight || fittedHeight > originalHeight ? fittedHeight : originalHeight;
             node->Width = fittedWidth;
             node->Height = fittedHeight;
         }
@@ -298,6 +306,7 @@ internal sealed unsafe class DrawNodeSwapper
             originalLineSpacing,
             fittedLineSpacing,
             skipResize);
+        return true;
     }
 
     private static ushort ComputeWrapWidth(AtkTextNode* node, ushort originalWidth, ushort explicitFitWidth)
@@ -547,31 +556,40 @@ internal sealed unsafe class DrawNodeSwapper
 
         // FFXIV overwrites NodeText on reused tooltip nodes without resetting FontSize or
         // LineSpacing; leave the game's new text alone while restoring any styles we changed.
-        var styleRestored = false;
+        var fontSizeRestored = false;
         if (swap.FittedFontSize != swap.OriginalFontSize && node->FontSize == swap.FittedFontSize)
         {
             node->FontSize = swap.OriginalFontSize;
-            styleRestored = true;
+            fontSizeRestored = true;
         }
 
+        var lineSpacingRestored = false;
         if (swap.FittedLineSpacing != swap.OriginalLineSpacing && node->LineSpacing == swap.FittedLineSpacing)
         {
             node->LineSpacing = swap.OriginalLineSpacing;
-            styleRestored = true;
+            lineSpacingRestored = true;
         }
 
+        var flagsRestored = false;
         if (swap.FittedFlags != swap.OriginalFlags && node->TextFlags == swap.FittedFlags)
         {
             node->TextFlags = swap.OriginalFlags;
-            styleRestored = true;
+            flagsRestored = true;
         }
 
-        if (styleRestored)
+        if ((fontSizeRestored || lineSpacingRestored || flagsRestored)
+            && swap.FittedWidth != swap.OriginalWidth
+            && node->Width == swap.FittedWidth)
         {
-            if (swap.FittedWidth != swap.OriginalWidth && node->Width == swap.FittedWidth)
-                node->Width = swap.OriginalWidth;
+            node->Width = swap.OriginalWidth;
+        }
 
+        if (DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored, lineSpacingRestored, swap.SkipResize))
+        {
+            var beforeWidth = node->Width;
             node->ResizeNodeForCurrentText();
+            if (node->Width < beforeWidth)
+                node->Width = beforeWidth;
         }
     }
 

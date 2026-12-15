@@ -611,4 +611,33 @@ public class ActionStatusAndPlaceNameTests
             showEnglish: false,
             out _));
     }
+
+    [Fact]
+    public void TryResolveStatusTooltip_IgnoresSingleLineHoverLabels()
+    {
+        var emptyUint = new Dictionary<uint, string>();
+        var emptyText = new Dictionary<string, string>(StringComparer.Ordinal);
+        var statusByName = new Dictionary<string, StatusLookupEntry>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Return"] = new("回返", "與以太軌跡產生了纏繞……"),
+            ["Sprint"] = new("衝刺", "移動速度提高。"),
+            ["Regen"] = new("再生", "持續恢復體力"),
+        };
+
+        var lookup = new NativeSurfaceLookup(
+            emptyUint, emptyUint, emptyUint, emptyUint, emptyUint,
+            emptyText, statusByName, emptyText);
+
+        foreach (var label in new[] { "Return", "Sprint", "Regen", "Return\n   ", "\nRegen" })
+        {
+            Assert.False(lookup.TryResolveStatusTooltip(label, showEnglish: true, out _));
+            Assert.False(lookup.TryResolveStatusTooltip(label, showEnglish: false, out _));
+        }
+
+        Assert.True(lookup.TryResolveStatusTooltip(
+            "Return\nAetherially entwined with the temporal manifold.",
+            showEnglish: true,
+            out var statusTooltip));
+        Assert.Equal("回返 (Return)\n與以太軌跡產生了纏繞……", statusTooltip);
+    }
 }

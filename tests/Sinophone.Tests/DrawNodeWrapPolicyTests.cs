@@ -197,6 +197,59 @@ public class DrawNodeWrapPolicyTests
         Assert.Equal(3, DrawNodeWrapPolicy.SelectActionDetailDescriptionIndex(fallbackWithout19, IsMetadataLabel));
     }
 
+    [Fact]
+    public void ShouldResizeOnStyleRestore_SkipsResizeWhenOnlyTextFlagsChangedOrSkipResizeIsSet()
+    {
+        Assert.False(DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored: false, lineSpacingRestored: false, skipResize: false));
+        Assert.False(DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored: true, lineSpacingRestored: false, skipResize: true));
+        Assert.False(DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored: false, lineSpacingRestored: true, skipResize: true));
+        Assert.True(DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored: true, lineSpacingRestored: false, skipResize: false));
+        Assert.True(DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored: false, lineSpacingRestored: true, skipResize: false));
+    }
+
+    [Fact]
+    public void MatchesActionTitle_MatchesExactSecondaryAndWrappedTitles()
+    {
+        Assert.True(DrawNodeWrapPolicy.MatchesActionTitle("Basic Synthesis", "Basic Synthesis", null));
+        Assert.True(DrawNodeWrapPolicy.MatchesActionTitle("observe", "Observe", null));
+        Assert.True(DrawNodeWrapPolicy.MatchesActionTitle("Sprint", "Teleport", "Sprint"));
+        Assert.True(DrawNodeWrapPolicy.MatchesActionTitle("Basic\nSynthesis", "Basic Synthesis", null));
+        Assert.True(DrawNodeWrapPolicy.MatchesActionTitle("Basic\r\nSynthes\nis", "Basic Synthesis", null));
+        Assert.True(DrawNodeWrapPolicy.MatchesActionTitle("Observ\ne", "Observe", null));
+        Assert.False(DrawNodeWrapPolicy.MatchesActionTitle("Basic Touch", "Basic Synthesis", null));
+        Assert.False(DrawNodeWrapPolicy.MatchesActionTitle("DoH Ability [100090]", "Basic Synthesis", null));
+        Assert.False(DrawNodeWrapPolicy.MatchesActionTitle("", "Basic Synthesis", null));
+        Assert.False(DrawNodeWrapPolicy.MatchesActionTitle("Basic Synthesis", null, null));
+    }
+
+    [Fact]
+    public void TryRepairNarrowActionDetailTitleSize_RepairsShrunkNodeAndLeavesHealthyNodeAlone()
+    {
+        var repaired = DrawNodeWrapPolicy.TryRepairNarrowActionDetailTitleSize(
+            currentWidth: 46,
+            currentHeight: 48,
+            nodeX: 64f,
+            parentWidth: 376f,
+            out var repairedWidth,
+            out var repairedHeight);
+
+        Assert.True(repaired);
+        Assert.Equal(306, repairedWidth);
+        Assert.Equal(30, repairedHeight);
+
+        var untouched = DrawNodeWrapPolicy.TryRepairNarrowActionDetailTitleSize(
+            currentWidth: 306,
+            currentHeight: 30,
+            nodeX: 64f,
+            parentWidth: 376f,
+            out var untouchedWidth,
+            out var untouchedHeight);
+
+        Assert.False(untouched);
+        Assert.Equal(306, untouchedWidth);
+        Assert.Equal(30, untouchedHeight);
+    }
+
     private static bool IsMetadataLabel(string trimmed)
         => trimmed.StartsWith("Cast", StringComparison.OrdinalIgnoreCase)
            || trimmed.StartsWith("Recast", StringComparison.OrdinalIgnoreCase)

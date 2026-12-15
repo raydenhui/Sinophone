@@ -1088,7 +1088,7 @@ public class NativeUiPolicyTests
 
         // Verify total rule count and bilingual rule count stay intact.
         Assert.Equal(421, NativeUiPolicy.Rules.Count);
-        Assert.Equal(14, NativeUiPolicy.Rules.Count(static rule => rule.Bilingual));
+        Assert.Equal(15, NativeUiPolicy.Rules.Count(static rule => rule.Bilingual));
     }
 
     [Fact]
@@ -1101,6 +1101,46 @@ public class NativeUiPolicyTests
         Assert.Equal("Status", NativeUiPolicy.PrimarySheet(NativeComponent.StatusDescriptions));
         Assert.Equal("ContentFinderConditionTransient", NativeUiPolicy.PrimarySheet(NativeComponent.DutyDescriptions));
         Assert.Equal(string.Empty, NativeUiPolicy.PrimarySheet(NativeComponent.Others));
+    }
+
+    [Fact]
+    public void McGuffinUIDataBelongsToItemsAndFollowsItemsModeAndShowEnglish()
+    {
+        var questDetailsOnly = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            QuestDetailSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.InGameText, ShowEnglish = true },
+        };
+        Assert.DoesNotContain(
+            NativeUiPolicy.EnabledRules(questDetailsOnly),
+            rule => string.Equals(rule.Sheet, "McGuffinUIData", StringComparison.Ordinal));
+
+        var itemsNativeBilingual = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+        };
+        var bilingualRule = Assert.Single(
+            NativeUiPolicy.EnabledRules(itemsNativeBilingual),
+            rule => string.Equals(rule.Sheet, "McGuffinUIData", StringComparison.Ordinal));
+        Assert.Equal([NativeComponent.Items], bilingualRule.Components);
+        Assert.Equal(NativePageTextMode.Bilingual, bilingualRule.Mode(itemsNativeBilingual));
+        Assert.NotNull(bilingualRule.BilingualStringSlots);
+        Assert.Equal([0], bilingualRule.BilingualStringSlots);
+
+        var itemsNativeChineseOnly = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = false },
+        };
+        var chineseRule = Assert.Single(
+            NativeUiPolicy.EnabledRules(itemsNativeChineseOnly),
+            rule => string.Equals(rule.Sheet, "McGuffinUIData", StringComparison.Ordinal));
+        Assert.Equal(NativePageTextMode.Chinese, chineseRule.Mode(itemsNativeChineseOnly));
     }
 }
 

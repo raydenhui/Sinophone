@@ -17,6 +17,110 @@ internal static class DrawNodeWrapPolicy
     public const uint ActionDetailTitleNodeId = 5;
     public const uint ActionDetailCategoryNodeId = 6;
     public const uint ActionDetailDescriptionNodeId = 19;
+    public const ushort ActionDetailMinTitleWidth = 120;
+    public const ushort ActionDetailDefaultTitleWidth = 306;
+    public const ushort ActionDetailDefaultTitleHeight = 30;
+
+    /// <summary>
+    /// Controls whether <c>RestoreSwap</c> re-measures text layout after restoring modified styles.
+    /// Text-flag-only restores (<c>GrowSingleLine</c>, <c>FitColumnEllipsis</c>) must never re-run
+    /// <c>ResizeNodeForCurrentText</c>, or FFXIV shrinks fixed-width ULD nodes to short English words.
+    /// </summary>
+    public static bool ShouldResizeOnStyleRestore(
+        bool fontSizeRestored,
+        bool lineSpacingRestored,
+        bool skipResize)
+        => !skipResize && (fontSizeRestored || lineSpacingRestored);
+
+    /// <summary>
+    /// Matches a visible <c>ActionDetail</c> title node against the hovered row's English names,
+    /// tolerating line breaks inserted by FFXIV when <c>WordWrap</c> wraps long or narrowed titles.
+    /// </summary>
+    public static bool MatchesActionTitle(string trimmedNodeText, string? primary, string? secondary)
+    {
+        if (string.IsNullOrWhiteSpace(trimmedNodeText))
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(primary)
+            && string.Equals(trimmedNodeText, primary.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(secondary)
+            && string.Equals(trimmedNodeText, secondary.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (trimmedNodeText.IndexOfAny(['\r', '\n']) < 0)
+            return false;
+
+        var nodeSpan = trimmedNodeText.AsSpan();
+        return (!string.IsNullOrWhiteSpace(primary)
+                && EqualsIgnoringLineBreaksAndSpaces(nodeSpan, primary.AsSpan().Trim()))
+               || (!string.IsNullOrWhiteSpace(secondary)
+                   && EqualsIgnoringLineBreaksAndSpaces(nodeSpan, secondary.AsSpan().Trim()));
+    }
+
+    /// <summary>
+    /// Repairs an <c>ActionDetail</c> title node whose width was previously shrunk by
+    /// <c>ResizeNodeForCurrentText</c> below <see cref="ActionDetailMinTitleWidth"/>.
+    /// </summary>
+    public static bool TryRepairNarrowActionDetailTitleSize(
+        ushort currentWidth,
+        ushort currentHeight,
+        float nodeX,
+        float parentWidth,
+        out ushort repairedWidth,
+        out ushort repairedHeight)
+    {
+        if (currentWidth >= ActionDetailMinTitleWidth)
+        {
+            repairedWidth = currentWidth;
+            repairedHeight = currentHeight;
+            return false;
+        }
+
+        var budget = (int)Math.Floor(parentWidth - nodeX - 6f);
+        if (budget <= currentWidth && parentWidth > 0f)
+        {
+            repairedWidth = currentWidth;
+            repairedHeight = currentHeight;
+            return false;
+        }
+
+        var targetWidth = budget > 0
+            ? Math.Min(budget, ActionDetailDefaultTitleWidth)
+            : ActionDetailDefaultTitleWidth;
+        repairedWidth = (ushort)Math.Clamp(targetWidth, currentWidth, ActionDetailDefaultTitleWidth);
+        repairedHeight = currentHeight > ActionDetailDefaultTitleHeight
+            ? ActionDetailDefaultTitleHeight
+            : currentHeight;
+        return repairedWidth != currentWidth || repairedHeight != currentHeight;
+    }
+
+    private static bool EqualsIgnoringLineBreaksAndSpaces(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
+    {
+        var ia = 0;
+        var ib = 0;
+        while (true)
+        {
+            while (ia < a.Length && a[ia] is '\r' or '\n' or ' ')
+                ia++;
+            while (ib < b.Length && b[ib] is '\r' or '\n' or ' ')
+                ib++;
+
+            if (ia >= a.Length || ib >= b.Length)
+                return ia >= a.Length && ib >= b.Length;
+
+            if (char.ToUpperInvariant(a[ia]) != char.ToUpperInvariant(b[ib]))
+                return false;
+
+            ia++;
+            ib++;
+        }
+    }
 
     /// <summary>
     /// Selects which node in <c>ActionDetail</c> holds the action description. Uses the ULD
