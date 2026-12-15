@@ -850,7 +850,14 @@ public sealed class NativeSurfaceLookup
             return false;
 
         var newlineIndex = englishText.IndexOfAny(['\r', '\n']);
-        var title = (newlineIndex < 0 ? englishText : englishText[..newlineIndex]).Trim();
+        if (newlineIndex <= 0)
+            return false;
+
+        var rest = englishText[newlineIndex..];
+        if (string.IsNullOrWhiteSpace(rest))
+            return false;
+
+        var title = englishText[..newlineIndex].Trim();
         if (title.Length == 0 || !TryLookupStatusTitle(title, out var entry, out var englishTitle))
             return false;
 
@@ -858,19 +865,12 @@ public sealed class NativeSurfaceLookup
             ? FormatBilingual(entry.ChineseName, englishTitle, showEnglish)
             : title;
 
-        if (newlineIndex < 0)
-        {
-            formatted = titleText;
-            return !string.Equals(formatted, englishText, StringComparison.Ordinal);
-        }
-
         if (translateDescription && !string.IsNullOrWhiteSpace(entry.CleanDescription))
         {
             formatted = $"{titleText}\n{entry.CleanDescription}";
             return !string.Equals(formatted, englishText, StringComparison.Ordinal);
         }
 
-        var rest = englishText[newlineIndex..];
         formatted = titleText + rest;
         return !string.Equals(formatted, englishText, StringComparison.Ordinal);
     }
