@@ -104,4 +104,23 @@ public class ExdCacheFlushPolicyTests
         var failed = new ExdCacheFlushSummary(0, 0, 0, 0, 0, 0, 0, 0, [], Error: "ExdModule unavailable");
         Assert.Equal("RingBuffer flush failed: ExdModule unavailable", ExdCacheFlushPolicy.FormatFlushSummary(failed));
     }
+
+    [Fact]
+    public void RequiresRestart_ReturnsTrueOnlyForHashTablePinnedWaitersOrErrors()
+    {
+        Assert.False(ExdCacheFlushPolicy.RequiresRestart(
+            new ExdCacheFlushSummary(10, 4, 200, SkippedHashTable: 0, SkippedWaiters: 0, SkippedPinned: 0, SkippedEmpty: 3, SkippedNotLoaded: 3, FlushedSheets: ["Item"])));
+
+        Assert.True(ExdCacheFlushPolicy.RequiresRestart(
+            new ExdCacheFlushSummary(10, 4, 200, SkippedHashTable: 1, SkippedWaiters: 0, SkippedPinned: 0, SkippedEmpty: 0, SkippedNotLoaded: 5, FlushedSheets: ["Item"])));
+
+        Assert.True(ExdCacheFlushPolicy.RequiresRestart(
+            new ExdCacheFlushSummary(10, 4, 200, SkippedHashTable: 0, SkippedWaiters: 0, SkippedPinned: 1, SkippedEmpty: 0, SkippedNotLoaded: 5, FlushedSheets: ["Item"])));
+
+        Assert.True(ExdCacheFlushPolicy.RequiresRestart(
+            new ExdCacheFlushSummary(10, 4, 200, SkippedHashTable: 0, SkippedWaiters: 1, SkippedPinned: 0, SkippedEmpty: 0, SkippedNotLoaded: 5, FlushedSheets: ["Item"])));
+
+        Assert.True(ExdCacheFlushPolicy.RequiresRestart(
+            new ExdCacheFlushSummary(0, 0, 0, 0, 0, 0, 0, 0, [], Error: "ExdModule unavailable")));
+    }
 }

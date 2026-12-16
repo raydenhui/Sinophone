@@ -35,7 +35,14 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 18;
+    private const int FormatVersion = 19;
+
+    internal readonly record struct EarlyInstallState(
+        bool KeyDirty,
+        string LastKey,
+        string AttemptedKey,
+        string LastRawVersion,
+        string LastFallbackRawVersion);
 
     private static readonly HashSet<int> ScriptDisplaySlots = [1];
 
@@ -288,7 +295,7 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
-        var rawVersion = _rawStore.Version;
+        var rawVersion = _rawStore.Source is not null ? _rawStore.Version : string.Empty;
         if (rawVersion.Length == 0)
             return;
 
@@ -296,27 +303,43 @@ public sealed class NativePageService : IDisposable
         if (rules.Count == 0 && !NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others))
             return;
 
-        _lastRawVersion = rawVersion;
-        _lastFallbackRawVersion = _configuration.UseFallbackVariant ? _rawStore.FallbackVersion : string.Empty;
-        _keyDirty = false;
-        _lastKey = string.Empty;
-
-        var envKey = BuildEnvironmentKey(rawVersion, _lastFallbackRawVersion);
+        var fallbackRawVersion = _rawStore.IsFallbackReady() ? _rawStore.FallbackVersion : string.Empty;
+        var envKey = BuildEnvironmentKey(rawVersion, fallbackRawVersion);
         var key = BuildKey(rules, envKey);
-        _lastKey = key;
         _applyState.SetDesiredKey(key);
 
         var pool = new NativePagePool(EnvironmentDirectory(envKey));
-        if (!pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes, verifyFiles: false))
-        {
-            _log.Debug("Native pages: no prepared cache at load; the first tick will prepare one.");
-            return;
-        }
+        var manifestLoaded = pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes, verifyFiles: false);
+        var hookEnabled = manifestLoaded
+                          && Enable(key, envKey, pool, manifest, routes, rules, isStartup: true);
 
-        _attemptedKey = key;
-        Enable(key, envKey, pool, manifest, routes, rules, isStartup: true);
-        _log.Debug("Native pages: installed the early hook at plugin load from the prepared cache.");
+        var earlyState = ComputeEarlyInstallState(key, rawVersion, fallbackRawVersion, manifestLoaded, hookEnabled);
+        _keyDirty = earlyState.KeyDirty;
+        _lastKey = earlyState.LastKey;
+        _attemptedKey = earlyState.AttemptedKey;
+        _lastRawVersion = earlyState.LastRawVersion;
+        _lastFallbackRawVersion = earlyState.LastFallbackRawVersion;
+
+        if (!manifestLoaded)
+            _log.Debug("Native pages: no prepared cache at load; the first tick will prepare one.");
+        else if (!hookEnabled)
+            _log.Warning("Native pages: early hook failed at load; the first tick will retry.");
+        else
+            _log.Debug("Native pages: installed the early hook at plugin load from the prepared cache.");
     }
+
+    internal static EarlyInstallState ComputeEarlyInstallState(
+        string key,
+        string rawVersion,
+        string fallbackRawVersion,
+        bool manifestLoaded,
+        bool hookEnabled)
+        => manifestLoaded && hookEnabled
+            ? new EarlyInstallState(false, key, key, rawVersion, fallbackRawVersion)
+            : new EarlyInstallState(true, string.Empty, string.Empty, string.Empty, string.Empty);
+
+    internal static bool ShouldTranslateSchema(ExhSchema schema)
+        => schema.HasLanguages && schema.StringColumns.Length > 0;
 
     /// <summary>
     /// Updates staged state after settings change. Editing component modes defers rebuilding/swapping
@@ -629,6 +652,20 @@ public sealed class NativePageService : IDisposable
                     handledSheets.Add(rule.Sheet);
                     skipped.Add(reason);
                     poolIndex.Skipped[entryKey] = reason;
+                    indexDirty = true;
+                    continue;
+                }
+
+                if (!ShouldTranslateSchema(schema))
+                {
+                    _log.Debug("Native pages: skipped sheet {Sheet} because it has no localized string columns.", rule.Sheet);
+                    handledSheets.Add(rule.Sheet);
+                    poolIndex.Sheets[entryKey] = new PoolSheetEntry
+                    {
+                        Pages = [],
+                        Changed = false,
+                    };
+                    poolIndex.Skipped.Remove(entryKey);
                     indexDirty = true;
                     continue;
                 }
@@ -1285,7 +1322,7 @@ public sealed class NativePageService : IDisposable
         }
 
         // Skip binary/identifier-only sheets with no localized strings.
-        if (!schema.HasLanguages || schema.StringColumns.Length == 0)
+        if (!ShouldTranslateSchema(schema))
             return false;
 
         var effectiveAllowedSlots = NativeProtection.Default.AllowedStringSlotsFor(name, schema);
@@ -2063,8 +2100,7 @@ public sealed class NativePageService : IDisposable
             _loggedReads.Clear();
             _hook?.ClearLoggedMisses();
             var changedSheets = ExdCacheFlushPolicy.ComputeChangedSheets(previousRoutes, _resolver.Snapshot());
-            if (changedSheets.Count > 0)
-                _ = _exdReloader.FlushRingBufferSheetsAsync(changedSheets);
+            FlushChangedSheetsAndTrackRestart(changedSheets);
             RoutesApplied?.Invoke();
         }
 
@@ -2158,10 +2194,28 @@ public sealed class NativePageService : IDisposable
             _loggedReads.Clear();
             _hook?.ClearLoggedMisses();
             var changedSheets = ExdCacheFlushPolicy.ComputeChangedSheets(previousRoutes, null);
-            if (changedSheets.Count > 0)
-                _ = _exdReloader.FlushRingBufferSheetsAsync(changedSheets);
+            FlushChangedSheetsAndTrackRestart(changedSheets);
             RoutesApplied?.Invoke();
         }
+    }
+
+    private void FlushChangedSheetsAndTrackRestart(IReadOnlyList<string> changedSheets)
+    {
+        if (changedSheets.Count == 0)
+            return;
+
+        _ = _exdReloader.FlushRingBufferSheetsAsync(changedSheets).ContinueWith(
+            task =>
+            {
+                if (_disposed)
+                    return;
+
+                if (task.IsFaulted || task.IsCanceled || ExdCacheFlushPolicy.RequiresRestart(task.Result))
+                    Volatile.Write(ref _restartPending, true);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private void RefreshDesiredKey(bool enabled)
