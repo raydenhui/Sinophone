@@ -580,6 +580,70 @@ public class NativePageServiceHelpersTests
         Assert.True(Served(bothDutiesCfg, NativeComponent.DutyDescriptions, "Achievement", NativeUiPolicy.EnabledRules(bothDutiesCfg)));
     }
 
+    [Fact]
+    public void ComputeEarlyInstallState_KeepsKeyDirtyOnCacheMissOrHookFailureAndCommitsOnSuccess()
+    {
+        var missState = NativePageService.ComputeEarlyInstallState(
+            "cache-key",
+            "2026.11.05.0000.0000",
+            "2026.11.25.0000.0000",
+            manifestLoaded: false,
+            hookEnabled: false);
+
+        Assert.True(missState.KeyDirty);
+        Assert.Equal(string.Empty, missState.LastKey);
+        Assert.Equal(string.Empty, missState.AttemptedKey);
+        Assert.Equal(string.Empty, missState.LastRawVersion);
+        Assert.Equal(string.Empty, missState.LastFallbackRawVersion);
+
+        var hookFailedState = NativePageService.ComputeEarlyInstallState(
+            "cache-key",
+            "2026.11.05.0000.0000",
+            "2026.11.25.0000.0000",
+            manifestLoaded: true,
+            hookEnabled: false);
+
+        Assert.True(hookFailedState.KeyDirty);
+        Assert.Equal(string.Empty, hookFailedState.LastKey);
+        Assert.Equal(string.Empty, hookFailedState.AttemptedKey);
+        Assert.Equal(string.Empty, hookFailedState.LastRawVersion);
+        Assert.Equal(string.Empty, hookFailedState.LastFallbackRawVersion);
+
+        var successState = NativePageService.ComputeEarlyInstallState(
+            "cache-key",
+            "2026.11.05.0000.0000",
+            "2026.11.25.0000.0000",
+            manifestLoaded: true,
+            hookEnabled: true);
+
+        Assert.False(successState.KeyDirty);
+        Assert.Equal("cache-key", successState.LastKey);
+        Assert.Equal("cache-key", successState.AttemptedKey);
+        Assert.Equal("2026.11.05.0000.0000", successState.LastRawVersion);
+        Assert.Equal("2026.11.25.0000.0000", successState.LastFallbackRawVersion);
+    }
+
+    [Fact]
+    public void ShouldTranslateSchema_SkipsLanguageAgnosticAndStringlessSchemas()
+    {
+        var localizedWithString = ExhSchema.Parse(
+            NativeTestData.BuildExh(8, [0], [(0, 10)], 1));
+        Assert.True(NativePageService.ShouldTranslateSchema(localizedWithString));
+
+        var agnosticBytes = NativeTestData.BuildExh(8, [0], [(0, 10)], 1);
+        var langOffset = 32 + 1 * 4 + 1 * 8;
+        agnosticBytes[langOffset] = 0;
+        agnosticBytes[langOffset + 1] = 0;
+        Assert.False(NativePageService.ShouldTranslateSchema(ExhSchema.Parse(agnosticBytes)));
+
+        var localizedStringless = ExhSchema.Parse(
+            NativeTestData.BuildExhWithColumns(8, [(3, 0), (5, 4)], [(0, 10)], 1));
+        Assert.False(NativePageService.ShouldTranslateSchema(localizedStringless));
+
+        var agnosticStringless = ExhSchema.Parse(BuildExh(languages: [0]));
+        Assert.False(NativePageService.ShouldTranslateSchema(agnosticStringless));
+    }
+
     private static byte[] BuildExh(int[] languages)
     {
         var bytes = new byte[32 + languages.Length * 2];

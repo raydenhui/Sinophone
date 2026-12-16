@@ -153,11 +153,16 @@ public sealed unsafe class ExdCacheReloader
         if (flushed > 0)
         {
             _log.Info(
-                "Native pages: flushed {Flushed}/{Inspected} RingBuffer EXD sheet(s) ({Rows} row(s): {Sheets}).",
+                "Native pages: flushed {Flushed}/{Inspected} RingBuffer EXD sheet(s) ({Rows} row(s): {Sheets}); skipped HashTable={HashTable}, Pinned={Pinned}, Waiters={Waiters}, Empty={Empty}, NotLoaded={NotLoaded}.",
                 flushed,
                 inspected,
                 rowsCleared,
-                string.Join(", ", flushedSheets.Take(12)));
+                string.Join(", ", flushedSheets.Take(12)),
+                skippedHashTable,
+                skippedPinned,
+                skippedWaiters,
+                skippedEmpty,
+                skippedNotLoaded);
         }
         else
         {

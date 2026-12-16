@@ -152,6 +152,12 @@ public static class ExdCacheFlushPolicy
         return ordered;
     }
 
+    public static bool RequiresRestart(ExdCacheFlushSummary summary)
+        => summary.Error is not null
+           || summary.SkippedHashTable > 0
+           || summary.SkippedPinned > 0
+           || summary.SkippedWaiters > 0;
+
     public static string FormatFlushSummary(ExdCacheFlushSummary summary)
     {
         if (summary.Error is not null)

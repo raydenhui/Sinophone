@@ -852,14 +852,18 @@ never overwrite each other.
 
 `src/Sinophone/NativeUi` is the product layer. `NativeUiPolicy` maps all 22 components to static
 sheets, script roots, and `SheetSlotGroup` column splits for shared name/description sheets.
-`NativePageService` prepares enabled sheets from `NativeRawDataStore`, serves them through
-`GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source version,
-fallback version/flag, conversion, client language, and enabled rules. Game-page edits stage behind
+`NativePageService` prepares enabled sheets from `NativeRawDataStore` (skipping language-agnostic or
+stringless schemas via `!schema.HasLanguages || schema.StringColumns.Length == 0`), serves them
+through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source
+version, fallback version/flag, conversion, client language, and enabled rules. At startup,
+`InstallEarly` leaves `_keyDirty` set whenever the cache manifest misses or early hook setup fails
+so the first `Tick()` prepares and enables the pool automatically. Game-page edits stage behind
 **Apply game pages** (shown only when pending changes exist, while **Rebuild cache** clears and
-rebuilds the pool). On runtime route changes, `NativePageService` swaps routes via
+rebuilds the pool). On runtime route changes or pauses, `NativePageService` swaps routes via
 `GameFileRedirectResolver`, flushes affected unpinned lazy-loaded (`RingBuffer`) sheet caches
-through `ExdCacheReloader` / `ExdCacheFlushPolicy`, and raises `RoutesApplied` to refresh
-plugin-managed handlers; `HashTable`-backed sheets loaded at startup still require a game restart
+through `ExdCacheReloader` / `ExdCacheFlushPolicy`, marks `RestartPending` via
+`ExdCacheFlushPolicy.RequiresRestart` whenever `HashTable`, pinned, or waiter-held sheets cannot
+be flushed at runtime, and raises `RoutesApplied` to refresh plugin-managed handlers
 (`ExdModule::ChangeLanguage` crashes mid-world; see [docs/clientstructs.md](clientstructs.md)).
 When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated
 (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with
