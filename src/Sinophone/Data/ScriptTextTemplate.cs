@@ -20,6 +20,7 @@ public static partial class ScriptTextTemplate
     /// and that matches every line, so it proves nothing.
     /// </summary>
     internal const int MinIdentifyingLiteral = 4;
+    internal const int MinUnanchoredIdentifyingLiteral = 8;
 
     [GeneratedRegex(@"\s+([.,!?;:])", RegexOptions.CultureInvariant)]
     private static partial Regex SpaceBeforePunctuation();
@@ -133,13 +134,59 @@ public static partial class ScriptTextTemplate
         => template.Replace(Wildcard.ToString(), string.Empty, StringComparison.Ordinal).Length;
 
     /// <summary>
+    /// Counts only non-wildcard alphanumeric characters in <paramref name="template"/> so spaces
+    /// and trailing punctuation cannot inflate a weak connective like <c>"\uE000 and \uE000."</c>.
+    /// </summary>
+    internal static int IdentifyingLiteralLength(string template)
+    {
+        var count = 0;
+        for (var i = 0; i < template.Length; i++)
+        {
+            var c = template[i];
+            if (c != Wildcard && char.IsLetterOrDigit(c))
+                count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>
     /// True when the template holds enough fixed text to identify the line. A template with no
     /// wildcard is an exact comparison, so any length counts. A template whose whole value sits in
     /// one conditional, such as the retainer bell's "My lady." line, matches every other line and
-    /// must not be used to accept a script key.
+    /// must not be used to accept a script key. Unanchored templates that both start and end (modulo
+    /// trailing punctuation) with a wildcard require <see cref="MinUnanchoredIdentifyingLiteral"/>
+    /// alphanumeric characters so short connectives like <c>"\uE000 and \uE000."</c> never match
+    /// unrelated multi-clause sentences.
     /// </summary>
     public static bool CanIdentify(string template)
-        => template.IndexOf(Wildcard) < 0 || LiteralLength(template) >= MinIdentifyingLiteral;
+    {
+        if (template.IndexOf(Wildcard) < 0)
+            return true;
+
+        var letters = IdentifyingLiteralLength(template);
+        if (letters < MinIdentifyingLiteral)
+            return false;
+
+        if (template[0] == Wildcard)
+        {
+            var lastWildcard = template.LastIndexOf(Wildcard);
+            var hasTrailingLetterOrDigit = false;
+            for (var i = lastWildcard + 1; i < template.Length; i++)
+            {
+                if (char.IsLetterOrDigit(template[i]))
+                {
+                    hasTrailingLetterOrDigit = true;
+                    break;
+                }
+            }
+
+            if (!hasTrailingLetterOrDigit)
+                return letters >= MinUnanchoredIdentifyingLiteral;
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Builds a template where each whitespace run is a wildcard. Addon rows with

@@ -224,7 +224,7 @@ public sealed partial class TranslationStore
             // Some script dumps leave a double-space gap where a runtime value
             // such as an item name is inserted. Keep a template for that case.
             if (!string.IsNullOrEmpty(entry.Template)
-                && ScriptTextTemplate.LiteralLength(entry.Template) >= 4)
+                && ScriptTextTemplate.CanIdentify(entry.Template))
             {
                 _scripts.AddTemplate(entry.Template, display);
             }
@@ -232,7 +232,7 @@ public sealed partial class TranslationStore
             {
                 var blankTemplate = ScriptTextTemplate.BuildBlankGapTemplate(
                     MacroNormalizer.StripSpeakerPrefix(entry.English));
-                if (ScriptTextTemplate.LiteralLength(blankTemplate) >= 4)
+                if (ScriptTextTemplate.CanIdentify(blankTemplate))
                     _scripts.AddTemplate(blankTemplate, display);
             }
 
