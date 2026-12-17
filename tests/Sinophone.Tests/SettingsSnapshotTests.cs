@@ -37,6 +37,8 @@ public class SettingsSnapshotTests
         Assert.True(changes.ShopRefresh);
         Assert.True(changes.QuestRefresh);
         Assert.True(changes.DutyRefresh);
+        Assert.True(changes.CollectibleRefresh);
+        Assert.True(changes.MenuRefresh);
         Assert.False(changes.DownloadCheck);
     }
 
@@ -241,6 +243,41 @@ public class SettingsSnapshotTests
         Assert.False(changes.ActionsRefresh);
         Assert.False(changes.MapRefresh);
         Assert.False(changes.QuestRefresh);
+        Assert.False(changes.CollectibleRefresh);
+        Assert.False(changes.MenuRefresh);
+    }
+
+    [Theory]
+    [InlineData("MinionsAndPetsInGameText")]
+    [InlineData("CollectibleNamesInGameText")]
+    [InlineData("MenusInGameText")]
+    public void Diff_RefreshesCollectiblesMenusAndTargets_ForM8SurfaceSettings(string setting)
+    {
+        var changes = Change(configuration =>
+        {
+            switch (setting)
+            {
+                case "MinionsAndPetsInGameText":
+                    configuration.MinionAndPetSettings.Mode = DisplayMode.InGameText;
+                    break;
+                case "CollectibleNamesInGameText":
+                    configuration.CollectibleNameSettings.Mode = DisplayMode.InGameText;
+                    break;
+                default:
+                    configuration.MenuSettings.Mode = DisplayMode.InGameText;
+                    break;
+            }
+        });
+
+        Assert.Equal(setting == "MinionsAndPetsInGameText", changes.TargetRefresh);
+        Assert.Equal(setting is "MinionsAndPetsInGameText" or "CollectibleNamesInGameText", changes.CollectibleRefresh);
+        Assert.Equal(setting is "CollectibleNamesInGameText" or "MenusInGameText", changes.MenuRefresh);
+        Assert.False(changes.ItemRefresh);
+        Assert.False(changes.ShopRefresh);
+        Assert.False(changes.ActionsRefresh);
+        Assert.False(changes.MapRefresh);
+        Assert.False(changes.QuestRefresh);
+        Assert.False(changes.DutyRefresh);
     }
 
     [Theory]

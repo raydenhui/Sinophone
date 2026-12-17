@@ -163,18 +163,17 @@ public class ComponentGroupUiStateTests
         Assert.False(state.IsExpanded(SurfaceGroup.Statuses, config));
 
         // Apply Hybrid PluginSafe:
-        // - Quests (Quests=Off, QuestDetails/OverworldActivities=NativePage): Mixed -> must expand.
-        // - Names (Nameplates/Interactables=InGameText, MinionsAndPets=Off, CollectibleNames=NativePage): Mixed -> must expand.
-        // - Items (Items=InGameText, ItemDescriptions/CraftingLogs=NativePage, Shops=Off): Mixed -> must expand.
-        // - Map (Map=InGameText, Voyages=NativePage), Menus (Menus=Off, Guides=NativePage), Duties (Duties=Off, DutyDescriptions/Achievements=NativePage): Mixed -> must expand.
-        // - Actions, Statuses: uniform InGameText -> must preserve prior state (Actions stays expanded, Statuses stays collapsed).
+        // - Quests (Quests/QuestDetails=InGameText, OverworldActivities=NativePage): Mixed -> must expand.
+        // - Items (Items/ItemDescriptions/Shops=InGameText, CraftingLogs=NativePage): Mixed -> must expand.
+        // - Map (Map=InGameText, Voyages=NativePage), Menus (Menus=InGameText, Guides=NativePage), Duties (Duties/DutyDescriptions=InGameText, Achievements=NativePage): Mixed -> must expand.
+        // - Names, Actions, Statuses: uniform InGameText -> must preserve prior state (Actions stays expanded; Names and Statuses stay collapsed).
         // - Social: uniform NativePage -> stays collapsed (was previously collapsed).
         ComponentPresets.Apply(config, ComponentPreset.PluginSafe);
         state.OnBulkChange(config);
 
         Assert.True(state.IsExpanded(SurfaceGroup.Quests, config));
         Assert.True(state.IsExpanded(SurfaceGroup.Duties, config));
-        Assert.True(state.IsExpanded(SurfaceGroup.Names, config));
+        Assert.False(state.IsExpanded(SurfaceGroup.Names, config));
         Assert.True(state.IsExpanded(SurfaceGroup.Items, config));
         Assert.True(state.IsExpanded(SurfaceGroup.Map, config));
         Assert.True(state.IsExpanded(SurfaceGroup.Menus, config));

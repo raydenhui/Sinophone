@@ -209,7 +209,6 @@ public class SurfaceRegistryTests
         TranslationSurface[] expectedSafePageOnly =
         [
             TranslationSurface.OverworldActivities,
-            TranslationSurface.CollectibleNames,
             TranslationSurface.CraftingLogs,
             TranslationSurface.Voyages,
             TranslationSurface.Guides,
@@ -226,13 +225,16 @@ public class SurfaceRegistryTests
                 .Select(static d => d.Surface)
                 .ToArray());
 
-        // ItemDescriptions, Shops, Quests, QuestDetails, Duties, and DutyDescriptions support compatible-native InGameText.
+        // Compatible-native InGameText surfaces added across Milestones 2-8.
         Assert.True(SurfaceRegistry.For(TranslationSurface.ItemDescriptions).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Shops).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Quests).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.QuestDetails).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Duties).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.DutyDescriptions).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.MinionsAndPets).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.CollectibleNames).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.Menus).SupportsInGameText);
     }
 
     [Fact]
