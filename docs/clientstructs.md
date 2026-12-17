@@ -244,7 +244,17 @@ Verified against `FFXIVClientStructs 7.58.1.9524` (Used in `Handlers/QuestHandle
 
 Remaining live-probe note: `AtkComponentJournalCanvas` manages multi-paragraph canvas layout internally; keep `maxWrapExtraHeight = 0` (never resize canvas containers) unless a live `NativeTextProbe` check confirms scroll reflow is safe.
 
-### 4.7 Available but not used
+### 4.7 Duties & Party Finder family (`DutyHandler`)
+
+Verified against `FFXIVClientStructs 7.58.1.9524` (Used in `Handlers/DutyHandler.cs`):
+
+- **`ContentsFinder` (`AddonContentsFinder`, Used)**: Typed `DutyList` (`AtkComponentTreeList*`, `0x358`), `SelectedDutyTextNode` (`Span`), `SelectedRadioButton`, `SelectedRow`, `NumEntries`. `AgentContentsFinder.Instance()` (`AgentId = 54`) supplies `ContentList` (`Contents { Name, Id: ContentsId }`), `SelectedDuty` (`ContentsId { ContentType: None/Roulette/Regular, Id }`), `InterfaceSub.SelectedDutyId` (`0x870`), and `InterfaceSub.Description` (`0x10`). The selected duty's description node is discovered dynamically by matching normalized `InterfaceSub.Description` (zero magic ULD node ids) and swapped with `WrapMultiLine` (`maxWrapExtraHeight = 0`).
+- **`ContentsFinderConfirm` (`AddonContentsFinderConfirm`, Used)**: Typed `AtkTextNode228..248` (`0x240..0x260`). Popped duty identity comes from `ContentsFinder.Instance()->QueueInfo.PoppedQueueEntry` (`ContentsId`, `0x7C`) and `QueuedContentRouletteId` (`0x5A`).
+- **`ContentsInfo` (plain `AtkUnitBase*`, Used)**: There is no `AddonContentsInfo` or `AgentContentsInfo` struct in ClientStructs. `DutyHandler` walks `DrawNodeSwapper.CollectTextNodes(addon)` dynamically against `DutyLookup` (`ContentsNote`, `ContentFinderCondition`, `ContentRoulette`, `DeepDungeon`).
+- **`LookingForGroup` (`AddonLookingForGroup`, Used, mandatory `PostDraw` restore)**: Typed `StandardViewList` (`0x6358`), `CompactViewList` (`0x6360`), and `CategoryButtons`. Scoped strictly to those subtrees and matches ONLY exact single-line `ContentFinderCondition` / `ContentRoulette` titles (and category labels on `CategoryButtons`) so player comments and leader names are never modified. Restores original English on `PostDraw`.
+- **`LookingForGroupDetail` (`AddonLookingForGroupDetail`, Used, mandatory `PostDraw` restore)**: Targets ONLY typed `DutyNameTextNode` (`0x300`, resolved via `AgentLookingForGroup.Instance()->LastViewedListing.DutyId` `0x28` with English fallback) and `LocationTextNode` (`0x2F0`). Explicitly NEVER touches `DescriptionTextNode` (`0x318`, player PF comment) or `PartyLeaderTextNode` (`0x2E8`, player leader name). Restores exact original English bytes on `PostDraw` so SimpleTweaks `EchoPartyFinder` always reads English between frames.
+
+### 4.8 Available but not used
 
 These exist in the installed assembly and may answer a future need. Check each field before use;
 none of them is covered by a test today.

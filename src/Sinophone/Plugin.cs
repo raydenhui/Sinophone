@@ -53,6 +53,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ActionStatusHandler _actionStatusHandler;
     private readonly PlaceNameHandler _placeNameHandler;
     private readonly QuestHandler _questHandler;
+    private readonly DutyHandler _dutyHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
@@ -373,6 +374,12 @@ public sealed class Plugin : IDalamudPlugin
             () => Volatile.Read(ref _surfaceLookup),
             CurrentPlayerName,
             Log);
+        _dutyHandler = new DutyHandler(
+            GameGui,
+            AddonLifecycle,
+            _configuration,
+            () => Volatile.Read(ref _surfaceLookup),
+            Log);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.
@@ -670,6 +677,7 @@ public sealed class Plugin : IDalamudPlugin
             _actionStatusHandler.Refresh();
             _placeNameHandler.Refresh();
             _questHandler.Refresh();
+            _dutyHandler.Refresh();
             RefreshNamePlates();
         }
 
@@ -716,6 +724,7 @@ public sealed class Plugin : IDalamudPlugin
                 _actionStatusHandler.Refresh();
                 _placeNameHandler.Refresh();
                 _questHandler.Refresh();
+                _dutyHandler.Refresh();
             }
         }
 
@@ -727,7 +736,9 @@ public sealed class Plugin : IDalamudPlugin
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusDescriptions) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Map) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Quests) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.QuestDetails) != DisplayMode.InGameText))
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.QuestDetails) != DisplayMode.InGameText
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Duties) != DisplayMode.InGameText
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.DutyDescriptions) != DisplayMode.InGameText))
         {
             return;
         }
@@ -1075,6 +1086,7 @@ public sealed class Plugin : IDalamudPlugin
         RefreshNamePlates(namesChanged: true);
         _itemNameHandler.Refresh();
         _questHandler.Refresh();
+        _dutyHandler.Refresh();
     }
 
     /// <summary>
@@ -1162,6 +1174,7 @@ public sealed class Plugin : IDalamudPlugin
             _actionStatusHandler.Refresh();
             _placeNameHandler.Refresh();
             _questHandler.Refresh();
+            _dutyHandler.Refresh();
             _talkHandler.RestoreNativeText();
             _overlay.Hide();
         });
@@ -1175,6 +1188,7 @@ public sealed class Plugin : IDalamudPlugin
         _actionStatusHandler.Refresh();
         _placeNameHandler.Refresh();
         _questHandler.Refresh();
+        _dutyHandler.Refresh();
         _talkHandler.RestoreNativeText();
         _overlay.Hide();
     }
@@ -1304,6 +1318,9 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.QuestRefresh || changes.PluginDisabled)
             _questHandler.Refresh();
 
+        if (changes.DutyRefresh || changes.MapRefresh || changes.PluginDisabled)
+            _dutyHandler.Refresh();
+
         _nativePageService.ApplySettings(changes.PageSettingsChanged);
         RefreshNamePlates();
         SaveConfiguration();
@@ -1347,6 +1364,7 @@ public sealed class Plugin : IDalamudPlugin
         _actionStatusHandler.Dispose();
         _placeNameHandler.Dispose();
         _questHandler.Dispose();
+        _dutyHandler.Dispose();
         _failures?.Dispose();
         _fontReplacement.Dispose();
         _nativeFontPreview.Dispose();
