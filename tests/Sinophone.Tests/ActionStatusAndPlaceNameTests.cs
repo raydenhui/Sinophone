@@ -697,12 +697,59 @@ public class ActionStatusAndPlaceNameTests
         Assert.Null(ActionDescriptionEvaluator.TryEvaluate("<If(Equal(PlayerParameter(68),22))>unclosed", ctx));
         Assert.Null(ActionDescriptionEvaluator.TryEvaluate("<If(UnknownOp(PlayerParameter(68),22))>A<Else/>B</If>", ctx));
 
-        // Lumina operators (!=, >=, >) + nested angle-bracket color tag inside args + malformed fail-open.
+        // Lumina operators (<=, <, >=, >, ==, !=) + nested angle-bracket color tag inside args + malformed fail-open.
         Assert.Equal("<color(1)>Hi</color>", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum68!=1],<color(1)>Hi</color>,Lo)>", ctx));
         Assert.Equal("A", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum69>70],A,B)>", ctx));
         Assert.Equal("A", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72>=70],A,B)>", ctx));
         Assert.Equal("B", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72>=71],A,B)>", ctx));
+        Assert.Equal("A", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70],A,B)>", ctx));
+        Assert.Equal("B", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=69],A,B)>", ctx));
+        Assert.Equal("A", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<71],A,B)>", ctx));
+        Assert.Equal("B", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<70],A,B)>", ctx));
         Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum68==22],unclosed", ctx));
+    }
+
+    [Theory]
+    [InlineData("<if([gnum72<=70],A,B)>", 70, "A")]
+    [InlineData("<if([gnum72<=70],A,B)>", 71, "B")]
+    [InlineData("<if([gnum72<70],A,B)>", 69, "A")]
+    [InlineData("<if([gnum72<70],A,B)>", 70, "B")]
+    [InlineData("<if([gnum72>=70],A,B)>", 70, "A")]
+    [InlineData("<if([gnum72>=70],A,B)>", 69, "B")]
+    [InlineData("<if([gnum72>70],A,B)>", 71, "A")]
+    [InlineData("<if([gnum72>70],A,B)>", 70, "B")]
+    [InlineData("<if([gnum72==70],A,B)>", 70, "A")]
+    [InlineData("<if([gnum72==70],A,B)>", 71, "B")]
+    [InlineData("<if([gnum72!=70],A,B)>", 71, "A")]
+    [InlineData("<if([gnum72!=70],A,B)>", 70, "B")]
+    public void ActionDescriptionEvaluator_TryEvaluateLumina_HandlesAllComparisonOperators(
+        string template,
+        int effectiveLevel,
+        string expected)
+    {
+        var ctx = new PlayerParameterContext(ClassJobId: 22, ActualLevel: 90, EffectiveLevel: effectiveLevel);
+        Assert.Equal(expected, ActionDescriptionEvaluator.TryEvaluateLumina(template, ctx));
+    }
+
+    [Fact]
+    public void ActionDescriptionEvaluator_TryEvaluateLumina_HandlesNestedComparisonsNewLinesAndMalformedBrackets()
+    {
+        const string nested =
+            "威力：<if([gnum68==22],<if([gnum72<=70],100<NewLine/>低等,<if([gnum72<80],150,200)>)>,<if([gnum72>=70],其他高<NewLine/>效,<if([gnum72>50],其他中,其他低)>)>)>";
+
+        Assert.Equal("威力：100<NewLine/>低等", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(22, 90, 70)));
+        Assert.Equal("威力：150", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(22, 90, 75)));
+        Assert.Equal("威力：200", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(22, 90, 80)));
+        Assert.Equal("威力：其他高<NewLine/>效", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(4, 90, 70)));
+        Assert.Equal("威力：其他中", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(4, 90, 60)));
+        Assert.Equal("威力：其他低", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(4, 90, 50)));
+
+        // Malformed / unclosed brackets and angle tags fail open cleanly to null.
+        var ctx = new PlayerParameterContext(22, 90, 70);
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70,A,B)>", ctx));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70]],A,B)>", ctx));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70],A,[B)>", ctx));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70],A,<NewLine/)>", ctx));
     }
 
     [Fact]

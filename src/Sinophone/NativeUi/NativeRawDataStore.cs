@@ -802,9 +802,6 @@ public sealed class NativeRawDataStore : IDisposable
         ChineseVariant variant,
         CancellationToken cancellationToken)
     {
-        var prefix = variant == ChineseVariant.Traditional ? "userjoy-" : "sdo-";
-        var wanted = prefix + targetVersion + ".zip";
-
         var manifestAsset = await TryFindFromManifestAsync(variant, cancellationToken).ConfigureAwait(false);
         if (manifestAsset is not null)
         {

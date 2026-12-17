@@ -326,18 +326,24 @@ public static class ActionDescriptionEvaluator
                     parenDepth++;
                     break;
                 case ')':
-                    parenDepth--;
+                    if (parenDepth > 0)
+                        parenDepth--;
+                    else
+                        return false;
                     break;
                 case '[':
                     bracketDepth++;
                     break;
                 case ']':
-                    bracketDepth--;
+                    if (bracketDepth > 0)
+                        bracketDepth--;
+                    else
+                        return false;
                     break;
-                case '<':
+                case '<' when bracketDepth == 0:
                     angleDepth++;
                     break;
-                case '>':
+                case '>' when bracketDepth == 0:
                     if (angleDepth > 0)
                         angleDepth--;
                     break;
@@ -352,7 +358,7 @@ public static class ActionDescriptionEvaluator
             }
         }
 
-        if (firstComma < 0 || secondComma < 0)
+        if (firstComma < 0 || secondComma < 0 || parenDepth != 0 || bracketDepth != 0 || angleDepth != 0)
             return false;
 
         cond = args[..firstComma];
