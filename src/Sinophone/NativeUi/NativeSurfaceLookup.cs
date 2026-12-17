@@ -594,7 +594,8 @@ public sealed record NativeSurfaceExtraSheets(
     IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? PrimaryRawSheets = null,
     IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? FallbackRawSheets = null,
     QuestLookup? QuestLookup = null,
-    DutyLookup? DutyLookup = null);
+    DutyLookup? DutyLookup = null,
+    MapLookup? MapLookup = null);
 
 /// <summary>
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
@@ -667,7 +668,8 @@ public sealed class NativeSurfaceLookup
         IReadOnlyDictionary<uint, DescSource>? itemDescById = null,
         IReadOnlyDictionary<uint, DescSource>? eventItemDescById = null,
         QuestLookup? quests = null,
-        DutyLookup? duties = null)
+        DutyLookup? duties = null,
+        MapLookup? maps = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -694,6 +696,7 @@ public sealed class NativeSurfaceLookup
         _eventItemDescById = eventItemDescById ?? EmptyDescMap;
         Quests = quests ?? QuestLookup.Empty;
         Duties = duties ?? DutyLookup.Empty;
+        Maps = maps ?? MapLookup.FromPlaceNamesOnly(placeNameByText);
     }
 
     private static Dictionary<string, StatusLookupEntry> BuildStatusByChineseName(
@@ -743,6 +746,7 @@ public sealed class NativeSurfaceLookup
     public int EventItemDescriptionCount => _eventItemDescById.Count;
     public QuestLookup Quests { get; }
     public DutyLookup Duties { get; }
+    public MapLookup Maps { get; }
 
     /// <summary>
     /// Resolves a Chinese item description for a raw hovered item id (stripping HQ &gt;= 1,000,000
@@ -1363,6 +1367,12 @@ public sealed class NativeSurfaceLookup
             fallbackRawSheets,
             primaryVariant,
             conversion);
+        var mapLookup = MapLookup.BuildFromDataManager(
+            dataManager,
+            primaryRawSheets,
+            fallbackRawSheets,
+            primaryVariant,
+            conversion);
 
         var extras = new NativeSurfaceExtraSheets(
             PlayerActionIds: playerActionIds,
@@ -1379,7 +1389,8 @@ public sealed class NativeSurfaceLookup
             PrimaryRawSheets: primaryRawSheets,
             FallbackRawSheets: fallbackRawSheets,
             QuestLookup: questLookup,
-            DutyLookup: dutyLookup);
+            DutyLookup: dutyLookup,
+            MapLookup: mapLookup);
 
         return Build(
             primaryVariant,
@@ -1735,6 +1746,42 @@ public sealed class NativeSurfaceLookup
                 placeNameByText.TryAdd(en.Trim(), cn);
         }
 
+        var mapLookup = extras?.MapLookup;
+        if (mapLookup is null && (primaryRaw is not null || fallbackRaw is not null))
+        {
+            var placeRows = new List<(uint Id, string Name, string NameNoArticle)>();
+            var aetheryteRows = new List<(uint Id, uint PlaceNameId, uint AethernetNameId, string Singular, string Plural)>();
+            var townRows = new List<(uint Id, string Name)>();
+            foreach (var (id, sheet, en) in englishPlaces)
+            {
+                if (string.Equals(sheet, "PlaceName", StringComparison.Ordinal))
+                    placeRows.Add((id, en, string.Empty));
+                else if (string.Equals(sheet, "Aetheryte", StringComparison.Ordinal))
+                    aetheryteRows.Add((id, 0, 0, en, string.Empty));
+                else if (string.Equals(sheet, "Town", StringComparison.Ordinal))
+                    townRows.Add((id, en));
+            }
+
+            mapLookup = MapLookup.Build(
+                primaryVariant,
+                conversion,
+                primaryRawSheets: primaryRaw,
+                fallbackRawSheets: fallbackRaw,
+                englishPlaces: placeRows,
+                englishAetherytes: aetheryteRows,
+                englishTowns: townRows);
+        }
+
+        if (mapLookup is not null)
+        {
+            foreach (var (en, cn) in mapLookup.PlaceNameByEnglish)
+                placeNameByText.TryAdd(en, cn);
+        }
+        else
+        {
+            mapLookup = MapLookup.FromPlaceNamesOnly(placeNameByText);
+        }
+
         var itemDescById = BuildDynamicDescriptions("Item", 2);
         var eventItemDescById = BuildDynamicDescriptions("EventItemHelp", 0);
         var questLookup = extras?.QuestLookup
@@ -1773,7 +1820,8 @@ public sealed class NativeSurfaceLookup
             itemDescById,
             eventItemDescById,
             questLookup,
-            dutyLookup);
+            dutyLookup,
+            mapLookup);
     }
 
     private bool TryGetFirstDesc(
@@ -1831,6 +1879,11 @@ public sealed class NativeSurfaceLookup
             "Status",
             "PlaceName",
             "Aetheryte",
+            "HousingAethernet",
+            "Weather",
+            "FishingSpot",
+            "GatheringPointName",
+            "Town",
             "GeneralAction",
             "BuddyAction",
             "PetAction",
