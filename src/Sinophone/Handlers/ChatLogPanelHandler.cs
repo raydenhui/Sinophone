@@ -344,6 +344,17 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         if (state.LastObservedHash == currentHash && state.LastObservedLength == currentLen)
             return false;
 
+        // Guard against PostShow/PostRefresh calling ResetObservation() while ChatText still holds
+        // our own written Chinese bytes: keep OriginalEnglishUtf8 and HasAppliedSwap intact.
+        if (state.HasAppliedSwap
+            && state.LastWrittenChineseHash == currentHash
+            && state.LastWrittenChineseLength == currentLen)
+        {
+            state.LastObservedHash = currentHash;
+            state.LastObservedLength = currentLen;
+            return false;
+        }
+
         // Panel text changed (new message, scroll, or tab update). Capture original bytes before rewrite.
         var originalNullTerminated = CopyNullTerminated(currentSpan);
 

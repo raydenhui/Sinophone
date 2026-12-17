@@ -480,31 +480,47 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         // No PostDraw restore: Chinese remains rendered in ChatText across frames.
         Assert.Equal("[12:00] 已進入安全區域。\r[12:01] Cloud Strife: hi", ReadNodeText(chatTextNode));
 
+        // PostRefresh / PostShow calls ResetObservation() even when FFXIV does not rewrite ChatText.
+        // OriginalEnglishUtf8 and HasAppliedSwap must remain intact so disable/restore still works.
+        state.ResetObservation();
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(1, setTextCalls);
+        Assert.True(state.HasAppliedSwap);
+        Assert.NotNull(state.OriginalEnglishUtf8);
+        Assert.True(ChatLogPanelHandler.RestorePanelCore(panel, state, WriteNode));
+        Assert.Equal(2, setTextCalls);
+        Assert.Equal("[12:00] You have entered a sanctuary.\r[12:01] Cloud Strife: hi", ReadNodeText(chatTextNode));
+
+        // Re-apply before testing selection guard.
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(3, setTextCalls);
+        Assert.Equal("[12:00] 已進入安全區域。\r[12:01] Cloud Strife: hi", ReadNodeText(chatTextNode));
+
         // While user is drag-selecting text (LogViewer.IsSelectingText = true), even a new buffer MUST be skipped!
         var updatedEnglishWithSelection = "[12:00] You have entered a sanctuary.\r[12:02] You obtain 100 gil.";
         WriteRawNodeText(chatTextNode, ToNullTerminated(updatedEnglishWithSelection));
         panel->LogViewer.IsSelectingText = true;
         Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
-        Assert.Equal(1, setTextCalls);
+        Assert.Equal(3, setTextCalls);
         Assert.Equal(updatedEnglishWithSelection, ReadNodeText(chatTextNode));
 
         // Selection ends -> new line immediately rewrites!
         panel->LogViewer.IsSelectingText = false;
         Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
-        Assert.Equal(2, setTextCalls);
+        Assert.Equal(4, setTextCalls);
         Assert.Equal("[12:00] 已進入安全區域。\r[12:02] 獲得了100金幣。", ReadNodeText(chatTextNode));
 
         // Switching ChatLog off restores exact original English bytes on PreDraw!
         config.ChatLogSettings.Mode = DisplayMode.Off;
         Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
-        Assert.Equal(3, setTextCalls);
+        Assert.Equal(5, setTextCalls);
         Assert.Equal(updatedEnglishWithSelection, ReadNodeText(chatTextNode));
         Assert.False(state.HasAppliedSwap);
 
         // Re-enable -> rewrites again.
         config.ChatLogSettings.Mode = DisplayMode.InGameText;
         Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
-        Assert.Equal(4, setTextCalls);
+        Assert.Equal(6, setTextCalls);
         Assert.Equal("[12:00] 已進入安全區域。\r[12:02] 獲得了100金幣。", ReadNodeText(chatTextNode));
 
         // NativePage claim (NativeUiRuntime.Serving = true + ChatLog = NativePage) restores original English bytes!
@@ -513,7 +529,7 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         config.NativeUiEnabled = true;
         config.ChatLogSettings.Mode = DisplayMode.NativePage;
         Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
-        Assert.Equal(5, setTextCalls);
+        Assert.Equal(7, setTextCalls);
         Assert.Equal(updatedEnglishWithSelection, ReadNodeText(chatTextNode));
         Assert.False(state.HasAppliedSwap);
 
@@ -523,21 +539,21 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         config.NativeUiEnabled = false;
         config.ChatLogSettings.Mode = DisplayMode.InGameText;
         Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
-        Assert.Equal(6, setTextCalls);
+        Assert.Equal(8, setTextCalls);
         Assert.Equal("[12:00] 已進入安全區域。\r[12:02] 獲得了100金幣。", ReadNodeText(chatTextNode));
 
         Assert.True(ChatLogPanelHandler.RestorePanelCore(panel, state, WriteNode));
-        Assert.Equal(7, setTextCalls);
+        Assert.Equal(9, setTextCalls);
         Assert.Equal(updatedEnglishWithSelection, ReadNodeText(chatTextNode));
         Assert.False(state.HasAppliedSwap);
 
         // Re-apply on real panel, then verify AddonAddress guard: a different panel pointer must NOT touch ChatText.
         Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
-        Assert.Equal(8, setTextCalls);
+        Assert.Equal(10, setTextCalls);
         var otherPanel = Alloc<AddonChatLogPanel>();
         otherPanel->ChatText = chatTextNode;
         Assert.False(ChatLogPanelHandler.RestorePanelCore(otherPanel, state, WriteNode));
-        Assert.Equal(8, setTextCalls);
+        Assert.Equal(10, setTextCalls);
         Assert.Equal("[12:00] 已進入安全區域。\r[12:02] 獲得了100金幣。", ReadNodeText(chatTextNode));
     }
 
