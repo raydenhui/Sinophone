@@ -87,8 +87,8 @@ Notes:
 | `IChatGui.ChatMessage` | Put English back into the Story tab | `Handlers/ChatLogRestorer.cs` |
 | `IGameGui.HoveredItemChanged` | Item tooltip name and description (`ItemDetail`) | `Handlers/ItemNameHandler.cs` |
 | `IGameGui.HoveredActionChanged` | Action/Trait/MainCommand tooltip (`ActionDetail`) | `Handlers/ActionStatusHandler.cs` |
-| `IAddonLifecycle` (`ItemDetail`, `MiragePrismPrismItemDetail`, `ActionDetail`, `Tooltip`, `ActionMenu`, `AreaMap`, `_LocationTitle*`, `_DTR`, `Teleport`, `_ToDoList`, `Journal`, `JournalDetail`, `JournalAccept`, `JournalResult`) | Plugin-safe compatible native draw swaps (`PostDraw` restore on `JournalAccept` and `JournalResult`) | `Handlers/DrawNodeSwapper.cs`, `ItemNameHandler.cs`, `ActionStatusHandler.cs`, `PlaceNameHandler.cs`, `QuestHandler.cs` |
-| `ITargetManager.Target` | Link the Talk line to the NPC's event handler | `Handlers/TalkEventReader.cs` |
+| `IAddonLifecycle` (`ItemDetail`, `MiragePrismPrismItemDetail`, `ActionDetail`, `Tooltip`, `ActionMenu`, `AreaMap`, `_LocationTitle*`, `_DTR`, `Teleport`, `_ToDoList`, `Journal`, `JournalDetail`, `JournalAccept`, `JournalResult`, `ContentsFinder`, `ContentsFinderConfirm`, `ContentsInfo`, `LookingForGroup`, `LookingForGroupDetail`, `_TargetInfo`, `_TargetInfoMainTarget`, `_TargetInfoTargetOfTarget`, `_FocusTargetInfo`, `_EnemyList`) | Plugin-safe compatible native draw swaps (`PostDraw` restore on `JournalAccept`, `JournalResult`, `LookingForGroup`, `LookingForGroupDetail`) | `Handlers/DrawNodeSwapper.cs`, `ItemNameHandler.cs`, `ActionStatusHandler.cs`, `PlaceNameHandler.cs`, `QuestHandler.cs`, `DutyHandler.cs`, `TargetHudHandler.cs` |
+| `ITargetManager.Target`, `FocusTarget`, `IObjectTable.SearchByEntityId` | Link Talk lines to the NPC's event handler and resolve target/focus/enemy-list HUD names by entity identity | `Handlers/TalkEventReader.cs`, `Handlers/TargetHudHandler.cs` |
 | `IGameGui.GetAddonByName<AtkUnitBase>(name, 1)` | Reach an addon outside a lifecycle event | several |
 | `RaptureAtkModule.Instance()->ShowTextGimmickHint` | Live native FFXIV Chinese font check window (`_TextGimmickHint`) during setup and settings | `UI/NativeFontCheckPreview.cs` |
 | `AtkModule` vtable slot `43` (`ReloadFonts`) | Hot-reload game font atlases on the framework thread | `Fonts/FontReplacementService.cs` |
@@ -254,7 +254,15 @@ Verified against `FFXIVClientStructs 7.58.1.9524` (Used in `Handlers/DutyHandler
 - **`LookingForGroup` (`AddonLookingForGroup`, Used, mandatory `PostDraw` restore)**: Typed `StandardViewList` (`0x6358`), `CompactViewList` (`0x6360`), and `CategoryButtons`. Scoped strictly to those subtrees and matches ONLY exact single-line `ContentFinderCondition` / `ContentRoulette` titles (and category labels on `CategoryButtons`) so player comments and leader names are never modified. Restores original English on `PostDraw`.
 - **`LookingForGroupDetail` (`AddonLookingForGroupDetail`, Used, mandatory `PostDraw` restore)**: Targets ONLY typed `DutyNameTextNode` (`0x300`, resolved via `AgentLookingForGroup.Instance()->LastViewedListing.DutyId` `0x28` with English fallback) and `LocationTextNode` (`0x2F0`). Explicitly NEVER touches `DescriptionTextNode` (`0x318`, player PF comment) or `PartyLeaderTextNode` (`0x2E8`, player leader name). Restores exact original English bytes on `PostDraw` so SimpleTweaks `EchoPartyFinder` always reads English between frames.
 
-### 4.8 Available but not used
+### 4.8 Target & Enemy-List HUD (`TargetHudHandler`)
+
+Verified against `FFXIVClientStructs 7.58.1.9524` (Used in `Handlers/TargetHudHandler.cs`):
+
+- **`_TargetInfo`, `_TargetInfoMainTarget`, `_TargetInfoTargetOfTarget`, `_FocusTargetInfo` (plain `AtkUnitBase*`, Used)**: There are no `AddonTargetInfo*` or `AddonFocusTargetInfo` structs in ClientStructs. `TargetHudHandler` reads `ITargetManager.Target`, `Target.TargetObject` (with `Hud2NumberArray.Instance()->TargetOfTargetEntityId` fallback via `IObjectTable.SearchByEntityId`), and `ITargetManager.FocusTarget`, then matches live text nodes dynamically via `DrawNodeSwapper.CollectTextNodes` against `IGameObject.Name` (zero magic ULD node ids) while preserving leading level badges/icons and trailing duplicate-enemy letters (`" A"`..`" Z"`).
+- **`_EnemyList` (`AddonEnemyList`, Used)**: Reads active enemy entity ids from `EnemyListNumberArray.Instance()->Enemies[i].EntityId` (skipping `0` and `0xE0000000`, bounded by `AddonEnemyList.MaxEnemyCount = 8`) and resolves each via `IObjectTable.SearchByEntityId`, walking `DrawNodeSwapper.CollectTextNodes(&addon->AtkUnitBase)` so nested enemy row components are discovered cleanly without relying on `EnemyOneComponent` pointer indirection.
+- **Plugin safety**: Persistent `PreDraw` swap with `NodeFitMode.FitColumnEllipsis` (no `PostDraw` restore needed because combat/automation plugins read `IGameObject.Name` / `ITargetManager`, which remain untouched English). Always skips `ObjectKind.Pc` (players) and `ObjectKind.Companion` (minions).
+
+### 4.9 Available but not used
 
 These exist in the installed assembly and may answer a future need. Check each field before use;
 none of them is covered by a test today.

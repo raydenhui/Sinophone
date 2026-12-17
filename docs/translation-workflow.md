@@ -505,14 +505,13 @@ flowchart TD
 
 ---
 
-### 6. World nameplates (`NamePlateNameWriter`)
+### 6. World nameplates & target HUD (`NamePlateNameWriter` + `TargetHudHandler`)
 
-Translates visible NPC and object nameplates in place (native only; no overlay).
+Translates visible NPC and object nameplates in place (`NamePlateNameWriter`) and target/focus/enemy-list HUD names (`TargetHudHandler`) in compatible native mode (no overlay). Both gate NPCs (`BattleNpc`, `EventNpc`) on `Nameplates` (`Names`) and interactables (`EventObj`, `Treasure`, `Aetheryte`) on `Interactables`, each with independent **Show English** formatting, and yield when `NativeUiPolicy.Claims` reports Native Page ownership.
 
-- **Hook**: Subscribes to `INamePlateGui.OnNamePlateUpdate`. `Enable()`, `Disable()`, and `Reset()` call `INamePlateGui.RequestRedraw()` to immediately redraw all visible plates when toggled or when the store reloads.
-- **Handling**: Fires only for plates with new or changed names (not per frame). Skips any plate where `handler.PlayerCharacter is not null`.
-- **Search & output**: Looks up `handler.Name.TextValue` via `store.TryGetName`. If found, formats `{chinese} ({english})` (when Nameplates Show English is on) or `{chinese}` and sets `handler.NameParts.Text` before the game measures and bakes the nameplate into its shared atlas.
-- **Fallback**: Misses leave the original English `NameParts` intact.
+- **Nameplates (`NamePlateNameWriter`)**: Subscribes to `INamePlateGui.OnNamePlateUpdate`. `Enable()`, `Disable()`, and `Reset()` call `INamePlateGui.RequestRedraw()` to immediately redraw all visible plates when toggled or when the store reloads. Fires only for plates with new or changed names (not per frame). Skips any plate where `handler.PlayerCharacter is not null`, resolves by sheet + row id first (`BNpcName` via `IBattleNpc.NameId`, `ENpcResident` and `EObjName` via `BaseId`) with `store.TryGetName` fallback, and sets `handler.NameParts.Text` before the game bakes the shared atlas.
+- **Target HUD (`TargetHudHandler` + `TargetHudTextPolicy`)**: Hooks `_TargetInfo`, `_TargetInfoMainTarget`, `_TargetInfoTargetOfTarget`, `_FocusTargetInfo`, and `_EnemyList` (`AddonEnemyList`) on persistent `PreDraw` via `DrawNodeSwapper` (`FitColumnEllipsis`). Never mutates `IGameObject.Name` or EXD pages, always skips players (`ObjectKind.Pc`) and minions (`ObjectKind.Companion`), resolves entities from `ITargetManager` (`Target`, `Target.TargetObject`, `FocusTarget`), `Hud2NumberArray.TargetOfTargetEntityId`, and `EnemyListNumberArray.Enemies[i].EntityId` via `IObjectTable.SearchByEntityId`, and caches per-addon entity-ID signatures so unchanged frames do zero allocations and zero rescans. Discovers name text nodes dynamically against the live `IGameObject.Name` (zero magic ULD node ids), preserving leading PUA icons or level badges (`Lv. 90 `, `Lv90 `, `[90] `) and trailing duplicate-enemy letter markers (`" A"`..`" Z"`) while leaving HP%, timers, and castbars untouched.
+- **Fallback**: Misses leave original English intact, and hiding, closing, disabling, or switching to a player restores the original node text and flags cleanly.
 
 ---
 
