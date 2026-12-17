@@ -1103,17 +1103,21 @@ public sealed class Plugin : IDalamudPlugin
     /// </summary>
     private void RefreshNamePlates(bool namesChanged = false)
     {
-        if (namesChanged)
-            _namePlateNameWriter.Reset();
-
-        if (_configuration.Enabled
+        var shouldEnable = _configuration.Enabled
             && (NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates)
-                || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Interactables)))
+                || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Interactables));
+
+        if (shouldEnable)
         {
+            if (namesChanged)
+                _namePlateNameWriter.Reset();
+
             _namePlateNameWriter.Enable();
         }
         else
+        {
             _namePlateNameWriter.Disable();
+        }
     }
 
     private void SaveConfiguration()
@@ -1267,7 +1271,7 @@ public sealed class Plugin : IDalamudPlugin
             _fontManager.Rebuild();
 
         if (changes.TargetRefresh)
-            RefreshNamePlates(changes.StoreReload || changes.TargetNameEnglishChanged);
+            RefreshNamePlates(namesChanged: true);
 
         if (changes.ItemRefresh)
             _itemNameHandler.Refresh();

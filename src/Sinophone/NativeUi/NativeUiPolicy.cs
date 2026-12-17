@@ -766,7 +766,8 @@ public static class NativeUiPolicy
     {
         if (string.IsNullOrWhiteSpace(sheetName)
             || sheetName.Contains('/')
-            || NativeProtection.Default.IsBlockedSheet(sheetName))
+            || NativeProtection.Default.IsBlockedSheet(sheetName)
+            || RulesBySheet.ContainsKey(sheetName))
         {
             return null;
         }

@@ -1009,8 +1009,14 @@ public class NativeUiPolicyTests
     [InlineData("TerritoryType")]
     [InlineData("ScenarioTree")]
     [InlineData("TextCommandNew")]
+    [InlineData("XBMPet")]
+    [InlineData("WKSPlanetSelect")]
+    [InlineData("WKSText")]
+    [InlineData("GoldSaucerTalk")]
+    [InlineData("FateEvent")]
+    [InlineData("HousingAethernet")]
     [InlineData("CompletelyUnknownSheet")]
-    public void ClassifyDynamicSheet_ReturnsNullForBlockedGuardedScriptOrUnknownSheets(string sheetName)
+    public void ClassifyDynamicSheet_ReturnsNullForBlockedExplicitGuardedScriptOrUnknownSheets(string sheetName)
         => Assert.Null(NativeUiPolicy.ClassifyDynamicSheet(sheetName));
 
     [Fact]
