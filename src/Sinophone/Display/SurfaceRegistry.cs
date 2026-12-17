@@ -165,7 +165,7 @@ public static class SurfaceRegistry
             SurfaceCategory.NamesWorld,
             NativeComponent.Shops,
             SupportsPage: true,
-            SupportsInGameText: false,
+            SupportsInGameText: true,
             SupportsOverlay: false,
             IsStoryPage: false,
             IsCompatibilitySensitive: true,

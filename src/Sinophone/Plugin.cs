@@ -55,6 +55,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly QuestHandler _questHandler;
     private readonly DutyHandler _dutyHandler;
     private readonly TargetHudHandler _targetHudHandler;
+    private readonly ShopHandler _shopHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
@@ -390,6 +391,13 @@ public sealed class Plugin : IDalamudPlugin
             () => _store,
             Log,
             _failures);
+        _shopHandler = new ShopHandler(
+            GameGui,
+            AddonLifecycle,
+            _configuration,
+            () => _store,
+            () => Volatile.Read(ref _surfaceLookup),
+            Log);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.
@@ -689,6 +697,7 @@ public sealed class Plugin : IDalamudPlugin
             _questHandler.Refresh();
             _dutyHandler.Refresh();
             _targetHudHandler.Refresh();
+            _shopHandler.Refresh();
             RefreshNamePlates();
         }
 
@@ -716,6 +725,21 @@ public sealed class Plugin : IDalamudPlugin
         _nativePageService.RequestPreparation();
     }
 
+    internal static bool NeedsSurfaceLookup(Configuration configuration)
+        => configuration.Enabled
+           && (NativeUiPolicy.ModeFor(configuration, TranslationSurface.Items) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.ItemDescriptions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Shops) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Actions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.ActionDescriptions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.StatusNames) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.StatusDescriptions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Map) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Quests) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.QuestDetails) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Duties) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.DutyDescriptions) == DisplayMode.InGameText);
+
     private void AdvanceSurfaceLookup()
     {
         if (_pendingSurfaceLookup is { IsCompleted: true } pending)
@@ -736,23 +760,12 @@ public sealed class Plugin : IDalamudPlugin
                 _placeNameHandler.Refresh();
                 _questHandler.Refresh();
                 _dutyHandler.Refresh();
+                _shopHandler.Refresh();
             }
         }
 
-        if (!_configuration.Enabled
-            || (NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ItemDescriptions) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Actions) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ActionDescriptions) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusNames) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusDescriptions) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Map) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Quests) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.QuestDetails) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Duties) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.DutyDescriptions) != DisplayMode.InGameText))
-        {
+        if (!NeedsSurfaceLookup(_configuration))
             return;
-        }
 
         if (_nativeRawStore.Source is not { } primaryRaw)
             return;
@@ -1099,6 +1112,7 @@ public sealed class Plugin : IDalamudPlugin
         _questHandler.Refresh();
         _dutyHandler.Refresh();
         _targetHudHandler.Refresh();
+        _shopHandler.Refresh();
     }
 
     /// <summary>
@@ -1189,6 +1203,7 @@ public sealed class Plugin : IDalamudPlugin
             _questHandler.Refresh();
             _dutyHandler.Refresh();
             _targetHudHandler.Refresh();
+            _shopHandler.Refresh();
             _talkHandler.RestoreNativeText();
             _overlay.Hide();
         });
@@ -1204,6 +1219,7 @@ public sealed class Plugin : IDalamudPlugin
         _questHandler.Refresh();
         _dutyHandler.Refresh();
         _targetHudHandler.Refresh();
+        _shopHandler.Refresh();
         _talkHandler.RestoreNativeText();
         _overlay.Hide();
     }
@@ -1327,6 +1343,9 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.ItemRefresh)
             _itemNameHandler.Refresh();
 
+        if (changes.ShopRefresh || changes.PluginDisabled)
+            _shopHandler.Refresh();
+
         if (changes.ActionsRefresh || changes.PluginDisabled)
             _actionStatusHandler.Refresh();
 
@@ -1384,6 +1403,7 @@ public sealed class Plugin : IDalamudPlugin
         _questHandler.Dispose();
         _dutyHandler.Dispose();
         _targetHudHandler.Dispose();
+        _shopHandler.Dispose();
         _failures?.Dispose();
         _fontReplacement.Dispose();
         _nativeFontPreview.Dispose();

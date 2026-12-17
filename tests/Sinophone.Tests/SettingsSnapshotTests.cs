@@ -34,6 +34,7 @@ public class SettingsSnapshotTests
         Assert.True(changes.FontRebuild);
         Assert.True(changes.TargetRefresh);
         Assert.True(changes.ItemRefresh);
+        Assert.True(changes.ShopRefresh);
         Assert.True(changes.QuestRefresh);
         Assert.True(changes.DutyRefresh);
         Assert.False(changes.DownloadCheck);
@@ -145,6 +146,38 @@ public class SettingsSnapshotTests
         });
 
         Assert.True(changes.ItemRefresh);
+        Assert.Equal(setting != "ItemDescriptionInGameText", changes.ShopRefresh);
+        Assert.False(changes.TargetRefresh);
+        Assert.False(changes.ActionsRefresh);
+        Assert.False(changes.MapRefresh);
+        Assert.False(changes.QuestRefresh);
+        Assert.False(changes.DutyRefresh);
+    }
+
+    [Theory]
+    [InlineData("ShopInGameText")]
+    [InlineData("ItemsInGameText")]
+    [InlineData("ItemsShowEnglish")]
+    public void Diff_RefreshesShops_ForShopOrItemSetting(string setting)
+    {
+        var changes = Change(configuration =>
+        {
+            switch (setting)
+            {
+                case "ShopInGameText":
+                    configuration.ShopSettings.Mode = DisplayMode.InGameText;
+                    break;
+                case "ItemsInGameText":
+                    configuration.ItemNameSettings.Mode = DisplayMode.InGameText;
+                    break;
+                default:
+                    configuration.ItemNameSettings.ShowEnglish = false;
+                    break;
+            }
+        });
+
+        Assert.True(changes.ShopRefresh);
+        Assert.Equal(setting != "ShopInGameText", changes.ItemRefresh);
         Assert.False(changes.TargetRefresh);
         Assert.False(changes.ActionsRefresh);
         Assert.False(changes.MapRefresh);

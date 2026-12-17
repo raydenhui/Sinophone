@@ -595,7 +595,8 @@ public sealed record NativeSurfaceExtraSheets(
     IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? FallbackRawSheets = null,
     QuestLookup? QuestLookup = null,
     DutyLookup? DutyLookup = null,
-    MapLookup? MapLookup = null);
+    MapLookup? MapLookup = null,
+    ShopLookup? ShopLookup = null);
 
 /// <summary>
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
@@ -669,7 +670,8 @@ public sealed class NativeSurfaceLookup
         IReadOnlyDictionary<uint, DescSource>? eventItemDescById = null,
         QuestLookup? quests = null,
         DutyLookup? duties = null,
-        MapLookup? maps = null)
+        MapLookup? maps = null,
+        ShopLookup? shops = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -697,6 +699,7 @@ public sealed class NativeSurfaceLookup
         Quests = quests ?? QuestLookup.Empty;
         Duties = duties ?? DutyLookup.Empty;
         Maps = maps ?? MapLookup.FromPlaceNamesOnly(placeNameByText);
+        Shops = shops ?? ShopLookup.Empty;
     }
 
     private static Dictionary<string, StatusLookupEntry> BuildStatusByChineseName(
@@ -747,6 +750,7 @@ public sealed class NativeSurfaceLookup
     public QuestLookup Quests { get; }
     public DutyLookup Duties { get; }
     public MapLookup Maps { get; }
+    public ShopLookup Shops { get; }
 
     /// <summary>
     /// Resolves a Chinese item description for a raw hovered item id (stripping HQ &gt;= 1,000,000
@@ -1373,6 +1377,12 @@ public sealed class NativeSurfaceLookup
             fallbackRawSheets,
             primaryVariant,
             conversion);
+        var shopLookup = ShopLookup.BuildFromDataManager(
+            dataManager,
+            primaryRawSheets,
+            fallbackRawSheets,
+            primaryVariant,
+            conversion);
 
         var extras = new NativeSurfaceExtraSheets(
             PlayerActionIds: playerActionIds,
@@ -1390,7 +1400,8 @@ public sealed class NativeSurfaceLookup
             FallbackRawSheets: fallbackRawSheets,
             QuestLookup: questLookup,
             DutyLookup: dutyLookup,
-            MapLookup: mapLookup);
+            MapLookup: mapLookup,
+            ShopLookup: shopLookup);
 
         return Build(
             primaryVariant,
@@ -1800,6 +1811,14 @@ public sealed class NativeSurfaceLookup
                     primaryRawSheets: primaryRaw,
                     fallbackRawSheets: fallbackRaw)
                 : DutyLookup.Empty);
+        var shopLookup = extras?.ShopLookup
+            ?? (primaryRaw is not null || fallbackRaw is not null
+                ? ShopLookup.Build(
+                    primaryVariant,
+                    conversion,
+                    primaryRawSheets: primaryRaw,
+                    fallbackRawSheets: fallbackRaw)
+                : ShopLookup.Empty);
 
         return new NativeSurfaceLookup(
             actionById,
@@ -1821,7 +1840,8 @@ public sealed class NativeSurfaceLookup
             eventItemDescById,
             questLookup,
             dutyLookup,
-            mapLookup);
+            mapLookup,
+            shopLookup);
     }
 
     private bool TryGetFirstDesc(
@@ -1901,7 +1921,25 @@ public sealed class NativeSurfaceLookup
             "PvPSelectTraitTransient",
             "MKDTrait",
             "Item",
+            "EventItem",
             "EventItemHelp",
+            "GilShop",
+            "SpecialShop",
+            "SpecialShopItemCategory",
+            "TopicSelect",
+            "InclusionShop",
+            "InclusionShopCategory",
+            "InclusionShopWelcomText",
+            "CollectablesShop",
+            "CollectablesShopItemGroup",
+            "DisposalShop",
+            "DisposalShopFilterType",
+            "FccShop",
+            "GCShopItemCategory",
+            "LotteryExchangeShop",
+            "FittingShopCategory",
+            "FittingShopItemSet",
+            "TomestoneConvert",
             "Quest",
             "Leve",
             "JournalCategory",
