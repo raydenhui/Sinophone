@@ -1,3 +1,4 @@
+using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using Sinophone.Diagnostics;
 using Sinophone.Display;
 using Sinophone.NativeUi;
@@ -56,6 +57,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly DutyHandler _dutyHandler;
     private readonly TargetHudHandler _targetHudHandler;
     private readonly ShopHandler _shopHandler;
+    private readonly CollectibleHandler _collectibleHandler;
+    private readonly MenuChromeHandler _menuChromeHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
@@ -227,7 +230,13 @@ public sealed class Plugin : IDalamudPlugin
         _overlay = new OverlayWindow(_configuration, _fontManager);
         _nativeTextWriter = new NativeTextWriter(GameGui, DataManager, _configuration, Log);
         _chatLogRestorer = new ChatLogRestorer(ChatGui, _configuration, Log);
-        _namePlateNameWriter = new NamePlateNameWriter(NamePlateGui, _configuration, () => _store, Log, _failures);
+        _namePlateNameWriter = new NamePlateNameWriter(
+            NamePlateGui,
+            _configuration,
+            () => _store,
+            Log,
+            _failures,
+            () => Volatile.Read(ref _surfaceLookup));
         _itemNameWindow = new ItemNameWindow(_configuration, _fontManager);
 #if SINOPHONE_TESTING
         _nativeProbe = new NativeTextProbe(AddonLifecycle, GameGui, _configuration, Log);
@@ -390,13 +399,28 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             () => _store,
             Log,
-            _failures);
+            _failures,
+            () => Volatile.Read(ref _surfaceLookup));
         _shopHandler = new ShopHandler(
             GameGui,
             AddonLifecycle,
             _configuration,
             () => _store,
             () => Volatile.Read(ref _surfaceLookup),
+            Log);
+        _collectibleHandler = new CollectibleHandler(
+            GameGui,
+            DataManager,
+            AddonLifecycle,
+            _configuration,
+            () => Volatile.Read(ref _surfaceLookup),
+            Log);
+        _menuChromeHandler = new MenuChromeHandler(
+            GameGui,
+            AddonLifecycle,
+            _configuration,
+            () => Volatile.Read(ref _surfaceLookup),
+            CurrentMenuExclusions,
             Log);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
@@ -698,6 +722,8 @@ public sealed class Plugin : IDalamudPlugin
             _dutyHandler.Refresh();
             _targetHudHandler.Refresh();
             _shopHandler.Refresh();
+            _collectibleHandler.Refresh();
+            _menuChromeHandler.Refresh();
             RefreshNamePlates();
         }
 
@@ -738,7 +764,10 @@ public sealed class Plugin : IDalamudPlugin
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Quests) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.QuestDetails) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Duties) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.DutyDescriptions) == DisplayMode.InGameText);
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.DutyDescriptions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.CollectibleNames) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Menus) == DisplayMode.InGameText);
 
     private void AdvanceSurfaceLookup()
     {
@@ -761,6 +790,10 @@ public sealed class Plugin : IDalamudPlugin
                 _questHandler.Refresh();
                 _dutyHandler.Refresh();
                 _shopHandler.Refresh();
+                _collectibleHandler.Refresh();
+                _menuChromeHandler.Refresh();
+                _targetHudHandler.Refresh();
+                RefreshNamePlates(namesChanged: true);
             }
         }
 
@@ -1113,6 +1146,8 @@ public sealed class Plugin : IDalamudPlugin
         _dutyHandler.Refresh();
         _targetHudHandler.Refresh();
         _shopHandler.Refresh();
+        _collectibleHandler.Refresh();
+        _menuChromeHandler.Refresh();
     }
 
     /// <summary>
@@ -1156,11 +1191,45 @@ public sealed class Plugin : IDalamudPlugin
     /// Turns nameplate translation on or off for the current settings. A new store or a
     /// changed English-name setting needs a fresh lookup, so every plate is laid out again.
     /// </summary>
+    private static unsafe MenuExclusionContext CurrentMenuExclusions()
+    {
+        var playerName = CurrentPlayerName();
+        var localPlayer = ObjectTable?.LocalPlayer;
+        var fcTag = localPlayer?.CompanyTag.TextValue;
+        string? fcName = null;
+        try
+        {
+            var fcProxy = InfoProxyFreeCompany.Instance();
+            if (fcProxy is not null)
+                fcName = fcProxy->NameString;
+        }
+        catch (Exception)
+        {
+            // Optional safety exclusion; fail open if InfoProxy is unavailable during boot.
+        }
+
+        string? worldName = null;
+        string? homeWorldName = null;
+        if (PlayerState is { IsLoaded: true })
+        {
+            worldName = PlayerState.CurrentWorld.ValueNullable?.Name.ExtractText();
+            homeWorldName = PlayerState.HomeWorld.ValueNullable?.Name.ExtractText();
+        }
+        else if (localPlayer is not null)
+        {
+            worldName = localPlayer.CurrentWorld.ValueNullable?.Name.ExtractText();
+            homeWorldName = localPlayer.HomeWorld.ValueNullable?.Name.ExtractText();
+        }
+
+        return new MenuExclusionContext(playerName, fcName, fcTag, worldName, homeWorldName);
+    }
+
     private void RefreshNamePlates(bool namesChanged = false)
     {
         var shouldEnable = _configuration.Enabled
             && (NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates)
-                || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Interactables));
+                || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Interactables)
+                || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.MinionsAndPets));
 
         if (shouldEnable)
         {
@@ -1182,6 +1251,8 @@ public sealed class Plugin : IDalamudPlugin
     {
         RefreshNamePlates(namesChanged: true);
         _targetHudHandler.Refresh();
+        _collectibleHandler.Refresh();
+        _menuChromeHandler.Refresh();
         if (_nativeFontPreview.IsActive)
             _nativeFontPreview.Show();
     }
@@ -1204,6 +1275,8 @@ public sealed class Plugin : IDalamudPlugin
             _dutyHandler.Refresh();
             _targetHudHandler.Refresh();
             _shopHandler.Refresh();
+            _collectibleHandler.Refresh();
+            _menuChromeHandler.Refresh();
             _talkHandler.RestoreNativeText();
             _overlay.Hide();
         });
@@ -1220,6 +1293,8 @@ public sealed class Plugin : IDalamudPlugin
         _dutyHandler.Refresh();
         _targetHudHandler.Refresh();
         _shopHandler.Refresh();
+        _collectibleHandler.Refresh();
+        _menuChromeHandler.Refresh();
         _talkHandler.RestoreNativeText();
         _overlay.Hide();
     }
@@ -1358,6 +1433,12 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.DutyRefresh || changes.MapRefresh || changes.PluginDisabled)
             _dutyHandler.Refresh();
 
+        if (changes.CollectibleRefresh || changes.PluginDisabled)
+            _collectibleHandler.Refresh();
+
+        if (changes.MenuRefresh || changes.PluginDisabled)
+            _menuChromeHandler.Refresh();
+
         _nativePageService.ApplySettings(changes.PageSettingsChanged);
         RefreshNamePlates();
         SaveConfiguration();
@@ -1404,6 +1485,8 @@ public sealed class Plugin : IDalamudPlugin
         _dutyHandler.Dispose();
         _targetHudHandler.Dispose();
         _shopHandler.Dispose();
+        _collectibleHandler.Dispose();
+        _menuChromeHandler.Dispose();
         _failures?.Dispose();
         _fontReplacement.Dispose();
         _nativeFontPreview.Dispose();

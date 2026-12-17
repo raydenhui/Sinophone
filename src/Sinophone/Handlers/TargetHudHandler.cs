@@ -4,6 +4,7 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Arrays;
 using Sinophone.Diagnostics;
 using Sinophone.Display;
+using Sinophone.NativeUi;
 
 namespace Sinophone.Handlers;
 
@@ -41,6 +42,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
     private readonly IObjectTable _objectTable;
     private readonly Configuration _configuration;
     private readonly Func<TranslationStore?> _getStore;
+    private readonly Func<NativeSurfaceLookup?>? _getLookup;
     private readonly PluginLog _log;
     private readonly FailureRecorder? _failures;
     private readonly DrawNodeSwapper _swapper = new();
@@ -62,7 +64,8 @@ public sealed unsafe class TargetHudHandler : IDisposable
         Configuration configuration,
         Func<TranslationStore?> getStore,
         IPluginLog log,
-        FailureRecorder? failures = null)
+        FailureRecorder? failures = null,
+        Func<NativeSurfaceLookup?>? getLookup = null)
     {
         _gameGui = gameGui;
         _addonLifecycle = addonLifecycle;
@@ -70,6 +73,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
         _objectTable = objectTable;
         _configuration = configuration;
         _getStore = getStore;
+        _getLookup = getLookup;
         _failures = failures;
         _log = new PluginLog(log, configuration, LogCategory.NamePlates);
         _onAddonEvent = OnAddonEvent;
@@ -200,11 +204,12 @@ public sealed unsafe class TargetHudHandler : IDisposable
             return;
 
         var store = _getStore();
-        if (store is null)
+        var lookup = _getLookup?.Invoke();
+        if (store is null && lookup is null)
             return;
 
         _candidateScratch.Clear();
-        CollectCandidatesForAddon(addonName, addon, store, _candidateScratch);
+        CollectCandidatesForAddon(addonName, addon, store, lookup, _candidateScratch);
 
         var signature = ComputeAddonSignature(addonName, addon, out _);
         SetAddonSignature(addonName, signature);
@@ -261,48 +266,50 @@ public sealed unsafe class TargetHudHandler : IDisposable
     private void CollectCandidatesForAddon(
         string addonName,
         AtkUnitBase* addon,
-        TranslationStore store,
+        TranslationStore? store,
+        NativeSurfaceLookup? lookup,
         List<ResolvedHudCandidate> destination)
     {
         if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoAddon, StringComparison.Ordinal))
         {
             var mainTarget = _targetManager.Target;
-            TryAddCandidate(mainTarget, store, destination);
+            TryAddCandidate(mainTarget, store, lookup, destination);
 
             var targetOfTarget = ResolveTargetOfTarget(mainTarget);
             if (targetOfTarget is not null && (mainTarget is null || targetOfTarget.EntityId != mainTarget.EntityId))
-                TryAddCandidate(targetOfTarget, store, destination);
+                TryAddCandidate(targetOfTarget, store, lookup, destination);
 
             return;
         }
 
         if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoMainTargetAddon, StringComparison.Ordinal))
         {
-            TryAddCandidate(_targetManager.Target, store, destination);
+            TryAddCandidate(_targetManager.Target, store, lookup, destination);
             return;
         }
 
         if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoTargetOfTargetAddon, StringComparison.Ordinal))
         {
-            TryAddCandidate(ResolveTargetOfTarget(_targetManager.Target), store, destination);
+            TryAddCandidate(ResolveTargetOfTarget(_targetManager.Target), store, lookup, destination);
             return;
         }
 
         if (string.Equals(addonName, TargetHudTextPolicy.FocusTargetInfoAddon, StringComparison.Ordinal))
         {
-            TryAddCandidate(_targetManager.FocusTarget, store, destination);
+            TryAddCandidate(_targetManager.FocusTarget, store, lookup, destination);
             return;
         }
 
         if (string.Equals(addonName, TargetHudTextPolicy.EnemyListAddon, StringComparison.Ordinal))
         {
-            CollectEnemyListCandidates((AddonEnemyList*)addon, store, destination);
+            CollectEnemyListCandidates((AddonEnemyList*)addon, store, lookup, destination);
         }
     }
 
     private void CollectEnemyListCandidates(
         AddonEnemyList* addon,
-        TranslationStore store,
+        TranslationStore? store,
+        NativeSurfaceLookup? lookup,
         List<ResolvedHudCandidate> destination)
     {
         var numberArray = EnemyListNumberArray.Instance();
@@ -322,13 +329,14 @@ public sealed unsafe class TargetHudHandler : IDisposable
                 continue;
 
             var gameObject = _objectTable.SearchByEntityId(entityId);
-            TryAddCandidate(gameObject, store, destination);
+            TryAddCandidate(gameObject, store, lookup, destination);
         }
     }
 
     private void TryAddCandidate(
         IGameObject? gameObject,
-        TranslationStore store,
+        TranslationStore? store,
+        NativeSurfaceLookup? lookup,
         List<ResolvedHudCandidate> destination)
     {
         if (gameObject is null || !TargetHudTextPolicy.IsEntityEnabled(_configuration, gameObject.ObjectKind))
@@ -346,7 +354,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
             trace?.Input("row", rowId.ToString());
         }
 
-        if (!TargetHudTextPolicy.TryResolveEntity(gameObject, _configuration, store, out var candidate, trace))
+        if (!TargetHudTextPolicy.TryResolveEntity(gameObject, _configuration, store, out var candidate, trace, lookup))
         {
             trace?.Finish(FailureOutcome.Miss, "no-translation");
             return;
