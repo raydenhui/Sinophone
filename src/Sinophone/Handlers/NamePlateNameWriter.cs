@@ -118,25 +118,42 @@ public sealed class NamePlateNameWriter
         INamePlateUpdateContext context,
         IReadOnlyList<INamePlateUpdateHandler> handlers)
     {
-        if (!_enabled || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Nameplates) != DisplayMode.InGameText)
+        if (!_enabled)
             return;
 
-        HookGuard.Run(_log, "Nameplate", () => UpdatePlates(handlers));
+        var nameplatesEnabled = NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates);
+        var interactablesEnabled = NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Interactables);
+        if (!nameplatesEnabled && !interactablesEnabled)
+            return;
+
+        HookGuard.Run(_log, "Nameplate", () => UpdatePlates(handlers, nameplatesEnabled, interactablesEnabled));
     }
 
-    private void UpdatePlates(IReadOnlyList<INamePlateUpdateHandler> handlers)
+    private void UpdatePlates(
+        IReadOnlyList<INamePlateUpdateHandler> handlers,
+        bool nameplatesEnabled,
+        bool interactablesEnabled)
     {
         var store = _getStore();
         if (store is null)
             return;
 
-        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish;
+        var nameplateShowEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish;
+        var interactableShowEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Interactables).ShowEnglish;
 
         foreach (var handler in handlers)
         {
             // Player names are chosen by the player and are never translated.
             if (handler.PlayerCharacter is not null)
                 continue;
+
+            var surface = SurfaceFor(handler.GameObject);
+            var isInteractable = surface == TranslationSurface.Interactables;
+            var surfaceEnabled = isInteractable ? interactablesEnabled : nameplatesEnabled;
+            if (!surfaceEnabled)
+                continue;
+
+            var showEnglish = isInteractable ? interactableShowEnglish : nameplateShowEnglish;
 
             var englishName = handler.Name.TextValue;
             if (englishName.Length > 0)
@@ -150,6 +167,9 @@ public sealed class NamePlateNameWriter
                     _log.Debug("Native name: {English} -> {Chinese}.", englishName, text);
                 }
             }
+
+            if (isInteractable)
+                continue;
 
             var englishTitle = handler.Title.TextValue;
             if (englishTitle.Length > 0 && store.TryGetName(englishTitle, out var chineseTitle))
@@ -172,6 +192,11 @@ public sealed class NamePlateNameWriter
             _seStringCache[key] = built;
         return built;
     }
+
+    internal static TranslationSurface SurfaceFor(IGameObject? gameObject)
+        => gameObject?.ObjectKind is ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte
+            ? TranslationSurface.Interactables
+            : TranslationSurface.Nameplates;
 
     internal static (string? Sheet, uint RowId) IdentifyNameSource(IGameObject? gameObject)
     {

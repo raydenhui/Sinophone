@@ -19,7 +19,10 @@ public enum SurfaceGroup
     Items,
     Actions,
     Statuses,
+    Map,
+    Menus,
     Duties,
+    Social,
 }
 
 /// <summary>One user-visible place where translated text can appear.</summary>
@@ -47,6 +50,17 @@ public enum TranslationSurface
     StatusNames,
     StatusDescriptions,
     DutyDescriptions,
+    OverworldActivities,
+    Interactables,
+    MinionsAndPets,
+    Shops,
+    CraftingLogs,
+    Voyages,
+    Guides,
+    Achievements,
+    Housing,
+    Portraits,
+    GoldSaucer,
 }
 
 /// <summary>How one surface gets its text.</summary>

@@ -58,12 +58,13 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void NameComponentsAndBilingual_ApplyOnlyToTheSevenNameComponents()
+    public void NameComponentsAndBilingual_ApplyOnlyToTheEightNameComponents()
     {
         NativeComponent[] expectedComponents =
         [
             NativeComponent.Quests,
             NativeComponent.Names,
+            NativeComponent.Interactables,
             NativeComponent.Items,
             NativeComponent.Actions,
             NativeComponent.StatusNames,
@@ -167,7 +168,8 @@ public class NativeUiPolicyTests
         Assert.DoesNotContain(expanded, r => r.Sheet == "ScenarioTree");
         Assert.DoesNotContain(expanded, r => r.Sheet == "QuestChapter");
         Assert.Contains(expanded, r => r.Sheet == "ContentTodo");
-        Assert.Contains(expanded, r => r.Sheet == "Snipe");
+        Assert.DoesNotContain(expanded, r => r.Sheet == "Snipe");
+        Assert.DoesNotContain(expanded, r => r.Sheet == "Fate");
 
         // Quests owns Quest/QuestChapter titles, not quest/ scripts or journal detail sheets.
         config.QuestDetailSettings.Mode = DisplayMode.Off;
@@ -278,14 +280,14 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void SelectionCoversTheSeparateMenuSheets()
+    public void SelectionAndShopsCoverTheSeparateMenuAndVendorSheets()
     {
         var configuration = new Configuration
         {
             Enabled = true,
             NativeUiEnabled = true,
             SelectionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
-            MenuSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            ShopSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
         };
 
         var rules = NativeUiPolicy.EnabledRules(configuration).ToDictionary(rule => rule.Sheet);
@@ -293,10 +295,12 @@ public class NativeUiPolicyTests
         Assert.Contains("Warp", rules.Keys);
         Assert.Contains("CustomTalk", rules.Keys);
         Assert.Contains("SpecialShop", rules.Keys);
+        Assert.Contains("GilShop", rules.Keys);
         Assert.Contains("TopicSelect", rules.Keys);
         Assert.Contains("InclusionShopCategory", rules.Keys);
+        Assert.DoesNotContain("Addon", rules.Keys);
         Assert.DoesNotContain("Treasure", rules.Keys);
-        Assert.Equal([NativeComponent.Names], NativeUiPolicy.RuleFor("Treasure")!.Components);
+        Assert.Equal([NativeComponent.Interactables], NativeUiPolicy.RuleFor("Treasure")!.Components);
     }
 
     [Fact]
@@ -447,7 +451,7 @@ public class NativeUiPolicyTests
             ["content"] = [NativeComponent.Talk, NativeComponent.Selection],
             ["raid"] = [NativeComponent.Talk, NativeComponent.Selection],
             ["custom"] = [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Menus],
-            ["shop"] = [NativeComponent.Selection, NativeComponent.Menus],
+            ["shop"] = [NativeComponent.Selection, NativeComponent.Shops],
             ["transport"] = [NativeComponent.Talk, NativeComponent.Selection],
             ["warp"] = [NativeComponent.Talk, NativeComponent.Selection],
         };
@@ -568,12 +572,12 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void GoldSaucerTextDataBelongsToSocialNotTalk()
+    public void GoldSaucerTextDataBelongsToGoldSaucerNotTalk()
     {
         var rule = NativeUiPolicy.RuleFor("GoldSaucerTextData");
 
         Assert.NotNull(rule);
-        Assert.Equal([NativeComponent.Social], rule.Components);
+        Assert.Equal([NativeComponent.GoldSaucer], rule.Components);
     }
 
     [Fact]
@@ -630,22 +634,46 @@ public class NativeUiPolicyTests
     [InlineData("EventPathMove", NativeComponent.Selection)]
     [InlineData("OpenContentCandidateName", NativeComponent.Selection)]
     [InlineData("CustomTalk", NativeComponent.Selection)]
-    [InlineData("Snipe", NativeComponent.QuestDetails)]
+    [InlineData("Snipe", NativeComponent.OverworldActivities)]
+    [InlineData("Fate", NativeComponent.OverworldActivities)]
+    [InlineData("Leve", NativeComponent.OverworldActivities)]
     [InlineData("EventSituationIconTooltip", NativeComponent.Map)]
-    [InlineData("AnimaWeapon5Param", NativeComponent.ItemDescriptions)]
-    [InlineData("AnimaWeapon5PatternGroup", NativeComponent.ItemDescriptions)]
-    [InlineData("InclusionShopWelcomText", NativeComponent.ItemDescriptions)]
-    [InlineData("HugeCraftworksNpc", NativeComponent.ItemDescriptions)]
-    [InlineData("KTGTypeWordTextData", NativeComponent.Social)]
-    [InlineData("RideShootingTextData", NativeComponent.Social)]
-    [InlineData("Treasure", NativeComponent.Names)]
+    [InlineData("HousingAethernet", NativeComponent.Map)]
+    [InlineData("FishParameter", NativeComponent.Map)]
+    [InlineData("SubmarineMap", NativeComponent.Voyages)]
+    [InlineData("AirshipExplorationPoint", NativeComponent.Voyages)]
+    [InlineData("AnimaWeapon5Param", NativeComponent.CraftingLogs)]
+    [InlineData("AnimaWeapon5PatternGroup", NativeComponent.CraftingLogs)]
+    [InlineData("HugeCraftworksNpc", NativeComponent.CraftingLogs)]
+    [InlineData("RecipeSubCategory", NativeComponent.CraftingLogs)]
+    [InlineData("InclusionShopWelcomText", NativeComponent.Shops)]
+    [InlineData("GilShop", NativeComponent.Shops)]
+    [InlineData("SpecialShop", NativeComponent.Shops)]
+    [InlineData("TopicSelect", NativeComponent.Shops)]
+    [InlineData("InclusionShopCategory", NativeComponent.Shops)]
+    [InlineData("KTGTypeWordTextData", NativeComponent.GoldSaucer)]
+    [InlineData("RideShootingTextData", NativeComponent.GoldSaucer)]
+    [InlineData("HousingAppeal", NativeComponent.Housing)]
+    [InlineData("MJIText", NativeComponent.Housing)]
+    [InlineData("BannerBg", NativeComponent.Portraits)]
+    [InlineData("CharaCardBase", NativeComponent.Portraits)]
+    [InlineData("GroupPoseStamp", NativeComponent.Portraits)]
+    [InlineData("EObjName", NativeComponent.Interactables)]
+    [InlineData("Treasure", NativeComponent.Interactables)]
+    [InlineData("Companion", NativeComponent.MinionsAndPets)]
+    [InlineData("Pet", NativeComponent.MinionsAndPets)]
+    [InlineData("PetMirage", NativeComponent.MinionsAndPets)]
+    [InlineData("XBMPet", NativeComponent.MinionsAndPets)]
+    [InlineData("Mount", NativeComponent.CollectibleNames)]
     [InlineData("Addon", NativeComponent.Menus)]
     [InlineData("QuickChatTransient", NativeComponent.Menus)]
-    [InlineData("Description", NativeComponent.Menus)]
-    [InlineData("ContentsTutorial", NativeComponent.Menus)]
-    [InlineData("HowTo", NativeComponent.Menus)]
-    [InlineData("GuideTitle", NativeComponent.Menus)]
-    [InlineData("MultipleHelp", NativeComponent.Menus)]
+    [InlineData("Description", NativeComponent.Guides)]
+    [InlineData("ContentsTutorial", NativeComponent.Guides)]
+    [InlineData("HowTo", NativeComponent.Guides)]
+    [InlineData("GuideTitle", NativeComponent.Guides)]
+    [InlineData("MultipleHelp", NativeComponent.Guides)]
+    [InlineData("Achievement", NativeComponent.Achievements)]
+    [InlineData("WKSAchievement", NativeComponent.Achievements)]
     [InlineData("PartyContentTextData", NativeComponent.DutyDescriptions)]
     [InlineData("HWDDevLevelWebText", NativeComponent.DutyDescriptions)]
     [InlineData("WKSMissionText", NativeComponent.DutyDescriptions)]
@@ -657,6 +685,7 @@ public class NativeUiPolicyTests
         var rule = NativeUiPolicy.RuleFor(sheet);
         Assert.NotNull(rule);
         Assert.Equal([expectedOwner], rule.Components);
+        Assert.Null(rule.SlotGroups);
     }
 
     [Fact]
@@ -737,7 +766,7 @@ public class NativeUiPolicyTests
             ("CraftAction", TranslationSurface.Actions, [0], TranslationSurface.ActionDescriptions, [1]),
             ("MKDSupportJob", TranslationSurface.Actions, [0, 1, 2], TranslationSurface.ActionDescriptions, [3]),
             ("ContentRoulette", TranslationSurface.Duties, [0, 1, 2, 4], TranslationSurface.DutyDescriptions, [3]),
-            ("Achievement", TranslationSurface.Duties, [0], TranslationSurface.DutyDescriptions, [1]),
+            ("ContentsNote", TranslationSurface.Duties, [0], TranslationSurface.DutyDescriptions, [1]),
         ];
 
         var pageAll = new Configuration { Enabled = true, NativeUiEnabled = false, PageAllSheets = true };
@@ -907,12 +936,13 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void All22ComponentsOnEnablesBilingualAndAllowsOthers()
+    public void All33ComponentsOnEnablesBilingualAndAllowsOthers()
     {
         var configuration = new Configuration { Enabled = true };
         Assert.Equal(StoryPagePolicy.All, configuration.StoryPages);
         configuration.EnableEveryComponent();
 
+        Assert.Equal(33, Enum.GetValues<NativeComponent>().Length);
         foreach (var component in Enum.GetValues<NativeComponent>())
             Assert.True(NativeUiPolicy.PageRequested(configuration, component));
     }

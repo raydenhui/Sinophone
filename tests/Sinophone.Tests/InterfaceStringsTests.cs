@@ -65,22 +65,28 @@ public class InterfaceStringsTests
             strings.GroupItems,
             strings.GroupActions,
             strings.GroupStatuses,
+            strings.GroupMap,
+            strings.GroupMenus,
             strings.GroupDuties,
+            strings.GroupSocial,
         ];
         Assert.Equal(groupHeaders.Length, groupHeaders.Distinct(StringComparer.Ordinal).Count());
 
-        (string Name, string Detail)[] pairs =
+        string[][] siblingGroups =
         [
-            (strings.SurfaceQuestNames, strings.SurfaceQuestDetails),
-            (strings.SurfaceNameplates, strings.SurfaceCollectibleNames),
-            (strings.SurfaceItemNames, strings.SurfaceItemDescriptions),
-            (strings.SurfaceActionNames, strings.SurfaceActionDescriptions),
-            (strings.SurfaceStatusNames, strings.SurfaceStatusDescriptions),
-            (strings.SurfaceDutyNames, strings.SurfaceDutyDescriptions),
+            [strings.SurfaceQuestNames, strings.SurfaceQuestDetails, strings.SurfaceOverworldActivities],
+            [strings.SurfaceNameplates, strings.SurfaceInteractables, strings.SurfaceMinionsAndPets, strings.SurfaceCollectibleNames],
+            [strings.SurfaceItemNames, strings.SurfaceItemDescriptions, strings.SurfaceShops, strings.SurfaceCraftingLogs],
+            [strings.SurfaceActionNames, strings.SurfaceActionDescriptions],
+            [strings.SurfaceStatusNames, strings.SurfaceStatusDescriptions],
+            [strings.NativeMap, strings.SurfaceVoyages],
+            [strings.NativeMenus, strings.SurfaceGuides],
+            [strings.SurfaceDutyNames, strings.SurfaceDutyDescriptions, strings.SurfaceAchievements],
+            [strings.SurfaceSocial, strings.SurfaceHousing, strings.SurfacePortraits, strings.SurfaceGoldSaucer],
         ];
 
-        foreach (var (name, detail) in pairs)
-            Assert.NotEqual(name, detail);
+        foreach (var group in siblingGroups)
+            Assert.Equal(group.Length, group.Distinct(StringComparer.Ordinal).Count());
     }
 
     private static HashSet<int> Placeholders(string text)

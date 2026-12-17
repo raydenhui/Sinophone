@@ -1107,7 +1107,8 @@ public sealed class Plugin : IDalamudPlugin
             _namePlateNameWriter.Reset();
 
         if (_configuration.Enabled
-            && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates))
+            && (NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates)
+                || NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Interactables)))
         {
             _namePlateNameWriter.Enable();
         }

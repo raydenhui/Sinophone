@@ -33,14 +33,13 @@ public static class ComponentPresets
                 break;
 
             case ComponentPreset.PluginSafe:
-                configuration.NativeUiEnabled = false;
+                configuration.NativeUiEnabled = true;
                 configuration.StoryPages = StoryPagePolicy.None;
+                configuration.PageSensitiveSheets = false;
                 foreach (var descriptor in SurfaceRegistry.All)
                 {
                     var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-                    preference.Mode = descriptor.SupportsInGameText
-                        ? DisplayMode.InGameText
-                        : DisplayMode.Off;
+                    preference.Mode = ExpectedModeFor(ComponentPreset.PluginSafe, descriptor);
                 }
 
                 break;
@@ -339,7 +338,7 @@ public static class ComponentPresets
 
     private static bool MatchesPreset(Configuration configuration, ComponentPreset preset)
     {
-        var requiresNativeUi = preset is ComponentPreset.FullChinese or ComponentPreset.StoryOnly;
+        var requiresNativeUi = preset != ComponentPreset.OverlayOnly;
         if (configuration.NativeUiEnabled != requiresNativeUi)
             return false;
 
@@ -358,7 +357,11 @@ public static class ComponentPresets
         => preset switch
         {
             ComponentPreset.FullChinese => descriptor.SupportsPage ? DisplayMode.NativePage : DisplayMode.Off,
-            ComponentPreset.PluginSafe => descriptor.SupportsInGameText ? DisplayMode.InGameText : DisplayMode.Off,
+            ComponentPreset.PluginSafe => descriptor.SupportsInGameText
+                ? DisplayMode.InGameText
+                : !descriptor.IsCompatibilitySensitive && descriptor.SupportsPage
+                    ? DisplayMode.NativePage
+                    : DisplayMode.Off,
             ComponentPreset.StoryOnly => descriptor.Category == SurfaceCategory.StoryDialogue
                 ? DisplayMode.NativePage
                 : DisplayMode.Off,

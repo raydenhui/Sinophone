@@ -88,10 +88,14 @@ internal readonly record struct SettingsSnapshot(
 
         var nameplates = Surface(TranslationSurface.Nameplates);
         var previousNameplates = previous.Surface(TranslationSurface.Nameplates);
-        var targetNameEnglishChanged = nameplates.ShowEnglish != previousNameplates.ShowEnglish;
+        var interactables = Surface(TranslationSurface.Interactables);
+        var previousInteractables = previous.Surface(TranslationSurface.Interactables);
+        var targetNameEnglishChanged = nameplates.ShowEnglish != previousNameplates.ShowEnglish
+                                       || interactables.ShowEnglish != previousInteractables.ShowEnglish;
         var targetRefresh = storeReload
                             || Enabled != previous.Enabled
                             || nameplates.Mode != previousNameplates.Mode
+                            || interactables.Mode != previousInteractables.Mode
                             || targetNameEnglishChanged;
 
         var items = Surface(TranslationSurface.Items);

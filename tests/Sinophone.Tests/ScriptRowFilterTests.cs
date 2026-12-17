@@ -1403,9 +1403,10 @@ public class ScriptRowFilterTests : IDisposable
             NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection, TranslationSurface.Menus), "custom/000/Cmn_00001"));
 
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "shop/000/Shop_00001"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "shop/000/Shop_00001"));
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "shop/000/Shop_00001"));
-        Assert.Equal(ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "shop/000/Shop_00001"));
-        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection, TranslationSurface.Menus), "shop/000/Shop_00001"));
+        Assert.Equal(ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Shops), "shop/000/Shop_00001"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection, TranslationSurface.Shops), "shop/000/Shop_00001"));
 
         // content/, leve/, guild_order/ (Talk + Selection) and dungeon/ (Talk + Subtitles -> All)
         foreach (var root in new[] { "content", "leve", "guild_order" })

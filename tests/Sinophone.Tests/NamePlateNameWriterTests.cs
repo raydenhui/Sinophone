@@ -5,6 +5,7 @@ using System.Text.Json;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.Types;
 using Sinophone.Data;
+using Sinophone.Display;
 using Sinophone.Handlers;
 
 namespace Sinophone.Tests;
@@ -57,6 +58,19 @@ public class NamePlateNameWriterTests
         Assert.Equal(
             (null, 0u),
             NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Pc, baseId: 55)));
+    }
+
+    [Fact]
+    public void SurfaceFor_SeparatesInteractablesFromNpcNameplates()
+    {
+        Assert.Equal(TranslationSurface.Nameplates, NamePlateNameWriter.SurfaceFor(null));
+        Assert.Equal(TranslationSurface.Nameplates, NamePlateNameWriter.SurfaceFor(CreateBattleNpc(ObjectKind.BattleNpc, 99, 512)));
+        Assert.Equal(TranslationSurface.Nameplates, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.EventNpc, 1001)));
+        Assert.Equal(TranslationSurface.Nameplates, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Pc, 55)));
+
+        Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.EventObj, 2001)));
+        Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Treasure, 2002)));
+        Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Aetheryte, 2003)));
     }
 
     [Fact]

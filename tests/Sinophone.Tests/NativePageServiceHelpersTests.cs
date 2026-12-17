@@ -502,15 +502,16 @@ public class NativePageServiceHelpersTests
                 otherSheetsWritten: 0,
                 rules: rules ?? NativeUiPolicy.EnabledRules(cfg));
 
-        // 1. QuestDetails: Fate (primary), Leve, or complete+changed quest/ script.
+        // 1. QuestDetails: ContentTodo (primary), ScenarioTreeTips, or complete+changed quest/ script.
         var questDetailsCfg = Only(TranslationSurface.QuestDetails);
-        Assert.True(Served(questDetailsCfg, NativeComponent.QuestDetails, "Fate"));
-        Assert.True(Served(questDetailsCfg, NativeComponent.QuestDetails, "Leve"));
+        Assert.True(Served(questDetailsCfg, NativeComponent.QuestDetails, "ContentTodo"));
+        Assert.True(Served(questDetailsCfg, NativeComponent.QuestDetails, "ScenarioTreeTips"));
         Assert.True(Served(questDetailsCfg, NativeComponent.QuestDetails, "quest/000/ClsAcn001_00001"));
-        Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "Fate", complete: false));
-        Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "Fate", changed: false));
+        Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "ContentTodo", complete: false));
+        Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "ContentTodo", changed: false));
         Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "quest/000/ClsAcn001_00001", changed: false));
         Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "Quest"));
+        Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "Fate"));
         Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "custom/000/Example_00001"));
 
         // 2. CollectibleNames: Mount (primary) or Title.
@@ -556,18 +557,45 @@ public class NativePageServiceHelpersTests
         Assert.False(Served(bothStatusCfg, NativeComponent.StatusNames, "Status", complete: false));
         Assert.False(Served(bothStatusCfg, NativeComponent.StatusDescriptions, "Status", changed: false));
 
-        // 5. DutyDescriptions: ContentFinderConditionTransient (primary) or Achievement when active in rules.
+        // 5. DutyDescriptions: ContentFinderConditionTransient (primary) or ContentsNote when active in rules.
         var dutyDescCfg = Only(TranslationSurface.DutyDescriptions);
         Assert.True(Served(dutyDescCfg, NativeComponent.DutyDescriptions, "ContentFinderConditionTransient"));
-        Assert.True(Served(dutyDescCfg, NativeComponent.DutyDescriptions, "Achievement"));
+        Assert.True(Served(dutyDescCfg, NativeComponent.DutyDescriptions, "ContentsNote"));
         Assert.False(Served(dutyDescCfg, NativeComponent.DutyDescriptions, "ContentFinderCondition"));
+        Assert.False(Served(dutyDescCfg, NativeComponent.DutyDescriptions, "Achievement"));
 
         var dutiesOnlyCfg = Only(TranslationSurface.Duties);
         var dutiesOnlyRules = NativeUiPolicy.EnabledRules(dutiesOnlyCfg);
         var bothDutiesCfg = Only(TranslationSurface.Duties, TranslationSurface.DutyDescriptions);
-        Assert.False(Served(dutiesOnlyCfg, NativeComponent.DutyDescriptions, "Achievement", dutiesOnlyRules));
-        Assert.False(Served(bothDutiesCfg, NativeComponent.DutyDescriptions, "Achievement", dutiesOnlyRules));
-        Assert.True(Served(bothDutiesCfg, NativeComponent.DutyDescriptions, "Achievement", NativeUiPolicy.EnabledRules(bothDutiesCfg)));
+        Assert.False(Served(dutiesOnlyCfg, NativeComponent.DutyDescriptions, "ContentsNote", dutiesOnlyRules));
+        Assert.False(Served(bothDutiesCfg, NativeComponent.DutyDescriptions, "ContentsNote", dutiesOnlyRules));
+        Assert.True(Served(bothDutiesCfg, NativeComponent.DutyDescriptions, "ContentsNote", NativeUiPolicy.EnabledRules(bothDutiesCfg)));
+
+        // 6. All 11 Milestone-1 split components recognize primary and fallback sheets.
+        (NativeComponent Component, TranslationSurface Surface, string Primary, string? Fallback)[] v8Splits =
+        [
+            (NativeComponent.OverworldActivities, TranslationSurface.OverworldActivities, "Fate", "Leve"),
+            (NativeComponent.Interactables, TranslationSurface.Interactables, "EObjName", null),
+            (NativeComponent.MinionsAndPets, TranslationSurface.MinionsAndPets, "Companion", "Pet"),
+            (NativeComponent.Shops, TranslationSurface.Shops, "GilShop", "SpecialShop"),
+            (NativeComponent.CraftingLogs, TranslationSurface.CraftingLogs, "RecipeSubCategory", "NotebookDivision"),
+            (NativeComponent.Voyages, TranslationSurface.Voyages, "SubmarineMap", "AirshipExplorationPoint"),
+            (NativeComponent.Guides, TranslationSurface.Guides, "HowTo", "Description"),
+            (NativeComponent.Achievements, TranslationSurface.Achievements, "Achievement", null),
+            (NativeComponent.Housing, TranslationSurface.Housing, "HousingAppeal", "MJIText"),
+            (NativeComponent.Portraits, TranslationSurface.Portraits, "BannerBg", "CharaCardBase"),
+            (NativeComponent.GoldSaucer, TranslationSurface.GoldSaucer, "GoldSaucerTextData", "TripleTriadRule"),
+        ];
+
+        foreach (var (component, surface, primary, fallback) in v8Splits)
+        {
+            var cfg = Only(surface);
+            Assert.True(Served(cfg, component, primary));
+            Assert.False(Served(cfg, component, primary, complete: false));
+            Assert.False(Served(cfg, component, primary, changed: false));
+            if (fallback is not null)
+                Assert.True(Served(cfg, component, fallback));
+        }
     }
 
     [Fact]

@@ -48,6 +48,12 @@ internal static class ConfigurationMigration
             migrated = true;
         }
 
+        if (configuration.Version < 8)
+        {
+            MigrateToV8(configuration);
+            migrated = true;
+        }
+
         return migrated;
     }
 
@@ -232,6 +238,41 @@ internal static class ConfigurationMigration
         configuration.StatusDescriptionSettings.Mode = configuration.ActionDescriptionSettings.Mode;
 
         configuration.Version = 7;
+    }
+
+    public static void MigrateToV8(Configuration configuration)
+    {
+        configuration.NormalizeSurfaceSettings();
+
+        // Preserve existing v7 settings losslessly across the 11 newly split components without
+        // turning on NativeUiEnabled or assigning InGameText to page-only surfaces.
+        DisplayMode PageOrOff(DisplayMode mode)
+            => IsNativePageOrAuto(mode, configuration.NativeUiEnabled)
+                ? DisplayMode.NativePage
+                : DisplayMode.Off;
+
+        configuration.OverworldActivitySettings.Mode = PageOrOff(configuration.QuestDetailSettings.Mode);
+
+        configuration.InteractableSettings.Mode = configuration.NameplateSettings.Mode;
+        configuration.InteractableSettings.ShowEnglish = configuration.NameplateSettings.ShowEnglish;
+
+        configuration.MinionAndPetSettings.Mode = PageOrOff(configuration.CollectibleNameSettings.Mode);
+
+        configuration.ShopSettings.Mode = PageOrOff(configuration.MenuSettings.Mode);
+        configuration.GuideSettings.Mode = PageOrOff(configuration.MenuSettings.Mode);
+
+        configuration.CraftingLogSettings.Mode = PageOrOff(configuration.ItemDescriptionSettings.Mode);
+
+        configuration.VoyageSettings.Mode = PageOrOff(configuration.MapSettings.Mode);
+
+        configuration.AchievementSettings.Mode = PageOrOff(configuration.DutyDescriptionSettings.Mode);
+
+        var socialPageMode = PageOrOff(configuration.SocialSettings.Mode);
+        configuration.HousingSettings.Mode = socialPageMode;
+        configuration.PortraitSettings.Mode = socialPageMode;
+        configuration.GoldSaucerSettings.Mode = socialPageMode;
+
+        configuration.Version = 8;
     }
 
     private static bool IsFullChineseBeforeV7(Configuration configuration)
