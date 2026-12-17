@@ -592,7 +592,8 @@ public sealed record NativeSurfaceExtraSheets(
     IReadOnlyList<(uint Id, string Name)>? MkdTraits = null,
     IReadOnlyDictionary<uint, uint>? AozActionToActionId = null,
     IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? PrimaryRawSheets = null,
-    IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? FallbackRawSheets = null);
+    IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? FallbackRawSheets = null,
+    QuestLookup? QuestLookup = null);
 
 /// <summary>
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
@@ -663,7 +664,8 @@ public sealed class NativeSurfaceLookup
         IReadOnlyDictionary<DetailKind, Dictionary<uint, DescSource>>? descSourcesByKind,
         IReadOnlyDictionary<string, StatusLookupEntry>? statusByChineseName = null,
         IReadOnlyDictionary<uint, DescSource>? itemDescById = null,
-        IReadOnlyDictionary<uint, DescSource>? eventItemDescById = null)
+        IReadOnlyDictionary<uint, DescSource>? eventItemDescById = null,
+        QuestLookup? quests = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -688,6 +690,7 @@ public sealed class NativeSurfaceLookup
         _statusByChineseName = statusByChineseName ?? BuildStatusByChineseName(statusByName);
         _itemDescById = itemDescById ?? EmptyDescMap;
         _eventItemDescById = eventItemDescById ?? EmptyDescMap;
+        Quests = quests ?? QuestLookup.Empty;
     }
 
     private static Dictionary<string, StatusLookupEntry> BuildStatusByChineseName(
@@ -735,6 +738,7 @@ public sealed class NativeSurfaceLookup
     public IReadOnlyDictionary<uint, string> PetActionDescById { get; }
     public int ItemDescriptionCount => _itemDescById.Count;
     public int EventItemDescriptionCount => _eventItemDescById.Count;
+    public QuestLookup Quests { get; }
 
     /// <summary>
     /// Resolves a Chinese item description for a raw hovered item id (stripping HQ &gt;= 1,000,000
@@ -1339,6 +1343,17 @@ public sealed class NativeSurfaceLookup
             }
         }
 
+        var primaryRawSheets = ReadRawActionSheets(primaryRaw);
+        var fallbackRawSheets = ReadRawActionSheets(fallbackRaw);
+        var questLookup = QuestLookup.BuildFromDataManager(
+            dataManager,
+            primaryRaw,
+            fallbackRaw,
+            primaryRawSheets,
+            fallbackRawSheets,
+            primaryVariant,
+            conversion);
+
         var extras = new NativeSurfaceExtraSheets(
             PlayerActionIds: playerActionIds,
             BuddyActions: buddyActions,
@@ -1351,8 +1366,9 @@ public sealed class NativeSurfaceLookup
             PvPSelectTraits: pvpSelectTraits,
             MkdTraits: mkdTraits,
             AozActionToActionId: aozActionToActionId,
-            PrimaryRawSheets: ReadRawActionSheets(primaryRaw),
-            FallbackRawSheets: ReadRawActionSheets(fallbackRaw));
+            PrimaryRawSheets: primaryRawSheets,
+            FallbackRawSheets: fallbackRawSheets,
+            QuestLookup: questLookup);
 
         return Build(
             primaryVariant,
@@ -1710,6 +1726,14 @@ public sealed class NativeSurfaceLookup
 
         var itemDescById = BuildDynamicDescriptions("Item", 2);
         var eventItemDescById = BuildDynamicDescriptions("EventItemHelp", 0);
+        var questLookup = extras?.QuestLookup
+            ?? (primaryRaw is not null || fallbackRaw is not null
+                ? QuestLookup.Build(
+                    primaryVariant,
+                    conversion,
+                    primaryRawSheets: primaryRaw,
+                    fallbackRawSheets: fallbackRaw)
+                : QuestLookup.Empty);
 
         return new NativeSurfaceLookup(
             actionById,
@@ -1728,7 +1752,8 @@ public sealed class NativeSurfaceLookup
             descSourcesByKind,
             statusByChineseName,
             itemDescById,
-            eventItemDescById);
+            eventItemDescById,
+            questLookup);
     }
 
     private bool TryGetFirstDesc(
@@ -1804,6 +1829,11 @@ public sealed class NativeSurfaceLookup
             "MKDTrait",
             "Item",
             "EventItemHelp",
+            "Quest",
+            "Leve",
+            "JournalCategory",
+            "JournalGenre",
+            "JournalSection",
         ];
 
         var map = new Dictionary<string, Dictionary<uint, byte[][]>>(sheetNames.Length, StringComparer.Ordinal);
@@ -1817,7 +1847,7 @@ public sealed class NativeSurfaceLookup
         return map.Count > 0 ? map : null;
     }
 
-    private static bool TryReadRawCellBytes(
+    internal static bool TryReadRawCellBytes(
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? primaryRaw,
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? fallbackRaw,
         string sheet,
@@ -1874,7 +1904,7 @@ public sealed class NativeSurfaceLookup
         return true;
     }
 
-    private static byte[] ConvertRawBytes(byte[] bytes, ChineseConversion conversion)
+    internal static byte[] ConvertRawBytes(byte[] bytes, ChineseConversion conversion)
     {
         if (Array.IndexOf(bytes, (byte)0x02) < 0)
             return Encoding.UTF8.GetBytes(ChineseConverter.Convert(Encoding.UTF8.GetString(bytes), conversion));
