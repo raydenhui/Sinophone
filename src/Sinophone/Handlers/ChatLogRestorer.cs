@@ -31,6 +31,14 @@ public sealed class ChatLogRestorer : IDisposable
     private readonly ChatLogHistory _history = new();
     private bool _disposed;
 
+    /// <summary>
+    /// Raised after a translated Story/NPC chat line is restored back to English on
+    /// <see cref="IChatGui.ChatMessage"/>. Supplies the English and Chinese sender/message pairs
+    /// so display-side <c>ChatLogPanel_0..3</c> translation can show Chinese while leaving
+    /// <c>IChatGui.ChatMessage</c> and <c>RaptureLogModule</c> 100% English.
+    /// </summary>
+    internal event Action<string?, string?, string?, string?>? StoryLineRestored;
+
     public ChatLogRestorer(IChatGui chatGui, Configuration configuration, IPluginLog log)
     {
         _chatGui = chatGui;
@@ -71,12 +79,15 @@ public sealed class ChatLogRestorer : IDisposable
             if (message is not IMutableChatMessage mutable)
                 return;
 
+            var incomingMessage = mutable.Message.TextValue;
+            var incomingSender = mutable.Sender.TextValue;
+
             // The message and its sender are both part of what the game logged: the line and the
             // speaker name were translated. Handle them independently, or fixing the line would
             // skip the name.
             _history.FindReplacements(
-                mutable.Message.TextValue,
-                mutable.Sender.TextValue,
+                incomingMessage,
+                incomingSender,
                 out var englishMessage,
                 out var englishSender);
 
@@ -88,6 +99,12 @@ public sealed class ChatLogRestorer : IDisposable
 
             if (englishMessage is not null || englishSender is not null)
             {
+                StoryLineRestored?.Invoke(
+                    englishSender ?? incomingSender,
+                    incomingSender,
+                    englishMessage ?? incomingMessage,
+                    incomingMessage);
+
                 _log.Debug(
                     "Chat log: put the English back for a message the game logged from a translation " +
                     "(line {Line}, name {Name}).",

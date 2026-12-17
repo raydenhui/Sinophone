@@ -177,6 +177,12 @@ internal readonly record struct SettingsSnapshot(
                           || menus.Mode != previousMenus.Mode
                           || collectibleNames.Mode != previousCollectibleNames.Mode;
 
+        var chatLog = Surface(TranslationSurface.ChatLog);
+        var previousChatLog = previous.Surface(TranslationSurface.ChatLog);
+        var chatLogRefresh = storeReload
+                             || Enabled != previous.Enabled
+                             || chatLog.Mode != previousChatLog.Mode;
+
         var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
                                   || StoryPages != previous.StoryPages
                                   || PageSensitiveSheets != previous.PageSensitiveSheets
@@ -202,6 +208,7 @@ internal readonly record struct SettingsSnapshot(
             DutyRefresh: dutyRefresh,
             CollectibleRefresh: collectibleRefresh,
             MenuRefresh: menuRefresh,
+            ChatLogRefresh: chatLogRefresh,
             NativeTextModeChanged: ModeOf(TranslationSurface.Talk) != previous.ModeOf(TranslationSurface.Talk)
                                    || ModeOf(TranslationSurface.Subtitle) != previous.ModeOf(TranslationSurface.Subtitle),
             ChatBubbleSettingsChanged: ModeOf(TranslationSurface.ChatBubbles) != previous.ModeOf(TranslationSurface.ChatBubbles),
@@ -278,6 +285,7 @@ internal readonly record struct SettingsChanges(
     bool DutyRefresh,
     bool CollectibleRefresh,
     bool MenuRefresh,
+    bool ChatLogRefresh,
     bool NativeTextModeChanged,
     bool ChatBubbleSettingsChanged,
     bool SelectionSettingsChanged,
