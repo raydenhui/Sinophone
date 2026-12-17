@@ -82,12 +82,12 @@ src/Sinophone/
     JapaneseStrings.cs    Japanese table.
   Display/
     SurfaceModel.cs       Surface, group, mode, story-policy, preference, and decision types.
-    SurfaceRegistry.cs    What each of the 22 surfaces and 6 groups supports and which page component it owns.
+    SurfaceRegistry.cs    What each of the 33 surfaces and 9 groups supports and which page component it owns.
     ComponentGroupUiState.cs Ephemeral expand/collapse state for expandable component groups.
     DisplayModeResolver.cs Picks Page, InGameText, Overlay, or Off.
-    ComponentPresets.cs   The four presets, category- and group-level mode changes, and Show English gating.
+    ComponentPresets.cs   The four presets (including hybrid Plugin-safe), category- and group-level mode changes, and Show English gating.
     SetupWizardState.cs   State machine for the 5-step setup wizard (language, font choice, source, preset, summary).
-    ConfigurationMigration.cs Migrates v1–v6 configs forward to v7 (v5 surface preferences, v6 Talk ShowEnglish, v7 lossless group splits).
+    ConfigurationMigration.cs Migrates v1–v7 configs forward to v8 (v5 surface preferences, v6 Talk ShowEnglish, v7/v8 lossless group splits).
   UI/
     UiTheme.cs            Shared colors, cards, alert banners, and sidebar navigation helpers.
     OverlayWindow.cs      The translation overlay.
@@ -340,6 +340,7 @@ English and Japanese use the default font, which already covers the game's own s
 | 5 | Legacy per-surface booleans migrate via `JsonExtensionData` to `SurfacePreference` modes, `StoryPages`, and `PageSensitiveSheets` and are never written back. |
 | 6 | `TalkSettings.ShowEnglish` defaults back to `true` unless the user chose Full Chinese with bilingual names off. |
 | 7 | Lossless split into 22 components across 6 expandable groups while keeping all 16 existing JSON property names. `QuestDetailSettings` copies `QuestSettings.Mode` (with `QuestSettings.ShowEnglish = false`). `DutyDescriptionSettings` copies `DutySettings.Mode` (with `DutySettings.ShowEnglish = false`). `ItemDescriptionSettings` and `CollectibleNameSettings` become `NativePage` only when `ItemNameSettings` / `NameplateSettings` used `NativePage` (or `Auto` with `NativeUiEnabled`), else `Off`. `StatusNameSettings` copies `ActionSettings` (`Mode` and `ShowEnglish`) and `StatusDescriptionSettings` copies `ActionDescriptionSettings.Mode`. |
+| 8 | Lossless split into 33 components across 9 expandable groups (16 top-level rows unchanged) to isolate Tier-1/2 plugin-sensitive sheets from Tier-3 safe components. `InteractableSettings` copies `NameplateSettings` (`Mode` and `ShowEnglish`); the 10 new page-only components (`OverworldActivitySettings`, `MinionAndPetSettings`, `ShopSettings`, `GuideSettings`, `CraftingLogSettings`, `VoyageSettings`, `AchievementSettings`, `HousingSettings`, `PortraitSettings`, `GoldSaucerSettings`) inherit `NativePage` only when their v7 parent resolved to page mode, else `Off`, without silently enabling `NativeUiEnabled`. |
 
 The font replacement's old single-path fields (`BuiltInFontEnabled`, `BuiltInFontPackPath`) are not
 versioned. `FontReplacementService.MigrateLegacySelection` imports the `.ttmp2` (or adopts the old
@@ -348,22 +349,23 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 
 ### Native text mode
 
-The Components section provides 4 quick presets (**Full Chinese**, **Plugin-safe (Story & Names)**,
-**Story only (Minimal)**, **Overlay only (No font mod)**) and organizes all 22 surfaces into one
+The Components section provides 4 quick presets (**Full Chinese**, **Plugin-safe (Hybrid)**,
+**Story only (Minimal)**, **Overlay only (No font mod)**) and organizes all 33 surfaces into one
 aligned 3-column table under three categories (**Story & Dialogue**, **Names & World**,
-**UI & Systems**). Six related pairs appear as expandable `SurfaceGroup` rows (**Quests & Journal**,
-**Names & Entities**, **Items & Shops**, **Actions**, **Statuses & Buffs**, and
-**Duties & Contents**) alongside 10 standalone leaf rows. Each category and group has a bulk mode
+**UI & Systems**). Nine expandable `SurfaceGroup` rows (**Quests & Journal**,
+**Names & Entities**, **Items & Shops**, **Actions**, **Statuses & Buffs**, **Map & Voyages**,
+**Menus & Guides**, **Duties & Contents**, and **Social & Lifestyle**) sit alongside 7 standalone
+leaf rows (keeping 16 top-level rows). Each category and group has a bulk mode
 combo (`ComponentPresets`), and each leaf row offers the modes from
 `SurfaceDescriptor.AvailableModes()` (`Full native (replaces data)`,
 `Compatible native (plugin-safe)`, `Overlay`, `Off`). **Show English** toggles appear on every
 surface with `SupportsShowEnglish`, including collapsed group headers; page-level bilingual EXD
-output is gated independently by `SurfaceDescriptor.SupportsBilingualPage` (7 surfaces: `Quests`,
-`Nameplates`, `Items`, `Actions`, `StatusNames`, `Map`, and `Duties`, while `Talk` stays speaker
-name only). `SettingsSnapshot` captures `(Mode, ShowEnglish)` across `SurfaceRegistry.All` and
-checks `SupportsBilingualPage` before flagging `PageSettingsChanged`.
+output is gated independently by `SurfaceDescriptor.SupportsBilingualPage` (8 surfaces: `Quests`,
+`Nameplates`, `Interactables`, `Items`, `Actions`, `StatusNames`, `Map`, and `Duties`, while `Talk`
+stays speaker name only). `SettingsSnapshot` captures `(Mode, ShowEnglish)` across
+`SurfaceRegistry.All` and checks `SupportsBilingualPage` before flagging `PageSettingsChanged`.
 
-`ComponentGroupUiState` keeps the expand/collapse state for the 6 groups in memory (not saved in
+`ComponentGroupUiState` keeps the expand/collapse state for the 9 groups in memory (not saved in
 `Configuration`):
 
 - Groups in a mixed child state start expanded; uniform groups (all off or all in one mode) start
@@ -383,7 +385,9 @@ pages instead of rebuilding every sheet from scratch.
 plugin window. `TranslationSurface.Subtitle`
 uses `NativePage`/`InGameText`/`Overlay` for `TalkSubtitle`. The first-run **Full Chinese** preset
 selects `NativePage` for every page-capable surface; **Story only** pages the story surfaces;
-**Plugin-safe** uses `InGameText` where a surface supports it; **Overlay only** uses the overlay.
+**Plugin-safe** uses `InGameText` where a surface supports it, enables `NativePage` for Tier-3
+plugin-safe page-only components, and leaves Tier-1/2 sensitive page-only components `Off`;
+**Overlay only** uses the overlay.
 Native modes warn that a CJK game font is required. Subtitles also have their own overlay width and
 position settings, always anchored to the bottom line when text grows.
 
@@ -844,14 +848,15 @@ sheets: `FilterScriptRows` (using the 6-flag `ScriptRowClassifier`), `FilterChoi
 `FilterFateEventCells` (`FateEvent` via `EventParameters[0..7].WidgetType`). It also merges
 selected string slots (`MergeSelectedSlots`), builds bilingual pages (`BuildBilingualFromRaw`),
 and ports strings across patch layouts (`PatchFromRawStrings`). `NativeProtection.Default` skips
-blocked sheets (`WebURL`, `TextCommandParam`) and preserves live client bytes for protected
+blocked sheets (`WebURL`, `TextCommandParam`, `World`) and preserves live client bytes for protected
 internal columns across `BuildRawPage`, `PatchFromRawStrings`, and `PrepareRawSheetFromSource`.
 `NativePagePool` stores prepared pages in collision-free buckets (`NativePagePool.BucketFor`: `z`,
 `b`, `f_<hex>`, and composite `m_<z|b>_...`) so row-filtered, slot-filtered, and bilingual builds
 never overwrite each other.
 
-`src/Sinophone/NativeUi` is the product layer. `NativeUiPolicy` maps all 22 components to static
-sheets, script roots, and `SheetSlotGroup` column splits for shared name/description sheets.
+`src/Sinophone/NativeUi` is the product layer. `NativeUiPolicy` maps all 33 components to static
+sheets, script roots, `SheetSlotGroup` column splits for shared name/description sheets, and dynamic
+future-patch sheet classification (`ClassifyDynamicSheet` / `ExpandDynamicSheets`).
 `NativePageService` prepares enabled sheets from `NativeRawDataStore` (skipping language-agnostic or
 stringless schemas via `!schema.HasLanguages || schema.StringColumns.Length == 0`), serves them
 through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source
@@ -870,21 +875,21 @@ When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty
 OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See
 [docs/native-ui-alpha.md](native-ui-alpha.md) for details.
 
-`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 22 leaf surfaces across
-3 categories (`StoryDialogue`, `NamesWorld`, `UiSystems`) and 6 expandable `SurfaceGroup` groups
-(`Quests`, `Names`, `Items`, `Actions`, `Statuses`, `Duties`). `SurfaceDescriptor.SupportsBilingualPage`
-decouples bilingual EXD page support from `SurfaceCategory.NamesWorld`, enabling bilingual pages on
-7 name surfaces (`Quests`, `Nameplates`, `Items`, `Actions`, `StatusNames`, `Map`, and `Duties`)
-while keeping `Talk` speaker-name only. `ComponentGroupUiState` manages the ephemeral
-expand/collapse state of the 6 groups in the settings window. `ComponentPresets` provides 4 presets
-plus category- and group-level bulk mode and **Show English** helpers, and `DisplayModeResolver`
-picks `NativePage`, `InGameText`, `Overlay`, or `Off`. Configuration version 7 stores one
-`SurfacePreference` per surface (preserving all 16 existing JSON property names), and
-`ConfigurationMigration.Migrate` upgrades saved versions 1–6 forward through v5, v6, and v7
-losslessly. Turning on `PageAllSheets` (**Replace every sheet**, in the developer
-Testing → Native page sub-tab) overrides all per-surface settings and serves every compatible sheet
-as a game page; enabling all components including `Others` achieves the same localized coverage
-through the normal UI.
+`src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 33 leaf surfaces across
+3 categories (`StoryDialogue`, `NamesWorld`, `UiSystems`) and 9 expandable `SurfaceGroup` groups
+(`Quests`, `Names`, `Items`, `Actions`, `Statuses`, `Map`, `Menus`, `Duties`, `Social`).
+`SurfaceDescriptor.SupportsBilingualPage` decouples bilingual EXD page support from
+`SurfaceCategory.NamesWorld`, enabling bilingual pages on 8 name surfaces (`Quests`, `Nameplates`,
+`Interactables`, `Items`, `Actions`, `StatusNames`, `Map`, and `Duties`) while keeping `Talk`
+speaker-name only. `ComponentGroupUiState` manages the ephemeral expand/collapse state of the 9
+groups in the settings window. `ComponentPresets` provides 4 presets (including Hybrid
+`Plugin-safe`) plus category- and group-level bulk mode and **Show English** helpers, and
+`DisplayModeResolver` picks `NativePage`, `InGameText`, `Overlay`, or `Off`. Configuration version 8
+stores one `SurfacePreference` per surface, and `ConfigurationMigration.Migrate` upgrades saved
+versions 1–7 forward through v5, v6, v7, and v8 losslessly. Turning on `PageAllSheets` (**Replace
+every sheet**, in the developer Testing → Native page sub-tab) overrides all per-surface settings
+and serves every compatible sheet as a game page; enabling all components including `Others`
+achieves the same localized coverage through the normal UI.
 
 `NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
 `Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
@@ -892,4 +897,4 @@ before preparing rules. The Components section hosts the presets bar, game-pages
 sections with expandable component groups; the Data section hosts the raw EXD source downloads and
 technical paths. The first-run window applies one of four component presets. `ConfigurationMigration`
 maps saved versions 1–4 into version 5 once via `LegacyProperties` (clearing legacy keys on save),
-then runs v6 and v7 migrations in order.
+then runs v6, v7, and v8 migrations in order.
