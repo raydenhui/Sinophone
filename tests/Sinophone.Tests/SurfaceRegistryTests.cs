@@ -208,7 +208,6 @@ public class SurfaceRegistryTests
         // Every Tier-3 page-only safe surface is marked IsCompatibilitySensitive = false.
         TranslationSurface[] expectedSafePageOnly =
         [
-            TranslationSurface.QuestDetails,
             TranslationSurface.OverworldActivities,
             TranslationSurface.CollectibleNames,
             TranslationSurface.CraftingLogs,
@@ -228,8 +227,10 @@ public class SurfaceRegistryTests
                 .Select(static d => d.Surface)
                 .ToArray());
 
-        // ItemDescriptions supports compatible-native InGameText.
+        // ItemDescriptions, Quests, and QuestDetails support compatible-native InGameText.
         Assert.True(SurfaceRegistry.For(TranslationSurface.ItemDescriptions).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.Quests).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.QuestDetails).SupportsInGameText);
     }
 
     [Fact]

@@ -10,6 +10,7 @@ internal enum NodeFitMode
 internal unsafe delegate void SetNodeTextDelegate(AtkTextNode* node, byte[] utf8NullTerminated);
 internal unsafe delegate void ResizeNodeDelegate(AtkTextNode* node);
 internal unsafe delegate void MeasureNodeDelegate(AtkTextNode* node, out ushort width, out ushort height);
+internal unsafe delegate (ushort Width, ushort Height) MeasureTextDelegate(AtkTextNode* node, string text);
 
 internal sealed unsafe class DrawNodeOperations
 {
@@ -23,21 +24,25 @@ internal sealed unsafe class DrawNodeOperations
             node->GetTextDrawSize(&w, &h);
             width = w;
             height = h;
-        });
+        },
+        static (node, text) => AtkTextMeasure.Measure(node, text));
 
     public DrawNodeOperations(
         SetNodeTextDelegate setText,
         ResizeNodeDelegate resizeNode,
-        MeasureNodeDelegate measureNode)
+        MeasureNodeDelegate measureNode,
+        MeasureTextDelegate? measureText = null)
     {
         SetText = setText;
         ResizeNode = resizeNode;
         MeasureNode = measureNode;
+        MeasureText = measureText ?? (static (node, text) => AtkTextMeasure.Measure(node, text));
     }
 
     public SetNodeTextDelegate SetText { get; }
     public ResizeNodeDelegate ResizeNode { get; }
     public MeasureNodeDelegate MeasureNode { get; }
+    public MeasureTextDelegate MeasureText { get; }
 }
 
 /// <summary>
@@ -220,8 +225,8 @@ internal sealed unsafe class DrawNodeSwapper
                 fittedText = TextFitter.TruncateToFit(
                     text,
                     maxWidth,
-                    candidate => AtkTextMeasure.Measure(node, candidate).Width);
-                var (measuredW, _) = AtkTextMeasure.Measure(node, fittedText);
+                    candidate => _ops.MeasureText(node, candidate).Width);
+                var (measuredW, _) = _ops.MeasureText(node, fittedText);
                 explicitFitWidth = (ushort)Math.Clamp(measuredW, Math.Min((int)node->Width, maxWidth), maxWidth);
             }
         }
@@ -612,8 +617,13 @@ internal sealed unsafe class DrawNodeSwapper
 
     private static bool IsBlockingRightSibling(AtkTextNode* node, AtkResNode* sib, float nodeTop, float nodeBottom)
     {
-        if (sib == (AtkResNode*)node || !sib->IsVisible() || sib->X <= node->X + 8f || sib->Width == 0)
+        if (sib == (AtkResNode*)node
+            || (sib->NodeFlags & NodeFlags.Visible) == 0
+            || sib->X <= node->X + 8f
+            || sib->Width == 0)
+        {
             return false;
+        }
 
         var sibTop = sib->Y;
         var sibBottom = sibTop + MathF.Max(sib->Height, 16f);
