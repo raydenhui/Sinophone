@@ -389,7 +389,7 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         var plain = new ReadOnlySeStringSpan(rewrittenSpan).ExtractText();
         Assert.Contains("[12:34] 已進入安全區域。\r", plain);
         // Line 2 had MacroCode.Link -> MUST remain untouched English even though its text is in the dictionary!
-        Assert.Contains("[12:35] You obtain a Bronze Sword.\n", plain);
+        Assert.Contains($"[12:35] You obtain a Bronze Sword.{Environment.NewLine}", plain);
         // Line 3 is player chat -> untouched!
         Assert.Contains("[12:36] Cloud Strife: hello everyone!\r", plain);
         // Line 4 translated with timestamp intact!
