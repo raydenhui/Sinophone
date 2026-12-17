@@ -69,7 +69,8 @@ src/Sinophone/
     TargetHudTextPolicy.cs Pure entity-to-surface gating, bilingual formatting, and dynamic affix-preserving HUD node matching rules.
     ItemNameHandler.cs    Watches the hovered item and MiragePrismPrismItemDetail. Translates item names (overlay or tooltip) and compatible-native item descriptions with TooltipVerticalReflow.
     ActionStatusHandler.cs Translates ActionDetail, ActionMenu, and Tooltip (statuses, including mixed-mode status titles) in compatible native mode.
-    PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, and Teleport in compatible native mode.
+    PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, Teleport, TelepotTown, and map-marker Tooltip in compatible native mode (with mandatory PostDraw English restore on TelepotTown and Teleport).
+    MapTextPolicy.cs      Pure Map gating, PostDraw policy, coordinate/rank/level/icon affix preservation, and status-tooltip non-collision rules.
     QuestHandler.cs       Translates _ToDoList, Journal, JournalDetail, JournalAccept, and JournalResult in compatible native mode (with PostDraw English restore on JournalResult and JournalAccept).
     QuestTextPolicy.cs    Pure gating, bilingual quest title formatting, _ToDoList affix/counter preservation, and right-aligned fitting rules.
     DutyHandler.cs        Translates ContentsFinder, ContentsFinderConfirm, ContentsInfo, LookingForGroup, and LookingForGroupDetail in compatible native mode (with mandatory PostDraw English restore on LookingForGroup and LookingForGroupDetail).
@@ -116,6 +117,7 @@ src/Sinophone/
     NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, PlaceName, Quest, and Duty handlers.
     QuestLookup.cs        Dynamic Quest/Leve/Journal* index and bounded LRU on-demand quest/{dir}/{id} (_TODO_/_SEQ_) script loader.
     DutyLookup.cs         Dynamic ContentFinderCondition / Transient / ContentRoulette / ContentType / ContentUICategory / ContentsNote / DeepDungeon index.
+    MapLookup.cs          Dynamic PlaceName / Aetheryte / HousingAethernet / Weather / FishingSpot / GatheringPointName / Town index.
     NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits.
     GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
     GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
@@ -417,7 +419,7 @@ the last few lines.
 
 Compatible native mode (`InGameText`) always restores the caller's original text so other plugins
 and the game's chat log continue to read the original language (`TalkHandler.SharesTranslation`
-always returns `false`, `SelectionDialogHandler`, `QuestHandler` (`JournalResult` / `JournalAccept`), and `DutyHandler` (`LookingForGroup` / `LookingForGroupDetail`) restore on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` / `QuestHandler` (`_ToDoList`, `Journal`, `JournalDetail`) / `DutyHandler` (`ContentsFinder`, `ContentsFinderConfirm`, `ContentsInfo`) keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
+always returns `false`, `SelectionDialogHandler`, `QuestHandler` (`JournalResult` / `JournalAccept`), `DutyHandler` (`LookingForGroup` / `LookingForGroupDetail`), and `PlaceNameHandler` (`TelepotTown` / `Teleport`) restore on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` (`AreaMap`, `_NaviMap`, `_LocationTitle*`, `_DTR`, map-marker `Tooltip`) / `QuestHandler` (`_ToDoList`, `Journal`, `JournalDetail`) / `DutyHandler` (`ContentsFinder`, `ContentsFinderConfirm`, `ContentsInfo`) keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
 `BattleTalkHandler` records lines in `ChatLogRestorer`). Legacy v1–v4 per-surface flags are read
 only once during v5 migration via JSON extension data and are never written back to disk.
 
@@ -870,6 +872,31 @@ ownership when served.
   `DescriptionTextNode` player comments or `PartyLeaderTextNode` leader names) enforce mandatory
   `PostDraw` English restoration so plugins such as SimpleTweaks (`EchoPartyFinder`) always read
   English between frames.
+
+### Map, teleport, and map-marker tooltips
+
+`PlaceNameHandler` translates zone, area, sub-area, aetheryte, housing aethernet, weather,
+fishing-spot, gathering-point, and town labels in compatible native (`InGameText`) mode, checking
+`NativeUiPolicy.Claims(NativeComponent.Map)` so Native Page keeps ownership when served.
+
+- **Dynamic map data (`MapLookup`).** Indexes `PlaceName` (slots 0/1), `Aetheryte` (slots 0/1 plus
+  linked `PlaceName`/`AethernetName`), `HousingAethernet` (linked `PlaceName` or direct raw slot 0),
+  `Weather` (slots 0/1), `FishingSpot` (linked `PlaceName`/`PlaceNameMain`/`PlaceNameSub`),
+  `GatheringPointName` (slots 0/1), and `Town` (slot 0) directly from installed raw SqPack archives
+  with OpenCC conversion and fallback variant support (zero hardcoded row ids).
+- **Mandatory `PostDraw` restore (`TelepotTown`, `Teleport`).** `TelepotTown` reads authoritative
+  row ids from `AgentTelepotTown.Instance()->Data->Entries` (`AetheryteId`, `PlaceNameId`,
+  `PlaceNameId2`) and walks `List`/`List2`/`Node12`/`Node15`; `Teleport` walks `TeleportTreeList`
+  and region tabs. Both apply Chinese on `PreDraw` and restore exact original English bytes on
+  `PostDraw` (and `Refresh()` clears without translating) so plugins such as Lifestream and
+  GatherBuddyReborn always read English between frames.
+- **Map surfaces and shared `Tooltip`.** `AreaMap` (skipping `CurrentPositionTextNode` and
+  `CursorPositionTextNode`), `_NaviMap`, `_LocationTitle*`, and `_DTR` use persistent `PreDraw`
+  swaps while preserving inline SeString icon macros, PUA glyphs, level/rank badges, and trailing
+  coordinates (`MapTextPolicy.SplitAffixes`). Shared `Tooltip` runs only while `AreaMap`,
+  `TelepotTown`, or `Teleport` is visible, adds `Weather` and `GatheringPointName` matches, and
+  yields to `ActionStatusHandler` whenever `MapTextPolicy.IsStatusTooltipText` detects a status
+  tooltip.
 
 ### Runtime data updates
 

@@ -237,6 +237,9 @@ internal sealed unsafe class DrawNodeSwapper
     public int GetColumnMaxWidth(AtkTextNode* node)
         => node is null ? 0 : ComputeColumnMaxWidth(node, node->Width, node->TextFlags);
 
+    public (ushort Width, ushort Height) MeasureText(AtkTextNode* node, string text)
+        => node is null ? ((ushort)0, (ushort)0) : _ops.MeasureText(node, text);
+
     public bool SwapUtf8(
         string addonName,
         AtkTextNode* node,
