@@ -59,6 +59,9 @@ internal sealed class ScriptIndex
 
         foreach (var (template, chinese) in _templates)
         {
+            if (!ScriptTextTemplate.CanIdentify(template))
+                continue;
+
             if (!ScriptTextTemplate.TryMatch(template, key, out _))
                 continue;
 

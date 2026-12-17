@@ -58,6 +58,17 @@ public class ScriptIndexTests
     }
 
     [Fact]
+    public void TryGetTemplate_RejectsWeakUnanchoredConnectiveTemplateLikeAnd()
+    {
+        var index = new ScriptIndex();
+        index.AddTemplate($"{ScriptTextTemplate.Wildcard} and {ScriptTextTemplate.Wildcard}.", "強化和");
+
+        Assert.False(index.TryGetTemplate(
+            "You have returned to your base of operations in the rift. Speak with Cid, and discuss the aftermath of your phantom encounter.",
+            out _));
+    }
+
+    [Fact]
     public void AmbiguousLookup_PicksTheCandidateTheSpeakerNames()
     {
         var index = AmbiguousPair();

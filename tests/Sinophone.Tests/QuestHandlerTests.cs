@@ -318,6 +318,118 @@ public sealed unsafe class QuestHandlerTests : IDisposable
         Assert.Equal("初出茅廬", ReadNodeText(listQuestNode));
     }
 
+    [Fact]
+    public void JournalDetail_DecodesSeStringNewLinesAndPrefersDisplayedTitleOverStaleSelection()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 3000)], 1);
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_537u, NativeTestData.BuildPayload(8, [0, 4], "初出茅廬", "ManFst001_00001"), 0),
+            (67_784u, NativeTestData.BuildPayload(8, [0, 4], "驚濤駭浪破艦島", "HeaVny102_02248"), 0),
+        ]);
+
+        byte[] newLineSe = [0x02, 0x10, 0x01, 0x03];
+        static byte[] JoinWithTwoNewLines(string part1, byte[] nl, string part2)
+        {
+            var b1 = Encoding.UTF8.GetBytes(part1);
+            var b2 = Encoding.UTF8.GetBytes(part2);
+            var buf = new byte[b1.Length + nl.Length * 2 + b2.Length];
+            Buffer.BlockCopy(b1, 0, buf, 0, b1.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length, nl.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length + nl.Length, nl.Length);
+            Buffer.BlockCopy(b2, 0, buf, b1.Length + nl.Length * 2, b2.Length);
+            return buf;
+        }
+
+        static byte[] BuildRawScriptRow(string key, byte[] textBytes)
+        {
+            var keyBytes = Encoding.UTF8.GetBytes(key);
+            var payload = new byte[8 + keyBytes.Length + 1 + textBytes.Length + 1];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0, 4), 0u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4, 4), (uint)(keyBytes.Length + 1));
+            Buffer.BlockCopy(keyBytes, 0, payload, 8, keyBytes.Length);
+            Buffer.BlockCopy(textBytes, 0, payload, 8 + keyBytes.Length + 1, textBytes.Length);
+            return payload;
+        }
+
+        var enDescBody = JoinWithTwoNewLines(
+            "With the mists around the Cieldalaes having obligingly parted, Denston deems it safe to set sail for Hullbreaker Isle.",
+            newLineSe,
+            "※Hullbreaker Isle (Hard) can be accessed via the Duty Finder.");
+        var tcDescBody = JoinWithTwoNewLines(
+            "船隻已經準備好了。突破謝爾達萊群島的黑渦傳說破艦島。",
+            newLineSe,
+            "※可以透過任務搜尋器參加。");
+
+        var clientScript = NativeTestData.BuildExd(
+        [
+            (2u, BuildRawScriptRow("TEXT_HEAVNY102_02248_SEQ_02", enDescBody), 0),
+        ]);
+        var tcScript = NativeTestData.BuildExd(
+        [
+            (2u, BuildRawScriptRow("TEXT_HEAVNY102_02248_SEQ_02", tcDescBody), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/022/HeaVny102_02248.exh"] = scriptExh,
+            ["exd/quest/022/HeaVny102_02248_0_en.exd"] = clientScript,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+            ["exd/quest/022/HeaVny102_02248.exh"] = scriptExh,
+            ["exd/quest/022/HeaVny102_02248_0_tc.exd"] = tcScript,
+        };
+
+        var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            primaryVariant: ChineseVariant.Traditional,
+            conversion: ChineseConversion.None,
+            englishQuests:
+            [
+                (65_537u, "Close to Home", "ManFst001_00001"),
+                (67_784u, "Storming the Hull", "HeaVny102_02248"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource),
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        var swapper = CreateSwapper();
+        var addon = Alloc<AddonJournalDetail>();
+        var root = Alloc<AtkResNode>();
+        var titleNode = AllocTextNode("Storming the Hull", width: 220, height: 22);
+        var descNode = AllocTextNode(string.Empty, width: 376, height: 120, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var enNullTerminated = new byte[enDescBody.Length + 1];
+        Buffer.BlockCopy(enDescBody, 0, enNullTerminated, 0, enDescBody.Length);
+        WriteRawNodeText(descNode, enNullTerminated);
+
+        addon->AtkUnitBase.RootNode = root;
+        root->ChildNode = (AtkResNode*)titleNode;
+        titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)descNode;
+        addon->DutyNameTextNode = titleNode;
+
+        // Pass stale selectedQuestId (65537 "Close to Home") while DutyNameTextNode shows "Storming the Hull".
+        var swapped = QuestHandler.TranslateJournalDetailCore(
+            swapper,
+            addon,
+            selectedQuestId: 65_537u,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null);
+
+        Assert.True(swapped);
+        Assert.Equal("驚濤駭浪破艦島", ReadNodeText(titleNode));
+        Assert.True(descNode->NodeText.AsSpan().SequenceEqual(tcDescBody));
+    }
+
     private static QuestLookup CreateSampleQuestLookup()
     {
         var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 100)], 1);

@@ -288,7 +288,7 @@ public static class RawExdTranslationLoader
 
                 var template = ScriptTextTemplate.Build(new ReadOnlySeStringSpan(clientBytes));
                 string? storedTemplate = template.Contains(ScriptTextTemplate.Wildcard)
-                    && ScriptTextTemplate.LiteralLength(template) >= ScriptTextTemplate.MinIdentifyingLiteral
+                    && ScriptTextTemplate.CanIdentify(template)
                     ? template
                     : null;
 

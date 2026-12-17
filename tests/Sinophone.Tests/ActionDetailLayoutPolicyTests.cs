@@ -295,4 +295,106 @@ public class ActionDetailLayoutPolicyTests
             addonY: 100, addonScale: 1f, screenHeight: 1080, adjustments, out _, out _));
         Assert.Empty(adjustments);
     }
+
+    [Fact]
+    public void ComputeVerticalReflow_PushesOverlappingFooterWhenOriginalDescHeightIsStale()
+    {
+        // Stale original height (84px) matches fitted Chinese (84px), while game positioned footers
+        // for a shorter English description at Y=170 (desc bottom is 106+6+84 = 196).
+        var children = CreateStandardChildren(descContainerHeight: 64, footerOffset: 170f, rootHeight: 216);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 64,
+            descNodeY: 6f,
+            originalDescHeight: 84,
+            fittedDescHeight: 84,
+            rootHeight: 216,
+            rootChildren: children,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var newRootHeight,
+            out _);
+
+        // Required footer Y is 196 + MinFooterGap (4) = 200 -> 200 - 170 = 30.
+        Assert.Equal(30, delta);
+        Assert.Equal((ushort)246, newRootHeight);
+
+        var footer21 = Assert.Single(adjustments, a => children[a.Index].NodeId == 21);
+        Assert.Equal(200f, footer21.AdjustedY);
+
+        var footer27 = Assert.Single(adjustments, a => children[a.Index].NodeId == 27);
+        Assert.Equal(217f, footer27.AdjustedY);
+    }
+
+    [Fact]
+    public void ComputeVerticalReflow_IgnoresHiddenChildrenWhenCheckingFooterOverlap()
+    {
+        var baseChildren = CreateStandardChildren(descContainerHeight: 78, footerOffset: 196f, rootHeight: 242);
+        var children = new ActionDetailChildLayout[baseChildren.Length + 1];
+        baseChildren.CopyTo(children, 0);
+        // Hidden placeholder overlapping the description area must not trigger overlap reflow.
+        children[^1] = new(99, 140f, 16, IsDescriptionContainer: false, IsVisible: false);
+
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 78,
+            descNodeY: 6f,
+            originalDescHeight: 72,
+            fittedDescHeight: 72,
+            rootHeight: 242,
+            rootChildren: children,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out var newRootHeight,
+            out _);
+
+        Assert.Equal(0, delta);
+        Assert.Equal((ushort)242, newRootHeight);
+        Assert.Empty(adjustments);
+    }
+
+    [Fact]
+    public void ComputeVerticalReflow_ResizesFullHeightFramesWhenRootHeightStaysAtUldDefault()
+    {
+        // RootNode.Height remains at ULD default 180 while Nodes 30 & 32 hold the live frame height 240.
+        var children = CreateStandardChildren(descContainerHeight: 92, footerOffset: 202f, rootHeight: 240);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 92,
+            descNodeY: 6f,
+            originalDescHeight: 84,
+            fittedDescHeight: 56,
+            rootHeight: 180,
+            rootChildren: children,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out _,
+            out _);
+
+        Assert.Equal(-28, delta);
+
+        var comp30 = Assert.Single(adjustments, a => children[a.Index].NodeId == 30);
+        Assert.Equal((ushort)212, comp30.AdjustedHeight);
+
+        var frame32 = Assert.Single(adjustments, a => children[a.Index].NodeId == 32);
+        Assert.Equal((ushort)212, frame32.AdjustedHeight);
+
+        var footer21 = Assert.Single(adjustments, a => children[a.Index].NodeId == 21);
+        Assert.Equal(174f, footer21.AdjustedY);
+
+        var footer27 = Assert.Single(adjustments, a => children[a.Index].NodeId == 27);
+        Assert.Equal(191f, footer27.AdjustedY);
+    }
 }

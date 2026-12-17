@@ -81,12 +81,20 @@ public class ScriptTextTemplateTests
         Assert.False(ScriptTextTemplate.CanIdentify(ScriptTextTemplate.Wildcard.ToString()));
         Assert.False(ScriptTextTemplate.CanIdentify($"{ScriptTextTemplate.Wildcard} {ScriptTextTemplate.Wildcard}"));
         Assert.False(ScriptTextTemplate.CanIdentify("Hi " + ScriptTextTemplate.Wildcard));
+
+        // Short unanchored connectives (such as "<Sheet(Item)> and <Sheet(Item)>." -> "強化和")
+        // must never match arbitrary English sentences that merely contain " and " and end with ".".
+        Assert.False(ScriptTextTemplate.CanIdentify($"{ScriptTextTemplate.Wildcard} and {ScriptTextTemplate.Wildcard}."));
+        Assert.False(ScriptTextTemplate.CanIdentify($"{ScriptTextTemplate.Wildcard} with {ScriptTextTemplate.Wildcard}."));
+        Assert.False(ScriptTextTemplate.CanIdentify($"{ScriptTextTemplate.Wildcard} of the {ScriptTextTemplate.Wildcard}."));
     }
 
     [Fact]
     public void CanIdentify_AcceptsATemplateWithFixedText()
     {
         Assert.True(ScriptTextTemplate.CanIdentify($"The {ScriptTextTemplate.Wildcard} is here."));
+        Assert.True(ScriptTextTemplate.CanIdentify($"Pay {ScriptTextTemplate.Wildcard} gil?"));
+        Assert.True(ScriptTextTemplate.CanIdentify($"{ScriptTextTemplate.Wildcard}, thank you for {ScriptTextTemplate.Wildcard}."));
 
         // A template without a wildcard is an exact comparison, so any length counts.
         Assert.True(ScriptTextTemplate.CanIdentify("No."));

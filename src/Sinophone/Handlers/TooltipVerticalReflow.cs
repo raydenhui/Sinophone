@@ -17,10 +17,16 @@ internal sealed unsafe class TooltipVerticalReflow
     private readonly List<nint> _layoutChildAddresses = [];
     private readonly List<ActionDetailChildAdjustment> _layoutAdjustments = [];
     private readonly List<AppliedNodeLayout> _appliedLayoutScratch = [];
+    private readonly List<nint> _childScanScratch = [];
 
     private LayoutState? _state;
+    private nint _targetAddon;
+    private nint _targetDescNode;
+    private nint _targetExplicitContainer;
+    private int _targetScreenHeight;
 
     public bool HasActiveReflow => _state is not null;
+    public int LastChildCount => _layoutChildAddresses.Count;
 
     public int Apply(
         AtkUnitBase* addon,
@@ -43,33 +49,61 @@ internal sealed unsafe class TooltipVerticalReflow
     {
         _state = null;
         if (addon is null || addon->RootNode is null || descNode is null)
+        {
+            ClearTarget();
             return 0;
+        }
 
         var rootNode = addon->RootNode;
         var directContainer = explicitDescContainer is not null && explicitDescContainer != rootNode
             ? explicitDescContainer
             : descNode->ParentNode;
         if (directContainer is null || directContainer == rootNode)
+        {
+            ClearTarget();
             return 0;
+        }
 
-        var topContainer = ResolveTopLevelContainer(rootNode, directContainer, out var descOffsetInTopContainer);
+        var topContainer = ResolveTopLevelContainer(rootNode, directContainer, out var descOffsetInTopContainer, addon);
         if (topContainer is null)
+        {
+            ClearTarget();
             return 0;
+        }
+
+        _targetAddon = (nint)addon;
+        _targetDescNode = (nint)descNode;
+        _targetExplicitContainer = (nint)explicitDescContainer;
+        _targetScreenHeight = screenHeight;
 
         var descNodeYInTopContainer = descOffsetInTopContainer + descNode->Y;
 
+        CollectDirectChildren(rootNode, _layoutChildAddresses, addon);
+
+        var hasAnyVisibleFlag = false;
+        for (var i = 0; i < _layoutChildAddresses.Count; i++)
+        {
+            var child = (AtkResNode*)_layoutChildAddresses[i];
+            if ((child->NodeFlags & NodeFlags.Visible) != 0)
+            {
+                hasAnyVisibleFlag = true;
+                break;
+            }
+        }
+
         _layoutChildren.Clear();
-        _layoutChildAddresses.Clear();
         _layoutAdjustments.Clear();
 
-        for (var child = rootNode->ChildNode; child is not null; child = child->NextSiblingNode)
+        for (var i = 0; i < _layoutChildAddresses.Count; i++)
         {
-            _layoutChildAddresses.Add((nint)child);
+            var child = (AtkResNode*)_layoutChildAddresses[i];
+            var isVisible = !hasAnyVisibleFlag || (child->NodeFlags & NodeFlags.Visible) != 0;
             _layoutChildren.Add(new ActionDetailChildLayout(
                 child->NodeId,
                 child->Y,
                 child->Height,
-                child == topContainer));
+                child == topContainer,
+                isVisible));
         }
 
         if (_layoutChildren.Count == 0)
@@ -95,7 +129,12 @@ internal sealed unsafe class TooltipVerticalReflow
         if (deltaY == 0)
             return 0;
 
-        rootNode->Height = newRootHeight;
+        if (rootNode->Height != newRootHeight)
+        {
+            rootNode->Height = newRootHeight;
+            MarkDirty(rootNode);
+        }
+
         if (newAddonY != originalAddonY)
             addon->Y = newAddonY;
 
@@ -103,11 +142,21 @@ internal sealed unsafe class TooltipVerticalReflow
         foreach (var adjustment in _layoutAdjustments)
         {
             var child = (AtkResNode*)_layoutChildAddresses[adjustment.Index];
+            var childChanged = false;
             if (adjustment.AdjustedY != adjustment.OriginalY)
+            {
                 child->Y = adjustment.AdjustedY;
+                childChanged = true;
+            }
 
             if (adjustment.AdjustedHeight != adjustment.OriginalHeight)
+            {
                 child->Height = adjustment.AdjustedHeight;
+                childChanged = true;
+            }
+
+            if (childChanged)
+                MarkDirty(child);
 
             _appliedLayoutScratch.Add(new AppliedNodeLayout(
                 (nint)child,
@@ -119,19 +168,23 @@ internal sealed unsafe class TooltipVerticalReflow
             if ((ushort)child->Type >= 1000
                 && adjustment.AdjustedHeight != adjustment.OriginalHeight
                 && MathF.Abs(adjustment.OriginalY) <= 1f
-                && Math.Abs((int)adjustment.OriginalHeight - originalRootHeight) <= 4)
+                && adjustment.OriginalHeight >= topContainer->Y)
             {
                 var component = ((AtkComponentNode*)child)->Component;
                 if (component is not null && component->UldManager.NodeList is not null)
                 {
+                    var compRootHeight = component->UldManager.RootNode is not null
+                        ? component->UldManager.RootNode->Height
+                        : 0;
                     for (var i = 0; i < component->UldManager.NodeListCount; i++)
                     {
                         var inner = component->UldManager.NodeList[i];
                         if (inner is null || inner == child)
                             continue;
 
-                        if (MathF.Abs(inner->Y) <= 1f
-                            && Math.Abs((int)inner->Height - adjustment.OriginalHeight) <= 4)
+                        var matchesHeight = Math.Abs((int)inner->Height - adjustment.OriginalHeight) <= 4
+                                            || (compRootHeight > 0 && Math.Abs((int)inner->Height - compRootHeight) <= 4);
+                        if (MathF.Abs(inner->Y) <= 1f && matchesHeight)
                         {
                             var innerOldHeight = inner->Height;
                             var innerNewHeight = (ushort)Math.Clamp(
@@ -141,6 +194,7 @@ internal sealed unsafe class TooltipVerticalReflow
                             if (innerNewHeight != innerOldHeight)
                             {
                                 inner->Height = innerNewHeight;
+                                MarkDirty(inner);
                                 _appliedLayoutScratch.Add(new AppliedNodeLayout(
                                     (nint)inner,
                                     inner->Y,
@@ -157,8 +211,10 @@ internal sealed unsafe class TooltipVerticalReflow
         // Shift siblings placed below the description inside the same container (e.g. CrafterNameText
         // inside ItemDetail's DescriptionGroup) so taller Chinese descriptions never overlap them.
         var innerThresholdY = descNode->Y + originalDescHeight - 12f;
-        for (var sibling = directContainer->ChildNode; sibling is not null; sibling = sibling->NextSiblingNode)
+        CollectDirectChildren(directContainer, _childScanScratch);
+        for (var i = 0; i < _childScanScratch.Count; i++)
         {
+            var sibling = (AtkResNode*)_childScanScratch[i];
             if (sibling == (AtkResNode*)descNode)
                 continue;
 
@@ -169,6 +225,7 @@ internal sealed unsafe class TooltipVerticalReflow
                 if (newY != oldY)
                 {
                     sibling->Y = newY;
+                    MarkDirty(sibling);
                     _appliedLayoutScratch.Add(new AppliedNodeLayout(
                         (nint)sibling,
                         oldY,
@@ -193,6 +250,7 @@ internal sealed unsafe class TooltipVerticalReflow
 
     public void Restore(AtkUnitBase* liveAddon, SwapIntactPredicate isSwapIntact)
     {
+        ClearTarget();
         if (_state is not { } state)
             return;
 
@@ -208,28 +266,122 @@ internal sealed unsafe class TooltipVerticalReflow
 
     public void ReapplyIfReset(AtkUnitBase* liveAddon, SwapIntactPredicate isSwapIntact)
     {
-        if (_state is not { } state)
-            return;
-
-        if (liveAddon is null || (nint)liveAddon != state.AddonAddress)
+        if (_state is { } state)
         {
-            _state = null;
+            if (liveAddon is null || (nint)liveAddon != state.AddonAddress)
+            {
+                Drop();
+                return;
+            }
+
+            var stateDescNode = (AtkTextNode*)state.DescNodeAddress;
+            if (!isSwapIntact(stateDescNode))
+                return;
+
+            SyncLayoutState(liveAddon, state, applyAdjusted: true);
+
+            var stateExplicitContainer = (AtkResNode*)_targetExplicitContainer;
+            if (HasOverlappingFooter(liveAddon, stateDescNode, stateExplicitContainer))
+                Apply(liveAddon, stateDescNode, stateDescNode->Height, stateDescNode->Height, _targetScreenHeight, stateExplicitContainer);
             return;
         }
 
-        if (!isSwapIntact((AtkTextNode*)state.DescNodeAddress))
+        if (_targetAddon == 0 || _targetDescNode == 0)
             return;
 
-        SyncLayoutState(liveAddon, state, applyAdjusted: true);
+        if (liveAddon is null || (nint)liveAddon != _targetAddon)
+        {
+            ClearTarget();
+            return;
+        }
+
+        var descNode = (AtkTextNode*)_targetDescNode;
+        if (!isSwapIntact(descNode))
+            return;
+
+        var explicitContainer = (AtkResNode*)_targetExplicitContainer;
+        if (!HasOverlappingFooter(liveAddon, descNode, explicitContainer))
+            return;
+
+        Apply(liveAddon, descNode, descNode->Height, descNode->Height, _targetScreenHeight, explicitContainer);
     }
 
     public void Drop()
-        => _state = null;
+    {
+        _state = null;
+        ClearTarget();
+    }
+
+    private void ClearTarget()
+    {
+        _targetAddon = 0;
+        _targetDescNode = 0;
+        _targetExplicitContainer = 0;
+        _targetScreenHeight = 0;
+    }
+
+    private bool HasOverlappingFooter(
+        AtkUnitBase* addon,
+        AtkTextNode* descNode,
+        AtkResNode* explicitDescContainer)
+    {
+        if (addon is null || addon->RootNode is null || descNode is null)
+            return false;
+
+        var rootNode = addon->RootNode;
+        var directContainer = explicitDescContainer is not null && explicitDescContainer != rootNode
+            ? explicitDescContainer
+            : descNode->ParentNode;
+        if (directContainer is null || directContainer == rootNode)
+            return false;
+
+        var topContainer = ResolveTopLevelContainer(rootNode, directContainer, out var descOffsetInTopContainer, addon);
+        if (topContainer is null)
+            return false;
+
+        CollectDirectChildren(rootNode, _childScanScratch, addon);
+
+        var hasAnyVisibleFlag = false;
+        for (var i = 0; i < _childScanScratch.Count; i++)
+        {
+            var child = (AtkResNode*)_childScanScratch[i];
+            if ((child->NodeFlags & NodeFlags.Visible) != 0)
+            {
+                hasAnyVisibleFlag = true;
+                break;
+            }
+        }
+
+        var descBottomInRoot = topContainer->Y + descOffsetInTopContainer + descNode->Y + descNode->Height;
+        var minFooterY = topContainer->Y + descOffsetInTopContainer + descNode->Y + ActionDetailLayoutPolicy.MinDescriptionHeight;
+        var requiredFooterY = descBottomInRoot + ActionDetailLayoutPolicy.MinFooterGap;
+        var rootHeight = rootNode->Height;
+
+        for (var i = 0; i < _childScanScratch.Count; i++)
+        {
+            var child = (AtkResNode*)_childScanScratch[i];
+            if (child == topContainer)
+                continue;
+
+            var isVisible = !hasAnyVisibleFlag || (child->NodeFlags & NodeFlags.Visible) != 0;
+            if (!isVisible)
+                continue;
+
+            if (MathF.Abs(child->Y) <= 1f && Math.Abs((int)child->Height - rootHeight) <= 4)
+                continue;
+
+            if (child->Y > topContainer->Y && child->Y >= minFooterY && child->Y < requiredFooterY)
+                return true;
+        }
+
+        return false;
+    }
 
     private static AtkResNode* ResolveTopLevelContainer(
         AtkResNode* rootNode,
         AtkResNode* container,
-        out float offsetY)
+        out float offsetY,
+        AtkUnitBase* addon = null)
     {
         offsetY = 0f;
         var current = container;
@@ -241,11 +393,28 @@ internal sealed unsafe class TooltipVerticalReflow
 
             if (parent is null)
             {
-                // Fallback when ParentNode links are omitted: verify whether current is a direct child of root.
-                for (var child = rootNode->ChildNode; child is not null; child = child->NextSiblingNode)
+                // Fallback when ParentNode links are omitted: check root's child chains and UldManager.NodeList.
+                var firstChild = rootNode->ChildNode;
+                for (var child = firstChild; child is not null; child = child->PrevSiblingNode)
                 {
                     if (child == current)
                         return current;
+                }
+
+                for (var child = firstChild is not null ? firstChild->NextSiblingNode : null; child is not null; child = child->NextSiblingNode)
+                {
+                    if (child == current)
+                        return current;
+                }
+
+                if (addon is not null && addon->UldManager.NodeList is not null)
+                {
+                    for (var i = 0; i < addon->UldManager.NodeListCount; i++)
+                    {
+                        var candidate = addon->UldManager.NodeList[i];
+                        if (candidate == current && candidate->ParentNode == rootNode)
+                            return current;
+                    }
                 }
 
                 return null;
@@ -258,6 +427,61 @@ internal sealed unsafe class TooltipVerticalReflow
         return null;
     }
 
+    private static bool AddUnique(List<nint> list, nint address)
+    {
+        if (list.Contains(address))
+            return false;
+
+        list.Add(address);
+        return true;
+    }
+
+    private static void CollectDirectChildren(
+        AtkResNode* parent,
+        List<nint> output,
+        AtkUnitBase* addon = null)
+    {
+        output.Clear();
+        if (parent is null)
+            return;
+
+        // Live FFXIV ULD widgets point Parent->ChildNode to the highest-id child and link
+        // siblings backwards via PrevSiblingNode (while tests often link via NextSiblingNode).
+        var firstChild = parent->ChildNode;
+        if (firstChild is not null)
+        {
+            AddUnique(output, (nint)firstChild);
+
+            for (var child = firstChild->PrevSiblingNode; child is not null; child = child->PrevSiblingNode)
+            {
+                if (!AddUnique(output, (nint)child))
+                    break;
+            }
+
+            for (var child = firstChild->NextSiblingNode; child is not null; child = child->NextSiblingNode)
+            {
+                if (!AddUnique(output, (nint)child))
+                    break;
+            }
+        }
+
+        if (addon is not null && addon->UldManager.NodeList is not null)
+        {
+            for (var i = 0; i < addon->UldManager.NodeListCount; i++)
+            {
+                var candidate = addon->UldManager.NodeList[i];
+                if (candidate is not null && candidate->ParentNode == parent)
+                    AddUnique(output, (nint)candidate);
+            }
+        }
+    }
+
+    private static void MarkDirty(AtkResNode* node)
+    {
+        if (node is not null)
+            node->DrawFlags |= 1u;
+    }
+
     private static void SyncLayoutState(
         AtkUnitBase* addon,
         LayoutState state,
@@ -268,9 +492,11 @@ internal sealed unsafe class TooltipVerticalReflow
         var rootNode = addon->RootNode;
         if (rootNode is not null
             && (nint)rootNode == state.RootNodeAddress
-            && rootNode->Height == expectedRootHeight)
+            && rootNode->Height == expectedRootHeight
+            && rootNode->Height != targetRootHeight)
         {
             rootNode->Height = targetRootHeight;
+            MarkDirty(rootNode);
         }
 
         if (state.AdjustedAddonY != state.OriginalAddonY)
@@ -287,21 +513,31 @@ internal sealed unsafe class TooltipVerticalReflow
             if (node is null)
                 continue;
 
+            var nodeChanged = false;
             if (entry.AdjustedY != entry.OriginalY)
             {
                 var expectedY = applyAdjusted ? entry.OriginalY : entry.AdjustedY;
                 var targetY = applyAdjusted ? entry.AdjustedY : entry.OriginalY;
-                if (node->Y == expectedY)
+                if (MathF.Abs(node->Y - expectedY) <= 0.5f && MathF.Abs(node->Y - targetY) > 0.5f)
+                {
                     node->Y = targetY;
+                    nodeChanged = true;
+                }
             }
 
             if (entry.AdjustedHeight != entry.OriginalHeight)
             {
                 var expectedH = applyAdjusted ? entry.OriginalHeight : entry.AdjustedHeight;
                 var targetH = applyAdjusted ? entry.AdjustedHeight : entry.OriginalHeight;
-                if (node->Height == expectedH)
+                if (node->Height == expectedH && node->Height != targetH)
+                {
                     node->Height = targetH;
+                    nodeChanged = true;
+                }
             }
+
+            if (nodeChanged)
+                MarkDirty(node);
         }
     }
 

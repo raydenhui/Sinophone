@@ -39,9 +39,12 @@ public sealed unsafe class PlaceNameHandler : IDisposable
     private readonly PluginLog _log;
     private readonly DrawNodeSwapper _swapper = new();
     private readonly Dictionary<string, string> _telepotTownOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<nint> _areaDropdownNodes = [];
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
     private ulong _areaHeaderSignature;
+    private ulong _areaNodesFingerprint;
+    private long _lastAreaFingerprintTickMs;
     private ulong _teleportSignature;
     private ulong _telepotTownSignature;
     private bool _disposed;
@@ -82,6 +85,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         HookGuard.Run(_log, "Place names native refresh", () =>
         {
             _areaHeaderSignature = 0;
+            _areaNodesFingerprint = 0;
+            _lastAreaFingerprintTickMs = 0;
             _teleportSignature = 0;
             _telepotTownSignature = 0;
 
@@ -118,6 +123,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             return;
 
         _areaHeaderSignature = 0;
+        _areaNodesFingerprint = 0;
+        _lastAreaFingerprintTickMs = 0;
         _teleportSignature = 0;
         _telepotTownSignature = 0;
         _swapper.RestoreAll();
@@ -196,11 +203,25 @@ public sealed unsafe class PlaceNameHandler : IDisposable
 
         if (string.Equals(addonName, MapTextPolicy.AreaMapAddon, StringComparison.Ordinal))
         {
-            var sig = ComputeAreaHeaderSignature((AddonAreaMap*)liveAddon);
+            var areaMap = (AddonAreaMap*)liveAddon;
+            var sig = ComputeAreaHeaderSignature(areaMap);
             if (sig != _areaHeaderSignature)
             {
                 _areaHeaderSignature = sig;
                 _swapper.MarkDirty(addonName);
+            }
+            else if (!_swapper.IsDirty(addonName))
+            {
+                var now = Environment.TickCount64;
+                if (now - _lastAreaFingerprintTickMs >= 150)
+                {
+                    _lastAreaFingerprintTickMs = now;
+                    var areaNodes = _swapper.CollectTextNodes(liveAddon);
+                    AddAreaMapExtraNodes(_swapper, areaMap, _areaDropdownNodes);
+                    var fp = ComputeAreaNodesFingerprint(areaNodes, areaMap);
+                    if (fp != _areaNodesFingerprint)
+                        _swapper.MarkDirty(addonName);
+                }
             }
         }
         else if (string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal))
@@ -214,7 +235,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         }
         else if (string.Equals(addonName, MapTextPolicy.TeleportAddon, StringComparison.Ordinal))
         {
-            var sig = ComputeTeleportSignature((AddonTeleport*)liveAddon);
+            var sig = ComputeTeleportSignature(liveAddon);
             if (sig != _teleportSignature)
             {
                 _teleportSignature = sig;
@@ -239,11 +260,19 @@ public sealed unsafe class PlaceNameHandler : IDisposable
     private void ResetAddonTracking(string addonName)
     {
         if (string.Equals(addonName, MapTextPolicy.AreaMapAddon, StringComparison.Ordinal))
+        {
             _areaHeaderSignature = 0;
+            _areaNodesFingerprint = 0;
+            _lastAreaFingerprintTickMs = 0;
+        }
         else if (string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal))
+        {
             _telepotTownSignature = 0;
+        }
         else if (string.Equals(addonName, MapTextPolicy.TeleportAddon, StringComparison.Ordinal))
+        {
             _teleportSignature = 0;
+        }
     }
 
     private void TranslateAddon(string addonName, AtkUnitBase* addon)
@@ -253,23 +282,32 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             return;
 
         var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Map).ShowEnglish;
+        var isAreaMap = string.Equals(addonName, MapTextPolicy.AreaMapAddon, StringComparison.Ordinal);
         var isTelepotTown = string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal);
+        var isTeleport = string.Equals(addonName, MapTextPolicy.TeleportAddon, StringComparison.Ordinal);
         var overrides = isTelepotTown
             ? BuildTelepotTownOverrides(lookup)
             : null;
 
-        // TelepotTown restores Node12/Node15 to English on PostDraw, so capture its signature
+        // TelepotTown and Teleport restore text to English on PostDraw, so capture signatures
         // BEFORE TranslateAddonCore swaps them to Chinese; otherwise the next PreDraw would see
         // English != Chinese and rescan every frame.
         if (isTelepotTown)
             _telepotTownSignature = ComputeTelepotTownSignature((AddonTeleportTown*)addon);
+        else if (isTeleport)
+            _teleportSignature = ComputeTeleportSignature(addon);
 
-        TranslateAddonCore(_swapper, addonName, addon, lookup, showEnglish, overrides);
+        TranslateAddonCore(_swapper, addonName, addon, lookup, showEnglish, overrides, _areaDropdownNodes);
 
-        if (string.Equals(addonName, MapTextPolicy.AreaMapAddon, StringComparison.Ordinal))
-            _areaHeaderSignature = ComputeAreaHeaderSignature((AddonAreaMap*)addon);
-        else if (string.Equals(addonName, MapTextPolicy.TeleportAddon, StringComparison.Ordinal))
-            _teleportSignature = ComputeTeleportSignature((AddonTeleport*)addon);
+        if (isAreaMap)
+        {
+            var areaMap = (AddonAreaMap*)addon;
+            _areaHeaderSignature = ComputeAreaHeaderSignature(areaMap);
+            var areaNodes = _swapper.CollectTextNodes(addon);
+            AddAreaMapExtraNodes(_swapper, areaMap, _areaDropdownNodes);
+            _areaNodesFingerprint = ComputeAreaNodesFingerprint(areaNodes, areaMap);
+            _lastAreaFingerprintTickMs = Environment.TickCount64;
+        }
     }
 
     /// <summary>
@@ -315,7 +353,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         AtkUnitBase* addon,
         NativeSurfaceLookup lookup,
         bool showEnglish,
-        IReadOnlyDictionary<string, string>? priorityOverrides = null)
+        IReadOnlyDictionary<string, string>? priorityOverrides = null,
+        HashSet<nint>? dropdownNodesScratch = null)
     {
         if (addon is null)
             return false;
@@ -330,9 +369,14 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                                || string.Equals(addonName, MapTextPolicy.LocationTitleShortAddon, StringComparison.Ordinal);
 
         var nodes = swapper.CollectTextNodes(addon);
+        if (isAreaMap)
+            dropdownNodesScratch ??= [];
+        dropdownNodesScratch?.Clear();
         nint areaHeaderNode = 0;
         nint subAreaHeaderNode = 0;
         nint titleHeaderNode = 0;
+        nint regionHeaderNode = 0;
+        nint territoryHeaderNode = 0;
         nint currentPosNode = 0;
         nint cursorPosNode = 0;
 
@@ -342,11 +386,13 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             areaHeaderNode = (nint)areaMap->AreaTextNode;
             subAreaHeaderNode = (nint)areaMap->SubAreaTextNode;
             titleHeaderNode = (nint)areaMap->TitleTextNode;
+            if (areaMap->RegionDropDownList is not null && areaMap->RegionDropDownList->Checkbox is not null)
+                regionHeaderNode = (nint)areaMap->RegionDropDownList->Checkbox->ButtonTextNode;
+            if (areaMap->TerritoryDropDownList is not null && areaMap->TerritoryDropDownList->Checkbox is not null)
+                territoryHeaderNode = (nint)areaMap->TerritoryDropDownList->Checkbox->ButtonTextNode;
             currentPosNode = (nint)areaMap->CurrentPositionTextNode;
             cursorPosNode = (nint)areaMap->CursorPositionTextNode;
-            swapper.AddNode(areaMap->AreaTextNode);
-            swapper.AddNode(areaMap->SubAreaTextNode);
-            swapper.AddNode(areaMap->TitleTextNode);
+            AddAreaMapExtraNodes(swapper, areaMap, dropdownNodesScratch);
         }
         else if (isTelepotTown)
         {
@@ -360,9 +406,10 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         }
         else if (isTeleport)
         {
-            var teleport = (AddonTeleport*)addon;
-            if (teleport->TeleportTreeList is not null)
-                AddComponentListRendererNodes(swapper, &teleport->TeleportTreeList->AtkComponentList);
+            // Never cast to AddonTeleport*: Dawntrail added a 13th tab (Tural), which shifts
+            // AddonTeleport.TeleportTreeList onto GilCountText. Discover TreeList/List nodes
+            // directly from UldManager.NodeList via ComponentType instead.
+            CollectTeleportListNodes(swapper, addon);
         }
 
         swapper.PruneToCollectedNodes(addonName);
@@ -379,17 +426,50 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             if (rawSpan.IsEmpty)
                 continue;
 
-            var singleLineFitMode = isLocationBanner
-                || isTooltip
-                || (isAreaMap && (address == areaHeaderNode || address == subAreaHeaderNode || address == titleHeaderNode))
-                ? NodeFitMode.GrowSingleLine
-                : NodeFitMode.FitColumnEllipsis;
+            NodeFitMode singleLineFitMode;
+            var isAreaDropdownListRow = false;
+            if (isLocationBanner || isTooltip)
+            {
+                singleLineFitMode = NodeFitMode.GrowSingleLine;
+            }
+            else if (isAreaMap)
+            {
+                if (address == areaHeaderNode
+                    || address == subAreaHeaderNode
+                    || address == titleHeaderNode
+                    || address == regionHeaderNode
+                    || address == territoryHeaderNode)
+                {
+                    singleLineFitMode = NodeFitMode.GrowSingleLine;
+                }
+                else
+                {
+                    // Never force Ellipsis or OverflowHidden onto reused persistent AreaMap nodes;
+                    // FFXIV's AtkTextNode::SetText truncates NodeText in-place on later region switches
+                    // when Ellipsis is set.
+                    singleLineFitMode = NodeFitMode.PreserveLayout;
+                    isAreaDropdownListRow = IsAreaMapDropdownListNode(node, (AddonAreaMap*)addon, dropdownNodesScratch);
+                }
+            }
+            else if (isTelepotTown)
+            {
+                var telepotTown = (AddonTeleportTown*)addon;
+                singleLineFitMode = telepotTown->ComponentMap is not null
+                                    && IsDescendantOf((AtkResNode*)node, (AtkResNode*)telepotTown->ComponentMap->OwnerNode)
+                    ? NodeFitMode.PreserveLayout
+                    : NodeFitMode.FitColumnEllipsis;
+            }
+            else
+            {
+                singleLineFitMode = NodeFitMode.FitColumnEllipsis;
+            }
 
             Func<string, bool, string>? fitPlainText = null;
-            if (singleLineFitMode == NodeFitMode.FitColumnEllipsis)
+            if (singleLineFitMode == NodeFitMode.FitColumnEllipsis || isAreaDropdownListRow)
             {
                 var maxWidth = swapper.GetColumnMaxWidth(node);
-                if (maxWidth > 0)
+                var minWidth = isAreaDropdownListRow ? 80 : 1;
+                if (maxWidth >= minWidth)
                 {
                     fitPlainText = (text, hasDecorIcon) =>
                     {
@@ -491,15 +571,20 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         return addon is not null && addon->IsVisible;
     }
 
-    private static void AddComponentListRendererNodes(DrawNodeSwapper swapper, AtkComponentList* list)
+    internal static void AddComponentListRendererNodes(
+        DrawNodeSwapper swapper,
+        AtkComponentList* list,
+        HashSet<nint>? trackedNodes = null)
     {
-        if (list is null || list->ItemRendererList is null || list->ListLength <= 0)
+        if (list is null
+            || list->ItemRendererList is null
+            || list->ListLength <= 0
+            || list->AllocatedItemRendererListLength <= 0)
+        {
             return;
+        }
 
-        var allocated = list->AllocatedItemRendererListLength > 0
-            ? list->AllocatedItemRendererListLength
-            : list->ListLength;
-        var count = Math.Min(Math.Min(list->ListLength, allocated), 256);
+        var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 256);
 
         for (var i = 0; i < count; i++)
         {
@@ -508,7 +593,10 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 continue;
 
             if (renderer->ButtonTextNode is not null)
+            {
                 swapper.AddNode(renderer->ButtonTextNode);
+                trackedNodes?.Add((nint)renderer->ButtonTextNode);
+            }
 
             var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
             if (uld->NodeList is not null)
@@ -517,10 +605,122 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 {
                     var child = uld->NodeList[j];
                     if (child is not null && child->Type == NodeType.Text)
+                    {
                         swapper.AddNode((AtkTextNode*)child);
+                        trackedNodes?.Add((nint)child);
+                    }
                 }
             }
         }
+    }
+
+    private static void AddAreaMapExtraNodes(
+        DrawNodeSwapper swapper,
+        AddonAreaMap* areaMap,
+        HashSet<nint>? dropdownNodes)
+    {
+        if (areaMap is null)
+            return;
+
+        swapper.AddNode(areaMap->AreaTextNode);
+        swapper.AddNode(areaMap->SubAreaTextNode);
+        swapper.AddNode(areaMap->TitleTextNode);
+
+        if (areaMap->RegionDropDownList is not null)
+        {
+            if (areaMap->RegionDropDownList->Checkbox is not null)
+                swapper.AddNode(areaMap->RegionDropDownList->Checkbox->ButtonTextNode);
+            if (areaMap->RegionDropDownList->List is not null)
+                AddComponentListRendererNodes(swapper, areaMap->RegionDropDownList->List, dropdownNodes);
+        }
+
+        if (areaMap->TerritoryDropDownList is not null)
+        {
+            if (areaMap->TerritoryDropDownList->Checkbox is not null)
+                swapper.AddNode(areaMap->TerritoryDropDownList->Checkbox->ButtonTextNode);
+            if (areaMap->TerritoryDropDownList->List is not null)
+                AddComponentListRendererNodes(swapper, areaMap->TerritoryDropDownList->List, dropdownNodes);
+        }
+    }
+
+    private static bool IsAreaMapDropdownListNode(
+        AtkTextNode* node,
+        AddonAreaMap* areaMap,
+        IReadOnlySet<nint>? dropdownNodes)
+    {
+        if (dropdownNodes is not null && dropdownNodes.Contains((nint)node))
+            return true;
+
+        if (areaMap is null)
+            return false;
+
+        var resNode = (AtkResNode*)node;
+        if (areaMap->RegionDropDownList is not null
+            && areaMap->RegionDropDownList->List is not null
+            && IsDescendantOf(resNode, (AtkResNode*)areaMap->RegionDropDownList->List->OwnerNode))
+        {
+            return true;
+        }
+
+        if (areaMap->TerritoryDropDownList is not null
+            && areaMap->TerritoryDropDownList->List is not null
+            && IsDescendantOf(resNode, (AtkResNode*)areaMap->TerritoryDropDownList->List->OwnerNode))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsDescendantOf(AtkResNode* node, AtkResNode* ancestor)
+    {
+        if (node is null || ancestor is null)
+            return false;
+
+        var current = (AtkResNode*)node;
+        for (var i = 0; i < 16 && current is not null; i++)
+        {
+            if (current == ancestor)
+                return true;
+
+            current = current->ParentNode;
+        }
+
+        return false;
+    }
+
+    private static void CollectTeleportListNodes(DrawNodeSwapper swapper, AtkUnitBase* addon)
+    {
+        if (addon is null || addon->UldManager.NodeList is null)
+            return;
+
+        for (var i = 0; i < addon->UldManager.NodeListCount; i++)
+        {
+            var resNode = addon->UldManager.NodeList[i];
+            if (resNode is null || (ushort)resNode->Type < 1000)
+                continue;
+
+            var component = ((AtkComponentNode*)resNode)->Component;
+            if (!TryGetComponentType(component, out var componentType))
+                continue;
+
+            if (componentType == ComponentType.TreeList)
+                AddComponentListRendererNodes(swapper, &((AtkComponentTreeList*)component)->AtkComponentList);
+            else if (componentType == ComponentType.List)
+                AddComponentListRendererNodes(swapper, (AtkComponentList*)component);
+        }
+    }
+
+    private static bool TryGetComponentType(AtkComponentBase* component, out ComponentType componentType)
+    {
+        if (component is null || component->UldManager.Objects is null || component->UldManager.ObjectCount == 0)
+        {
+            componentType = default;
+            return false;
+        }
+
+        componentType = ((AtkUldComponentInfo*)component->UldManager.Objects)->ComponentType;
+        return true;
     }
 
     private static ulong ComputeAreaHeaderSignature(AddonAreaMap* areaMap)
@@ -532,12 +732,58 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         hash = HashNodeText(hash, areaMap->AreaTextNode);
         hash = HashNodeText(hash, areaMap->SubAreaTextNode);
         hash = HashNodeText(hash, areaMap->TitleTextNode);
+        if (areaMap->RegionDropDownList is not null && areaMap->RegionDropDownList->Checkbox is not null)
+            hash = HashNodeText(hash, areaMap->RegionDropDownList->Checkbox->ButtonTextNode);
+        if (areaMap->TerritoryDropDownList is not null && areaMap->TerritoryDropDownList->Checkbox is not null)
+            hash = HashNodeText(hash, areaMap->TerritoryDropDownList->Checkbox->ButtonTextNode);
 
         var agentMap = AgentMap.Instance();
         if (agentMap is not null)
         {
             hash = MixUInt(hash, agentMap->SelectedMapId);
             hash = MixUInt(hash, agentMap->SelectedTerritoryId);
+            hash = MixUInt(hash, agentMap->SelectedMapMarkerRange);
+            hash = MixUInt(hash, agentMap->SelectedMapSub);
+        }
+
+        if (areaMap->ComponentMap is not null)
+        {
+            hash = MixUInt(hash, areaMap->ComponentMap->NumMarkersType0);
+            hash = MixUInt(hash, areaMap->ComponentMap->NumMarkersType1);
+            hash = MixUInt(hash, areaMap->ComponentMap->NumMarkersType2);
+            hash = MixUInt(hash, areaMap->ComponentMap->NumMarkersType3);
+            hash = MixUInt(hash, areaMap->ComponentMap->NumMarkersType4);
+        }
+
+        if (areaMap->RegionDropDownList is not null)
+            hash = MixUInt(hash, areaMap->RegionDropDownList->IsOpen ? 1u : 0u);
+        if (areaMap->TerritoryDropDownList is not null)
+            hash = MixUInt(hash, areaMap->TerritoryDropDownList->IsOpen ? 1u : 0u);
+        if (areaMap->LayerSelectionContainerNode is not null)
+            hash = MixUInt(hash, (uint)(areaMap->LayerSelectionContainerNode->NodeFlags & NodeFlags.Visible));
+
+        return hash;
+    }
+
+    internal static ulong ComputeAreaNodesFingerprint(List<nint> nodes, AddonAreaMap* areaMap)
+    {
+        var hash = 14695981039346656037UL;
+        var currentPos = areaMap is not null ? (nint)areaMap->CurrentPositionTextNode : 0;
+        var cursorPos = areaMap is not null ? (nint)areaMap->CursorPositionTextNode : 0;
+
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var address = nodes[i];
+            if (address == currentPos || address == cursorPos)
+                continue;
+
+            var node = (AtkTextNode*)address;
+            if (node is null || node->NodeText.IsEmpty)
+                continue;
+
+            hash = MixUInt(hash, (uint)address);
+            hash = MixUInt(hash, (uint)(address >> 32));
+            hash = HashNodeText(hash, node);
         }
 
         return hash;
@@ -576,19 +822,61 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         return hash;
     }
 
-    private static ulong ComputeTeleportSignature(AddonTeleport* teleport)
+    internal static ulong ComputeTeleportSignature(AtkUnitBase* addon)
     {
         var hash = 14695981039346656037UL;
-        if (teleport is null)
+        if (addon is null || addon->UldManager.NodeList is null)
             return hash;
 
-        hash = MixUInt(hash, teleport->SelectedTab);
-        hash = MixUInt(hash, teleport->ListTotalCount);
-        if (teleport->TeleportTreeList is not null)
+        for (var i = 0; i < addon->UldManager.NodeListCount; i++)
         {
-            hash = MixUInt(hash, (uint)teleport->TeleportTreeList->FirstVisibleItemIndex);
-            hash = MixUInt(hash, (uint)teleport->TeleportTreeList->ScrollOffset);
-            hash = MixUInt(hash, teleport->TeleportTreeList->ItemCount);
+            var resNode = addon->UldManager.NodeList[i];
+            if (resNode is null || (ushort)resNode->Type < 1000)
+                continue;
+
+            var component = ((AtkComponentNode*)resNode)->Component;
+            if (!TryGetComponentType(component, out var componentType))
+                continue;
+
+            if (componentType == ComponentType.RadioButton)
+            {
+                hash = MixUInt(hash, ((AtkComponentRadioButton*)component)->Flags);
+            }
+            else if (componentType == ComponentType.TreeList)
+            {
+                var treeList = (AtkComponentTreeList*)component;
+                var list = &treeList->AtkComponentList;
+                hash = MixUInt(hash, (uint)list->ListLength);
+                hash = MixUInt(hash, (uint)list->FirstVisibleItemIndex);
+                hash = MixUInt(hash, (uint)list->ScrollOffset);
+                hash = MixUInt(hash, treeList->ItemCount);
+
+                if (list->ItemRendererList is not null
+                    && list->ListLength > 0
+                    && list->AllocatedItemRendererListLength > 0)
+                {
+                    var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 16);
+                    for (var j = 0; j < count; j++)
+                    {
+                        var renderer = list->ItemRendererList[j].AtkComponentListItemRenderer;
+                        if (renderer is null)
+                            continue;
+
+                        hash = HashNodeText(hash, renderer->ButtonTextNode);
+                        var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
+                        if (uld->NodeList is not null)
+                        {
+                            var nodeLimit = Math.Min((int)uld->NodeListCount, 12);
+                            for (var k = 0; k < nodeLimit; k++)
+                            {
+                                var child = uld->NodeList[k];
+                                if (child is not null && child->Type == NodeType.Text)
+                                    hash = HashNodeText(hash, (AtkTextNode*)child);
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         return hash;

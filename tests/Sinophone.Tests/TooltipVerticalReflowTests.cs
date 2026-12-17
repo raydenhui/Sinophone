@@ -245,6 +245,218 @@ public sealed unsafe class TooltipVerticalReflowTests : IDisposable
         Assert.Equal(120f, footer->Y);
     }
 
+    [Fact]
+    public void ReapplyIfReset_ReflowsWhenInitialDeltaWasZeroButGameLaterOverlapsFooter()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        var footer = AllocResNode(nodeId: 20, y: 128f, height: 20, parent: root);
+        LinkSiblings(root, descGroup, footer);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(0, reflow.Apply(addon, descText, originalDescHeight: 56, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.False(reflow.HasActiveReflow);
+
+        // Late-frame game layout places footer at Y=90 under a 56px Chinese description (bottom = 60+4+56 = 120).
+        footer->Y = 90f;
+        reflow.ReapplyIfReset(addon, _ => true);
+
+        // Required footer Y is 120 + MinFooterGap (4) = 124 -> +34px delta.
+        Assert.True(reflow.HasActiveReflow);
+        Assert.Equal(124f, footer->Y);
+        Assert.Equal((ushort)234, root->Height);
+
+        reflow.Restore(addon, _ => true);
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal(90f, footer->Y);
+        Assert.Equal((ushort)200, root->Height);
+    }
+
+    [Fact]
+    public void Apply_IgnoresHiddenSiblingNodesWhenCheckingFooterOverlap()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        descGroup->NodeFlags = NodeFlags.Visible;
+        var hiddenChild = AllocResNode(nodeId: 15, y: 76f, height: 16, parent: root);
+        hiddenChild->NodeFlags = 0;
+        var visibleFooter = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        visibleFooter->NodeFlags = NodeFlags.Visible;
+        LinkSiblings(root, descGroup, hiddenChild, visibleFooter);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 40;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(0, reflow.Apply(addon, descText, originalDescHeight: 40, fittedDescHeight: 40, screenHeight: 1080));
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal(120f, visibleFooter->Y);
+    }
+
+    [Fact]
+    public void ReapplyIfReset_RecomputesReflowWhenGameMovesFooterToNewOverlappingPosition()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        var footer = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        LinkSiblings(root, descGroup, footer);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.Equal(144f, footer->Y);
+        Assert.True(reflow.HasActiveReflow);
+
+        // Simulate FFXIV running a late layout pass that moves footer->Y to 95 (neither 120 nor 144) and root->Height to 190.
+        footer->Y = 95f;
+        root->Height = 190;
+        reflow.ReapplyIfReset(addon, _ => true);
+
+        Assert.True(reflow.HasActiveReflow);
+        Assert.Equal(124f, footer->Y);
+        Assert.Equal((ushort)219, root->Height);
+
+        reflow.Restore(addon, _ => true);
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal(95f, footer->Y);
+        Assert.Equal((ushort)190, root->Height);
+    }
+
+    [Fact]
+    public void Apply_WalksPrevSiblingChainFromChildNodeLikeLiveFfxivUld()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->NodeId = 1;
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 17, y: 106f, height: 64, parent: root);
+        var footer = AllocResNode(nodeId: 21, y: 174f, height: 20, parent: root);
+
+        var frameComp = Alloc<AtkComponentNode>();
+        frameComp->AtkResNode.NodeId = 30;
+        frameComp->AtkResNode.Type = (NodeType)1001;
+        frameComp->AtkResNode.ParentNode = root;
+        frameComp->AtkResNode.Y = 0f;
+        frameComp->AtkResNode.Height = 200;
+
+        var innerNineGrid = AllocResNode(nodeId: 2, y: 0f, height: 200, parent: null);
+        var component = Alloc<AtkComponentBase>();
+        var compNodeList = (AtkResNode**)NativeMemory.AllocZeroed((nuint)sizeof(AtkResNode*));
+        _allocations.Add((nint)compNodeList);
+        compNodeList[0] = innerNineGrid;
+        component->UldManager.NodeList = compNodeList;
+        component->UldManager.NodeListCount = 1;
+        frameComp->Component = component;
+
+        var bgCollision = AllocResNode(nodeId: 32, y: 0f, height: 200, parent: root);
+
+        // Link root's children strictly backwards via PrevSiblingNode with NextSiblingNode == null,
+        // matching live FFXIV ULD widgets where RootNode->ChildNode is the highest-id child (Node 32).
+        LinkPrevSiblingsOnly(root, bgCollision, (AtkResNode*)frameComp, footer, descGroup);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.NodeId = 19;
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 6f;
+        descText->Height = 84;
+        var innerSibling = AllocResNode(nodeId: 18, y: 66f, height: 14, parent: descGroup);
+        LinkPrevSiblingsOnly(descGroup, innerSibling, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+
+        // 1. Growing (+28px): footer, full-height component/inner NineGrid/collision, inner sibling, and DrawFlags must update.
+        var growDelta = reflow.Apply(addon, descText, originalDescHeight: 56, fittedDescHeight: 84, screenHeight: 1080);
+        Assert.Equal(28, growDelta);
+        Assert.Equal(202f, footer->Y);
+        Assert.Equal(94f, innerSibling->Y);
+        Assert.Equal((ushort)228, root->Height);
+        Assert.Equal((ushort)228, frameComp->AtkResNode.Height);
+        Assert.Equal((ushort)228, innerNineGrid->Height);
+        Assert.Equal((ushort)228, bgCollision->Height);
+        Assert.True((footer->DrawFlags & 1u) != 0);
+        Assert.True((innerNineGrid->DrawFlags & 1u) != 0);
+
+        // 2. Restore returns every node cleanly to pre-reflow dimensions.
+        reflow.Restore(addon, _ => true);
+        Assert.Equal(174f, footer->Y);
+        Assert.Equal(66f, innerSibling->Y);
+        Assert.Equal((ushort)200, root->Height);
+        Assert.Equal((ushort)200, frameComp->AtkResNode.Height);
+        Assert.Equal((ushort)200, innerNineGrid->Height);
+        Assert.Equal((ushort)200, bgCollision->Height);
+
+        // 3. Shrinking (-28px): taller English tooltip -> shorter Chinese description pulls footer and shrinks frame.
+        root->Height = 228;
+        descGroup->Height = 104;
+        footer->Y = 216f;
+        frameComp->AtkResNode.Height = 228;
+        innerNineGrid->Height = 228;
+        bgCollision->Height = 228;
+        descText->Height = 70;
+
+        var shrinkDelta = reflow.Apply(addon, descText, originalDescHeight: 98, fittedDescHeight: 70, screenHeight: 1080);
+        Assert.Equal(-28, shrinkDelta);
+        Assert.Equal(188f, footer->Y);
+        Assert.Equal((ushort)200, root->Height);
+        Assert.Equal((ushort)200, frameComp->AtkResNode.Height);
+        Assert.Equal((ushort)200, innerNineGrid->Height);
+        Assert.Equal((ushort)200, bgCollision->Height);
+    }
+
+    private static void LinkPrevSiblingsOnly(AtkResNode* parent, params AtkResNode*[] childrenFromHead)
+    {
+        if (childrenFromHead.Length == 0)
+            return;
+
+        parent->ChildNode = childrenFromHead[0];
+        for (var i = 0; i < childrenFromHead.Length; i++)
+        {
+            childrenFromHead[i]->ParentNode = parent;
+            childrenFromHead[i]->NextSiblingNode = null;
+            childrenFromHead[i]->PrevSiblingNode = i + 1 < childrenFromHead.Length ? childrenFromHead[i + 1] : null;
+        }
+    }
+
     private AtkResNode* AllocResNode(uint nodeId, float y, ushort height, AtkResNode* parent)
     {
         var node = Alloc<AtkResNode>();
