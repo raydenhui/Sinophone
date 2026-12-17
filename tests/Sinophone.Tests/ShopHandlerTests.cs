@@ -1,0 +1,664 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Text.ReadOnly;
+using Sinophone.Data;
+using Sinophone.Display;
+using Sinophone.Handlers;
+using Sinophone.Native;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Tests;
+
+/// <summary>
+/// Unit and allocated unmanaged ATK-node tests for <see cref="ShopTextPolicy"/> and
+/// <see cref="ShopHandler"/> across all five shop and glamour-crystallize addons (<c>Shop</c>,
+/// <c>InclusionShop</c>, <c>ShopExchangeCurrency</c>, <c>ShopExchangeItem</c>, and
+/// <c>MiragePrismPrismBoxCrystallize</c>).
+/// </summary>
+public sealed unsafe class ShopHandlerTests : IDisposable
+{
+    private readonly List<nint> _allocations = [];
+    private readonly Dictionary<nint, byte[]> _nodeBuffers = [];
+    private int _setTextCalls;
+    private int _resizeCalls;
+
+    public void Dispose()
+    {
+        foreach (var ptr in _allocations)
+            NativeMemory.Free((void*)ptr);
+        _allocations.Clear();
+    }
+
+    [Fact]
+    public void RequiresPostDrawRestore_IsTrueForAllFiveShopAndCrystallizeAddons()
+    {
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.ShopAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.InclusionShopAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.ShopExchangeCurrencyAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.ShopExchangeItemAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
+
+        Assert.False(ShopTextPolicy.RequiresPostDrawRestore("ItemDetail"));
+        Assert.False(ShopTextPolicy.RequiresPostDrawRestore("AreaMap"));
+    }
+
+    [Theory]
+    [InlineData("Hi-Potion \uE03C", "", "Hi-Potion", " \uE03C", true)]
+    [InlineData("Hi-Potion\uE03C", "", "Hi-Potion", "\uE03C", true)]
+    [InlineData("Rarefied Ra'Kaznar Ore \uE03D", "", "Rarefied Ra'Kaznar Ore", " \uE03D", true)]
+    [InlineData("Hi-Potion x99", "", "Hi-Potion", " x99", false)]
+    [InlineData("Hi-Potion × 5", "", "Hi-Potion", " × 5", false)]
+    [InlineData("Hi-Potion x1,000", "", "Hi-Potion", " x1,000", false)]
+    [InlineData("Hi-Potion (3)", "", "Hi-Potion", " (3)", false)]
+    [InlineData("Hi-Potion \uE03C x99", "", "Hi-Potion", " \uE03C x99", true)]
+    [InlineData("Hi-Potion \uE03C (3)", "", "Hi-Potion", " \uE03C (3)", true)]
+    [InlineData("\uE0BE Hi-Potion \uE03C", "\uE0BE ", "Hi-Potion", " \uE03C", true)]
+    [InlineData("• Hi-Potion (12)", "• ", "Hi-Potion", " (12)", false)]
+    [InlineData("Grade 8 Tincture (HQ)", "", "Grade 8 Tincture (HQ)", "", false)]
+    public void SplitItemAffixes_PreservesHqCollectibleStackAndCountSuffixesWithExactRoundTrip(
+        string input,
+        string expectedPrefix,
+        string expectedCore,
+        string expectedSuffix,
+        bool expectedHasDecor)
+    {
+        var (prefix, core, suffix, hasDecor) = ShopTextPolicy.SplitItemAffixes(input);
+        Assert.Equal(expectedPrefix, prefix);
+        Assert.Equal(expectedCore, core);
+        Assert.Equal(expectedSuffix, suffix);
+        Assert.Equal(expectedHasDecor, hasDecor);
+        Assert.Equal(input, prefix + core + suffix);
+    }
+
+    [Fact]
+    public void TryTranslateSeString_PreservesMacrosHqGlyphsIndependentGatingAndBilingualFormatting()
+    {
+        var lookup = CreateSampleShopLookup();
+
+        // 1. SeString color/icon macro + HQ \uE03C + ShowEnglish=true.
+        byte[] colorMacro = [0x02, 0x13, 0x02, 0xEC, 0x03];
+        var rawHq = colorMacro.Concat(Encoding.UTF8.GetBytes("Hi-Potion \uE03C")).ToArray();
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            rawHq,
+            lookup,
+            itemOverrides: null,
+            shopOverrides: null,
+            translateItems: true,
+            translateShops: false,
+            showItemEnglish: true,
+            fitCoreWithSuffix: null,
+            out _,
+            out var hqOut,
+            out var hqMulti));
+        Assert.False(hqMulti);
+        Assert.True(hqOut.AsSpan(0, colorMacro.Length).SequenceEqual(colorMacro));
+        Assert.Equal(
+            "高級恢復藥 (Hi-Potion) \uE03C",
+            new ReadOnlySeStringSpan(hqOut.AsSpan(0, hqOut.Length - 1)).ExtractText());
+
+        // 2. Narrow column truncation preserves trailing HQ \uE03C instead of clipping it off!
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Hi-Potion \uE03C"),
+            lookup,
+            itemOverrides: null,
+            shopOverrides: null,
+            translateItems: true,
+            translateShops: false,
+            showItemEnglish: true,
+            fitCoreWithSuffix: (head, suffix, _) =>
+            {
+                var fitted = TextFitter.TruncateToFit(head, 80, s => s.Length * 12);
+                return string.Concat(fitted, suffix);
+            },
+            out _,
+            out var narrowOut,
+            out _));
+        Assert.Equal("高級恢復藥 \uE03C", Encoding.UTF8.GetString(narrowOut, 0, narrowOut.Length - 1));
+
+        // 3. Independent gating: Shops only translates headers/categories (never items, never bilingual).
+        Assert.False(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Hi-Potion \uE03C"),
+            lookup,
+            itemOverrides: null,
+            shopOverrides: null,
+            translateItems: false,
+            translateShops: true,
+            showItemEnglish: true,
+            fitCoreWithSuffix: null,
+            out _,
+            out _,
+            out _));
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Purchase Weapons"),
+            lookup,
+            itemOverrides: null,
+            shopOverrides: null,
+            translateItems: false,
+            translateShops: true,
+            showItemEnglish: true,
+            fitCoreWithSuffix: null,
+            out _,
+            out var shopOnlyOut,
+            out _));
+        Assert.Equal("購買武器", Encoding.UTF8.GetString(shopOnlyOut, 0, shopOnlyOut.Length - 1));
+
+        // 4. Independent gating: Items only does not translate shop titles.
+        Assert.False(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Purchase Weapons"),
+            lookup,
+            itemOverrides: null,
+            shopOverrides: null,
+            translateItems: true,
+            translateShops: false,
+            showItemEnglish: false,
+            fitCoreWithSuffix: null,
+            out _,
+            out _,
+            out _));
+
+        // 5. Numeric gil prices / quantities are never touched.
+        Assert.False(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("1,250"),
+            lookup,
+            itemOverrides: null,
+            shopOverrides: null,
+            translateItems: true,
+            translateShops: true,
+            showItemEnglish: false,
+            fitCoreWithSuffix: null,
+            out _,
+            out _,
+            out _));
+    }
+
+    [Fact]
+    public void Shop_AllocatedAtkNodes_SwapsPreDrawRestoresExactHqPostDrawKeepsStableSignatureAndLeavesEnglishOnRefresh()
+    {
+        var lookup = CreateSampleShopLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AddonShop>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 420;
+        addon->AtkUnitBase.RootNode = root;
+        addon->AtkUnitBase.IsVisible = true;
+
+        var shopTitleNode = AllocTextNode("Purchase Weapons", width: 220, height: 22, parent: root);
+        var gilPriceNode = AllocTextNode("1,250", width: 80, height: 20, parent: root);
+        root->ChildNode = (AtkResNode*)shopTitleNode;
+        shopTitleNode->AtkResNode.NextSiblingNode = (AtkResNode*)gilPriceNode;
+
+        var buyItem0 = AllocTextNode("Hi-Potion \uE03C", width: 220, height: 22, parent: root);
+        var buyItem1 = AllocTextNode("Rarefied Ra'Kaznar Ore \uE03D x5", width: 240, height: 22, parent: root);
+        var buybackItem0 = AllocTextNode("Aetherial Sword (3)", width: 220, height: 22, parent: root);
+
+        addon->BuyList = AllocComponentList([buyItem0, buyItem1]);
+        addon->BuybackList = AllocComponentList([buybackItem0]);
+
+        var itemOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Aetherial Sword"] = "以太長劍",
+        };
+
+        // 1. Capture English signature BEFORE swap (matches live TranslateAddon ordering).
+        var englishSig = ShopHandler.ComputeShopAddonSignature(addon);
+
+        var swapped = ShopHandler.TranslateAddonCore(
+            swapper,
+            ShopTextPolicy.ShopAddon,
+            &addon->AtkUnitBase,
+            lookup,
+            translateItems: true,
+            translateShops: true,
+            showItemEnglish: false,
+            itemOverrides: itemOverrides);
+
+        Assert.True(swapped);
+        Assert.Equal("購買武器", ReadNodeText(shopTitleNode));
+        Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(buyItem0));
+        Assert.Equal("收藏用拉札罕礦 \uE03D x5", ReadNodeText(buyItem1));
+        Assert.Equal("以太長劍 (3)", ReadNodeText(buybackItem0));
+        Assert.Equal("1,250", ReadNodeText(gilPriceNode));
+        Assert.NotEqual(englishSig, ShopHandler.ComputeShopAddonSignature(addon));
+
+        var resizeCallsAfterInitial = _resizeCalls;
+
+        // 2. PostDraw MUST restore exact English + \uE03C / \uE03D bytes and match pre-swap signature.
+        swapper.RestoreAfterDraw(ShopTextPolicy.ShopAddon, &addon->AtkUnitBase);
+        Assert.Equal("Purchase Weapons", ReadNodeText(shopTitleNode));
+        Assert.Equal("Hi-Potion \uE03C", ReadNodeText(buyItem0));
+        Assert.Equal("Rarefied Ra'Kaznar Ore \uE03D x5", ReadNodeText(buyItem1));
+        Assert.Equal("Aetherial Sword (3)", ReadNodeText(buybackItem0));
+        Assert.Equal((ushort)220, buyItem0->Width);
+        Assert.Equal(englishSig, ShopHandler.ComputeShopAddonSignature(addon));
+
+        // 3. Steady frames: PreDraw -> PostDraw -> PreDraw stays signature-stable with ZERO rescan & ZERO ResizeNode calls.
+        for (var frame = 0; frame < 3; frame++)
+        {
+            Assert.Equal(englishSig, ShopHandler.ComputeShopAddonSignature(addon));
+            Assert.False(swapper.IsDirty(ShopTextPolicy.ShopAddon));
+            Assert.False(swapper.ApplyForDraw(ShopTextPolicy.ShopAddon, &addon->AtkUnitBase));
+            Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(buyItem0));
+            Assert.Equal("購買武器", ReadNodeText(shopTitleNode));
+
+            swapper.RestoreAfterDraw(ShopTextPolicy.ShopAddon, &addon->AtkUnitBase);
+            Assert.Equal("Hi-Potion \uE03C", ReadNodeText(buyItem0));
+            Assert.Equal("Purchase Weapons", ReadNodeText(shopTitleNode));
+        }
+
+        Assert.Equal(resizeCallsAfterInitial, _resizeCalls);
+
+        // Scrolling BuyList invalidates the signature so the next PreDraw rescans.
+        addon->BuyList->ScrollOffset = 3;
+        Assert.NotEqual(englishSig, ShopHandler.ComputeShopAddonSignature(addon));
+        addon->BuyList->ScrollOffset = 0;
+        Assert.Equal(englishSig, ShopHandler.ComputeShopAddonSignature(addon));
+
+        // 4. Refresh() MUST leave English intact (never translate between frames).
+        swapper.ApplyForDraw(ShopTextPolicy.ShopAddon, &addon->AtkUnitBase);
+        Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(buyItem0));
+
+        Assert.False(ShopHandler.RefreshAddonCore(swapper, ShopTextPolicy.ShopAddon, &addon->AtkUnitBase));
+        Assert.True(swapper.IsDirty(ShopTextPolicy.ShopAddon));
+        Assert.Equal("Purchase Weapons", ReadNodeText(shopTitleNode));
+        Assert.Equal("Hi-Potion \uE03C", ReadNodeText(buyItem0));
+        Assert.Equal("Rarefied Ra'Kaznar Ore \uE03D x5", ReadNodeText(buyItem1));
+    }
+
+    [Fact]
+    public void InclusionShop_AllocatedAtkNodes_RespectsIndependentGatingPreservesHqAndRestoresOnPostDraw()
+    {
+        var lookup = CreateSampleShopLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AddonInclusionShop>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 420;
+        addon->AtkUnitBase.RootNode = root;
+        addon->AtkUnitBase.IsVisible = true;
+
+        var categoryNode = AllocTextNode("Crafters' Scrip Exchange", width: 220, height: 22, parent: root);
+        var itemNode = AllocTextNode("Hi-Potion \uE03C", width: 130, height: 22, parent: root);
+        var currencyNode = AllocTextNode("Allagan Tomestone of Aesthetics", width: 260, height: 20, parent: root);
+        root->ChildNode = (AtkResNode*)categoryNode;
+        categoryNode->AtkResNode.NextSiblingNode = (AtkResNode*)itemNode;
+        itemNode->AtkResNode.NextSiblingNode = (AtkResNode*)currencyNode;
+
+        var englishSig = ShopHandler.ComputeInclusionShopAddonSignature(addon);
+
+        // Both Items (ShowEnglish=true) and Shops enabled; narrow column keeps \uE03C while dropping English.
+        Assert.True(ShopHandler.TranslateAddonCore(
+            swapper,
+            ShopTextPolicy.InclusionShopAddon,
+            &addon->AtkUnitBase,
+            lookup,
+            translateItems: true,
+            translateShops: true,
+            showItemEnglish: true));
+        Assert.Equal("能工巧匠票據交易", ReadNodeText(categoryNode));
+        Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(itemNode));
+        Assert.Contains("亞拉戈美學神典石", ReadNodeText(currencyNode));
+
+        var resizeAfterInitial = _resizeCalls;
+        swapper.RestoreAfterDraw(ShopTextPolicy.InclusionShopAddon, &addon->AtkUnitBase);
+        Assert.Equal("Crafters' Scrip Exchange", ReadNodeText(categoryNode));
+        Assert.Equal("Hi-Potion \uE03C", ReadNodeText(itemNode));
+        Assert.Equal("Allagan Tomestone of Aesthetics", ReadNodeText(currencyNode));
+        Assert.Equal(englishSig, ShopHandler.ComputeInclusionShopAddonSignature(addon));
+
+        Assert.False(swapper.ApplyForDraw(ShopTextPolicy.InclusionShopAddon, &addon->AtkUnitBase));
+        Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(itemNode));
+        Assert.Equal(resizeAfterInitial, _resizeCalls);
+
+        Assert.False(ShopHandler.RefreshAddonCore(swapper, ShopTextPolicy.InclusionShopAddon, &addon->AtkUnitBase));
+        Assert.Equal("Hi-Potion \uE03C", ReadNodeText(itemNode));
+        Assert.Equal("Crafters' Scrip Exchange", ReadNodeText(categoryNode));
+    }
+
+    [Fact]
+    public void ShopExchangeCurrencyAndShopExchangeItem_AllocatedAtkNodes_TranslateDynamicallyRestorePostDrawAndKeepStableSignature()
+    {
+        var lookup = CreateSampleShopLookup();
+        var swapper = CreateSwapper();
+
+        foreach (var addonName in new[] { ShopTextPolicy.ShopExchangeCurrencyAddon, ShopTextPolicy.ShopExchangeItemAddon })
+        {
+            var addon = Alloc<AtkUnitBase>();
+            var root = Alloc<AtkResNode>();
+            root->Width = 420;
+            addon->RootNode = root;
+            addon->IsVisible = true;
+
+            var headerNode = AllocTextNode("Allagan Tomestone Exchange", width: 240, height: 22, parent: root);
+            var rewardNode = AllocTextNode("Hi-Potion \uE03C x99", width: 240, height: 22, parent: root);
+            var costNode = AllocTextNode("Allagan Tomestone of Aesthetics", width: 260, height: 20, parent: root);
+            var priceNode = AllocTextNode("450", width: 60, height: 20, parent: root);
+
+            root->ChildNode = (AtkResNode*)headerNode;
+            headerNode->AtkResNode.NextSiblingNode = (AtkResNode*)rewardNode;
+            rewardNode->AtkResNode.NextSiblingNode = (AtkResNode*)costNode;
+            costNode->AtkResNode.NextSiblingNode = (AtkResNode*)priceNode;
+
+            var englishSig = ShopHandler.ComputeGenericAddonSignature(addon);
+
+            Assert.True(ShopHandler.TranslateAddonCore(
+                swapper,
+                addonName,
+                addon,
+                lookup,
+                translateItems: true,
+                translateShops: true,
+                showItemEnglish: false));
+            Assert.Equal("亞拉戈神典石交換", ReadNodeText(headerNode));
+            Assert.Equal("高級恢復藥 \uE03C x99", ReadNodeText(rewardNode));
+            Assert.Equal("亞拉戈美學神典石", ReadNodeText(costNode));
+            Assert.Equal("450", ReadNodeText(priceNode));
+
+            var resizeAfterInitial = _resizeCalls;
+
+            swapper.RestoreAfterDraw(addonName, addon);
+            Assert.Equal("Allagan Tomestone Exchange", ReadNodeText(headerNode));
+            Assert.Equal("Hi-Potion \uE03C x99", ReadNodeText(rewardNode));
+            Assert.Equal("Allagan Tomestone of Aesthetics", ReadNodeText(costNode));
+            Assert.Equal(englishSig, ShopHandler.ComputeGenericAddonSignature(addon));
+
+            // Subsequent frame re-applies via ApplyForDraw with zero rescan & zero ResizeNode.
+            Assert.False(swapper.IsDirty(addonName));
+            Assert.False(swapper.ApplyForDraw(addonName, addon));
+            Assert.Equal("高級恢復藥 \uE03C x99", ReadNodeText(rewardNode));
+            Assert.Equal(resizeAfterInitial, _resizeCalls);
+
+            // Refresh leaves exact English intact.
+            Assert.False(ShopHandler.RefreshAddonCore(swapper, addonName, addon));
+            Assert.Equal("Hi-Potion \uE03C x99", ReadNodeText(rewardNode));
+            Assert.Equal("Allagan Tomestone Exchange", ReadNodeText(headerNode));
+        }
+    }
+
+    [Fact]
+    public void MiragePrismPrismBoxCrystallize_AllocatedAtkNodes_TranslatesItemsOnlyPreservesHqAndRestoresPostDraw()
+    {
+        var lookup = CreateSampleShopLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AddonMiragePrismPrismBoxCrystallize>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 420;
+        addon->AtkUnitBase.RootNode = root;
+        addon->AtkUnitBase.IsVisible = true;
+
+        // Even if a shop title string appears in the addon, MiragePrismPrismBoxCrystallize must NEVER translate Shops.
+        var nonShopLabel = AllocTextNode("Purchase Weapons", width: 220, height: 22, parent: root);
+        root->ChildNode = (AtkResNode*)nonShopLabel;
+
+        var row0 = AllocTextNode("Hi-Potion \uE03C", width: 260, height: 22, parent: root);
+        var row1 = AllocTextNode("Aetherial Sword", width: 260, height: 22, parent: root);
+        var treeList = Alloc<AtkComponentTreeList>();
+        PopulateComponentList(&treeList->AtkComponentList, [row0, row1]);
+        addon->ItemTreeList = treeList;
+
+        var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Aetherial Sword"] = "以太長劍",
+        };
+
+        var englishSig = ShopHandler.ComputeCrystallizeAddonSignature(addon);
+
+        Assert.True(ShopHandler.TranslateAddonCore(
+            swapper,
+            ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon,
+            &addon->AtkUnitBase,
+            lookup,
+            translateItems: true,
+            translateShops: true,
+            showItemEnglish: true,
+            itemOverrides: overrides));
+        Assert.Equal("Purchase Weapons", ReadNodeText(nonShopLabel));
+        Assert.Equal("高級恢復藥 (Hi-Potion) \uE03C", ReadNodeText(row0));
+        Assert.Equal("以太長劍 (Aetherial Sword)", ReadNodeText(row1));
+
+        var resizeAfterInitial = _resizeCalls;
+
+        // PostDraw restores exact original English + \uE03C for PandorasBox (DisableKnownGlam) & PennyPincher.
+        swapper.RestoreAfterDraw(ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, &addon->AtkUnitBase);
+        Assert.Equal("Hi-Potion \uE03C", ReadNodeText(row0));
+        Assert.Equal("Aetherial Sword", ReadNodeText(row1));
+        Assert.Equal(englishSig, ShopHandler.ComputeCrystallizeAddonSignature(addon));
+
+        Assert.False(swapper.ApplyForDraw(ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, &addon->AtkUnitBase));
+        Assert.Equal("高級恢復藥 (Hi-Potion) \uE03C", ReadNodeText(row0));
+        Assert.Equal(resizeAfterInitial, _resizeCalls);
+
+        swapper.RestoreAfterDraw(ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, &addon->AtkUnitBase);
+        Assert.Equal("Hi-Potion \uE03C", ReadNodeText(row0));
+
+        // Scroll invalidates signature.
+        treeList->AtkComponentList.ScrollOffset = 4;
+        Assert.NotEqual(englishSig, ShopHandler.ComputeCrystallizeAddonSignature(addon));
+        treeList->AtkComponentList.ScrollOffset = 0;
+        Assert.Equal(englishSig, ShopHandler.ComputeCrystallizeAddonSignature(addon));
+
+        // Refresh clears and leaves English intact.
+        Assert.False(ShopHandler.RefreshAddonCore(swapper, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, &addon->AtkUnitBase));
+        Assert.True(swapper.IsDirty(ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
+        Assert.Equal("Hi-Potion \uE03C", ReadNodeText(row0));
+        Assert.Equal("Aetherial Sword", ReadNodeText(row1));
+    }
+
+    private static ShopLookup CreateSampleShopLookup()
+    {
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Item"] = new()
+            {
+                [4552u] = [Encoding.UTF8.GetBytes("高級恢復藥"), [], [], Encoding.UTF8.GetBytes("高級恢復藥")],
+                [4553u] = [Encoding.UTF8.GetBytes("收藏用拉札罕礦"), [], [], Encoding.UTF8.GetBytes("收藏用拉札罕礦")],
+                [4554u] = [Encoding.UTF8.GetBytes("亞拉戈美學神典石"), [], [], Encoding.UTF8.GetBytes("亞拉戈美學神典石")],
+            },
+            ["GilShop"] = new()
+            {
+                [262_145u] = [Encoding.UTF8.GetBytes("購買武器")],
+            },
+            ["SpecialShop"] = new()
+            {
+                [176_9473u] = [Encoding.UTF8.GetBytes("亞拉戈神典石交換")],
+            },
+            ["InclusionShopCategory"] = new()
+            {
+                [20u] = [Encoding.UTF8.GetBytes("能工巧匠票據交易")],
+            },
+        };
+
+        return ShopLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishItems:
+            [
+                (4552u, "Hi-Potion", ""),
+                (4553u, "Rarefied Ra'Kaznar Ore", ""),
+                (4554u, "Allagan Tomestone of Aesthetics", ""),
+            ],
+            englishShopSheets: new Dictionary<string, IReadOnlyList<(uint Id, string Text)>>(StringComparer.Ordinal)
+            {
+                ["GilShop"] = [(262_145u, "Purchase Weapons")],
+                ["SpecialShop"] = [(176_9473u, "Allagan Tomestone Exchange")],
+                ["InclusionShopCategory"] = [(20u, "Crafters' Scrip Exchange")],
+            });
+    }
+
+    private AtkComponentList* AllocComponentList(AtkTextNode*[] nodes)
+    {
+        var list = Alloc<AtkComponentList>();
+        PopulateComponentList(list, nodes);
+        return list;
+    }
+
+    private void PopulateComponentList(AtkComponentList* list, AtkTextNode*[] nodes)
+    {
+        var items = AllocArray<AtkComponentList.ListItem>(nodes.Length);
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            var renderer = Alloc<AtkComponentListItemRenderer>();
+            renderer->ButtonTextNode = nodes[i];
+            items[i].AtkComponentListItemRenderer = renderer;
+        }
+
+        list->ItemRendererList = items;
+        list->ListLength = nodes.Length;
+        list->AllocatedItemRendererListLength = nodes.Length;
+    }
+
+    private DrawNodeSwapper CreateSwapper()
+        => new(new DrawNodeOperations(
+            SetNodeText,
+            ResizeNode,
+            MeasureNode,
+            (_, text) => ((ushort)Math.Min(360, Math.Max(16, text.Length * 8)), (ushort)20)));
+
+    private void SetNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    {
+        _setTextCalls++;
+        WriteRawNodeText(node, utf8NullTerminated);
+    }
+
+    private void ResizeNode(AtkTextNode* node)
+    {
+        _resizeCalls++;
+        var buf = _nodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+        var len = Math.Max(1, buf.Length - 1);
+        var width = node->Width > 0 ? node->Width : (ushort)200;
+        node->Height = (node->TextFlags & TextFlags.MultiLine) != 0
+            ? (ushort)Math.Min(64, Math.Max(20, (len / 24 + 1) * 16))
+            : (ushort)20;
+        node->Width = width;
+    }
+
+    private void MeasureNode(AtkTextNode* node, out ushort width, out ushort height)
+    {
+        var buf = _nodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+        width = (ushort)Math.Min(320, Math.Max(16, (buf.Length - 1) * 6));
+        height = 20;
+    }
+
+    private AtkTextNode* AllocTextNode(
+        string initialText,
+        ushort width,
+        ushort height,
+        AtkResNode* parent = null,
+        TextFlags flags = TextFlags.None)
+    {
+        var node = Alloc<AtkTextNode>();
+        node->AtkResNode.Type = NodeType.Text;
+        node->AtkResNode.NodeFlags = NodeFlags.Visible;
+        node->AtkResNode.ParentNode = parent;
+        node->Width = width;
+        node->Height = height;
+        node->FontSize = 12;
+        node->LineSpacing = 14;
+        node->TextFlags = flags;
+        WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(initialText));
+        return node;
+    }
+
+    private void WriteRawNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    {
+        var copy = new byte[utf8NullTerminated.Length];
+        Buffer.BlockCopy(utf8NullTerminated, 0, copy, 0, utf8NullTerminated.Length);
+        var ptr = (byte*)NativeMemory.Alloc((nuint)copy.Length);
+        _allocations.Add((nint)ptr);
+        Marshal.Copy(copy, 0, (nint)ptr, copy.Length);
+
+        node->NodeText.StringPtr = ptr;
+        node->NodeText.BufSize = copy.Length;
+        node->NodeText.BufUsed = copy.Length;
+        node->NodeText.StringLength = copy.Length - 1;
+        node->NodeText.IsEmpty = copy.Length <= 1;
+        _nodeBuffers[(nint)node] = copy;
+    }
+
+    private static string ReadNodeText(AtkTextNode* node)
+        => Encoding.UTF8.GetString(node->NodeText.AsSpan());
+
+    private T* Alloc<T>() where T : unmanaged
+    {
+        var ptr = (T*)NativeMemory.AllocZeroed((nuint)sizeof(T));
+        _allocations.Add((nint)ptr);
+        return ptr;
+    }
+
+    private T* AllocArray<T>(int count) where T : unmanaged
+    {
+        var ptr = (T*)NativeMemory.AllocZeroed((nuint)(sizeof(T) * count));
+        _allocations.Add((nint)ptr);
+        return ptr;
+    }
+}
+
+[Collection("NativeUiRuntime")]
+public sealed class ShopHandlerGatingTests : IDisposable
+{
+    private readonly bool _wasServing = NativeUiRuntime.Serving;
+
+    public void Dispose()
+    {
+        NativeUiRuntime.Serving = _wasServing;
+        NativeUiRuntime.SetServed(null);
+    }
+
+    [Fact]
+    public void GatingAndAddonEnablement_RespectIndependentModesAndNativePageClaims()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        config.ItemNameSettings.Mode = DisplayMode.Off;
+        config.ShopSettings.Mode = DisplayMode.Off;
+
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+
+        Assert.False(ShopTextPolicy.IsAnyShopSurfaceInGameText(config));
+        Assert.False(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopAddon));
+        Assert.False(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
+
+        // Shops only -> enables the 4 vendor addons, leaves MiragePrismPrismBoxCrystallize off.
+        config.ShopSettings.Mode = DisplayMode.InGameText;
+        Assert.False(ShopTextPolicy.IsItemNameInGameText(config));
+        Assert.True(ShopTextPolicy.IsShopInGameText(config));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.InclusionShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopExchangeCurrencyAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopExchangeItemAddon));
+        Assert.False(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
+
+        // Items only -> enables all 5 addons including MiragePrismPrismBoxCrystallize.
+        config.ShopSettings.Mode = DisplayMode.Off;
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        Assert.True(ShopTextPolicy.IsItemNameInGameText(config));
+        Assert.False(ShopTextPolicy.IsShopInGameText(config));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
+
+        // When NativePage actively serves Shops, Shops yields while Items stays active.
+        config.ShopSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Shops]);
+        Assert.False(ShopTextPolicy.IsShopInGameText(config));
+        Assert.True(ShopTextPolicy.IsItemNameInGameText(config));
+
+        // PageAllSheets serving claims both Items and Shops even if modes are InGameText.
+        config.ShopSettings.Mode = DisplayMode.InGameText;
+        config.PageAllSheets = true;
+        NativeUiRuntime.SetServed([NativeComponent.Items, NativeComponent.Shops]);
+        Assert.False(ShopTextPolicy.IsItemNameInGameText(config));
+        Assert.False(ShopTextPolicy.IsShopInGameText(config));
+        Assert.False(ShopTextPolicy.IsAnyShopSurfaceInGameText(config));
+
+        // Global Enabled = false disables everything.
+        config.PageAllSheets = false;
+        NativeUiRuntime.Serving = false;
+        config.Enabled = false;
+        Assert.False(ShopTextPolicy.IsAnyShopSurfaceInGameText(config));
+    }
+}

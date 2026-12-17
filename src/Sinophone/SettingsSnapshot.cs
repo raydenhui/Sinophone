@@ -108,6 +108,14 @@ internal readonly record struct SettingsSnapshot(
                           || items.ShowEnglish != previousItems.ShowEnglish
                           || itemDescriptions.Mode != previousItemDescriptions.Mode;
 
+        var shops = Surface(TranslationSurface.Shops);
+        var previousShops = previous.Surface(TranslationSurface.Shops);
+        var shopRefresh = storeReload
+                          || Enabled != previous.Enabled
+                          || shops.Mode != previousShops.Mode
+                          || items.Mode != previousItems.Mode
+                          || items.ShowEnglish != previousItems.ShowEnglish;
+
         var actions = Surface(TranslationSurface.Actions);
         var previousActions = previous.Surface(TranslationSurface.Actions);
         var actionDescriptions = Surface(TranslationSurface.ActionDescriptions);
@@ -170,6 +178,7 @@ internal readonly record struct SettingsSnapshot(
             TargetNameEnglishChanged: targetNameEnglishChanged,
             TargetRefresh: targetRefresh,
             ItemRefresh: itemRefresh,
+            ShopRefresh: shopRefresh,
             ActionsRefresh: actionsRefresh,
             MapRefresh: mapRefresh,
             QuestRefresh: questRefresh,
@@ -243,6 +252,7 @@ internal readonly record struct SettingsChanges(
     bool TargetNameEnglishChanged,
     bool TargetRefresh,
     bool ItemRefresh,
+    bool ShopRefresh,
     bool ActionsRefresh,
     bool MapRefresh,
     bool QuestRefresh,

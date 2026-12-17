@@ -55,6 +55,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly QuestHandler _questHandler;
     private readonly DutyHandler _dutyHandler;
     private readonly TargetHudHandler _targetHudHandler;
+    private readonly ShopHandler _shopHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
@@ -390,6 +391,13 @@ public sealed class Plugin : IDalamudPlugin
             () => _store,
             Log,
             _failures);
+        _shopHandler = new ShopHandler(
+            GameGui,
+            AddonLifecycle,
+            _configuration,
+            () => _store,
+            () => Volatile.Read(ref _surfaceLookup),
+            Log);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.
@@ -689,6 +697,7 @@ public sealed class Plugin : IDalamudPlugin
             _questHandler.Refresh();
             _dutyHandler.Refresh();
             _targetHudHandler.Refresh();
+            _shopHandler.Refresh();
             RefreshNamePlates();
         }
 
@@ -736,6 +745,7 @@ public sealed class Plugin : IDalamudPlugin
                 _placeNameHandler.Refresh();
                 _questHandler.Refresh();
                 _dutyHandler.Refresh();
+                _shopHandler.Refresh();
             }
         }
 
@@ -1099,6 +1109,7 @@ public sealed class Plugin : IDalamudPlugin
         _questHandler.Refresh();
         _dutyHandler.Refresh();
         _targetHudHandler.Refresh();
+        _shopHandler.Refresh();
     }
 
     /// <summary>
@@ -1189,6 +1200,7 @@ public sealed class Plugin : IDalamudPlugin
             _questHandler.Refresh();
             _dutyHandler.Refresh();
             _targetHudHandler.Refresh();
+            _shopHandler.Refresh();
             _talkHandler.RestoreNativeText();
             _overlay.Hide();
         });
@@ -1204,6 +1216,7 @@ public sealed class Plugin : IDalamudPlugin
         _questHandler.Refresh();
         _dutyHandler.Refresh();
         _targetHudHandler.Refresh();
+        _shopHandler.Refresh();
         _talkHandler.RestoreNativeText();
         _overlay.Hide();
     }
@@ -1327,6 +1340,9 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.ItemRefresh)
             _itemNameHandler.Refresh();
 
+        if (changes.ShopRefresh || changes.PluginDisabled)
+            _shopHandler.Refresh();
+
         if (changes.ActionsRefresh || changes.PluginDisabled)
             _actionStatusHandler.Refresh();
 
@@ -1384,6 +1400,7 @@ public sealed class Plugin : IDalamudPlugin
         _questHandler.Dispose();
         _dutyHandler.Dispose();
         _targetHudHandler.Dispose();
+        _shopHandler.Dispose();
         _failures?.Dispose();
         _fontReplacement.Dispose();
         _nativeFontPreview.Dispose();

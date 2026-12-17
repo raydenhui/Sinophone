@@ -1,0 +1,830 @@
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using Sinophone.Display;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Handlers;
+
+/// <summary>
+/// Translates item names, shop titles, tabs, and category headers across <c>Shop</c>,
+/// <c>InclusionShop</c>, <c>ShopExchangeCurrency</c>, <c>ShopExchangeItem</c>, and
+/// <c>MiragePrismPrismBoxCrystallize</c> in compatible-native (<c>InGameText</c>) mode.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <c>Items</c> (with optional bilingual <c>ShowEnglish</c>) and <c>Shops</c> are gated
+/// independently and yield whenever <see cref="NativeUiPolicy.Claims"/> reports Native Page
+/// ownership.
+/// </para>
+/// <para>
+/// All five addons enforce mandatory <c>PostDraw</c> English restoration so plugins such as
+/// ItemVendorLocation, PandorasBox (<c>DisableKnownGlam</c>), AutoRetainer, and PennyPincher
+/// always read original English bytes (including exact HQ <c>\uE03C</c>) between frames.
+/// </para>
+/// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
+public sealed unsafe class ShopHandler : IDisposable
+{
+    private static readonly string[] AddonNames =
+    [
+        ShopTextPolicy.ShopAddon,
+        ShopTextPolicy.InclusionShopAddon,
+        ShopTextPolicy.ShopExchangeCurrencyAddon,
+        ShopTextPolicy.ShopExchangeItemAddon,
+        ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon,
+    ];
+
+    private readonly IGameGui _gameGui;
+    private readonly IAddonLifecycle _addonLifecycle;
+    private readonly Configuration _configuration;
+    private readonly Func<TranslationStore?> _getStore;
+    private readonly Func<NativeSurfaceLookup?> _getLookup;
+    private readonly PluginLog _log;
+    private readonly DrawNodeSwapper _swapper = new();
+    private readonly Dictionary<string, string> _itemOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _shopOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
+
+    private ulong _shopSignature;
+    private ulong _inclusionShopSignature;
+    private ulong _exchangeCurrencySignature;
+    private ulong _exchangeItemSignature;
+    private ulong _crystallizeSignature;
+    private bool _disposed;
+
+    public ShopHandler(
+        IGameGui gameGui,
+        IAddonLifecycle addonLifecycle,
+        Configuration configuration,
+        Func<TranslationStore?> getStore,
+        Func<NativeSurfaceLookup?> getLookup,
+        IPluginLog log)
+    {
+        _gameGui = gameGui;
+        _addonLifecycle = addonLifecycle;
+        _configuration = configuration;
+        _getStore = getStore;
+        _getLookup = getLookup;
+        _log = new PluginLog(log, configuration, LogCategory.Plugin);
+        _onAddonEvent = OnAddonEvent;
+
+        foreach (var addonName in AddonNames)
+        {
+            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
+            if (ShopTextPolicy.RequiresPostDrawRestore(addonName))
+                _addonLifecycle.RegisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
+        }
+    }
+
+    public void Refresh()
+    {
+        if (_disposed)
+            return;
+
+        HookGuard.Run(_log, "Shop native refresh", () =>
+        {
+            ResetAllSignatures();
+
+            if (!ShopTextPolicy.IsAnyShopSurfaceInGameText(_configuration))
+            {
+                _swapper.RestoreAll();
+                return;
+            }
+
+            // All five shop/crystallize addons use mandatory PostDraw restore, so Refresh() ONLY
+            // clears tracked swaps and NEVER leaves Chinese in the addon between frames.
+            foreach (var addonName in AddonNames)
+            {
+                var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+                RefreshAddonCore(_swapper, addonName, liveAddon);
+            }
+        });
+    }
+
+    public void RestoreAll()
+    {
+        if (_disposed)
+            return;
+
+        ResetAllSignatures();
+        _swapper.RestoreAll();
+    }
+
+    /// <summary>
+    /// Refreshes a single shop/crystallize addon. Always clears tracked swaps and leaves original
+    /// English intact (marked dirty for the next <c>PreDraw</c>) because all five addons enforce
+    /// <c>PostDraw</c> restoration.
+    /// </summary>
+    internal static bool RefreshAddonCore(
+        DrawNodeSwapper swapper,
+        string addonName,
+        AtkUnitBase* liveAddon)
+    {
+        swapper.ClearAddon(addonName, liveAddon);
+        return false;
+    }
+
+    private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
+    {
+        if (_disposed)
+            return;
+
+        // Value-tuple + static lambda keeps PreDraw/PostDraw allocation-free.
+        HookGuard.Run(
+            _log,
+            "Shop native",
+            (Self: this, EventType: eventType, Args: args),
+            static state => state.Self.HandleAddonEvent(state.EventType, state.Args));
+    }
+
+    private void HandleAddonEvent(AddonEvent eventType, AddonArgs args)
+    {
+        var addonName = args.AddonName;
+        var liveAddon = args.GetAddonPointer<AtkUnitBase>();
+
+        if (eventType == AddonEvent.PostDraw)
+        {
+            _swapper.RestoreAfterDraw(addonName, liveAddon);
+            return;
+        }
+
+        if (eventType == AddonEvent.PreDraw)
+        {
+            HandlePreDraw(addonName, liveAddon);
+            return;
+        }
+
+        if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
+        {
+            _swapper.ClearAddon(addonName, liveAddon);
+            ResetSignature(addonName);
+            return;
+        }
+
+        if (eventType == AddonEvent.PreFinalize)
+        {
+            _swapper.DropAddon(addonName);
+            ResetSignature(addonName);
+            return;
+        }
+
+        _swapper.MarkDirty(addonName);
+    }
+
+    private void HandlePreDraw(string addonName, AtkUnitBase* liveAddon)
+    {
+        if (liveAddon is null)
+            liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+
+        if (!ShopTextPolicy.IsAddonEnabled(_configuration, addonName))
+        {
+            if (_swapper.HasEntries(addonName))
+                _swapper.ClearAddon(addonName, liveAddon);
+            ResetSignature(addonName);
+            return;
+        }
+
+        if (liveAddon is null || !liveAddon->IsVisible)
+            return;
+
+        // Nodes hold their restored English bytes here (PostDraw ran on the prior frame), so
+        // comparing against the pre-swap English signature detects scrolls/tab switches cleanly.
+        var sig = ComputeLiveSignature(addonName, liveAddon);
+        if (sig != GetSignature(addonName))
+        {
+            SetSignature(addonName, sig);
+            _swapper.MarkDirty(addonName);
+        }
+
+        var changedByGame = _swapper.ApplyForDraw(addonName, liveAddon);
+        if (changedByGame
+            || _swapper.IsDirty(addonName)
+            || _swapper.ShouldRetryEmptyScan(addonName, 250))
+        {
+            _swapper.ClearAddon(addonName, liveAddon);
+            TranslateAddon(addonName, liveAddon);
+        }
+    }
+
+    private void TranslateAddon(string addonName, AtkUnitBase* addon)
+    {
+        var lookup = _getLookup();
+        if (lookup is null || addon is null || !addon->IsVisible)
+            return;
+
+        var shopLookup = lookup.Shops;
+        var store = _getStore();
+        var translateItems = ShopTextPolicy.IsItemNameInGameText(_configuration);
+        var translateShops = !string.Equals(addonName, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, StringComparison.Ordinal)
+                             && ShopTextPolicy.IsShopInGameText(_configuration);
+        if (!translateItems && !translateShops)
+        {
+            _swapper.MarkScanned(addonName, clearDirty: true);
+            return;
+        }
+
+        var showItemEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish;
+
+        // Capture the English signature BEFORE TranslateAddonCore swaps nodes to Chinese so the
+        // next PreDraw (after PostDraw restores English) stays on the zero-rescan ApplyForDraw path.
+        SetSignature(addonName, ComputeLiveSignature(addonName, addon));
+
+        _itemOverrides.Clear();
+        _shopOverrides.Clear();
+        PopulateAgentOverrides(addonName, shopLookup, store, translateItems, translateShops);
+
+        TranslateAddonCore(
+            _swapper,
+            addonName,
+            addon,
+            shopLookup,
+            translateItems,
+            translateShops,
+            showItemEnglish,
+            _itemOverrides.Count > 0 ? _itemOverrides : null,
+            _shopOverrides.Count > 0 ? _shopOverrides : null);
+    }
+
+    /// <summary>
+    /// Core node collection, pruning, and translation routine shared by live hooks and allocated
+    /// unmanaged ATK-node tests across all five shop and glamour-crystallize addons.
+    /// </summary>
+    internal static bool TranslateAddonCore(
+        DrawNodeSwapper swapper,
+        string addonName,
+        AtkUnitBase* addon,
+        ShopLookup shopLookup,
+        bool translateItems,
+        bool translateShops,
+        bool showItemEnglish,
+        IReadOnlyDictionary<string, string>? itemOverrides = null,
+        IReadOnlyDictionary<string, string>? shopOverrides = null)
+    {
+        if (addon is null)
+            return false;
+
+        swapper.BindAddon(addonName, addon);
+
+        var nodes = swapper.CollectTextNodes(addon);
+        if (string.Equals(addonName, ShopTextPolicy.ShopAddon, StringComparison.Ordinal))
+        {
+            var shop = (AddonShop*)addon;
+            if (shop->BuyList is not null)
+                AddComponentListRendererNodes(swapper, shop->BuyList);
+            if (shop->BuybackList is not null)
+                AddComponentListRendererNodes(swapper, shop->BuybackList);
+        }
+        else if (string.Equals(addonName, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, StringComparison.Ordinal))
+        {
+            var cryst = (AddonMiragePrismPrismBoxCrystallize*)addon;
+            if (cryst->ItemTreeList is not null)
+                AddComponentListRendererNodes(swapper, &cryst->ItemTreeList->AtkComponentList);
+        }
+
+        swapper.PruneToCollectedNodes(addonName);
+
+        var allowShops = translateShops
+                         && !string.Equals(addonName, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, StringComparison.Ordinal);
+
+        var swappedAny = false;
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            var rawSpan = node->NodeText.AsSpan();
+            if (rawSpan.IsEmpty)
+                continue;
+
+            var maxWidth = swapper.GetColumnMaxWidth(node);
+            Func<string, string, bool, string>? fitCoreWithSuffix = null;
+            if (maxWidth > 0)
+            {
+                fitCoreWithSuffix = (head, suffix, hasDecorIcon) =>
+                {
+                    var totalBudget = hasDecorIcon ? Math.Max(32, maxWidth - 22) : maxWidth;
+                    if (suffix.Length == 0)
+                    {
+                        return TextFitter.TruncateToFit(
+                            head,
+                            totalBudget,
+                            candidate => swapper.MeasureText(node, candidate).Width);
+                    }
+
+                    // Always reserve room for trailing HQ \uE03C / Collectible \uE03D / stack
+                    // suffixes so ellipsis truncation never clips the HQ badge.
+                    var suffixWidth = swapper.MeasureText(node, suffix).Width;
+                    var headBudget = Math.Max(24, totalBudget - suffixWidth);
+                    var fittedHead = TextFitter.TruncateToFit(
+                        head,
+                        headBudget,
+                        candidate => swapper.MeasureText(node, candidate).Width);
+                    return string.Concat(fittedHead, suffix);
+                };
+            }
+
+            if (!ShopTextPolicy.TryTranslateSeString(
+                    rawSpan,
+                    shopLookup,
+                    itemOverrides,
+                    shopOverrides,
+                    translateItems,
+                    allowShops,
+                    showItemEnglish,
+                    fitCoreWithSuffix,
+                    out var displayKey,
+                    out var translatedBytes,
+                    out var isMultiLine))
+            {
+                continue;
+            }
+
+            var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.FitColumnEllipsis;
+            if (swapper.SwapUtf8(addonName, node, displayKey, translatedBytes, fitMode))
+                swappedAny = true;
+        }
+
+        swapper.MarkScanned(addonName, clearDirty: true);
+        return swappedAny;
+    }
+
+    private void PopulateAgentOverrides(
+        string addonName,
+        ShopLookup shopLookup,
+        TranslationStore? store,
+        bool translateItems,
+        bool translateShops)
+    {
+        if (string.Equals(addonName, ShopTextPolicy.ShopAddon, StringComparison.Ordinal))
+        {
+            var agent = AgentShop.Instance();
+            if (agent is null)
+                return;
+
+            if (translateItems)
+            {
+                CollectAgentShopItems(agent->ItemReceiveSpan, shopLookup, store);
+                CollectAgentShopItems(agent->ItemCostSpan, shopLookup, store);
+            }
+
+            if (translateShops && agent->ShopName.HasValue)
+            {
+                var shopName = agent->ShopName.ToString();
+                if (!string.IsNullOrWhiteSpace(shopName)
+                    && shopLookup.TryResolveShopTextByEnglish(shopName, out var cnShop))
+                {
+                    _shopOverrides.TryAdd(ShopLookup.NormalizeKey(shopName), cnShop);
+                }
+            }
+        }
+        else if (string.Equals(addonName, ShopTextPolicy.InclusionShopAddon, StringComparison.Ordinal))
+        {
+            var agent = AgentInclusionShop.Instance();
+            if (agent is null || agent->Data is null || !agent->Data->IsShopReady)
+                return;
+
+            var data = agent->Data;
+            var categories = data->Categories;
+            var catCount = Math.Min((int)data->CategoryCount, categories.Length);
+            for (var c = 0; c < catCount; c++)
+            {
+                ref readonly var category = ref categories[c];
+                if (translateShops && category.InclusionShopRowId != 0)
+                {
+                    var enCat = category.Name.ToString();
+                    if (!string.IsNullOrWhiteSpace(enCat)
+                        && shopLookup.TryResolveShopTextById("InclusionShopCategory", category.InclusionShopRowId, out var cnCat))
+                    {
+                        _shopOverrides.TryAdd(ShopLookup.NormalizeKey(enCat), cnCat);
+                    }
+                }
+
+                if (!translateItems || category.SubCategories is null)
+                    continue;
+
+                var subCount = Math.Min((int)category.SubCategoryCount, 32);
+                for (var s = 0; s < subCount; s++)
+                {
+                    var sub = &category.SubCategories[s];
+                    var items = sub->Items;
+                    var itemCount = Math.Min((int)sub->ItemCount, items.Length);
+                    for (var i = 0; i < itemCount; i++)
+                    {
+                        ref readonly var entry = ref items[i];
+                        AddItemIds(entry.GiveItemId, shopLookup, store);
+                        AddItemIds(entry.CostItemId, shopLookup, store);
+                    }
+                }
+            }
+        }
+        else if (string.Equals(addonName, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, StringComparison.Ordinal))
+        {
+            if (!translateItems)
+                return;
+
+            var agent = AgentMiragePrismPrismBox.Instance();
+            if (agent is null || agent->Data is null)
+                return;
+
+            var data = agent->Data;
+            var items = data->CrystallizeItems;
+            var count = Math.Min((int)data->CrystallizeItemCount, items.Length);
+            for (var i = 0; i < count; i++)
+                AddItemIdOverride(items[i].ItemId, agentEnglishName: null, shopLookup, store);
+        }
+    }
+
+    private void CollectAgentShopItems(
+        Span<AgentShop.ShopItem> items,
+        ShopLookup shopLookup,
+        TranslationStore? store)
+    {
+        var count = Math.Min(items.Length, 512);
+        for (var i = 0; i < count; i++)
+        {
+            ref readonly var item = ref items[i];
+            if (item.ItemId == 0)
+                continue;
+
+            var enName = item.ItemName.ToString();
+            AddItemIdOverride(item.ItemId, enName, shopLookup, store);
+        }
+    }
+
+    private void AddItemIds(
+        Span<uint> ids,
+        ShopLookup shopLookup,
+        TranslationStore? store)
+    {
+        for (var i = 0; i < ids.Length; i++)
+        {
+            if (ids[i] != 0)
+                AddItemIdOverride(ids[i], agentEnglishName: null, shopLookup, store);
+        }
+    }
+
+    private void AddItemIdOverride(
+        uint rawItemId,
+        string? agentEnglishName,
+        ShopLookup shopLookup,
+        TranslationStore? store)
+    {
+        if (rawItemId == 0)
+            return;
+
+        string? cnName = null;
+        string? enName = null;
+
+        if (shopLookup.TryResolveItemById(rawItemId, out var lookupCn, out var lookupEn))
+        {
+            cnName = lookupCn;
+            enName = lookupEn;
+        }
+        else if (store is not null)
+        {
+            var (sheet, baseId) = ShopLookup.NormalizeItemId(rawItemId);
+            if (baseId != 0 && store.TryGetNameById(sheet, baseId, out var storeCn))
+            {
+                cnName = storeCn;
+                if (shopLookup.TryGetEnglishItemName(rawItemId, out var foundEn))
+                    enName = foundEn;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(cnName))
+            return;
+
+        if (!string.IsNullOrWhiteSpace(enName))
+            _itemOverrides.TryAdd(ShopLookup.NormalizeKey(enName), cnName);
+
+        if (!string.IsNullOrWhiteSpace(agentEnglishName))
+        {
+            var (_, core, _, _) = ShopTextPolicy.SplitItemAffixes(agentEnglishName);
+            var key = ShopLookup.NormalizeKey(core.Length > 0 ? core : agentEnglishName);
+            if (key.Length > 0)
+                _itemOverrides.TryAdd(key, cnName);
+        }
+    }
+
+    internal static ulong ComputeShopAddonSignature(AddonShop* shop)
+    {
+        var hash = 14695981039346656037UL;
+        if (shop is null)
+            return hash;
+
+        hash = HashComponentList(hash, shop->BuyList);
+        hash = HashComponentList(hash, shop->BuybackList);
+        return hash;
+    }
+
+    internal static ulong ComputeInclusionShopAddonSignature(AddonInclusionShop* inclusionShop)
+    {
+        var hash = 14695981039346656037UL;
+        if (inclusionShop is null)
+            return hash;
+
+        hash = MixUInt(hash, inclusionShop->AtkUnitBase.AtkValuesCount);
+        hash = HashAddonTextTree(hash, &inclusionShop->AtkUnitBase);
+        return hash;
+    }
+
+    internal static ulong ComputeGenericAddonSignature(AtkUnitBase* addon)
+    {
+        var hash = 14695981039346656037UL;
+        if (addon is null)
+            return hash;
+
+        hash = MixUInt(hash, addon->AtkValuesCount);
+        hash = HashAddonTextTree(hash, addon);
+        return hash;
+    }
+
+    internal static ulong ComputeCrystallizeAddonSignature(AddonMiragePrismPrismBoxCrystallize* cryst)
+    {
+        var hash = 14695981039346656037UL;
+        if (cryst is null)
+            return hash;
+
+        if (cryst->ItemTreeList is not null)
+            hash = HashComponentList(hash, &cryst->ItemTreeList->AtkComponentList);
+        return hash;
+    }
+
+    private static ulong ComputeLiveSignature(string addonName, AtkUnitBase* addon)
+    {
+        if (string.Equals(addonName, ShopTextPolicy.ShopAddon, StringComparison.Ordinal))
+        {
+            var hash = ComputeShopAddonSignature((AddonShop*)addon);
+            var agent = AgentShop.Instance();
+            if (agent is not null)
+            {
+                hash = MixUInt(hash, (uint)agent->ItemReceiveCount);
+                hash = MixUInt(hash, (uint)agent->ItemCostCount);
+                hash = MixUInt(hash, (uint)agent->SelectedItemIndex);
+            }
+
+            return hash;
+        }
+
+        if (string.Equals(addonName, ShopTextPolicy.InclusionShopAddon, StringComparison.Ordinal))
+        {
+            var hash = ComputeInclusionShopAddonSignature((AddonInclusionShop*)addon);
+            var agent = AgentInclusionShop.Instance();
+            if (agent is not null && agent->Data is not null)
+            {
+                var data = agent->Data;
+                hash = MixUInt(hash, data->InclusionShopId);
+                hash = MixUInt(hash, data->SelectedCategoryIndex);
+                hash = MixUInt(hash, data->SelectedSubCategoryIndex);
+                hash = MixUInt(hash, data->SelectedSubCategoryTab);
+                hash = MixUInt(hash, data->VisibleSubCategoryCount);
+                hash = MixUInt(hash, data->CategoryCount);
+                hash = MixUInt(hash, data->Flags);
+            }
+
+            return hash;
+        }
+
+        if (string.Equals(addonName, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, StringComparison.Ordinal))
+        {
+            var hash = ComputeCrystallizeAddonSignature((AddonMiragePrismPrismBoxCrystallize*)addon);
+            var agent = AgentMiragePrismPrismBox.Instance();
+            if (agent is not null && agent->Data is not null)
+            {
+                var data = agent->Data;
+                hash = MixUInt(hash, (uint)data->CrystallizeCategory);
+                hash = MixUInt(hash, data->CrystallizeItemCount);
+                hash = MixUInt(hash, data->CrystallizeTreeRowCount);
+                hash = MixUInt(hash, data->CrystallizeFilterFlags);
+            }
+
+            return hash;
+        }
+
+        return ComputeGenericAddonSignature(addon);
+    }
+
+    private ulong GetSignature(string addonName)
+        => addonName switch
+        {
+            ShopTextPolicy.ShopAddon => _shopSignature,
+            ShopTextPolicy.InclusionShopAddon => _inclusionShopSignature,
+            ShopTextPolicy.ShopExchangeCurrencyAddon => _exchangeCurrencySignature,
+            ShopTextPolicy.ShopExchangeItemAddon => _exchangeItemSignature,
+            ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon => _crystallizeSignature,
+            _ => 0,
+        };
+
+    private void SetSignature(string addonName, ulong value)
+    {
+        switch (addonName)
+        {
+            case ShopTextPolicy.ShopAddon:
+                _shopSignature = value;
+                break;
+            case ShopTextPolicy.InclusionShopAddon:
+                _inclusionShopSignature = value;
+                break;
+            case ShopTextPolicy.ShopExchangeCurrencyAddon:
+                _exchangeCurrencySignature = value;
+                break;
+            case ShopTextPolicy.ShopExchangeItemAddon:
+                _exchangeItemSignature = value;
+                break;
+            case ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon:
+                _crystallizeSignature = value;
+                break;
+        }
+    }
+
+    private void ResetSignature(string addonName)
+        => SetSignature(addonName, 0);
+
+    private void ResetAllSignatures()
+    {
+        _shopSignature = 0;
+        _inclusionShopSignature = 0;
+        _exchangeCurrencySignature = 0;
+        _exchangeItemSignature = 0;
+        _crystallizeSignature = 0;
+    }
+
+    private static void AddComponentListRendererNodes(DrawNodeSwapper swapper, AtkComponentList* list)
+    {
+        if (list is null || list->ItemRendererList is null || list->ListLength <= 0)
+            return;
+
+        var allocated = list->AllocatedItemRendererListLength > 0
+            ? list->AllocatedItemRendererListLength
+            : list->ListLength;
+        var count = Math.Min(Math.Min(list->ListLength, allocated), 256);
+
+        for (var i = 0; i < count; i++)
+        {
+            var renderer = list->ItemRendererList[i].AtkComponentListItemRenderer;
+            if (renderer is null)
+                continue;
+
+            if (renderer->ButtonTextNode is not null)
+                swapper.AddNode(renderer->ButtonTextNode);
+
+            var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
+            if (uld->NodeList is not null)
+            {
+                for (var j = 0; j < uld->NodeListCount; j++)
+                {
+                    var child = uld->NodeList[j];
+                    if (child is not null && child->Type == NodeType.Text)
+                        swapper.AddNode((AtkTextNode*)child);
+                }
+            }
+        }
+    }
+
+    private static ulong HashComponentList(ulong hash, AtkComponentList* list)
+    {
+        hash = MixUInt(hash, 0xA5);
+        if (list is null)
+            return hash;
+
+        hash = MixUInt(hash, (uint)list->ListLength);
+        hash = MixUInt(hash, (uint)list->FirstVisibleItemIndex);
+        hash = MixUInt(hash, (uint)list->ScrollOffset);
+        hash = MixUInt(hash, (uint)list->SelectedItemIndex);
+
+        if (list->ItemRendererList is null || list->ListLength <= 0)
+            return hash;
+
+        var allocated = list->AllocatedItemRendererListLength > 0
+            ? list->AllocatedItemRendererListLength
+            : list->ListLength;
+        var count = Math.Min(Math.Min(list->ListLength, allocated), 64);
+
+        for (var i = 0; i < count; i++)
+        {
+            var renderer = list->ItemRendererList[i].AtkComponentListItemRenderer;
+            if (renderer is null)
+                continue;
+
+            hash = HashNodeText(hash, renderer->ButtonTextNode);
+
+            var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
+            if (uld->NodeList is not null)
+            {
+                var limit = Math.Min((int)uld->NodeListCount, 32);
+                for (var j = 0; j < limit; j++)
+                {
+                    var child = uld->NodeList[j];
+                    if (child is not null && child->Type == NodeType.Text)
+                        hash = HashNodeText(hash, (AtkTextNode*)child);
+                }
+            }
+        }
+
+        return hash;
+    }
+
+    private static ulong HashAddonTextTree(ulong hash, AtkUnitBase* addon)
+    {
+        if (addon is null)
+            return hash;
+
+        var budget = 128;
+        if (addon->RootNode is not null)
+            hash = HashResNodeSubtree(hash, addon->RootNode, 0, ref budget);
+
+        if (addon->UldManager.NodeList is not null && budget > 0)
+        {
+            for (var i = 0; i < addon->UldManager.NodeListCount && budget > 0; i++)
+                hash = HashSingleNode(hash, addon->UldManager.NodeList[i], 0, ref budget);
+        }
+
+        return hash;
+    }
+
+    private static ulong HashResNodeSubtree(ulong hash, AtkResNode* node, int depth, ref int budget)
+    {
+        if (node is null || depth > 12 || budget <= 0)
+            return hash;
+
+        for (var current = node; current is not null && budget > 0; current = current->NextSiblingNode)
+            hash = HashSingleNode(hash, current, depth, ref budget);
+
+        return hash;
+    }
+
+    private static ulong HashSingleNode(ulong hash, AtkResNode* node, int depth, ref int budget)
+    {
+        if (node is null || depth > 12 || budget <= 0)
+            return hash;
+
+        if (node->Type == NodeType.Text)
+        {
+            budget--;
+            hash = HashNodeText(hash, (AtkTextNode*)node);
+        }
+        else if ((ushort)node->Type >= 1000)
+        {
+            var component = ((AtkComponentNode*)node)->Component;
+            if (component is not null && component->UldManager.NodeList is not null)
+            {
+                for (var i = 0; i < component->UldManager.NodeListCount && budget > 0; i++)
+                    hash = HashSingleNode(hash, component->UldManager.NodeList[i], depth + 1, ref budget);
+            }
+        }
+
+        if (node->ChildNode is not null && budget > 0)
+            hash = HashResNodeSubtree(hash, node->ChildNode, depth + 1, ref budget);
+
+        return hash;
+    }
+
+    private static ulong MixUInt(ulong hash, uint value)
+    {
+        hash ^= value;
+        return hash * 1099511628211UL;
+    }
+
+    private static ulong HashNodeText(ulong hash, AtkTextNode* node)
+    {
+        hash ^= 0xFF;
+        hash *= 1099511628211UL;
+        if (node is null)
+            return hash;
+
+        var span = node->NodeText.AsSpan();
+        for (var i = 0; i < span.Length; i++)
+        {
+            hash ^= span[i];
+            hash *= 1099511628211UL;
+        }
+
+        return hash;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        foreach (var addonName in AddonNames)
+        {
+            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
+            if (ShopTextPolicy.RequiresPostDrawRestore(addonName))
+                _addonLifecycle.UnregisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
+        }
+
+        _swapper.RestoreAll();
+    }
+}
