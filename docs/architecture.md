@@ -65,10 +65,11 @@ src/Sinophone/
     SelectionLayoutPolicy.cs Pure role-based box sizing and FNV-1a node fingerprinting for selection dialogs.
     SelectionPromptText.cs  The dialog's lookup, template fill, date, and line fitting.
     NamePlateNameWriter.cs Translates the game's nameplates through Dalamud's nameplate API.
-    ItemNameHandler.cs    Watches the hovered item. Feeds the item name window or the game tooltip.
+    ItemNameHandler.cs    Watches the hovered item and MiragePrismPrismItemDetail. Translates item names (overlay or tooltip) and compatible-native item descriptions with TooltipVerticalReflow.
     ActionStatusHandler.cs Translates ActionDetail, ActionMenu, and Tooltip (statuses, including mixed-mode status titles) in compatible native mode.
     PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, and Teleport in compatible native mode.
-    DrawNodeSwapper.cs    Shared PreDraw byte-buffer swapper with linear visited-node walk and TextFitter column truncation; restores original English on hide/close/disable/dispose.
+    DrawNodeSwapper.cs    Shared PreDraw/PostDraw byte-buffer swapper with cached fit metrics, AddonAddress guard, stale node pruning, and TextFitter column truncation; restores original English on PostDraw or hide/close/disable/dispose.
+    TooltipVerticalReflow.cs Shared vertical reflow controller for ActionDetail, ItemDetail, and MiragePrismPrismItemDetail backed by ActionDetailLayoutPolicy.
     TextFitter.cs         Binary-search text truncation helper for fixed-width column labels.
     NativePageFallbackText.cs Detects untranslated text in NativePage mode, including mixed Han and non-CJK prose.
     HookGuard.cs          Runs a hook callback so a throw does not reach the game's frame.
@@ -106,7 +107,7 @@ src/Sinophone/
     ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches on the framework thread when routes change.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
-    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Action/Status and PlaceName handlers.
+    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, and PlaceName handlers.
     NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits.
     GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
     GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
@@ -781,43 +782,34 @@ names: there is no overlay window for them.
 - Player characters are skipped. Nameplates must be visible in the game settings; a hidden plate
   is left alone.
 
-### Item names
+### Item names and descriptions
 
-`ItemNameHandler` reads the item under the mouse and shows its Chinese name in one of two modes.
-`TranslationSurface.Items` mode picks the output. The English name comes from `Item`; the store's
-name lookup gives the Chinese.
+`ItemNameHandler` translates hovered item names and descriptions independently, checking
+`NativeUiPolicy.Claims` for both `Items` and `ItemDescriptions` so native pages keep ownership when
+served.
 
-- **Overlay.** `ItemNameWindow` draws the name above the cursor, so the tooltip stays as the game
-  drew it.
-- **Native text.** The handler writes the name into the game's own tooltip: `ItemDetail`, field
-  `ItemNameText`. The game then draws the Chinese with its own font, size, and color, so a font
-  mod is required. The write goes through `NativeTextWriter`, the same path the selection dialogs
-  use, so the English name is saved and can be put back.
-- The handler writes on `HoveredItemChanged` and again when the tooltip addon fires `PostSetup`
-  or `PostRefresh`. The hover can change before the addon has its new text, and a write that comes
-  first is replaced by the game's own English.
-- The tooltip writes its name again while it is open, so a write lasts one frame. Like the Talk
-  window, the handler calls `ReapplyAt` on every tooltip `PreDraw`. That path compares the node
-  bytes with the last write, so matching text costs no allocation.
-- The tooltip sizes the name node to the English name, so a longer Chinese name wraps into lines
-  of a few characters. `FitTooltipName` clears `WordWrap` and `Ellipsis` and grows the width to the
-  measured text. The height goes back to what the game gave the English name and stays there. It
-  runs after every write and on every reapply, because the game can reset the size.
-- The name is one line when it fits the tooltip. When the Chinese and English names are wider than
-  the space left in the tooltip window, the English name moves to a second line. The height does
-  not change: the tooltip draws the line at the bottom of the node, so the Chinese line stacks
-  upward into the header and the English line keeps the place where the game drew it. Growing the
-  node instead pushes the English line down over the item description. The window width comes from
-  the addon's root node; before the addon is up, the name stays on one line.
-- A tooltip with no name node, such as one that has not been set up yet, falls back to the overlay.
-  Native mode never shows nothing.
-- When the item changes, the handler forgets the saved text for the old node. When the setting is
-  turned off, it puts the saved English name back, along with the node's saved width and height.
-  Without the size, the English name stays at the position the Chinese name needed. `PostHide`
-  and `PreFinalize` forget the node instead of writing it, because a freed node can belong to
-  another addon by then.
-- The node address is checked against the live addon before a restore, so a stale address is never
-  written.
+- **Item names (`Items`).** Supports **Overlay** (`ItemNameWindow` above the cursor) and
+  **Compatible native (`InGameText`)**. In `ItemDetail`, the handler writes into
+  `AddonItemDetail.ItemNameText`, clearing `WordWrap` and `Ellipsis`, growing the width to the
+  measured text, and keeping the original height (moving English to a second line when both names do
+  not fit `AvailableWidth`). A missing `ItemNameText` node falls back to the overlay.
+- **Item descriptions (`ItemDescriptions`, Compatible native).** `NativeSurfaceLookup` indexes every
+  `Item` col 2 (`Description`) and `EventItemHelp` col 0 (`Description`) row present in the
+  installed raw archives (with OpenCC conversion and fallback variant support, and zero hardcoded
+  item ids). On `ItemDetail`, `ItemNameHandler` targets only the typed
+  `AddonItemDetail.DescriptionText` and `AddonItemDetail.DescriptionGroup` pointers—never touching
+  `ShopSellingPriceText` or plugin-appended nodes—and uses `TooltipVerticalReflow` to expand or
+  shrink `DescriptionGroup`, shift lower sibling groups and inner siblings (`CrafterNameText`),
+  adjust full-height background/frame nodes, and clamp `addon->Y` inside the screen.
+- **Glamour Dresser tooltip (`MiragePrismPrismItemDetail`).** Because FFXIVClientStructs has no
+  `AddonMiragePrismPrismItemDetail` struct, the handler never casts it to `AddonItemDetail*`; it
+  reads `AgentMiragePrismPrismItemDetail.Instance()->ItemId` and dynamically matches visible text
+  nodes against the English `Item.Name` (preserving HQ `\uE03C` / collectible `\uE03D` suffixes) and
+  `Item.Description`.
+- **Lifecycle and cleanup.** `PreDraw` re-applies with zero allocations via cached byte spans and
+  `DrawNodeSwapper` (which tracks `AddonAddress` and skips `ResizeNodeForCurrentText()` on re-apply).
+  `PostHide` / `PostClose` restore original text and reflow geometry; `PreFinalize` drops tracked
+  pointers without dereferencing freed nodes.
 
 `TranslationSurface.Items` Show English puts the English name in brackets after the Chinese name,
 the same shape the nameplates use; off shows Chinese only. The overlay keeps the name on one line.

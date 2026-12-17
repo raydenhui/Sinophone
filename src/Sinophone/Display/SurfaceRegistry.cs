@@ -154,7 +154,7 @@ public static class SurfaceRegistry
             SurfaceCategory.NamesWorld,
             NativeComponent.ItemDescriptions,
             SupportsPage: true,
-            SupportsInGameText: false,
+            SupportsInGameText: true,
             SupportsOverlay: false,
             IsStoryPage: false,
             IsCompatibilitySensitive: false,

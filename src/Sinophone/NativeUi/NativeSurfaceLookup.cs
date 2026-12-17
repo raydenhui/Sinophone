@@ -602,6 +602,8 @@ public sealed class NativeSurfaceLookup
 {
     private static readonly IReadOnlyDictionary<uint, string> EmptyUintMap = new Dictionary<uint, string>();
 
+    private static readonly IReadOnlyDictionary<uint, DescSource> EmptyDescMap = new Dictionary<uint, DescSource>();
+
     internal readonly record struct DescSource(
         string? LuminaTemplate,
         byte[]? PreEncodedNullTerminatedUtf8);
@@ -609,6 +611,8 @@ public sealed class NativeSurfaceLookup
     private readonly IReadOnlyDictionary<DetailKind, Dictionary<uint, string>> _extraNamesByKind;
     private readonly IReadOnlyDictionary<DetailKind, Dictionary<uint, DescSource>> _descSourcesByKind;
     private readonly IReadOnlyDictionary<string, StatusLookupEntry> _statusByChineseName;
+    private readonly IReadOnlyDictionary<uint, DescSource> _itemDescById;
+    private readonly IReadOnlyDictionary<uint, DescSource> _eventItemDescById;
 
     public NativeSurfaceLookup(
         IReadOnlyDictionary<uint, string> actionById,
@@ -657,7 +661,9 @@ public sealed class NativeSurfaceLookup
         IReadOnlyDictionary<uint, string>? petActionDescById,
         IReadOnlyDictionary<DetailKind, Dictionary<uint, string>>? extraNamesByKind,
         IReadOnlyDictionary<DetailKind, Dictionary<uint, DescSource>>? descSourcesByKind,
-        IReadOnlyDictionary<string, StatusLookupEntry>? statusByChineseName = null)
+        IReadOnlyDictionary<string, StatusLookupEntry>? statusByChineseName = null,
+        IReadOnlyDictionary<uint, DescSource>? itemDescById = null,
+        IReadOnlyDictionary<uint, DescSource>? eventItemDescById = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -680,6 +686,8 @@ public sealed class NativeSurfaceLookup
             [DetailKind.PetOrder] = SeedMacroDescs(PetActionDescById),
         };
         _statusByChineseName = statusByChineseName ?? BuildStatusByChineseName(statusByName);
+        _itemDescById = itemDescById ?? EmptyDescMap;
+        _eventItemDescById = eventItemDescById ?? EmptyDescMap;
     }
 
     private static Dictionary<string, StatusLookupEntry> BuildStatusByChineseName(
@@ -725,6 +733,87 @@ public sealed class NativeSurfaceLookup
     public IReadOnlyDictionary<uint, string> GeneralActionDescById { get; }
     public IReadOnlyDictionary<uint, string> PetActionById { get; }
     public IReadOnlyDictionary<uint, string> PetActionDescById { get; }
+    public int ItemDescriptionCount => _itemDescById.Count;
+    public int EventItemDescriptionCount => _eventItemDescById.Count;
+
+    /// <summary>
+    /// Resolves a Chinese item description for a raw hovered item id (stripping HQ &gt;= 1,000,000
+    /// and collectible &gt;= 500,000 offsets, and routing event items &gt;= 2,000,000 to
+    /// <c>EventItemHelp</c>).
+    /// </summary>
+    public bool TryResolveItemDescription(
+        ulong rawItemId,
+        out byte[] encodedDescriptionUtf8,
+        PlayerParameterContext playerContext = default)
+    {
+        encodedDescriptionUtf8 = [];
+        if (rawItemId == 0)
+            return false;
+
+        if (rawItemId >= 2_000_000)
+            return TryResolveItemDescription("EventItem", (uint)rawItemId, out encodedDescriptionUtf8, playerContext);
+
+        var baseId = rawItemId >= 1_000_000
+            ? (uint)(rawItemId - 1_000_000)
+            : rawItemId >= 500_000
+                ? (uint)(rawItemId - 500_000)
+                : (uint)rawItemId;
+        return baseId != 0
+               && TryResolveItemDescription("Item", baseId, out encodedDescriptionUtf8, playerContext);
+    }
+
+    /// <summary>
+    /// Resolves a Chinese item description by sheet (<c>Item</c> or <c>EventItem</c>/<c>EventItemHelp</c>)
+    /// and numeric row id. Works dynamically for every row present in the installed raw archive.
+    /// </summary>
+    public bool TryResolveItemDescription(
+        string sheet,
+        uint rowId,
+        out byte[] encodedDescriptionUtf8,
+        PlayerParameterContext playerContext = default)
+    {
+        encodedDescriptionUtf8 = [];
+        if (rowId == 0)
+            return false;
+
+        var map = string.Equals(sheet, "EventItem", StringComparison.Ordinal)
+                  || string.Equals(sheet, "EventItemHelp", StringComparison.Ordinal)
+            ? _eventItemDescById
+            : string.Equals(sheet, "Item", StringComparison.Ordinal)
+                ? _itemDescById
+                : null;
+        if (map is null || !map.TryGetValue(rowId, out var descSource) || descSource == default)
+            return false;
+
+        return TryEncodeDescSource(descSource, playerContext, out encodedDescriptionUtf8);
+    }
+
+    private static bool TryEncodeDescSource(
+        DescSource descSource,
+        PlayerParameterContext playerContext,
+        out byte[] encoded)
+    {
+        if (descSource.PreEncodedNullTerminatedUtf8 is { Length: > 1 } rawUtf8)
+        {
+            encoded = rawUtf8;
+            return true;
+        }
+
+        if (descSource.LuminaTemplate is { } lumina)
+        {
+            var evaluated = lumina.Contains("<if(", StringComparison.OrdinalIgnoreCase)
+                ? ActionDescriptionEvaluator.TryEvaluateLumina(lumina, playerContext)
+                : ActionDescriptionEvaluator.TryEvaluate(lumina, playerContext);
+            if (!string.IsNullOrWhiteSpace(evaluated) && TryEncodeLuminaMacro(evaluated, out var bytes))
+            {
+                encoded = bytes;
+                return true;
+            }
+        }
+
+        encoded = [];
+        return false;
+    }
 
     public static string FormatBilingual(string chinese, string? english, bool showEnglish)
     {
@@ -1313,6 +1402,9 @@ public sealed class NativeSurfaceLookup
             if (!TryReadRawCellBytes(primaryRaw, fallbackRaw, sheet, rowId, colIndex, fallbackConversion, conversion, out var converted))
                 return default;
 
+            if (IsReservedOrEmpty(ExtractPlainText(converted)))
+                return default;
+
             if (SeStringCompact.HasIfMacro(converted))
             {
                 var macroString = new ReadOnlySeString(converted).ToMacroString();
@@ -1327,6 +1419,35 @@ public sealed class NativeSurfaceLookup
             var nullTerminated = new byte[converted.Length + 1];
             Buffer.BlockCopy(converted, 0, nullTerminated, 0, converted.Length);
             return new DescSource(null, nullTerminated);
+        }
+
+        Dictionary<uint, DescSource> BuildDynamicDescriptions(string sheet, int colIndex)
+        {
+            var result = new Dictionary<uint, DescSource>();
+            if (primaryRaw is not null && primaryRaw.TryGetValue(sheet, out var primarySheet))
+            {
+                foreach (var rowId in primarySheet.Keys)
+                {
+                    var desc = ResolveRawDesc(sheet, rowId, colIndex);
+                    if (desc != default)
+                        result[rowId] = desc;
+                }
+            }
+
+            if (fallbackRaw is not null && fallbackRaw.TryGetValue(sheet, out var fallbackSheet))
+            {
+                foreach (var rowId in fallbackSheet.Keys)
+                {
+                    if (result.ContainsKey(rowId))
+                        continue;
+
+                    var desc = ResolveRawDesc(sheet, rowId, colIndex);
+                    if (desc != default)
+                        result[rowId] = desc;
+                }
+            }
+
+            return result;
         }
 
         var actionById = new Dictionary<uint, string>(englishActions.Count);
@@ -1587,6 +1708,9 @@ public sealed class NativeSurfaceLookup
                 placeNameByText.TryAdd(en.Trim(), cn);
         }
 
+        var itemDescById = BuildDynamicDescriptions("Item", 2);
+        var eventItemDescById = BuildDynamicDescriptions("EventItemHelp", 0);
+
         return new NativeSurfaceLookup(
             actionById,
             actionDescById,
@@ -1602,7 +1726,9 @@ public sealed class NativeSurfaceLookup
             petActionDescById,
             extraNamesByKind,
             descSourcesByKind,
-            statusByChineseName);
+            statusByChineseName,
+            itemDescById,
+            eventItemDescById);
     }
 
     private bool TryGetFirstDesc(
@@ -1645,7 +1771,7 @@ public sealed class NativeSurfaceLookup
         }
     }
 
-    private static Dictionary<string, Dictionary<uint, byte[][]>>? ReadRawActionSheets(NativeRawPageSource? source)
+    internal static Dictionary<string, Dictionary<uint, byte[][]>>? ReadRawActionSheets(NativeRawPageSource? source)
     {
         if (source is null)
             return null;
@@ -1676,6 +1802,8 @@ public sealed class NativeSurfaceLookup
             "PvPSelectTrait",
             "PvPSelectTraitTransient",
             "MKDTrait",
+            "Item",
+            "EventItemHelp",
         ];
 
         var map = new Dictionary<string, Dictionary<uint, byte[][]>>(sheetNames.Length, StringComparer.Ordinal);

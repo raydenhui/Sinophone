@@ -346,6 +346,7 @@ public sealed class Plugin : IDalamudPlugin
             AddonLifecycle,
             _configuration,
             () => _store,
+            () => Volatile.Read(ref _surfaceLookup),
             _itemNameWindow,
             _nativeTextWriter,
             Log,
@@ -701,13 +702,15 @@ public sealed class Plugin : IDalamudPlugin
                 _surfaceLookupUseFallback = built.UseFallback;
                 _surfaceLookupConversion = built.Conversion;
                 _surfaceLookupBuilt = true;
+                _itemNameHandler.Refresh();
                 _actionStatusHandler.Refresh();
                 _placeNameHandler.Refresh();
             }
         }
 
         if (!_configuration.Enabled
-            || (NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Actions) != DisplayMode.InGameText
+            || (NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ItemDescriptions) != DisplayMode.InGameText
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Actions) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ActionDescriptions) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusNames) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusDescriptions) != DisplayMode.InGameText

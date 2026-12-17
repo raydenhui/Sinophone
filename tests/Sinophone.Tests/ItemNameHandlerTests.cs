@@ -2,7 +2,9 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Sinophone.Data;
+using Sinophone.Display;
 using Sinophone.Handlers;
+using Sinophone.NativeUi;
 
 namespace Sinophone.Tests;
 
@@ -118,6 +120,50 @@ public class ItemNameHandlerTests
         Assert.Equal(new ItemNameHandler.ItemNameContent("密函", "Secret Note"), content);
     }
 
+    [Fact]
+    public void SelectMirageItemDetailNodes_MatchesTitleAndDescriptionDynamicallyAndIgnoresMetadataOrPluginText()
+    {
+        MirageItemDetailNodeInfo[] nodes =
+        [
+            new(IsVisible: true, IsMultiLine: false, TrimmedText: "Body"),
+            new(IsVisible: false, IsMultiLine: false, TrimmedText: "Thavnairian Bustier"),
+            new(IsVisible: true, IsMultiLine: false, TrimmedText: "Thavnairian Bustier \uE03C"),
+            new(IsVisible: true, IsMultiLine: false, TrimmedText: "All Classes"),
+            new(IsVisible: true, IsMultiLine: true, TrimmedText: "Market Board: 250,000 gil (Price Insight)"),
+            new(IsVisible: true, IsMultiLine: true, TrimmedText: "A finely tailored garment\nwoven in Radz-at-Han."),
+        ];
+
+        ItemNameHandler.SelectMirageItemDetailNodes(
+            nodes,
+            englishName: "Thavnairian Bustier",
+            englishDescription: "A finely tailored garment woven in Radz-at-Han.",
+            out var titleIndex,
+            out var descIndex);
+
+        Assert.Equal(2, titleIndex);
+        Assert.Equal(5, descIndex);
+    }
+
+    [Fact]
+    public void FormatMirageItemTitle_PreservesQualityAndCollectibleGlyphSuffixes()
+    {
+        Assert.Equal(
+            "薩維奈舞裙 \uE03C",
+            ItemNameHandler.FormatMirageItemTitle("Thavnairian Bustier \uE03C", "薩維奈舞裙", "Thavnairian Bustier", showEnglish: false));
+
+        Assert.Equal(
+            "薩維奈舞裙 (Thavnairian Bustier) \uE03C",
+            ItemNameHandler.FormatMirageItemTitle("Thavnairian Bustier \uE03C", "薩維奈舞裙", "Thavnairian Bustier", showEnglish: true));
+
+        Assert.Equal(
+            "採集品\uE03D",
+            ItemNameHandler.FormatMirageItemTitle("Rarefied Ore\uE03D", "採集品", "Rarefied Ore", showEnglish: false));
+
+        Assert.Equal(
+            "火之碎晶 (Fire Crystal)",
+            ItemNameHandler.FormatMirageItemTitle("Fire Crystal", "火之碎晶", "Fire Crystal", showEnglish: true));
+    }
+
     private static TranslationStore CreateStore()
     {
         var descriptor = new FakeSheetDescriptor(SheetName, FieldName, true,
@@ -170,5 +216,62 @@ public class ItemNameHandlerTests
 
         output.Position = 0;
         return output;
+    }
+}
+
+[Collection("NativeUiRuntime")]
+public sealed class ItemNameHandlerGatingTests : IDisposable
+{
+    private readonly bool _wasServing = NativeUiRuntime.Serving;
+
+    public void Dispose()
+    {
+        NativeUiRuntime.Serving = _wasServing;
+        NativeUiRuntime.SetServed(null);
+    }
+
+    [Fact]
+    public void ResolveItemNameModeAndIsItemDescriptionInGameText_GateIndependentlyAndRespectClaims()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        config.ItemDescriptionSettings.Mode = DisplayMode.InGameText;
+
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.Equal(DisplayMode.InGameText, ItemNameHandler.ResolveItemNameMode(config));
+        Assert.True(ItemNameHandler.IsItemDescriptionInGameText(config));
+
+        // Items owned by NativePage (claimed), ItemDescriptions stays InGameText.
+        config.ItemNameSettings.Mode = DisplayMode.NativePage;
+        config.ItemDescriptionSettings.Mode = DisplayMode.InGameText;
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Items]);
+        Assert.Equal(DisplayMode.Off, ItemNameHandler.ResolveItemNameMode(config));
+        Assert.True(ItemNameHandler.IsItemDescriptionInGameText(config));
+
+        // Items in Overlay, ItemDescriptions in InGameText.
+        config.ItemNameSettings.Mode = DisplayMode.Overlay;
+        config.ItemDescriptionSettings.Mode = DisplayMode.InGameText;
+        Assert.Equal(DisplayMode.Overlay, ItemNameHandler.ResolveItemNameMode(config));
+        Assert.True(ItemNameHandler.IsItemDescriptionInGameText(config));
+
+        // Items in InGameText, ItemDescriptions owned by NativePage (claimed).
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        config.ItemDescriptionSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.SetServed([NativeComponent.ItemDescriptions]);
+        Assert.Equal(DisplayMode.InGameText, ItemNameHandler.ResolveItemNameMode(config));
+        Assert.False(ItemNameHandler.IsItemDescriptionInGameText(config));
+
+        // Items in InGameText, ItemDescriptions explicitly Off.
+        config.ItemDescriptionSettings.Mode = DisplayMode.Off;
+        Assert.Equal(DisplayMode.InGameText, ItemNameHandler.ResolveItemNameMode(config));
+        Assert.False(ItemNameHandler.IsItemDescriptionInGameText(config));
+
+        // Plugin disabled turns both off.
+        config.Enabled = false;
+        config.ItemDescriptionSettings.Mode = DisplayMode.InGameText;
+        Assert.Equal(DisplayMode.Off, ItemNameHandler.ResolveItemNameMode(config));
+        Assert.False(ItemNameHandler.IsItemDescriptionInGameText(config));
     }
 }

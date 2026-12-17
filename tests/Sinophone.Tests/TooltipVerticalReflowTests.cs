@@ -1,0 +1,278 @@
+using System.Runtime.InteropServices;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Sinophone.Handlers;
+
+namespace Sinophone.Tests;
+
+/// <summary>
+/// Tests <see cref="TooltipVerticalReflow"/> against real allocated <c>AtkUnitBase</c>,
+/// <c>AtkResNode</c>, and <c>AtkTextNode</c> trees modeled after <c>AddonItemDetail</c>.
+/// </summary>
+public sealed unsafe class TooltipVerticalReflowTests : IDisposable
+{
+    private readonly List<nint> _allocations = [];
+
+    public void Dispose()
+    {
+        foreach (var ptr in _allocations)
+            NativeMemory.Free((void*)ptr);
+        _allocations.Clear();
+    }
+
+    [Fact]
+    public void ApplyAndRestore_ReflowsItemDetailGroupsInnerSiblingsFrameAndViewportClamp()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 760;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 300;
+        addon->RootNode = root;
+
+        // Model AddonItemDetail direct children under RootNode.
+        var background = AllocResNode(nodeId: 2, y: 0f, height: 300, parent: root);
+        var headerGroup = AllocResNode(nodeId: 10, y: 8f, height: 64, parent: root);
+        var descGroup = AllocResNode(nodeId: 20, y: 80f, height: 48, parent: root);
+        var shopPriceGroup = AllocResNode(nodeId: 30, y: 132f, height: 22, parent: root);
+        var effectsGroup = AllocResNode(nodeId: 40, y: 158f, height: 44, parent: root);
+        var bonusesGroup = AllocResNode(nodeId: 50, y: 206f, height: 40, parent: root);
+        var craftingGroup = AllocResNode(nodeId: 60, y: 250f, height: 32, parent: root);
+        var controlHints = AllocResNode(nodeId: 70, y: 284f, height: 16, parent: root);
+
+        LinkSiblings(root, background, headerGroup, descGroup, shopPriceGroup, effectsGroup, bonusesGroup, craftingGroup, controlHints);
+
+        // Inside DescriptionGroup: DescriptionText + CrafterNameText below it.
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.NodeId = 21;
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 68; // Chinese wrapped taller than 32px English (+36px).
+
+        var crafterText = AllocResNode(nodeId: 22, y: 38f, height: 16, parent: descGroup);
+        LinkSiblings(descGroup, (AtkResNode*)descText, crafterText);
+
+        var reflow = new TooltipVerticalReflow();
+        var delta = reflow.Apply(
+            addon,
+            descText,
+            originalDescHeight: 32,
+            fittedDescHeight: 68,
+            screenHeight: 1080,
+            explicitDescContainer: descGroup);
+
+        Assert.Equal(36, delta);
+        Assert.True(reflow.HasActiveReflow);
+        Assert.Equal((ushort)336, root->Height);
+        // 760 + 336 = 1096 > 1080 -> clamped up by 16px to 744.
+        Assert.Equal((short)744, addon->Y);
+
+        Assert.Equal((ushort)336, background->Height);
+        Assert.Equal(8f, headerGroup->Y);
+        Assert.Equal((ushort)84, descGroup->Height);
+        Assert.Equal(74f, crafterText->Y);
+        Assert.Equal(168f, shopPriceGroup->Y);
+        Assert.Equal(194f, effectsGroup->Y);
+        Assert.Equal(242f, bonusesGroup->Y);
+        Assert.Equal(286f, craftingGroup->Y);
+        Assert.Equal(320f, controlHints->Y);
+
+        // Simulate game resetting layout on a redraw frame; ReapplyIfReset restores our reflow.
+        root->Height = 300;
+        addon->Y = 760;
+        shopPriceGroup->Y = 132f;
+        crafterText->Y = 38f;
+        reflow.ReapplyIfReset(addon, _ => true);
+
+        Assert.Equal((ushort)336, root->Height);
+        Assert.Equal((short)744, addon->Y);
+        Assert.Equal(168f, shopPriceGroup->Y);
+        Assert.Equal(74f, crafterText->Y);
+
+        // Full restore puts every node, container, root height, and addon Y back verbatim.
+        reflow.Restore(addon, _ => true);
+
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal((ushort)300, root->Height);
+        Assert.Equal((short)760, addon->Y);
+        Assert.Equal((ushort)300, background->Height);
+        Assert.Equal(8f, headerGroup->Y);
+        Assert.Equal((ushort)48, descGroup->Height);
+        Assert.Equal(38f, crafterText->Y);
+        Assert.Equal(132f, shopPriceGroup->Y);
+        Assert.Equal(158f, effectsGroup->Y);
+        Assert.Equal(206f, bonusesGroup->Y);
+        Assert.Equal(250f, craftingGroup->Y);
+        Assert.Equal(284f, controlHints->Y);
+    }
+
+    [Fact]
+    public void Apply_HandlesNestedDescriptionContainerAndInnerFullHeightComponentNodes()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 240;
+        addon->RootNode = root;
+
+        // Full-height component node (Type >= 1000) containing an inner NineGrid at full height.
+        var frameComponentNode = Alloc<AtkComponentNode>();
+        frameComponentNode->AtkResNode.NodeId = 3;
+        frameComponentNode->AtkResNode.Type = (NodeType)1001;
+        frameComponentNode->AtkResNode.ParentNode = root;
+        frameComponentNode->AtkResNode.Y = 0f;
+        frameComponentNode->AtkResNode.Height = 240;
+
+        var innerFrameNode = AllocResNode(nodeId: 4, y: 0f, height: 240, parent: null);
+        var component = Alloc<AtkComponentBase>();
+        var nodeList = (AtkResNode**)NativeMemory.AllocZeroed((nuint)sizeof(AtkResNode*));
+        _allocations.Add((nint)nodeList);
+        nodeList[0] = innerFrameNode;
+        component->UldManager.NodeList = nodeList;
+        component->UldManager.NodeListCount = 1;
+        frameComponentNode->Component = component;
+
+        var outerBody = AllocResNode(nodeId: 10, y: 60f, height: 120, parent: root);
+        var nestedDescGroup = AllocResNode(nodeId: 11, y: 12f, height: 80, parent: outerBody);
+        var footer = AllocResNode(nodeId: 20, y: 190f, height: 30, parent: root);
+        LinkSiblings(root, (AtkResNode*)frameComponentNode, outerBody, footer);
+        LinkSiblings(outerBody, nestedDescGroup);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.NodeId = 12;
+        descText->AtkResNode.ParentNode = nestedDescGroup;
+        descText->Y = 4f;
+        descText->Height = 40; // Shorter than 70px English (-30px).
+        LinkSiblings(nestedDescGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        var delta = reflow.Apply(addon, descText, originalDescHeight: 70, fittedDescHeight: 40, screenHeight: 1080);
+
+        Assert.Equal(-30, delta);
+        Assert.Equal((ushort)210, root->Height);
+        Assert.Equal((ushort)210, frameComponentNode->AtkResNode.Height);
+        Assert.Equal((ushort)210, innerFrameNode->Height);
+        Assert.Equal((ushort)90, outerBody->Height);
+        Assert.Equal(160f, footer->Y);
+
+        reflow.Restore(addon, _ => true);
+        Assert.Equal((ushort)240, root->Height);
+        Assert.Equal((ushort)240, frameComponentNode->AtkResNode.Height);
+        Assert.Equal((ushort)240, innerFrameNode->Height);
+        Assert.Equal((ushort)120, outerBody->Height);
+        Assert.Equal(190f, footer->Y);
+    }
+
+    [Fact]
+    public void Restore_SkipsTouchingNodesWhenAddonAddressDiffersOrSwapNoLongerIntact()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var otherAddon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        var footer = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        LinkSiblings(root, descGroup, footer);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.Equal(144f, footer->Y);
+
+        // Wrong addon address: must drop state without modifying footer.
+        reflow.Restore(otherAddon, _ => true);
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal(144f, footer->Y);
+
+        // Re-apply and test swap-not-intact guard.
+        footer->Y = 120f;
+        root->Height = 200;
+        descGroup->Height = 50;
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 1080));
+        reflow.Restore(addon, _ => false);
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal(144f, footer->Y);
+    }
+
+    [Fact]
+    public void Apply_ClearsPriorStateWhenDeltaIsZeroSoStaleReflowIsNeverReapplied()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        var footer = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        LinkSiblings(root, descGroup, footer);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.True(reflow.HasActiveReflow);
+        Assert.Equal(144f, footer->Y);
+
+        // Simulate hovering to a second item whose game layout reset and whose Chinese height matches English (deltaY == 0).
+        root->Height = 200;
+        descGroup->Height = 50;
+        footer->Y = 120f;
+        descText->Height = 32;
+
+        Assert.Equal(0, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 32, screenHeight: 1080));
+        Assert.False(reflow.HasActiveReflow);
+
+        // ReapplyIfReset must be a no-op and never re-apply the prior item's +24px shift.
+        reflow.ReapplyIfReset(addon, _ => true);
+        Assert.Equal((ushort)200, root->Height);
+        Assert.Equal((ushort)50, descGroup->Height);
+        Assert.Equal(120f, footer->Y);
+    }
+
+    private AtkResNode* AllocResNode(uint nodeId, float y, ushort height, AtkResNode* parent)
+    {
+        var node = Alloc<AtkResNode>();
+        node->NodeId = nodeId;
+        node->Y = y;
+        node->Height = height;
+        node->ParentNode = parent;
+        return node;
+    }
+
+    private static void LinkSiblings(AtkResNode* parent, params AtkResNode*[] children)
+    {
+        if (children.Length == 0)
+            return;
+
+        parent->ChildNode = children[0];
+        for (var i = 0; i < children.Length; i++)
+        {
+            children[i]->ParentNode = parent;
+            children[i]->PrevSiblingNode = i > 0 ? children[i - 1] : null;
+            children[i]->NextSiblingNode = i + 1 < children.Length ? children[i + 1] : null;
+        }
+    }
+
+    private T* Alloc<T>() where T : unmanaged
+    {
+        var ptr = (T*)NativeMemory.AllocZeroed((nuint)sizeof(T));
+        _allocations.Add((nint)ptr);
+        return ptr;
+    }
+}

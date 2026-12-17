@@ -58,9 +58,10 @@ public class ComponentPresetsTests
                 offCount++;
         }
 
-        Assert.Equal(13, inGameCount);
-        Assert.Equal(13, nativePageCount);
+        Assert.Equal(14, inGameCount);
+        Assert.Equal(12, nativePageCount);
         Assert.Equal(7, offCount);
+        Assert.Equal(DisplayMode.InGameText, config.ItemDescriptionSettings.Mode);
     }
 
     [Fact]
@@ -296,10 +297,10 @@ public class ComponentPresetsTests
         Assert.Equal(DisplayMode.NativePage, config.CraftingLogSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, ComponentPresets.GetGroupMode(config, SurfaceGroup.Items));
 
-        // Asymmetric fallback: Items -> InGameText keeps Items in InGameText and drops page-only children to Off (Mixed).
+        // Asymmetric fallback: Items -> InGameText keeps Items & ItemDescriptions in InGameText and drops page-only children to Off (Mixed).
         ComponentPresets.SetGroupMode(config, SurfaceGroup.Items, DisplayMode.InGameText);
         Assert.Equal(DisplayMode.InGameText, config.ItemNameSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.ItemDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.ShopSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.CraftingLogSettings.Mode);
         Assert.Null(ComponentPresets.GetGroupMode(config, SurfaceGroup.Items));
