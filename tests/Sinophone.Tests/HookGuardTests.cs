@@ -15,7 +15,7 @@ public class HookGuardTests
         => new(log, new Configuration(), LogCategory.Dialogue);
 
     [Fact]
-    public void Run_DoesNotThrow_WhenTheActionThrows()
+    public void Run_SwallowsExceptionAndLogsWarningWithCause()
     {
         var log = new FakePluginLog();
 
@@ -23,26 +23,7 @@ public class HookGuardTests
             HookGuard.Run(Log(log), "Talk", () => throw new InvalidOperationException("boom")));
 
         Assert.Null(exception);
-    }
-
-    [Fact]
-    public void Run_LogsAWarning_WhenTheActionThrows()
-    {
-        var log = new FakePluginLog();
-
-        HookGuard.Run(Log(log), "Talk", () => throw new InvalidOperationException("boom"));
-
-        Assert.Contains(log.Entries, e => e.Level == LogEventLevel.Warning && e.Message.Contains("Talk"));
-    }
-
-    [Fact]
-    public void Run_LogsTheException_SoTheCauseIsNotLost()
-    {
-        var log = new FakePluginLog();
-
-        HookGuard.Run(Log(log), "Talk", () => throw new InvalidOperationException("boom"));
-
-        var index = log.Entries.FindIndex(e => e.Level == LogEventLevel.Warning);
+        var index = log.Entries.FindIndex(e => e.Level == LogEventLevel.Warning && e.Message.Contains("Talk"));
         Assert.True(index >= 0, "no warning was logged");
         Assert.IsType<InvalidOperationException>(log.Exceptions[index]);
     }

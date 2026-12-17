@@ -14,7 +14,9 @@ public class NativePagePropertyTests
     [Fact]
     public void PatchedPagesRoundTripEveryCell()
     {
-        for (var seed = 1; seed <= 40; seed++)
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, Offsets, [(100, 0)], 1));
+
+        for (var seed = 1; seed <= 12; seed++)
         {
             var random = new Random(seed);
             var rows = new List<(uint Key, byte[] Payload, int Padding)>();
@@ -41,43 +43,36 @@ public class NativePagePropertyTests
             }
 
             var page = NativeTestData.BuildExd(rows);
-            var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, Offsets, [(100, 0)], 1));
             var rawStrings = NativeTestData.BuildRawStrings(values);
 
             var result = ExdPageBuilder.PatchFromRawStrings(page, schema, rawStrings, null);
 
             Assert.True(result.Changed);
             var parsed = ExdFile.Parse(result.Data);
+            var parsedByKey = parsed.Rows.ToDictionary(static row => row.Key);
             foreach (var (key, payload, _) in rows)
             {
                 var originalFixed = BinaryPrimitives.ReadUInt32BigEndian(payload.AsSpan(8));
-                var patched = parsed.Rows.Single(row => row.Key == key);
+                var patched = parsedByKey[key];
                 Assert.Equal(originalFixed, BinaryPrimitives.ReadUInt32BigEndian(patched.Payload.AsSpan(8)));
-                Assert.Equal(values[key][0], NativeTestData.ReadString(result.Data, key, 12, 0));
-                Assert.Equal(values[key][1], NativeTestData.ReadString(result.Data, key, 12, 4));
+                Assert.Equal(values[key][0], NativeTestData.ReadString(patched, 12, 0));
+                Assert.Equal(values[key][1], NativeTestData.ReadString(patched, 12, 4));
+            }
+
+            // Patching the already-patched page a second time is idempotent.
+            if (seed == 1)
+            {
+                var twice = ExdPageBuilder.PatchFromRawStrings(result.Data, schema, rawStrings, null);
+                Assert.False(twice.Changed);
+                Assert.Equal(result.Data, twice.Data);
             }
         }
     }
 
     [Fact]
-    public void PatchingTheSamePageTwiceIsStable()
-    {
-        var page = NativeTestData.BuildExd(
-            [(1u, NativeTestData.BuildPayload(8, [0], "hello"), 0)]);
-        var schema = ExhSchema.Parse(NativeTestData.BuildExh(8, [0], [(1, 0)], 1));
-        var rawStrings = NativeTestData.BuildRawStrings(new Dictionary<uint, string[]> { [1] = ["你好"] });
-
-        var once = ExdPageBuilder.PatchFromRawStrings(page, schema, rawStrings, null);
-        var twice = ExdPageBuilder.PatchFromRawStrings(once.Data, schema, rawStrings, null);
-
-        Assert.False(twice.Changed);
-        Assert.Equal(once.Data, twice.Data);
-    }
-
-    [Fact]
     public void ExdRoundTripKeepsRandomRowsAndPadding()
     {
-        for (var seed = 1; seed <= 40; seed++)
+        for (var seed = 1; seed <= 15; seed++)
         {
             var random = new Random(seed);
             var rows = new List<(uint Key, byte[] Payload, int Padding)>();

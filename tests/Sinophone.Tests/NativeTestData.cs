@@ -120,6 +120,9 @@ internal static class NativeTestData
     }
 
     public static byte[] BuildExd(IEnumerable<(uint Key, byte[] Payload, int Padding)> rows)
+        => BuildExd(rows.Select(static r => (r.Key, (ushort)1, r.Payload, r.Padding)));
+
+    public static byte[] BuildExd(IEnumerable<(uint Key, ushort SubRowCount, byte[] Payload, int Padding)> rows)
     {
         var list = rows.ToArray();
         var tableSize = list.Length * 8;
@@ -129,13 +132,13 @@ internal static class NativeTestData
 
         for (var i = 0; i < list.Length; i++)
         {
-            var (key, payload, padding) = list[i];
+            var (key, subRowCount, payload, padding) = list[i];
             BinaryPrimitives.WriteUInt32BigEndian(table.AsSpan(i * 8), key);
             BinaryPrimitives.WriteUInt32BigEndian(table.AsSpan(i * 8 + 4), (uint)(dataStart + body.Count));
 
             var header = new byte[6];
             BinaryPrimitives.WriteUInt32BigEndian(header, (uint)payload.Length);
-            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), 1);
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), subRowCount);
             body.AddRange(header);
             body.AddRange(payload);
             body.AddRange(new byte[padding]);
@@ -155,6 +158,27 @@ internal static class NativeTestData
         return result;
     }
 
+    public static byte[] BuildPayloadBytes(int fixedSize, int[] stringOffsets, params byte[][] values)
+    {
+        if (values.Length != stringOffsets.Length)
+            throw new ArgumentException("One value per string offset is required.");
+
+        var pool = new List<byte>();
+        var payload = new byte[fixedSize];
+
+        for (var i = 0; i < values.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(stringOffsets[i]), (uint)pool.Count);
+            pool.AddRange(values[i]);
+            pool.Add(0);
+        }
+
+        var result = new byte[fixedSize + pool.Count];
+        payload.CopyTo(result, 0);
+        pool.CopyTo(result, fixedSize);
+        return result;
+    }
+
     public static byte[] MacroBytes(string macro)
         => ((ReadOnlySpan<byte>)Lumina.Text.ReadOnly.ReadOnlySeString.FromMacroString(macro)).ToArray();
 
@@ -167,12 +191,19 @@ internal static class NativeTestData
                 .ToDictionary(cell => cell.index, cell => cell.Item2));
 
     public static string ReadString(byte[] page, uint rowId, int fixedSize, int offset)
+        => ReadString(ExdFile.Parse(page).Rows.Single(row => row.Key == rowId), fixedSize, offset);
+
+    public static string ReadString(ExdRow row, int fixedSize, int offset)
+        => Encoding.UTF8.GetString(ReadBytes(row, fixedSize, offset));
+
+    public static byte[] ReadBytes(byte[] page, uint rowId, int fixedSize, int offset)
+        => ReadBytes(ExdFile.Parse(page).Rows.Single(row => row.Key == rowId), fixedSize, offset);
+
+    public static byte[] ReadBytes(ExdRow row, int fixedSize, int offset)
     {
-        var exd = ExdFile.Parse(page);
-        var row = exd.Rows.Single(row => row.Key == rowId);
         var pointer = BinaryPrimitives.ReadUInt32BigEndian(row.Payload.AsSpan(offset));
         var pool = row.Payload.AsSpan(fixedSize);
         var end = pool[(int)pointer..].IndexOf((byte)0);
-        return Encoding.UTF8.GetString(pool.Slice((int)pointer, end));
+        return pool.Slice((int)pointer, end).ToArray();
     }
 }

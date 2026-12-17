@@ -1,5 +1,10 @@
 using System.IO.Compression;
 using System.Text;
+using Dalamud.Game;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.Text.Evaluator;
+using Dalamud.Plugin.Services;
+using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Handlers;
 
@@ -54,6 +59,7 @@ public class SelectionPromptTextTests
                "TEXT_VOICEMAN_06006_A6_000_001_NONE_VOICE":{"English":"Meteion...","Text":"梅蒂恩！"},
                "TEXT_VOICEMAN_06006_A6_000_002_NONE_VOICE":{"English":"It's her...the bringer of despair.","Text":"她就是絕望的載體"},
                "TEXT_VOICEMAN_06004_006510_HERMES":{"English":"Meteion...","Text":"梅蒂恩……我……"},
+               "TEXT_VOICEMAN_06004_006520_HERMES":{"English":"Unique to 6004.","Text":"場景6004專屬。"},
                "TEXT_AKTKMF102_04440_GRAHATIA_000_049":{"English":"Meteion...","Text":"梅蒂恩……"}}}
             """;
 
@@ -68,6 +74,117 @@ public class SelectionPromptTextTests
         Assert.True(SelectionPromptText.TryTranslate(
             store, "Meteion...", new DialogueContext(CutsceneId: scene), out var chinese));
         Assert.Equal("梅蒂恩！", chinese);
+
+        // Conflicting scenes across two options must fail open to 0.
+        Assert.Equal(0u, SelectionPromptText.DialogCutscene(
+            store, ["It's her...the bringer of despair.", "Unique to 6004."]));
+
+        // Options naming no unambiguous scene return 0.
+        Assert.Equal(0u, SelectionPromptText.DialogCutscene(
+            store, ["Meteion...", "Unknown option"]));
+    }
+
+    [Fact]
+    public void TryTranslate_AppliesConversionAndHandlesParameterizedIdAndLengthGuard()
+    {
+        var artifact = new TranslationArtifact
+        {
+            Language = "CN",
+            GameVersion = "7.4",
+            Sheets = new()
+            {
+                ["Addon"] = new()
+                {
+                    ["100"] = new() { ["Text"] = ["确定要支付<Format(IntegerParameter(1),FF022C)/>金币吗？"] },
+                    ["101"] = new() { ["Text"] = ["镶有<Value>IntegerParameter(1)</Value>颗魔晶石"] },
+                    ["102"] = new() { ["Text"] = ["简短提示"] },
+                    ["103"] = new() { ["Text"] = ["超过十六个字符的长提示"] },
+                },
+            },
+            AddonTemplates = new()
+            {
+                ["101"] = "镶有<num(lnum1)>颗魔晶石",
+            },
+        };
+
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Simplified, artifact, null),
+            [
+                new FakeSheetDescriptor("Addon", "Text", false, new Dictionary<uint, string[]>
+                {
+                    [100] = ["Pay 0 gil?"],
+                    [101] = ["One materia affixed"],
+                    [102] = ["Short prompt."],
+                    [103] = ["Seventeen chars!."],
+                }),
+            ],
+            ChineseVariant.Simplified,
+            new FakePluginLog());
+        Assert.NotNull(store);
+
+        // 1. Parameterized Addon row resolved via context.Row applies OpenCC conversion.
+        var byRowCtx = new DialogueContext(new DialogueRowId("Addon", 100, "Text", 0));
+        Assert.True(SelectionPromptText.TryTranslate(
+            store!,
+            "Pay 2,500 gil?",
+            byRowCtx,
+            evaluator: null,
+            out var byRowTc,
+            conversion: ChineseConversion.SimplifiedToTraditional));
+        Assert.Equal("確定要支付2,500金幣嗎？", byRowTc);
+
+        // 2. Parameterized text path (ResolveAddonText) and trimmed retry both apply OpenCC conversion.
+        Assert.True(SelectionPromptText.TryTranslate(
+            store!,
+            "One materia affixed",
+            default,
+            evaluator: null,
+            out var resolvedTc,
+            conversion: ChineseConversion.SimplifiedToTraditional));
+        Assert.Equal("鑲有1顆魔晶石", resolvedTc);
+
+        Assert.True(SelectionPromptText.TryTranslate(
+            store!,
+            "One materia affixed.",
+            default,
+            evaluator: null,
+            out var trimmedTc,
+            conversion: ChineseConversion.SimplifiedToTraditional));
+        Assert.Equal("鑲有1顆魔晶石", trimmedTc);
+
+        // 3. EvaluateAddonTemplate path applies OpenCC conversion to evaluated output.
+        var evaluator = new ConstantSeStringEvaluator("确定使用金币");
+        var paramDescriptor = new ParameterizedAddonDescriptor(
+            101, "Exchange 5 gil", "Exchange " + ScriptTextTemplate.Wildcard + " gil", [1]);
+        var evalStore = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Simplified, artifact, null),
+            [paramDescriptor],
+            ChineseVariant.Simplified,
+            new FakePluginLog());
+        Assert.NotNull(evalStore);
+        Assert.True(SelectionPromptText.TryTranslate(
+            evalStore!,
+            "Exchange 7 gil",
+            default,
+            evaluator,
+            out var evaluatedTc,
+            conversion: ChineseConversion.SimplifiedToTraditional));
+        Assert.Equal("確定使用金幣", evaluatedTc);
+
+        // 4. Period-append retry triggers for <= 16 chars ("Short prompt") but NOT for > 16 chars ("Seventeen chars!").
+        Assert.True(SelectionPromptText.TryTranslate(store!, "Short prompt", out var shortHit));
+        Assert.Equal("简短提示", shortHit);
+        Assert.Equal(17, "Seventeen chars!.".Length);
+        Assert.False(SelectionPromptText.TryTranslate(store!, "Seventeen chars!!", out _));
+        Assert.Equal(16, "Seventeen chars!".Length);
+        Assert.True(SelectionPromptText.TryTranslate(store!, "Seventeen chars!", out var boundaryHit));
+        Assert.Equal("超过十六个字符的长提示", boundaryHit);
+        // 17-char text without trailing period must NOT try appending '.'.
+        var longStore = LoadStore("""
+            {"FormatVersion":1,"Language":"TC","GeneratedAt":"test","GameVersion":"test",
+             "Sheets":{"Addon":{"6":{"Text":["十七字提示"]}}}}
+            """);
+        Assert.False(SelectionPromptText.TryTranslate(longStore, "Seventeen letters", out _));
     }
 
     [Fact]
@@ -420,6 +537,7 @@ public class SelectionPromptTextTests
                 [3] = ["Yes."],
                 [4] = ["No."],
                 [5] = ["Carpenter"],
+                [6] = ["Seventeen letters."],
             });
 
         var store = TranslationStore.Load(
@@ -466,5 +584,63 @@ public class SelectionPromptTextTests
 
         Assert.Contains("2,000", resolved);
         Assert.DoesNotContain("2,000,", resolved);
+    }
+
+    private sealed class ParameterizedAddonDescriptor(uint rowId, string live, string template, int[] indices)
+        : ISheetDescriptor, IParameterizedTemplateDescriptor
+    {
+        public string Name => "Addon";
+        public string FieldName => "Text";
+        public bool IsNameSheet => false;
+
+        public bool TryExtract(uint id, out IReadOnlyList<IReadOnlyList<string>> texts)
+        {
+            if (id == rowId)
+            {
+                texts = [new[] { live }];
+                return true;
+            }
+
+            texts = [];
+            return false;
+        }
+
+        public bool TryBuildTemplate(uint id, out AddonParameterTemplate result)
+        {
+            if (id == rowId)
+            {
+                result = new AddonParameterTemplate(template, indices);
+                return true;
+            }
+
+            result = default!;
+            return false;
+        }
+    }
+
+    private sealed class ConstantSeStringEvaluator(string result) : ISeStringEvaluator
+    {
+        public ReadOnlySeString Evaluate(
+            ReadOnlySeString seString,
+            Span<SeStringParameter> localParameters = default,
+            ClientLanguage? language = null)
+            => new(Encoding.UTF8.GetBytes(result));
+
+        public ReadOnlySeString Evaluate(ReadOnlySeStringSpan seString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateMacroString(string macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateMacroString(ReadOnlySpan<byte> macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateFromAddon(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateFromLobby(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateFromLogMessage(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public string EvaluateActStr(ActionKind actionKind, uint actionId, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public string EvaluateObjStr(ObjectKind objectKind, uint objectId, ClientLanguage? language = null)
+            => throw new NotImplementedException();
     }
 }

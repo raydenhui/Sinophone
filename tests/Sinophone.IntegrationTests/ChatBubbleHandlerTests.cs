@@ -13,7 +13,6 @@ namespace Sinophone.IntegrationTests;
 /// the background fit is pure geometry and is covered by <c>BubbleGeometryTests</c> and
 /// <c>BubbleLayoutTests</c>.
 /// </summary>
-[Collection("NativeUiRuntime")]
 public class ChatBubbleHandlerTests
 {
     private static readonly Configuration Enabled = new()
@@ -49,27 +48,15 @@ public class ChatBubbleHandlerTests
     }
 
     [Fact]
-    public void Resolve_ReturnsNull_WhenAPageOwnsBubbles()
+    public void Resolve_SubstitutesIntegerParameters()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
-        var (english, _) = FirstDialogue();
-        var configuration = new Configuration
-        {
-            NativeUiEnabled = true,
-            ChatBubblesSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
-        };
+        var row = FixtureData.Current.Rows.First(r => r.Sheet == "NpcYell" && r.RowId == 2405);
 
-        NativeUiRuntime.Serving = true;
-        NativeUiRuntime.SetServed([NativeComponent.ChatBubbles]);
-        try
-        {
-            Assert.Null(ChatBubbleHandler.Resolve(store, configuration, english));
-        }
-        finally
-        {
-            NativeUiRuntime.Serving = false;
-            NativeUiRuntime.SetServed(null);
-        }
+        var content = ChatBubbleHandler.Resolve(store, Enabled, row.English, default, [77]);
+
+        Assert.NotNull(content);
+        Assert.Contains("77", content);
     }
 
     [Fact]
@@ -126,4 +113,32 @@ public class ChatBubbleHandlerTests
     [InlineData(1u, false)]
     public void ShowsAsBubble_UsesTheShowBalloonFlag(uint outputType, bool expected)
         => Assert.Equal(expected, ChatBubbleHandler.ShowsAsBubble((GameNpcYell.NpcYellOutputFlags)outputType));
+}
+
+[Collection("NativeUiRuntime")]
+public class ChatBubbleHandlerRuntimeTests
+{
+    [Fact]
+    public void Resolve_ReturnsNull_WhenAPageOwnsBubbles()
+    {
+        var store = FixtureStore.Load(ChineseVariant.Traditional);
+        var row = FixtureData.Current.Rows.First(r => r.Sheet == "DefaultTalk");
+        var configuration = new Configuration
+        {
+            NativeUiEnabled = true,
+            ChatBubblesSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.ChatBubbles]);
+        try
+        {
+            Assert.Null(ChatBubbleHandler.Resolve(store, configuration, row.English));
+        }
+        finally
+        {
+            NativeUiRuntime.Serving = false;
+            NativeUiRuntime.SetServed(null);
+        }
+    }
 }

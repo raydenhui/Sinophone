@@ -1151,22 +1151,31 @@ public sealed class TalkHandler : IDisposable
         string addonName,
         string? englishText,
         DialogueContext context)
+        => ApplySceneMemory(_dialogScenes, store, addonName, englishText, context, _log);
+
+    internal static DialogueContext ApplySceneMemory(
+        Dictionary<string, uint> dialogScenes,
+        TranslationStore store,
+        string addonName,
+        string? englishText,
+        DialogueContext context,
+        PluginLog? log = null)
     {
         if (context.CutsceneId != 0)
         {
-            _dialogScenes[addonName] = context.CutsceneId;
+            dialogScenes[addonName] = context.CutsceneId;
             return context;
         }
 
         if (store.TryGetCutsceneId(englishText, out var scene))
         {
-            _dialogScenes[addonName] = scene;
+            dialogScenes[addonName] = scene;
             return context with { CutsceneId = scene };
         }
 
-        if (_dialogScenes.TryGetValue(addonName, out var remembered) && remembered != 0)
+        if (dialogScenes.TryGetValue(addonName, out var remembered) && remembered != 0)
         {
-            _log.Debug(
+            log?.Debug(
                 "{Addon}: using scene {Scene} remembered from an earlier line for {Text}.",
                 addonName, remembered, englishText ?? string.Empty);
             return context with { CutsceneId = remembered };

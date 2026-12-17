@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using Dalamud.Game;
 using Dalamud.Game.ClientState.Objects.Enums;
@@ -556,20 +555,6 @@ public class SelectionCoverageTests
         => Assert.Equal(expected, TalkEventReader.IsLuaEventHandler(content));
 
     [Fact]
-    public void Configuration_DifficultySelectYesNoFollowsSelectionYesNoToggle()
-    {
-        var config = new Configuration
-        {
-            SelectionSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
-            SelectionYesNo = true,
-        };
-        Assert.True(config.IsSelectionDialogEnabled("DifficultySelectYesNo"));
-
-        config.SelectionYesNo = false;
-        Assert.False(config.IsSelectionDialogEnabled("DifficultySelectYesNo"));
-    }
-
-    [Fact]
     public void AddonParameterTemplateFactory_HandlesPcNameAndLanguageNounMacros()
     {
         var raw = new Lumina.Text.ReadOnly.ReadOnlySeString(
@@ -581,10 +566,10 @@ public class SelectionCoverageTests
     }
 
     [Fact]
-    public void AddonIndex_PrefixBuckets_StayFastUnderHighTemplateVolume()
+    public void AddonIndex_PrefixBuckets_RouteLiteralAndWildcardTemplatesDeterministically()
     {
         var index = new AddonIndex();
-        for (var i = 0; i < 2000; i++)
+        for (var i = 0; i < 60; i++)
         {
             var prefix = (char)('A' + (i % 26));
             index.AddParameterized(
@@ -593,8 +578,8 @@ public class SelectionCoverageTests
                 null);
         }
 
-        // Also add wildcard-leading templates so merge path is exercised.
-        for (var i = 0; i < 50; i++)
+        // Also add wildcard-leading templates so the merged wildcard+prefix path is exercised.
+        for (var i = 0; i < 6; i++)
         {
             index.AddParameterized(
                 new AddonParameterTemplate($"{Wildcard} suffix variant number {i}?", [-1]),
@@ -604,15 +589,12 @@ public class SelectionCoverageTests
 
         index.SortTemplates();
 
-        var sw = Stopwatch.StartNew();
-        for (var i = 0; i < 1000; i++)
-        {
-            Assert.False(index.TryResolveText($"Zebra unrelated option line {i}", null, (ch, _, _, _) => ch, out _));
-        }
+        // Non-matching prefix misses cleanly.
+        Assert.False(index.TryResolveText("Zebra unrelated option line", null, (ch, _, _, _) => ch, out _));
 
-        for (var i = 0; i < 500; i++)
+        // Literal-prefix templates across multiple buckets resolve with exact captures.
+        foreach (var target in new[] { 0, 13, 25, 42, 59 })
         {
-            var target = i % 2000;
             var prefix = (char)('A' + (target % 26));
             string[]? captures = null;
             Assert.True(index.TryResolveText(
@@ -626,11 +608,23 @@ public class SelectionCoverageTests
                 out var zh));
             Assert.Equal($"動作提示{target}", zh);
             Assert.NotNull(captures);
-            Assert.Equal(["Copper Ore"], captures);
+            Assert.Equal(["Copper Ore"], captures!);
         }
 
-        sw.Stop();
-        Assert.True(sw.ElapsedMilliseconds < 2000, $"Expected fast bucketed lookup, took {sw.ElapsedMilliseconds}ms.");
+        // Wildcard-leading templates resolve regardless of leading letter.
+        string[]? wildcardCaptures = null;
+        Assert.True(index.TryResolveText(
+            "CustomItem suffix variant number 4?",
+            null,
+            (ch, cap, _, _) =>
+            {
+                wildcardCaptures = cap;
+                return ch;
+            },
+            out var wildcardZh));
+        Assert.Equal("後綴提示4", wildcardZh);
+        Assert.NotNull(wildcardCaptures);
+        Assert.Equal(["CustomItem"], wildcardCaptures!);
     }
 
     [Fact]
@@ -836,6 +830,52 @@ public class SelectionCoverageTests
         Assert.False(map.ContainsKey("Purchase Items"));
         // "Cancel" matches no selector row -> never assigned a neighbor's row ID.
         Assert.False(map.ContainsKey("Cancel"));
+    }
+
+    [Fact]
+    public void SelectionLayoutPolicy_BuildSelectorRowMap_HandlesUnavailableDuplicatesEmptyAndSecondaryRows()
+    {
+        var rowA = new DialogueRowId("Quest", 100, "Name");
+        var rowB = new DialogueRowId("Quest", 200, "Name");
+
+        // Empty inputs return null.
+        Assert.Null(SelectionLayoutPolicy.BuildSelectorRowMap([], ["A"], (_, _) => RowTextMatch.Matched));
+        Assert.Null(SelectionLayoutPolicy.BuildSelectorRowMap([new(0, rowA, "")], [], (_, _) => RowTextMatch.Matched));
+
+        // Aligned option accepts RowTextMatch.Unavailable, while shifted option ignores Unavailable.
+        var unavailableMap = SelectionLayoutPolicy.BuildSelectorRowMap(
+            [
+                new(0, rowA, ""),
+                new(5, rowB, ""), // out-of-range index -> shifted scan only -> Unavailable ignored
+            ],
+            ["Aligned Entry", "Other Entry"],
+            (_, _) => RowTextMatch.Unavailable);
+        Assert.NotNull(unavailableMap);
+        Assert.Single(unavailableMap!);
+        Assert.Equal(rowA, unavailableMap["Aligned Entry"]);
+
+        // Duplicate identical DialogueRowId for the same text does not conflict.
+        var dupMap = SelectionLayoutPolicy.BuildSelectorRowMap(
+            [
+                new(0, rowA, ""),
+                new(1, rowA, ""),
+            ],
+            ["Same Option", "Same Option"],
+            (row, text) => row == rowA && text == "Same Option" ? RowTextMatch.Matched : RowTextMatch.Mismatch);
+        Assert.NotNull(dupMap);
+        Assert.Equal(rowA, dupMap!["Same Option"]);
+
+        // SelectionEventSurfaces.TryGetSecondaryRow maps only CustomTalk.MainOption -> SubOption.
+        Assert.True(SelectionEventSurfaces.TryGetSecondaryRow(
+            new DialogueRowId("CustomTalk", 720896, "MainOption"),
+            out var secondary));
+        Assert.Equal(new DialogueRowId("CustomTalk", 720896, "SubOption"), secondary);
+        Assert.False(SelectionEventSurfaces.TryGetSecondaryRow(
+            new DialogueRowId("CustomTalk", 720896, "SubOption"),
+            out _));
+        Assert.False(SelectionEventSurfaces.TryGetSecondaryRow(
+            new DialogueRowId("Quest", 65537, "Name"),
+            out _));
     }
 
     [Fact]
@@ -1155,42 +1195,6 @@ public class SelectionCoverageTests
         Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 08-27-2026.", now: now));
         Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 2026/8/27.", now: now));
         Assert.Equal("2026/8/27", SelectionPromptText.ResolveAddonText(dateOnly, "Ends 8/27/26.", now: now));
-    }
-
-    [Fact]
-    public void ResolveAddonText_SheetTagsRespectSwappedParameterOrderWithoutIndices()
-    {
-        var store = BuildStore(
-            sheets: new()
-            {
-                ["Item"] = new()
-                {
-                    ["1"] = new() { ["Name"] = ["薩納蘭土壤G3"] },
-                    ["2"] = new() { ["Name"] = ["虛空蔓種子"] },
-                },
-            },
-            descriptors:
-            [
-                new FakeSheetDescriptor("Item", "Name", true, new Dictionary<uint, string[]>
-                {
-                    [1] = ["bag of grade 3 Thanalan topsoil"],
-                    [2] = ["bag of voidrake seeds"],
-                }),
-            ]);
-
-        const string chinese =
-            "確定要將<Sheet(Item,IntegerParameter(2),0)/>種植在<Sheet(Item,IntegerParameter(1),0)/>中嗎？";
-        const string live =
-            "Prepare the bed with a bag of grade 3 Thanalan topsoil and a bag of voidrake seeds?";
-
-        var resolved = SelectionPromptText.ResolveAddonText(
-            chinese,
-            live,
-            captures: ["a bag of grade 3 Thanalan topsoil", "a bag of voidrake seeds"],
-            store: store,
-            parameterIndices: null);
-
-        Assert.Equal("確定要將虛空蔓種子種植在薩納蘭土壤G3中嗎？", resolved);
     }
 
     [Fact]

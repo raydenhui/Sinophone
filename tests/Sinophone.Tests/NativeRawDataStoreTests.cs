@@ -1,10 +1,32 @@
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using Sinophone.NativeUi;
 
 namespace Sinophone.Tests;
 
-public class NativeRawDataStoreTests
+public class NativeRawDataStoreTests : IDisposable
 {
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"sinophone-rawstore-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        for (var attempt = 0; attempt < 5 && Directory.Exists(_root); attempt++)
+        {
+            try
+            {
+                Directory.Delete(_root, recursive: true);
+                return;
+            }
+            catch (IOException)
+            {
+                // store.Clear() deletes raw.deleting.* in the background; retry briefly if racing.
+                Thread.Sleep(20);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("2026.11.05", "2026.11.03", true)]
     [InlineData("2026.11.03", "2026.11.05", false)]
@@ -12,12 +34,13 @@ public class NativeRawDataStoreTests
     public void IsNewerUsesNumericVersionParts(string source, string target, bool expected)
         => Assert.Equal(expected, NativeRawDataStore.IsNewer(source, target));
 
-    [Fact]
-    public void OppositeVariantSwapsSimplifiedAndTraditional()
-    {
-        Assert.Equal(ChineseVariant.Simplified, NativeRawDataStore.OppositeVariant(ChineseVariant.Traditional));
-        Assert.Equal(ChineseVariant.Traditional, NativeRawDataStore.OppositeVariant(ChineseVariant.Simplified));
-    }
+    [Theory]
+    [InlineData("2026.11.05.0000.0000", "2026.11.25.0000.0000", true)]
+    [InlineData("2026.11.05", "2026.12.05", false)]
+    [InlineData("2026", "2026.11", false)]
+    [InlineData("", "2026.11", false)]
+    public void SameMajorMinor_ComparesFirstTwoSegments(string source, string target, bool expected)
+        => Assert.Equal(expected, NativeRawDataStore.SameMajorMinor(source, target));
 
     [Fact]
     public void ParseManifestAssetReadsCnAndTcUrlsAndVersions()
@@ -53,5 +76,272 @@ public class NativeRawDataStoreTests
         const string json = """{ "cnVersion": "2026.11.25" }""";
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
         Assert.Null(NativeRawDataStore.ParseManifestAsset(stream, ChineseVariant.Simplified));
+    }
+
+    [Fact]
+    public void ParseGitHubReleasesAsset_SelectsLatestOrExactAndFiltersByVariantPrefix()
+    {
+        const string releasesJson = """
+            [
+              {
+                "assets": [
+                  { "name": "notes.txt", "browser_download_url": "https://example.com/notes.txt" },
+                  { "name": "sdo-2026.12.01.zip", "browser_download_url": "" },
+                  { "name": "sdo-2026.11.25.zip", "browser_download_url": "https://example.com/sdo-2026.11.25.zip" },
+                  { "name": "userjoy-2026.11.20.zip", "browser_download_url": "https://example.com/userjoy-2026.11.20.zip" }
+                ]
+              },
+              {
+                "assets": [
+                  { "name": "sdo-2026.11.05.zip", "browser_download_url": "https://example.com/sdo-2026.11.05.zip" }
+                ]
+              }
+            ]
+            """;
+
+        using var s1 = new MemoryStream(Encoding.UTF8.GetBytes(releasesJson));
+        var latestCn = NativeRawDataStore.ParseGitHubReleasesAsset(s1, "2026.11.05", latest: true, ChineseVariant.Simplified);
+        Assert.NotNull(latestCn);
+        Assert.Equal("2026.11.25", latestCn!.Version);
+
+        using var s2 = new MemoryStream(Encoding.UTF8.GetBytes(releasesJson));
+        var exactCn = NativeRawDataStore.ParseGitHubReleasesAsset(s2, "2026.11.05", latest: false, ChineseVariant.Simplified);
+        Assert.NotNull(exactCn);
+        Assert.Equal("2026.11.05", exactCn!.Version);
+
+        using var s3 = new MemoryStream(Encoding.UTF8.GetBytes(releasesJson));
+        var latestTc = NativeRawDataStore.ParseGitHubReleasesAsset(s3, "2026.11.01", latest: true, ChineseVariant.Traditional);
+        Assert.NotNull(latestTc);
+        Assert.Equal("2026.11.20", latestTc!.Version);
+    }
+
+    [Fact]
+    public void Extract_ExtractsThreeSqPackFilesAndVersion_AndRejectsIncompleteArchives()
+    {
+        Directory.CreateDirectory(_root);
+        var validZip = Path.Combine(_root, "valid.zip");
+        CreateIxionZip(validZip, version: "2026.11.25.0000.0000", includeAllThree: true);
+
+        var outDir = Path.Combine(_root, "extracted");
+        var version = NativeRawDataStore.Extract(validZip, outDir);
+
+        Assert.Equal("2026.11.25.0000.0000", version);
+        Assert.True(File.Exists(Path.Combine(outDir, "sqpack", "ffxiv", "0a0000.win32.dat0")));
+        Assert.True(File.Exists(Path.Combine(outDir, "sqpack", "ffxiv", "0a0000.win32.index")));
+        Assert.True(File.Exists(Path.Combine(outDir, "sqpack", "ffxiv", "0a0000.win32.index2")));
+        Assert.False(File.Exists(Path.Combine(outDir, "unrelated.txt")));
+
+        var missingVerZip = Path.Combine(_root, "nover.zip");
+        CreateIxionZip(missingVerZip, version: null, includeAllThree: true);
+        Assert.Throws<InvalidDataException>(() => NativeRawDataStore.Extract(missingVerZip, Path.Combine(_root, "out-nover")));
+
+        var incompleteZip = Path.Combine(_root, "incomplete.zip");
+        CreateIxionZip(incompleteZip, version: "2026.11.25", includeAllThree: false);
+        Assert.Throws<InvalidDataException>(() => NativeRawDataStore.Extract(incompleteZip, Path.Combine(_root, "out-inc")));
+    }
+
+    [Fact]
+    public void LocalDiskLifecycle_TracksRequiredFilesSourceIdentityOpenSyncAndClear()
+    {
+        var config = new Configuration
+        {
+            Variant = ChineseVariant.Traditional,
+            UseFallbackVariant = true,
+        };
+
+        using var store = new NativeRawDataStore(config, _root, new FakePluginLog());
+        Assert.True(store.IsMissingRequiredFile());
+        Assert.Equal("missing", store.SourceIdentity(ChineseVariant.Traditional));
+        Assert.False(store.IsReadyFor("2026.11.05"));
+
+        // Install primary TC files only -> still missing fallback CN when UseFallbackVariant is true.
+        SeedInstalledSqPack(Path.Combine(_root, "native", "raw", "tc"), "2026.11.05.0000.0000");
+        Assert.True(store.HasVariant(ChineseVariant.Traditional));
+        Assert.True(store.IsMissingRequiredFile());
+
+        var id1 = store.SourceIdentity(ChineseVariant.Traditional);
+        Assert.StartsWith("2026.11.05.0000.0000:", id1, StringComparison.Ordinal);
+
+        // Appending bytes to dat0 changes SourceIdentity while keeping valid SqPack headers.
+        var tcDat0 = Path.Combine(_root, "native", "raw", "tc", "sqpack", "ffxiv", "0a0000.win32.dat0");
+        File.AppendAllBytes(tcDat0, [0, 0, 0, 0]);
+        Assert.NotEqual(id1, store.SourceIdentity(ChineseVariant.Traditional));
+
+        // Install fallback CN files -> IsMissingRequiredFile becomes false and OpenInstalledSync opens both.
+        SeedInstalledSqPack(Path.Combine(_root, "native", "raw", "cn"), "2026.11.25.0000.0000");
+        Assert.False(store.IsMissingRequiredFile());
+
+        store.OpenInstalledSync("2026.11.99.0000.0000");
+        Assert.True(store.IsReady);
+        Assert.True(store.IsFallbackReady());
+        Assert.True(store.IsReadyFor("2026.11.99.0000.0000"));
+        Assert.False(store.IsReadyFor("2026.12.01.0000.0000"));
+
+        store.Clear();
+        Assert.False(store.IsReady);
+        Assert.False(store.IsFallbackReady());
+        Assert.Equal(string.Empty, store.Version);
+        Assert.Equal(string.Empty, store.FallbackVersion);
+    }
+
+    [Fact]
+    public async Task Poll_DiscardsDownloadResult_WhenVariantSwitchesMidDownload()
+    {
+        Directory.CreateDirectory(_root);
+        var zipPath = Path.Combine(_root, "payload.zip");
+        CreateIxionZip(zipPath, version: "2026.11.05.0000.0000", includeAllThree: true);
+        var zipBytes = File.ReadAllBytes(zipPath);
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var downloadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new FakeHttpHandler(async (req, ct) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+            {
+                const string manifest = """
+                    {
+                      "tcVersion": "2026.11.05.0000.0000",
+                      "tcUrl": "https://example.com/userjoy-2026.11.05.0000.0000.zip"
+                    }
+                    """;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(manifest, Encoding.UTF8, "application/json"),
+                };
+            }
+
+            downloadStarted.TrySetResult();
+            await gate.Task.WaitAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(zipBytes),
+            };
+        });
+
+        var config = new Configuration
+        {
+            Variant = ChineseVariant.Traditional,
+            UseFallbackVariant = false,
+            DownloadBothVariants = false,
+        };
+
+        using var store = new NativeRawDataStore(config, _root, new FakePluginLog(), handler);
+        store.StartDownload("2026.11.05.0000.0000");
+        await downloadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Switch variant while TC download is in flight, then let the TC download complete.
+        config.Variant = ChineseVariant.Simplified;
+        gate.TrySetResult();
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (store.IsBusy && DateTime.UtcNow < deadline)
+        {
+            store.Poll("2026.11.05.0000.0000");
+            await Task.Delay(10);
+        }
+
+        store.Poll("2026.11.05.0000.0000");
+        // The completed TC download must NOT be installed as the Simplified source.
+        Assert.False(store.IsReady);
+        Assert.Equal(string.Empty, store.Version);
+    }
+
+    private static void CreateIxionZip(string zipPath, string? version, bool includeAllThree)
+    {
+        using var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+        if (version is not null)
+        {
+            var verEntry = archive.CreateEntry("ffxivgame.ver");
+            using var writer = new StreamWriter(verEntry.Open(), new UTF8Encoding(false));
+            writer.Write(version);
+        }
+
+        string[] files = includeAllThree
+            ? ["sqpack/ffxiv/0a0000.win32.dat0", "sqpack/ffxiv/0a0000.win32.index", "sqpack/ffxiv/0a0000.win32.index2"]
+            : ["sqpack/ffxiv/0a0000.win32.dat0", "sqpack/ffxiv/0a0000.win32.index"];
+
+        foreach (var entryName in files)
+        {
+            var entry = archive.CreateEntry(entryName);
+            using var s = entry.Open();
+            s.Write([1, 2, 3, 4]);
+        }
+
+        var extra = archive.CreateEntry("unrelated.txt");
+        using var es = extra.Open();
+        es.Write([0x41]);
+    }
+
+    private static void SeedInstalledSqPack(string variantRoot, string version)
+    {
+        var ffxiv = Path.Combine(variantRoot, "sqpack", "ffxiv");
+        Directory.CreateDirectory(ffxiv);
+        File.WriteAllText(Path.Combine(variantRoot, "version.txt"), version);
+
+        // Build minimal valid 0a0000 SqPack files containing exd/root.exl so Lumina.GameData opens them.
+        var exl = Encoding.UTF8.GetBytes("EXLT,2\nItem,0\n");
+        var dat = new MemoryStream();
+        using (var bw = new BinaryWriter(dat, Encoding.UTF8, leaveOpen: true))
+        {
+            var hdr = new byte[2048];
+            Encoding.ASCII.GetBytes("SqPack").CopyTo(hdr, 0);
+            BitConverter.GetBytes(1024u).CopyTo(hdr, 12);
+            BitConverter.GetBytes(1u).CopyTo(hdr, 16);
+            BitConverter.GetBytes(4u).CopyTo(hdr, 20);
+            bw.Write(hdr);
+
+            var blockSize = 16 + exl.Length;
+            bw.Write(128u);               // SqPackFileInfo.Size (aligned)
+            bw.Write(2u);                 // StandardFileType
+            bw.Write((uint)exl.Length);   // RawFileSize
+            bw.Write(0u);
+            bw.Write(0u);
+            bw.Write(1u);                 // NumberOfBlocks
+            bw.Write(0u);                 // Block[0].Offset
+            bw.Write((ushort)blockSize);  // CompressedSize
+            bw.Write((ushort)exl.Length); // UncompressedSize
+            bw.Write(new byte[128 - 32]);
+            bw.Write((uint)blockSize);    // DatBlockHeader.Size
+            bw.Write(0u);
+            bw.Write(32000u);             // UncompressedBlock
+            bw.Write((uint)exl.Length);
+            bw.Write(exl);
+        }
+
+        var hash = ((ulong)Lumina.Misc.Crc32.Get("exd") << 32) | Lumina.Misc.Crc32.Get("root.exl");
+        var idx = new byte[2048 + 16];
+        Encoding.ASCII.GetBytes("SqPack").CopyTo(idx, 0);
+        BitConverter.GetBytes(1024u).CopyTo(idx, 12);
+        BitConverter.GetBytes(1u).CopyTo(idx, 16);
+        BitConverter.GetBytes(2u).CopyTo(idx, 20);
+        BitConverter.GetBytes(1024u).CopyTo(idx, 1024);
+        BitConverter.GetBytes(1u).CopyTo(idx, 1028);
+        BitConverter.GetBytes(2048u).CopyTo(idx, 1032);
+        BitConverter.GetBytes(16u).CopyTo(idx, 1036);
+        BitConverter.GetBytes(1u).CopyTo(idx, 1024 + 80); // number_of_data_file = 1
+        BitConverter.GetBytes(hash).CopyTo(idx, 2048);
+        BitConverter.GetBytes(2048u / 8u).CopyTo(idx, 2056);
+
+        var idx2 = new byte[2048];
+        Encoding.ASCII.GetBytes("SqPack").CopyTo(idx2, 0);
+        BitConverter.GetBytes(1024u).CopyTo(idx2, 12);
+        BitConverter.GetBytes(1u).CopyTo(idx2, 16);
+        BitConverter.GetBytes(2u).CopyTo(idx2, 20);
+        BitConverter.GetBytes(1024u).CopyTo(idx2, 1024);
+        BitConverter.GetBytes(1u).CopyTo(idx2, 1028);
+        BitConverter.GetBytes(2048u).CopyTo(idx2, 1032);
+        BitConverter.GetBytes(1u).CopyTo(idx2, 1024 + 80);
+
+        File.WriteAllBytes(Path.Combine(ffxiv, "0a0000.win32.dat0"), dat.ToArray());
+        File.WriteAllBytes(Path.Combine(ffxiv, "0a0000.win32.index"), idx);
+        File.WriteAllBytes(Path.Combine(ffxiv, "0a0000.win32.index2"), idx2);
+    }
+
+    private sealed class FakeHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => respond(request, cancellationToken);
     }
 }

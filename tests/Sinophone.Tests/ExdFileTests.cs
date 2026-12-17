@@ -39,11 +39,76 @@ public class ExdFileTests
     }
 
     [Fact]
-    public void BuildKeepsThePaddingThePageHad()
+    public void ParseRejectsBadMagicVersionAndUnalignedTableSize()
     {
-        var data = NativeTestData.BuildExd([(1u, Payload("one"), 3)]);
+        var badMagic = NativeTestData.BuildExd([(1u, Payload("one"), 0)]);
+        badMagic[0] = (byte)'X';
+        Assert.Throws<NativeFormatException>(() => ExdFile.Parse(badMagic));
 
-        Assert.Equal(data, ExdFile.Parse(data).Build());
+        var badVersion = NativeTestData.BuildExd([(1u, Payload("one"), 0)]);
+        badVersion[5] = 3;
+        Assert.Throws<NativeFormatException>(() => ExdFile.Parse(badVersion));
+
+        var badTable = NativeTestData.BuildExd([(1u, Payload("one"), 0)]);
+        BinaryPrimitives.WriteUInt32BigEndian(badTable.AsSpan(8), 6u);
+        Assert.Throws<NativeFormatException>(() => ExdFile.Parse(badTable));
+    }
+
+    [Fact]
+    public void ParsePreservesSubRowCountAndOutOfPhysicalOrderOffsets()
+    {
+        // Build two rows where table order (10, 20) is reversed from physical body order (20, 10).
+        var p10 = Payload("ten");
+        var p20 = Payload("twenty");
+        const int tableStart = 32;
+        const int dataStart = tableStart + 16;
+        var offset20 = dataStart;
+        var offset10 = offset20 + 6 + p20.Length + 3; // 3 bytes padding after row 20
+        var bodyLength = (offset10 - dataStart) + 6 + p10.Length + 1;
+
+        var data = new byte[dataStart + bodyLength];
+        data[0] = (byte)'E';
+        data[1] = (byte)'X';
+        data[2] = (byte)'D';
+        data[3] = (byte)'F';
+        data[5] = 2;
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(8), 16u);
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(12), (uint)bodyLength);
+
+        // Table entry 0: key 10 -> offset10; entry 1: key 20 -> offset20
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(tableStart), 10u);
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(tableStart + 4), (uint)offset10);
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(tableStart + 8), 20u);
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(tableStart + 12), (uint)offset20);
+
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(offset20), (uint)p20.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(offset20 + 4), 2);
+        p20.CopyTo(data, offset20 + 6);
+
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(offset10), (uint)p10.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(offset10 + 4), 1);
+        p10.CopyTo(data, offset10 + 6);
+
+        var parsed = ExdFile.Parse(data);
+        Assert.Equal([10u, 20u], parsed.Rows.Select(r => r.Key));
+        Assert.Equal([(ushort)1, (ushort)2], parsed.Rows.Select(r => r.SubRowCount));
+        Assert.Equal([1, 3], parsed.Rows.Select(r => r.Padding));
+
+        var rebuilt = ExdFile.Parse(parsed.Build());
+        Assert.Equal([10u, 20u], rebuilt.Rows.Select(r => r.Key));
+        Assert.Equal([(ushort)1, (ushort)2], rebuilt.Rows.Select(r => r.SubRowCount));
+    }
+
+    [Fact]
+    public void ParseRejectsOverlappingRows()
+    {
+        var data = NativeTestData.BuildExd([(10u, Payload("ten"), 0), (20u, Payload("twenty"), 0)]);
+        // Inflate row 10 payload size so it extends past row 20's offset.
+        var row10Offset = (int)BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(36));
+        var row10Size = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(row10Offset));
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(row10Offset), row10Size + 4);
+
+        Assert.Throws<NativeFormatException>(() => ExdFile.Parse(data));
     }
 
     [Fact]

@@ -70,39 +70,19 @@ public class ItemNameHandlerTests
     public void Resolve_ReturnsNull_WhenNameHasNoTranslation()
         => Assert.Null(ItemNameHandler.Resolve(CreateStore(), 9999, "Unknown Item"));
 
-    [Fact]
-    public void TryGetNameById_ResolvesTheRow()
-    {
-        var store = CreateStore();
-
-        Assert.True(store.TryGetNameById("Item", 4551, out var name));
-        Assert.Equal("火之碎晶", name);
-
-        Assert.False(store.TryGetNameById("Item", 9999, out _));
-    }
-
-    [Fact]
-    public void FormatItemName_UsesChineseOnly_WhenEnglishIsOff()
-        => Assert.Equal("火之碎晶", ItemNameHandler.FormatItemName("火之碎晶", "Fire Crystal", false));
-
-    [Fact]
-    public void FormatItemName_PutsEnglishInBracketsOnTheSameLine()
-        => Assert.Equal("火之碎晶 (Fire Crystal)",
-            ItemNameHandler.FormatItemName("火之碎晶", "Fire Crystal", true));
-
-    [Fact]
-    public void FormatItemName_UsesChineseOnly_WhenEnglishNameIsEmpty()
-        => Assert.Equal("火之碎晶", ItemNameHandler.FormatItemName("火之碎晶", string.Empty, true));
-
-    [Fact]
-    public void FormatItemName_PutsEnglishOnTheSecondLine_WhenTheNameIsTooWide()
-        => Assert.Equal("火之碎晶\n(Fire Crystal)",
-            ItemNameHandler.FormatItemName("火之碎晶", "Fire Crystal", true, twoLines: true));
-
-    [Fact]
-    public void FormatItemName_KeepsOneLine_WhenTheEnglishNameIsOff()
-        => Assert.Equal("火之碎晶",
-            ItemNameHandler.FormatItemName("火之碎晶", "Fire Crystal", false, twoLines: true));
+    [Theory]
+    [InlineData("火之碎晶", "Fire Crystal", false, false, "火之碎晶")]
+    [InlineData("火之碎晶", "Fire Crystal", true, false, "火之碎晶 (Fire Crystal)")]
+    [InlineData("火之碎晶", "", true, false, "火之碎晶")]
+    [InlineData("火之碎晶", "Fire Crystal", true, true, "火之碎晶\n(Fire Crystal)")]
+    [InlineData("火之碎晶", "Fire Crystal", false, true, "火之碎晶")]
+    public void FormatItemName_FormatsChineseAndOptionalEnglishLine(
+        string chinese,
+        string english,
+        bool showEnglish,
+        bool twoLines,
+        string expected)
+        => Assert.Equal(expected, ItemNameHandler.FormatItemName(chinese, english, showEnglish, twoLines));
 
     [Fact]
     public void ParseHoveredItem_IdentifiesEventItemsSeparatelyFromRegularItems()

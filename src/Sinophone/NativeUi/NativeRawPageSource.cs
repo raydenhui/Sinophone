@@ -15,14 +15,23 @@ namespace Sinophone.NativeUi;
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class NativeRawPageSource : IDisposable
 {
-    private readonly GameData _game;
+    private readonly GameData? _game;
+    private readonly Func<string, byte[]?> _readFile;
     private readonly string _languageSuffix;
     private IReadOnlyList<string>? _sheetList;
     private bool _disposed;
 
     public NativeRawPageSource(string sqpackDirectory, string languageSuffix)
     {
-        _game = new GameData(sqpackDirectory, new LuminaOptions());
+        var game = new GameData(sqpackDirectory, new LuminaOptions());
+        _game = game;
+        _readFile = path => game.GetFile(path)?.Data;
+        _languageSuffix = languageSuffix;
+    }
+
+    internal NativeRawPageSource(Func<string, byte[]?> readFile, string languageSuffix)
+    {
+        _readFile = readFile;
         _languageSuffix = languageSuffix;
     }
 
@@ -37,11 +46,11 @@ public sealed class NativeRawPageSource : IDisposable
         {
             try
             {
-                var file = _game.GetFile(path);
-                if (file is null || file.Data.Length == 0)
+                var data = _readFile(path);
+                if (data is null || data.Length == 0)
                     continue;
 
-                bytes = file.Data.ToArray();
+                bytes = data.ToArray();
                 return true;
             }
             catch (Exception)
@@ -66,12 +75,12 @@ public sealed class NativeRawPageSource : IDisposable
 
         try
         {
-            var file = _game.GetFile("exd/root.exl");
-            if (file is null || file.Data.Length == 0)
+            var data = _readFile("exd/root.exl");
+            if (data is null || data.Length == 0)
                 return [];
 
             var sheets = new List<string>();
-            var text = Encoding.UTF8.GetString(file.Data);
+            var text = Encoding.UTF8.GetString(data);
             foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
                 if (rawLine.StartsWith("EXLT", StringComparison.Ordinal))
@@ -207,11 +216,11 @@ public sealed class NativeRawPageSource : IDisposable
 
         try
         {
-            var file = _game.GetFile($"exd/{sheet}.exh");
-            if (file is null || file.Data.Length == 0)
+            var data = _readFile($"exd/{sheet}.exh");
+            if (data is null || data.Length == 0)
                 return false;
 
-            schema = ExhSchema.Parse(file.Data);
+            schema = ExhSchema.Parse(data);
             return true;
         }
         catch (Exception)
@@ -333,6 +342,6 @@ public sealed class NativeRawPageSource : IDisposable
             return;
 
         _disposed = true;
-        _game.Dispose();
+        _game?.Dispose();
     }
 }

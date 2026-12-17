@@ -1,3 +1,4 @@
+using Dalamud.Game.Text;
 using Sinophone.Handlers;
 
 namespace Sinophone.Tests;
@@ -113,58 +114,37 @@ public class ChatLogHistoryTests
         Assert.False(history.TryGetEnglish("你好。", out _));
     }
 
-    [Fact]
-    public void FindReplacements_RestoresBothTheLineAndTheSpeakerName()
+    [Theory]
+    [InlineData("這棵「樹」看起來真不錯！", "歌鳴威 (Singingway)", "That looks like the “trees”!", "Singingway")]
+    [InlineData("An English line.", "歌鳴威 (Singingway)", null, "Singingway")]
+    [InlineData("你好。", "Singingway", "Hello.", null)]
+    [InlineData("Goodbye.", "Singingway", null, null)]
+    public void FindReplacements_RestoresMatchedMessageAndSenderIndependently(
+        string messageInput,
+        string senderInput,
+        string? expectedMessage,
+        string? expectedSender)
     {
         var history = new ChatLogHistory();
         history.Remember("這棵「樹」看起來真不錯！", "That looks like the “trees”!", 16);
+        history.Remember("你好。", "Hello.", 16);
         history.Remember("歌鳴威 (Singingway)", "Singingway", 16);
 
-        history.FindReplacements(
-            "這棵「樹」看起來真不錯！",
-            "歌鳴威 (Singingway)",
-            out var message,
-            out var sender);
+        history.FindReplacements(messageInput, senderInput, out var message, out var sender);
 
-        Assert.Equal("That looks like the “trees”!", message);
-        Assert.Equal("Singingway", sender);
+        Assert.Equal(expectedMessage, message);
+        Assert.Equal(expectedSender, sender);
     }
 
-    [Fact]
-    public void FindReplacements_FindsTheName_WhenOnlyTheNameWasTranslated()
-    {
-        var history = new ChatLogHistory();
-        history.Remember("歌鳴威 (Singingway)", "Singingway", 16);
-
-        history.FindReplacements("An English line.", "歌鳴威 (Singingway)", out var message, out var sender);
-
-        Assert.Null(message);
-        Assert.Equal("Singingway", sender);
-    }
-
-    [Fact]
-    public void FindReplacements_FindsTheLine_WhenOnlyTheLineWasTranslated()
-    {
-        var history = new ChatLogHistory();
-        history.Remember("你好。", "Hello.", 16);
-
-        history.FindReplacements("你好。", "Singingway", out var message, out var sender);
-
-        Assert.Equal("Hello.", message);
-        Assert.Null(sender);
-    }
-
-    [Fact]
-    public void FindReplacements_FindsNothing_ForAnUntranslatedMessage()
-    {
-        var history = new ChatLogHistory();
-        history.Remember("你好。", "Hello.", 16);
-
-        history.FindReplacements("Goodbye.", "Singingway", out var message, out var sender);
-
-        Assert.Null(message);
-        Assert.Null(sender);
-    }
+    [Theory]
+    [InlineData(XivChatType.NPCDialogue, true)]
+    [InlineData(XivChatType.NPCDialogueAnnouncements, true)]
+    [InlineData(XivChatType.SystemMessage, true)]
+    [InlineData(XivChatType.Say, false)]
+    [InlineData(XivChatType.TellIncoming, false)]
+    [InlineData(XivChatType.Echo, false)]
+    public void ChatLogRestorer_IsStoryMessage_MatchesStoryTabKinds(XivChatType kind, bool expected)
+        => Assert.Equal(expected, ChatLogRestorer.IsStoryMessage(kind));
 
     [Fact]
     public void TryGetEnglish_UsesTheMostRecentPair_WhenTheChineseRepeats()

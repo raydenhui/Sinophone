@@ -15,7 +15,6 @@ namespace Sinophone.IntegrationTests;
 /// hooks and the game's own box need a live game, so they are covered by
 /// docs/native-mode-checklist.md instead.
 /// </summary>
-[Collection("NativeUiRuntime")]
 public class BattleTalkHandlerTests
 {
     private static readonly Configuration Enabled = new()
@@ -133,26 +132,16 @@ public class BattleTalkHandlerTests
     }
 
     [Fact]
-    public void Resolve_ReturnsNull_WhenAPageOwnsBattleTalk()
+    public void Resolve_ReturnsNull_WhenThePluginIsDisabled()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var configuration = new Configuration
         {
-            NativeUiEnabled = true,
-            BattleTalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            Enabled = false,
+            BattleTalkSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
         };
 
-        NativeUiRuntime.Serving = true;
-        NativeUiRuntime.SetServed([NativeComponent.BattleTalk]);
-        try
-        {
-            Assert.Null(BattleTalkHandler.Resolve(store, configuration, Row("NpcYell").English, null));
-        }
-        finally
-        {
-            NativeUiRuntime.Serving = false;
-            NativeUiRuntime.SetServed(null);
-        }
+        Assert.Null(BattleTalkHandler.Resolve(store, configuration, Row("NpcYell").English, null));
     }
 
     [Fact]
@@ -244,5 +233,33 @@ public class BattleTalkHandlerTests
 
         output.Position = 0;
         return output;
+    }
+}
+
+[Collection("NativeUiRuntime")]
+public class BattleTalkHandlerRuntimeTests
+{
+    [Fact]
+    public void Resolve_ReturnsNull_WhenAPageOwnsBattleTalk()
+    {
+        var store = FixtureStore.Load(ChineseVariant.Traditional);
+        var configuration = new Configuration
+        {
+            NativeUiEnabled = true,
+            BattleTalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.BattleTalk]);
+        try
+        {
+            var row = FixtureData.Current.Rows.First(r => r.Sheet == "NpcYell");
+            Assert.Null(BattleTalkHandler.Resolve(store, configuration, row.English, null));
+        }
+        finally
+        {
+            NativeUiRuntime.Serving = false;
+            NativeUiRuntime.SetServed(null);
+        }
     }
 }

@@ -64,84 +64,48 @@ public class TalkHandlerResolveTests
     }
 
     [Fact]
-    public void Resolve_TranslatesSpeakerName()
+    public void Resolve_UsesRowIdContext_OverTextLookup()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
-        var row = FixtureData.Current.Rows.First(r => r.Sheet == "ENpcResident");
-        var (english, _) = FirstDialogue();
+        var row = FixtureData.Current.Rows.First(r => r.Sheet == "DefaultTalk");
+        var context = new DialogueContext(new DialogueRowId("DefaultTalk", row.RowId, "Text", 0));
 
-        var content = TalkHandler.Resolve(store, Defaults, english, row.English);
+        var content = TalkHandler.Resolve(store, Defaults, "Unrelated live text.", null, context);
 
         Assert.NotNull(content);
-        Assert.Equal(
-            $"{MacroNormalizer.CleanForDisplay(row.Tc)} ({row.English})",
-            content!.Value.ChineseName);
+        Assert.Equal(MacroNormalizer.CleanForDisplay(row.Tc), content!.Value.ChineseText);
     }
 
     [Fact]
-    public void Resolve_OmitsEnglishSpeakerName_WhenShowEnglishIsDisabled()
-    {
-        var store = FixtureStore.Load(ChineseVariant.Traditional);
-        var row = FixtureData.Current.Rows.First(r => r.Sheet == "ENpcResident");
-        var (english, _) = FirstDialogue();
-        var config = new Configuration();
-        config.TalkSettings.ShowEnglish = false;
-
-        var content = TalkHandler.Resolve(store, config, english, row.English);
-
-        Assert.NotNull(content);
-        Assert.Equal(MacroNormalizer.CleanForDisplay(row.Tc), content!.Value.ChineseName);
-    }
-
-    [Fact]
-    public void Resolve_HandlesPagedChineseAndBilingualSpeakerNames()
+    public void Resolve_AppliesSpeakerNameSettingsEndToEnd()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var row = FixtureData.Current.Rows.First(r => r.Sheet == "ENpcResident" && char.IsUpper(r.English[0]));
         var (english, _) = FirstDialogue();
         var chineseName = MacroNormalizer.CleanForDisplay(row.Tc);
 
-        var bilingualConfig = new Configuration();
-        bilingualConfig.TalkSettings.ShowEnglish = true;
-        var fromChineseOnly = TalkHandler.Resolve(store, bilingualConfig, english, chineseName);
-        Assert.NotNull(fromChineseOnly);
-        Assert.Equal($"{chineseName} ({row.English})", fromChineseOnly!.Value.ChineseName);
+        var bilingual = TalkHandler.Resolve(store, Defaults, english, row.English);
+        Assert.NotNull(bilingual);
+        Assert.Equal($"{chineseName} ({row.English})", bilingual!.Value.ChineseName);
 
         var chineseOnlyConfig = new Configuration();
         chineseOnlyConfig.TalkSettings.ShowEnglish = false;
-        var fromBilingual = TalkHandler.Resolve(store, chineseOnlyConfig, english, $"{chineseName} ({row.English})");
-        Assert.NotNull(fromBilingual);
-        Assert.Equal(chineseName, fromBilingual!.Value.ChineseName);
+        var chineseOnly = TalkHandler.Resolve(store, chineseOnlyConfig, english, row.English);
+        Assert.NotNull(chineseOnly);
+        Assert.Equal(chineseName, chineseOnly!.Value.ChineseName);
+
+        var fromPagedChinese = TalkHandler.Resolve(store, Defaults, english, chineseName);
+        Assert.NotNull(fromPagedChinese);
+        Assert.Equal($"{chineseName} ({row.English})", fromPagedChinese!.Value.ChineseName);
+
+        var hiddenConfig = new Configuration { ShowSpeakerName = false };
+        var hidden = TalkHandler.Resolve(store, hiddenConfig, english, row.English);
+        Assert.NotNull(hidden);
+        Assert.Equal(string.Empty, hidden!.Value.ChineseName);
     }
 
     [Fact]
-    public void Resolve_LeavesNameEmpty_WhenSpeakerNameIsDisabled()
-    {
-        var store = FixtureStore.Load(ChineseVariant.Traditional);
-        var row = FixtureData.Current.Rows.First(r => r.Sheet == "ENpcResident");
-        var (english, _) = FirstDialogue();
-        var config = new Configuration { ShowSpeakerName = false };
-
-        var content = TalkHandler.Resolve(store, config, english, row.English);
-
-        Assert.NotNull(content);
-        Assert.Equal(string.Empty, content!.Value.ChineseName);
-    }
-
-    [Fact]
-    public void Resolve_ShowsEnglishName_WhenNameIsUnknown()
-    {
-        var store = FixtureStore.Load(ChineseVariant.Traditional);
-        var (english, _) = FirstDialogue();
-
-        var content = TalkHandler.Resolve(store, Defaults, english, "Nobody in the sheets");
-
-        Assert.NotNull(content);
-        Assert.Equal("Nobody in the sheets", content!.Value.ChineseName);
-    }
-
-    [Fact]
-    public void Resolve_StillReturnsTranslation_WhenNameIsUnknown()
+    public void Resolve_KeepsEnglishNameAndReturnsTranslation_WhenNameIsUnknown()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
         var (english, chinese) = FirstDialogue();
@@ -149,6 +113,7 @@ public class TalkHandlerResolveTests
         var content = TalkHandler.Resolve(store, Defaults, english, "Nobody in the sheets");
 
         Assert.NotNull(content);
+        Assert.Equal("Nobody in the sheets", content!.Value.ChineseName);
         Assert.Equal(chinese, content!.Value.ChineseText);
     }
 

@@ -1,4 +1,4 @@
-using System.IO.Compression;
+using System.Collections.Concurrent;
 using Sinophone.Data;
 
 namespace Sinophone.IntegrationTests;
@@ -9,6 +9,8 @@ namespace Sinophone.IntegrationTests;
 /// </summary>
 internal static class FixtureStore
 {
+    private static readonly ConcurrentDictionary<(ChineseVariant Variant, bool UseFallback), TranslationStore> Cache = new();
+
     public static string FixtureDirectory
         => Path.Combine(AppContext.BaseDirectory, "fixtures");
 
@@ -75,15 +77,16 @@ internal static class FixtureStore
             : "Sinophone.cn.json.gz");
 
     public static TranslationStore Load(ChineseVariant variant, bool useFallback = true)
-    {
-        var store = TranslationStore.Load(
-            Descriptors(),
-            variant,
-            useFallback,
-            Artifacts(),
-            new FakePluginLog());
+        => Cache.GetOrAdd((variant, useFallback), static key =>
+        {
+            var store = TranslationStore.Load(
+                Descriptors(),
+                key.Variant,
+                key.UseFallback,
+                Artifacts(),
+                new FakePluginLog());
 
-        Assert.NotNull(store);
-        return store!;
-    }
+            Assert.NotNull(store);
+            return store!;
+        });
 }

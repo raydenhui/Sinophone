@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using Dalamud.Game;
+using Sinophone.Data;
 using Sinophone.Display;
 using Sinophone.Native;
 using Sinophone.NativeUi;
@@ -46,18 +48,6 @@ public class NativePageServiceHelpersTests
         Assert.Contains("err6: failed", formatted);
         Assert.DoesNotContain("CmnDefMasterpieceSupplyDuty", formatted);
         Assert.DoesNotContain("err7: should be truncated", formatted);
-    }
-
-    [Fact]
-    public void ExhSchema_HasLanguages_DistinguishesLocalizedFromAgnostic()
-    {
-        var localizedExh = BuildExh(languages: [1, 2, 3, 4]);
-        var agnosticExh = BuildExh(languages: [0]);
-        var emptyLanguagesExh = BuildExh(languages: []);
-
-        Assert.True(ExhSchema.Parse(localizedExh).HasLanguages);
-        Assert.False(ExhSchema.Parse(agnosticExh).HasLanguages);
-        Assert.False(ExhSchema.Parse(emptyLanguagesExh).HasLanguages);
     }
 
     [Fact]
@@ -640,26 +630,148 @@ public class NativePageServiceHelpersTests
             NativeTestData.BuildExhWithColumns(8, [(3, 0), (5, 4)], [(0, 10)], 1));
         Assert.False(NativePageService.ShouldTranslateSchema(localizedStringless));
 
-        var agnosticStringless = ExhSchema.Parse(BuildExh(languages: [0]));
+        var agnosticStringless = ExhSchema.Parse(NativeTestData.BuildExh(8, [], [(0, 10)], 0));
         Assert.False(NativePageService.ShouldTranslateSchema(agnosticStringless));
     }
 
-    private static byte[] BuildExh(int[] languages)
+    [Fact]
+    public void BuildRawPage_HandlesFallbackOnly_ConvertOutput_BothNull_AndErrorRecording()
     {
-        var bytes = new byte[32 + languages.Length * 2];
-        bytes[0] = (byte)'E';
-        bytes[1] = (byte)'X';
-        bytes[2] = (byte)'H';
-        bytes[3] = (byte)'F';
-        bytes[4] = 0;
-        bytes[5] = 3;
-        bytes[13] = (byte)languages.Length;
-        for (var i = 0; i < languages.Length; i++)
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(100, 1)], 1));
+        var fallbackCn = NativeTestData.BuildExd([(100u, NativeTestData.BuildPayload(12, [0, 4], "简体", "冒险者"), 0)]);
+        var live = NativeTestData.BuildExd([(100u, NativeTestData.BuildPayload(12, [0, 4], "Simple", "Adventurer"), 0)]);
+        var skipped = new List<string>();
+
+        static string ToTc(string s) => ChineseConverter.Convert(s, ChineseConversion.SimplifiedToTraditional);
+        static string ToCn(string s) => ChineseConverter.Convert(s, ChineseConversion.TraditionalToSimplified);
+
+        // 1. Both primary and fallback null -> Failed.
+        var bothNull = NativePageService.BuildRawPage(
+            "exd/Item_100_en.exd", schema, schema.Pages[0],
+            primaryRawBytes: null, fallbackRawBytes: null, live, ToTc, null, null, ScriptRowFilter.All, skipped);
+        Assert.True(bothNull.Failed);
+
+        // 2. Fallback-only (primary null) converts fallback via ConvertRawPage.
+        var fbOnly = NativePageService.BuildRawPage(
+            "exd/Item_100_en.exd", schema, schema.Pages[0],
+            primaryRawBytes: null, fallbackRawBytes: fallbackCn, live, ToTc, null, null, ScriptRowFilter.All, skipped);
+        Assert.False(fbOnly.Failed);
+        Assert.Equal("簡體", NativeTestData.ReadString(fbOnly.Data, 100, 12, 0));
+        Assert.Equal("冒險者", NativeTestData.ReadString(fbOnly.Data, 100, 12, 4));
+
+        // 3. Primary + convertOutput applies user output conversion.
+        var primaryTc = NativeTestData.BuildExd([(100u, NativeTestData.BuildPayload(12, [0, 4], "繁體", "冒險者"), 0)]);
+        var outConverted = NativePageService.BuildRawPage(
+            "exd/Item_100_en.exd", schema, schema.Pages[0],
+            primaryTc, null, live, ToTc, convertOutput: ToCn, bilingualSlots: null, ScriptRowFilter.All, skipped);
+        Assert.False(outConverted.Failed);
+        Assert.Equal("繁体", NativeTestData.ReadString(outConverted.Data, 100, 12, 0));
+        Assert.Equal("冒险者", NativeTestData.ReadString(outConverted.Data, 100, 12, 4));
+
+        // 4. FillEmptyCells and BuildBilingualFromRaw errors are recorded in skipped (failing open with data).
+        skipped.Clear();
+        var liveTooManyRows = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(12, [0, 4], "Simple", "Adventurer"), 0),
+            (101u, NativeTestData.BuildPayload(12, [0, 4], "Extra", "Row"), 0),
+        ]);
+        var errorLogged = NativePageService.BuildRawPage(
+            "exd/Item_100_en.exd", schema, new ExhPage(100, 1),
+            primaryTc, null, liveTooManyRows, ToTc, null, new HashSet<int>([0]), ScriptRowFilter.All, skipped);
+        Assert.False(errorLogged.Failed);
+        Assert.Contains(skipped, static s => s.Contains("live rows kept:", StringComparison.Ordinal));
+        Assert.Contains(skipped, static s => s.Contains("bilingual skipped:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void BuildEnvironmentKeyAndBuildKey_ChangeWithEveryInputDimension()
+    {
+        static Configuration BaseConfig()
         {
-            bytes[32 + i * 2] = (byte)(languages[i] >> 8);
-            bytes[32 + i * 2 + 1] = (byte)languages[i];
+            var cfg = new Configuration
+            {
+                Enabled = true,
+                NativeUiEnabled = true,
+                Variant = ChineseVariant.Traditional,
+                Conversion = ChineseConversion.None,
+                UseFallbackVariant = false,
+            };
+            foreach (var surface in Enum.GetValues<TranslationSurface>())
+                cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+            cfg.TalkSettings.Mode = DisplayMode.NativePage;
+            return cfg;
         }
 
-        return bytes;
+        var cfg = BaseConfig();
+        var baseEnv = NativePageService.BuildEnvironmentKey("7.4", cfg, "2026.11.05", "", ClientLanguage.English);
+
+        Assert.NotEqual(baseEnv, NativePageService.BuildEnvironmentKey("7.5", cfg, "2026.11.05", "", ClientLanguage.English));
+        Assert.NotEqual(baseEnv, NativePageService.BuildEnvironmentKey("7.4", cfg, "2026.11.12", "", ClientLanguage.English));
+        Assert.NotEqual(baseEnv, NativePageService.BuildEnvironmentKey("7.4", cfg, "2026.11.05", "2026.11.25", ClientLanguage.English));
+        Assert.NotEqual(baseEnv, NativePageService.BuildEnvironmentKey("7.4", cfg, "2026.11.05", "", ClientLanguage.Japanese));
+
+        var cnCfg = BaseConfig();
+        cnCfg.Variant = ChineseVariant.Simplified;
+        Assert.NotEqual(baseEnv, NativePageService.BuildEnvironmentKey("7.4", cnCfg, "2026.11.05", "", ClientLanguage.English));
+
+        var convCfg = BaseConfig();
+        convCfg.Conversion = ChineseConversion.TraditionalToSimplified;
+        Assert.NotEqual(baseEnv, NativePageService.BuildEnvironmentKey("7.4", convCfg, "2026.11.05", "", ClientLanguage.English));
+
+        var baseRules = NativeUiPolicy.EnabledRules(cfg);
+        var baseKey = NativePageService.BuildKey(cfg, baseRules, baseEnv);
+
+        var withOthers = BaseConfig();
+        withOthers.SurfaceSettingsFor(TranslationSurface.Others).Mode = DisplayMode.NativePage;
+        Assert.NotEqual(baseKey, NativePageService.BuildKey(withOthers, NativeUiPolicy.EnabledRules(withOthers), baseEnv));
+
+        var withSelection = BaseConfig();
+        withSelection.SelectionSettings.Mode = DisplayMode.NativePage;
+        Assert.NotEqual(baseKey, NativePageService.BuildKey(withSelection, NativeUiPolicy.EnabledRules(withSelection), baseEnv));
+
+        var pageAll = BaseConfig();
+        pageAll.PageAllSheets = true;
+        Assert.NotEqual(baseKey, NativePageService.BuildKey(pageAll, NativeUiPolicy.EnabledRules(pageAll), baseEnv));
+    }
+
+    [Fact]
+    public void IsComponentServed_CoversRemainingDedicatedComponentsAndPageAllSheets()
+    {
+        (NativeComponent Component, TranslationSurface Surface, string PrimarySheet)[] dedicated =
+        [
+            (NativeComponent.Talk, TranslationSurface.Talk, "DefaultTalk"),
+            (NativeComponent.BattleTalk, TranslationSurface.BattleTalk, "NpcYell"),
+            (NativeComponent.ChatBubbles, TranslationSurface.ChatBubbles, "Balloon"),
+            (NativeComponent.Quests, TranslationSurface.Quests, "Quest"),
+            (NativeComponent.Names, TranslationSurface.Nameplates, "ENpcResident"),
+            (NativeComponent.Actions, TranslationSurface.Actions, "Action"),
+            (NativeComponent.ActionDescriptions, TranslationSurface.ActionDescriptions, "ActionTransient"),
+            (NativeComponent.Map, TranslationSurface.Map, "PlaceName"),
+            (NativeComponent.Menus, TranslationSurface.Menus, "Addon"),
+            (NativeComponent.ChatLog, TranslationSurface.ChatLog, "LogMessage"),
+            (NativeComponent.Social, TranslationSurface.Social, "Emote"),
+        ];
+
+        foreach (var (component, surface, primarySheet) in dedicated)
+        {
+            var cfg = new Configuration { Enabled = true, NativeUiEnabled = true };
+            foreach (var s in Enum.GetValues<TranslationSurface>())
+                cfg.SurfaceSettingsFor(s).Mode = DisplayMode.Off;
+            cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.NativePage;
+            var rules = NativeUiPolicy.EnabledRules(cfg);
+
+            Assert.True(NativePageService.IsComponentServed(
+                component, cfg, [primarySheet], [primarySheet], [primarySheet], 0, rules));
+            Assert.False(NativePageService.IsComponentServed(
+                component, cfg, [primarySheet], [], [primarySheet], 0, rules));
+            Assert.False(NativePageService.IsComponentServed(
+                component, cfg, [primarySheet], [primarySheet], [], 0, rules));
+        }
+
+        // Under PageAllSheets, a shared slot-group sheet serves both owners even with narrow rules.
+        var pageAll = new Configuration { Enabled = true, NativeUiEnabled = false, PageAllSheets = true };
+        var pageAllRules = NativeUiPolicy.EnabledRules(pageAll);
+        Assert.True(NativePageService.IsComponentServed(
+            NativeComponent.StatusDescriptions, pageAll, ["Status"], ["Status"], ["Status"], 0, pageAllRules));
     }
 }
