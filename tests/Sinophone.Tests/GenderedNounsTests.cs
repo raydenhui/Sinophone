@@ -68,4 +68,21 @@ public class GenderedNounsTests
     [Fact]
     public void Neutralize_ReturnsEmpty_ForEmptyInput()
         => Assert.Equal(string.Empty, GenderedNouns.Neutralize(string.Empty));
+
+    [Theory]
+    [InlineData("lad", "lass")]
+    [InlineData("sir", "madam")]
+    [InlineData("master", "mistress")]
+    [InlineData("milord", "milady")]
+    [InlineData("prince", "princess")]
+    [InlineData("man", "woman")]
+    [InlineData("men", "women")]
+    public void Neutralize_CollapsesEveryTablePairAndIsIdempotent(string male, string female)
+    {
+        var first = GenderedNouns.Neutralize($"Well, {male}!");
+        var second = GenderedNouns.Neutralize($"Well, {female}!");
+
+        Assert.Equal(first, second);
+        Assert.Equal(first, GenderedNouns.Neutralize(first));
+    }
 }

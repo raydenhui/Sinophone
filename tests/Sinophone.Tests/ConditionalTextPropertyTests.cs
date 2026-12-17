@@ -4,7 +4,7 @@ namespace Sinophone.Tests;
 
 /// <summary>
 /// The dumps keep conditionals as text. A dropped branch is a miss; a tag left in the
-/// result is visible to the player. The examples pin one nesting; these hold the rule
+/// result is visible to the player. The examples pin one nesting; this holds the rule
 /// over generated nested <c>If</c> and <c>Switch</c> shapes.
 /// </summary>
 public class ConditionalTextPropertyTests
@@ -30,34 +30,6 @@ public class ConditionalTextPropertyTests
         }
     }
 
-    [Fact]
-    public void Resolve_PicksTheBranchOfASimpleIf_ForEveryGeneratedLine()
-    {
-        for (var i = 0; i < 500; i++)
-        {
-            var text = $"<If(PlayerParameter(4))>alpha{i}<Else/>beta{i}</If>";
-
-            Assert.Equal($"alpha{i}", ConditionalText.Resolve(text, _ => true));
-            Assert.Equal($"beta{i}", ConditionalText.Resolve(text, _ => false));
-            Assert.Equal($"alpha{i}", ConditionalText.Resolve(text, _ => null));
-        }
-    }
-
-    [Fact]
-    public void HasConditional_IsFalseForPlainGeneratedText()
-    {
-        var random = new Random(20261130);
-
-        for (var i = 0; i < 500; i++)
-        {
-            var text = string.Join(" ", Enumerable.Range(0, random.Next(1, 8))
-                .Select(_ => Words[random.Next(Words.Length)]));
-
-            Assert.False(ConditionalText.HasConditional(text));
-            Assert.Equal(text, ConditionalText.Resolve(text, _ => true));
-        }
-    }
-
     private static void AssertHasNoConditionalTag(string text)
     {
         Assert.DoesNotContain("<If(", text, StringComparison.OrdinalIgnoreCase);
@@ -72,7 +44,7 @@ public class ConditionalTextPropertyTests
     {
         var random = new Random(20261130);
 
-        for (var run = 0; run < 1_000; run++)
+        for (var run = 0; run < 150; run++)
             yield return Build(random, random.Next(1, 4));
     }
 

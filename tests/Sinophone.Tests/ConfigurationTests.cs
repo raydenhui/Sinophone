@@ -126,10 +126,9 @@ public class ConfigurationTests
     }
 
     [Fact]
-    public void Version_StartsAtSeven()
+    public void NewConfiguration_StartsAtCurrentVersion()
     {
-        Assert.Equal(7, Configuration.CurrentVersion);
-        Assert.Equal(7, new Configuration().Version);
+        Assert.Equal(Configuration.CurrentVersion, new Configuration().Version);
     }
 
     [Fact]
@@ -139,6 +138,7 @@ public class ConfigurationTests
 
         Assert.Equal(DisplayMode.Off, config.SelectionSettings.Mode);
         Assert.True(config.IsSelectionDialogEnabled("SelectYesno"));
+        Assert.True(config.IsSelectionDialogEnabled("DifficultySelectYesNo"));
         Assert.True(config.IsSelectionDialogEnabled("SelectString"));
         Assert.True(config.IsSelectionDialogEnabled("SelectIconString"));
         Assert.True(config.IsSelectionDialogEnabled("SelectOk"));
@@ -149,10 +149,30 @@ public class ConfigurationTests
     [Fact]
     public void SelectionDialog_RespectsOneDialogType()
     {
-        var config = new Configuration { SelectionOk = false };
+        var config = new Configuration { SelectionOk = false, SelectionYesNo = false };
 
         Assert.False(config.IsSelectionDialogEnabled("SelectOk"));
-        Assert.True(config.IsSelectionDialogEnabled("SelectYesno"));
+        Assert.False(config.IsSelectionDialogEnabled("SelectYesno"));
+        Assert.False(config.IsSelectionDialogEnabled("DifficultySelectYesNo"));
+        Assert.True(config.IsSelectionDialogEnabled("SelectString"));
+    }
+
+    [Fact]
+    public void IsLogEnabled_MapsEveryLogCategoryIndependently()
+    {
+        var allOn = new Configuration();
+        foreach (var category in Enum.GetValues<LogCategory>())
+            Assert.True(allOn.IsLogEnabled(category));
+
+        Assert.False(new Configuration { LogPlugin = false }.IsLogEnabled(LogCategory.Plugin));
+        Assert.False(new Configuration { LogDialogue = false }.IsLogEnabled(LogCategory.Dialogue));
+        Assert.False(new Configuration { LogNativeText = false }.IsLogEnabled(LogCategory.NativeText));
+        Assert.False(new Configuration { LogSelectionDialogs = false }.IsLogEnabled(LogCategory.SelectionDialogs));
+        Assert.False(new Configuration { LogNamePlates = false }.IsLogEnabled(LogCategory.NamePlates));
+        Assert.False(new Configuration { LogItemNames = false }.IsLogEnabled(LogCategory.ItemNames));
+        Assert.False(new Configuration { LogData = false }.IsLogEnabled(LogCategory.Data));
+        Assert.False(new Configuration { LogDiagnostics = false }.IsLogEnabled(LogCategory.Diagnostics));
+        Assert.True(allOn.IsLogEnabled((LogCategory)999));
     }
 
     [Fact]

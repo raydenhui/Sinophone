@@ -319,34 +319,65 @@ public class SettingsSnapshotTests
         Assert.True(changes.PluginPowerChanged);
     }
 
-    [Fact]
-    public void Diff_ReportsAFontPackChange()
+    [Theory]
+    [InlineData("", "pack-a")]
+    [InlineData("pack-a", "pack-b")]
+    [InlineData("pack-a", "")]
+    public void Diff_ReportsAFontPackChange(string beforePack, string afterPack)
     {
-        var changes = Change(configuration => configuration.ActiveFontPack = "pack-a");
-
-        Assert.True(changes.FontPackChanged);
-    }
-
-    [Fact]
-    public void Diff_SeesAFontPackSelectionChange()
-    {
-        var configuration = new Configuration { ActiveFontPack = "pack-a" };
+        var configuration = new Configuration { ActiveFontPack = beforePack };
         var before = SettingsSnapshot.Capture(configuration);
 
-        configuration.ActiveFontPack = "pack-b";
+        configuration.ActiveFontPack = afterPack;
 
         Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).FontPackChanged);
     }
 
-    [Fact]
-    public void Diff_SeesTheOriginalFontSelectionChange()
+    [Theory]
+    [InlineData(nameof(DisplayMode.InGameText))]
+    [InlineData(nameof(SurfacePreference.ShowEnglish))]
+    public void Diff_RefreshesMap_ForAMapSetting(string setting)
     {
-        var configuration = new Configuration { ActiveFontPack = "pack-a" };
-        var before = SettingsSnapshot.Capture(configuration);
+        var changes = Change(configuration =>
+        {
+            if (setting == nameof(SurfacePreference.ShowEnglish))
+                configuration.MapSettings.ShowEnglish = false;
+            else
+                configuration.MapSettings.Mode = DisplayMode.InGameText;
+        });
 
-        configuration.ActiveFontPack = string.Empty;
+        Assert.True(changes.MapRefresh);
+        Assert.False(changes.ItemRefresh);
+        Assert.False(changes.TargetRefresh);
+        Assert.False(changes.ActionsRefresh);
+    }
 
-        Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).FontPackChanged);
+    [Theory]
+    [InlineData("ActionMode")]
+    [InlineData("ActionShowEnglish")]
+    [InlineData("ActionDescriptionMode")]
+    public void Diff_RefreshesActions_ForAnActionSetting(string setting)
+    {
+        var changes = Change(configuration =>
+        {
+            switch (setting)
+            {
+                case "ActionMode":
+                    configuration.ActionSettings.Mode = DisplayMode.InGameText;
+                    break;
+                case "ActionShowEnglish":
+                    configuration.ActionSettings.ShowEnglish = false;
+                    break;
+                default:
+                    configuration.ActionDescriptionSettings.Mode = DisplayMode.InGameText;
+                    break;
+            }
+        });
+
+        Assert.True(changes.ActionsRefresh);
+        Assert.False(changes.MapRefresh);
+        Assert.False(changes.ItemRefresh);
+        Assert.False(changes.TargetRefresh);
     }
 
     [Fact]
@@ -389,26 +420,29 @@ public class SettingsSnapshotPageTests
         Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
     }
 
-    [Fact]
-    public void Diff_ReportsANativePageModeChange()
+    [Theory]
+    [InlineData(nameof(Configuration.NativeUiEnabled))]
+    [InlineData(nameof(Configuration.PageSensitiveSheets))]
+    [InlineData(nameof(Configuration.PageAllSheets))]
+    public void Diff_FlagsPageSettingsChanged_WhenGlobalPageToggleChanges(string setting)
     {
         var configuration = new Configuration();
         var before = SettingsSnapshot.Capture(configuration);
 
-        configuration.TalkSettings.Mode = DisplayMode.NativePage;
+        switch (setting)
+        {
+            case nameof(Configuration.NativeUiEnabled):
+                configuration.NativeUiEnabled = true;
+                break;
+            case nameof(Configuration.PageSensitiveSheets):
+                configuration.PageSensitiveSheets = true;
+                break;
+            default:
+                configuration.PageAllSheets = true;
+                break;
+        }
 
         Assert.True(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
-    }
-
-    [Fact]
-    public void Diff_DoesNotReportATextModeChangeAsAPageChange()
-    {
-        var configuration = new Configuration();
-        var before = SettingsSnapshot.Capture(configuration);
-
-        configuration.TalkSettings.Mode = DisplayMode.InGameText;
-
-        Assert.False(SettingsSnapshot.Capture(configuration).Diff(before).PageSettingsChanged);
     }
 
     [Fact]

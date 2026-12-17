@@ -509,4 +509,45 @@ public class ConfigurationMigrationTests
         Assert.False(v4.StatusNameSettings.ShowEnglish);
         Assert.Equal(DisplayMode.NativePage, v4.StatusDescriptionSettings.Mode);
     }
+
+    [Fact]
+    public void MigrateToV5_V3ConfigReadsSelectionFromLegacyAndInheritsSubtitleFromNativeTextMode()
+    {
+        var v3 = DeserializeAndMigrate("""
+            {
+              "Version": 3,
+              "ShowInTalk": true,
+              "ShowInTalkSubtitle": true,
+              "NativeTextMode": true,
+              "ShowInSelectionDialogs": false,
+              "SubtitleNativeTextMode": false
+            }
+            """);
+
+        Assert.Equal(DisplayMode.InGameText, v3.TalkSettings.Mode);
+        Assert.Equal(DisplayMode.Off, v3.SelectionSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, v3.SubtitleSettings.Mode);
+    }
+
+    [Fact]
+    public void MigrateToV5_FallsBackToDefaultsWhenLegacyBoolTokensAreNotBooleans()
+    {
+        var configuration = DeserializeAndMigrate("""
+            {
+              "Version": 4,
+              "ShowInTalk": "false",
+              "NativeTextMode": 1,
+              "ShowInTalkSubtitle": null,
+              "TargetNameShowEnglish": "no",
+              "ShowOriginal": 0
+            }
+            """);
+
+        // Non-boolean tokens fall back to defaults (ShowInTalk=true, NativeTextMode=false,
+        // ShowInTalkSubtitle=true, TargetNameShowEnglish=true, ShowOriginal=true).
+        Assert.Equal(DisplayMode.Overlay, configuration.TalkSettings.Mode);
+        Assert.Equal(DisplayMode.Overlay, configuration.SubtitleSettings.Mode);
+        Assert.True(configuration.NameplateSettings.ShowEnglish);
+        Assert.True(configuration.ItemNameSettings.ShowEnglish);
+    }
 }
