@@ -1,0 +1,427 @@
+using System.Text;
+using Sinophone.Display;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Handlers;
+
+/// <summary>
+/// Pure gating, title formatting, affix-preservation, and layout-fit rules for
+/// compatible-native <c>Quests</c> and <c>QuestDetails</c> rendering.
+/// </summary>
+internal static class QuestTextPolicy
+{
+    public const string ToDoListAddon = "_ToDoList";
+    public const string JournalAddon = "Journal";
+    public const string JournalDetailAddon = "JournalDetail";
+    public const string JournalAcceptAddon = "JournalAccept";
+    public const string JournalResultAddon = "JournalResult";
+
+    public static bool IsQuestTitleInGameText(Configuration configuration)
+        => configuration.Enabled
+           && !NativeUiPolicy.Claims(configuration, NativeComponent.Quests)
+           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Quests) == DisplayMode.InGameText;
+
+    public static bool IsQuestDetailsInGameText(Configuration configuration)
+        => configuration.Enabled
+           && !NativeUiPolicy.Claims(configuration, NativeComponent.QuestDetails)
+           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.QuestDetails) == DisplayMode.InGameText;
+
+    public static bool IsAnyQuestInGameText(Configuration configuration)
+        => IsQuestTitleInGameText(configuration) || IsQuestDetailsInGameText(configuration);
+
+    /// <summary>
+    /// True when <paramref name="addonName"/> has at least one active compatible-native surface.
+    /// <c>Journal</c> only displays quest/leve titles and category headers, so it stays idle when
+    /// only <c>QuestDetails</c> is enabled.
+    /// </summary>
+    public static bool IsAddonEnabled(Configuration configuration, string addonName)
+        => string.Equals(addonName, JournalAddon, StringComparison.Ordinal)
+            ? IsQuestTitleInGameText(configuration)
+            : IsAnyQuestInGameText(configuration);
+
+    /// <summary>
+    /// True for quest addons that other Dalamud plugins (such as TextAdvance and Questionable)
+    /// scrape between frames and therefore require <c>PostDraw</c> English restoration.
+    /// </summary>
+    public static bool RequiresPostDrawRestore(string addonName)
+        => string.Equals(addonName, JournalResultAddon, StringComparison.Ordinal)
+           || string.Equals(addonName, JournalAcceptAddon, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Formats a quest or leve title with optional bilingual English suffix, matching
+    /// <c>ItemNameHandler</c> and <c>NamePlateNameWriter</c> conventions.
+    /// </summary>
+    public static string FormatQuestTitle(string chineseName, string? englishName, bool showEnglish)
+    {
+        if (!showEnglish || string.IsNullOrWhiteSpace(englishName))
+            return chineseName;
+
+        var trimmedEnglish = englishName.Trim();
+        if (string.Equals(chineseName, trimmedEnglish, StringComparison.Ordinal))
+            return chineseName;
+
+        return $"{chineseName} ({trimmedEnglish})";
+    }
+
+    /// <summary>
+    /// Selects a safe <see cref="NodeFitMode"/> for <c>_ToDoList</c> nodes. Right-aligned HUD
+    /// entries must never grow rightward past the screen edge, and multi-line objectives wrap
+    /// in place without altering <c>ListPanel</c> row height.
+    /// </summary>
+    public static NodeFitMode ChooseToDoListFitMode(bool isTitle, bool isMultiLine, bool rightAligned)
+    {
+        if (isMultiLine)
+            return NodeFitMode.WrapMultiLine;
+
+        if (rightAligned)
+            return NodeFitMode.FitColumnEllipsis;
+
+        return isTitle ? NodeFitMode.GrowSingleLine : NodeFitMode.FitColumnEllipsis;
+    }
+
+    /// <summary>
+    /// Splits dynamic runtime prefixes (PUA icon glyphs, bullets, level badges, whitespace) and
+    /// trailing suffixes (progress counters such as <c>0/3</c>, <c>(1/5)</c>, <c>: 2/4</c>, or
+    /// timers such as <c>14:25</c>) away from the translatable core text.
+    /// </summary>
+    public static (string Prefix, string Core, string Suffix) SplitAffixes(string input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return (string.Empty, string.Empty, string.Empty);
+
+        var start = 0;
+        var end = input.Length;
+
+        // Peel leading whitespace, PUA icon characters, and bullet/list markers.
+        while (start < end && IsLeadingMarker(input[start]))
+            start++;
+
+        // Peel optional leading level badge: "Lv. 90 ", "Lv90 ", "[90] ".
+        start = SkipLeadingLevelBadge(input, start, end);
+
+        // Peel trailing whitespace, progress counters ("0/3", "(1/5)", ": 2/4", "- 1/3"),
+        // and timers ("14:25", "(05:00)", "01:23:45").
+        while (end > start)
+        {
+            var nextEnd = StripOneTrailingSuffix(input, start, end);
+            if (nextEnd == end)
+                break;
+
+            end = nextEnd;
+        }
+
+        // Trim any whitespace still sitting right before the stripped suffix so it stays in Suffix.
+        while (end > start && char.IsWhiteSpace(input[end - 1]))
+            end--;
+
+        var prefix = start > 0 ? input[..start] : string.Empty;
+        var core = end > start ? input[start..end] : string.Empty;
+        var suffix = end < input.Length ? input[end..] : string.Empty;
+        return (prefix, core, suffix);
+    }
+
+    /// <summary>
+    /// Attempts to translate a single line while preserving any runtime prefix/suffix affixes.
+    /// Tries the full trimmed string first so titles naturally containing digits or parentheses
+    /// match verbatim before affix stripping is attempted.
+    /// </summary>
+    public static bool TryTranslateWithAffixes(
+        string input,
+        Func<string, string?> translateCore,
+        out string translated)
+    {
+        translated = string.Empty;
+        if (string.IsNullOrWhiteSpace(input))
+            return false;
+
+        var leadWs = 0;
+        while (leadWs < input.Length && char.IsWhiteSpace(input[leadWs]))
+            leadWs++;
+
+        var trailWs = input.Length;
+        while (trailWs > leadWs && char.IsWhiteSpace(input[trailWs - 1]))
+            trailWs--;
+
+        var fullCore = input[leadWs..trailWs];
+        var direct = translateCore(fullCore);
+        if (!string.IsNullOrEmpty(direct))
+        {
+            translated = leadWs == 0 && trailWs == input.Length
+                ? direct
+                : string.Concat(input.AsSpan(0, leadWs), direct, input.AsSpan(trailWs));
+            return true;
+        }
+
+        var (prefix, core, suffix) = SplitAffixes(input);
+        if (core.Length == 0 || string.Equals(core, fullCore, StringComparison.Ordinal))
+            return false;
+
+        var mapped = translateCore(core);
+        if (string.IsNullOrEmpty(mapped))
+            return false;
+
+        translated = string.Concat(prefix, mapped, suffix);
+        return true;
+    }
+
+    /// <summary>
+    /// Translates a potentially multi-line quest objective or journal block, trying the whole
+    /// block first and falling back to line-by-line translation while preserving line breaks.
+    /// </summary>
+    public static bool TryTranslateMultiLine(
+        string input,
+        Func<string, string?> translateLine,
+        out string translated)
+    {
+        if (TryTranslateWithAffixes(input, translateLine, out translated))
+            return true;
+
+        if (input.IndexOfAny(['\r', '\n']) < 0)
+            return false;
+
+        var builder = new StringBuilder(input.Length);
+        var anyTranslated = false;
+        var pos = 0;
+        while (pos < input.Length)
+        {
+            var nl = input.IndexOfAny(['\r', '\n'], pos);
+            var lineEnd = nl < 0 ? input.Length : nl;
+            var line = input[pos..lineEnd];
+
+            if (!string.IsNullOrWhiteSpace(line) && TryTranslateWithAffixes(line, translateLine, out var lineTranslated))
+            {
+                builder.Append(lineTranslated);
+                anyTranslated = true;
+            }
+            else
+            {
+                builder.Append(line);
+            }
+
+            if (nl < 0)
+                break;
+
+            if (input[nl] == '\r' && nl + 1 < input.Length && input[nl + 1] == '\n')
+            {
+                builder.Append("\r\n");
+                pos = nl + 2;
+            }
+            else
+            {
+                builder.Append(input[nl]);
+                pos = nl + 1;
+            }
+        }
+
+        if (!anyTranslated)
+        {
+            translated = string.Empty;
+            return false;
+        }
+
+        translated = builder.ToString();
+        return true;
+    }
+
+    private static bool IsLeadingMarker(char c)
+        => char.IsWhiteSpace(c)
+           || (c >= '\uE000' && c <= '\uF8FF')
+           || c is '•' or '・' or '·' or '▪' or '▫' or '▸' or '▹' or '◆' or '◇' or '-' or '–' or '—' or '*';
+
+    private static int SkipLeadingLevelBadge(string input, int start, int end)
+    {
+        var remaining = end - start;
+        if (remaining < 3)
+            return start;
+
+        // "[90] ..."
+        if (input[start] == '[')
+        {
+            var i = start + 1;
+            var digits = 0;
+            while (i < end && IsAsciiDigit(input[i]))
+            {
+                i++;
+                digits++;
+            }
+
+            if (digits is >= 1 and <= 3 && i < end && input[i] == ']')
+            {
+                i++;
+                while (i < end && char.IsWhiteSpace(input[i]))
+                    i++;
+
+                if (i < end)
+                    return i;
+            }
+        }
+
+        // "Lv. 90 ..." or "Lv90 ..." or "LV 90 ..."
+        if (remaining >= 4
+            && (input[start] is 'L' or 'l')
+            && (input[start + 1] is 'v' or 'V'))
+        {
+            var i = start + 2;
+            if (i < end && input[i] == '.')
+                i++;
+            while (i < end && char.IsWhiteSpace(input[i]))
+                i++;
+
+            var digits = 0;
+            while (i < end && IsAsciiDigit(input[i]))
+            {
+                i++;
+                digits++;
+            }
+
+            if (digits is >= 1 and <= 3 && i < end && char.IsWhiteSpace(input[i]))
+            {
+                while (i < end && char.IsWhiteSpace(input[i]))
+                    i++;
+
+                if (i < end)
+                    return i;
+            }
+        }
+
+        return start;
+    }
+
+    private static int StripOneTrailingSuffix(string input, int start, int end)
+    {
+        var i = end;
+        while (i > start && char.IsWhiteSpace(input[i - 1]))
+            i--;
+
+        if (i <= start)
+            return end;
+
+        var tokenEnd = i;
+        var wrapped = false;
+        char openBracket = '\0';
+        if (input[i - 1] == ')')
+        {
+            wrapped = true;
+            openBracket = '(';
+            i--;
+        }
+        else if (input[i - 1] == ']')
+        {
+            wrapped = true;
+            openBracket = '[';
+            i--;
+        }
+
+        // Try counter: digits '/' digits (with optional spaces around '/')
+        // or timer: digits ':' digits (optionally ':' digits)
+        var innerEnd = i;
+        while (innerEnd > start && char.IsWhiteSpace(input[innerEnd - 1]))
+            innerEnd--;
+
+        var sepPos = -1;
+        var isCounter = false;
+        var isTimer = false;
+        var p = innerEnd;
+
+        var rightDigits = 0;
+        while (p > start && IsAsciiDigit(input[p - 1]))
+        {
+            p--;
+            rightDigits++;
+        }
+
+        if (rightDigits > 0)
+        {
+            var beforeRight = p;
+            while (beforeRight > start && char.IsWhiteSpace(input[beforeRight - 1]))
+                beforeRight--;
+
+            if (beforeRight > start && input[beforeRight - 1] == '/')
+            {
+                var beforeSlash = beforeRight - 1;
+                while (beforeSlash > start && char.IsWhiteSpace(input[beforeSlash - 1]))
+                    beforeSlash--;
+
+                var leftDigits = 0;
+                while (beforeSlash > start && IsAsciiDigit(input[beforeSlash - 1]))
+                {
+                    beforeSlash--;
+                    leftDigits++;
+                }
+
+                if (leftDigits > 0)
+                {
+                    sepPos = beforeSlash;
+                    isCounter = true;
+                }
+            }
+            else if (beforeRight > start && input[beforeRight - 1] == ':' && rightDigits == 2)
+            {
+                var beforeColon = beforeRight - 1;
+                var midDigits = 0;
+                while (beforeColon > start && IsAsciiDigit(input[beforeColon - 1]))
+                {
+                    beforeColon--;
+                    midDigits++;
+                }
+
+                if (midDigits is 1 or 2)
+                {
+                    var candidate = beforeColon;
+                    if (midDigits == 2 && candidate > start && input[candidate - 1] == ':')
+                    {
+                        var beforeHourColon = candidate - 1;
+                        var hourDigits = 0;
+                        while (beforeHourColon > start && IsAsciiDigit(input[beforeHourColon - 1]))
+                        {
+                            beforeHourColon--;
+                            hourDigits++;
+                        }
+
+                        if (hourDigits is 1 or 2)
+                            candidate = beforeHourColon;
+                    }
+
+                    sepPos = candidate;
+                    isTimer = true;
+                }
+            }
+        }
+
+        if (!isCounter && !isTimer)
+            return end;
+
+        var tokenStart = sepPos;
+        if (wrapped)
+        {
+            while (tokenStart > start && char.IsWhiteSpace(input[tokenStart - 1]))
+                tokenStart--;
+
+            if (tokenStart <= start || input[tokenStart - 1] != openBracket)
+                return end;
+
+            tokenStart--;
+        }
+        else
+        {
+            // Unwrapped counter/timer must sit at a separator boundary (whitespace, ':', '：', '-', '—').
+            if (tokenStart > start && !IsSuffixDelimiter(input[tokenStart - 1]))
+                return end;
+        }
+
+        // Peel optional preceding separator punctuation (":", "：", "-") before the counter/timer.
+        var trimmedStart = tokenStart;
+        while (trimmedStart > start && char.IsWhiteSpace(input[trimmedStart - 1]))
+            trimmedStart--;
+
+        if (trimmedStart > start && input[trimmedStart - 1] is ':' or '：' or '-' or '–' or '—')
+            trimmedStart--;
+
+        return trimmedStart < tokenEnd ? trimmedStart : end;
+    }
+
+    private static bool IsSuffixDelimiter(char c)
+        => char.IsWhiteSpace(c) || c is ':' or '：' or '-' or '–' or '—';
+
+    private static bool IsAsciiDigit(char c) => c is >= '0' and <= '9';
+}

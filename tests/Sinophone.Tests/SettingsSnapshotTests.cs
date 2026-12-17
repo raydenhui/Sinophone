@@ -34,6 +34,7 @@ public class SettingsSnapshotTests
         Assert.True(changes.FontRebuild);
         Assert.True(changes.TargetRefresh);
         Assert.True(changes.ItemRefresh);
+        Assert.True(changes.QuestRefresh);
         Assert.False(changes.DownloadCheck);
     }
 
@@ -144,6 +145,35 @@ public class SettingsSnapshotTests
 
         Assert.True(changes.ItemRefresh);
         Assert.False(changes.TargetRefresh);
+        Assert.False(changes.ActionsRefresh);
+        Assert.False(changes.MapRefresh);
+        Assert.False(changes.QuestRefresh);
+    }
+
+    [Theory]
+    [InlineData("QuestInGameText")]
+    [InlineData("QuestShowEnglish")]
+    [InlineData("QuestDetailsInGameText")]
+    public void Diff_RefreshesQuests_ForQuestOrQuestDetailSetting(string setting)
+    {
+        var changes = Change(configuration =>
+        {
+            switch (setting)
+            {
+                case "QuestInGameText":
+                    configuration.QuestSettings.Mode = DisplayMode.InGameText;
+                    break;
+                case "QuestShowEnglish":
+                    configuration.QuestSettings.ShowEnglish = true;
+                    break;
+                default:
+                    configuration.QuestDetailSettings.Mode = DisplayMode.InGameText;
+                    break;
+            }
+        });
+
+        Assert.True(changes.QuestRefresh);
+        Assert.False(changes.ItemRefresh);
         Assert.False(changes.ActionsRefresh);
         Assert.False(changes.MapRefresh);
     }

@@ -1,0 +1,510 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Sinophone.Display;
+using Sinophone.Handlers;
+using Sinophone.Native;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Tests;
+
+/// <summary>
+/// Unit and real allocated-ATK-node tests for <see cref="QuestTextPolicy"/> and
+/// <see cref="QuestHandler"/> covering independent gating, bilingual title formatting,
+/// <c>_ToDoList</c> affix/counter/right-alignment rules, persistent <c>PreDraw</c> swaps, and
+/// mandatory <c>PostDraw</c> English restoration on <c>JournalResult</c> and <c>JournalAccept</c>.
+/// </summary>
+public sealed unsafe class QuestHandlerTests : IDisposable
+{
+    private readonly List<nint> _allocations = [];
+    private readonly Dictionary<nint, byte[]> _nodeBuffers = [];
+    private int _setTextCalls;
+    private int _resizeCalls;
+
+    public void Dispose()
+    {
+        foreach (var ptr in _allocations)
+            NativeMemory.Free((void*)ptr);
+        _allocations.Clear();
+    }
+
+    [Theory]
+    [InlineData("初出茅廬", "Close to Home", false, "初出茅廬")]
+    [InlineData("初出茅廬", "Close to Home", true, "初出茅廬 (Close to Home)")]
+    [InlineData("初出茅廬", "  Close to Home  ", true, "初出茅廬 (Close to Home)")]
+    [InlineData("初出茅廬", "", true, "初出茅廬")]
+    [InlineData("Same", "Same", true, "Same")]
+    public void FormatQuestTitle_RespectsShowEnglish(string cn, string en, bool showEnglish, string expected)
+        => Assert.Equal(expected, QuestTextPolicy.FormatQuestTitle(cn, en, showEnglish));
+
+    [Theory]
+    [InlineData("• Deliver supplies 0/3", "• ", "Deliver supplies", " 0/3")]
+    [InlineData("・Slay Spriggans (1/5)", "・", "Slay Spriggans", " (1/5)")]
+    [InlineData("\uE0BE Lv. 90 Speak with Alphinaud: 2/4", "\uE0BE Lv. 90 ", "Speak with Alphinaud", ": 2/4")]
+    [InlineData("[90] Hold the line 04:30", "[90] ", "Hold the line", " 04:30")]
+    [InlineData("- Defend the gate 0/3 (05:00)", "- ", "Defend the gate", " 0/3 (05:00)")]
+    [InlineData("Plain objective text", "", "Plain objective text", "")]
+    public void SplitAffixes_PreservesLeadingMarkersAndTrailingCountersOrTimers(
+        string input,
+        string expectedPrefix,
+        string expectedCore,
+        string expectedSuffix)
+    {
+        var (prefix, core, suffix) = QuestTextPolicy.SplitAffixes(input);
+        Assert.Equal(expectedPrefix, prefix);
+        Assert.Equal(expectedCore, core);
+        Assert.Equal(expectedSuffix, suffix);
+        Assert.Equal(input, prefix + core + suffix);
+    }
+
+    [Fact]
+    public void TryTranslateMultiLine_PreservesPrefixesCountersTimersAndUntranslatedLines()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Deliver supplies"] = "運送物資",
+            ["Speak with Baderon"] = "與巴德龍對話",
+            ["Quest (Part 1)"] = "任務（第一部）",
+        };
+
+        // Verbatim title with parentheses matches directly without stripping.
+        Assert.True(QuestTextPolicy.TryTranslateWithAffixes("Quest (Part 1)", s => map.GetValueOrDefault(s), out var verbatim));
+        Assert.Equal("任務（第一部）", verbatim);
+
+        // Multi-line _ToDoList block preserves prefix markers, progress counters, and line breaks.
+        var block = "• Deliver supplies 0/3\n・Speak with Baderon (04:15)\nUntranslated extra line";
+        Assert.True(QuestTextPolicy.TryTranslateMultiLine(block, s => map.GetValueOrDefault(s), out var translated));
+        Assert.Equal("• 運送物資 0/3\n・與巴德龍對話 (04:15)\nUntranslated extra line", translated);
+    }
+
+    [Theory]
+    [InlineData(true, false, false, nameof(NodeFitMode.GrowSingleLine))]
+    [InlineData(true, false, true, nameof(NodeFitMode.FitColumnEllipsis))]
+    [InlineData(false, false, false, nameof(NodeFitMode.FitColumnEllipsis))]
+    [InlineData(false, false, true, nameof(NodeFitMode.FitColumnEllipsis))]
+    [InlineData(false, true, false, nameof(NodeFitMode.WrapMultiLine))]
+    [InlineData(false, true, true, nameof(NodeFitMode.WrapMultiLine))]
+    [InlineData(true, true, true, nameof(NodeFitMode.WrapMultiLine))]
+    public void ChooseToDoListFitMode_PreventsRightAlignedClipAndMultiLineOverflow(
+        bool isTitle,
+        bool isMultiLine,
+        bool rightAligned,
+        string expectedName)
+        => Assert.Equal(
+            Enum.Parse<NodeFitMode>(expectedName),
+            QuestTextPolicy.ChooseToDoListFitMode(isTitle, isMultiLine, rightAligned));
+
+    [Fact]
+    public void RequiresPostDrawRestore_IsTrueOnlyForPluginScrapedJournalDialogs()
+    {
+        Assert.True(QuestTextPolicy.RequiresPostDrawRestore(QuestTextPolicy.JournalResultAddon));
+        Assert.True(QuestTextPolicy.RequiresPostDrawRestore(QuestTextPolicy.JournalAcceptAddon));
+        Assert.False(QuestTextPolicy.RequiresPostDrawRestore(QuestTextPolicy.ToDoListAddon));
+        Assert.False(QuestTextPolicy.RequiresPostDrawRestore(QuestTextPolicy.JournalAddon));
+        Assert.False(QuestTextPolicy.RequiresPostDrawRestore(QuestTextPolicy.JournalDetailAddon));
+    }
+
+    [Fact]
+    public void JournalResult_AllocatedAtkNodes_TranslatesOnPreDrawAndRestoresExactEnglishOnPostDraw()
+    {
+        var lookup = CreateSampleQuestLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AddonJournalResult>();
+        var root = Alloc<AtkResNode>();
+        var titleNode = AllocTextNode("Close to Home", width: 220, height: 22);
+        var summaryNode = AllocTextNode("Baderon wishes to introduce you to Limsa Lominsa.", width: 260, height: 48,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var rewardItemNode = AllocTextNode("Allagan Bronze Piece", width: 180, height: 20);
+        var completeButtonText = AllocTextNode("Complete", width: 100, height: 20);
+
+        addon->AtkUnitBase.RootNode = root;
+        root->ChildNode = (AtkResNode*)titleNode;
+        titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)summaryNode;
+        summaryNode->AtkResNode.NextSiblingNode = (AtkResNode*)rewardItemNode;
+        rewardItemNode->AtkResNode.NextSiblingNode = (AtkResNode*)completeButtonText;
+        addon->AtkTextNode250 = titleNode;
+        addon->AtkTextNode258 = summaryNode;
+
+        // Initial translate on PreDraw (JournalResult has no QuestId on Agent -> resolved via title!).
+        var swapped = QuestHandler.TranslateJournalResultCore(
+            swapper,
+            addon,
+            activeQuestId: 0,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: true,
+            playerName: null);
+
+        Assert.True(swapped);
+        Assert.Equal("初出茅廬 (Close to Home)", ReadNodeText(titleNode));
+        Assert.Equal("巴德龍想為你介紹利姆薩·羅敏薩。", ReadNodeText(summaryNode));
+        // Reward item and Complete button are NEVER touched.
+        Assert.Equal("Allagan Bronze Piece", ReadNodeText(rewardItemNode));
+        Assert.Equal("Complete", ReadNodeText(completeButtonText));
+
+        var resizeCallsAfterInitial = _resizeCalls;
+
+        // PostDraw MUST restore exact original English bytes for TextAdvance & Questionable!
+        swapper.RestoreAfterDraw(QuestTextPolicy.JournalResultAddon, &addon->AtkUnitBase);
+        Assert.Equal("Close to Home", ReadNodeText(titleNode));
+        Assert.Equal("Baderon wishes to introduce you to Limsa Lominsa.", ReadNodeText(summaryNode));
+        Assert.Equal("Allagan Bronze Piece", ReadNodeText(rewardItemNode));
+        Assert.Equal((ushort)220, titleNode->Width);
+        Assert.Equal((ushort)48, summaryNode->Height);
+
+        // Subsequent PreDraw/PostDraw cycles re-apply Chinese and restore English with ZERO re-measure.
+        for (var frame = 0; frame < 3; frame++)
+        {
+            Assert.False(swapper.ApplyForDraw(QuestTextPolicy.JournalResultAddon, &addon->AtkUnitBase));
+            Assert.Equal("初出茅廬 (Close to Home)", ReadNodeText(titleNode));
+            Assert.Equal("巴德龍想為你介紹利姆薩·羅敏薩。", ReadNodeText(summaryNode));
+
+            swapper.RestoreAfterDraw(QuestTextPolicy.JournalResultAddon, &addon->AtkUnitBase);
+            Assert.Equal("Close to Home", ReadNodeText(titleNode));
+            Assert.Equal("Baderon wishes to introduce you to Limsa Lominsa.", ReadNodeText(summaryNode));
+        }
+
+        Assert.Equal(resizeCallsAfterInitial, _resizeCalls);
+    }
+
+    [Fact]
+    public void JournalAccept_AllocatedAtkNodes_TranslatesTitleAndCanvasTextAndRestoresOnPostDraw()
+    {
+        var lookup = CreateSampleQuestLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AddonJournalAccept>();
+        var root = Alloc<AtkResNode>();
+        var titleNode = AllocTextNode("Close to Home", width: 220, height: 22);
+        var canvasNode = AllocTextNode("Speak with Baderon at the Drowning Wench.", width: 260, height: 48,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+
+        addon->AtkUnitBase.RootNode = root;
+        root->ChildNode = (AtkResNode*)titleNode;
+        titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)canvasNode;
+        addon->QuestTitleText = titleNode;
+        addon->JournalCanvasText = canvasNode;
+
+        Assert.True(QuestHandler.TranslateJournalAcceptCore(
+            swapper,
+            addon,
+            activeQuestId: 0,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null));
+
+        Assert.Equal("初出茅廬", ReadNodeText(titleNode));
+        Assert.Equal("與沉溺海豚亭的巴德龍對話。", ReadNodeText(canvasNode));
+
+        // PostDraw restores exact English bytes.
+        swapper.RestoreAfterDraw(QuestTextPolicy.JournalAcceptAddon, &addon->AtkUnitBase);
+        Assert.Equal("Close to Home", ReadNodeText(titleNode));
+        Assert.Equal("Speak with Baderon at the Drowning Wench.", ReadNodeText(canvasNode));
+
+        // Next PreDraw re-applies cleanly.
+        Assert.False(swapper.ApplyForDraw(QuestTextPolicy.JournalAcceptAddon, &addon->AtkUnitBase));
+        Assert.Equal("初出茅廬", ReadNodeText(titleNode));
+        Assert.Equal("與沉溺海豚亭的巴德龍對話。", ReadNodeText(canvasNode));
+    }
+
+    [Fact]
+    public void ToDoList_AllocatedAtkNodes_TranslatesTitlesAndObjectivesRespectingRightAlignedAndSteadySync()
+    {
+        var lookup = CreateSampleQuestLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AddonToDoList>();
+        addon->RightAligned = true;
+        var root = Alloc<AtkResNode>();
+        root->Width = 280;
+        var titleNode = AllocTextNode("Close to Home", width: 220, height: 20);
+        var objectiveNode = AllocTextNode("• Speak with Baderon at the Drowning Wench. 0/1", width: 240, height: 20);
+        titleNode->ParentNode = root;
+        objectiveNode->ParentNode = root;
+
+        addon->AtkUnitBase.RootNode = root;
+        root->ChildNode = (AtkResNode*)titleNode;
+        titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)objectiveNode;
+
+        var trackedByName = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Close to Home"] = 65_537u,
+        };
+
+        // Compact ushort id 1 -> 65537.
+        Assert.True(QuestHandler.TranslateToDoListCore(
+            swapper,
+            addon,
+            trackedQuestIds: [1u],
+            trackedLeveIds: [],
+            trackedQuestIdByName: trackedByName,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null));
+
+        Assert.Equal("初出茅廬", ReadNodeText(titleNode));
+        Assert.Equal("• 與沉溺海豚亭的巴德龍對話。 0/1", ReadNodeText(objectiveNode));
+
+        // Right-aligned HUD must use FitColumnEllipsis (OverflowHidden | Ellipsis) so it never grows off-screen.
+        Assert.True((titleNode->TextFlags & TextFlags.Ellipsis) != 0);
+        Assert.True((titleNode->TextFlags & TextFlags.OverflowHidden) != 0);
+
+        // Persistent PreDraw SyncForDraw does zero SetText calls when Chinese is intact.
+        var setTextBeforeSync = _setTextCalls;
+        Assert.False(swapper.SyncForDraw(QuestTextPolicy.ToDoListAddon, &addon->AtkUnitBase));
+        Assert.Equal(setTextBeforeSync, _setTextCalls);
+    }
+
+    [Fact]
+    public void JournalDetailAndJournal_AllocatedAtkNodes_TranslateTitlesHeadersAndDetailsSafely()
+    {
+        var lookup = CreateSampleQuestLookup();
+        var swapper = CreateSwapper();
+
+        // JournalDetail: typed DutyNameTextNode + canvas summary node.
+        var detail = Alloc<AddonJournalDetail>();
+        var detailRoot = Alloc<AtkResNode>();
+        var dutyTitle = AllocTextNode("Close to Home", width: 220, height: 22);
+        var canvasBody = AllocTextNode("Baderon wishes to introduce you to Limsa Lominsa.", width: 280, height: 48,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        detail->AtkUnitBase.RootNode = detailRoot;
+        detailRoot->ChildNode = (AtkResNode*)dutyTitle;
+        dutyTitle->AtkResNode.NextSiblingNode = (AtkResNode*)canvasBody;
+        detail->DutyNameTextNode = dutyTitle;
+
+        Assert.True(QuestHandler.TranslateJournalDetailCore(
+            swapper,
+            detail,
+            selectedQuestId: 65_537u,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: true,
+            playerName: null));
+
+        Assert.Equal("初出茅廬 (Close to Home)", ReadNodeText(dutyTitle));
+        Assert.Equal("巴德龍想為你介紹利姆薩·羅敏薩。", ReadNodeText(canvasBody));
+        // Canvas body height must never exceed original height (maxWrapExtraHeight: 0).
+        Assert.True(canvasBody->Height <= 48);
+
+        // Journal (plain AtkUnitBase, zero magic node IDs): translates quest titles & genre labels.
+        var journal = Alloc<AtkUnitBase>();
+        var journalRoot = Alloc<AtkResNode>();
+        var genreNode = AllocTextNode("Seventh Umbral Era", width: 200, height: 20);
+        var listQuestNode = AllocTextNode("Close to Home", width: 200, height: 20);
+        journal->RootNode = journalRoot;
+        journalRoot->ChildNode = (AtkResNode*)genreNode;
+        genreNode->AtkResNode.NextSiblingNode = (AtkResNode*)listQuestNode;
+
+        Assert.True(QuestHandler.TranslateJournalCore(
+            swapper,
+            journal,
+            lookup,
+            translateTitles: true,
+            showEnglish: false));
+
+        Assert.Equal("第七靈災篇", ReadNodeText(genreNode));
+        Assert.Equal("初出茅廬", ReadNodeText(listQuestNode));
+    }
+
+    private static QuestLookup CreateSampleQuestLookup()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 100)], 1);
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100)], 1);
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_537u, NativeTestData.BuildPayload(8, [0, 4], "初出茅廬", "ManFst001_00001"), 0),
+        ]);
+        var genrePage = NativeTestData.BuildExd(
+        [
+            (2u, NativeTestData.BuildPayload(4, [0], "第七靈災篇"), 0),
+        ]);
+        var clientScript = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_TODO_00", "Speak with Baderon at the Drowning Wench."), 0),
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_SEQ_00", "Baderon wishes to introduce you to Limsa Lominsa."), 0),
+        ]);
+        var tcScript = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_TODO_00", "與沉溺海豚亭的巴德龍對話。"), 0),
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_SEQ_00", "巴德龍想為你介紹利姆薩·羅敏薩。"), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/ManFst001_00001.exh"] = scriptExh,
+            ["exd/quest/000/ManFst001_00001_0_en.exd"] = clientScript,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+            ["exd/JournalGenre.exh"] = singleColExh,
+            ["exd/JournalGenre_0_tc.exd"] = genrePage,
+            ["exd/quest/000/ManFst001_00001.exh"] = scriptExh,
+            ["exd/quest/000/ManFst001_00001_0_tc.exd"] = tcScript,
+        };
+
+        var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        return QuestLookup.Build(
+            primaryVariant: ChineseVariant.Traditional,
+            conversion: ChineseConversion.None,
+            englishQuests: [(65_537u, "Close to Home", "ManFst001_00001")],
+            englishJournalGenres: [(2u, "Seventh Umbral Era")],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource),
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+    }
+
+    private DrawNodeSwapper CreateSwapper()
+        => new(new DrawNodeOperations(
+            SetNodeText,
+            ResizeNode,
+            MeasureNode,
+            static (_, text) => ((ushort)Math.Min(220, Math.Max(16, text.Length * 8)), 20)));
+
+    private void SetNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    {
+        _setTextCalls++;
+        WriteRawNodeText(node, utf8NullTerminated);
+    }
+
+    private void ResizeNode(AtkTextNode* node)
+    {
+        _resizeCalls++;
+        var buf = _nodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+        var len = Math.Max(1, buf.Length - 1);
+        var width = node->Width > 0 ? node->Width : (ushort)200;
+        node->Height = (node->TextFlags & TextFlags.MultiLine) != 0
+            ? (ushort)Math.Min(44, Math.Max(20, (len / 24 + 1) * 16))
+            : (ushort)20;
+        node->Width = width;
+    }
+
+    private void MeasureNode(AtkTextNode* node, out ushort width, out ushort height)
+    {
+        var buf = _nodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+        width = (ushort)Math.Min(220, Math.Max(16, (buf.Length - 1) * 6));
+        height = 20;
+    }
+
+    private AtkTextNode* AllocTextNode(
+        string initialText,
+        ushort width,
+        ushort height,
+        byte fontSize = 12,
+        byte lineSpacing = 14,
+        TextFlags flags = TextFlags.None)
+    {
+        var node = Alloc<AtkTextNode>();
+        node->AtkResNode.Type = NodeType.Text;
+        node->AtkResNode.NodeFlags = NodeFlags.Visible;
+        node->Width = width;
+        node->Height = height;
+        node->FontSize = fontSize;
+        node->LineSpacing = lineSpacing;
+        node->TextFlags = flags;
+        WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(initialText));
+        return node;
+    }
+
+    private void WriteRawNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    {
+        var copy = new byte[utf8NullTerminated.Length];
+        Buffer.BlockCopy(utf8NullTerminated, 0, copy, 0, utf8NullTerminated.Length);
+        var ptr = (byte*)NativeMemory.Alloc((nuint)copy.Length);
+        _allocations.Add((nint)ptr);
+        Marshal.Copy(copy, 0, (nint)ptr, copy.Length);
+
+        node->NodeText.StringPtr = ptr;
+        node->NodeText.BufSize = copy.Length;
+        node->NodeText.BufUsed = copy.Length;
+        node->NodeText.StringLength = copy.Length - 1;
+        node->NodeText.IsEmpty = copy.Length <= 1;
+        _nodeBuffers[(nint)node] = copy;
+    }
+
+    private static string ReadNodeText(AtkTextNode* node)
+        => Encoding.UTF8.GetString(node->NodeText.AsSpan());
+
+    private T* Alloc<T>() where T : unmanaged
+    {
+        var ptr = (T*)NativeMemory.AllocZeroed((nuint)sizeof(T));
+        _allocations.Add((nint)ptr);
+        return ptr;
+    }
+}
+
+[Collection("NativeUiRuntime")]
+public sealed class QuestHandlerGatingTests : IDisposable
+{
+    private readonly bool _wasServing = NativeUiRuntime.Serving;
+
+    public void Dispose()
+    {
+        NativeUiRuntime.Serving = _wasServing;
+        NativeUiRuntime.SetServed(null);
+    }
+
+    [Fact]
+    public void SurfaceGating_GatesQuestsAndQuestDetailsIndependently_AndYieldsWhenNativePageClaims()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        config.QuestSettings.Mode = DisplayMode.InGameText;
+        config.QuestDetailSettings.Mode = DisplayMode.Off;
+
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.True(QuestTextPolicy.IsQuestTitleInGameText(config));
+        Assert.False(QuestTextPolicy.IsQuestDetailsInGameText(config));
+        Assert.True(QuestTextPolicy.IsAnyQuestInGameText(config));
+
+        // Quests owned by NativePage (claimed), QuestDetails stays InGameText.
+        // Journal (titles/headers only) stays idle when Quests is not in InGameText.
+        config.QuestSettings.Mode = DisplayMode.NativePage;
+        config.QuestDetailSettings.Mode = DisplayMode.InGameText;
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Quests]);
+        Assert.False(QuestTextPolicy.IsQuestTitleInGameText(config));
+        Assert.True(QuestTextPolicy.IsQuestDetailsInGameText(config));
+        Assert.False(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.JournalAddon));
+        Assert.True(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.ToDoListAddon));
+        Assert.True(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.JournalDetailAddon));
+
+        // QuestDetails owned by NativePage (claimed), Quests stays InGameText.
+        config.QuestSettings.Mode = DisplayMode.InGameText;
+        config.QuestDetailSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.SetServed([NativeComponent.QuestDetails]);
+        Assert.True(QuestTextPolicy.IsQuestTitleInGameText(config));
+        Assert.False(QuestTextPolicy.IsQuestDetailsInGameText(config));
+        Assert.True(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.JournalAddon));
+
+        // Global PageAllSheets while serving claims both components -> both yield.
+        config.PageAllSheets = true;
+        NativeUiRuntime.SetServed([NativeComponent.Quests, NativeComponent.QuestDetails]);
+        Assert.False(QuestTextPolicy.IsQuestTitleInGameText(config));
+        Assert.False(QuestTextPolicy.IsQuestDetailsInGameText(config));
+        Assert.False(QuestTextPolicy.IsAnyQuestInGameText(config));
+
+        // Master switch off disables both.
+        config.PageAllSheets = false;
+        config.QuestSettings.Mode = DisplayMode.InGameText;
+        config.QuestDetailSettings.Mode = DisplayMode.InGameText;
+        config.Enabled = false;
+        Assert.False(QuestTextPolicy.IsAnyQuestInGameText(config));
+    }
+}

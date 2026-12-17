@@ -1,0 +1,1010 @@
+using System.Runtime.InteropServices;
+using FFXIVClientStructs.FFXIV.Client.Game.Event;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using Sinophone.Display;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Handlers;
+
+/// <summary>
+/// Translates quest titles, journal lists, quest details/objectives, and accept/complete dialogs
+/// in compatible native (<c>InGameText</c>) mode across <c>_ToDoList</c>, <c>Journal</c>,
+/// <c>JournalDetail</c>, <c>JournalAccept</c>, and <c>JournalResult</c>.
+/// </summary>
+/// <remarks>
+/// <c>Quests</c> (titles + journal category/genre headers) and <c>QuestDetails</c> (objectives +
+/// journal summaries) are gated independently and yield whenever <see cref="NativeUiPolicy.Claims"/>
+/// reports Native Page ownership. <c>JournalResult</c> and <c>JournalAccept</c> restore exact
+/// original English bytes on <c>PostDraw</c> so automation plugins such as TextAdvance and
+/// Questionable always read English between frames.
+/// </remarks>
+[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
+public sealed unsafe class QuestHandler : IDisposable
+{
+    private static readonly string[] AddonNames =
+    [
+        QuestTextPolicy.ToDoListAddon,
+        QuestTextPolicy.JournalAddon,
+        QuestTextPolicy.JournalDetailAddon,
+        QuestTextPolicy.JournalAcceptAddon,
+        QuestTextPolicy.JournalResultAddon,
+    ];
+
+    private readonly IGameGui _gameGui;
+    private readonly IAddonLifecycle _addonLifecycle;
+    private readonly Configuration _configuration;
+    private readonly Func<TranslationStore?> _getStore;
+    private readonly Func<NativeSurfaceLookup?> _getLookup;
+    private readonly Func<string?> _getPlayerName;
+    private readonly PluginLog _log;
+    private readonly DrawNodeSwapper _swapper = new();
+    private readonly List<uint> _trackedQuestIds = [];
+    private readonly List<uint> _trackedLeveIds = [];
+    private readonly Dictionary<string, uint> _trackedQuestIdByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
+
+    private ulong _lastToDoSignature;
+    private uint _lastJournalDetailQuestId;
+    private bool _disposed;
+
+    public QuestHandler(
+        IGameGui gameGui,
+        IAddonLifecycle addonLifecycle,
+        Configuration configuration,
+        Func<TranslationStore?> getStore,
+        Func<NativeSurfaceLookup?> getLookup,
+        Func<string?> getPlayerName,
+        IPluginLog log)
+    {
+        _gameGui = gameGui;
+        _addonLifecycle = addonLifecycle;
+        _configuration = configuration;
+        _getStore = getStore;
+        _getLookup = getLookup;
+        _getPlayerName = getPlayerName;
+        _log = new PluginLog(log, configuration, LogCategory.Plugin);
+        _onAddonEvent = OnAddonEvent;
+
+        foreach (var addonName in AddonNames)
+        {
+            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
+            if (QuestTextPolicy.RequiresPostDrawRestore(addonName))
+                _addonLifecycle.RegisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
+        }
+    }
+
+    public void Refresh()
+    {
+        if (_disposed)
+            return;
+
+        HookGuard.Run(_log, "Quest native refresh", () =>
+        {
+            _lastToDoSignature = 0;
+            _lastJournalDetailQuestId = 0;
+
+            if (!QuestTextPolicy.IsAnyQuestInGameText(_configuration))
+            {
+                _swapper.RestoreAll();
+                return;
+            }
+
+            foreach (var addonName in AddonNames)
+            {
+                var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+                _swapper.ClearAddon(addonName, liveAddon);
+
+                // PostDraw-restored addons (JournalResult, JournalAccept) must never hold Chinese
+                // between frames; leave them Dirty so the next PreDraw translates and PostDraw restores.
+                if (QuestTextPolicy.RequiresPostDrawRestore(addonName)
+                    || !QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
+                {
+                    continue;
+                }
+
+                if (liveAddon is not null && liveAddon->IsVisible)
+                    TranslateAddon(addonName, liveAddon);
+            }
+        });
+    }
+
+    public void RestoreAll()
+    {
+        if (_disposed)
+            return;
+
+        _lastToDoSignature = 0;
+        _lastJournalDetailQuestId = 0;
+        _swapper.RestoreAll();
+    }
+
+    private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
+    {
+        if (_disposed)
+            return;
+
+        // Value-tuple + static lambda keeps PreDraw/PostDraw allocation-free.
+        HookGuard.Run(
+            _log,
+            "Quest native",
+            (Self: this, EventType: eventType, Args: args),
+            static state => state.Self.HandleAddonEvent(state.EventType, state.Args));
+    }
+
+    private void HandleAddonEvent(AddonEvent eventType, AddonArgs args)
+    {
+        var addonName = args.AddonName;
+        var liveAddon = args.GetAddonPointer<AtkUnitBase>();
+
+        if (eventType == AddonEvent.PostDraw)
+        {
+            _swapper.RestoreAfterDraw(addonName, liveAddon);
+            return;
+        }
+
+        if (eventType == AddonEvent.PreDraw)
+        {
+            HandlePreDraw(addonName, liveAddon);
+            return;
+        }
+
+        if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
+        {
+            _swapper.ClearAddon(addonName, liveAddon);
+            ResetAddonTracking(addonName);
+            return;
+        }
+
+        if (eventType == AddonEvent.PreFinalize)
+        {
+            _swapper.DropAddon(addonName);
+            ResetAddonTracking(addonName);
+            return;
+        }
+
+        _swapper.MarkDirty(addonName);
+    }
+
+    private void HandlePreDraw(string addonName, AtkUnitBase* liveAddon)
+    {
+        if (liveAddon is null)
+            liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+
+        if (!QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
+        {
+            if (_swapper.HasEntries(addonName))
+                _swapper.ClearAddon(addonName, liveAddon);
+            ResetAddonTracking(addonName);
+            return;
+        }
+
+        if (liveAddon is null || !liveAddon->IsVisible)
+            return;
+
+        if (string.Equals(addonName, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
+        {
+            var sig = ComputeToDoSignature((AddonToDoList*)liveAddon);
+            if (sig != _lastToDoSignature)
+            {
+                _lastToDoSignature = sig;
+                _swapper.MarkDirty(addonName);
+            }
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
+        {
+            var selected = ReadSelectedJournalQuestId();
+            if (selected != _lastJournalDetailQuestId)
+            {
+                _lastJournalDetailQuestId = selected;
+                _swapper.MarkDirty(addonName);
+            }
+        }
+
+        var requiresPostDraw = QuestTextPolicy.RequiresPostDrawRestore(addonName);
+        var changedByGame = requiresPostDraw
+            ? _swapper.ApplyForDraw(addonName, liveAddon)
+            : _swapper.SyncForDraw(addonName, liveAddon);
+
+        if (changedByGame
+            || _swapper.IsDirty(addonName)
+            || _swapper.ShouldRetryEmptyScan(addonName, 250))
+        {
+            _swapper.ClearAddon(addonName, liveAddon);
+            TranslateAddon(addonName, liveAddon);
+        }
+    }
+
+    private void ResetAddonTracking(string addonName)
+    {
+        if (string.Equals(addonName, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
+            _lastToDoSignature = 0;
+        else if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
+            _lastJournalDetailQuestId = 0;
+    }
+
+    private void TranslateAddon(string addonName, AtkUnitBase* addon)
+    {
+        if (addon is null || !addon->IsVisible)
+            return;
+
+        var surfaceLookup = _getLookup();
+        var questLookup = surfaceLookup?.Quests;
+        var store = _getStore();
+        if (questLookup is null && store is null)
+            return;
+
+        questLookup ??= QuestLookup.Empty;
+
+        var translateTitles = QuestTextPolicy.IsQuestTitleInGameText(_configuration);
+        var translateDetails = QuestTextPolicy.IsQuestDetailsInGameText(_configuration);
+        if (!translateTitles && !translateDetails)
+        {
+            _swapper.MarkScanned(addonName, clearDirty: true);
+            return;
+        }
+
+        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Quests).ShowEnglish;
+        var playerName = _getPlayerName();
+
+        bool swappedAny;
+        if (string.Equals(addonName, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
+        {
+            ReadTrackedQuests(_trackedQuestIds, _trackedLeveIds, _trackedQuestIdByName);
+            var todoAddon = (AddonToDoList*)addon;
+            _lastToDoSignature = ComputeToDoSignature(todoAddon);
+            swappedAny = TranslateToDoListCore(
+                _swapper,
+                todoAddon,
+                CollectionsMarshal.AsSpan(_trackedQuestIds),
+                CollectionsMarshal.AsSpan(_trackedLeveIds),
+                _trackedQuestIdByName,
+                questLookup,
+                store,
+                translateTitles,
+                translateDetails,
+                showEnglish,
+                playerName);
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.JournalAddon, StringComparison.Ordinal))
+        {
+            swappedAny = TranslateJournalCore(
+                _swapper,
+                addon,
+                questLookup,
+                translateTitles,
+                showEnglish);
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
+        {
+            var selectedQuestId = ReadSelectedJournalQuestId();
+            _lastJournalDetailQuestId = selectedQuestId;
+            swappedAny = TranslateJournalDetailCore(
+                _swapper,
+                (AddonJournalDetail*)addon,
+                selectedQuestId,
+                questLookup,
+                store,
+                translateTitles,
+                translateDetails,
+                showEnglish,
+                playerName);
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.JournalAcceptAddon, StringComparison.Ordinal))
+        {
+            var activeQuestId = ReadActiveQuestRowIdFromEventFramework();
+            swappedAny = TranslateJournalAcceptCore(
+                _swapper,
+                (AddonJournalAccept*)addon,
+                activeQuestId,
+                questLookup,
+                store,
+                translateTitles,
+                translateDetails,
+                showEnglish,
+                playerName);
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
+        {
+            var activeQuestId = ReadActiveQuestRowIdFromEventFramework();
+            swappedAny = TranslateJournalResultCore(
+                _swapper,
+                (AddonJournalResult*)addon,
+                activeQuestId,
+                questLookup,
+                store,
+                translateTitles,
+                translateDetails,
+                showEnglish,
+                playerName);
+        }
+        else
+        {
+            swappedAny = false;
+        }
+
+        // Always clear Dirty after a scan so empty/unmatched addons are throttled by
+        // ShouldRetryEmptyScan(addonName, 250) instead of rescanning on every PreDraw frame.
+        _ = swappedAny;
+        _swapper.MarkScanned(addonName, clearDirty: true);
+    }
+
+    internal static bool TranslateToDoListCore(
+        DrawNodeSwapper swapper,
+        AddonToDoList* addon,
+        ReadOnlySpan<uint> trackedQuestIds,
+        ReadOnlySpan<uint> trackedLeveIds,
+        IReadOnlyDictionary<string, uint>? trackedQuestIdByName,
+        QuestLookup lookup,
+        TranslationStore? store,
+        bool translateTitles,
+        bool translateDetails,
+        bool showEnglish,
+        string? playerName)
+    {
+        if (addon is null)
+            return false;
+
+        var unitBase = &addon->AtkUnitBase;
+        swapper.BindAddon(QuestTextPolicy.ToDoListAddon, unitBase);
+        var nodes = swapper.CollectTextNodes(unitBase);
+        swapper.PruneToCollectedNodes(QuestTextPolicy.ToDoListAddon);
+
+        var rightAligned = addon->RightAligned;
+        var swappedAny = false;
+
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if (!IsNodeVisible(node))
+                continue;
+
+            var text = node->NodeText.ToString();
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0;
+
+            if (translateTitles
+                && TryTranslateTitleText(
+                    text,
+                    trackedQuestIdByName,
+                    trackedLeveIds,
+                    lookup,
+                    showEnglish,
+                    out var translatedTitle))
+            {
+                var fitMode = QuestTextPolicy.ChooseToDoListFitMode(isTitle: true, isMultiLine, rightAligned);
+                swapper.SwapText(QuestTextPolicy.ToDoListAddon, node, translatedTitle, fitMode, maxWrapExtraHeight: 0);
+                swappedAny = true;
+                continue;
+            }
+
+            if (translateDetails
+                && TryTranslateDetailBlock(
+                    text,
+                    trackedQuestIds,
+                    trackedLeveIds,
+                    lookup,
+                    store,
+                    playerName,
+                    out var translatedDetail))
+            {
+                var fitMode = QuestTextPolicy.ChooseToDoListFitMode(isTitle: false, isMultiLine, rightAligned);
+                swapper.SwapText(QuestTextPolicy.ToDoListAddon, node, translatedDetail, fitMode, maxWrapExtraHeight: 0);
+                swappedAny = true;
+            }
+        }
+
+        return swappedAny;
+    }
+
+    internal static bool TranslateJournalCore(
+        DrawNodeSwapper swapper,
+        AtkUnitBase* addon,
+        QuestLookup lookup,
+        bool translateTitles,
+        bool showEnglish)
+    {
+        if (addon is null || !translateTitles)
+            return false;
+
+        swapper.BindAddon(QuestTextPolicy.JournalAddon, addon);
+        var nodes = swapper.CollectTextNodes(addon);
+        swapper.PruneToCollectedNodes(QuestTextPolicy.JournalAddon);
+
+        var swappedAny = false;
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if (!IsNodeVisible(node))
+                continue;
+
+            var text = node->NodeText.ToString();
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            if (QuestTextPolicy.TryTranslateWithAffixes(
+                    text,
+                    core =>
+                    {
+                        if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out _))
+                            return QuestTextPolicy.FormatQuestTitle(qCn, core, showEnglish);
+                        if (lookup.TryResolveLeveNameByEnglish(core, out var lCn))
+                            return QuestTextPolicy.FormatQuestTitle(lCn, core, showEnglish);
+                        if (lookup.TryResolveJournalLabel(core, out var labelCn))
+                            return labelCn;
+                        return null;
+                    },
+                    out var translated))
+            {
+                swapper.SwapText(QuestTextPolicy.JournalAddon, node, translated, NodeFitMode.FitColumnEllipsis);
+                swappedAny = true;
+            }
+        }
+
+        return swappedAny;
+    }
+
+    internal static bool TranslateJournalDetailCore(
+        DrawNodeSwapper swapper,
+        AddonJournalDetail* addon,
+        uint selectedQuestId,
+        QuestLookup lookup,
+        TranslationStore? store,
+        bool translateTitles,
+        bool translateDetails,
+        bool showEnglish,
+        string? playerName)
+    {
+        if (addon is null)
+            return false;
+
+        var unitBase = &addon->AtkUnitBase;
+        swapper.BindAddon(QuestTextPolicy.JournalDetailAddon, unitBase);
+        var nodes = swapper.CollectTextNodes(unitBase);
+        if (addon->DutyNameTextNode is not null)
+            swapper.AddNode(addon->DutyNameTextNode);
+        swapper.PruneToCollectedNodes(QuestTextPolicy.JournalDetailAddon);
+
+        var titleNode = addon->DutyNameTextNode;
+        var resolvedQuestId = QuestLookup.NormalizeQuestRowId(selectedQuestId);
+        if (resolvedQuestId == 0 && titleNode is not null)
+        {
+            var titleText = titleNode->NodeText.ToString();
+            if (!string.IsNullOrWhiteSpace(titleText))
+            {
+                var (_, core, _) = QuestTextPolicy.SplitAffixes(titleText);
+                if (!lookup.TryGetQuestIdByEnglishName(titleText, out resolvedQuestId) && core.Length > 0)
+                    lookup.TryGetQuestIdByEnglishName(core, out resolvedQuestId);
+            }
+        }
+
+        var swappedAny = false;
+
+        if (translateTitles && IsNodeVisible(titleNode))
+        {
+            var titleText = titleNode->NodeText.ToString();
+            if (!string.IsNullOrWhiteSpace(titleText)
+                && TryTranslateTitleForQuestId(titleText, resolvedQuestId, lookup, showEnglish, out var translatedTitle))
+            {
+                swapper.SwapText(QuestTextPolicy.JournalDetailAddon, titleNode, translatedTitle, NodeFitMode.FitColumnEllipsis);
+                swappedAny = true;
+            }
+        }
+
+        if (!translateDetails)
+            return swappedAny;
+
+        Span<uint> questIds = resolvedQuestId != 0 ? [resolvedQuestId] : [];
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if (node == titleNode || !IsNodeVisible(node))
+                continue;
+
+            var text = node->NodeText.ToString();
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            if (TryTranslateDetailBlock(text, questIds, [], lookup, store, playerName, out var translatedDetail))
+            {
+                // Keep maxWrapExtraHeight = 0 so AtkComponentJournalCanvas scroll/paragraph
+                // container geometry is never altered.
+                var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0 || (node->TextFlags & TextFlags.MultiLine) != 0;
+                swapper.SwapText(
+                    QuestTextPolicy.JournalDetailAddon,
+                    node,
+                    translatedDetail,
+                    isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.FitColumnEllipsis,
+                    maxWrapExtraHeight: 0);
+                swappedAny = true;
+            }
+        }
+
+        return swappedAny;
+    }
+
+    internal static bool TranslateJournalAcceptCore(
+        DrawNodeSwapper swapper,
+        AddonJournalAccept* addon,
+        uint activeQuestId,
+        QuestLookup lookup,
+        TranslationStore? store,
+        bool translateTitles,
+        bool translateDetails,
+        bool showEnglish,
+        string? playerName)
+    {
+        if (addon is null)
+            return false;
+
+        var unitBase = &addon->AtkUnitBase;
+        swapper.BindAddon(QuestTextPolicy.JournalAcceptAddon, unitBase);
+        var nodes = swapper.CollectTextNodes(unitBase);
+        if (addon->QuestTitleText is not null)
+            swapper.AddNode(addon->QuestTitleText);
+        if (addon->JournalCanvasText is not null)
+            swapper.AddNode(addon->JournalCanvasText);
+        swapper.PruneToCollectedNodes(QuestTextPolicy.JournalAcceptAddon);
+
+        var titleNode = addon->QuestTitleText;
+        var canvasNode = addon->JournalCanvasText;
+
+        var resolvedQuestId = QuestLookup.NormalizeQuestRowId(activeQuestId);
+        if (titleNode is not null)
+        {
+            var titleText = titleNode->NodeText.ToString();
+            if (!string.IsNullOrWhiteSpace(titleText))
+            {
+                if (lookup.TryGetQuestIdByEnglishName(titleText, out var byTitle))
+                {
+                    resolvedQuestId = byTitle;
+                }
+                else
+                {
+                    var (_, core, _) = QuestTextPolicy.SplitAffixes(titleText);
+                    if (core.Length > 0 && lookup.TryGetQuestIdByEnglishName(core, out byTitle))
+                        resolvedQuestId = byTitle;
+                }
+            }
+        }
+
+        var swappedAny = false;
+
+        if (translateTitles && IsNodeVisible(titleNode))
+        {
+            var titleText = titleNode->NodeText.ToString();
+            if (!string.IsNullOrWhiteSpace(titleText)
+                && TryTranslateTitleForQuestId(titleText, resolvedQuestId, lookup, showEnglish, out var translatedTitle))
+            {
+                swapper.SwapText(QuestTextPolicy.JournalAcceptAddon, titleNode, translatedTitle, NodeFitMode.FitColumnEllipsis);
+                swappedAny = true;
+            }
+        }
+
+        if (!translateDetails)
+            return swappedAny;
+
+        Span<uint> questIds = resolvedQuestId != 0 ? [resolvedQuestId] : [];
+
+        if (IsNodeVisible(canvasNode))
+        {
+            var canvasText = canvasNode->NodeText.ToString();
+            if (!string.IsNullOrWhiteSpace(canvasText)
+                && TryTranslateDetailBlock(canvasText, questIds, [], lookup, store, playerName, out var translatedCanvas))
+            {
+                swapper.SwapText(
+                    QuestTextPolicy.JournalAcceptAddon,
+                    canvasNode,
+                    translatedCanvas,
+                    NodeFitMode.WrapMultiLine,
+                    maxWrapExtraHeight: 0);
+                swappedAny = true;
+            }
+        }
+
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if (node == titleNode || node == canvasNode || !IsNodeVisible(node))
+                continue;
+
+            var text = node->NodeText.ToString();
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            if (TryTranslateDetailBlock(text, questIds, [], lookup, store, playerName, out var translatedDetail))
+            {
+                var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0 || (node->TextFlags & TextFlags.MultiLine) != 0;
+                swapper.SwapText(
+                    QuestTextPolicy.JournalAcceptAddon,
+                    node,
+                    translatedDetail,
+                    isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.FitColumnEllipsis,
+                    maxWrapExtraHeight: 0);
+                swappedAny = true;
+            }
+        }
+
+        return swappedAny;
+    }
+
+    internal static bool TranslateJournalResultCore(
+        DrawNodeSwapper swapper,
+        AddonJournalResult* addon,
+        uint activeQuestId,
+        QuestLookup lookup,
+        TranslationStore? store,
+        bool translateTitles,
+        bool translateDetails,
+        bool showEnglish,
+        string? playerName)
+    {
+        if (addon is null)
+            return false;
+
+        var unitBase = &addon->AtkUnitBase;
+        swapper.BindAddon(QuestTextPolicy.JournalResultAddon, unitBase);
+        var nodes = swapper.CollectTextNodes(unitBase);
+        if (addon->AtkTextNode250 is not null)
+            swapper.AddNode(addon->AtkTextNode250);
+        if (addon->AtkTextNode258 is not null)
+            swapper.AddNode(addon->AtkTextNode258);
+        swapper.PruneToCollectedNodes(QuestTextPolicy.JournalResultAddon);
+
+        var primaryNode = addon->AtkTextNode250;
+        var secondaryNode = addon->AtkTextNode258;
+
+        var resolvedQuestId = QuestLookup.NormalizeQuestRowId(activeQuestId);
+        resolvedQuestId = TryResolveQuestIdFromNode(primaryNode, lookup, resolvedQuestId);
+        resolvedQuestId = TryResolveQuestIdFromNode(secondaryNode, lookup, resolvedQuestId);
+
+        var swappedAny = false;
+        AtkTextNode* translatedTitleNode = null;
+
+        if (translateTitles)
+        {
+            if (TrySwapResultTitleNode(swapper, primaryNode, resolvedQuestId, lookup, showEnglish))
+            {
+                translatedTitleNode = primaryNode;
+                swappedAny = true;
+            }
+            else if (TrySwapResultTitleNode(swapper, secondaryNode, resolvedQuestId, lookup, showEnglish))
+            {
+                translatedTitleNode = secondaryNode;
+                swappedAny = true;
+            }
+        }
+
+        if (!translateDetails)
+            return swappedAny;
+
+        // Only translate matched quest-detail summary text; never touch reward item names or
+        // Complete/Decline buttons (and PostDraw restores every swapped node back to English).
+        Span<uint> questIds = resolvedQuestId != 0 ? [resolvedQuestId] : [];
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if (node == translatedTitleNode || !IsNodeVisible(node))
+                continue;
+
+            var text = node->NodeText.ToString();
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            if (TryTranslateDetailBlock(text, questIds, [], lookup, store, playerName, out var translatedDetail))
+            {
+                var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0 || (node->TextFlags & TextFlags.MultiLine) != 0;
+                swapper.SwapText(
+                    QuestTextPolicy.JournalResultAddon,
+                    node,
+                    translatedDetail,
+                    isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.FitColumnEllipsis,
+                    maxWrapExtraHeight: 0);
+                swappedAny = true;
+            }
+        }
+
+        return swappedAny;
+    }
+
+    private static uint TryResolveQuestIdFromNode(AtkTextNode* node, QuestLookup lookup, uint fallbackId)
+    {
+        if (!IsNodeVisible(node))
+            return fallbackId;
+
+        var text = node->NodeText.ToString();
+        if (string.IsNullOrWhiteSpace(text))
+            return fallbackId;
+
+        if (lookup.TryGetQuestIdByEnglishName(text, out var byExact))
+            return byExact;
+
+        var (_, core, _) = QuestTextPolicy.SplitAffixes(text);
+        if (core.Length > 0 && lookup.TryGetQuestIdByEnglishName(core, out var byCore))
+            return byCore;
+
+        return fallbackId;
+    }
+
+    private static bool TrySwapResultTitleNode(
+        DrawNodeSwapper swapper,
+        AtkTextNode* node,
+        uint resolvedQuestId,
+        QuestLookup lookup,
+        bool showEnglish)
+    {
+        if (!IsNodeVisible(node))
+            return false;
+
+        var text = node->NodeText.ToString();
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        if (!TryTranslateTitleForQuestId(text, resolvedQuestId, lookup, showEnglish, out var translated))
+            return false;
+
+        swapper.SwapText(QuestTextPolicy.JournalResultAddon, node, translated, NodeFitMode.FitColumnEllipsis);
+        return true;
+    }
+
+    private static bool TryTranslateTitleForQuestId(
+        string nodeText,
+        uint questRowId,
+        QuestLookup lookup,
+        bool showEnglish,
+        out string translated)
+    {
+        if (questRowId != 0 && lookup.TryResolveQuestNameById(questRowId, out var idChinese))
+        {
+            var (prefix, core, suffix) = QuestTextPolicy.SplitAffixes(nodeText);
+            var trimmed = nodeText.Trim();
+            if (lookup.TryGetEnglishQuestName(questRowId, out var expectedEn))
+            {
+                if (string.Equals(trimmed, expectedEn, StringComparison.OrdinalIgnoreCase))
+                {
+                    translated = QuestTextPolicy.FormatQuestTitle(idChinese, trimmed, showEnglish);
+                    return true;
+                }
+
+                if (core.Length > 0 && string.Equals(core, expectedEn, StringComparison.OrdinalIgnoreCase))
+                {
+                    translated = string.Concat(prefix, QuestTextPolicy.FormatQuestTitle(idChinese, core, showEnglish), suffix);
+                    return true;
+                }
+            }
+            else if (core.Length > 0 && !string.Equals(core, trimmed, StringComparison.Ordinal))
+            {
+                translated = string.Concat(prefix, QuestTextPolicy.FormatQuestTitle(idChinese, core, showEnglish), suffix);
+                return true;
+            }
+            else
+            {
+                translated = QuestTextPolicy.FormatQuestTitle(idChinese, trimmed, showEnglish);
+                return true;
+            }
+        }
+
+        return QuestTextPolicy.TryTranslateWithAffixes(
+            nodeText,
+            core =>
+            {
+                if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out _))
+                    return QuestTextPolicy.FormatQuestTitle(qCn, core, showEnglish);
+                if (lookup.TryResolveLeveNameByEnglish(core, out var lCn))
+                    return QuestTextPolicy.FormatQuestTitle(lCn, core, showEnglish);
+                return null;
+            },
+            out translated);
+    }
+
+    private static bool TryTranslateTitleText(
+        string text,
+        IReadOnlyDictionary<string, uint>? trackedQuestIdByName,
+        ReadOnlySpan<uint> trackedLeveIds,
+        QuestLookup lookup,
+        bool showEnglish,
+        out string translated)
+    {
+        var trackedLeves = trackedLeveIds.Length > 0 ? trackedLeveIds.ToArray() : [];
+        return QuestTextPolicy.TryTranslateWithAffixes(
+            text,
+            core =>
+            {
+                if (trackedQuestIdByName is not null
+                    && trackedQuestIdByName.TryGetValue(QuestLookup.NormalizeKey(core), out var trackedId)
+                    && lookup.TryResolveQuestNameById(trackedId, out var trackedCn))
+                {
+                    return QuestTextPolicy.FormatQuestTitle(trackedCn, core, showEnglish);
+                }
+
+                if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out _))
+                    return QuestTextPolicy.FormatQuestTitle(qCn, core, showEnglish);
+
+                if (lookup.TryResolveLeveNameByEnglish(core, out var lCn))
+                    return QuestTextPolicy.FormatQuestTitle(lCn, core, showEnglish);
+
+                for (var i = 0; i < trackedLeves.Length; i++)
+                {
+                    if (lookup.TryResolveLeveNameById(trackedLeves[i], out var leveCn)
+                        && string.Equals(core, leveCn, StringComparison.Ordinal))
+                    {
+                        return leveCn;
+                    }
+                }
+
+                return null;
+            },
+            out translated);
+    }
+
+    private static bool TryTranslateDetailBlock(
+        string text,
+        ReadOnlySpan<uint> candidateQuestRowIds,
+        ReadOnlySpan<uint> candidateLeveIds,
+        QuestLookup lookup,
+        TranslationStore? store,
+        string? playerName,
+        out string translated)
+    {
+        var questIds = candidateQuestRowIds.Length > 0 ? candidateQuestRowIds.ToArray() : [];
+        var leveIds = candidateLeveIds.Length > 0 ? candidateLeveIds.ToArray() : [];
+
+        return QuestTextPolicy.TryTranslateMultiLine(
+            text,
+            line =>
+            {
+                if (lookup.TryResolveQuestDetailLineForAny(questIds, line, store, out var cn, playerName))
+                    return cn;
+
+                for (var i = 0; i < leveIds.Length; i++)
+                {
+                    if (lookup.TryResolveLeveDescriptionById(leveIds[i], out var leveDesc)
+                        && lookup.TryResolveLeveDescriptionByEnglish(line, out _))
+                    {
+                        return leveDesc;
+                    }
+                }
+
+                return null;
+            },
+            out translated);
+    }
+
+    private static void ReadTrackedQuests(
+        List<uint> questIds,
+        List<uint> leveIds,
+        Dictionary<string, uint> questIdByName)
+    {
+        questIds.Clear();
+        leveIds.Clear();
+        questIdByName.Clear();
+
+        var ui = UIState.Instance();
+        if (ui is null)
+            return;
+
+        var tracked = ui->QuestTodoList.Todo.TrackedQuests;
+        if (tracked.Count == 0)
+            return;
+
+        foreach (ref var entry in tracked.AsSpan())
+        {
+            var normalizedId = QuestLookup.NormalizeQuestRowId(entry.QuestId);
+            if (normalizedId != 0)
+            {
+                if (!questIds.Contains(normalizedId))
+                    questIds.Add(normalizedId);
+
+                var name = entry.Name.ToString();
+                if (!string.IsNullOrWhiteSpace(name))
+                    questIdByName.TryAdd(QuestLookup.NormalizeKey(name), normalizedId);
+            }
+
+            if (entry.LeveDataId > 0)
+            {
+                var leveId = (uint)entry.LeveDataId;
+                if (!leveIds.Contains(leveId))
+                    leveIds.Add(leveId);
+            }
+        }
+    }
+
+    private static ulong ComputeToDoSignature(AddonToDoList* addon)
+    {
+        var hash = 14695981039346656037UL;
+        if (addon is not null)
+        {
+            hash ^= addon->RightAligned ? 1UL : 0UL;
+            hash *= 1099511628211UL;
+        }
+
+        var ui = UIState.Instance();
+        if (ui is null)
+            return hash;
+
+        var tracked = ui->QuestTodoList.Todo.TrackedQuests;
+        hash ^= (ulong)tracked.Count;
+        hash *= 1099511628211UL;
+
+        foreach (ref var entry in tracked.AsSpan())
+        {
+            hash ^= entry.QuestId;
+            hash *= 1099511628211UL;
+            hash ^= entry.Sequence;
+            hash *= 1099511628211UL;
+            hash ^= (ulong)(uint)entry.ObjectivesCount;
+            hash *= 1099511628211UL;
+            hash ^= (ulong)(uint)entry.LeveDataId;
+            hash *= 1099511628211UL;
+        }
+
+        return hash;
+    }
+
+    private static uint ReadSelectedJournalQuestId()
+    {
+        var agent = AgentQuestJournal.Instance();
+        if (agent is null)
+            return 0;
+
+        var raw = agent->IsDisplayingCompletedQuests
+            ? agent->SelectedCompletedQuestId
+            : agent->SelectedQuestId;
+        return QuestLookup.NormalizeQuestRowId(raw);
+    }
+
+    private static uint ReadActiveQuestRowIdFromEventFramework()
+    {
+        var framework = EventFramework.Instance();
+        if (framework is null)
+            return 0;
+
+        var first = ExtractQuestRowId(framework->EventState1.EventId);
+        if (first != 0)
+            return first;
+
+        return ExtractQuestRowId(framework->EventState2.EventId);
+    }
+
+    private static bool IsNodeVisible(AtkTextNode* node)
+        => node is not null && (node->AtkResNode.NodeFlags & NodeFlags.Visible) != 0;
+
+    private static uint ExtractQuestRowId(EventId eventId)
+    {
+        if (eventId.ContentId != EventHandlerContent.Quest || eventId.EntryId == 0)
+            return 0;
+
+        return QuestLookup.NormalizeQuestRowId(eventId.EntryId);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        foreach (var addonName in AddonNames)
+        {
+            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
+            if (QuestTextPolicy.RequiresPostDrawRestore(addonName))
+                _addonLifecycle.UnregisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
+        }
+
+        _swapper.RestoreAll();
+    }
+}

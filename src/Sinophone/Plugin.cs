@@ -52,6 +52,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ItemNameHandler _itemNameHandler;
     private readonly ActionStatusHandler _actionStatusHandler;
     private readonly PlaceNameHandler _placeNameHandler;
+    private readonly QuestHandler _questHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
@@ -364,6 +365,14 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             () => Volatile.Read(ref _surfaceLookup),
             Log);
+        _questHandler = new QuestHandler(
+            GameGui,
+            AddonLifecycle,
+            _configuration,
+            () => _store,
+            () => Volatile.Read(ref _surfaceLookup),
+            CurrentPlayerName,
+            Log);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.
@@ -660,6 +669,7 @@ public sealed class Plugin : IDalamudPlugin
             _itemNameHandler.Refresh();
             _actionStatusHandler.Refresh();
             _placeNameHandler.Refresh();
+            _questHandler.Refresh();
             RefreshNamePlates();
         }
 
@@ -705,6 +715,7 @@ public sealed class Plugin : IDalamudPlugin
                 _itemNameHandler.Refresh();
                 _actionStatusHandler.Refresh();
                 _placeNameHandler.Refresh();
+                _questHandler.Refresh();
             }
         }
 
@@ -714,7 +725,9 @@ public sealed class Plugin : IDalamudPlugin
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ActionDescriptions) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusNames) != DisplayMode.InGameText
                 && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusDescriptions) != DisplayMode.InGameText
-                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Map) != DisplayMode.InGameText))
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Map) != DisplayMode.InGameText
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Quests) != DisplayMode.InGameText
+                && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.QuestDetails) != DisplayMode.InGameText))
         {
             return;
         }
@@ -1061,6 +1074,7 @@ public sealed class Plugin : IDalamudPlugin
         _overlay.Hide();
         RefreshNamePlates(namesChanged: true);
         _itemNameHandler.Refresh();
+        _questHandler.Refresh();
     }
 
     /// <summary>
@@ -1147,6 +1161,7 @@ public sealed class Plugin : IDalamudPlugin
             _itemNameHandler.Refresh();
             _actionStatusHandler.Refresh();
             _placeNameHandler.Refresh();
+            _questHandler.Refresh();
             _talkHandler.RestoreNativeText();
             _overlay.Hide();
         });
@@ -1159,6 +1174,7 @@ public sealed class Plugin : IDalamudPlugin
         _itemNameHandler.Refresh();
         _actionStatusHandler.Refresh();
         _placeNameHandler.Refresh();
+        _questHandler.Refresh();
         _talkHandler.RestoreNativeText();
         _overlay.Hide();
     }
@@ -1285,6 +1301,9 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.MapRefresh || changes.PluginDisabled)
             _placeNameHandler.Refresh();
 
+        if (changes.QuestRefresh || changes.PluginDisabled)
+            _questHandler.Refresh();
+
         _nativePageService.ApplySettings(changes.PageSettingsChanged);
         RefreshNamePlates();
         SaveConfiguration();
@@ -1327,6 +1346,7 @@ public sealed class Plugin : IDalamudPlugin
         _itemNameHandler.Dispose();
         _actionStatusHandler.Dispose();
         _placeNameHandler.Dispose();
+        _questHandler.Dispose();
         _failures?.Dispose();
         _fontReplacement.Dispose();
         _nativeFontPreview.Dispose();
