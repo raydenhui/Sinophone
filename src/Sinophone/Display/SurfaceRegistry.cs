@@ -312,7 +312,7 @@ public static class SurfaceRegistry
             SurfaceCategory.UiSystems,
             NativeComponent.ChatLog,
             SupportsPage: true,
-            SupportsInGameText: false,
+            SupportsInGameText: true,
             SupportsOverlay: false,
             IsStoryPage: false,
             IsCompatibilitySensitive: true,

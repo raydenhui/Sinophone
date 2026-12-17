@@ -59,6 +59,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ShopHandler _shopHandler;
     private readonly CollectibleHandler _collectibleHandler;
     private readonly MenuChromeHandler _menuChromeHandler;
+    private readonly ChatLogPanelHandler _chatLogPanelHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
@@ -422,6 +423,14 @@ public sealed class Plugin : IDalamudPlugin
             () => Volatile.Read(ref _surfaceLookup),
             CurrentMenuExclusions,
             Log);
+        _chatLogPanelHandler = new ChatLogPanelHandler(
+            GameGui,
+            AddonLifecycle,
+            ChatGui,
+            _chatLogRestorer,
+            _configuration,
+            () => Volatile.Read(ref _surfaceLookup),
+            Log);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.
@@ -724,6 +733,7 @@ public sealed class Plugin : IDalamudPlugin
             _shopHandler.Refresh();
             _collectibleHandler.Refresh();
             _menuChromeHandler.Refresh();
+            _chatLogPanelHandler.Refresh(clearCache: false);
             RefreshNamePlates();
         }
 
@@ -767,7 +777,8 @@ public sealed class Plugin : IDalamudPlugin
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.DutyDescriptions) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.CollectibleNames) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Menus) == DisplayMode.InGameText);
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Menus) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.ChatLog) == DisplayMode.InGameText);
 
     private void AdvanceSurfaceLookup()
     {
@@ -792,6 +803,7 @@ public sealed class Plugin : IDalamudPlugin
                 _shopHandler.Refresh();
                 _collectibleHandler.Refresh();
                 _menuChromeHandler.Refresh();
+                _chatLogPanelHandler.Refresh(clearCache: true);
                 _targetHudHandler.Refresh();
                 RefreshNamePlates(namesChanged: true);
             }
@@ -1148,6 +1160,7 @@ public sealed class Plugin : IDalamudPlugin
         _shopHandler.Refresh();
         _collectibleHandler.Refresh();
         _menuChromeHandler.Refresh();
+        _chatLogPanelHandler.Refresh(clearCache: false);
     }
 
     /// <summary>
@@ -1253,6 +1266,7 @@ public sealed class Plugin : IDalamudPlugin
         _targetHudHandler.Refresh();
         _collectibleHandler.Refresh();
         _menuChromeHandler.Refresh();
+        _chatLogPanelHandler.Refresh(clearCache: false);
         if (_nativeFontPreview.IsActive)
             _nativeFontPreview.Show();
     }
@@ -1277,6 +1291,7 @@ public sealed class Plugin : IDalamudPlugin
             _shopHandler.Refresh();
             _collectibleHandler.Refresh();
             _menuChromeHandler.Refresh();
+            _chatLogPanelHandler.Refresh(clearCache: false);
             _talkHandler.RestoreNativeText();
             _overlay.Hide();
         });
@@ -1295,6 +1310,7 @@ public sealed class Plugin : IDalamudPlugin
         _shopHandler.Refresh();
         _collectibleHandler.Refresh();
         _menuChromeHandler.Refresh();
+        _chatLogPanelHandler.Refresh(clearCache: false);
         _talkHandler.RestoreNativeText();
         _overlay.Hide();
     }
@@ -1439,6 +1455,9 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.MenuRefresh || changes.PluginDisabled)
             _menuChromeHandler.Refresh();
 
+        if (changes.ChatLogRefresh || changes.PluginDisabled)
+            _chatLogPanelHandler.Refresh(clearCache: changes.StoreReload || changes.PluginDisabled);
+
         _nativePageService.ApplySettings(changes.PageSettingsChanged);
         RefreshNamePlates();
         SaveConfiguration();
@@ -1472,6 +1491,7 @@ public sealed class Plugin : IDalamudPlugin
         _nativePageProbe.Dispose();
         _harnessHost?.Dispose();
 #endif
+        _chatLogPanelHandler.Dispose();
         _chatLogRestorer.Dispose();
         _chatBubbleHandler.Dispose();
         _battleTalkHandler.Dispose();

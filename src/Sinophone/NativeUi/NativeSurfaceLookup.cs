@@ -598,7 +598,8 @@ public sealed record NativeSurfaceExtraSheets(
     MapLookup? MapLookup = null,
     ShopLookup? ShopLookup = null,
     CollectibleLookup? CollectibleLookup = null,
-    MenuLookup? MenuLookup = null);
+    MenuLookup? MenuLookup = null,
+    ChatLogLookup? ChatLogLookup = null);
 
 /// <summary>
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
@@ -675,7 +676,8 @@ public sealed class NativeSurfaceLookup
         MapLookup? maps = null,
         ShopLookup? shops = null,
         CollectibleLookup? collectibles = null,
-        MenuLookup? menus = null)
+        MenuLookup? menus = null,
+        ChatLogLookup? chatLog = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -706,6 +708,7 @@ public sealed class NativeSurfaceLookup
         Shops = shops ?? ShopLookup.Empty;
         Collectibles = collectibles ?? CollectibleLookup.Empty;
         Menus = menus ?? MenuLookup.Empty;
+        ChatLog = chatLog ?? ChatLogLookup.Empty;
     }
 
     private static Dictionary<string, StatusLookupEntry> BuildStatusByChineseName(
@@ -759,6 +762,7 @@ public sealed class NativeSurfaceLookup
     public ShopLookup Shops { get; }
     public CollectibleLookup Collectibles { get; }
     public MenuLookup Menus { get; }
+    public ChatLogLookup ChatLog { get; }
 
     /// <summary>
     /// Resolves a Chinese item description for a raw hovered item id (stripping HQ &gt;= 1,000,000
@@ -1403,6 +1407,12 @@ public sealed class NativeSurfaceLookup
             fallbackRawSheets,
             primaryVariant,
             conversion);
+        var chatLogLookup = ChatLogLookup.BuildFromDataManager(
+            dataManager,
+            primaryRawSheets,
+            fallbackRawSheets,
+            primaryVariant,
+            conversion);
 
         var extras = new NativeSurfaceExtraSheets(
             PlayerActionIds: playerActionIds,
@@ -1423,7 +1433,8 @@ public sealed class NativeSurfaceLookup
             MapLookup: mapLookup,
             ShopLookup: shopLookup,
             CollectibleLookup: collectibleLookup,
-            MenuLookup: menuLookup);
+            MenuLookup: menuLookup,
+            ChatLogLookup: chatLogLookup);
 
         return Build(
             primaryVariant,
@@ -1857,6 +1868,14 @@ public sealed class NativeSurfaceLookup
                     primaryRawSheets: primaryRaw,
                     fallbackRawSheets: fallbackRaw)
                 : MenuLookup.Empty);
+        var chatLogLookup = extras?.ChatLogLookup
+            ?? (primaryRaw is not null || fallbackRaw is not null
+                ? ChatLogLookup.Build(
+                    primaryVariant,
+                    conversion,
+                    primaryRawSheets: primaryRaw,
+                    fallbackRawSheets: fallbackRaw)
+                : ChatLogLookup.Empty);
 
         return new NativeSurfaceLookup(
             actionById,
@@ -1881,7 +1900,8 @@ public sealed class NativeSurfaceLookup
             mapLookup,
             shopLookup,
             collectibleLookup,
-            menuLookup);
+            menuLookup,
+            chatLogLookup);
     }
 
     private bool TryGetFirstDesc(
@@ -2013,6 +2033,7 @@ public sealed class NativeSurfaceLookup
             "ClassJob",
             "BaseParam",
             "BeastTribe",
+            "LogMessage",
         ];
 
         var map = new Dictionary<string, Dictionary<uint, byte[][]>>(sheetNames.Length, StringComparer.Ordinal);

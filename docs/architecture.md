@@ -81,6 +81,10 @@ src/Sinophone/
     CollectibleTextPolicy.cs Pure MinionsAndPets / CollectibleNames gating, title bracket preservation, and SeString translation rules.
     MenuChromeHandler.cs  Translates static chrome labels on the curated 6-addon allowlist (Character, CharacterStatus, CharacterClass, CharacterRepute, ConfigSystem, ConfigCharacter) while skipping editable inputs and player/stat values.
     MenuChromeTextPolicy.cs Pure allowlist, Menus / CollectibleNames gating, and player/FC/world/numeric-stat exclusion rules.
+    ChatLogPanelHandler.cs Translates display-side AddonChatLogPanel.ChatText lines (ChatLogPanel_0..3) using FNV-1a hash-gated persistent swaps without mutating RaptureLogModule or IChatGui.ChatMessage and without PostDraw restore.
+    ChatLogTextPolicy.cs  Pure ChatLog gating, player/GM/echo XivChatType exclusion, and timestamp-prefix splitting rules.
+    ChatLogTranslationCache.cs Bounded thread-safe ring buffer of English->Chinese chat lines plus short pending LogMessageId correlation queue.
+    ChatLogLineRewriter.cs Pure binary SeString line-buffer rewriter preserving timestamps, outer formatting, and separators while skipping any MacroCode.Link line untouched.
     DrawNodeSwapper.cs    Shared PreDraw/PostDraw byte-buffer swapper with cached fit metrics, AddonAddress guard, stale node pruning, and TextFitter column truncation; restores original English on PostDraw or hide/close/disable/dispose.
     TooltipVerticalReflow.cs Shared vertical reflow controller for ActionDetail, ItemDetail, and MiragePrismPrismItemDetail backed by ActionDetailLayoutPolicy.
     TextFitter.cs         Binary-search text truncation helper for fixed-width column labels.
@@ -120,13 +124,14 @@ src/Sinophone/
     ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches on the framework thread when routes change.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
-    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, PlaceName, Quest, Duty, Shop, Collectible, and Menu handlers.
+    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, PlaceName, Quest, Duty, Shop, Collectible, Menu, and ChatLog handlers.
     QuestLookup.cs        Dynamic Quest/Leve/Journal* index and bounded LRU on-demand quest/{dir}/{id} (_TODO_/_SEQ_) script loader.
     DutyLookup.cs         Dynamic ContentFinderCondition / Transient / ContentRoulette / ContentType / ContentUICategory / ContentsNote / DeepDungeon index.
     MapLookup.cs          Dynamic PlaceName / Aetheryte / HousingAethernet / Weather / FishingSpot / GatheringPointName / Town index.
     ShopLookup.cs         Dynamic 17-sheet shop title/category/welcome index plus Item/EventItem id and English lookups.
     CollectibleLookup.cs  Dynamic Companion / Mount / Ornament (plus Transient), Pet, MinionRace, MinionSkillType, Title, Race, Tribe, GuardianDeity, and OnlineStatus index.
     MenuLookup.cs         Dynamic static-only Addon, MainCommand, MainCommandCategory, ConfigKey, ClassJob, BaseParam, and BeastTribe index (filtering out parameterized macro rows).
+    ChatLogLookup.cs      Dynamic LogMessage (column 0) static ID/English index and strict literal-segment parameterized template resolver.
     NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits.
     GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
     GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
