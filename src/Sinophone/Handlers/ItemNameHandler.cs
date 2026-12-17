@@ -1,28 +1,42 @@
 using Sinophone.Display;
+using System.Runtime.InteropServices;
 using System.Text;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Sinophone.Diagnostics;
 
 namespace Sinophone.Handlers;
 
+/// <summary>Snapshot of one visible text node in <c>MiragePrismPrismItemDetail</c> for dynamic matching.</summary>
+internal readonly record struct MirageItemDetailNodeInfo(
+    bool IsVisible,
+    bool IsMultiLine,
+    string TrimmedText);
+
 /// <summary>
-/// Watches the item under the mouse and shows the Chinese item name, either in the
-/// item name window or in the game's own item tooltip.
+/// Watches the hovered item and translates the Chinese item name (in the item name overlay or
+/// natively in <c>ItemDetail</c> / <c>MiragePrismPrismItemDetail</c>) and item description (natively
+/// in <c>ItemDetail</c> / <c>MiragePrismPrismItemDetail</c> with vertical tooltip reflow).
 /// </summary>
 /// <remarks>
-/// The game raises <see cref="IGameGui.HoveredItemChanged"/> when the hovered
-/// item changes, so nothing is read per frame.
-/// <para>
-/// Native mode writes into the tooltip's name node, which the game lays out itself.
-/// The handler also listens to the tooltip addon, because the hovered item can change
-/// before the addon has its new text. A tooltip with no name node falls back to the
-/// overlay, so the setting never shows nothing.
-/// </para>
+/// <c>Items</c> (name) and <c>ItemDescriptions</c> (description) are gated independently so either
+/// surface can run in <c>InGameText</c>, <c>NativePage</c>, <c>Overlay</c>, or <c>Off</c> without
+/// interfering with the other. On <c>ItemDetail</c>, description writes target only the typed
+/// <c>AddonItemDetail.DescriptionText</c> / <c>DescriptionGroup</c> nodes and never touch
+/// <c>ShopSellingPriceText</c> or nodes appended by other plugins.
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class ItemNameHandler : IDisposable
 {
     private const string ItemDetailAddon = "ItemDetail";
+    private const string MiragePrismItemDetailAddon = "MiragePrismPrismItemDetail";
+
+    private static readonly string[] AddonNames =
+    [
+        ItemDetailAddon,
+        MiragePrismItemDetailAddon,
+    ];
 
     /// <summary>Space the tooltip keeps on the right of the name.</summary>
     private const int NameRightMargin = 8;
@@ -47,9 +61,15 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private readonly IAddonLifecycle _addonLifecycle;
     private readonly Configuration _configuration;
     private readonly Func<TranslationStore?> _getStore;
+    private readonly Func<NativeSurfaceLookup?> _getLookup;
     private readonly ItemNameWindow _window;
     private readonly PluginLog _log;
     private readonly FailureRecorder? _failures;
+    private readonly DrawNodeSwapper _swapper = new();
+    private readonly TooltipVerticalReflow _itemDetailReflow = new();
+    private readonly TooltipVerticalReflow _mirageDetailReflow = new();
+    private readonly List<MirageItemDetailNodeInfo> _mirageNodeInfos = [];
+    private readonly List<nint> _mirageNodeAddresses = [];
     private readonly EventHandler<ulong> _onHoveredItemChanged;
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
@@ -57,13 +77,16 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private nint _tooltipNode;
 
     /// <summary>
-    /// Cached byte buffers and node metrics so PreDraw/PostDraw swaps run with zero allocations
+    /// Cached byte buffers and node metrics so PreDraw swaps run with zero allocations
     /// and zero per-frame debug logging.
     /// </summary>
     private TooltipSwap? _tooltipSwap;
 
     /// <summary>Lines the current tooltip name uses. Two when both languages do not fit on one.</summary>
     private int _tooltipLines = 1;
+
+    private (string Sheet, uint RowId) _lastItemDetailDescKey;
+    private uint _lastMirageItemId;
 
     private bool _disposed;
 
@@ -73,6 +96,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         IAddonLifecycle addonLifecycle,
         Configuration configuration,
         Func<TranslationStore?> getStore,
+        Func<NativeSurfaceLookup?> getLookup,
         ItemNameWindow window,
         NativeTextWriter nativeWriter,
         IPluginLog log,
@@ -83,6 +107,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _addonLifecycle = addonLifecycle;
         _configuration = configuration;
         _getStore = getStore;
+        _getLookup = getLookup;
         _window = window;
         _ = nativeWriter;
         _failures = failures;
@@ -91,21 +116,59 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _onAddonEvent = OnAddonEvent;
 
         _gameGui.HoveredItemChanged += _onHoveredItemChanged;
-        _addonLifecycle.RegisterListener(AddonEvent.PostSetup, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.RegisterListener(AddonEvent.PreDraw, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.RegisterListener(AddonEvent.PostHide, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, ItemDetailAddon, _onAddonEvent);
+        foreach (var addonName in AddonNames)
+        {
+            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
+            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
+        }
     }
 
-    /// <summary>Re-reads the hovered item. Call after a settings or store change.</summary>
+    /// <summary>Re-reads the hovered item and mirage tooltip. Call after a settings or store change.</summary>
     public void Refresh()
     {
         if (_disposed)
             return;
 
-        TryShow(_gameGui.HoveredItem);
+        HookGuard.Run(_log, "Item tooltip refresh", () =>
+        {
+            var hoveredItem = _gameGui.HoveredItem;
+            Show(hoveredItem);
+
+            RestoreItemDetailDescriptionLayout();
+            _swapper.ClearAddon(ItemDetailAddon);
+            _lastItemDetailDescKey = default;
+            if (IsItemDescriptionInGameText(_configuration))
+                TranslateItemDetailDescription(hoveredItem);
+
+            RestoreMirageDetailLayout();
+            _swapper.ClearAddon(MiragePrismItemDetailAddon);
+            _lastMirageItemId = 0;
+            if (IsMirageDetailEnabled())
+                TranslateMirageItemDetail();
+        });
     }
+
+    internal static DisplayMode ResolveItemNameMode(Configuration configuration)
+    {
+        if (!configuration.Enabled || NativeUiPolicy.Claims(configuration, NativeComponent.Items))
+            return DisplayMode.Off;
+
+        return NativeUiPolicy.ModeFor(configuration, TranslationSurface.Items);
+    }
+
+    internal static bool IsItemDescriptionInGameText(Configuration configuration)
+        => configuration.Enabled
+           && !NativeUiPolicy.Claims(configuration, NativeComponent.ItemDescriptions)
+           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.ItemDescriptions) == DisplayMode.InGameText;
+
+    private bool IsMirageDetailEnabled()
+        => ResolveItemNameMode(_configuration) == DisplayMode.InGameText
+           || IsItemDescriptionInGameText(_configuration);
 
     private void OnHoveredItemChanged(object? sender, ulong itemId)
     {
@@ -113,6 +176,8 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
 
         TryShow(itemId);
+        if (IsItemDescriptionInGameText(_configuration))
+            _swapper.MarkDirty(ItemDetailAddon);
     }
 
     /// <summary>
@@ -126,19 +191,148 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (_disposed)
             return;
 
+        HookGuard.Run(
+            _log,
+            "Item tooltip",
+            (Self: this, EventType: eventType, Args: args),
+            static state => state.Self.HandleAddonEvent(state.EventType, state.Args));
+    }
+
+    private void HandleAddonEvent(AddonEvent eventType, AddonArgs args)
+    {
+        var addonName = args.AddonName;
+        var liveAddon = args.GetAddonPointer<AtkUnitBase>();
+
+        if (string.Equals(addonName, MiragePrismItemDetailAddon, StringComparison.Ordinal))
+        {
+            HandleMirageAddonEvent(eventType, liveAddon);
+            return;
+        }
+
         if (eventType == AddonEvent.PreDraw)
         {
-            TryReapplyTooltip();
+            HandleItemDetailPreDraw(liveAddon);
             return;
         }
 
-        if (eventType is AddonEvent.PostHide or AddonEvent.PreFinalize)
+        if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
         {
             ForgetTooltip();
+            RestoreItemDetailDescriptionLayout(liveAddon);
+            _swapper.ClearAddon(ItemDetailAddon, liveAddon);
+            _lastItemDetailDescKey = default;
             return;
         }
 
-        TryShow(_gameGui.HoveredItem);
+        if (eventType == AddonEvent.PreFinalize)
+        {
+            ForgetTooltip();
+            _itemDetailReflow.Drop();
+            _swapper.DropAddon(ItemDetailAddon);
+            _lastItemDetailDescKey = default;
+            return;
+        }
+
+        _swapper.MarkDirty(ItemDetailAddon);
+        var hovered = _gameGui.HoveredItem;
+        Show(hovered);
+        if (IsItemDescriptionInGameText(_configuration))
+            TranslateItemDetailDescription(hovered, liveAddon);
+    }
+
+    private void HandleItemDetailPreDraw(AtkUnitBase* liveAddon)
+    {
+        if (ResolveItemNameMode(_configuration) == DisplayMode.InGameText)
+            ReapplyTooltip();
+        else if (_tooltipNode != 0)
+            RestoreTooltip();
+
+        if (!IsItemDescriptionInGameText(_configuration))
+        {
+            if (_itemDetailReflow.HasActiveReflow || _swapper.HasEntries(ItemDetailAddon))
+            {
+                RestoreItemDetailDescriptionLayout(liveAddon);
+                _swapper.ClearAddon(ItemDetailAddon, liveAddon);
+                _lastItemDetailDescKey = default;
+            }
+
+            return;
+        }
+
+        var hovered = _gameGui.HoveredItem;
+        var parsed = ParseHoveredItem(hovered);
+        var hoverKey = parsed ?? default;
+
+        var changedByGame = _swapper.SyncForDraw(ItemDetailAddon, liveAddon);
+        if (hoverKey != _lastItemDetailDescKey
+            || changedByGame
+            || _swapper.IsDirty(ItemDetailAddon)
+            || (hoverKey.RowId != 0 && _swapper.ShouldRetryEmptyScan(ItemDetailAddon, 100)))
+        {
+            RestoreItemDetailDescriptionLayout(liveAddon);
+            _swapper.ClearAddon(ItemDetailAddon, liveAddon);
+            TranslateItemDetailDescription(hovered, liveAddon);
+        }
+        else
+        {
+            ReapplyItemDetailDescriptionLayoutIfReset(liveAddon);
+        }
+    }
+
+    private void HandleMirageAddonEvent(AddonEvent eventType, AtkUnitBase* liveAddon)
+    {
+        if (eventType == AddonEvent.PreDraw)
+        {
+            if (!IsMirageDetailEnabled())
+            {
+                if (_mirageDetailReflow.HasActiveReflow || _swapper.HasEntries(MiragePrismItemDetailAddon))
+                {
+                    RestoreMirageDetailLayout(liveAddon);
+                    _swapper.ClearAddon(MiragePrismItemDetailAddon, liveAddon);
+                    _lastMirageItemId = 0;
+                }
+
+                return;
+            }
+
+            var itemId = ReadMirageHoveredItemId();
+            var changedByGame = _swapper.SyncForDraw(MiragePrismItemDetailAddon, liveAddon);
+            if (itemId != _lastMirageItemId
+                || changedByGame
+                || _swapper.IsDirty(MiragePrismItemDetailAddon)
+                || (itemId != 0 && _swapper.ShouldRetryEmptyScan(MiragePrismItemDetailAddon, 100)))
+            {
+                RestoreMirageDetailLayout(liveAddon);
+                _swapper.ClearAddon(MiragePrismItemDetailAddon, liveAddon);
+                TranslateMirageItemDetail(liveAddon, itemId);
+            }
+            else
+            {
+                ReapplyMirageDetailLayoutIfReset(liveAddon);
+            }
+
+            return;
+        }
+
+        if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
+        {
+            RestoreMirageDetailLayout(liveAddon);
+            _swapper.ClearAddon(MiragePrismItemDetailAddon, liveAddon);
+            _lastMirageItemId = 0;
+            return;
+        }
+
+        if (eventType == AddonEvent.PreFinalize)
+        {
+            _mirageDetailReflow.Drop();
+            _swapper.DropAddon(MiragePrismItemDetailAddon);
+            _lastMirageItemId = 0;
+            return;
+        }
+
+        _swapper.MarkDirty(MiragePrismItemDetailAddon);
+        if (IsMirageDetailEnabled())
+            TranslateMirageItemDetail(liveAddon, ReadMirageHoveredItemId());
     }
 
     /// <summary>
@@ -147,10 +341,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
     /// </summary>
     private void TryShow(ulong hoveredItem)
         => HookGuard.Run(_log, "Item name", () => Show(hoveredItem));
-
-    /// <summary>The per-frame reapply, wrapped so a throw cannot reach the game's frame.</summary>
-    private void TryReapplyTooltip()
-        => HookGuard.Run(_log, "Item name", ReapplyTooltip);
 
     /// <summary>
     /// Persistent PreDraw check: when the tooltip node still holds our Chinese bytes, does nothing
@@ -161,8 +351,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
     {
         if (_tooltipNode == 0
             || _tooltipSwap is not { } swap
-            || !_configuration.Enabled
-            || NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Items) != DisplayMode.InGameText)
+            || ResolveItemNameMode(_configuration) != DisplayMode.InGameText)
         {
             return;
         }
@@ -184,8 +373,8 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     private void Show(ulong hoveredItem)
     {
-        var mode = NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Items);
-        if (!_configuration.Enabled || mode is DisplayMode.Off or DisplayMode.NativePage)
+        var mode = ResolveItemNameMode(_configuration);
+        if (mode is DisplayMode.Off or DisplayMode.NativePage)
         {
             HideAll();
             return;
@@ -437,6 +626,359 @@ public sealed unsafe class ItemNameHandler : IDisposable
             : $"{chineseName} ({englishName})";
     }
 
+    private void TranslateItemDetailDescription(ulong hoveredItem, AtkUnitBase* liveAddon = null)
+    {
+        if (!IsItemDescriptionInGameText(_configuration))
+            return;
+
+        var lookup = _getLookup();
+        if (lookup is null)
+            return;
+
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
+        if (addon is null || !addon->IsVisible)
+            return;
+
+        _swapper.BindAddon(ItemDetailAddon, addon);
+
+        var parsed = ParseHoveredItem(hoveredItem);
+        if (parsed is null)
+        {
+            _lastItemDetailDescKey = default;
+            _swapper.MarkScanned(ItemDetailAddon, clearDirty: true);
+            return;
+        }
+
+        var itemDetail = (AddonItemDetail*)addon;
+        var descNode = itemDetail->DescriptionText;
+        var descGroup = itemDetail->DescriptionGroup;
+        if (descNode is null || !descNode->AtkResNode.IsVisible() || descNode->NodeText.AsSpan().IsEmpty)
+        {
+            var hasEnglishDesc = !string.IsNullOrWhiteSpace(GetEnglishDescription(parsed.Value.Sheet, parsed.Value.RowId));
+            if (!hasEnglishDesc)
+                _lastItemDetailDescKey = parsed.Value;
+
+            _swapper.MarkScanned(ItemDetailAddon, clearDirty: !hasEnglishDesc);
+            return;
+        }
+
+        var playerContext = ReadPlayerParameterContext();
+        if (!lookup.TryResolveItemDescription(parsed.Value.Sheet, parsed.Value.RowId, out var descBytes, playerContext))
+        {
+            _lastItemDetailDescKey = parsed.Value;
+            _swapper.MarkScanned(ItemDetailAddon, clearDirty: true);
+            return;
+        }
+
+        var originalDescHeight = descNode->Height;
+        var key = $"{parsed.Value.Sheet}:{parsed.Value.RowId}";
+        if (_swapper.SwapUtf8(
+                ItemDetailAddon,
+                descNode,
+                key,
+                descBytes,
+                NodeFitMode.WrapMultiLine,
+                maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
+                compactFallbackUtf8: SeStringCompact.CollapseNewLines(descBytes),
+                allowShrinkHeight: true))
+        {
+            _itemDetailReflow.Apply(addon, descNode, originalDescHeight, descNode->Height, descGroup);
+            _log.Debug(
+                "Native item description: {Sheet} {RowId} (height {Before}->{After}).",
+                parsed.Value.Sheet,
+                parsed.Value.RowId,
+                originalDescHeight,
+                descNode->Height);
+        }
+
+        _lastItemDetailDescKey = parsed.Value;
+        _swapper.MarkScanned(ItemDetailAddon, clearDirty: true);
+    }
+
+    private void TranslateMirageItemDetail(AtkUnitBase* liveAddon = null, uint? knownItemId = null)
+    {
+        var translateName = ResolveItemNameMode(_configuration) == DisplayMode.InGameText;
+        var translateDesc = IsItemDescriptionInGameText(_configuration);
+        if (!translateName && !translateDesc)
+            return;
+
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);
+        if (addon is null || !addon->IsVisible)
+            return;
+
+        _swapper.BindAddon(MiragePrismItemDetailAddon, addon);
+
+        var rawItemId = knownItemId ?? ReadMirageHoveredItemId();
+        var parsed = ParseHoveredItem(rawItemId);
+        if (parsed is null)
+        {
+            _lastMirageItemId = rawItemId;
+            _swapper.MarkScanned(MiragePrismItemDetailAddon, clearDirty: true);
+            return;
+        }
+
+        var englishName = GetEnglishName(parsed.Value.Sheet, parsed.Value.RowId);
+        var englishDesc = GetEnglishDescription(parsed.Value.Sheet, parsed.Value.RowId);
+
+        var nodes = _swapper.CollectTextNodes(addon);
+        _swapper.PruneToCollectedNodes(MiragePrismItemDetailAddon);
+        _mirageNodeInfos.Clear();
+        _mirageNodeAddresses.Clear();
+
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            var text = node->NodeText.ToString();
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            _mirageNodeAddresses.Add(address);
+            _mirageNodeInfos.Add(new MirageItemDetailNodeInfo(
+                node->AtkResNode.IsVisible(),
+                (node->TextFlags & TextFlags.MultiLine) != 0,
+                text.Trim()));
+        }
+
+        SelectMirageItemDetailNodes(
+            CollectionsMarshal.AsSpan(_mirageNodeInfos),
+            englishName,
+            englishDesc,
+            out var titleIndex,
+            out var descIndex);
+
+        var matchedAny = false;
+
+        if (translateName && titleIndex >= 0)
+        {
+            var content = Resolve(_getStore(), parsed.Value.Sheet, parsed.Value.RowId, englishName);
+            if (content is not null)
+            {
+                var titleNode = (AtkTextNode*)_mirageNodeAddresses[titleIndex];
+                var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish;
+                var formatted = FormatMirageItemTitle(
+                    _mirageNodeInfos[titleIndex].TrimmedText,
+                    content.Value.ChineseName,
+                    content.Value.EnglishName,
+                    showEnglish);
+                _swapper.SwapText(MiragePrismItemDetailAddon, titleNode, formatted, NodeFitMode.GrowSingleLine);
+                matchedAny = true;
+            }
+        }
+
+        if (translateDesc && descIndex >= 0)
+        {
+            var lookup = _getLookup();
+            if (lookup is not null
+                && lookup.TryResolveItemDescription(
+                    parsed.Value.Sheet,
+                    parsed.Value.RowId,
+                    out var descBytes,
+                    ReadPlayerParameterContext()))
+            {
+                var descNode = (AtkTextNode*)_mirageNodeAddresses[descIndex];
+                var originalDescHeight = descNode->Height;
+                var key = $"Mirage:{parsed.Value.Sheet}:{parsed.Value.RowId}";
+                if (_swapper.SwapUtf8(
+                        MiragePrismItemDetailAddon,
+                        descNode,
+                        key,
+                        descBytes,
+                        NodeFitMode.WrapMultiLine,
+                        maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
+                        compactFallbackUtf8: SeStringCompact.CollapseNewLines(descBytes),
+                        allowShrinkHeight: true))
+                {
+                    _mirageDetailReflow.Apply(addon, descNode, originalDescHeight, descNode->Height);
+                    matchedAny = true;
+                }
+            }
+        }
+
+        var descUnavailable = !translateDesc || string.IsNullOrWhiteSpace(englishDesc) || _getLookup() is null;
+        var titleUnavailable = !translateName || string.IsNullOrWhiteSpace(englishName) || _getStore() is null;
+        if (matchedAny || (descUnavailable && titleUnavailable))
+        {
+            _lastMirageItemId = rawItemId;
+            _swapper.MarkScanned(MiragePrismItemDetailAddon, clearDirty: true);
+        }
+        else
+        {
+            _swapper.MarkScanned(MiragePrismItemDetailAddon, clearDirty: false);
+        }
+    }
+
+    /// <summary>
+    /// Dynamically selects the item title and description text nodes inside
+    /// <c>MiragePrismPrismItemDetail</c> by matching the authoritative English <c>Item.Name</c>
+    /// and <c>Item.Description</c> strings instead of relying on hardcoded ULD node ids or casting
+    /// to <c>AddonItemDetail*</c>.
+    /// </summary>
+    internal static void SelectMirageItemDetailNodes(
+        ReadOnlySpan<MirageItemDetailNodeInfo> nodes,
+        string? englishName,
+        string? englishDescription,
+        out int titleIndex,
+        out int descriptionIndex)
+    {
+        titleIndex = -1;
+        descriptionIndex = -1;
+
+        var hasName = !string.IsNullOrWhiteSpace(englishName);
+        var hasDesc = !string.IsNullOrWhiteSpace(englishDescription);
+        var normalizedDesc = hasDesc ? NormalizeComparableText(englishDescription!) : string.Empty;
+
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            ref readonly var node = ref nodes[i];
+            if (!node.IsVisible || string.IsNullOrWhiteSpace(node.TrimmedText))
+                continue;
+
+            if (titleIndex < 0 && hasName)
+            {
+                var coreTitle = StripItemQualityGlyphSuffix(node.TrimmedText, out _);
+                if (DrawNodeWrapPolicy.MatchesActionTitle(coreTitle, englishName, null))
+                {
+                    titleIndex = i;
+                    continue;
+                }
+            }
+
+            if (descriptionIndex < 0 && hasDesc && normalizedDesc.Length > 0)
+            {
+                if (string.Equals(NormalizeComparableText(node.TrimmedText), normalizedDesc, StringComparison.Ordinal))
+                    descriptionIndex = i;
+            }
+        }
+    }
+
+    internal static string FormatMirageItemTitle(
+        string originalNodeText,
+        string chineseName,
+        string englishName,
+        bool showEnglish)
+    {
+        _ = StripItemQualityGlyphSuffix(originalNodeText, out var qualitySuffix);
+        var formatted = FormatItemName(chineseName, englishName, showEnglish);
+        return qualitySuffix.Length > 0 ? formatted + qualitySuffix : formatted;
+    }
+
+    internal static string StripItemQualityGlyphSuffix(string text, out string qualitySuffix)
+    {
+        qualitySuffix = string.Empty;
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+
+        var end = text.Length;
+        while (end > 0 && (text[end - 1] == '\uE03C' || text[end - 1] == '\uE03D' || char.IsWhiteSpace(text[end - 1])))
+        {
+            if (text[end - 1] is '\uE03C' or '\uE03D')
+            {
+                var glyphStart = end - 1;
+                while (glyphStart > 0 && char.IsWhiteSpace(text[glyphStart - 1]))
+                    glyphStart--;
+                qualitySuffix = text[glyphStart..];
+                return text[..glyphStart].TrimEnd();
+            }
+
+            end--;
+        }
+
+        return text.Trim();
+    }
+
+    private static string NormalizeComparableText(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        var pendingSpace = false;
+        foreach (var ch in text)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (sb.Length > 0)
+                    pendingSpace = true;
+                continue;
+            }
+
+            if (pendingSpace)
+            {
+                sb.Append(' ');
+                pendingSpace = false;
+            }
+
+            sb.Append(ch);
+        }
+
+        return sb.ToString();
+    }
+
+    private static uint ReadMirageHoveredItemId()
+    {
+        var agent = AgentMiragePrismPrismItemDetail.Instance();
+        return agent is not null ? agent->ItemId : 0u;
+    }
+
+    private static PlayerParameterContext ReadPlayerParameterContext()
+    {
+        var uiState = UIState.Instance();
+        if (uiState is null)
+            return default;
+
+        ref readonly var playerState = ref uiState->PlayerState;
+        var actual = playerState.CurrentLevel > 0 ? playerState.CurrentLevel : 1;
+        var effective = playerState.IsLevelSynced && playerState.SyncedLevel > 0
+            ? playerState.SyncedLevel
+            : actual;
+        return new PlayerParameterContext(playerState.CurrentClassJobId, actual, effective);
+    }
+
+    private void RestoreItemDetailDescriptionLayout(AtkUnitBase* liveAddon = null)
+    {
+        if (!_itemDetailReflow.HasActiveReflow)
+            return;
+
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
+        _itemDetailReflow.Restore(addon, node => _swapper.HasIntactSwap(ItemDetailAddon, node));
+    }
+
+    private void ReapplyItemDetailDescriptionLayoutIfReset(AtkUnitBase* liveAddon = null)
+    {
+        if (!_itemDetailReflow.HasActiveReflow)
+            return;
+
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
+        _itemDetailReflow.ReapplyIfReset(addon, node => _swapper.HasIntactSwap(ItemDetailAddon, node));
+    }
+
+    private void RestoreMirageDetailLayout(AtkUnitBase* liveAddon = null)
+    {
+        if (!_mirageDetailReflow.HasActiveReflow)
+            return;
+
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);
+        _mirageDetailReflow.Restore(addon, node => _swapper.HasIntactSwap(MiragePrismItemDetailAddon, node));
+    }
+
+    private void ReapplyMirageDetailLayoutIfReset(AtkUnitBase* liveAddon = null)
+    {
+        if (!_mirageDetailReflow.HasActiveReflow)
+            return;
+
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);
+        _mirageDetailReflow.ReapplyIfReset(addon, node => _swapper.HasIntactSwap(MiragePrismItemDetailAddon, node));
+    }
+
     private string? GetEnglishName(string sheet, uint rowId)
     {
         if (rowId == 0)
@@ -446,6 +988,17 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return _dataManager.GetExcelSheet<EventItem>().GetRowOrDefault(rowId)?.Singular.ExtractText();
 
         return _dataManager.GetExcelSheet<Item>().GetRowOrDefault(rowId)?.Name.ExtractText();
+    }
+
+    private string? GetEnglishDescription(string sheet, uint rowId)
+    {
+        if (rowId == 0)
+            return null;
+
+        if (sheet == "EventItem")
+            return _dataManager.GetExcelSheet<EventItemHelp>().GetRowOrDefault(rowId)?.Description.ExtractText();
+
+        return _dataManager.GetExcelSheet<Item>().GetRowOrDefault(rowId)?.Description.ExtractText();
     }
 
     /// <summary>
@@ -550,13 +1103,21 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _disposed = true;
 
         _gameGui.HoveredItemChanged -= _onHoveredItemChanged;
-        _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.UnregisterListener(AddonEvent.PostHide, ItemDetailAddon, _onAddonEvent);
-        _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, ItemDetailAddon, _onAddonEvent);
+        foreach (var addonName in AddonNames)
+        {
+            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
+            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
+        }
 
         RestoreTooltip();
+        RestoreItemDetailDescriptionLayout();
+        RestoreMirageDetailLayout();
+        _swapper.RestoreAll();
         _window.Hide();
     }
 }

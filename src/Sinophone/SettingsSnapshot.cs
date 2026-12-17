@@ -100,10 +100,13 @@ internal readonly record struct SettingsSnapshot(
 
         var items = Surface(TranslationSurface.Items);
         var previousItems = previous.Surface(TranslationSurface.Items);
+        var itemDescriptions = Surface(TranslationSurface.ItemDescriptions);
+        var previousItemDescriptions = previous.Surface(TranslationSurface.ItemDescriptions);
         var itemRefresh = storeReload
                           || Enabled != previous.Enabled
                           || items.Mode != previousItems.Mode
-                          || items.ShowEnglish != previousItems.ShowEnglish;
+                          || items.ShowEnglish != previousItems.ShowEnglish
+                          || itemDescriptions.Mode != previousItemDescriptions.Mode;
 
         var actions = Surface(TranslationSurface.Actions);
         var previousActions = previous.Surface(TranslationSurface.Actions);

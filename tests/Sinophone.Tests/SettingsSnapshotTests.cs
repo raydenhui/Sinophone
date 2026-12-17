@@ -120,6 +120,7 @@ public class SettingsSnapshotTests
     [InlineData(nameof(DisplayMode.Overlay))]
     [InlineData(nameof(DisplayMode.InGameText))]
     [InlineData(nameof(SurfacePreference.ShowEnglish))]
+    [InlineData("ItemDescriptionInGameText")]
     public void Diff_RefreshesTheItemName_ForAnItemSetting(string setting)
     {
         var changes = Change(configuration =>
@@ -132,6 +133,9 @@ public class SettingsSnapshotTests
                 case nameof(DisplayMode.InGameText):
                     configuration.ItemNameSettings.Mode = DisplayMode.InGameText;
                     break;
+                case "ItemDescriptionInGameText":
+                    configuration.ItemDescriptionSettings.Mode = DisplayMode.InGameText;
+                    break;
                 default:
                     configuration.ItemNameSettings.ShowEnglish = false;
                     break;
@@ -140,6 +144,8 @@ public class SettingsSnapshotTests
 
         Assert.True(changes.ItemRefresh);
         Assert.False(changes.TargetRefresh);
+        Assert.False(changes.ActionsRefresh);
+        Assert.False(changes.MapRefresh);
     }
 
     [Theory]

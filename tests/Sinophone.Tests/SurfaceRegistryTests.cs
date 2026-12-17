@@ -211,7 +211,6 @@ public class SurfaceRegistryTests
             TranslationSurface.QuestDetails,
             TranslationSurface.OverworldActivities,
             TranslationSurface.CollectibleNames,
-            TranslationSurface.ItemDescriptions,
             TranslationSurface.CraftingLogs,
             TranslationSurface.Voyages,
             TranslationSurface.Guides,
@@ -228,6 +227,9 @@ public class SurfaceRegistryTests
                 .Where(static d => !d.IsCompatibilitySensitive && !d.SupportsInGameText)
                 .Select(static d => d.Surface)
                 .ToArray());
+
+        // ItemDescriptions supports compatible-native InGameText.
+        Assert.True(SurfaceRegistry.For(TranslationSurface.ItemDescriptions).SupportsInGameText);
     }
 
     [Fact]
