@@ -1,0 +1,855 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Text.ReadOnly;
+using Sinophone.Data;
+using Sinophone.Display;
+using Sinophone.Handlers;
+using Sinophone.Native;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Tests;
+
+/// <summary>
+/// Unit, synthetic-SqPack, and allocated unmanaged ATK-node tests for <see cref="MapLookup"/>,
+/// <see cref="MapTextPolicy"/>, and <see cref="PlaceNameHandler"/> covering <c>TelepotTown</c>,
+/// <c>Teleport</c> <c>PostDraw</c> restoration, <c>AreaMap</c>, and map-marker <c>Tooltip</c>.
+/// </summary>
+public sealed unsafe class MapCompatibleNativeTests : IDisposable
+{
+    private readonly List<nint> _allocations = [];
+    private readonly Dictionary<nint, byte[]> _nodeBuffers = [];
+    private int _setTextCalls;
+    private int _resizeCalls;
+
+    public void Dispose()
+    {
+        foreach (var ptr in _allocations)
+            NativeMemory.Free((void*)ptr);
+        _allocations.Clear();
+    }
+
+    [Fact]
+    public void BuildFromSyntheticSqPack_DynamicallyIndexesAllMapSheetsWithFallbackOpenCcAndFuturePatchIds()
+    {
+        var twoColExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100_000)], 1);
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100_000)], 1);
+
+        var primaryPlacePage = NativeTestData.BuildExd(
+        [
+            (27u, NativeTestData.BuildPayload(8, [0, 4], "利姆薩·羅敏薩上層甲板", "利姆薩·羅敏薩上層甲板"), 0),
+            (28u, NativeTestData.BuildPayload(8, [0, 4], "利姆薩·羅敏薩下層甲板", "利姆薩·羅敏薩下層甲板"), 0),
+            (201u, NativeTestData.BuildPayload(8, [0, 4], "海霧村東北區", "海霧村東北區"), 0),
+            (202u, NativeTestData.BuildPayload(8, [0, 4], "秘術師公會前", "秘術師公會前"), 0),
+            (203u, NativeTestData.BuildPayload(8, [0, 4], "鹽灘釣場", "鹽灘釣場"), 0),
+            (204u, NativeTestData.BuildPayload(8, [0, 4], "", ""), 0),
+            (205u, NativeTestData.BuildPayload(8, [0, 4], "_rsv_205_-1_7_0_0_S", ""), 0),
+            (99_501u, NativeTestData.BuildPayload(8, [0, 4], "未來版本新地圖", "未來版本新地圖"), 0),
+        ]);
+        var fallbackPlacePage = NativeTestData.BuildExd(
+        [
+            (204u, NativeTestData.BuildPayload(8, [0, 4], "后备简体区域", "后备简体区域"), 0),
+            (99_502u, NativeTestData.BuildPayload(8, [0, 4], "仅简体新地图", "仅简体新地图"), 0),
+        ]);
+
+        var primaryAetherytePage = NativeTestData.BuildExd(
+        [
+            (8u, NativeTestData.BuildPayload(8, [0, 4], "利姆薩·羅敏薩乙太之光廣場", "利姆薩·羅敏薩乙太之光廣場"), 0),
+        ]);
+
+        // Synthetic HousingAethernet with direct string column (for future-patch resilience)
+        var primaryHousingAethernetPage = NativeTestData.BuildExd(
+        [
+            (99_600u, NativeTestData.BuildPayload(4, [0], "未來住宅區乙太網"), 0),
+        ]);
+
+        var primaryWeatherPage = NativeTestData.BuildExd(
+        [
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "碧空", "萬里無雲的晴朗天空。"), 0),
+            (2u, NativeTestData.BuildPayload(8, [0, 4], "Untranslated Weather", "Untranslated desc"), 0),
+        ]);
+        var fallbackWeatherPage = NativeTestData.BuildExd(
+        [
+            (2u, NativeTestData.BuildPayload(8, [0, 4], "灵风", "充满以太气息的狂风。"), 0),
+        ]);
+
+        var primaryGatheringPage = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(8, [0, 4], "礦脈", "礦脈群"), 0),
+            (99_700u, NativeTestData.BuildPayload(8, [0, 4], "未來未知良材", "未來未知良材"), 0),
+        ]);
+        var fallbackGatheringPage = NativeTestData.BuildExd(
+        [
+            (11u, NativeTestData.BuildPayload(8, [0, 4], "草场", "草场群"), 0),
+        ]);
+
+        var primaryTownPage = NativeTestData.BuildExd(
+        [
+            (5u, NativeTestData.BuildPayload(4, [0], "海霧村"), 0),
+            (99_800u, NativeTestData.BuildPayload(4, [0], "未來城鎮"), 0),
+        ]);
+
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/PlaceName.exh"] = twoColExh,
+            ["exd/PlaceName_0_tc.exd"] = primaryPlacePage,
+            ["exd/Aetheryte.exh"] = twoColExh,
+            ["exd/Aetheryte_0_tc.exd"] = primaryAetherytePage,
+            ["exd/HousingAethernet.exh"] = singleColExh,
+            ["exd/HousingAethernet_0_tc.exd"] = primaryHousingAethernetPage,
+            ["exd/Weather.exh"] = twoColExh,
+            ["exd/Weather_0_tc.exd"] = primaryWeatherPage,
+            ["exd/GatheringPointName.exh"] = twoColExh,
+            ["exd/GatheringPointName_0_tc.exd"] = primaryGatheringPage,
+            ["exd/Town.exh"] = singleColExh,
+            ["exd/Town_0_tc.exd"] = primaryTownPage,
+        };
+        var fallbackFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/PlaceName.exh"] = twoColExh,
+            ["exd/PlaceName_0_chs.exd"] = fallbackPlacePage,
+            ["exd/Weather.exh"] = twoColExh,
+            ["exd/Weather_0_chs.exd"] = fallbackWeatherPage,
+            ["exd/GatheringPointName.exh"] = twoColExh,
+            ["exd/GatheringPointName_0_chs.exd"] = fallbackGatheringPage,
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        using var fallbackSource = new NativeRawPageSource(p => fallbackFiles.GetValueOrDefault(p), "chs");
+
+        var primaryRaw = NativeSurfaceLookup.ReadRawActionSheets(primarySource);
+        var fallbackRaw = NativeSurfaceLookup.ReadRawActionSheets(fallbackSource);
+
+        Assert.NotNull(primaryRaw);
+        Assert.Contains("PlaceName", primaryRaw.Keys);
+        Assert.Contains("Aetheryte", primaryRaw.Keys);
+        Assert.Contains("HousingAethernet", primaryRaw.Keys);
+        Assert.Contains("Weather", primaryRaw.Keys);
+        Assert.Contains("GatheringPointName", primaryRaw.Keys);
+        Assert.Contains("Town", primaryRaw.Keys);
+
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            fallbackRaw,
+            englishPlaces:
+            [
+                (27u, "Limsa Lominsa Upper Decks", ""),
+                (28u, "Limsa Lominsa Lower Decks", ""),
+                (201u, "Mist Northeast Subdivision", ""),
+                (202u, "Arcanists' Guild", ""),
+                (203u, "The Salt Strand", "Salt Strand"),
+                (204u, "Fallback Zone", ""),
+                (205u, "Reserved Zone", ""),
+                (99_501u, "Future Zone Alpha", ""),
+                (99_502u, "Future Zone Beta", ""),
+            ],
+            englishAetherytes:
+            [
+                (8u, 28u, 28u, "Limsa Lominsa Aetheryte Plaza", ""),
+                (9u, 28u, 202u, "", ""),
+            ],
+            englishHousingAethernets:
+            [
+                (50u, 201u, "Mist Northeast Subdivision"),
+                (99_600u, 0u, "Future Housing Shard"),
+            ],
+            englishWeathers:
+            [
+                (1u, "Clear Skies", "The sky is clear."),
+                (2u, "Umbral Wind", "Aether-charged winds."),
+            ],
+            englishFishingSpots:
+            [
+                (30u, 203u, "The Salt Strand"),
+            ],
+            englishGatheringPoints:
+            [
+                (10u, "Mineral Deposit", "Mineral Deposits"),
+                (11u, "Lush Vegetation Patch", "Lush Vegetation Patches"),
+                (99_700u, "Future Gathering Node", ""),
+            ],
+            englishTowns:
+            [
+                (5u, "Mist"),
+                (99_800u, "Future Town"),
+            ]);
+
+        // PlaceName: primary, fallback converted S->T, reserved skipped, future-patch IDs indexed.
+        Assert.True(mapLookup.TryResolvePlaceNameById(28u, out var lowerDecks));
+        Assert.Equal("利姆薩·羅敏薩下層甲板", lowerDecks);
+        Assert.True(mapLookup.TryResolvePlaceNameById(204u, out var fallbackZone));
+        Assert.Equal("後備簡體區域", fallbackZone);
+        Assert.False(mapLookup.TryResolvePlaceNameById(205u, out _));
+        Assert.True(mapLookup.TryResolvePlaceNameById(99_501u, out var futureAlpha));
+        Assert.Equal("未來版本新地圖", futureAlpha);
+        Assert.True(mapLookup.TryResolvePlaceNameById(99_502u, out var futureBeta));
+        Assert.Equal("僅簡體新地圖", futureBeta);
+
+        // Aetheryte + HousingAethernet (both PlaceName-linked and direct raw row).
+        Assert.True(mapLookup.TryResolveAetheryteById(8u, out var plaza));
+        Assert.Equal("利姆薩·羅敏薩乙太之光廣場", plaza);
+        Assert.True(mapLookup.TryResolveAetheryteById(9u, out var arcanistLink));
+        Assert.Equal("秘術師公會前", arcanistLink);
+        Assert.True(mapLookup.TryResolveHousingAethernetById(50u, out var mistShard));
+        Assert.Equal("海霧村東北區", mistShard);
+        Assert.True(mapLookup.TryResolveHousingAethernetById(99_600u, out var futureShard));
+        Assert.Equal("未來住宅區乙太網", futureShard);
+        Assert.True(mapLookup.TryResolvePlaceNameByEnglish("Future Housing Shard", out var futureShardByEn));
+        Assert.Equal("未來住宅區乙太網", futureShardByEn);
+
+        // AgentTelepotTown entry resolution priority: PlaceNameId -> PlaceNameId2 -> AetheryteId -> HousingAethernet.
+        Assert.True(mapLookup.TryResolveTelepotTownEntry(8u, 202u, 28u, out var entryCn1, out var entryEn1));
+        Assert.Equal("秘術師公會前", entryCn1);
+        Assert.Equal("Arcanists' Guild", entryEn1);
+        Assert.True(mapLookup.TryResolveTelepotTownEntry(8u, 0u, 201u, out var entryCn2, out var entryEn2));
+        Assert.Equal("海霧村東北區", entryCn2);
+        Assert.Equal("Mist Northeast Subdivision", entryEn2);
+        Assert.True(mapLookup.TryResolveTelepotTownEntry(8u, 0u, 0u, out var entryCn3, out var entryEn3));
+        Assert.Equal("利姆薩·羅敏薩乙太之光廣場", entryCn3);
+        Assert.Equal("Limsa Lominsa Aetheryte Plaza", entryEn3);
+        Assert.True(mapLookup.TryResolveTelepotTownEntry(99_600u, 0u, 0u, out var entryCn4, out _));
+        Assert.Equal("未來住宅區乙太網", entryCn4);
+
+        // Weather (primary + OpenCC fallback when primary is untranslated English).
+        Assert.True(mapLookup.TryResolveWeatherById(1u, out var clearSkies));
+        Assert.Equal("碧空", clearSkies);
+        Assert.True(mapLookup.TryResolveWeatherByEnglish("Umbral Wind", out var umbralWind));
+        Assert.Equal("靈風", umbralWind);
+        Assert.True(mapLookup.TryResolveWeatherDescriptionByEnglish("Aether-charged winds.", out var umbralDesc));
+        Assert.Equal("充滿以太氣息的狂風。", umbralDesc);
+
+        // FishingSpot (linked via PlaceName, plus NameNoArticle).
+        Assert.True(mapLookup.TryResolveFishingSpotById(30u, out var saltStrand));
+        Assert.Equal("鹽灘釣場", saltStrand);
+        Assert.True(mapLookup.TryResolvePlaceNameByEnglish("Salt Strand", out var saltNoArticle));
+        Assert.Equal("鹽灘釣場", saltNoArticle);
+
+        // GatheringPointName (singular, plural, fallback S->T, and future-patch ID).
+        Assert.True(mapLookup.TryResolveGatheringPointByEnglish("Mineral Deposit", out var mineral));
+        Assert.Equal("礦脈", mineral);
+        Assert.True(mapLookup.TryResolveGatheringPointByEnglish("Mineral Deposits", out var minerals));
+        Assert.Equal("礦脈群", minerals);
+        Assert.True(mapLookup.TryResolveGatheringPointByEnglish("Lush Vegetation Patch", out var vegetation));
+        Assert.Equal("草場", vegetation);
+        Assert.True(mapLookup.TryResolveGatheringPointById(99_700u, out var futureNode));
+        Assert.Equal("未來未知良材", futureNode);
+
+        // Town (primary + future-patch ID).
+        Assert.True(mapLookup.TryResolveTownById(5u, out var mistTown));
+        Assert.Equal("海霧村", mistTown);
+        Assert.True(mapLookup.TryResolvePlaceNameByEnglish("Future Town", out var futureTown));
+        Assert.Equal("未來城鎮", futureTown);
+
+        // Output conversion (Traditional -> Simplified) applies across all new map sheets.
+        var simplifiedLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.TraditionalToSimplified,
+            primaryRaw,
+            fallbackRaw,
+            englishWeathers: [(1u, "Clear Skies", "")],
+            englishGatheringPoints: [(10u, "Mineral Deposit", "")],
+            englishTowns: [(5u, "Mist")]);
+        Assert.True(simplifiedLookup.TryResolveGatheringPointByEnglish("Mineral Deposit", out var simplifiedMineral));
+        Assert.Equal("矿脉", simplifiedMineral);
+        Assert.True(simplifiedLookup.TryResolvePlaceNameByEnglish("Mist", out var simplifiedMist));
+        Assert.Equal("海雾村", simplifiedMist);
+    }
+
+    [Fact]
+    public void RequiresPostDrawRestore_IsTrueOnlyForTelepotTownAndTeleport()
+    {
+        Assert.True(MapTextPolicy.RequiresPostDrawRestore(MapTextPolicy.TelepotTownAddon));
+        Assert.True(MapTextPolicy.RequiresPostDrawRestore(MapTextPolicy.TeleportAddon));
+
+        Assert.False(MapTextPolicy.RequiresPostDrawRestore(MapTextPolicy.AreaMapAddon));
+        Assert.False(MapTextPolicy.RequiresPostDrawRestore(MapTextPolicy.NaviMapAddon));
+        Assert.False(MapTextPolicy.RequiresPostDrawRestore(MapTextPolicy.LocationTitleAddon));
+        Assert.False(MapTextPolicy.RequiresPostDrawRestore(MapTextPolicy.LocationTitleShortAddon));
+        Assert.False(MapTextPolicy.RequiresPostDrawRestore(MapTextPolicy.DtrAddon));
+        Assert.False(MapTextPolicy.RequiresPostDrawRestore(MapTextPolicy.TooltipAddon));
+    }
+
+    [Theory]
+    [InlineData("Limsa Lominsa Lower Decks ( 9.9 , 11.4 )", "", "Limsa Lominsa Lower Decks", " ( 9.9 , 11.4 )", false)]
+    [InlineData("Aetheryte Plaza (12.3, 14.5)", "", "Aetheryte Plaza", " (12.3, 14.5)", false)]
+    [InlineData("Aetheryte Plaza (12.3, 14.5, 0.2)", "", "Aetheryte Plaza", " (12.3, 14.5, 0.2)", false)]
+    [InlineData("Aetheryte Plaza (X: 12.3, Y: 14.5)", "", "Aetheryte Plaza", " (X: 12.3, Y: 14.5)", false)]
+    [InlineData("Aetheryte Plaza X:12.3 Y:14.5", "", "Aetheryte Plaza", " X:12.3 Y:14.5", false)]
+    [InlineData("Lv. 90 Mineral Deposit", "Lv. 90 ", "Mineral Deposit", "", false)]
+    [InlineData("Lv90 Mineral Deposit ( 12.3 , 14.5 )", "Lv90 ", "Mineral Deposit", " ( 12.3 , 14.5 )", false)]
+    [InlineData("[90] Lush Vegetation Patch", "[90] ", "Lush Vegetation Patch", "", false)]
+    [InlineData("Rank S Central Thanalan", "Rank S ", "Central Thanalan", "", false)]
+    [InlineData("Central Thanalan (Rank A)", "", "Central Thanalan", " (Rank A)", false)]
+    [InlineData("\uE0BE Mist Northeast Subdivision", "\uE0BE ", "Mist Northeast Subdivision", "", true)]
+    [InlineData("Limsa Lominsa Lower Decks \uE0B1", "", "Limsa Lominsa Lower Decks", " \uE0B1", true)]
+    public void SplitAffixes_PreservesCoordinatesLevelRankBadgesAndPuaIcons(
+        string input,
+        string expectedPrefix,
+        string expectedCore,
+        string expectedSuffix,
+        bool expectedHasPua)
+    {
+        var (prefix, core, suffix, hasPua) = MapTextPolicy.SplitAffixes(input);
+        Assert.Equal(expectedPrefix, prefix);
+        Assert.Equal(expectedCore, core);
+        Assert.Equal(expectedSuffix, suffix);
+        Assert.Equal(expectedHasPua, hasPua);
+        Assert.Equal(input, prefix + core + suffix);
+    }
+
+    [Theory]
+    [InlineData("X: 11.4  Y: 12.8")]
+    [InlineData("X:12.3 Y:14.5 Z:0.2")]
+    [InlineData("( 12.3 , 14.5 )")]
+    [InlineData("(12.3, 14.5)")]
+    [InlineData("12.3, 14.5")]
+    public void IsCoordinateOnly_IdentifiesPureCoordinateStrings(string input)
+        => Assert.True(MapTextPolicy.IsCoordinateOnly(input));
+
+    [Fact]
+    public void TryTranslateSeString_PreservesMacrosCoordinatesBilingualFormatAndAvoidsStatusCollision()
+    {
+        var lookup = CreateSampleSurfaceLookup();
+
+        // Single-line map marker with inline icon macro + trailing coordinates + ShowEnglish=true.
+        byte[] iconMacro = [0x02, 0x12, 0x02, 0x59, 0x03];
+        var rawMarker = iconMacro.Concat(Encoding.UTF8.GetBytes("Limsa Lominsa Lower Decks ( 9.9 , 11.4 )")).ToArray();
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            rawMarker,
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: true,
+            excludeStatusTooltips: true,
+            showEnglish: true,
+            fitPlainText: null,
+            out _,
+            out var markerOut,
+            out var markerMulti));
+        Assert.False(markerMulti);
+        Assert.True(markerOut.AsSpan(0, iconMacro.Length).SequenceEqual(iconMacro));
+        Assert.Equal(
+            "利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks) ( 9.9 , 11.4 )",
+            new ReadOnlySeStringSpan(markerOut.AsSpan(0, markerOut.Length - 1)).ExtractText());
+
+        // Multi-line map tooltip with weather + coordinates.
+        var rawWeatherTooltip = Encoding.UTF8.GetBytes("Clear Skies\n( 12.3 , 14.5 )");
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            rawWeatherTooltip,
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: true,
+            excludeStatusTooltips: true,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var weatherOut,
+            out var weatherMulti));
+        Assert.True(weatherMulti);
+        Assert.Equal("碧空\n( 12.3 , 14.5 )", Encoding.UTF8.GetString(weatherOut, 0, weatherOut.Length - 1));
+
+        // Weather/gathering labels do NOT translate when includeTooltipCategories is false (e.g. _DTR / Teleport).
+        Assert.False(MapTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Clear Skies"),
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out _,
+            out _));
+
+        // Status tooltips are NEVER translated by PlaceNameHandler even when Tooltip exclusion is active.
+        var statusTooltip = Encoding.UTF8.GetBytes("Regen\nRestores HP over time.");
+        Assert.True(MapTextPolicy.IsStatusTooltipText(lookup, "Regen\nRestores HP over time."));
+        Assert.False(MapTextPolicy.TryTranslateSeString(
+            statusTooltip,
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: true,
+            excludeStatusTooltips: true,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out _,
+            out _));
+
+        // Pure coordinates and unknown UI text never match.
+        Assert.False(MapTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("X: 11.4  Y: 12.8"),
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: true,
+            excludeStatusTooltips: true,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out _,
+            out _));
+        Assert.False(MapTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Click to open settings"),
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: true,
+            excludeStatusTooltips: true,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out _,
+            out _));
+    }
+
+    [Fact]
+    public void TelepotTown_AllocatedAtkNodes_SwapsOnPreDrawRestoresExactEnglishOnPostDrawSkipsPerFrameResizeAndLeavesEnglishOnRefresh()
+    {
+        var lookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AddonTeleportTown>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 360;
+        addon->AtkUnitBase.RootNode = root;
+        addon->AtkUnitBase.IsVisible = true;
+
+        // Simulate TelepotTown tree list renderers (city shard + housing aethernet shard) + Node12 header.
+        var headerNode = AllocTextNode("Limsa Lominsa Lower Decks", width: 220, height: 22, parent: root);
+        var shard1Node = AllocTextNode("Arcanists' Guild", width: 220, height: 22, parent: root);
+        var shard2Node = AllocTextNode("\uE0BE Mist Northeast Subdivision", width: 240, height: 22, parent: root);
+        var costNode = AllocTextNode("0", width: 40, height: 20, parent: root);
+
+        root->ChildNode = (AtkResNode*)headerNode;
+        headerNode->AtkResNode.NextSiblingNode = (AtkResNode*)costNode;
+        addon->Node12 = headerNode;
+
+        var list = Alloc<AtkComponentTreeList>();
+        var rendererItems = AllocArray<AtkComponentList.ListItem>(2);
+        var renderer0 = Alloc<AtkComponentListItemRenderer>();
+        var renderer1 = Alloc<AtkComponentListItemRenderer>();
+        renderer0->ButtonTextNode = shard1Node;
+        renderer1->ButtonTextNode = shard2Node;
+        rendererItems[0].AtkComponentListItemRenderer = renderer0;
+        rendererItems[1].AtkComponentListItemRenderer = renderer1;
+        list->AtkComponentList.ItemRendererList = rendererItems;
+        list->AtkComponentList.ListLength = 2;
+        list->AtkComponentList.AllocatedItemRendererListLength = 2;
+        addon->List = list;
+
+        // Authoritative AgentTelepotTown override map (simulating AgentTelepotTown.Data->Entries).
+        var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Arcanists' Guild"] = "秘術師公會前",
+            ["Mist Northeast Subdivision"] = "海霧村東北區",
+        };
+
+        // 1. Initial PreDraw translation.
+        var swapped = PlaceNameHandler.TranslateAddonCore(
+            swapper,
+            MapTextPolicy.TelepotTownAddon,
+            &addon->AtkUnitBase,
+            lookup,
+            showEnglish: false,
+            priorityOverrides: overrides);
+
+        Assert.True(swapped);
+        Assert.Equal("利姆薩·羅敏薩下層甲板", ReadNodeText(headerNode));
+        Assert.Equal("秘術師公會前", ReadNodeText(shard1Node));
+        Assert.Equal("\uE0BE 海霧村東北區", ReadNodeText(shard2Node));
+        Assert.Equal("0", ReadNodeText(costNode));
+
+        var resizeCallsAfterInitial = _resizeCalls;
+
+        // 2. PostDraw MUST restore exact original English bytes for Lifestream & GatherBuddyReborn!
+        swapper.RestoreAfterDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase);
+        Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(headerNode));
+        Assert.Equal("Arcanists' Guild", ReadNodeText(shard1Node));
+        Assert.Equal("\uE0BE Mist Northeast Subdivision", ReadNodeText(shard2Node));
+        Assert.Equal((ushort)220, shard1Node->Width);
+
+        // 3. Subsequent PreDraw/PostDraw frames re-apply and restore with ZERO ResizeNode calls.
+        for (var frame = 0; frame < 3; frame++)
+        {
+            Assert.False(swapper.ApplyForDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase));
+            Assert.Equal("秘術師公會前", ReadNodeText(shard1Node));
+            Assert.Equal("\uE0BE 海霧村東北區", ReadNodeText(shard2Node));
+
+            swapper.RestoreAfterDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase);
+            Assert.Equal("Arcanists' Guild", ReadNodeText(shard1Node));
+            Assert.Equal("\uE0BE Mist Northeast Subdivision", ReadNodeText(shard2Node));
+        }
+
+        Assert.Equal(resizeCallsAfterInitial, _resizeCalls);
+
+        // 4. Refresh() MUST clear swaps and leave TelepotTown in English (never translate between frames).
+        swapper.ApplyForDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase);
+        Assert.Equal("秘術師公會前", ReadNodeText(shard1Node));
+
+        var refreshedTranslated = PlaceNameHandler.RefreshAddonCore(
+            swapper,
+            MapTextPolicy.TelepotTownAddon,
+            &addon->AtkUnitBase,
+            lookup,
+            showEnglish: false,
+            anyMapAddonVisible: true,
+            telepotTownOverrides: overrides);
+
+        Assert.False(refreshedTranslated);
+        Assert.True(swapper.IsDirty(MapTextPolicy.TelepotTownAddon));
+        Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(headerNode));
+        Assert.Equal("Arcanists' Guild", ReadNodeText(shard1Node));
+        Assert.Equal("\uE0BE Mist Northeast Subdivision", ReadNodeText(shard2Node));
+    }
+
+    [Fact]
+    public void Teleport_AllocatedAtkNodes_SwapsOnPreDrawRestoresOnPostDrawAndLeavesEnglishOnRefresh()
+    {
+        var lookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AddonTeleport>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 420;
+        addon->AtkUnitBase.RootNode = root;
+        addon->AtkUnitBase.IsVisible = true;
+
+        var aetheryteNode = AllocTextNode("Limsa Lominsa Lower Decks", width: 340, height: 22, parent: root);
+        var narrowNode = AllocTextNode("Limsa Lominsa Upper Decks", width: 140, height: 22, parent: root);
+        var gilNode = AllocTextNode("240", width: 60, height: 20, parent: root);
+        root->ChildNode = (AtkResNode*)gilNode;
+
+        var treeList = Alloc<AtkComponentTreeList>();
+        var items = AllocArray<AtkComponentList.ListItem>(2);
+        var renderer0 = Alloc<AtkComponentListItemRenderer>();
+        var renderer1 = Alloc<AtkComponentListItemRenderer>();
+        renderer0->ButtonTextNode = aetheryteNode;
+        renderer1->ButtonTextNode = narrowNode;
+        items[0].AtkComponentListItemRenderer = renderer0;
+        items[1].AtkComponentListItemRenderer = renderer1;
+        treeList->AtkComponentList.ItemRendererList = items;
+        treeList->AtkComponentList.ListLength = 2;
+        treeList->AtkComponentList.AllocatedItemRendererListLength = 2;
+        addon->TeleportTreeList = treeList;
+
+        Assert.True(PlaceNameHandler.TranslateAddonCore(
+            swapper,
+            MapTextPolicy.TeleportAddon,
+            &addon->AtkUnitBase,
+            lookup,
+            showEnglish: true));
+        Assert.Equal("利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks)", ReadNodeText(aetheryteNode));
+        // Narrow column drops the bilingual English suffix cleanly via TextFitter instead of overflowing.
+        Assert.Equal("利姆薩·羅敏薩上層甲板", ReadNodeText(narrowNode));
+        Assert.Equal("240", ReadNodeText(gilNode));
+
+        var resizeCallsAfterInitial = _resizeCalls;
+
+        swapper.RestoreAfterDraw(MapTextPolicy.TeleportAddon, &addon->AtkUnitBase);
+        Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(aetheryteNode));
+        Assert.Equal("Limsa Lominsa Upper Decks", ReadNodeText(narrowNode));
+
+        // Re-apply skips ResizeNodeForCurrentText completely.
+        Assert.False(swapper.ApplyForDraw(MapTextPolicy.TeleportAddon, &addon->AtkUnitBase));
+        Assert.Equal("利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks)", ReadNodeText(aetheryteNode));
+        Assert.Equal(resizeCallsAfterInitial, _resizeCalls);
+
+        // Refresh leaves Teleport in original English and Dirty for next PreDraw.
+        Assert.False(PlaceNameHandler.RefreshAddonCore(
+            swapper,
+            MapTextPolicy.TeleportAddon,
+            &addon->AtkUnitBase,
+            lookup,
+            showEnglish: true,
+            anyMapAddonVisible: true));
+        Assert.True(swapper.IsDirty(MapTextPolicy.TeleportAddon));
+        Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(aetheryteNode));
+        Assert.Equal("Limsa Lominsa Upper Decks", ReadNodeText(narrowNode));
+    }
+
+    [Fact]
+    public void AreaMapAndTooltip_AllocatedAtkNodes_TranslateMapWeatherGatheringAndSkipCoordsAndStatusTooltips()
+    {
+        var lookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+
+        // 1. AreaMap translates headers + dropdown, skips CurrentPosition/CursorPosition, and refreshes live.
+        var areaMap = Alloc<AddonAreaMap>();
+        var mapRoot = Alloc<AtkResNode>();
+        mapRoot->Width = 500;
+        areaMap->AtkUnitBase.RootNode = mapRoot;
+        areaMap->AtkUnitBase.IsVisible = true;
+
+        var areaNode = AllocTextNode("Limsa Lominsa Lower Decks", width: 220, height: 22, parent: mapRoot);
+        var subAreaNode = AllocTextNode("Mist", width: 180, height: 20, parent: mapRoot);
+        var currentPosNode = AllocTextNode("X: 11.4  Y: 12.8", width: 100, height: 18, parent: mapRoot);
+        var cursorPosNode = AllocTextNode("X: 9.9  Y: 11.4", width: 100, height: 18, parent: mapRoot);
+        areaMap->AreaTextNode = areaNode;
+        areaMap->SubAreaTextNode = subAreaNode;
+        areaMap->CurrentPositionTextNode = currentPosNode;
+        areaMap->CursorPositionTextNode = cursorPosNode;
+
+        mapRoot->ChildNode = (AtkResNode*)areaNode;
+        areaNode->AtkResNode.NextSiblingNode = (AtkResNode*)subAreaNode;
+        subAreaNode->AtkResNode.NextSiblingNode = (AtkResNode*)currentPosNode;
+        currentPosNode->AtkResNode.NextSiblingNode = (AtkResNode*)cursorPosNode;
+
+        Assert.True(PlaceNameHandler.RefreshAddonCore(
+            swapper,
+            MapTextPolicy.AreaMapAddon,
+            &areaMap->AtkUnitBase,
+            lookup,
+            showEnglish: false,
+            anyMapAddonVisible: true));
+        Assert.Equal("利姆薩·羅敏薩下層甲板", ReadNodeText(areaNode));
+        Assert.Equal("海霧村", ReadNodeText(subAreaNode));
+        Assert.Equal("X: 11.4  Y: 12.8", ReadNodeText(currentPosNode));
+        Assert.Equal("X: 9.9  Y: 11.4", ReadNodeText(cursorPosNode));
+
+        // 2. Map-marker Tooltip translates weather, gathering points, and multi-line markers.
+        var tooltip = Alloc<AtkUnitBase>();
+        var tipRoot = Alloc<AtkResNode>();
+        tipRoot->Width = 340;
+        tooltip->RootNode = tipRoot;
+        tooltip->IsVisible = true;
+
+        var tipNode = AllocTextNode("Lv. 90 Mineral Deposit ( 12.3 , 14.5 )", width: 260, height: 22, parent: tipRoot);
+        tipRoot->ChildNode = (AtkResNode*)tipNode;
+
+        Assert.True(PlaceNameHandler.TranslateAddonCore(
+            swapper,
+            MapTextPolicy.TooltipAddon,
+            tooltip,
+            lookup,
+            showEnglish: false));
+        Assert.Equal("Lv. 90 礦脈 ( 12.3 , 14.5 )", ReadNodeText(tipNode));
+
+        // Refresh when NO map addon is visible clears Tooltip and does NOT re-translate.
+        Assert.False(PlaceNameHandler.RefreshAddonCore(
+            swapper,
+            MapTextPolicy.TooltipAddon,
+            tooltip,
+            lookup,
+            showEnglish: false,
+            anyMapAddonVisible: false));
+        Assert.Equal("Lv. 90 Mineral Deposit ( 12.3 , 14.5 )", ReadNodeText(tipNode));
+
+        // Multi-line map tooltip translates both lines cleanly.
+        WriteRawNodeText(tipNode, DrawNodeSwapper.ToNullTerminatedUtf8("Limsa Lominsa Aetheryte Plaza\nThe Salt Strand ( 9.9 , 11.4 )"));
+        tipNode->TextFlags = TextFlags.MultiLine | TextFlags.WordWrap;
+        Assert.True(PlaceNameHandler.TranslateAddonCore(
+            swapper,
+            MapTextPolicy.TooltipAddon,
+            tooltip,
+            lookup,
+            showEnglish: false));
+        Assert.Equal("利姆薩·羅敏薩乙太之光廣場\n鹽灘釣場 ( 9.9 , 11.4 )", ReadNodeText(tipNode));
+
+        // Status tooltip on shared Tooltip addon stays 100% untouched (zero collision with ActionStatusHandler).
+        swapper.ClearAddon(MapTextPolicy.TooltipAddon, tooltip);
+        WriteRawNodeText(tipNode, DrawNodeSwapper.ToNullTerminatedUtf8("Regen\nRestores HP over time."));
+        Assert.False(PlaceNameHandler.TranslateAddonCore(
+            swapper,
+            MapTextPolicy.TooltipAddon,
+            tooltip,
+            lookup,
+            showEnglish: false));
+        Assert.Equal("Regen\nRestores HP over time.", ReadNodeText(tipNode));
+    }
+
+    private static NativeSurfaceLookup CreateSampleSurfaceLookup()
+    {
+        static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);
+
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Status"] = new()
+            {
+                [42] = [Utf8("再生"), Utf8("持續恢復體力")],
+            },
+            ["PlaceName"] = new()
+            {
+                [27] = [Utf8("利姆薩·羅敏薩上層甲板")],
+                [28] = [Utf8("利姆薩·羅敏薩下層甲板")],
+                [201] = [Utf8("海霧村東北區")],
+                [202] = [Utf8("秘術師公會前")],
+                [203] = [Utf8("鹽灘釣場")],
+                [204] = [Utf8("中薩納蘭")],
+            },
+            ["Aetheryte"] = new()
+            {
+                [8] = [Utf8("利姆薩·羅敏薩乙太之光廣場")],
+            },
+            ["Weather"] = new()
+            {
+                [1] = [Utf8("碧空"), Utf8("萬里無雲的晴朗天空。")],
+            },
+            ["GatheringPointName"] = new()
+            {
+                [10] = [Utf8("礦脈"), Utf8("礦脈群")],
+            },
+            ["Town"] = new()
+            {
+                [5] = [Utf8("海霧村")],
+            },
+        };
+
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishPlaces:
+            [
+                (27u, "Limsa Lominsa Upper Decks", ""),
+                (28u, "Limsa Lominsa Lower Decks", ""),
+                (201u, "Mist Northeast Subdivision", ""),
+                (202u, "Arcanists' Guild", ""),
+                (203u, "The Salt Strand", "Salt Strand"),
+                (204u, "Central Thanalan", ""),
+            ],
+            englishAetherytes: [(8u, 28u, 28u, "Limsa Lominsa Aetheryte Plaza", "")],
+            englishHousingAethernets: [(50u, 201u, "Mist Northeast Subdivision")],
+            englishWeathers: [(1u, "Clear Skies", "The sky is clear.")],
+            englishFishingSpots: [(30u, 203u, "The Salt Strand")],
+            englishGatheringPoints: [(10u, "Mineral Deposit", "Mineral Deposits")],
+            englishTowns: [(5u, "Mist")]);
+
+        return NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [],
+            [],
+            [],
+            [(42u, "Regen")],
+            [],
+            extras: new NativeSurfaceExtraSheets(
+                PrimaryRawSheets: primaryRaw,
+                MapLookup: mapLookup));
+    }
+
+    private DrawNodeSwapper CreateSwapper()
+        => new(new DrawNodeOperations(
+            SetNodeText,
+            ResizeNode,
+            MeasureNode,
+            (_, text) => ((ushort)Math.Min(320, Math.Max(16, text.Length * 8)), (ushort)20)));
+
+    private void SetNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    {
+        _setTextCalls++;
+        WriteRawNodeText(node, utf8NullTerminated);
+    }
+
+    private void ResizeNode(AtkTextNode* node)
+    {
+        _resizeCalls++;
+        var buf = _nodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+        var len = Math.Max(1, buf.Length - 1);
+        var width = node->Width > 0 ? node->Width : (ushort)200;
+        node->Height = (node->TextFlags & TextFlags.MultiLine) != 0
+            ? (ushort)Math.Min(64, Math.Max(20, (len / 24 + 1) * 16))
+            : (ushort)20;
+        node->Width = width;
+    }
+
+    private void MeasureNode(AtkTextNode* node, out ushort width, out ushort height)
+    {
+        var buf = _nodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+        width = (ushort)Math.Min(300, Math.Max(16, (buf.Length - 1) * 6));
+        height = 20;
+    }
+
+    private AtkTextNode* AllocTextNode(
+        string initialText,
+        ushort width,
+        ushort height,
+        AtkResNode* parent = null,
+        TextFlags flags = TextFlags.None)
+    {
+        var node = Alloc<AtkTextNode>();
+        node->AtkResNode.Type = NodeType.Text;
+        node->AtkResNode.NodeFlags = NodeFlags.Visible;
+        node->AtkResNode.ParentNode = parent;
+        node->Width = width;
+        node->Height = height;
+        node->FontSize = 12;
+        node->LineSpacing = 14;
+        node->TextFlags = flags;
+        WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(initialText));
+        return node;
+    }
+
+    private void WriteRawNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    {
+        var copy = new byte[utf8NullTerminated.Length];
+        Buffer.BlockCopy(utf8NullTerminated, 0, copy, 0, utf8NullTerminated.Length);
+        var ptr = (byte*)NativeMemory.Alloc((nuint)copy.Length);
+        _allocations.Add((nint)ptr);
+        Marshal.Copy(copy, 0, (nint)ptr, copy.Length);
+
+        node->NodeText.StringPtr = ptr;
+        node->NodeText.BufSize = copy.Length;
+        node->NodeText.BufUsed = copy.Length;
+        node->NodeText.StringLength = copy.Length - 1;
+        node->NodeText.IsEmpty = copy.Length <= 1;
+        _nodeBuffers[(nint)node] = copy;
+    }
+
+    private static string ReadNodeText(AtkTextNode* node)
+        => Encoding.UTF8.GetString(node->NodeText.AsSpan());
+
+    private T* Alloc<T>() where T : unmanaged
+    {
+        var ptr = (T*)NativeMemory.AllocZeroed((nuint)sizeof(T));
+        _allocations.Add((nint)ptr);
+        return ptr;
+    }
+
+    private T* AllocArray<T>(int count) where T : unmanaged
+    {
+        var ptr = (T*)NativeMemory.AllocZeroed((nuint)(sizeof(T) * count));
+        _allocations.Add((nint)ptr);
+        return ptr;
+    }
+}
+
+[Collection("NativeUiRuntime")]
+public sealed class MapHandlerGatingTests : IDisposable
+{
+    private readonly bool _wasServing = NativeUiRuntime.Serving;
+
+    public void Dispose()
+    {
+        NativeUiRuntime.Serving = _wasServing;
+        NativeUiRuntime.SetServed(null);
+    }
+
+    [Fact]
+    public void IsMapInGameText_YieldsWhenNativePageClaimsOrPluginDisabled()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        config.MapSettings.Mode = DisplayMode.InGameText;
+
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.True(MapTextPolicy.IsMapInGameText(config));
+
+        // When NativePage actively serves Map, compatible native yields.
+        config.MapSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Map]);
+        Assert.False(MapTextPolicy.IsMapInGameText(config));
+
+        // PageAllSheets serving claims Map even if MapSettings.Mode is InGameText.
+        config.MapSettings.Mode = DisplayMode.InGameText;
+        config.PageAllSheets = true;
+        Assert.False(MapTextPolicy.IsMapInGameText(config));
+
+        // Master switch off disables Map compatible native.
+        config.PageAllSheets = false;
+        NativeUiRuntime.Serving = false;
+        config.Enabled = false;
+        Assert.False(MapTextPolicy.IsMapInGameText(config));
+    }
+}
