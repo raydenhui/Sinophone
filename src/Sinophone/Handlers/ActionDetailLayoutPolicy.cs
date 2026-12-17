@@ -5,7 +5,8 @@ internal readonly record struct ActionDetailChildLayout(
     uint NodeId,
     float Y,
     ushort Height,
-    bool IsDescriptionContainer);
+    bool IsDescriptionContainer,
+    bool IsVisible = true);
 
 /// <summary>Computed Y/height adjustment for one <c>ActionDetail</c> child node.</summary>
 internal readonly record struct ActionDetailChildAdjustment(
@@ -26,6 +27,7 @@ internal static class ActionDetailLayoutPolicy
     public const ushort MinDescriptionHeight = 12;
     public const ushort MinTooltipHeight = 48;
     public const ushort MinContainerHeight = 24;
+    public const float MinFooterGap = 4f;
 
     /// <summary>
     /// Computes child height/Y adjustments, new root height, and optional viewport-clamped addon Y
@@ -57,8 +59,19 @@ internal static class ActionDetailLayoutPolicy
             return 0;
         }
 
+        var descTopInRoot = descContainerY + descNodeY;
+        var fittedDescBottomInRoot = descTopInRoot + fittedDescHeight;
+        var firstVisibleFooterY = FindFirstVisibleFooterY(rootChildren, descContainerY, descTopInRoot, rootHeight);
+        var overlapDelta = !float.IsPositiveInfinity(firstVisibleFooterY)
+            ? (int)MathF.Ceiling((fittedDescBottomInRoot + MinFooterGap) - firstVisibleFooterY)
+            : 0;
+
+        var rawDelta = fittedDescHeight - originalDescHeight;
+        if (overlapDelta > 0 && overlapDelta > rawDelta)
+            rawDelta = overlapDelta;
+
         var deltaY = Math.Clamp(
-            fittedDescHeight - originalDescHeight,
+            rawDelta,
             -Math.Max(0, rootHeight - MinTooltipHeight),
             MaxExtraDescriptionHeight);
         if (deltaY == 0)
@@ -69,9 +82,8 @@ internal static class ActionDetailLayoutPolicy
         if (actualDelta == 0)
             return 0;
 
-        var descTopInRoot = descContainerY + descNodeY;
         var englishDescBottomInRoot = descTopInRoot + originalDescHeight;
-        var footerThresholdY = englishDescBottomInRoot - 12f;
+        var footerThresholdY = MathF.Min(englishDescBottomInRoot - 12f, firstVisibleFooterY);
 
         for (var i = 0; i < rootChildren.Length; i++)
         {
@@ -108,5 +120,29 @@ internal static class ActionDetailLayoutPolicy
         }
 
         return actualDelta;
+    }
+
+    private static float FindFirstVisibleFooterY(
+        ReadOnlySpan<ActionDetailChildLayout> rootChildren,
+        float descContainerY,
+        float descTopInRoot,
+        ushort rootHeight)
+    {
+        var minY = float.PositiveInfinity;
+        var minFooterY = descTopInRoot + MinDescriptionHeight;
+        for (var i = 0; i < rootChildren.Length; i++)
+        {
+            ref readonly var child = ref rootChildren[i];
+            if (!child.IsVisible || child.IsDescriptionContainer)
+                continue;
+
+            if (MathF.Abs(child.Y) <= 1f && Math.Abs((int)child.Height - rootHeight) <= 4)
+                continue;
+
+            if (child.Y > descContainerY && child.Y >= minFooterY && child.Y < minY)
+                minY = child.Y;
+        }
+
+        return minY;
     }
 }

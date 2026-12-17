@@ -241,6 +241,15 @@ internal sealed unsafe class DrawNodeSwapper
     public (ushort Width, ushort Height) MeasureText(AtkTextNode* node, string text)
         => node is null ? ((ushort)0, (ushort)0) : _ops.MeasureText(node, text);
 
+    public ushort MeasureCurrentWrappedHeight(AtkTextNode* node)
+    {
+        if (node is null)
+            return 0;
+
+        _ops.MeasureNode(node, out _, out var height);
+        return height > 0 ? height : node->Height;
+    }
+
     public bool SwapUtf8(
         string addonName,
         AtkTextNode* node,

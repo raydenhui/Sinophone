@@ -667,7 +667,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
-        var originalDescHeight = descNode->Height;
+        var originalDescHeight = _swapper.MeasureCurrentWrappedHeight(descNode);
         var key = $"{parsed.Value.Sheet}:{parsed.Value.RowId}";
         if (_swapper.SwapUtf8(
                 ItemDetailAddon,
@@ -775,7 +775,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
                     ReadPlayerParameterContext()))
             {
                 var descNode = (AtkTextNode*)_mirageNodeAddresses[descIndex];
-                var originalDescHeight = descNode->Height;
+                var originalDescHeight = _swapper.MeasureCurrentWrappedHeight(descNode);
                 var key = $"Mirage:{parsed.Value.Sheet}:{parsed.Value.RowId}";
                 if (_swapper.SwapUtf8(
                         MiragePrismItemDetailAddon,
@@ -943,9 +943,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     private void ReapplyItemDetailDescriptionLayoutIfReset(AtkUnitBase* liveAddon = null)
     {
-        if (!_itemDetailReflow.HasActiveReflow)
-            return;
-
         var addon = liveAddon is not null
             ? liveAddon
             : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
@@ -965,9 +962,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     private void ReapplyMirageDetailLayoutIfReset(AtkUnitBase* liveAddon = null)
     {
-        if (!_mirageDetailReflow.HasActiveReflow)
-            return;
-
         var addon = liveAddon is not null
             ? liveAddon
             : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);

@@ -245,6 +245,118 @@ public sealed unsafe class TooltipVerticalReflowTests : IDisposable
         Assert.Equal(120f, footer->Y);
     }
 
+    [Fact]
+    public void ReapplyIfReset_ReflowsWhenInitialDeltaWasZeroButGameLaterOverlapsFooter()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        var footer = AllocResNode(nodeId: 20, y: 128f, height: 20, parent: root);
+        LinkSiblings(root, descGroup, footer);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(0, reflow.Apply(addon, descText, originalDescHeight: 56, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.False(reflow.HasActiveReflow);
+
+        // Late-frame game layout places footer at Y=90 under a 56px Chinese description (bottom = 60+4+56 = 120).
+        footer->Y = 90f;
+        reflow.ReapplyIfReset(addon, _ => true);
+
+        // Required footer Y is 120 + MinFooterGap (4) = 124 -> +34px delta.
+        Assert.True(reflow.HasActiveReflow);
+        Assert.Equal(124f, footer->Y);
+        Assert.Equal((ushort)234, root->Height);
+
+        reflow.Restore(addon, _ => true);
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal(90f, footer->Y);
+        Assert.Equal((ushort)200, root->Height);
+    }
+
+    [Fact]
+    public void Apply_IgnoresHiddenSiblingNodesWhenCheckingFooterOverlap()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        descGroup->NodeFlags = NodeFlags.Visible;
+        var hiddenChild = AllocResNode(nodeId: 15, y: 76f, height: 16, parent: root);
+        hiddenChild->NodeFlags = 0;
+        var visibleFooter = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        visibleFooter->NodeFlags = NodeFlags.Visible;
+        LinkSiblings(root, descGroup, hiddenChild, visibleFooter);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 40;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(0, reflow.Apply(addon, descText, originalDescHeight: 40, fittedDescHeight: 40, screenHeight: 1080));
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal(120f, visibleFooter->Y);
+    }
+
+    [Fact]
+    public void ReapplyIfReset_RecomputesReflowWhenGameMovesFooterToNewOverlappingPosition()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        var footer = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        LinkSiblings(root, descGroup, footer);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.Equal(144f, footer->Y);
+        Assert.True(reflow.HasActiveReflow);
+
+        // Simulate FFXIV running a late layout pass that moves footer->Y to 95 (neither 120 nor 144) and root->Height to 190.
+        footer->Y = 95f;
+        root->Height = 190;
+        reflow.ReapplyIfReset(addon, _ => true);
+
+        Assert.True(reflow.HasActiveReflow);
+        Assert.Equal(124f, footer->Y);
+        Assert.Equal((ushort)219, root->Height);
+
+        reflow.Restore(addon, _ => true);
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal(95f, footer->Y);
+        Assert.Equal((ushort)190, root->Height);
+    }
+
     private AtkResNode* AllocResNode(uint nodeId, float y, ushort height, AtkResNode* parent)
     {
         var node = Alloc<AtkResNode>();

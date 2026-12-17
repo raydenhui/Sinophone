@@ -454,7 +454,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (translateDescriptions && descriptionCandidate is not null && resolved.EncodedDescriptionUtf8 is { } descBytes)
         {
             var key = $"{hovered.DetailKind}:{hovered.ActionId}:{hovered.BaseActionId}:{playerContext.ClassJobId}:{playerContext.EffectiveLevel}";
-            var originalDescHeight = descriptionCandidate->Height;
+            var originalDescHeight = _swapper.MeasureCurrentWrappedHeight(descriptionCandidate);
             if (_swapper.SwapUtf8(
                     ActionDetailAddon,
                     descriptionCandidate,
@@ -616,9 +616,6 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
     private void ReapplyActionDetailLayoutIfReset()
     {
-        if (!_actionDetailReflow.HasActiveReflow)
-            return;
-
         var addon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
         _actionDetailReflow.ReapplyIfReset(addon, node => _swapper.HasIntactSwap(ActionDetailAddon, node));
     }

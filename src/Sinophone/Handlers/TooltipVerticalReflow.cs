@@ -19,6 +19,10 @@ internal sealed unsafe class TooltipVerticalReflow
     private readonly List<AppliedNodeLayout> _appliedLayoutScratch = [];
 
     private LayoutState? _state;
+    private nint _targetAddon;
+    private nint _targetDescNode;
+    private nint _targetExplicitContainer;
+    private int _targetScreenHeight;
 
     public bool HasActiveReflow => _state is not null;
 
@@ -43,20 +47,44 @@ internal sealed unsafe class TooltipVerticalReflow
     {
         _state = null;
         if (addon is null || addon->RootNode is null || descNode is null)
+        {
+            ClearTarget();
             return 0;
+        }
 
         var rootNode = addon->RootNode;
         var directContainer = explicitDescContainer is not null && explicitDescContainer != rootNode
             ? explicitDescContainer
             : descNode->ParentNode;
         if (directContainer is null || directContainer == rootNode)
+        {
+            ClearTarget();
             return 0;
+        }
 
         var topContainer = ResolveTopLevelContainer(rootNode, directContainer, out var descOffsetInTopContainer);
         if (topContainer is null)
+        {
+            ClearTarget();
             return 0;
+        }
+
+        _targetAddon = (nint)addon;
+        _targetDescNode = (nint)descNode;
+        _targetExplicitContainer = (nint)explicitDescContainer;
+        _targetScreenHeight = screenHeight;
 
         var descNodeYInTopContainer = descOffsetInTopContainer + descNode->Y;
+
+        var hasAnyVisibleFlag = false;
+        for (var child = rootNode->ChildNode; child is not null; child = child->NextSiblingNode)
+        {
+            if ((child->NodeFlags & NodeFlags.Visible) != 0)
+            {
+                hasAnyVisibleFlag = true;
+                break;
+            }
+        }
 
         _layoutChildren.Clear();
         _layoutChildAddresses.Clear();
@@ -65,11 +93,13 @@ internal sealed unsafe class TooltipVerticalReflow
         for (var child = rootNode->ChildNode; child is not null; child = child->NextSiblingNode)
         {
             _layoutChildAddresses.Add((nint)child);
+            var isVisible = !hasAnyVisibleFlag || (child->NodeFlags & NodeFlags.Visible) != 0;
             _layoutChildren.Add(new ActionDetailChildLayout(
                 child->NodeId,
                 child->Y,
                 child->Height,
-                child == topContainer));
+                child == topContainer,
+                isVisible));
         }
 
         if (_layoutChildren.Count == 0)
@@ -193,6 +223,7 @@ internal sealed unsafe class TooltipVerticalReflow
 
     public void Restore(AtkUnitBase* liveAddon, SwapIntactPredicate isSwapIntact)
     {
+        ClearTarget();
         if (_state is not { } state)
             return;
 
@@ -208,23 +239,112 @@ internal sealed unsafe class TooltipVerticalReflow
 
     public void ReapplyIfReset(AtkUnitBase* liveAddon, SwapIntactPredicate isSwapIntact)
     {
-        if (_state is not { } state)
-            return;
-
-        if (liveAddon is null || (nint)liveAddon != state.AddonAddress)
+        if (_state is { } state)
         {
-            _state = null;
+            if (liveAddon is null || (nint)liveAddon != state.AddonAddress)
+            {
+                Drop();
+                return;
+            }
+
+            var stateDescNode = (AtkTextNode*)state.DescNodeAddress;
+            if (!isSwapIntact(stateDescNode))
+                return;
+
+            SyncLayoutState(liveAddon, state, applyAdjusted: true);
+
+            var stateExplicitContainer = (AtkResNode*)_targetExplicitContainer;
+            if (HasOverlappingFooter(liveAddon, stateDescNode, stateExplicitContainer))
+                Apply(liveAddon, stateDescNode, stateDescNode->Height, stateDescNode->Height, _targetScreenHeight, stateExplicitContainer);
             return;
         }
 
-        if (!isSwapIntact((AtkTextNode*)state.DescNodeAddress))
+        if (_targetAddon == 0 || _targetDescNode == 0)
             return;
 
-        SyncLayoutState(liveAddon, state, applyAdjusted: true);
+        if (liveAddon is null || (nint)liveAddon != _targetAddon)
+        {
+            ClearTarget();
+            return;
+        }
+
+        var descNode = (AtkTextNode*)_targetDescNode;
+        if (!isSwapIntact(descNode))
+            return;
+
+        var explicitContainer = (AtkResNode*)_targetExplicitContainer;
+        if (!HasOverlappingFooter(liveAddon, descNode, explicitContainer))
+            return;
+
+        Apply(liveAddon, descNode, descNode->Height, descNode->Height, _targetScreenHeight, explicitContainer);
     }
 
     public void Drop()
-        => _state = null;
+    {
+        _state = null;
+        ClearTarget();
+    }
+
+    private void ClearTarget()
+    {
+        _targetAddon = 0;
+        _targetDescNode = 0;
+        _targetExplicitContainer = 0;
+        _targetScreenHeight = 0;
+    }
+
+    private static bool HasOverlappingFooter(
+        AtkUnitBase* addon,
+        AtkTextNode* descNode,
+        AtkResNode* explicitDescContainer)
+    {
+        if (addon is null || addon->RootNode is null || descNode is null)
+            return false;
+
+        var rootNode = addon->RootNode;
+        var directContainer = explicitDescContainer is not null && explicitDescContainer != rootNode
+            ? explicitDescContainer
+            : descNode->ParentNode;
+        if (directContainer is null || directContainer == rootNode)
+            return false;
+
+        var topContainer = ResolveTopLevelContainer(rootNode, directContainer, out var descOffsetInTopContainer);
+        if (topContainer is null)
+            return false;
+
+        var hasAnyVisibleFlag = false;
+        for (var child = rootNode->ChildNode; child is not null; child = child->NextSiblingNode)
+        {
+            if ((child->NodeFlags & NodeFlags.Visible) != 0)
+            {
+                hasAnyVisibleFlag = true;
+                break;
+            }
+        }
+
+        var descBottomInRoot = topContainer->Y + descOffsetInTopContainer + descNode->Y + descNode->Height;
+        var minFooterY = topContainer->Y + descOffsetInTopContainer + descNode->Y + ActionDetailLayoutPolicy.MinDescriptionHeight;
+        var requiredFooterY = descBottomInRoot + ActionDetailLayoutPolicy.MinFooterGap;
+        var rootHeight = rootNode->Height;
+
+        for (var child = rootNode->ChildNode; child is not null; child = child->NextSiblingNode)
+        {
+            if (child == topContainer)
+                continue;
+
+            var isVisible = !hasAnyVisibleFlag || (child->NodeFlags & NodeFlags.Visible) != 0;
+            if (!isVisible)
+                continue;
+
+            if (MathF.Abs(child->Y) <= 1f && Math.Abs((int)child->Height - rootHeight) <= 4)
+                continue;
+
+            if (child->Y > topContainer->Y && child->Y >= minFooterY && child->Y < requiredFooterY)
+                return true;
+        }
+
+        return false;
+    }
 
     private static AtkResNode* ResolveTopLevelContainer(
         AtkResNode* rootNode,
