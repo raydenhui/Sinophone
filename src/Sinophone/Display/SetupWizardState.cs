@@ -128,7 +128,7 @@ public sealed class SetupWizardState
 
     public bool NeedsGameRestart(bool isBuiltInFontAlreadyActive)
         => (FontInstalledDuringSetup && !isBuiltInFontAlreadyActive)
-           || SelectedPreset is ComponentPreset.FullChinese or ComponentPreset.StoryOnly;
+           || SelectedPreset != ComponentPreset.OverlayOnly;
 
     public void ApplyTo(Configuration config)
     {

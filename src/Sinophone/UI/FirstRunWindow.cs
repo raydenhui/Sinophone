@@ -665,7 +665,7 @@ public sealed class FirstRunWindow : Window
         var text = _text.Strings;
         return preset switch
         {
-            ComponentPreset.PluginSafe => (text.PresetPluginSafe, text.PresetPluginSafeHint, true, false),
+            ComponentPreset.PluginSafe => (text.PresetPluginSafe, text.PresetPluginSafeHint, true, true),
             ComponentPreset.FullChinese => (text.PresetFullChinese, text.PresetFullChineseHint, false, true),
             ComponentPreset.StoryOnly => (text.PresetStoryOnly, text.PresetStoryOnlyHint, false, true),
             _ => (text.PresetOverlayOnly, text.PresetOverlayOnlyHint, false, false),

@@ -9,15 +9,20 @@ public class NativeProtectionTests
     {
         Assert.Contains("WebURL", NativeProtection.DefaultSheets);
         Assert.Contains("TextCommandParam", NativeProtection.DefaultSheets);
+        Assert.Contains("World", NativeProtection.DefaultSheets);
 
         Assert.True(NativeProtection.Default.IsBlockedSheet("WebURL"));
         Assert.True(NativeProtection.Default.IsBlockedSheet("weburl"));
         Assert.True(NativeProtection.Default.BlocksSheet("TextCommandParam"));
         Assert.True(NativeProtection.Default.IsBlockedSheet("textcommandparam"));
+        Assert.True(NativeProtection.Default.IsBlockedSheet("World"));
+        Assert.True(NativeProtection.Default.IsBlockedSheet("world"));
         Assert.True(NativeProtection.Default.IsProtected("WebURL", 0));
         Assert.True(NativeProtection.Default.IsProtected("TextCommandParam", 5));
+        Assert.True(NativeProtection.Default.IsProtected("World", 0));
         Assert.True(NativeProtection.Default.HasProtectedColumns("WebURL"));
         Assert.True(NativeProtection.Default.HasProtectedColumns("TextCommandParam"));
+        Assert.True(NativeProtection.Default.HasProtectedColumns("World"));
 
         Assert.False(NativeProtection.Default.IsBlockedSheet("DefaultTalk"));
         Assert.False(NativeProtection.Default.IsBlockedSheet("CustomTalk"));

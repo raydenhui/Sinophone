@@ -102,10 +102,10 @@ public class SetupWizardStateTests
     }
 
     [Theory]
-    [InlineData(ComponentPreset.PluginSafe, false, false, false)]
+    [InlineData(ComponentPreset.PluginSafe, false, false, true)]
     [InlineData(ComponentPreset.OverlayOnly, false, false, false)]
     [InlineData(ComponentPreset.PluginSafe, true, false, true)]
-    [InlineData(ComponentPreset.PluginSafe, true, true, false)]
+    [InlineData(ComponentPreset.PluginSafe, true, true, true)]
     [InlineData(ComponentPreset.FullChinese, false, false, true)]
     [InlineData(ComponentPreset.StoryOnly, false, false, true)]
     public void NeedsGameRestart_ReflectsNewFontPackOrFullNativePages(
@@ -148,6 +148,7 @@ public class SetupWizardStateTests
         Assert.False(config.TalkSettings.ShowEnglish);
         Assert.False(config.QuestSettings.ShowEnglish);
         Assert.False(config.NameplateSettings.ShowEnglish);
+        Assert.False(config.InteractableSettings.ShowEnglish);
         Assert.False(config.ItemNameSettings.ShowEnglish);
         Assert.False(config.ActionSettings.ShowEnglish);
         Assert.False(config.StatusNameSettings.ShowEnglish);

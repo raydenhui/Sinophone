@@ -319,13 +319,19 @@ public class ConfigurationMigrationTests
         var changed = ConfigurationMigration.Migrate(config);
 
         Assert.True(changed);
-        Assert.Equal(7, config.Version);
+        Assert.Equal(8, config.Version);
         Assert.Equal(DisplayMode.NativePage, config.QuestDetailSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.OverworldActivitySettings.Mode);
         Assert.False(config.QuestSettings.ShowEnglish);
         Assert.Equal(DisplayMode.NativePage, config.DutyDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.AchievementSettings.Mode);
         Assert.False(config.DutySettings.ShowEnglish);
         Assert.Equal(DisplayMode.NativePage, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.CraftingLogSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.InteractableSettings.Mode);
+        Assert.False(config.InteractableSettings.ShowEnglish);
         Assert.Equal(DisplayMode.NativePage, config.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.MinionAndPetSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.StatusNameSettings.Mode);
         Assert.False(config.StatusNameSettings.ShowEnglish);
         Assert.Equal(DisplayMode.NativePage, config.StatusDescriptionSettings.Mode);
@@ -365,38 +371,165 @@ public class ConfigurationMigrationTests
     }
 
     [Fact]
-    public void Migrate_IsIdempotentOnV7AndPreservesCustomizedV7Settings()
+    public void Migrate_IsIdempotentOnV8AndPreservesCustomizedV8Settings()
+    {
+        var config = new Configuration
+        {
+            Version = 8,
+            Enabled = true,
+            NativeUiEnabled = true,
+            QuestSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            QuestDetailSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            OverworldActivitySettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            DutySettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            DutyDescriptionSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            AchievementSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            ItemDescriptionSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            ShopSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            CraftingLogSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            NameplateSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            InteractableSettings = new SurfacePreference { Mode = DisplayMode.InGameText, ShowEnglish = false },
+            MinionAndPetSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            CollectibleNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            ActionSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            ActionDescriptionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            StatusNameSettings = new SurfacePreference { Mode = DisplayMode.Off, ShowEnglish = false },
+            StatusDescriptionSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+            MapSettings = new SurfacePreference { Mode = DisplayMode.InGameText, ShowEnglish = true },
+            VoyageSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            MenuSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            GuideSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            SocialSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            HousingSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            PortraitSettings = new SurfacePreference { Mode = DisplayMode.Off },
+            GoldSaucerSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+        };
+
+        Assert.False(ConfigurationMigration.Migrate(config));
+        Assert.Equal(8, config.Version);
+        Assert.True(config.QuestSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.QuestDetailSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.OverworldActivitySettings.Mode);
+        Assert.True(config.DutySettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.DutyDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.AchievementSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.CraftingLogSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.InteractableSettings.Mode);
+        Assert.False(config.InteractableSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.Off, config.MinionAndPetSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.StatusNameSettings.Mode);
+        Assert.False(config.StatusNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.InGameText, config.StatusDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.VoyageSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.GuideSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.HousingSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.PortraitSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.GoldSaucerSettings.Mode);
+    }
+
+    [Fact]
+    public void MigrateToV8_SplitsAll11NewSurfacesLosslesslyAndPreservesNativeUiEnabled()
     {
         var config = new Configuration
         {
             Version = 7,
             Enabled = true,
             NativeUiEnabled = true,
-            QuestSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
-            QuestDetailSettings = new SurfacePreference { Mode = DisplayMode.Off },
-            DutySettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
-            DutyDescriptionSettings = new SurfacePreference { Mode = DisplayMode.Off },
-            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
-            ItemDescriptionSettings = new SurfacePreference { Mode = DisplayMode.Off },
-            NameplateSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
-            CollectibleNameSettings = new SurfacePreference { Mode = DisplayMode.Off },
-            ActionSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
-            ActionDescriptionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
-            StatusNameSettings = new SurfacePreference { Mode = DisplayMode.Off, ShowEnglish = false },
-            StatusDescriptionSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+            QuestDetailSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            NameplateSettings = new SurfacePreference { Mode = DisplayMode.InGameText, ShowEnglish = false },
+            CollectibleNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            MenuSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            ItemDescriptionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            MapSettings = new SurfacePreference { Mode = DisplayMode.InGameText, ShowEnglish = true },
+            DutyDescriptionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            SocialSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
         };
 
-        Assert.False(ConfigurationMigration.Migrate(config));
-        Assert.Equal(7, config.Version);
-        Assert.True(config.QuestSettings.ShowEnglish);
-        Assert.Equal(DisplayMode.Off, config.QuestDetailSettings.Mode);
-        Assert.True(config.DutySettings.ShowEnglish);
-        Assert.Equal(DisplayMode.Off, config.DutyDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.CollectibleNameSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.StatusNameSettings.Mode);
-        Assert.False(config.StatusNameSettings.ShowEnglish);
-        Assert.Equal(DisplayMode.InGameText, config.StatusDescriptionSettings.Mode);
+        Assert.True(ConfigurationMigration.Migrate(config));
+        Assert.Equal(8, config.Version);
+        Assert.True(config.NativeUiEnabled);
+
+        Assert.Equal(DisplayMode.NativePage, config.OverworldActivitySettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.InteractableSettings.Mode);
+        Assert.False(config.InteractableSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.NativePage, config.MinionAndPetSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.ShopSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.GuideSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.CraftingLogSettings.Mode);
+        // Voyages is page-only, so MapSettings=InGameText drops Voyages to Off.
+        Assert.Equal(DisplayMode.Off, config.VoyageSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.AchievementSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.HousingSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.PortraitSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.GoldSaucerSettings.Mode);
+    }
+
+    [Theory]
+    [InlineData(DisplayMode.NativePage, true, DisplayMode.NativePage)]
+    [InlineData(DisplayMode.NativePage, false, DisplayMode.NativePage)]
+    [InlineData(DisplayMode.Auto, true, DisplayMode.NativePage)]
+    [InlineData(DisplayMode.Auto, false, DisplayMode.Off)]
+    [InlineData(DisplayMode.InGameText, true, DisplayMode.Off)]
+    [InlineData(DisplayMode.Overlay, true, DisplayMode.Off)]
+    [InlineData(DisplayMode.Off, true, DisplayMode.Off)]
+    public void MigrateToV8_MapsPageOnlyChildrenWithPageOrOffAndKeepsInteractablesMode(
+        DisplayMode parentMode,
+        bool nativeUiEnabled,
+        DisplayMode expectedPageOnlyChild)
+    {
+        var config = new Configuration
+        {
+            Version = 7,
+            NativeUiEnabled = nativeUiEnabled,
+            QuestDetailSettings = new SurfacePreference { Mode = parentMode },
+            NameplateSettings = new SurfacePreference { Mode = parentMode, ShowEnglish = true },
+            CollectibleNameSettings = new SurfacePreference { Mode = parentMode },
+            MenuSettings = new SurfacePreference { Mode = parentMode },
+            ItemDescriptionSettings = new SurfacePreference { Mode = parentMode },
+            MapSettings = new SurfacePreference { Mode = parentMode },
+            DutyDescriptionSettings = new SurfacePreference { Mode = parentMode },
+            SocialSettings = new SurfacePreference { Mode = parentMode },
+        };
+
+        ConfigurationMigration.MigrateToV8(config);
+
+        Assert.Equal(8, config.Version);
+        Assert.Equal(nativeUiEnabled, config.NativeUiEnabled);
+        Assert.Equal(expectedPageOnlyChild, config.OverworldActivitySettings.Mode);
+        Assert.Equal(parentMode, config.InteractableSettings.Mode);
+        Assert.True(config.InteractableSettings.ShowEnglish);
+        Assert.Equal(expectedPageOnlyChild, config.MinionAndPetSettings.Mode);
+        Assert.Equal(expectedPageOnlyChild, config.ShopSettings.Mode);
+        Assert.Equal(expectedPageOnlyChild, config.GuideSettings.Mode);
+        Assert.Equal(expectedPageOnlyChild, config.CraftingLogSettings.Mode);
+        Assert.Equal(expectedPageOnlyChild, config.VoyageSettings.Mode);
+        Assert.Equal(expectedPageOnlyChild, config.AchievementSettings.Mode);
+        Assert.Equal(expectedPageOnlyChild, config.HousingSettings.Mode);
+        Assert.Equal(expectedPageOnlyChild, config.PortraitSettings.Mode);
+        Assert.Equal(expectedPageOnlyChild, config.GoldSaucerSettings.Mode);
+    }
+
+    [Fact]
+    public void Migrate_V7StoryOnlyAndOverlayOnly_PreserveDetectedPresetThroughV8()
+    {
+        var storyOnly = new Configuration { Version = 7 };
+        ComponentPresets.Apply(storyOnly, ComponentPreset.StoryOnly);
+        storyOnly.OverworldActivitySettings.Mode = DisplayMode.Off;
+
+        Assert.True(ConfigurationMigration.Migrate(storyOnly));
+        Assert.Equal(8, storyOnly.Version);
+        Assert.Equal(DisplayMode.NativePage, storyOnly.OverworldActivitySettings.Mode);
+        Assert.Equal(ComponentPreset.StoryOnly, ComponentPresets.DetectActivePreset(storyOnly));
+
+        var overlayOnly = new Configuration { Version = 7 };
+        ComponentPresets.Apply(overlayOnly, ComponentPreset.OverlayOnly);
+
+        Assert.True(ConfigurationMigration.Migrate(overlayOnly));
+        Assert.Equal(8, overlayOnly.Version);
+        Assert.Equal(ComponentPreset.OverlayOnly, ComponentPresets.DetectActivePreset(overlayOnly));
     }
 
     [Fact]
@@ -432,19 +565,31 @@ public class ConfigurationMigrationTests
         Assert.NotNull(config);
 
         Assert.True(ConfigurationMigration.Migrate(config!));
-        Assert.Equal(7, config!.Version);
+        Assert.Equal(8, config!.Version);
 
         // v6 must detect FullChinese on the 16 v5 surfaces and keep TalkSettings.ShowEnglish false.
         Assert.False(config.TalkSettings.ShowEnglish);
 
-        // v7 populates all 6 new surfaces cleanly so the upgraded config still matches FullChinese.
+        // v7 and v8 populate all new surfaces cleanly so the upgraded config still matches FullChinese.
         Assert.Equal(DisplayMode.NativePage, config.QuestDetailSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.OverworldActivitySettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.InteractableSettings.Mode);
+        Assert.False(config.InteractableSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.NativePage, config.MinionAndPetSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.CollectibleNameSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.ShopSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.CraftingLogSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.StatusNameSettings.Mode);
         Assert.False(config.StatusNameSettings.ShowEnglish);
         Assert.Equal(DisplayMode.NativePage, config.StatusDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.VoyageSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.GuideSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.DutyDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.AchievementSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.HousingSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.PortraitSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.GoldSaucerSettings.Mode);
         Assert.False(config.QuestSettings.ShowEnglish);
         Assert.False(config.DutySettings.ShowEnglish);
         Assert.Equal(ComponentPreset.FullChinese, ComponentPresets.DetectActivePreset(config));
@@ -479,18 +624,30 @@ public class ConfigurationMigrationTests
 
         var pluginSafe = JsonConvert.DeserializeObject<Configuration>(v5PluginSafeJson)!;
         Assert.True(ConfigurationMigration.Migrate(pluginSafe));
-        Assert.Equal(7, pluginSafe.Version);
+        Assert.Equal(8, pluginSafe.Version);
+        Assert.False(pluginSafe.NativeUiEnabled);
         Assert.True(pluginSafe.TalkSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.InGameText, pluginSafe.InteractableSettings.Mode);
+        Assert.True(pluginSafe.InteractableSettings.ShowEnglish);
         Assert.Equal(DisplayMode.InGameText, pluginSafe.StatusNameSettings.Mode);
         Assert.True(pluginSafe.StatusNameSettings.ShowEnglish);
         Assert.Equal(DisplayMode.InGameText, pluginSafe.StatusDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.Off, pluginSafe.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.ShopSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.CraftingLogSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.MinionAndPetSettings.Mode);
         Assert.Equal(DisplayMode.Off, pluginSafe.CollectibleNameSettings.Mode);
         Assert.Equal(DisplayMode.Off, pluginSafe.QuestDetailSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.OverworldActivitySettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.VoyageSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.GuideSettings.Mode);
         Assert.Equal(DisplayMode.Off, pluginSafe.DutyDescriptionSettings.Mode);
-        Assert.Equal(ComponentPreset.PluginSafe, ComponentPresets.DetectActivePreset(pluginSafe));
+        Assert.Equal(DisplayMode.Off, pluginSafe.AchievementSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.HousingSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.PortraitSettings.Mode);
+        Assert.Equal(DisplayMode.Off, pluginSafe.GoldSaucerSettings.Mode);
 
-        // v4 runs v5 -> v6 -> v7 in one Migrate call.
+        // v4 runs v5 -> v6 -> v7 -> v8 in one Migrate call.
         var v4 = JsonConvert.DeserializeObject<Configuration>("""
             {
               "Version": 4,
@@ -502,9 +659,12 @@ public class ConfigurationMigrationTests
             }
             """)!;
         Assert.True(ConfigurationMigration.Migrate(v4));
-        Assert.Equal(7, v4.Version);
+        Assert.Equal(8, v4.Version);
         Assert.Equal(DisplayMode.NativePage, v4.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, v4.CraftingLogSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, v4.InteractableSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, v4.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, v4.MinionAndPetSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, v4.StatusNameSettings.Mode);
         Assert.False(v4.StatusNameSettings.ShowEnglish);
         Assert.Equal(DisplayMode.NativePage, v4.StatusDescriptionSettings.Mode);

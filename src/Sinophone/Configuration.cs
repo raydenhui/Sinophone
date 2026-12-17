@@ -35,7 +35,7 @@ public enum InterfaceLanguage
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -135,13 +135,35 @@ public sealed class Configuration : IPluginConfiguration
 
     public SurfacePreference QuestDetailSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
+    public SurfacePreference OverworldActivitySettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference InteractableSettings { get; set; } = new() { Mode = DisplayMode.Off, ShowEnglish = true };
+
+    public SurfacePreference MinionAndPetSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference ShopSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference CraftingLogSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference VoyageSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference GuideSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
     public SurfacePreference DutySettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference DutyDescriptionSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
+    public SurfacePreference AchievementSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
     public SurfacePreference ChatLogSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference SocialSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference HousingSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference PortraitSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference GoldSaucerSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference OtherSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
@@ -204,10 +226,21 @@ public sealed class Configuration : IPluginConfiguration
         MenuSettings ??= new() { Mode = DisplayMode.Off };
         QuestSettings ??= new() { Mode = DisplayMode.Off };
         QuestDetailSettings ??= new() { Mode = DisplayMode.Off };
+        OverworldActivitySettings ??= new() { Mode = DisplayMode.Off };
+        InteractableSettings ??= new() { Mode = DisplayMode.Off, ShowEnglish = true };
+        MinionAndPetSettings ??= new() { Mode = DisplayMode.Off };
+        ShopSettings ??= new() { Mode = DisplayMode.Off };
+        CraftingLogSettings ??= new() { Mode = DisplayMode.Off };
+        VoyageSettings ??= new() { Mode = DisplayMode.Off };
+        GuideSettings ??= new() { Mode = DisplayMode.Off };
         DutySettings ??= new() { Mode = DisplayMode.Off };
         DutyDescriptionSettings ??= new() { Mode = DisplayMode.Off };
+        AchievementSettings ??= new() { Mode = DisplayMode.Off };
         ChatLogSettings ??= new() { Mode = DisplayMode.Off };
         SocialSettings ??= new() { Mode = DisplayMode.Off };
+        HousingSettings ??= new() { Mode = DisplayMode.Off };
+        PortraitSettings ??= new() { Mode = DisplayMode.Off };
+        GoldSaucerSettings ??= new() { Mode = DisplayMode.Off };
         OtherSettings ??= new() { Mode = DisplayMode.Off };
     }
 
@@ -222,20 +255,31 @@ public sealed class Configuration : IPluginConfiguration
             TranslationSurface.ChatBubbles => ChatBubblesSettings,
             TranslationSurface.Quests => QuestSettings,
             TranslationSurface.QuestDetails => QuestDetailSettings,
+            TranslationSurface.OverworldActivities => OverworldActivitySettings,
             TranslationSurface.Nameplates => NameplateSettings,
+            TranslationSurface.Interactables => InteractableSettings,
+            TranslationSurface.MinionsAndPets => MinionAndPetSettings,
             TranslationSurface.CollectibleNames => CollectibleNameSettings,
             TranslationSurface.Items => ItemNameSettings,
             TranslationSurface.ItemDescriptions => ItemDescriptionSettings,
+            TranslationSurface.Shops => ShopSettings,
+            TranslationSurface.CraftingLogs => CraftingLogSettings,
             TranslationSurface.Actions => ActionSettings,
             TranslationSurface.ActionDescriptions => ActionDescriptionSettings,
             TranslationSurface.StatusNames => StatusNameSettings,
             TranslationSurface.StatusDescriptions => StatusDescriptionSettings,
             TranslationSurface.Map => MapSettings,
+            TranslationSurface.Voyages => VoyageSettings,
             TranslationSurface.Menus => MenuSettings,
+            TranslationSurface.Guides => GuideSettings,
             TranslationSurface.Duties => DutySettings,
             TranslationSurface.DutyDescriptions => DutyDescriptionSettings,
+            TranslationSurface.Achievements => AchievementSettings,
             TranslationSurface.ChatLog => ChatLogSettings,
             TranslationSurface.Social => SocialSettings,
+            TranslationSurface.Housing => HousingSettings,
+            TranslationSurface.Portraits => PortraitSettings,
+            TranslationSurface.GoldSaucer => GoldSaucerSettings,
             TranslationSurface.Others => OtherSettings,
             _ => throw new ArgumentOutOfRangeException(nameof(surface), surface, null),
         };

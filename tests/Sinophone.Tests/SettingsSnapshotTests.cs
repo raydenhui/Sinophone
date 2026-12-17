@@ -86,6 +86,18 @@ public class SettingsSnapshotTests
     }
 
     [Fact]
+    public void Diff_ReportsTargetRefreshForInteractablesModeAndShowEnglish()
+    {
+        var modeChanges = Change(configuration => configuration.InteractableSettings.Mode = DisplayMode.InGameText);
+        Assert.True(modeChanges.TargetRefresh);
+        Assert.False(modeChanges.TargetNameEnglishChanged);
+
+        var englishChanges = Change(configuration => configuration.InteractableSettings.ShowEnglish = false);
+        Assert.True(englishChanges.TargetRefresh);
+        Assert.True(englishChanges.TargetNameEnglishChanged);
+    }
+
+    [Fact]
     public void Diff_ReportsTheEnglishTargetNameChange()
     {
         var changes = Change(configuration => configuration.NameplateSettings.ShowEnglish = false);
@@ -446,22 +458,33 @@ public class SettingsSnapshotPageTests
     }
 
     [Fact]
-    public void Capture_StoresAll22SurfacesAndDetectsPageTransitionsOnNewSurfaces()
+    public void Capture_StoresAll33SurfacesAndDetectsPageTransitionsOnNewSurfaces()
     {
         var configuration = new Configuration { NativeUiEnabled = true };
         var captured = SettingsSnapshot.Capture(configuration);
 
-        Assert.Equal(22, captured.Surfaces.Length);
+        Assert.Equal(33, captured.Surfaces.Length);
         Assert.Equal(SurfaceRegistry.All.Count, captured.Surfaces.Length);
 
         foreach (var surface in new[]
         {
             TranslationSurface.QuestDetails,
+            TranslationSurface.OverworldActivities,
+            TranslationSurface.Interactables,
+            TranslationSurface.MinionsAndPets,
             TranslationSurface.CollectibleNames,
             TranslationSurface.ItemDescriptions,
+            TranslationSurface.Shops,
+            TranslationSurface.CraftingLogs,
             TranslationSurface.StatusNames,
             TranslationSurface.StatusDescriptions,
+            TranslationSurface.Voyages,
+            TranslationSurface.Guides,
             TranslationSurface.DutyDescriptions,
+            TranslationSurface.Achievements,
+            TranslationSurface.Housing,
+            TranslationSurface.Portraits,
+            TranslationSurface.GoldSaucer,
         })
         {
             var cfg = new Configuration { NativeUiEnabled = true };
@@ -495,6 +518,7 @@ public class SettingsSnapshotPageTests
     [Theory]
     [InlineData(TranslationSurface.Quests)]
     [InlineData(TranslationSurface.Nameplates)]
+    [InlineData(TranslationSurface.Interactables)]
     [InlineData(TranslationSurface.Items)]
     [InlineData(TranslationSurface.Actions)]
     [InlineData(TranslationSurface.StatusNames)]

@@ -26,19 +26,41 @@ public class ComponentPresetsTests
     }
 
     [Fact]
-    public void Apply_PluginSafe_UsesCompatibleNativeWhereSupported_AndOffOtherwise()
+    public void Apply_PluginSafe_UsesHybridInGameTextAndSafeNativePages_AndLeavesSensitivePageOnlyOff()
     {
-        var config = new Configuration { NativeUiEnabled = true, PageAllSheets = true };
+        var config = new Configuration { NativeUiEnabled = false, PageAllSheets = true, PageSensitiveSheets = true };
 
         ComponentPresets.Apply(config, ComponentPreset.PluginSafe);
 
-        Assert.False(config.NativeUiEnabled);
+        Assert.True(config.NativeUiEnabled);
+        Assert.Equal(StoryPagePolicy.None, config.StoryPages);
+        Assert.False(config.PageSensitiveSheets);
         Assert.False(config.PageAllSheets);
+
+        var inGameCount = 0;
+        var nativePageCount = 0;
+        var offCount = 0;
         foreach (var descriptor in SurfaceRegistry.All)
         {
-            var expected = descriptor.SupportsInGameText ? DisplayMode.InGameText : DisplayMode.Off;
-            Assert.Equal(expected, config.SurfaceSettingsFor(descriptor.Surface).Mode);
+            var expected = descriptor.SupportsInGameText
+                ? DisplayMode.InGameText
+                : !descriptor.IsCompatibilitySensitive && descriptor.SupportsPage
+                    ? DisplayMode.NativePage
+                    : DisplayMode.Off;
+            var actual = config.SurfaceSettingsFor(descriptor.Surface).Mode;
+            Assert.Equal(expected, actual);
+
+            if (actual == DisplayMode.InGameText)
+                inGameCount++;
+            else if (actual == DisplayMode.NativePage)
+                nativePageCount++;
+            else
+                offCount++;
         }
+
+        Assert.Equal(13, inGameCount);
+        Assert.Equal(13, nativePageCount);
+        Assert.Equal(7, offCount);
     }
 
     [Fact]
@@ -208,7 +230,10 @@ public class ComponentPresetsTests
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText, DisplayMode.Overlay], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Items));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Actions));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Statuses));
+        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Map));
+        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Menus));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Duties));
+        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Social));
         Assert.Equal([DisplayMode.Off], ComponentPresets.AvailableModesForGroup(SurfaceGroup.None));
     }
 
@@ -226,6 +251,7 @@ public class ComponentPresetsTests
         // Uniform NativePage
         config.QuestSettings.Mode = DisplayMode.NativePage;
         config.QuestDetailSettings.Mode = DisplayMode.NativePage;
+        config.OverworldActivitySettings.Mode = DisplayMode.NativePage;
         Assert.Equal(DisplayMode.NativePage, ComponentPresets.GetGroupMode(config, SurfaceGroup.Quests));
 
         // Mixed
@@ -261,28 +287,36 @@ public class ComponentPresetsTests
         ComponentPresets.SetGroupMode(config, SurfaceGroup.None, DisplayMode.NativePage);
         Assert.False(config.NativeUiEnabled);
 
-        // NativePage enables NativeUiEnabled and sets both children.
+        // NativePage enables NativeUiEnabled and sets all children.
         ComponentPresets.SetGroupMode(config, SurfaceGroup.Items, DisplayMode.NativePage);
         Assert.True(config.NativeUiEnabled);
         Assert.Equal(DisplayMode.NativePage, config.ItemNameSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.ShopSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.CraftingLogSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, ComponentPresets.GetGroupMode(config, SurfaceGroup.Items));
 
-        // Asymmetric fallback: Items -> InGameText keeps Items in InGameText and drops page-only ItemDescriptions to Off (Mixed).
+        // Asymmetric fallback: Items -> InGameText keeps Items in InGameText and drops page-only children to Off (Mixed).
         ComponentPresets.SetGroupMode(config, SurfaceGroup.Items, DisplayMode.InGameText);
         Assert.Equal(DisplayMode.InGameText, config.ItemNameSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.ShopSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.CraftingLogSettings.Mode);
         Assert.Null(ComponentPresets.GetGroupMode(config, SurfaceGroup.Items));
 
-        // Asymmetric fallback: Items -> Overlay keeps Items in Overlay and drops ItemDescriptions to Off (Mixed).
+        // Asymmetric fallback: Items -> Overlay keeps Items in Overlay and drops page-only children to Off (Mixed).
         ComponentPresets.SetGroupMode(config, SurfaceGroup.Items, DisplayMode.Overlay);
         Assert.Equal(DisplayMode.Overlay, config.ItemNameSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.ShopSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.CraftingLogSettings.Mode);
         Assert.Null(ComponentPresets.GetGroupMode(config, SurfaceGroup.Items));
 
-        // Asymmetric fallback: Names -> InGameText sets Nameplates=InGameText, CollectibleNames=Off.
+        // Asymmetric fallback: Names -> InGameText sets Nameplates & Interactables to InGameText, page-only children to Off.
         ComponentPresets.SetGroupMode(config, SurfaceGroup.Names, DisplayMode.InGameText);
         Assert.Equal(DisplayMode.InGameText, config.NameplateSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.InteractableSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.MinionAndPetSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.CollectibleNameSettings.Mode);
         Assert.Null(ComponentPresets.GetGroupMode(config, SurfaceGroup.Names));
 
@@ -302,9 +336,23 @@ public class ComponentPresetsTests
     [Fact]
     public void GroupShowEnglishHelpers_RespectCapabilitiesActiveModesAndOnlyToggleApplicableChildren()
     {
-        // Every registered group has a ShowEnglish-capable name child; None does not.
+        // Seven groups have ShowEnglish-capable name children; Menus, Social, and None do not.
+        SurfaceGroup[] expectedShowEnglishGroups =
+        [
+            SurfaceGroup.Quests,
+            SurfaceGroup.Names,
+            SurfaceGroup.Items,
+            SurfaceGroup.Actions,
+            SurfaceGroup.Statuses,
+            SurfaceGroup.Map,
+            SurfaceGroup.Duties,
+        ];
         foreach (var group in SurfaceRegistry.Groups)
-            Assert.True(ComponentPresets.GroupSupportsShowEnglish(group.Group));
+        {
+            Assert.Equal(
+                expectedShowEnglishGroups.Contains(group.Group),
+                ComponentPresets.GroupSupportsShowEnglish(group.Group));
+        }
         Assert.False(ComponentPresets.GroupSupportsShowEnglish(SurfaceGroup.None));
 
         var config = new Configuration { Enabled = true, NativeUiEnabled = true, PageAllSheets = false };

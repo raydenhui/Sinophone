@@ -31,12 +31,14 @@ public sealed class NativeProtection
 
     /// <summary>
     /// Sheets blocked from native-page replacement. CN raw pages replace global sqex.to URLs in
-    /// <c>WebURL</c> and English slash subcommands in <c>TextCommandParam</c>.
+    /// <c>WebURL</c>, English slash subcommands in <c>TextCommandParam</c>, and server names in
+    /// <c>World</c> (matched by Honorific on <c>CharacterInspect</c>).
     /// </summary>
     public static IReadOnlyList<string> DefaultSheets { get; } =
     [
         "WebURL",
         "TextCommandParam",
+        "World",
     ];
 
     /// <summary>

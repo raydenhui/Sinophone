@@ -551,7 +551,7 @@ public sealed class NativePageService : IDisposable
                 availableSheets.Add(name);
         }
 
-        var rules = NativeUiPolicy.ExpandScripts(_configuration, baseRules, availableSheets);
+        var rules = NativeUiPolicy.ExpandDynamicSheets(_configuration, baseRules, availableSheets);
 
         var poolIndex = pool.LoadIndex(FormatVersion);
         var indexDirty = false;
@@ -982,11 +982,21 @@ public sealed class NativePageService : IDisposable
 
         if (component == NativeComponent.QuestDetails)
         {
-            return IsSheetServedAndChanged("Leve", servedSheets, completeSheets, changedSheets)
+            return IsSheetServedAndChanged("ScenarioTreeTips", servedSheets, completeSheets, changedSheets)
                    || servedSheets.Any(sheet =>
                        completeSheets.Contains(sheet)
                        && changedSheets.Contains(sheet)
                        && sheet.StartsWith("quest/", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (component == NativeComponent.OverworldActivities)
+        {
+            return IsSheetServedAndChanged("Leve", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.MinionsAndPets)
+        {
+            return IsSheetServedAndChanged("Pet", servedSheets, completeSheets, changedSheets);
         }
 
         if (component == NativeComponent.CollectibleNames)
@@ -1000,10 +1010,52 @@ public sealed class NativePageService : IDisposable
                    && IsSheetRuleActiveForComponent("Item", NativeComponent.ItemDescriptions, configuration, rules);
         }
 
+        if (component == NativeComponent.Shops)
+        {
+            return IsSheetServedAndChanged("SpecialShop", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("TopicSelect", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.CraftingLogs)
+        {
+            return IsSheetServedAndChanged("NotebookDivision", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("SecretRecipeBook", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.Voyages)
+        {
+            return IsSheetServedAndChanged("SubmarineExploration", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("AirshipExplorationPoint", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.Guides)
+        {
+            return IsSheetServedAndChanged("Description", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("GuideTitle", servedSheets, completeSheets, changedSheets);
+        }
+
         if (component == NativeComponent.DutyDescriptions)
         {
-            return IsSheetServedAndChanged("Achievement", servedSheets, completeSheets, changedSheets)
-                   && IsSheetRuleActiveForComponent("Achievement", NativeComponent.DutyDescriptions, configuration, rules);
+            return IsSheetServedAndChanged("ContentsNote", servedSheets, completeSheets, changedSheets)
+                   && IsSheetRuleActiveForComponent("ContentsNote", NativeComponent.DutyDescriptions, configuration, rules);
+        }
+
+        if (component == NativeComponent.Housing)
+        {
+            return IsSheetServedAndChanged("MJIText", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("HousingPreset", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.Portraits)
+        {
+            return IsSheetServedAndChanged("CharaCardBase", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("GroupPoseStamp", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.GoldSaucer)
+        {
+            return IsSheetServedAndChanged("TripleTriadRule", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("RacingChocoboName", servedSheets, completeSheets, changedSheets);
         }
 
         return false;
@@ -1204,8 +1256,12 @@ public sealed class NativePageService : IDisposable
             }
             else
             {
-                if (!othersEnabled || NativeUiPolicy.RuleFor(name) is not null)
+                if (!othersEnabled
+                    || NativeUiPolicy.RuleFor(name) is not null
+                    || NativeUiPolicy.ClassifyDynamicSheet(name) is not null)
+                {
                     continue;
+                }
 
                 owners = [NativeComponent.Others];
                 rowFilter = ScriptRowFilter.All;

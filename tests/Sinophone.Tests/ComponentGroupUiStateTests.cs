@@ -162,19 +162,33 @@ public class ComponentGroupUiStateTests
         Assert.True(state.IsExpanded(SurfaceGroup.Actions, config));
         Assert.False(state.IsExpanded(SurfaceGroup.Statuses, config));
 
-        // Apply PluginSafe:
-        // - Quests, Duties: all Off -> must collapse (even though Quests was expanded).
-        // - Names (Nameplates=InGameText, CollectibleNames=Off), Items (Items=InGameText, ItemDescriptions=Off): Mixed -> must expand.
+        // Apply Hybrid PluginSafe:
+        // - Quests (Quests=Off, QuestDetails/OverworldActivities=NativePage): Mixed -> must expand.
+        // - Names (Nameplates/Interactables=InGameText, MinionsAndPets=Off, CollectibleNames=NativePage): Mixed -> must expand.
+        // - Items (Items=InGameText, ItemDescriptions/CraftingLogs=NativePage, Shops=Off): Mixed -> must expand.
+        // - Map (Map=InGameText, Voyages=NativePage), Menus (Menus=Off, Guides=NativePage), Duties (Duties=Off, DutyDescriptions/Achievements=NativePage): Mixed -> must expand.
         // - Actions, Statuses: uniform InGameText -> must preserve prior state (Actions stays expanded, Statuses stays collapsed).
+        // - Social: uniform NativePage -> stays collapsed (was previously collapsed).
         ComponentPresets.Apply(config, ComponentPreset.PluginSafe);
         state.OnBulkChange(config);
 
-        Assert.False(state.IsExpanded(SurfaceGroup.Quests, config));
-        Assert.False(state.IsExpanded(SurfaceGroup.Duties, config));
+        Assert.True(state.IsExpanded(SurfaceGroup.Quests, config));
+        Assert.True(state.IsExpanded(SurfaceGroup.Duties, config));
         Assert.True(state.IsExpanded(SurfaceGroup.Names, config));
         Assert.True(state.IsExpanded(SurfaceGroup.Items, config));
+        Assert.True(state.IsExpanded(SurfaceGroup.Map, config));
+        Assert.True(state.IsExpanded(SurfaceGroup.Menus, config));
         Assert.True(state.IsExpanded(SurfaceGroup.Actions, config));
         Assert.False(state.IsExpanded(SurfaceGroup.Statuses, config));
+        Assert.False(state.IsExpanded(SurfaceGroup.Social, config));
+
+        // Apply OverlayOnly: every group except Items (Items=Overlay, others=Off) becomes all-Off and collapses.
+        ComponentPresets.Apply(config, ComponentPreset.OverlayOnly);
+        state.OnBulkChange(config);
+        Assert.False(state.IsExpanded(SurfaceGroup.Quests, config));
+        Assert.False(state.IsExpanded(SurfaceGroup.Duties, config));
+        Assert.False(state.IsExpanded(SurfaceGroup.Actions, config));
+        Assert.True(state.IsExpanded(SurfaceGroup.Items, config));
 
         // Unseen uniform-enabled group defaults to collapsed on OnBulkChange.
         var unseen = new ComponentGroupUiState();
