@@ -3,7 +3,7 @@
 What this project has learned about the game's UI structures. Read this before researching a new
 surface, so you do not repeat a dead end or pick a method that already failed.
 
-**Last checked:** 2026-11-27, against FFXIVClientStructs 7.57.0.9414, as shipped with the Dalamud
+**Last checked:** 2026-12-17, against FFXIVClientStructs 7.58.1.9524, as shipped with the Dalamud
 distribution pulled by `Dalamud.NET.SDK/15.0.0`. A game patch moves fields and vtable slots. When a
 claim here does not match the installed assembly, the assembly wins; update this file.
 
@@ -85,9 +85,9 @@ Notes:
 | `INamePlateGui.OnNamePlateUpdate` | Native nameplates, before the plate is baked | `Handlers/NamePlateNameWriter.cs` |
 | `INamePlateGui.RequestRedraw` | Apply or drop names at once | same |
 | `IChatGui.ChatMessage` | Put English back into the Story tab | `Handlers/ChatLogRestorer.cs` |
-| `IGameGui.HoveredItemChanged` | Item tooltip name | `Handlers/ItemNameHandler.cs` |
+| `IGameGui.HoveredItemChanged` | Item tooltip name and description (`ItemDetail`) | `Handlers/ItemNameHandler.cs` |
 | `IGameGui.HoveredActionChanged` | Action/Trait/MainCommand tooltip (`ActionDetail`) | `Handlers/ActionStatusHandler.cs` |
-| `IAddonLifecycle` (`ActionDetail`, `Tooltip`, `ActionMenu`, `AreaMap`, `_LocationTitle*`, `_DTR`, `Teleport`) | Plugin-safe compatible native draw swaps | `Handlers/DrawNodeSwapper.cs`, `ActionStatusHandler.cs`, `PlaceNameHandler.cs` |
+| `IAddonLifecycle` (`ItemDetail`, `MiragePrismPrismItemDetail`, `ActionDetail`, `Tooltip`, `ActionMenu`, `AreaMap`, `_LocationTitle*`, `_DTR`, `Teleport`) | Plugin-safe compatible native draw swaps | `Handlers/DrawNodeSwapper.cs`, `ItemNameHandler.cs`, `ActionStatusHandler.cs`, `PlaceNameHandler.cs` |
 | `ITargetManager.Target` | Link the Talk line to the NPC's event handler | `Handlers/TalkEventReader.cs` |
 | `IGameGui.GetAddonByName<AtkUnitBase>(name, 1)` | Reach an addon outside a lifecycle event | several |
 | `RaptureAtkModule.Instance()->ShowTextGimmickHint` | Live native FFXIV Chinese font check window (`_TextGimmickHint`) during setup and settings | `UI/NativeFontCheckPreview.cs` |
@@ -160,14 +160,29 @@ mean its fields are named or stable; check the assembly before relying on a fiel
 - Do not write a text node for a line with no translation; remember it so it is not retried every
   frame.
 
-### 4.4 `ItemDetail` — the item tooltip
+### 4.4 `ItemDetail` and `MiragePrismPrismItemDetail` — item tooltips
 
 - Addon name: `ItemDetail`. Struct: `AddonItemDetail` (Used).
-- Name node: `AddonItemDetail.ItemNameText` (Used). A missing node falls back to the overlay.
+- Typed fields used (no magic ULD node ids):
+  - `AddonItemDetail.ItemNameText` (`0x3B8`) — item name (falls back to overlay if missing).
+  - `AddonItemDetail.DescriptionGroup` (`0x428`) and `AddonItemDetail.DescriptionText` (`0x430`) —
+    item description container and text node. Never touch `ShopSellingPriceText` or nodes appended
+    by third-party tooltip plugins.
+  - Vertical reflow uses shared `TooltipVerticalReflow` (backed by `ActionDetailLayoutPolicy`) to
+    grow/shrink `DescriptionGroup`, shift inner siblings (such as `CrafterNameText`) and lower root
+    groups (`ShopSellingPriceGroup`, `EffectsGroup`, `BonusesGroup`, `CraftingAndRepairsGroup`,
+    `MateriaGroup`, `ControlHints`), resize full-height frames, and clamp `addon->Y` inside screen
+    bounds.
+- Glamour Dresser tooltip: addon name `MiragePrismPrismItemDetail`. There is **no**
+  `AddonMiragePrismPrismItemDetail` struct in FFXIVClientStructs 7.58.1.9524; never cast it to
+  `AddonItemDetail*`. Read the item id from `AgentMiragePrismPrismItemDetail.Instance()->ItemId`
+  (`0x54`) and locate the title and description nodes dynamically via `DrawNodeSwapper.CollectTextNodes`
+  matched against English `Item.Name` (preserving HQ `\uE03C` / collectible `\uE03D` suffixes) and
+  `Item.Description`.
 - Hovered item id: `IGameGui.HoveredItemChanged`. Raw id offsets (Used):
-  - `>= 2,000,000` is an event item, which lives in `EventItem`, not `Item` (no lookup today).
-  - `>= 1,000,000` is a high-quality item; subtract the offset.
-  - `>= 500,000` is a collectible item; subtract the offset.
+  - `>= 2,000,000` is an event item (`EventItem` for name, `EventItemHelp` col 0 for description).
+  - `>= 1,000,000` is a high-quality item; subtract the offset (`Item` col 2 for description).
+  - `>= 500,000` is a collectible item; subtract the offset (`Item` col 2 for description).
 - The tooltip sizes the name node to the English name. Clear `WordWrap` and `Ellipsis`, grow the
   width to the measured text, and put the height back to the size the game gave the English name.
   The header draws at the bottom of the node, so an extra line stacks upward; growing the height
