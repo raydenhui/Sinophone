@@ -1,0 +1,397 @@
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.ClientState.Objects.Types;
+using Sinophone.Diagnostics;
+using Sinophone.Display;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Handlers;
+
+/// <summary>Snapshot of a live game entity eligible for target HUD name translation.</summary>
+internal readonly record struct TargetHudEntity(
+    ObjectKind Kind,
+    uint BaseId,
+    uint NameId,
+    string EnglishName)
+{
+    public static TargetHudEntity? FromGameObject(IGameObject? gameObject)
+    {
+        if (gameObject is null || !TargetHudTextPolicy.IsSupportedKind(gameObject.ObjectKind))
+            return null;
+
+        var englishName = gameObject.Name.TextValue;
+        if (string.IsNullOrWhiteSpace(englishName))
+            return null;
+
+        var nameId = gameObject is IBattleNpc bnpc ? bnpc.NameId : 0u;
+        return new TargetHudEntity(gameObject.ObjectKind, gameObject.BaseId, nameId, englishName);
+    }
+}
+
+/// <summary>Pre-resolved Chinese HUD candidate paired with its live English display name.</summary>
+internal readonly record struct ResolvedHudCandidate(
+    string EnglishName,
+    string ChineseName,
+    bool ShowEnglish);
+
+/// <summary>
+/// Pure gating, entity-to-surface routing, bilingual formatting, and dynamic affix-preserving
+/// live-text matching rules for compatible-native target HUD addons (<c>_TargetInfo</c>,
+/// <c>_TargetInfoMainTarget</c>, <c>_TargetInfoTargetOfTarget</c>, <c>_FocusTargetInfo</c>, and
+/// <c>_EnemyList</c>).
+/// </summary>
+internal static class TargetHudTextPolicy
+{
+    public const string TargetInfoAddon = "_TargetInfo";
+    public const string TargetInfoMainTargetAddon = "_TargetInfoMainTarget";
+    public const string TargetInfoTargetOfTargetAddon = "_TargetInfoTargetOfTarget";
+    public const string FocusTargetInfoAddon = "_FocusTargetInfo";
+    public const string EnemyListAddon = "_EnemyList";
+
+    /// <summary>FFXIV sentinel entity ID representing no object in HUD/enemy-list arrays.</summary>
+    public const uint InvalidEntityId = 0xE000_0000u;
+
+    public static bool IsNameplatesInGameText(Configuration configuration)
+        => configuration.Enabled
+           && !NativeUiPolicy.Claims(configuration, NativeComponent.Names)
+           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Nameplates) == DisplayMode.InGameText;
+
+    public static bool IsInteractablesInGameText(Configuration configuration)
+        => configuration.Enabled
+           && !NativeUiPolicy.Claims(configuration, NativeComponent.Interactables)
+           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Interactables) == DisplayMode.InGameText;
+
+    public static bool IsAnyHudTargetInGameText(Configuration configuration)
+        => IsNameplatesInGameText(configuration) || IsInteractablesInGameText(configuration);
+
+    public static bool IsSurfaceInGameText(Configuration configuration, TranslationSurface surface)
+        => surface switch
+        {
+            TranslationSurface.Nameplates => IsNameplatesInGameText(configuration),
+            TranslationSurface.Interactables => IsInteractablesInGameText(configuration),
+            _ => false,
+        };
+
+    /// <summary>
+    /// True only for NPC and interactable object kinds owned by <c>Nameplates</c> or
+    /// <c>Interactables</c>. Player characters (<see cref="ObjectKind.Pc"/>) are always skipped,
+    /// and minions (<see cref="ObjectKind.Companion"/>) stay skipped until <c>MinionsAndPets</c>
+    /// gains <c>InGameText</c> support.
+    /// </summary>
+    public static bool IsSupportedKind(ObjectKind kind)
+        => kind is ObjectKind.BattleNpc
+            or ObjectKind.EventNpc
+            or ObjectKind.EventObj
+            or ObjectKind.Treasure
+            or ObjectKind.Aetheryte;
+
+    public static bool TryGetSurface(ObjectKind kind, out TranslationSurface surface)
+    {
+        if (!IsSupportedKind(kind))
+        {
+            surface = default;
+            return false;
+        }
+
+        surface = kind is ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte
+            ? TranslationSurface.Interactables
+            : TranslationSurface.Nameplates;
+        return true;
+    }
+
+    public static bool TryGetSurface(IGameObject? gameObject, out TranslationSurface surface)
+    {
+        if (gameObject is null || !IsSupportedKind(gameObject.ObjectKind))
+        {
+            surface = default;
+            return false;
+        }
+
+        surface = NamePlateNameWriter.SurfaceFor(gameObject);
+        return true;
+    }
+
+    public static bool IsEntityEnabled(Configuration configuration, ObjectKind kind)
+        => TryGetSurface(kind, out var surface) && IsSurfaceInGameText(configuration, surface);
+
+    public static (string? Sheet, uint RowId) IdentifyNameSource(TargetHudEntity entity)
+        => entity.Kind switch
+        {
+            ObjectKind.BattleNpc when entity.NameId != 0 => ("BNpcName", entity.NameId),
+            ObjectKind.EventNpc when entity.BaseId != 0 => ("ENpcResident", entity.BaseId),
+            ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte when entity.BaseId != 0
+                => ("EObjName", entity.BaseId),
+            _ => (null, 0u),
+        };
+
+    public static bool TryResolveEntity(
+        IGameObject? gameObject,
+        Configuration configuration,
+        TranslationStore? store,
+        out ResolvedHudCandidate candidate,
+        FailureTrace? trace = null)
+    {
+        candidate = default;
+        if (gameObject is null || store is null || !TryGetSurface(gameObject, out var surface))
+            return false;
+
+        if (!IsSurfaceInGameText(configuration, surface))
+            return false;
+
+        var englishName = gameObject.Name.TextValue;
+        if (string.IsNullOrWhiteSpace(englishName))
+            return false;
+
+        var (sheet, rowId) = NamePlateNameWriter.IdentifyNameSource(gameObject);
+        var chineseName = NamePlateNameWriter.ResolveName(store, sheet, rowId, englishName, trace);
+        if (string.IsNullOrWhiteSpace(chineseName))
+            return false;
+
+        var showEnglish = configuration.SurfaceSettingsFor(surface).ShowEnglish;
+        candidate = new ResolvedHudCandidate(englishName.Trim(), chineseName, showEnglish);
+        return true;
+    }
+
+    public static bool TryResolveEntity(
+        TargetHudEntity entity,
+        Configuration configuration,
+        TranslationStore? store,
+        out ResolvedHudCandidate candidate,
+        FailureTrace? trace = null)
+    {
+        candidate = default;
+        if (store is null
+            || string.IsNullOrWhiteSpace(entity.EnglishName)
+            || !TryGetSurface(entity.Kind, out var surface)
+            || !IsSurfaceInGameText(configuration, surface))
+        {
+            return false;
+        }
+
+        var (sheet, rowId) = IdentifyNameSource(entity);
+        var chineseName = NamePlateNameWriter.ResolveName(store, sheet, rowId, entity.EnglishName, trace);
+        if (string.IsNullOrWhiteSpace(chineseName))
+            return false;
+
+        var showEnglish = configuration.SurfaceSettingsFor(surface).ShowEnglish;
+        candidate = new ResolvedHudCandidate(entity.EnglishName.Trim(), chineseName, showEnglish);
+        return true;
+    }
+
+    /// <summary>
+    /// Formats a HUD target name using the same bilingual pattern as
+    /// <see cref="NamePlateNameWriter.FormatNamePlateText"/>, omitting redundant brackets when
+    /// Chinese and English text are identical.
+    /// </summary>
+    public static string FormatHudName(string chineseName, string? englishName, bool showEnglish)
+    {
+        if (!showEnglish || string.IsNullOrWhiteSpace(englishName))
+            return chineseName;
+
+        var trimmedEnglish = englishName.Trim();
+        if (string.Equals(chineseName, trimmedEnglish, StringComparison.Ordinal))
+            return chineseName;
+
+        return NamePlateNameWriter.FormatNamePlateText(chineseName, trimmedEnglish, showEnglish: true);
+    }
+
+    /// <summary>
+    /// Matches a single-line HUD <c>AtkTextNode</c> string against the live entity's English name
+    /// while validating that any surrounding characters are solely allowed HUD affixes (leading
+    /// PUA icon glyphs or level badges such as <c>Lv. 90 </c>/<c>Lv90 </c>/<c>[90] </c>, and an
+    /// optional trailing duplicate-enemy letter suffix <c>" A"</c>..<c>" Z"</c>).
+    /// </summary>
+    public static bool TryMatchHudNodeText(
+        string nodeText,
+        string expectedEnglishName,
+        out string prefix,
+        out string matchedName,
+        out string suffix)
+    {
+        prefix = string.Empty;
+        matchedName = string.Empty;
+        suffix = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(nodeText)
+            || string.IsNullOrWhiteSpace(expectedEnglishName)
+            || nodeText.IndexOfAny(['\r', '\n']) >= 0)
+        {
+            return false;
+        }
+
+        var target = expectedEnglishName.Trim();
+        if (target.Length == 0 || target.Length > nodeText.Length)
+            return false;
+
+        var searchStart = 0;
+        while (searchStart <= nodeText.Length - target.Length)
+        {
+            var index = nodeText.IndexOf(target, searchStart, StringComparison.OrdinalIgnoreCase);
+            if (index < 0)
+                return false;
+
+            var prefixSpan = nodeText.AsSpan(0, index);
+            var suffixSpan = nodeText.AsSpan(index + target.Length);
+            if (IsAllowedHudPrefix(prefixSpan) && IsAllowedHudSuffix(suffixSpan))
+            {
+                prefix = prefixSpan.ToString();
+                matchedName = nodeText.Substring(index, target.Length);
+                suffix = suffixSpan.ToString();
+                return true;
+            }
+
+            searchStart = index + 1;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Translates a HUD text node against the active entity candidates, preferring exact matches
+    /// (no duplicate-enemy letter suffix) before affix matches and preserving all leading/trailing
+    /// HUD affixes verbatim.
+    /// </summary>
+    public static bool TryTranslateHudNodeText(
+        string nodeText,
+        ReadOnlySpan<ResolvedHudCandidate> candidates,
+        out string translated)
+    {
+        translated = string.Empty;
+        if (candidates.IsEmpty || string.IsNullOrWhiteSpace(nodeText))
+            return false;
+
+        var hasFallback = false;
+        var fallbackTranslated = string.Empty;
+
+        for (var i = 0; i < candidates.Length; i++)
+        {
+            ref readonly var candidate = ref candidates[i];
+            if (!TryMatchHudNodeText(
+                    nodeText,
+                    candidate.EnglishName,
+                    out var prefix,
+                    out var matchedName,
+                    out var suffix))
+            {
+                continue;
+            }
+
+            var formatted = FormatHudName(candidate.ChineseName, matchedName, candidate.ShowEnglish);
+            var built = string.Concat(prefix, formatted, suffix);
+            if (string.Equals(built, nodeText, StringComparison.Ordinal))
+                continue;
+
+            // Exact match (no trailing enemy-letter suffix) wins immediately.
+            if (suffix.Trim().Length == 0)
+            {
+                translated = built;
+                return true;
+            }
+
+            if (!hasFallback)
+            {
+                hasFallback = true;
+                fallbackTranslated = built;
+            }
+        }
+
+        if (!hasFallback)
+            return false;
+
+        translated = fallbackTranslated;
+        return true;
+    }
+
+    private static bool IsAllowedHudPrefix(ReadOnlySpan<char> prefix)
+    {
+        var i = SkipWhitespaceAndIcons(prefix, 0);
+        if (i == prefix.Length)
+            return true;
+
+        var afterBadge = TrySkipLevelBadge(prefix, i);
+        if (afterBadge <= i)
+            return false;
+
+        // Require at least one separator (whitespace or PUA glyph) between the level badge and name.
+        var afterSep = SkipWhitespaceAndIcons(prefix, afterBadge);
+        return afterSep > afterBadge && afterSep == prefix.Length;
+    }
+
+    private static bool IsAllowedHudSuffix(ReadOnlySpan<char> suffix)
+    {
+        if (suffix.IsEmpty)
+            return true;
+
+        var trimmedEnd = suffix.TrimEnd();
+        if (trimmedEnd.IsEmpty)
+            return true;
+
+        // Duplicate-enemy letter markers are separated by whitespace and consist of a single
+        // uppercase ASCII letter ('A'..'Z'), e.g. "Spriggan A" or "Spriggan Z".
+        if (!char.IsWhiteSpace(trimmedEnd[0]))
+            return false;
+
+        var i = 0;
+        while (i < trimmedEnd.Length && char.IsWhiteSpace(trimmedEnd[i]))
+            i++;
+
+        return i == trimmedEnd.Length - 1 && trimmedEnd[i] is >= 'A' and <= 'Z';
+    }
+
+    private static int SkipWhitespaceAndIcons(ReadOnlySpan<char> text, int index)
+    {
+        while (index < text.Length && (char.IsWhiteSpace(text[index]) || IsPrivateUseGlyph(text[index])))
+            index++;
+
+        return index;
+    }
+
+    private static int TrySkipLevelBadge(ReadOnlySpan<char> text, int start)
+    {
+        if (start >= text.Length)
+            return start;
+
+        // Bracketed level badge: "[90]"
+        if (text[start] == '[')
+        {
+            var i = start + 1;
+            var digits = 0;
+            while (i < text.Length && text[i] is >= '0' and <= '9')
+            {
+                i++;
+                digits++;
+            }
+
+            if (digits is >= 1 and <= 3 && i < text.Length && text[i] == ']')
+                return i + 1;
+
+            return start;
+        }
+
+        // Standard level badge: "Lv90", "Lv.90", "Lv. 90", "Lv 90", "LV90"
+        if (start + 2 >= text.Length
+            || text[start] is not ('L' or 'l')
+            || text[start + 1] is not ('V' or 'v'))
+        {
+            return start;
+        }
+
+        var pos = start + 2;
+        if (pos < text.Length && text[pos] == '.')
+            pos++;
+
+        while (pos < text.Length && char.IsWhiteSpace(text[pos]))
+            pos++;
+
+        var levelDigits = 0;
+        while (pos < text.Length && text[pos] is >= '0' and <= '9')
+        {
+            pos++;
+            levelDigits++;
+        }
+
+        return levelDigits is >= 1 and <= 3 ? pos : start;
+    }
+
+    private static bool IsPrivateUseGlyph(char c)
+        => c is >= '\uE000' and <= '\uF8FF';
+}

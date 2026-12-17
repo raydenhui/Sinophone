@@ -54,6 +54,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly PlaceNameHandler _placeNameHandler;
     private readonly QuestHandler _questHandler;
     private readonly DutyHandler _dutyHandler;
+    private readonly TargetHudHandler _targetHudHandler;
     private readonly FontReplacementService _fontReplacement;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
@@ -380,6 +381,15 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             () => Volatile.Read(ref _surfaceLookup),
             Log);
+        _targetHudHandler = new TargetHudHandler(
+            GameGui,
+            AddonLifecycle,
+            TargetManager,
+            ObjectTable,
+            _configuration,
+            () => _store,
+            Log,
+            _failures);
 
         // Parsing the artifacts is the slow half and touches no game state, so it
         // runs on a worker task. OnTick finishes the load on the game thread.
@@ -678,6 +688,7 @@ public sealed class Plugin : IDalamudPlugin
             _placeNameHandler.Refresh();
             _questHandler.Refresh();
             _dutyHandler.Refresh();
+            _targetHudHandler.Refresh();
             RefreshNamePlates();
         }
 
@@ -1087,6 +1098,7 @@ public sealed class Plugin : IDalamudPlugin
         _itemNameHandler.Refresh();
         _questHandler.Refresh();
         _dutyHandler.Refresh();
+        _targetHudHandler.Refresh();
     }
 
     /// <summary>
@@ -1155,6 +1167,7 @@ public sealed class Plugin : IDalamudPlugin
     private void OnFontReloaded()
     {
         RefreshNamePlates(namesChanged: true);
+        _targetHudHandler.Refresh();
         if (_nativeFontPreview.IsActive)
             _nativeFontPreview.Show();
     }
@@ -1175,6 +1188,7 @@ public sealed class Plugin : IDalamudPlugin
             _placeNameHandler.Refresh();
             _questHandler.Refresh();
             _dutyHandler.Refresh();
+            _targetHudHandler.Refresh();
             _talkHandler.RestoreNativeText();
             _overlay.Hide();
         });
@@ -1189,6 +1203,7 @@ public sealed class Plugin : IDalamudPlugin
         _placeNameHandler.Refresh();
         _questHandler.Refresh();
         _dutyHandler.Refresh();
+        _targetHudHandler.Refresh();
         _talkHandler.RestoreNativeText();
         _overlay.Hide();
     }
@@ -1303,8 +1318,11 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.FontRebuild)
             _fontManager.Rebuild();
 
-        if (changes.TargetRefresh)
+        if (changes.TargetRefresh || changes.TargetNameEnglishChanged || changes.PluginDisabled)
+        {
             RefreshNamePlates(namesChanged: true);
+            _targetHudHandler.Refresh();
+        }
 
         if (changes.ItemRefresh)
             _itemNameHandler.Refresh();
@@ -1365,6 +1383,7 @@ public sealed class Plugin : IDalamudPlugin
         _placeNameHandler.Dispose();
         _questHandler.Dispose();
         _dutyHandler.Dispose();
+        _targetHudHandler.Dispose();
         _failures?.Dispose();
         _fontReplacement.Dispose();
         _nativeFontPreview.Dispose();
