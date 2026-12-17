@@ -87,7 +87,7 @@ Notes:
 | `IChatGui.ChatMessage` | Put English back into the Story tab | `Handlers/ChatLogRestorer.cs` |
 | `IGameGui.HoveredItemChanged` | Item tooltip name and description (`ItemDetail`) | `Handlers/ItemNameHandler.cs` |
 | `IGameGui.HoveredActionChanged` | Action/Trait/MainCommand tooltip (`ActionDetail`) | `Handlers/ActionStatusHandler.cs` |
-| `IAddonLifecycle` (`ItemDetail`, `MiragePrismPrismItemDetail`, `ActionDetail`, `Tooltip`, `ActionMenu`, `AreaMap`, `_LocationTitle*`, `_DTR`, `Teleport`) | Plugin-safe compatible native draw swaps | `Handlers/DrawNodeSwapper.cs`, `ItemNameHandler.cs`, `ActionStatusHandler.cs`, `PlaceNameHandler.cs` |
+| `IAddonLifecycle` (`ItemDetail`, `MiragePrismPrismItemDetail`, `ActionDetail`, `Tooltip`, `ActionMenu`, `AreaMap`, `_LocationTitle*`, `_DTR`, `Teleport`, `_ToDoList`, `Journal`, `JournalDetail`, `JournalAccept`, `JournalResult`) | Plugin-safe compatible native draw swaps (`PostDraw` restore on `JournalAccept` and `JournalResult`) | `Handlers/DrawNodeSwapper.cs`, `ItemNameHandler.cs`, `ActionStatusHandler.cs`, `PlaceNameHandler.cs`, `QuestHandler.cs` |
 | `ITargetManager.Target` | Link the Talk line to the NPC's event handler | `Handlers/TalkEventReader.cs` |
 | `IGameGui.GetAddonByName<AtkUnitBase>(name, 1)` | Reach an addon outside a lifecycle event | several |
 | `RaptureAtkModule.Instance()->ShowTextGimmickHint` | Live native FFXIV Chinese font check window (`_TextGimmickHint`) during setup and settings | `UI/NativeFontCheckPreview.cs` |
@@ -232,34 +232,17 @@ Addon names: `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIcon
   string allocations, then swaps Chinese in and restores English on `PostDraw`. Clear on
   `PreFinalize`, not on the earlier hide/close, because nodes are reused.
 
-### 4.6 Journal family — not implemented, research targets
+### 4.6 Quest & Journal family (`QuestHandler`)
 
-The installed ClientStructs has these types (Available, not used):
+Verified against `FFXIVClientStructs 7.58.1.9524` (Used in `Handlers/QuestHandler.cs`):
 
-- `AddonJournalDetail`, `AddonJournalAccept`, `AddonJournalResult`.
-- There is no `AddonJournal` type. The main journal window may still have an addon name of
-  `Journal`; confirm at runtime.
-- Agents: `AgentQuestJournal` with `IsAddonReady`, `IsAddonShown`, `IsAddonHidden`,
-  `GetAddonStatus`, `ShowAddon`, `HideAddon`, `FocusAddon`, `OpenForQuest`, `ShowOnMap`.
-  `AgentJournalAccept` and `AgentJournalResult` exist with the usual agent show/hide helpers.
-- Component: `AtkComponentJournalCanvas268` and `AtkUldComponentDataJournalCanvas`. The journal
-  uses a canvas-like list of text that may not be plain child nodes.
+- **`_ToDoList` (`AddonToDoList`, Used)**: `RightAligned` (`0x4D7`) controls safe fitting (`FitColumnEllipsis` when right-aligned so HUD lines do not clip past the right edge). Tracked quests come from `UIState.Instance()->QuestTodoList.Todo.TrackedQuests` (`QuestId` is `ushort`, normalize via `65536 + QuestId`; `LeveDataId`, `Name`).
+- **`Journal` (plain `AtkUnitBase*`, Used)**: There is no `AddonJournal` struct in ClientStructs. `QuestHandler` walks `DrawNodeSwapper.CollectTextNodes(addon)` dynamically with no magic node ids.
+- **`JournalDetail` (`AddonJournalDetail`, Used)**: Typed `DutyNameTextNode` (`0x258`) holds the quest/leve title; `JournalCanvasNode` (`AtkComponentJournalCanvas*`, `0x2E8`) holds journal body nodes. Selected quest comes from `AgentQuestJournal.Instance()` (`SelectedQuestId` `0xA0`, `SelectedCompletedQuestId` `0xA8`, `IsDisplayingCompletedQuests` `0x8A`). Detail swaps keep `maxWrapExtraHeight = 0` so canvas/scrollbar geometry stays unchanged.
+- **`JournalAccept` (`AddonJournalAccept`, Used, `PostDraw` restored)**: Typed `QuestTitleText` (`0x238`) and `JournalCanvasText` (`0x2A0`). `AgentJournalAccept` (`AgentId = 188`) exposes `RewardItems` only (no `QuestId`), so the handler resolves the quest from `QuestTitleText` and `EventFramework.EventState1`/`EventState2`.
+- **`JournalResult` (`AddonJournalResult`, Used, mandatory `PostDraw` restore)**: Typed `AtkTextNode250` (`0x268`) and `AtkTextNode258` (`0x270`). `AgentJournalResult` (`AgentId = 189`) exposes `RewardItems` only (no `QuestId`). `QuestHandler` restores exact original English bytes on `PostDraw` and never alters reward item text so TextAdvance and Questionable always read English between frames.
 
-Open questions to answer in the game before writing a handler:
-
-1. Which node id or component field holds the visible quest name, description, objective, reward
-   names, and the accept/complete body?
-2. Does the journal scroll by moving nodes or by rewriting them? A write must survive a scroll.
-3. Does the game clip, reflow, or grow when the Chinese is longer? Do not change node sizes before
-   watching the game's own behavior.
-4. Does the two-column layout survive a node write?
-5. Do `JournalAccept` / `JournalResult` expose the quest id and reward rows through `AtkValue`s? If
-   they do, prefer the value swap.
-6. Which `Description` field does the addon draw: `TextLong`, `TextShort`, or `TextCommentary`?
-   Do not index all three before this is known.
-
-If a native write cannot be made safe, an overlay anchored to the journal text area is a valid
-fallback. The requirement is that the text displays correctly, not that it is native.
+Remaining live-probe note: `AtkComponentJournalCanvas` manages multi-paragraph canvas layout internally; keep `maxWrapExtraHeight = 0` (never resize canvas containers) unless a live `NativeTextProbe` check confirms scroll reflow is safe.
 
 ### 4.7 Available but not used
 

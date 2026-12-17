@@ -68,6 +68,8 @@ src/Sinophone/
     ItemNameHandler.cs    Watches the hovered item and MiragePrismPrismItemDetail. Translates item names (overlay or tooltip) and compatible-native item descriptions with TooltipVerticalReflow.
     ActionStatusHandler.cs Translates ActionDetail, ActionMenu, and Tooltip (statuses, including mixed-mode status titles) in compatible native mode.
     PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, and Teleport in compatible native mode.
+    QuestHandler.cs       Translates _ToDoList, Journal, JournalDetail, JournalAccept, and JournalResult in compatible native mode (with PostDraw English restore on JournalResult and JournalAccept).
+    QuestTextPolicy.cs    Pure gating, bilingual quest title formatting, _ToDoList affix/counter preservation, and right-aligned fitting rules.
     DrawNodeSwapper.cs    Shared PreDraw/PostDraw byte-buffer swapper with cached fit metrics, AddonAddress guard, stale node pruning, and TextFitter column truncation; restores original English on PostDraw or hide/close/disable/dispose.
     TooltipVerticalReflow.cs Shared vertical reflow controller for ActionDetail, ItemDetail, and MiragePrismPrismItemDetail backed by ActionDetailLayoutPolicy.
     TextFitter.cs         Binary-search text truncation helper for fixed-width column labels.
@@ -107,7 +109,8 @@ src/Sinophone/
     ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches on the framework thread when routes change.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
-    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, and PlaceName handlers.
+    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, PlaceName, and Quest handlers.
+    QuestLookup.cs        Dynamic Quest/Leve/Journal* index and bounded LRU on-demand quest/{dir}/{id} (_TODO_/_SEQ_) script loader.
     NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits.
     GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
     GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
@@ -409,7 +412,7 @@ the last few lines.
 
 Compatible native mode (`InGameText`) always restores the caller's original text so other plugins
 and the game's chat log continue to read the original language (`TalkHandler.SharesTranslation`
-always returns `false`, `SelectionDialogHandler` restores on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
+always returns `false`, `SelectionDialogHandler` and `QuestHandler` (`JournalResult` / `JournalAccept`) restore on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` / `QuestHandler` (`_ToDoList`, `Journal`, `JournalDetail`) keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
 `BattleTalkHandler` records lines in `ChatLogRestorer`). Legacy v1–v4 per-surface flags are read
 only once during v5 migration via JSON extension data and are never written back to disk.
 
@@ -814,6 +817,30 @@ served.
 `TranslationSurface.Items` Show English puts the English name in brackets after the Chinese name,
 the same shape the nameplates use; off shows Chinese only. The overlay keeps the name on one line.
 Native mode moves the English name to a second line when both names are too wide for the tooltip.
+
+### Quests and quest details
+
+`QuestHandler` translates quest titles (`Quests`, including optional `ShowEnglish` bilingual labels)
+and quest objectives/summaries (`QuestDetails`) independently in compatible native (`InGameText`)
+mode, checking `NativeUiPolicy.Claims` for both components so Native Page keeps ownership when
+served.
+
+- **Dynamic quest data (`QuestLookup`).** Indexes `Quest` col 0 (`Name`) + col 1 (`Id`), `Leve`
+  col 0/1, `JournalCategory`, `JournalGenre`, and `JournalSection` from installed raw SqPack
+  archives with OpenCC conversion and fallback variant support (zero hardcoded quest ids; compact
+  16-bit ids normalize via `65536 + ushort`). Quest script `_TODO_` / `_SEQ_` rows
+  (`quest/{dir}/{id}`, classified by `ScriptRowClassifier`) are loaded lazily on demand and bounded
+  by an LRU cache (64 quests), with `TranslationStore` fallback.
+- **Surfaces and restore rules.** `_ToDoList` (reads `UIState.QuestTodoList.Todo.TrackedQuests`,
+  preserves leading icons/bullets/level badges and trailing progress counters or timers via
+  `QuestTextPolicy.SplitAffixes`, and uses `FitColumnEllipsis` when `RightAligned` is set),
+  `Journal` (dynamic `AtkUnitBase` node walk), and `JournalDetail` (`AgentQuestJournal` selected
+  quest id + typed `DutyNameTextNode` and conservative `maxWrapExtraHeight = 0` detail swaps that
+  leave `AtkComponentJournalCanvas` geometry intact) use persistent `PreDraw` swaps via
+  `DrawNodeSwapper`. `JournalAccept` (`QuestTitleText` + `JournalCanvasText`) and `JournalResult`
+  (`AtkTextNode250` / `AtkTextNode258`, never touching reward item rows) restore exact original
+  English bytes on `PostDraw` so plugins such as TextAdvance and Questionable always read English
+  between frames.
 
 ### Runtime data updates
 
