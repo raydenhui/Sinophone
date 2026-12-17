@@ -1,0 +1,9 @@
+{
+  "solution": {
+    "path": "..\\Sinophone.sln",
+    "projects": [
+      "tests\\Sinophone.Tests\\Sinophone.Tests.csproj",
+      "tests\\Sinophone.IntegrationTests\\Sinophone.IntegrationTests.csproj"
+    ]
+  }
+}

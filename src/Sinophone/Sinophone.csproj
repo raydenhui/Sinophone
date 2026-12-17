@@ -16,7 +16,11 @@
     <AssemblyName>Sinophone</AssemblyName>
     <RootNamespace>Sinophone</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <!-- Emit a reference assembly in obj/ so body-only edits skip recompiling downstream test projects. -->
+    <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
+    <!-- Test runs pass -p:SkipDalamudPackager=true to skip zipping latest.zip and SourceLink
+         without dropping the DalamudPackager PackageReference (which would rewrite packages.lock.json). -->
+    <ExcludeRestorePackageImports Condition="'$(SkipDalamudPackager)' == 'true'">true</ExcludeRestorePackageImports>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <Nullable>enable</Nullable>

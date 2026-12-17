@@ -37,6 +37,9 @@
     <Reference Update="Newtonsoft.Json">
       <Private>True</Private>
     </Reference>
+    <Reference Update="Microsoft.Extensions.ObjectPool">
+      <Private>True</Private>
+    </Reference>
   </ItemGroup>
 
 </Project>
