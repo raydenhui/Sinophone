@@ -661,4 +661,47 @@ public sealed class ShopHandlerGatingTests : IDisposable
         config.Enabled = false;
         Assert.False(ShopTextPolicy.IsAnyShopSurfaceInGameText(config));
     }
+
+    [Fact]
+    public void NeedsSurfaceLookup_ReturnsTrueForItemsOnlyOrShopsOnlyInGameText()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = false };
+        foreach (var descriptor in SurfaceRegistry.All)
+            config.SurfaceSettingsFor(descriptor.Surface).Mode = DisplayMode.Off;
+
+        Assert.False(Plugin.NeedsSurfaceLookup(config));
+
+        // Shops-only InGameText triggers NativeSurfaceLookup build.
+        config.ShopSettings.Mode = DisplayMode.InGameText;
+        Assert.True(Plugin.NeedsSurfaceLookup(config));
+
+        // Items-only InGameText triggers NativeSurfaceLookup build (needed for ShopHandler & MiragePrismPrismBoxCrystallize).
+        config.ShopSettings.Mode = DisplayMode.Off;
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        Assert.True(Plugin.NeedsSurfaceLookup(config));
+
+        // Overlay-only Items does not require NativeSurfaceLookup.
+        config.ItemNameSettings.Mode = DisplayMode.Overlay;
+        Assert.False(Plugin.NeedsSurfaceLookup(config));
+
+        // NativePage-only Shops/Items falls back to InGameText until native pages are serving,
+        // and no longer needs NativeSurfaceLookup once those components are served as pages.
+        config.NativeUiEnabled = true;
+        config.ItemNameSettings.Mode = DisplayMode.NativePage;
+        config.ShopSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.True(Plugin.NeedsSurfaceLookup(config));
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Items, NativeComponent.Shops]);
+        Assert.False(Plugin.NeedsSurfaceLookup(config));
+
+        // Global Enabled = false never builds NativeSurfaceLookup.
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        config.ShopSettings.Mode = DisplayMode.InGameText;
+        config.Enabled = false;
+        Assert.False(Plugin.NeedsSurfaceLookup(config));
+    }
 }
