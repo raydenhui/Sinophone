@@ -101,6 +101,15 @@ public sealed unsafe class QuestHandler : IDisposable
             {
                 var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
                 _swapper.ClearAddon(addonName, liveAddon);
+
+                // PostDraw-restored addons (JournalResult, JournalAccept) must never hold Chinese
+                // between frames; leave them Dirty so the next PreDraw translates and PostDraw restores.
+                if (QuestTextPolicy.RequiresPostDrawRestore(addonName)
+                    || !QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
+                {
+                    continue;
+                }
+
                 if (liveAddon is not null && liveAddon->IsVisible)
                     TranslateAddon(addonName, liveAddon);
             }
@@ -169,7 +178,7 @@ public sealed unsafe class QuestHandler : IDisposable
         if (liveAddon is null)
             liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
 
-        if (!QuestTextPolicy.IsAnyQuestInGameText(_configuration))
+        if (!QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
         {
             if (_swapper.HasEntries(addonName))
                 _swapper.ClearAddon(addonName, liveAddon);
@@ -321,7 +330,10 @@ public sealed unsafe class QuestHandler : IDisposable
             swappedAny = false;
         }
 
-        _swapper.MarkScanned(addonName, clearDirty: swappedAny);
+        // Always clear Dirty after a scan so empty/unmatched addons are throttled by
+        // ShouldRetryEmptyScan(addonName, 250) instead of rescanning on every PreDraw frame.
+        _ = swappedAny;
+        _swapper.MarkScanned(addonName, clearDirty: true);
     }
 
     internal static bool TranslateToDoListCore(

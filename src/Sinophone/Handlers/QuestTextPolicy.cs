@@ -30,6 +30,16 @@ internal static class QuestTextPolicy
         => IsQuestTitleInGameText(configuration) || IsQuestDetailsInGameText(configuration);
 
     /// <summary>
+    /// True when <paramref name="addonName"/> has at least one active compatible-native surface.
+    /// <c>Journal</c> only displays quest/leve titles and category headers, so it stays idle when
+    /// only <c>QuestDetails</c> is enabled.
+    /// </summary>
+    public static bool IsAddonEnabled(Configuration configuration, string addonName)
+        => string.Equals(addonName, JournalAddon, StringComparison.Ordinal)
+            ? IsQuestTitleInGameText(configuration)
+            : IsAnyQuestInGameText(configuration);
+
+    /// <summary>
     /// True for quest addons that other Dalamud plugins (such as TextAdvance and Questionable)
     /// scrape between frames and therefore require <c>PostDraw</c> English restoration.
     /// </summary>

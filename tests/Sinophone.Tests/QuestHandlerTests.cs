@@ -474,12 +474,16 @@ public sealed class QuestHandlerGatingTests : IDisposable
         Assert.True(QuestTextPolicy.IsAnyQuestInGameText(config));
 
         // Quests owned by NativePage (claimed), QuestDetails stays InGameText.
+        // Journal (titles/headers only) stays idle when Quests is not in InGameText.
         config.QuestSettings.Mode = DisplayMode.NativePage;
         config.QuestDetailSettings.Mode = DisplayMode.InGameText;
         NativeUiRuntime.Serving = true;
         NativeUiRuntime.SetServed([NativeComponent.Quests]);
         Assert.False(QuestTextPolicy.IsQuestTitleInGameText(config));
         Assert.True(QuestTextPolicy.IsQuestDetailsInGameText(config));
+        Assert.False(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.JournalAddon));
+        Assert.True(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.ToDoListAddon));
+        Assert.True(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.JournalDetailAddon));
 
         // QuestDetails owned by NativePage (claimed), Quests stays InGameText.
         config.QuestSettings.Mode = DisplayMode.InGameText;
@@ -487,6 +491,7 @@ public sealed class QuestHandlerGatingTests : IDisposable
         NativeUiRuntime.SetServed([NativeComponent.QuestDetails]);
         Assert.True(QuestTextPolicy.IsQuestTitleInGameText(config));
         Assert.False(QuestTextPolicy.IsQuestDetailsInGameText(config));
+        Assert.True(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.JournalAddon));
 
         // Global PageAllSheets while serving claims both components -> both yield.
         config.PageAllSheets = true;
