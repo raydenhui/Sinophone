@@ -225,7 +225,7 @@ public class SurfaceRegistryTests
                 .Select(static d => d.Surface)
                 .ToArray());
 
-        // Compatible-native InGameText surfaces added across Milestones 2-8.
+        // Compatible-native InGameText surfaces added across Milestones 2-9.
         Assert.True(SurfaceRegistry.For(TranslationSurface.ItemDescriptions).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Shops).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Quests).SupportsInGameText);
@@ -235,6 +235,7 @@ public class SurfaceRegistryTests
         Assert.True(SurfaceRegistry.For(TranslationSurface.MinionsAndPets).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.CollectibleNames).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Menus).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.ChatLog).SupportsInGameText);
     }
 
     [Fact]

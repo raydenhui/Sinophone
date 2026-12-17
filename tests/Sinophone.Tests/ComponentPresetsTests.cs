@@ -58,9 +58,9 @@ public class ComponentPresetsTests
                 offCount++;
         }
 
-        Assert.Equal(22, inGameCount);
+        Assert.Equal(23, inGameCount);
         Assert.Equal(9, nativePageCount);
-        Assert.Equal(2, offCount);
+        Assert.Equal(1, offCount);
         Assert.Equal(DisplayMode.InGameText, config.ItemDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.ShopSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.QuestSettings.Mode);
@@ -70,6 +70,8 @@ public class ComponentPresetsTests
         Assert.Equal(DisplayMode.InGameText, config.MinionAndPetSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.CollectibleNameSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.MenuSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.ChatLogSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.SurfaceSettingsFor(TranslationSurface.Others).Mode);
     }
 
     [Fact]

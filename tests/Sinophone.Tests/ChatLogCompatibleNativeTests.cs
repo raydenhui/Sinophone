@@ -1,0 +1,601 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using Dalamud.Game.Text;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Text;
+using Lumina.Text.Payloads;
+using Lumina.Text.ReadOnly;
+using Sinophone.Data;
+using Sinophone.Display;
+using Sinophone.Handlers;
+using Sinophone.Native;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Tests;
+
+[Collection("NativeUiRuntime")]
+public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
+{
+    private readonly List<nint> _allocations = [];
+
+    public void Dispose()
+    {
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+
+        foreach (var ptr in _allocations)
+            NativeMemory.Free((void*)ptr);
+        _allocations.Clear();
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. Dynamic ChatLogLookup (synthetic SqPack, OpenCC, fallback, templates)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void ChatLogLookup_SyntheticSqPack_IndexesLogMessageCol0WithFallbackOpenCcAndFuturePatchIds()
+    {
+        using var primarySource = CreateSyntheticRawSource(
+            "chs",
+            [
+                (40u, "已进入安全区域。"),
+                (41u, "You leave the sanctuary."), // untranslated -> must pull from fallback
+                (999999u, "未来版本系统提示。"), // dynamic future-patch ID
+                (500u, "_rsv_500_-1_1_C0_S"), // reserved placeholder -> must be skipped
+            ]);
+
+        using var fallbackSource = CreateSyntheticRawSource(
+            "tc",
+            [
+                (41u, "已離開安全區域。"),
+                (42u, "已儲存裝備套組。"),
+            ]);
+
+        var primaryRaw = NativeSurfaceLookup.ReadRawActionSheets(primarySource);
+        var fallbackRaw = NativeSurfaceLookup.ReadRawActionSheets(fallbackSource);
+
+        Assert.NotNull(primaryRaw);
+        Assert.NotNull(fallbackRaw);
+        Assert.True(primaryRaw!.ContainsKey("LogMessage"));
+
+        var englishRows = new List<(uint Id, byte[] RawBytes)>
+        {
+            (40u, Encoding.UTF8.GetBytes("You have entered a sanctuary.")),
+            (41u, Encoding.UTF8.GetBytes("You have left the sanctuary.")),
+            (42u, Encoding.UTF8.GetBytes("Gear set saved.")),
+            (500u, Encoding.UTF8.GetBytes("Reserved line.")),
+            (999999u, Encoding.UTF8.GetBytes("Future patch system notice.")),
+        };
+
+        // Primary = Simplified, output conversion = SimplifiedToTraditional.
+        var lookup = ChatLogLookup.Build(
+            ChineseVariant.Simplified,
+            ChineseConversion.SimplifiedToTraditional,
+            primaryRaw,
+            fallbackRaw,
+            englishRows);
+
+        Assert.Equal(4, lookup.StaticByIdCount);
+        Assert.Equal(4, lookup.StaticByEnglishCount);
+
+        // Primary Simplified row converted via OpenCC to Traditional.
+        Assert.True(lookup.TryResolveLogMessage(40u, "You have entered a sanctuary.", out var cn40));
+        Assert.Equal("已進入安全區域。", cn40);
+        Assert.True(lookup.TryResolveStaticEnglish("You have entered a sanctuary.", out var cn40ByEn));
+        Assert.Equal("已進入安全區域。", cn40ByEn);
+
+        // Untranslated primary row filled from fallback variant.
+        Assert.True(lookup.TryResolveLogMessage(41u, "You have left the sanctuary.", out var cn41));
+        Assert.Equal("已離開安全區域。", cn41);
+
+        // Row missing from primary filled from fallback.
+        Assert.True(lookup.TryResolveLogMessage(42u, "Gear set saved.", out var cn42));
+        Assert.Equal("已儲存裝備套組。", cn42);
+
+        // Future-patch ID resolved dynamically.
+        Assert.True(lookup.TryResolveLogMessage(999999u, "Future patch system notice.", out var cnFuture));
+        Assert.Equal("未來版本系統提示。", cnFuture);
+
+        // Reserved _rsv_ row skipped.
+        Assert.False(lookup.TryResolveLogMessage(500u, "Reserved line.", out _));
+    }
+
+    [Fact]
+    public void ChatLogLookup_ParameterizedTemplates_ResolveBinaryAndTextMacrosAndFailOpenOnComplexMacros()
+    {
+        // Build real binary SeString payloads with Lumina SeStringBuilder (lnum1 / lstr2).
+        var enBinaryObtain = new SeStringBuilder()
+            .AppendMacroString("You obtain <num(lnum1)> <string(lstr2)>.", default(Lumina.Text.Parse.MacroStringParseOptions))
+            .ToArray();
+        var cnBinaryObtain = new SeStringBuilder()
+            .AppendMacroString("獲得了<string(lstr2)>×<num(lnum1)>。", default(Lumina.Text.Parse.MacroStringParseOptions))
+            .ToArray();
+
+        // Text-form macros (IntegerParameter / StringParameter / Format).
+        var enTextGil = Encoding.UTF8.GetBytes("You obtain <Format(IntegerParameter(1),0)/> gil.");
+        var cnTextGil = Encoding.UTF8.GetBytes("獲得了<IntegerParameter(1)/>金幣。");
+
+        // Complex conditional <If(...)> macro -> MUST fail open (not indexed).
+        var enConditional = new SeStringBuilder()
+            .AppendMacroString("You obtain <if(lnum1,a ,some )>item.", default(Lumina.Text.Parse.MacroStringParseOptions))
+            .ToArray();
+        var cnConditional = Encoding.UTF8.GetBytes("獲得了<If(Equal(IntegerParameter(1),1))>一個<Else/>多個</If>道具。");
+
+        // Complex <Sheet(...)> macro -> MUST fail open.
+        var enSheet = Encoding.UTF8.GetBytes("You switch to <Sheet(ClassJob,IntegerParameter(1),0)/>.");
+        var cnSheet = Encoding.UTF8.GetBytes("已切換為<Sheet(ClassJob,IntegerParameter(1),0)/>。");
+
+        // Missing capture key in Chinese (references lstr9 not present in English) -> MUST fail open.
+        var enMismatchKey = Encoding.UTF8.GetBytes("You greet <StringParameter(1)/>.");
+        var cnMismatchKey = Encoding.UTF8.GetBytes("向<StringParameter(9)/>打招呼。");
+
+        // Adjacent placeholders with no separator -> MUST fail open.
+        var enAdjacent = Encoding.UTF8.GetBytes("Value: <StringParameter(1)/><IntegerParameter(2)/>.");
+        var cnAdjacent = Encoding.UTF8.GetBytes("數值：<StringParameter(1)/><IntegerParameter(2)/>。");
+
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["LogMessage"] = new()
+            {
+                [1001u] = [cnBinaryObtain],
+                [1002u] = [cnTextGil],
+                [1003u] = [cnConditional],
+                [1004u] = [cnSheet],
+                [1005u] = [cnMismatchKey],
+                [1006u] = [cnAdjacent],
+            },
+        };
+
+        var englishRows = new List<(uint Id, byte[] RawBytes)>
+        {
+            (1001u, enBinaryObtain),
+            (1002u, enTextGil),
+            (1003u, enConditional),
+            (1004u, enSheet),
+            (1005u, enMismatchKey),
+            (1006u, enAdjacent),
+        };
+
+        var lookup = ChatLogLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishLogMessages: englishRows);
+
+        Assert.Equal(2, lookup.TemplateCount);
+        Assert.Equal(0, lookup.StaticByIdCount);
+
+        // Reordered binary SeString placeholder substitution succeeds.
+        Assert.True(lookup.TryResolveLogMessage(1001u, "You obtain 5 Hi-Potion.", out var cnObtain));
+        Assert.Equal("獲得了Hi-Potion×5。", cnObtain);
+
+        // Text-form Format(IntegerParameter) substitution succeeds.
+        Assert.True(lookup.TryResolveLogMessage(1002u, "You obtain 1,250 gil.", out var cnGil));
+        Assert.Equal("獲得了1,250金幣。", cnGil);
+
+        // Non-matching rendered text for a known template ID fails open.
+        Assert.False(lookup.TryResolveLogMessage(1002u, "Something completely different.", out _));
+
+        // Conditional, Sheet, mismatched-key, and adjacent-placeholder rows all fail open.
+        Assert.False(lookup.TryResolveLogMessage(1003u, "You obtain a item.", out _));
+        Assert.False(lookup.TryResolveLogMessage(1004u, "You switch to Paladin.", out _));
+        Assert.False(lookup.TryResolveLogMessage(1005u, "You greet Cid.", out _));
+        Assert.False(lookup.TryResolveLogMessage(1006u, "Value: ABC123.", out _));
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. ChatLogTextPolicy, NativeUiPolicy.Claims, & Plugin.NeedsSurfaceLookup
+    // -------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(XivChatType.Say)]
+    [InlineData(XivChatType.Shout)]
+    [InlineData(XivChatType.Yell)]
+    [InlineData(XivChatType.TellIncoming)]
+    [InlineData(XivChatType.TellOutgoing)]
+    [InlineData(XivChatType.Party)]
+    [InlineData(XivChatType.CrossParty)]
+    [InlineData(XivChatType.Alliance)]
+    [InlineData(XivChatType.FreeCompany)]
+    [InlineData(XivChatType.Ls1)]
+    [InlineData(XivChatType.Ls8)]
+    [InlineData(XivChatType.CrossLinkShell1)]
+    [InlineData(XivChatType.CrossLinkShell8)]
+    [InlineData(XivChatType.NoviceNetwork)]
+    [InlineData(XivChatType.CustomEmote)]
+    [InlineData(XivChatType.PvPTeam)]
+    [InlineData(XivChatType.Echo)]
+    [InlineData(XivChatType.Debug)]
+    [InlineData(XivChatType.GmSay)]
+    [InlineData(XivChatType.GmTell)]
+    public void ChatLogTextPolicy_ExcludesAllPlayerGmAndEchoChannels(XivChatType channel)
+    {
+        Assert.True(ChatLogTextPolicy.IsExcludedChannel(channel));
+        Assert.False(ChatLogTextPolicy.IsTranslatableChannel(channel));
+    }
+
+    [Theory]
+    [InlineData(XivChatType.SystemMessage)]
+    [InlineData(XivChatType.SystemError)]
+    [InlineData(XivChatType.ErrorMessage)]
+    [InlineData(XivChatType.Notice)]
+    [InlineData(XivChatType.NPCDialogue)]
+    [InlineData(XivChatType.NPCDialogueAnnouncements)]
+    [InlineData(XivChatType.LootNotice)]
+    [InlineData(XivChatType.Crafting)]
+    [InlineData(XivChatType.Gathering)]
+    [InlineData(XivChatType.GatheringSystemMessage)]
+    [InlineData(XivChatType.GlamourNotifications)]
+    [InlineData(XivChatType.Progress)]
+    public void ChatLogTextPolicy_AllowsGameGeneratedSystemChannels(XivChatType channel)
+    {
+        Assert.False(ChatLogTextPolicy.IsExcludedChannel(channel));
+        Assert.True(ChatLogTextPolicy.IsTranslatableChannel(channel));
+    }
+
+    [Fact]
+    public void ChatLogTextPolicy_TimestampSplitting_PreservesValidTimestampsAndIgnoresNonTimestamps()
+    {
+        Assert.True(ChatLogTextPolicy.SplitTimestampPrefix("[12:34] You enter a sanctuary.", out var p1, out var b1));
+        Assert.Equal("[12:34] ", p1);
+        Assert.Equal("You enter a sanctuary.", b1);
+
+        Assert.True(ChatLogTextPolicy.SplitTimestampPrefix("[08:05:59] Gear set saved.", out var p2, out var b2));
+        Assert.Equal("[08:05:59] ", p2);
+        Assert.Equal("Gear set saved.", b2);
+
+        Assert.True(ChatLogTextPolicy.SplitTimestampPrefix("[1:23 PM] You obtain 500 gil.", out var p3, out var b3));
+        Assert.Equal("[1:23 PM] ", p3);
+        Assert.Equal("You obtain 500 gil.", b3);
+
+        // Non-timestamp bracketed prefixes must not be stripped.
+        Assert.False(ChatLogTextPolicy.SplitTimestampPrefix("[Party] Hello world", out var p4, out var b4));
+        Assert.Equal(string.Empty, p4);
+        Assert.Equal("[Party] Hello world", b4);
+    }
+
+    [Fact]
+    public void ChatLogTextPolicy_RespectsNativeUiPolicyClaims_AndPluginNeedsSurfaceLookup()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = false };
+        foreach (var descriptor in SurfaceRegistry.All)
+            config.SurfaceSettingsFor(descriptor.Surface).Mode = DisplayMode.Off;
+
+        Assert.False(ChatLogTextPolicy.IsChatLogInGameText(config));
+        Assert.False(Plugin.NeedsSurfaceLookup(config));
+
+        config.ChatLogSettings.Mode = DisplayMode.InGameText;
+        Assert.True(ChatLogTextPolicy.IsChatLogInGameText(config));
+        Assert.True(Plugin.NeedsSurfaceLookup(config));
+
+        // When NativePage is serving and claims ChatLog (e.g. PageAllSheets or ChatLog=NativePage),
+        // ChatLogTextPolicy must yield immediately.
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.ChatLog]);
+        config.NativeUiEnabled = true;
+        config.PageAllSheets = true;
+        Assert.True(NativeUiPolicy.Claims(config, NativeComponent.ChatLog));
+        Assert.False(ChatLogTextPolicy.IsChatLogInGameText(config));
+
+        config.PageAllSheets = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.False(NativeUiPolicy.Claims(config, NativeComponent.ChatLog));
+        Assert.True(ChatLogTextPolicy.IsChatLogInGameText(config));
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. ChatLogTranslationCache (bounded ring-buffer eviction & correlation)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void ChatLogTranslationCache_EvictsOldestAtCapacity_AndCorrelatesPendingLogIds()
+    {
+        var cache = new ChatLogTranslationCache(capacity: 3, pendingCapacity: 4, pendingMaxAgeMs: 200);
+        cache.Record("Line 1", "第一行");
+        cache.Record("Line 2", "第二行");
+        cache.Record("Line 3", "第三行");
+        Assert.Equal(3, cache.Count);
+
+        // Refresh Line 1 so Line 2 becomes oldest.
+        cache.Record("Line 1", "第一行");
+        cache.Record("Line 4", "第四行");
+
+        Assert.Equal(3, cache.Count);
+        Assert.True(cache.TryGetChinese("Line 1", out var cn1));
+        Assert.Equal("第一行", cn1);
+        Assert.False(cache.TryGetChinese("Line 2", out _));
+        Assert.True(cache.TryGetChinese("Line 3", out _));
+        Assert.True(cache.TryGetChinese("Line 4", out _));
+
+        // Pending LogMessageId correlation consumes matching ID and expires stale IDs.
+        cache.EnqueuePendingLogMessageId(100u, nowTickMs: 1000);
+        cache.EnqueuePendingLogMessageId(200u, nowTickMs: 1050);
+
+        Assert.True(cache.TryConsumePendingLogMessage(
+            "You obtain 50 gil.",
+            nowTickMs: 1100,
+            static (id, _) => id == 200u ? "獲得了50金幣。" : null,
+            out var matched));
+        Assert.Equal("獲得了50金幣。", matched);
+
+        // ID 100 expires once age > 200ms.
+        Assert.False(cache.TryConsumePendingLogMessage(
+            "Anything",
+            nowTickMs: 1300,
+            static (_, _) => "不該命中",
+            out _));
+
+        // StoryLineRestored helper populates both message and "Sender: Message" forms.
+        ChatLogPanelHandler.RecordStoryLinePair(cache, "Alphinaud", "阿爾菲諾", "Let us make haste.", "我們快走吧。");
+        Assert.True(cache.TryGetChinese("Let us make haste.", out var storyMsg));
+        Assert.Equal("我們快走吧。", storyMsg);
+        Assert.True(cache.TryGetChinese("Alphinaud: Let us make haste.", out var storyFull));
+        Assert.Equal("阿爾菲諾：我們快走吧。", storyFull);
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. ChatLogLineRewriter (binary SeString splitting, colors, Link guard, idempotency)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void ChatLogLineRewriter_RewritesLinesAcrossCrAndNewLineMacro_PreservesColorsTimestampsAndSkipsLinks()
+    {
+        var translations = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["You have entered a sanctuary."] = "已進入安全區域。",
+            ["Gear set saved."] = "已儲存裝備套組。",
+            ["You obtain a Bronze Sword."] = "獲得了青銅劍。",
+        };
+
+        bool TryTranslate(string en, out string cn) => translations.TryGetValue(en, out cn!);
+
+        // Construct a realistic multi-line binary SeString buffer:
+        // Line 1: [ColorType(56)] "[12:34] " [ColorType(0)] [ColorType(57)] "You have entered a sanctuary." [ColorType(0)] + '\r'
+        // Line 2: [ColorType(57)] "[12:35] " [Link(item)] "You obtain a Bronze Sword." [Link(0)] [ColorType(0)] + MacroCode.NewLine
+        // Line 3: "[12:36] Cloud Strife: hello everyone!" + '\r'
+        // Line 4: [ColorType(57)] "[12:37] Gear set saved." [ColorType(0)]
+        var builder = new SeStringBuilder();
+        builder
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(56).EndMacro()
+            .Append("[12:34] ")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro()
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(57).EndMacro()
+            .Append("You have entered a sanctuary.")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro()
+            .Append("\r")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(57).EndMacro()
+            .Append("[12:35] ")
+            .BeginMacro(MacroCode.Link).AppendUIntExpression(3).AppendUIntExpression(1601).EndMacro()
+            .Append("You obtain a Bronze Sword.")
+            .BeginMacro(MacroCode.Link).AppendUIntExpression(0).EndMacro()
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro()
+            .AppendNewLine()
+            .Append("[12:36] Cloud Strife: hello everyone!\r")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(57).EndMacro()
+            .Append("[12:37] Gear set saved.")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro();
+
+        var inputBytes = builder.ToArray();
+        Assert.True(NativeSeString.TryValidate(inputBytes, out _));
+
+        Assert.True(ChatLogLineRewriter.TryRewrite(inputBytes, TryTranslate, out var rewrittenNullTerminated));
+        Assert.Equal((byte)0, rewrittenNullTerminated[^1]);
+
+        var rewrittenSpan = rewrittenNullTerminated.AsSpan(0, rewrittenNullTerminated.Length - 1);
+        Assert.True(NativeSeString.TryValidate(rewrittenSpan, out _));
+
+        // Extract plain text and verify each line!
+        var plain = new ReadOnlySeStringSpan(rewrittenSpan).ExtractText();
+        Assert.Contains("[12:34] 已進入安全區域。\r", plain);
+        // Line 2 had MacroCode.Link -> MUST remain untouched English even though its text is in the dictionary!
+        Assert.Contains("[12:35] You obtain a Bronze Sword.\n", plain);
+        // Line 3 is player chat -> untouched!
+        Assert.Contains("[12:36] Cloud Strife: hello everyone!\r", plain);
+        // Line 4 translated with timestamp intact!
+        Assert.Contains("[12:37] 已儲存裝備套組。", plain);
+
+        // Verify ColorType and Link macros were preserved verbatim!
+        var colorTypeCount = 0;
+        var linkCount = 0;
+        var newLineMacroCount = 0;
+        foreach (var payload in new ReadOnlySeStringSpan(rewrittenSpan))
+        {
+            if (payload.Type != ReadOnlySePayloadType.Macro)
+                continue;
+
+            if (payload.MacroCode == MacroCode.ColorType)
+                colorTypeCount++;
+            else if (payload.MacroCode == MacroCode.Link)
+                linkCount++;
+            else if (payload.MacroCode == MacroCode.NewLine)
+                newLineMacroCount++;
+        }
+
+        Assert.Equal(8, colorTypeCount);
+        Assert.Equal(2, linkCount);
+        Assert.Equal(1, newLineMacroCount);
+
+        // Idempotency: rewriting the already-rewritten bytes must return false (zero mutation).
+        Assert.False(ChatLogLineRewriter.TryRewrite(rewrittenNullTerminated, TryTranslate, out var secondAttempt));
+        Assert.Empty(secondAttempt);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Allocated unmanaged AddonChatLogPanel tests (hash-gate, selection guard, restore)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void ChatLogPanelHandler_AllocatedAddonChatLogPanel_HashGatedSwapSkipsSelectionAndRestoresOriginalBytes()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = false };
+        config.ChatLogSettings.Mode = DisplayMode.InGameText;
+
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["LogMessage"] = new()
+            {
+                [40u] = [Encoding.UTF8.GetBytes("已進入安全區域。")],
+                [42u] = [Encoding.UTF8.GetBytes("已儲存裝備套組。")],
+            },
+        };
+        var chatLookup = ChatLogLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            rawSheets,
+            englishLogMessages:
+            [
+                (40u, Encoding.UTF8.GetBytes("You have entered a sanctuary.")),
+                (42u, Encoding.UTF8.GetBytes("Gear set saved.")),
+            ]);
+
+        var cache = new ChatLogTranslationCache();
+        cache.Record("You obtain 100 gil.", "獲得了100金幣。");
+
+        var panel = Alloc<AddonChatLogPanel>();
+        panel->AtkUnitBase.IsVisible = true;
+        var chatTextNode = AllocTextNodeRaw(ToNullTerminated("[12:00] You have entered a sanctuary.\r[12:01] Cloud Strife: hi"));
+        panel->ChatText = chatTextNode;
+        panel->LogViewer.ChatText = chatTextNode;
+        panel->LogViewer.IsSelectingText = false;
+
+        var state = new ChatLogPanelBufferState();
+        var setTextCalls = 0;
+
+        void WriteNode(AtkTextNode* node, byte[] utf8)
+        {
+            setTextCalls++;
+            WriteRawNodeText(node, utf8);
+        }
+
+        // Frame 1: translates matched system line, leaves player chat untouched.
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(1, setTextCalls);
+        Assert.Equal("[12:00] 已進入安全區域。\r[12:01] Cloud Strife: hi", ReadNodeText(chatTextNode));
+        Assert.True(state.HasAppliedSwap);
+
+        // Frame 2 (steady frame, unchanged buffer): O(1) hash hit, ZERO SetText calls!
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(1, setTextCalls);
+        // No PostDraw restore: Chinese remains rendered in ChatText across frames.
+        Assert.Equal("[12:00] 已進入安全區域。\r[12:01] Cloud Strife: hi", ReadNodeText(chatTextNode));
+
+        // While user is drag-selecting text (LogViewer.IsSelectingText = true), even a new buffer MUST be skipped!
+        var updatedEnglishWithSelection = "[12:00] You have entered a sanctuary.\r[12:02] You obtain 100 gil.";
+        WriteRawNodeText(chatTextNode, ToNullTerminated(updatedEnglishWithSelection));
+        panel->LogViewer.IsSelectingText = true;
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(1, setTextCalls);
+        Assert.Equal(updatedEnglishWithSelection, ReadNodeText(chatTextNode));
+
+        // Selection ends -> new line immediately rewrites!
+        panel->LogViewer.IsSelectingText = false;
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(2, setTextCalls);
+        Assert.Equal("[12:00] 已進入安全區域。\r[12:02] 獲得了100金幣。", ReadNodeText(chatTextNode));
+
+        // Switching ChatLog off restores exact original English bytes on PreDraw!
+        config.ChatLogSettings.Mode = DisplayMode.Off;
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(3, setTextCalls);
+        Assert.Equal(updatedEnglishWithSelection, ReadNodeText(chatTextNode));
+        Assert.False(state.HasAppliedSwap);
+
+        // Re-enable -> rewrites again.
+        config.ChatLogSettings.Mode = DisplayMode.InGameText;
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(4, setTextCalls);
+        Assert.Equal("[12:00] 已進入安全區域。\r[12:02] 獲得了100金幣。", ReadNodeText(chatTextNode));
+
+        // NativePage claim (NativeUiRuntime.Serving = true + ChatLog = NativePage) restores original English bytes!
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.ChatLog]);
+        config.NativeUiEnabled = true;
+        config.ChatLogSettings.Mode = DisplayMode.NativePage;
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(5, setTextCalls);
+        Assert.Equal(updatedEnglishWithSelection, ReadNodeText(chatTextNode));
+        Assert.False(state.HasAppliedSwap);
+
+        // Re-enable in InGameText, verify explicit RestorePanelCore (hide/close/dispose) restores exact bytes.
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        config.NativeUiEnabled = false;
+        config.ChatLogSettings.Mode = DisplayMode.InGameText;
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(6, setTextCalls);
+        Assert.Equal("[12:00] 已進入安全區域。\r[12:02] 獲得了100金幣。", ReadNodeText(chatTextNode));
+
+        Assert.True(ChatLogPanelHandler.RestorePanelCore(panel, state, WriteNode));
+        Assert.Equal(7, setTextCalls);
+        Assert.Equal(updatedEnglishWithSelection, ReadNodeText(chatTextNode));
+        Assert.False(state.HasAppliedSwap);
+
+        // Re-apply on real panel, then verify AddonAddress guard: a different panel pointer must NOT touch ChatText.
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
+        Assert.Equal(8, setTextCalls);
+        var otherPanel = Alloc<AddonChatLogPanel>();
+        otherPanel->ChatText = chatTextNode;
+        Assert.False(ChatLogPanelHandler.RestorePanelCore(otherPanel, state, WriteNode));
+        Assert.Equal(8, setTextCalls);
+        Assert.Equal("[12:00] 已進入安全區域。\r[12:02] 獲得了100金幣。", ReadNodeText(chatTextNode));
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    private static NativeRawPageSource CreateSyntheticRawSource(string languageSuffix, (uint Id, string Text)[] rows)
+    {
+        var exh = NativeTestData.BuildExh(
+            fixedSize: 12,
+            stringOffsets: [0],
+            pages: rows.Select(static r => (r.Id, 1u)).ToArray(),
+            languages: [5]);
+
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/LogMessage.exh"] = exh,
+        };
+
+        foreach (var (id, text) in rows)
+        {
+            files[$"exd/LogMessage_{id}_{languageSuffix}.exd"] = NativeTestData.BuildExd(
+                [(id, NativeTestData.BuildPayload(12, [0], text), 0)]);
+        }
+
+        return new NativeRawPageSource(path => files.GetValueOrDefault(path), languageSuffix);
+    }
+
+    private T* Alloc<T>() where T : unmanaged
+    {
+        var ptr = (T*)NativeMemory.AllocZeroed((nuint)sizeof(T));
+        _allocations.Add((nint)ptr);
+        return ptr;
+    }
+
+    private AtkTextNode* AllocTextNodeRaw(byte[] utf8NullTerminated)
+    {
+        var node = Alloc<AtkTextNode>();
+        node->AtkResNode.Type = NodeType.Text;
+        node->AtkResNode.NodeFlags = NodeFlags.Visible;
+        WriteRawNodeText(node, utf8NullTerminated);
+        return node;
+    }
+
+    private void WriteRawNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    {
+        var buf = (byte*)NativeMemory.AllocZeroed((nuint)utf8NullTerminated.Length);
+        _allocations.Add((nint)buf);
+        Marshal.Copy(utf8NullTerminated, 0, (nint)buf, utf8NullTerminated.Length);
+        node->NodeText.StringPtr = buf;
+        node->NodeText.BufSize = utf8NullTerminated.Length;
+        node->NodeText.BufUsed = utf8NullTerminated.Length;
+    }
+
+    private static byte[] ToNullTerminated(string text)
+        => DrawNodeSwapper.ToNullTerminatedUtf8(text);
+
+    private static string ReadNodeText(AtkTextNode* node)
+        => Encoding.UTF8.GetString(node->NodeText.AsSpan());
+}

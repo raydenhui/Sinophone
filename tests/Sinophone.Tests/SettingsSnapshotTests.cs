@@ -39,6 +39,7 @@ public class SettingsSnapshotTests
         Assert.True(changes.DutyRefresh);
         Assert.True(changes.CollectibleRefresh);
         Assert.True(changes.MenuRefresh);
+        Assert.True(changes.ChatLogRefresh);
         Assert.False(changes.DownloadCheck);
     }
 
@@ -154,6 +155,7 @@ public class SettingsSnapshotTests
         Assert.False(changes.MapRefresh);
         Assert.False(changes.QuestRefresh);
         Assert.False(changes.DutyRefresh);
+        Assert.False(changes.ChatLogRefresh);
     }
 
     [Theory]
@@ -185,6 +187,7 @@ public class SettingsSnapshotTests
         Assert.False(changes.MapRefresh);
         Assert.False(changes.QuestRefresh);
         Assert.False(changes.DutyRefresh);
+        Assert.False(changes.ChatLogRefresh);
     }
 
     [Theory]
@@ -272,6 +275,23 @@ public class SettingsSnapshotTests
         Assert.Equal(setting == "MinionsAndPetsInGameText", changes.TargetRefresh);
         Assert.Equal(setting is "MinionsAndPetsInGameText" or "CollectibleNamesInGameText", changes.CollectibleRefresh);
         Assert.Equal(setting is "CollectibleNamesInGameText" or "MenusInGameText", changes.MenuRefresh);
+        Assert.False(changes.ItemRefresh);
+        Assert.False(changes.ShopRefresh);
+        Assert.False(changes.ActionsRefresh);
+        Assert.False(changes.MapRefresh);
+        Assert.False(changes.QuestRefresh);
+        Assert.False(changes.DutyRefresh);
+        Assert.False(changes.ChatLogRefresh);
+    }
+
+    [Fact]
+    public void Diff_RefreshesChatLog_WhenChatLogModeChanges()
+    {
+        var changes = Change(configuration => configuration.ChatLogSettings.Mode = DisplayMode.InGameText);
+
+        Assert.True(changes.ChatLogRefresh);
+        Assert.False(changes.MenuRefresh);
+        Assert.False(changes.CollectibleRefresh);
         Assert.False(changes.ItemRefresh);
         Assert.False(changes.ShopRefresh);
         Assert.False(changes.ActionsRefresh);
