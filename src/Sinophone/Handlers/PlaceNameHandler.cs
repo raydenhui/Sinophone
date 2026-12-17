@@ -253,16 +253,21 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             return;
 
         var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Map).ShowEnglish;
-        var overrides = string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal)
+        var isTelepotTown = string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal);
+        var overrides = isTelepotTown
             ? BuildTelepotTownOverrides(lookup)
             : null;
+
+        // TelepotTown restores Node12/Node15 to English on PostDraw, so capture its signature
+        // BEFORE TranslateAddonCore swaps them to Chinese; otherwise the next PreDraw would see
+        // English != Chinese and rescan every frame.
+        if (isTelepotTown)
+            _telepotTownSignature = ComputeTelepotTownSignature((AddonTeleportTown*)addon);
 
         TranslateAddonCore(_swapper, addonName, addon, lookup, showEnglish, overrides);
 
         if (string.Equals(addonName, MapTextPolicy.AreaMapAddon, StringComparison.Ordinal))
             _areaHeaderSignature = ComputeAreaHeaderSignature((AddonAreaMap*)addon);
-        else if (string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal))
-            _telepotTownSignature = ComputeTelepotTownSignature((AddonTeleportTown*)addon);
         else if (string.Equals(addonName, MapTextPolicy.TeleportAddon, StringComparison.Ordinal))
             _teleportSignature = ComputeTeleportSignature((AddonTeleport*)addon);
     }
@@ -538,7 +543,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         return hash;
     }
 
-    private static ulong ComputeTelepotTownSignature(AddonTeleportTown* telepotTown)
+    internal static ulong ComputeTelepotTownAddonSignature(AddonTeleportTown* telepotTown)
     {
         var hash = 14695981039346656037UL;
         if (telepotTown is not null)
@@ -552,6 +557,13 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 hash = MixUInt(hash, telepotTown->List->ItemCount);
             }
         }
+
+        return hash;
+    }
+
+    private static ulong ComputeTelepotTownSignature(AddonTeleportTown* telepotTown)
+    {
+        var hash = ComputeTelepotTownAddonSignature(telepotTown);
 
         var agent = AgentTelepotTown.Instance();
         if (agent is not null && agent->Data is not null)

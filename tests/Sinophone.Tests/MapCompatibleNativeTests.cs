@@ -445,7 +445,10 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             ["Mist Northeast Subdivision"] = "海霧村東北區",
         };
 
-        // 1. Initial PreDraw translation.
+        // 1. Capture pre-swap English signature (just like TranslateAddon does BEFORE TranslateAddonCore),
+        // then run initial PreDraw translation.
+        var englishSignature = PlaceNameHandler.ComputeTelepotTownAddonSignature(addon);
+
         var swapped = PlaceNameHandler.TranslateAddonCore(
             swapper,
             MapTextPolicy.TelepotTownAddon,
@@ -459,19 +462,24 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         Assert.Equal("秘術師公會前", ReadNodeText(shard1Node));
         Assert.Equal("\uE0BE 海霧村東北區", ReadNodeText(shard2Node));
         Assert.Equal("0", ReadNodeText(costNode));
+        Assert.NotEqual(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
 
         var resizeCallsAfterInitial = _resizeCalls;
 
-        // 2. PostDraw MUST restore exact original English bytes for Lifestream & GatherBuddyReborn!
+        // 2. PostDraw MUST restore exact original English bytes for Lifestream & GatherBuddyReborn,
+        // and the restored signature MUST match englishSignature so next PreDraw takes ApplyForDraw!
         swapper.RestoreAfterDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase);
         Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(headerNode));
         Assert.Equal("Arcanists' Guild", ReadNodeText(shard1Node));
         Assert.Equal("\uE0BE Mist Northeast Subdivision", ReadNodeText(shard2Node));
         Assert.Equal((ushort)220, shard1Node->Width);
+        Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
 
-        // 3. Subsequent PreDraw/PostDraw frames re-apply and restore with ZERO ResizeNode calls.
+        // 3. Subsequent PreDraw/PostDraw frames stay signature-stable and re-apply/restore with ZERO ResizeNode calls.
         for (var frame = 0; frame < 3; frame++)
         {
+            Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
+            Assert.False(swapper.IsDirty(MapTextPolicy.TelepotTownAddon));
             Assert.False(swapper.ApplyForDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase));
             Assert.Equal("秘術師公會前", ReadNodeText(shard1Node));
             Assert.Equal("\uE0BE 海霧村東北區", ReadNodeText(shard2Node));
@@ -482,6 +490,12 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         }
 
         Assert.Equal(resizeCallsAfterInitial, _resizeCalls);
+
+        // Scrolling the TelepotTown list changes the signature so the next PreDraw rescans.
+        list->AtkComponentList.ScrollOffset = 2;
+        Assert.NotEqual(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
+        list->AtkComponentList.ScrollOffset = 0;
+        Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
 
         // 4. Refresh() MUST clear swaps and leave TelepotTown in English (never translate between frames).
         swapper.ApplyForDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase);
