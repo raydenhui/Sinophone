@@ -360,4 +360,41 @@ public class ActionDetailLayoutPolicyTests
         Assert.Equal((ushort)242, newRootHeight);
         Assert.Empty(adjustments);
     }
+
+    [Fact]
+    public void ComputeVerticalReflow_ResizesFullHeightFramesWhenRootHeightStaysAtUldDefault()
+    {
+        // RootNode.Height remains at ULD default 180 while Nodes 30 & 32 hold the live frame height 240.
+        var children = CreateStandardChildren(descContainerHeight: 92, footerOffset: 202f, rootHeight: 240);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 106f,
+            descContainerHeight: 92,
+            descNodeY: 6f,
+            originalDescHeight: 84,
+            fittedDescHeight: 56,
+            rootHeight: 180,
+            rootChildren: children,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out _,
+            out _);
+
+        Assert.Equal(-28, delta);
+
+        var comp30 = Assert.Single(adjustments, a => children[a.Index].NodeId == 30);
+        Assert.Equal((ushort)212, comp30.AdjustedHeight);
+
+        var frame32 = Assert.Single(adjustments, a => children[a.Index].NodeId == 32);
+        Assert.Equal((ushort)212, frame32.AdjustedHeight);
+
+        var footer21 = Assert.Single(adjustments, a => children[a.Index].NodeId == 21);
+        Assert.Equal(174f, footer21.AdjustedY);
+
+        var footer27 = Assert.Single(adjustments, a => children[a.Index].NodeId == 27);
+        Assert.Equal(191f, footer27.AdjustedY);
+    }
 }

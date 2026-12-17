@@ -85,6 +85,19 @@ internal static class ActionDetailLayoutPolicy
         var englishDescBottomInRoot = descTopInRoot + originalDescHeight;
         var footerThresholdY = MathF.Min(englishDescBottomInRoot - 12f, firstVisibleFooterY);
 
+        var frameHeight = (int)rootHeight;
+        for (var i = 0; i < rootChildren.Length; i++)
+        {
+            ref readonly var child = ref rootChildren[i];
+            if (!child.IsDescriptionContainer
+                && MathF.Abs(child.Y) <= 1f
+                && child.Height > frameHeight
+                && child.Height >= descContainerY)
+            {
+                frameHeight = child.Height;
+            }
+        }
+
         for (var i = 0; i < rootChildren.Length; i++)
         {
             ref readonly var child = ref rootChildren[i];
@@ -97,7 +110,9 @@ internal static class ActionDetailLayoutPolicy
                         adjustments.Add(new ActionDetailChildAdjustment(i, child.Y, child.Y, child.Height, newH));
                 }
             }
-            else if (MathF.Abs(child.Y) <= 1f && Math.Abs((int)child.Height - rootHeight) <= 4)
+            else if (MathF.Abs(child.Y) <= 1f
+                     && (Math.Abs((int)child.Height - rootHeight) <= 4
+                         || (frameHeight > rootHeight && Math.Abs((int)child.Height - frameHeight) <= 4)))
             {
                 var newH = (ushort)Math.Clamp(child.Height + actualDelta, MinTooltipHeight, ushort.MaxValue);
                 if (newH != child.Height)
@@ -114,7 +129,8 @@ internal static class ActionDetailLayoutPolicy
         if (actualDelta > 0 && screenHeight > 0)
         {
             var scale = addonScale > 0f ? addonScale : 1f;
-            var newBottom = addonY + (int)MathF.Ceiling(newRootHeight * scale);
+            var effectiveNewHeight = Math.Max((int)newRootHeight, frameHeight + actualDelta);
+            var newBottom = addonY + (int)MathF.Ceiling(effectiveNewHeight * scale);
             if (newBottom > screenHeight)
                 newAddonY = (short)Math.Max(0, addonY - (newBottom - screenHeight));
         }
