@@ -56,12 +56,19 @@ public class NamePlateNameWriterTests
             NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Aetheryte, baseId: 0)));
 
         Assert.Equal(
+            ("Companion", 305u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Companion, baseId: 305)));
+        Assert.Equal(
+            (null, 0u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Companion, baseId: 0)));
+
+        Assert.Equal(
             (null, 0u),
             NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Pc, baseId: 55)));
     }
 
     [Fact]
-    public void SurfaceFor_SeparatesInteractablesFromNpcNameplates()
+    public void SurfaceFor_SeparatesInteractablesAndCompanionsFromNpcNameplates()
     {
         Assert.Equal(TranslationSurface.Nameplates, NamePlateNameWriter.SurfaceFor(null));
         Assert.Equal(TranslationSurface.Nameplates, NamePlateNameWriter.SurfaceFor(CreateBattleNpc(ObjectKind.BattleNpc, 99, 512)));
@@ -71,6 +78,8 @@ public class NamePlateNameWriterTests
         Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.EventObj, 2001)));
         Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Treasure, 2002)));
         Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Aetheryte, 2003)));
+
+        Assert.Equal(TranslationSurface.MinionsAndPets, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Companion, 305)));
     }
 
     [Fact]

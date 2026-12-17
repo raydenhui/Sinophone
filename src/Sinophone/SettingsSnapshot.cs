@@ -90,12 +90,15 @@ internal readonly record struct SettingsSnapshot(
         var previousNameplates = previous.Surface(TranslationSurface.Nameplates);
         var interactables = Surface(TranslationSurface.Interactables);
         var previousInteractables = previous.Surface(TranslationSurface.Interactables);
+        var minionsAndPets = Surface(TranslationSurface.MinionsAndPets);
+        var previousMinionsAndPets = previous.Surface(TranslationSurface.MinionsAndPets);
         var targetNameEnglishChanged = nameplates.ShowEnglish != previousNameplates.ShowEnglish
                                        || interactables.ShowEnglish != previousInteractables.ShowEnglish;
         var targetRefresh = storeReload
                             || Enabled != previous.Enabled
                             || nameplates.Mode != previousNameplates.Mode
                             || interactables.Mode != previousInteractables.Mode
+                            || minionsAndPets.Mode != previousMinionsAndPets.Mode
                             || targetNameEnglishChanged;
 
         var items = Surface(TranslationSurface.Items);
@@ -160,6 +163,20 @@ internal readonly record struct SettingsSnapshot(
                           || duties.ShowEnglish != previousDuties.ShowEnglish
                           || dutyDescriptions.Mode != previousDutyDescriptions.Mode;
 
+        var collectibleNames = Surface(TranslationSurface.CollectibleNames);
+        var previousCollectibleNames = previous.Surface(TranslationSurface.CollectibleNames);
+        var collectibleRefresh = storeReload
+                                 || Enabled != previous.Enabled
+                                 || minionsAndPets.Mode != previousMinionsAndPets.Mode
+                                 || collectibleNames.Mode != previousCollectibleNames.Mode;
+
+        var menus = Surface(TranslationSurface.Menus);
+        var previousMenus = previous.Surface(TranslationSurface.Menus);
+        var menuRefresh = storeReload
+                          || Enabled != previous.Enabled
+                          || menus.Mode != previousMenus.Mode
+                          || collectibleNames.Mode != previousCollectibleNames.Mode;
+
         var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
                                   || StoryPages != previous.StoryPages
                                   || PageSensitiveSheets != previous.PageSensitiveSheets
@@ -183,6 +200,8 @@ internal readonly record struct SettingsSnapshot(
             MapRefresh: mapRefresh,
             QuestRefresh: questRefresh,
             DutyRefresh: dutyRefresh,
+            CollectibleRefresh: collectibleRefresh,
+            MenuRefresh: menuRefresh,
             NativeTextModeChanged: ModeOf(TranslationSurface.Talk) != previous.ModeOf(TranslationSurface.Talk)
                                    || ModeOf(TranslationSurface.Subtitle) != previous.ModeOf(TranslationSurface.Subtitle),
             ChatBubbleSettingsChanged: ModeOf(TranslationSurface.ChatBubbles) != previous.ModeOf(TranslationSurface.ChatBubbles),
@@ -257,6 +276,8 @@ internal readonly record struct SettingsChanges(
     bool MapRefresh,
     bool QuestRefresh,
     bool DutyRefresh,
+    bool CollectibleRefresh,
+    bool MenuRefresh,
     bool NativeTextModeChanged,
     bool ChatBubbleSettingsChanged,
     bool SelectionSettingsChanged,

@@ -58,15 +58,18 @@ public class ComponentPresetsTests
                 offCount++;
         }
 
-        Assert.Equal(19, inGameCount);
-        Assert.Equal(10, nativePageCount);
-        Assert.Equal(4, offCount);
+        Assert.Equal(22, inGameCount);
+        Assert.Equal(9, nativePageCount);
+        Assert.Equal(2, offCount);
         Assert.Equal(DisplayMode.InGameText, config.ItemDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.ShopSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.QuestSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.QuestDetailSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.DutySettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.DutyDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.MinionAndPetSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.MenuSettings.Mode);
     }
 
     [Fact]
@@ -239,7 +242,7 @@ public class ComponentPresetsTests
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Actions));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Statuses));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Map));
-        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Menus));
+        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Menus));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Duties));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Social));
         Assert.Equal([DisplayMode.Off], ComponentPresets.AvailableModesForGroup(SurfaceGroup.None));
@@ -320,13 +323,19 @@ public class ComponentPresetsTests
         Assert.Equal(DisplayMode.Off, config.CraftingLogSettings.Mode);
         Assert.Null(ComponentPresets.GetGroupMode(config, SurfaceGroup.Items));
 
-        // Asymmetric fallback: Names -> InGameText sets Nameplates & Interactables to InGameText, page-only children to Off.
+        // Symmetric group: Names -> InGameText sets all four children (Nameplates, Interactables, MinionsAndPets, CollectibleNames).
         ComponentPresets.SetGroupMode(config, SurfaceGroup.Names, DisplayMode.InGameText);
         Assert.Equal(DisplayMode.InGameText, config.NameplateSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.InteractableSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.MinionAndPetSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.CollectibleNameSettings.Mode);
-        Assert.Null(ComponentPresets.GetGroupMode(config, SurfaceGroup.Names));
+        Assert.Equal(DisplayMode.InGameText, config.MinionAndPetSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.CollectibleNameSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, ComponentPresets.GetGroupMode(config, SurfaceGroup.Names));
+
+        // Asymmetric fallback: Menus -> InGameText sets Menus to InGameText and drops page-only Guides to Off (Mixed).
+        ComponentPresets.SetGroupMode(config, SurfaceGroup.Menus, DisplayMode.InGameText);
+        Assert.Equal(DisplayMode.InGameText, config.MenuSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.GuideSettings.Mode);
+        Assert.Null(ComponentPresets.GetGroupMode(config, SurfaceGroup.Menus));
 
         // Symmetric group: Statuses -> InGameText sets both StatusNames and StatusDescriptions.
         ComponentPresets.SetGroupMode(config, SurfaceGroup.Statuses, DisplayMode.InGameText);

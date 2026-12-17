@@ -4,6 +4,7 @@ using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Game.Gui.NamePlate;
 using Dalamud.Game.Text.SeStringHandling;
 using Sinophone.Diagnostics;
+using Sinophone.NativeUi;
 
 namespace Sinophone.Handlers;
 
@@ -34,6 +35,7 @@ public sealed class NamePlateNameWriter
     private readonly INamePlateGui _namePlateGui;
     private readonly Configuration _configuration;
     private readonly Func<TranslationStore?> _getStore;
+    private readonly Func<NativeSurfaceLookup?>? _getLookup;
     private readonly PluginLog _log;
     private readonly FailureRecorder? _failures;
     private readonly INamePlateGui.OnPlateUpdateDelegate _onPlateUpdate;
@@ -46,11 +48,13 @@ public sealed class NamePlateNameWriter
         Configuration configuration,
         Func<TranslationStore?> getStore,
         IPluginLog log,
-        FailureRecorder? failures = null)
+        FailureRecorder? failures = null,
+        Func<NativeSurfaceLookup?>? getLookup = null)
     {
         _namePlateGui = namePlateGui;
         _configuration = configuration;
         _getStore = getStore;
+        _getLookup = getLookup;
         _failures = failures;
         _log = new PluginLog(log, configuration, LogCategory.NamePlates);
         _onPlateUpdate = OnPlateUpdate;
@@ -123,19 +127,25 @@ public sealed class NamePlateNameWriter
 
         var nameplatesEnabled = NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates);
         var interactablesEnabled = NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Interactables);
-        if (!nameplatesEnabled && !interactablesEnabled)
+        var minionsEnabled = NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.MinionsAndPets);
+        if (!nameplatesEnabled && !interactablesEnabled && !minionsEnabled)
             return;
 
-        HookGuard.Run(_log, "Nameplate", () => UpdatePlates(handlers, nameplatesEnabled, interactablesEnabled));
+        HookGuard.Run(
+            _log,
+            "Nameplate",
+            () => UpdatePlates(handlers, nameplatesEnabled, interactablesEnabled, minionsEnabled));
     }
 
     private void UpdatePlates(
         IReadOnlyList<INamePlateUpdateHandler> handlers,
         bool nameplatesEnabled,
-        bool interactablesEnabled)
+        bool interactablesEnabled,
+        bool minionsEnabled)
     {
         var store = _getStore();
-        if (store is null)
+        var lookup = _getLookup?.Invoke();
+        if (store is null && lookup is null)
             return;
 
         var nameplateShowEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Nameplates).ShowEnglish;
@@ -148,18 +158,27 @@ public sealed class NamePlateNameWriter
                 continue;
 
             var surface = SurfaceFor(handler.GameObject);
-            var isInteractable = surface == TranslationSurface.Interactables;
-            var surfaceEnabled = isInteractable ? interactablesEnabled : nameplatesEnabled;
+            var surfaceEnabled = surface switch
+            {
+                TranslationSurface.Interactables => interactablesEnabled,
+                TranslationSurface.MinionsAndPets => minionsEnabled,
+                _ => nameplatesEnabled,
+            };
             if (!surfaceEnabled)
                 continue;
 
-            var showEnglish = isInteractable ? interactableShowEnglish : nameplateShowEnglish;
+            var showEnglish = surface switch
+            {
+                TranslationSurface.Interactables => interactableShowEnglish,
+                TranslationSurface.MinionsAndPets => false,
+                _ => nameplateShowEnglish,
+            };
 
             var englishName = handler.Name.TextValue;
             if (englishName.Length > 0)
             {
                 var (sheet, rowId) = IdentifyNameSource(handler.GameObject);
-                var chineseName = Translate(store, sheet, rowId, englishName);
+                var chineseName = Translate(store, lookup, sheet, rowId, englishName);
                 if (chineseName is not null)
                 {
                     var text = FormatNamePlateText(chineseName, englishName, showEnglish);
@@ -168,7 +187,7 @@ public sealed class NamePlateNameWriter
                 }
             }
 
-            if (isInteractable)
+            if (surface is TranslationSurface.Interactables or TranslationSurface.MinionsAndPets || store is null)
                 continue;
 
             var englishTitle = handler.Title.TextValue;
@@ -194,9 +213,12 @@ public sealed class NamePlateNameWriter
     }
 
     internal static TranslationSurface SurfaceFor(IGameObject? gameObject)
-        => gameObject?.ObjectKind is ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte
-            ? TranslationSurface.Interactables
-            : TranslationSurface.Nameplates;
+        => gameObject?.ObjectKind switch
+        {
+            ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte => TranslationSurface.Interactables,
+            ObjectKind.Companion => TranslationSurface.MinionsAndPets,
+            _ => TranslationSurface.Nameplates,
+        };
 
     internal static (string? Sheet, uint RowId) IdentifyNameSource(IGameObject? gameObject)
     {
@@ -211,6 +233,8 @@ public sealed class NamePlateNameWriter
                 => ("ENpcResident", gameObject.BaseId),
             ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte when gameObject.BaseId != 0
                 => ("EObjName", gameObject.BaseId),
+            ObjectKind.Companion when gameObject.BaseId != 0
+                => ("Companion", gameObject.BaseId),
             _ => (null, 0),
         };
     }
@@ -221,14 +245,47 @@ public sealed class NamePlateNameWriter
         uint rowId,
         string englishName,
         FailureTrace? trace = null)
+        => ResolveName(store, lookup: null, sheet, rowId, englishName, trace);
+
+    internal static string? ResolveName(
+        TranslationStore? store,
+        NativeSurfaceLookup? lookup,
+        string? sheet,
+        uint rowId,
+        string englishName,
+        FailureTrace? trace = null)
     {
+        if (string.Equals(sheet, "Companion", StringComparison.Ordinal))
+        {
+            if (rowId != 0 && lookup is not null && lookup.Collectibles.TryResolveCompanionById(rowId, out var companionCn, out _))
+                return companionCn;
+
+            if (rowId != 0 && store is not null && store.TryGetNameById("Companion", rowId, out var storeCompanionCn, trace))
+                return storeCompanionCn;
+
+            if (lookup is not null && lookup.Collectibles.TryResolveCompanionByEnglish(englishName, out var companionByEn))
+                return companionByEn;
+
+            return store is not null && store.TryGetName(englishName, out var companionFallback, trace)
+                ? companionFallback
+                : null;
+        }
+
+        if (store is null)
+            return null;
+
         if (sheet is not null && rowId != 0 && store.TryGetNameById(sheet, rowId, out var idName, trace))
             return idName;
 
         return store.TryGetName(englishName, out var textName, trace) ? textName : null;
     }
 
-    private string? Translate(TranslationStore store, string? sheet, uint rowId, string englishName)
+    private string? Translate(
+        TranslationStore? store,
+        NativeSurfaceLookup? lookup,
+        string? sheet,
+        uint rowId,
+        string englishName)
     {
         var trace = _failures?.Begin("nameplate", nameof(NamePlateNameWriter), englishName);
         if (sheet is not null && rowId != 0)
@@ -237,7 +294,7 @@ public sealed class NamePlateNameWriter
             trace?.Input("row", rowId.ToString());
         }
 
-        var chineseName = ResolveName(store, sheet, rowId, englishName, trace);
+        var chineseName = ResolveName(store, lookup, sheet, rowId, englishName, trace);
         if (chineseName is null)
         {
             trace?.Finish(FailureOutcome.Miss, "no-translation");

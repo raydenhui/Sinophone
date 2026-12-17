@@ -60,29 +60,37 @@ internal static class TargetHudTextPolicy
            && !NativeUiPolicy.Claims(configuration, NativeComponent.Interactables)
            && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Interactables) == DisplayMode.InGameText;
 
+    public static bool IsMinionsAndPetsInGameText(Configuration configuration)
+        => configuration.Enabled
+           && !NativeUiPolicy.Claims(configuration, NativeComponent.MinionsAndPets)
+           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText;
+
     public static bool IsAnyHudTargetInGameText(Configuration configuration)
-        => IsNameplatesInGameText(configuration) || IsInteractablesInGameText(configuration);
+        => IsNameplatesInGameText(configuration)
+           || IsInteractablesInGameText(configuration)
+           || IsMinionsAndPetsInGameText(configuration);
 
     public static bool IsSurfaceInGameText(Configuration configuration, TranslationSurface surface)
         => surface switch
         {
             TranslationSurface.Nameplates => IsNameplatesInGameText(configuration),
             TranslationSurface.Interactables => IsInteractablesInGameText(configuration),
+            TranslationSurface.MinionsAndPets => IsMinionsAndPetsInGameText(configuration),
             _ => false,
         };
 
     /// <summary>
-    /// True only for NPC and interactable object kinds owned by <c>Nameplates</c> or
-    /// <c>Interactables</c>. Player characters (<see cref="ObjectKind.Pc"/>) are always skipped,
-    /// and minions (<see cref="ObjectKind.Companion"/>) stay skipped until <c>MinionsAndPets</c>
-    /// gains <c>InGameText</c> support.
+    /// True only for NPC, interactable, and summoned-minion object kinds owned by
+    /// <c>Nameplates</c>, <c>Interactables</c>, or <c>MinionsAndPets</c>. Player characters
+    /// (<see cref="ObjectKind.Pc"/>) are always skipped.
     /// </summary>
     public static bool IsSupportedKind(ObjectKind kind)
         => kind is ObjectKind.BattleNpc
             or ObjectKind.EventNpc
             or ObjectKind.EventObj
             or ObjectKind.Treasure
-            or ObjectKind.Aetheryte;
+            or ObjectKind.Aetheryte
+            or ObjectKind.Companion;
 
     public static bool TryGetSurface(ObjectKind kind, out TranslationSurface surface)
     {
@@ -92,9 +100,12 @@ internal static class TargetHudTextPolicy
             return false;
         }
 
-        surface = kind is ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte
-            ? TranslationSurface.Interactables
-            : TranslationSurface.Nameplates;
+        surface = kind switch
+        {
+            ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte => TranslationSurface.Interactables,
+            ObjectKind.Companion => TranslationSurface.MinionsAndPets,
+            _ => TranslationSurface.Nameplates,
+        };
         return true;
     }
 
@@ -120,6 +131,7 @@ internal static class TargetHudTextPolicy
             ObjectKind.EventNpc when entity.BaseId != 0 => ("ENpcResident", entity.BaseId),
             ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte when entity.BaseId != 0
                 => ("EObjName", entity.BaseId),
+            ObjectKind.Companion when entity.BaseId != 0 => ("Companion", entity.BaseId),
             _ => (null, 0u),
         };
 
@@ -128,10 +140,11 @@ internal static class TargetHudTextPolicy
         Configuration configuration,
         TranslationStore? store,
         out ResolvedHudCandidate candidate,
-        FailureTrace? trace = null)
+        FailureTrace? trace = null,
+        NativeSurfaceLookup? lookup = null)
     {
         candidate = default;
-        if (gameObject is null || store is null || !TryGetSurface(gameObject, out var surface))
+        if (gameObject is null || (store is null && lookup is null) || !TryGetSurface(gameObject, out var surface))
             return false;
 
         if (!IsSurfaceInGameText(configuration, surface))
@@ -142,11 +155,12 @@ internal static class TargetHudTextPolicy
             return false;
 
         var (sheet, rowId) = NamePlateNameWriter.IdentifyNameSource(gameObject);
-        var chineseName = NamePlateNameWriter.ResolveName(store, sheet, rowId, englishName, trace);
+        var chineseName = NamePlateNameWriter.ResolveName(store, lookup, sheet, rowId, englishName, trace);
         if (string.IsNullOrWhiteSpace(chineseName))
             return false;
 
-        var showEnglish = configuration.SurfaceSettingsFor(surface).ShowEnglish;
+        var showEnglish = surface != TranslationSurface.MinionsAndPets
+                          && configuration.SurfaceSettingsFor(surface).ShowEnglish;
         candidate = new ResolvedHudCandidate(englishName.Trim(), chineseName, showEnglish);
         return true;
     }
@@ -156,10 +170,11 @@ internal static class TargetHudTextPolicy
         Configuration configuration,
         TranslationStore? store,
         out ResolvedHudCandidate candidate,
-        FailureTrace? trace = null)
+        FailureTrace? trace = null,
+        NativeSurfaceLookup? lookup = null)
     {
         candidate = default;
-        if (store is null
+        if ((store is null && lookup is null)
             || string.IsNullOrWhiteSpace(entity.EnglishName)
             || !TryGetSurface(entity.Kind, out var surface)
             || !IsSurfaceInGameText(configuration, surface))
@@ -168,11 +183,12 @@ internal static class TargetHudTextPolicy
         }
 
         var (sheet, rowId) = IdentifyNameSource(entity);
-        var chineseName = NamePlateNameWriter.ResolveName(store, sheet, rowId, entity.EnglishName, trace);
+        var chineseName = NamePlateNameWriter.ResolveName(store, lookup, sheet, rowId, entity.EnglishName, trace);
         if (string.IsNullOrWhiteSpace(chineseName))
             return false;
 
-        var showEnglish = configuration.SurfaceSettingsFor(surface).ShowEnglish;
+        var showEnglish = surface != TranslationSurface.MinionsAndPets
+                          && configuration.SurfaceSettingsFor(surface).ShowEnglish;
         candidate = new ResolvedHudCandidate(entity.EnglishName.Trim(), chineseName, showEnglish);
         return true;
     }

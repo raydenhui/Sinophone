@@ -596,7 +596,9 @@ public sealed record NativeSurfaceExtraSheets(
     QuestLookup? QuestLookup = null,
     DutyLookup? DutyLookup = null,
     MapLookup? MapLookup = null,
-    ShopLookup? ShopLookup = null);
+    ShopLookup? ShopLookup = null,
+    CollectibleLookup? CollectibleLookup = null,
+    MenuLookup? MenuLookup = null);
 
 /// <summary>
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
@@ -671,7 +673,9 @@ public sealed class NativeSurfaceLookup
         QuestLookup? quests = null,
         DutyLookup? duties = null,
         MapLookup? maps = null,
-        ShopLookup? shops = null)
+        ShopLookup? shops = null,
+        CollectibleLookup? collectibles = null,
+        MenuLookup? menus = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -700,6 +704,8 @@ public sealed class NativeSurfaceLookup
         Duties = duties ?? DutyLookup.Empty;
         Maps = maps ?? MapLookup.FromPlaceNamesOnly(placeNameByText);
         Shops = shops ?? ShopLookup.Empty;
+        Collectibles = collectibles ?? CollectibleLookup.Empty;
+        Menus = menus ?? MenuLookup.Empty;
     }
 
     private static Dictionary<string, StatusLookupEntry> BuildStatusByChineseName(
@@ -751,6 +757,8 @@ public sealed class NativeSurfaceLookup
     public DutyLookup Duties { get; }
     public MapLookup Maps { get; }
     public ShopLookup Shops { get; }
+    public CollectibleLookup Collectibles { get; }
+    public MenuLookup Menus { get; }
 
     /// <summary>
     /// Resolves a Chinese item description for a raw hovered item id (stripping HQ &gt;= 1,000,000
@@ -1383,6 +1391,18 @@ public sealed class NativeSurfaceLookup
             fallbackRawSheets,
             primaryVariant,
             conversion);
+        var collectibleLookup = CollectibleLookup.BuildFromDataManager(
+            dataManager,
+            primaryRawSheets,
+            fallbackRawSheets,
+            primaryVariant,
+            conversion);
+        var menuLookup = MenuLookup.BuildFromDataManager(
+            dataManager,
+            primaryRawSheets,
+            fallbackRawSheets,
+            primaryVariant,
+            conversion);
 
         var extras = new NativeSurfaceExtraSheets(
             PlayerActionIds: playerActionIds,
@@ -1401,7 +1421,9 @@ public sealed class NativeSurfaceLookup
             QuestLookup: questLookup,
             DutyLookup: dutyLookup,
             MapLookup: mapLookup,
-            ShopLookup: shopLookup);
+            ShopLookup: shopLookup,
+            CollectibleLookup: collectibleLookup,
+            MenuLookup: menuLookup);
 
         return Build(
             primaryVariant,
@@ -1819,6 +1841,22 @@ public sealed class NativeSurfaceLookup
                     primaryRawSheets: primaryRaw,
                     fallbackRawSheets: fallbackRaw)
                 : ShopLookup.Empty);
+        var collectibleLookup = extras?.CollectibleLookup
+            ?? (primaryRaw is not null || fallbackRaw is not null
+                ? CollectibleLookup.Build(
+                    primaryVariant,
+                    conversion,
+                    primaryRawSheets: primaryRaw,
+                    fallbackRawSheets: fallbackRaw)
+                : CollectibleLookup.Empty);
+        var menuLookup = extras?.MenuLookup
+            ?? (primaryRaw is not null || fallbackRaw is not null
+                ? MenuLookup.Build(
+                    primaryVariant,
+                    conversion,
+                    primaryRawSheets: primaryRaw,
+                    fallbackRawSheets: fallbackRaw)
+                : MenuLookup.Empty);
 
         return new NativeSurfaceLookup(
             actionById,
@@ -1841,7 +1879,9 @@ public sealed class NativeSurfaceLookup
             questLookup,
             dutyLookup,
             mapLookup,
-            shopLookup);
+            shopLookup,
+            collectibleLookup,
+            menuLookup);
     }
 
     private bool TryGetFirstDesc(
@@ -1952,6 +1992,27 @@ public sealed class NativeSurfaceLookup
             "ContentUICategory",
             "ContentsNote",
             "DeepDungeon",
+            "Companion",
+            "CompanionTransient",
+            "CompanionMove",
+            "Pet",
+            "MinionRace",
+            "MinionSkillType",
+            "Mount",
+            "MountTransient",
+            "Ornament",
+            "OrnamentTransient",
+            "Title",
+            "Race",
+            "Tribe",
+            "GuardianDeity",
+            "OnlineStatus",
+            "Addon",
+            "MainCommandCategory",
+            "ConfigKey",
+            "ClassJob",
+            "BaseParam",
+            "BeastTribe",
         ];
 
         var map = new Dictionary<string, Dictionary<uint, byte[][]>>(sheetNames.Length, StringComparer.Ordinal);

@@ -35,7 +35,7 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
     }
 
     [Fact]
-    public void SupportedKindsAndSurfaces_SeparateNpcsAndInteractables_AndSkipPlayersAndCompanions()
+    public void SupportedKindsAndSurfaces_SeparateNpcsInteractablesAndCompanions_AndSkipPlayers()
     {
         Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.BattleNpc, out var battleSurface));
         Assert.Equal(TranslationSurface.Nameplates, battleSurface);
@@ -52,16 +52,18 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.Aetheryte, out var aetheryteSurface));
         Assert.Equal(TranslationSurface.Interactables, aetheryteSurface);
 
-        // Players are ALWAYS skipped, and Companions stay skipped until MinionsAndPets InGameText lands.
+        Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.Companion, out var companionSurface));
+        Assert.Equal(TranslationSurface.MinionsAndPets, companionSurface);
+
+        // Players and non-NPC/non-minion kinds are ALWAYS skipped.
         Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.Pc, out _));
-        Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.Companion, out _));
         Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.Retainer, out _));
         Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.None, out _));
         Assert.False(TargetHudTextPolicy.TryGetSurface((IGameObject?)null, out _));
     }
 
     [Fact]
-    public void TryResolveEntity_UsesIdFirstBySheet_RespectsIndependentShowEnglish_AndSkipsPlayerAndCompanion()
+    public void TryResolveEntity_UsesIdFirstBySheet_RespectsIndependentShowEnglish_AndRoutesCompanionsToMinionsAndPets()
     {
         var store = CreateSampleNameStore();
         var config = new Configuration { Enabled = true, NativeUiEnabled = false };
@@ -69,6 +71,7 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         config.NameplateSettings.ShowEnglish = false;
         config.InteractableSettings.Mode = DisplayMode.InGameText;
         config.InteractableSettings.ShowEnglish = true;
+        config.MinionAndPetSettings.Mode = DisplayMode.Off;
 
         // BattleNpc uses NameId -> BNpcName (NOT BaseId!).
         var battleNpc = CreateBattleNpc(baseId: 999, nameId: 42, name: "Striking Dummy");
@@ -99,12 +102,40 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         Assert.Equal("傳喚鈴", bellCand.ChineseName);
         Assert.True(bellCand.ShowEnglish);
 
-        // Player and Companion are ALWAYS skipped even if their name exists in the store!
+        // Player is ALWAYS skipped even if their name exists in the store!
         var player = CreateGameObject(ObjectKind.Pc, baseId: 7, name: "Y'shtola");
         Assert.False(TargetHudTextPolicy.TryResolveEntity(player, config, store, out _));
 
-        var companion = CreateGameObject(ObjectKind.Companion, baseId: 7, name: "Y'shtola");
-        Assert.False(TargetHudTextPolicy.TryResolveEntity(companion, config, store, out _));
+        // Companion is skipped when MinionsAndPets is Off, and resolves via Companion BaseId when InGameText.
+        var companion = CreateGameObject(ObjectKind.Companion, baseId: 305, name: "Wind-up Bahamut");
+        var companionRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Companion"] = new()
+            {
+                [305u] = [Encoding.UTF8.GetBytes("迷你巴哈姆特"), []],
+            },
+        };
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [],
+            [],
+            [],
+            [],
+            [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: companionRaw));
+
+        Assert.False(TargetHudTextPolicy.TryResolveEntity(companion, config, store, out _, lookup: surfaceLookup));
+
+        config.MinionAndPetSettings.Mode = DisplayMode.InGameText;
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(companion, config, store, out var minionCand, lookup: surfaceLookup));
+        Assert.Equal("迷你巴哈姆特", minionCand.ChineseName);
+        Assert.False(minionCand.ShowEnglish);
+
+        // MinionsAndPets stops resolving when switched Off.
+        config.MinionAndPetSettings.Mode = DisplayMode.Off;
+        Assert.False(TargetHudTextPolicy.TryResolveEntity(companion, config, store, out _, lookup: surfaceLookup));
+        config.MinionAndPetSettings.Mode = DisplayMode.InGameText;
 
         // Independent surface disabling: turning off Interactables keeps Nameplates working and stops EObjName.
         config.InteractableSettings.Mode = DisplayMode.Off;
@@ -115,9 +146,13 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         var entity = TargetHudEntity.FromGameObject(battleNpc);
         Assert.NotNull(entity);
         Assert.Null(TargetHudEntity.FromGameObject(player));
-        Assert.Null(TargetHudEntity.FromGameObject(companion));
+        var companionEntity = TargetHudEntity.FromGameObject(companion);
+        Assert.NotNull(companionEntity);
+        Assert.Equal(("Companion", 305u), TargetHudTextPolicy.IdentifyNameSource(companionEntity.Value));
         Assert.True(TargetHudTextPolicy.TryResolveEntity(entity.Value, config, store, out var fromEntity));
         Assert.Equal("木人", fromEntity.ChineseName);
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(companionEntity.Value, config, null, out var fromMinionEntity, lookup: surfaceLookup));
+        Assert.Equal("迷你巴哈姆特", fromMinionEntity.ChineseName);
 
         Assert.Equal("木人", TargetHudTextPolicy.FormatHudName("木人", "Striking Dummy", showEnglish: false));
         Assert.Equal("木人 (Striking Dummy)", TargetHudTextPolicy.FormatHudName("木人", "Striking Dummy", showEnglish: true));
