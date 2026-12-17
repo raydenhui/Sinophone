@@ -31,18 +31,14 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     private readonly Func<NativeSurfaceLookup?> _getLookup;
     private readonly PluginLog _log;
     private readonly DrawNodeSwapper _swapper = new();
+    private readonly TooltipVerticalReflow _actionDetailReflow = new();
     private readonly List<ActionDetailNodeInfo> _detailNodeInfos = [];
     private readonly List<nint> _detailNodeAddresses = [];
-    private readonly List<ActionDetailChildLayout> _layoutChildren = [];
-    private readonly List<nint> _layoutChildAddresses = [];
-    private readonly List<ActionDetailChildAdjustment> _layoutAdjustments = [];
-    private readonly List<AppliedNodeLayout> _appliedLayoutScratch = [];
     private readonly EventHandler<HoveredAction> _onHoveredActionChanged;
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
     private HoveredAction? _lastHovered;
     private (DetailKind Kind, uint ActionId, uint BaseActionId) _lastTranslatedHoverKey;
-    private ActionDetailLayoutState? _actionDetailLayout;
     private bool _disposed;
 
     public ActionStatusHandler(
@@ -607,221 +603,26 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         AtkTextNode* descNode,
         ushort originalDescHeight,
         ushort fittedDescHeight)
-    {
-        if (addon is null || addon->RootNode is null || descNode is null)
-            return;
-
-        var rootNode = addon->RootNode;
-        var descContainer = descNode->ParentNode;
-        if (descContainer is null || descContainer == rootNode)
-            return;
-
-        _layoutChildren.Clear();
-        _layoutChildAddresses.Clear();
-        _layoutAdjustments.Clear();
-
-        for (var child = rootNode->ChildNode; child is not null; child = child->NextSiblingNode)
-        {
-            _layoutChildAddresses.Add((nint)child);
-            _layoutChildren.Add(new ActionDetailChildLayout(
-                child->NodeId,
-                child->Y,
-                child->Height,
-                child == descContainer));
-        }
-
-        if (_layoutChildren.Count == 0)
-            return;
-
-        var originalRootHeight = rootNode->Height;
-        var originalAddonY = addon->Y;
-        var screenHeight = AtkStage.Instance() is not null ? AtkStage.Instance()->ScreenSize.Height : 0;
-
-        var deltaY = ActionDetailLayoutPolicy.ComputeVerticalReflow(
-            descContainer->Y,
-            descContainer->Height,
-            descNode->Y,
-            originalDescHeight,
-            fittedDescHeight,
-            originalRootHeight,
-            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_layoutChildren),
-            originalAddonY,
-            addon->Scale,
-            screenHeight,
-            _layoutAdjustments,
-            out var newRootHeight,
-            out var newAddonY);
-        if (deltaY == 0)
-            return;
-
-        rootNode->Height = newRootHeight;
-        if (newAddonY != originalAddonY)
-            addon->Y = newAddonY;
-
-        _appliedLayoutScratch.Clear();
-        foreach (var adjustment in _layoutAdjustments)
-        {
-            var child = (AtkResNode*)_layoutChildAddresses[adjustment.Index];
-            if (adjustment.AdjustedY != adjustment.OriginalY)
-                child->Y = adjustment.AdjustedY;
-
-            if (adjustment.AdjustedHeight != adjustment.OriginalHeight)
-                child->Height = adjustment.AdjustedHeight;
-
-            _appliedLayoutScratch.Add(new AppliedNodeLayout(
-                (nint)child,
-                adjustment.OriginalY,
-                adjustment.AdjustedY,
-                adjustment.OriginalHeight,
-                adjustment.AdjustedHeight));
-
-            if ((ushort)child->Type >= 1000
-                && adjustment.AdjustedHeight != adjustment.OriginalHeight
-                && MathF.Abs(adjustment.OriginalY) <= 1f
-                && Math.Abs((int)adjustment.OriginalHeight - originalRootHeight) <= 4)
-            {
-                var component = ((AtkComponentNode*)child)->Component;
-                if (component is not null && component->UldManager.NodeList is not null)
-                {
-                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                    {
-                        var inner = component->UldManager.NodeList[i];
-                        if (inner is null || inner == child)
-                            continue;
-
-                        if (MathF.Abs(inner->Y) <= 1f
-                            && Math.Abs((int)inner->Height - adjustment.OriginalHeight) <= 4)
-                        {
-                            var innerOldHeight = inner->Height;
-                            var innerNewHeight = (ushort)Math.Clamp(
-                                innerOldHeight + deltaY,
-                                ActionDetailLayoutPolicy.MinTooltipHeight,
-                                ushort.MaxValue);
-                            if (innerNewHeight != innerOldHeight)
-                            {
-                                inner->Height = innerNewHeight;
-                                _appliedLayoutScratch.Add(new AppliedNodeLayout(
-                                    (nint)inner,
-                                    inner->Y,
-                                    inner->Y,
-                                    innerOldHeight,
-                                    innerNewHeight));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        _actionDetailLayout = new ActionDetailLayoutState(
-            (nint)addon,
-            (nint)descNode,
-            (nint)rootNode,
-            originalRootHeight,
-            newRootHeight,
-            originalAddonY,
-            newAddonY,
-            _appliedLayoutScratch.ToArray());
-    }
+        => _actionDetailReflow.Apply(addon, descNode, originalDescHeight, fittedDescHeight);
 
     private void RestoreActionDetailLayout()
     {
-        if (_actionDetailLayout is not { } state)
+        if (!_actionDetailReflow.HasActiveReflow)
             return;
 
-        _actionDetailLayout = null;
         var addon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
-        if (addon is null || (nint)addon != state.AddonAddress)
-            return;
-
-        if (!_swapper.HasIntactSwap(ActionDetailAddon, (AtkTextNode*)state.DescNodeAddress))
-            return;
-
-        SyncActionDetailLayoutState(addon, state, applyAdjusted: false);
+        _actionDetailReflow.Restore(addon, node => _swapper.HasIntactSwap(ActionDetailAddon, node));
     }
 
     private void ReapplyActionDetailLayoutIfReset()
     {
-        if (_actionDetailLayout is not { } state)
+        if (!_actionDetailReflow.HasActiveReflow)
             return;
 
         var addon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
-        if (addon is null || (nint)addon != state.AddonAddress)
-        {
-            _actionDetailLayout = null;
-            return;
-        }
-
-        if (!_swapper.HasIntactSwap(ActionDetailAddon, (AtkTextNode*)state.DescNodeAddress))
-            return;
-
-        SyncActionDetailLayoutState(addon, state, applyAdjusted: true);
-    }
-
-    private static void SyncActionDetailLayoutState(
-        AtkUnitBase* addon,
-        ActionDetailLayoutState state,
-        bool applyAdjusted)
-    {
-        var expectedRootHeight = applyAdjusted ? state.OriginalRootHeight : state.AdjustedRootHeight;
-        var targetRootHeight = applyAdjusted ? state.AdjustedRootHeight : state.OriginalRootHeight;
-        var rootNode = addon->RootNode;
-        if (rootNode is not null
-            && (nint)rootNode == state.RootNodeAddress
-            && rootNode->Height == expectedRootHeight)
-        {
-            rootNode->Height = targetRootHeight;
-        }
-
-        if (state.AdjustedAddonY != state.OriginalAddonY)
-        {
-            var expectedAddonY = applyAdjusted ? state.OriginalAddonY : state.AdjustedAddonY;
-            var targetAddonY = applyAdjusted ? state.AdjustedAddonY : state.OriginalAddonY;
-            if (addon->Y == expectedAddonY)
-                addon->Y = targetAddonY;
-        }
-
-        foreach (var entry in state.Nodes)
-        {
-            var node = (AtkResNode*)entry.Address;
-            if (node is null)
-                continue;
-
-            if (entry.AdjustedY != entry.OriginalY)
-            {
-                var expectedY = applyAdjusted ? entry.OriginalY : entry.AdjustedY;
-                var targetY = applyAdjusted ? entry.AdjustedY : entry.OriginalY;
-                if (node->Y == expectedY)
-                    node->Y = targetY;
-            }
-
-            if (entry.AdjustedHeight != entry.OriginalHeight)
-            {
-                var expectedH = applyAdjusted ? entry.OriginalHeight : entry.AdjustedHeight;
-                var targetH = applyAdjusted ? entry.AdjustedHeight : entry.OriginalHeight;
-                if (node->Height == expectedH)
-                    node->Height = targetH;
-            }
-        }
+        _actionDetailReflow.ReapplyIfReset(addon, node => _swapper.HasIntactSwap(ActionDetailAddon, node));
     }
 
     private void DropActionDetailLayout()
-        => _actionDetailLayout = null;
-
-    private readonly record struct AppliedNodeLayout(
-        nint Address,
-        float OriginalY,
-        float AdjustedY,
-        ushort OriginalHeight,
-        ushort AdjustedHeight);
-
-    private sealed record ActionDetailLayoutState(
-        nint AddonAddress,
-        nint DescNodeAddress,
-        nint RootNodeAddress,
-        ushort OriginalRootHeight,
-        ushort AdjustedRootHeight,
-        short OriginalAddonY,
-        short AdjustedAddonY,
-        AppliedNodeLayout[] Nodes);
+        => _actionDetailReflow.Drop();
 }

@@ -7,6 +7,39 @@ internal enum NodeFitMode
     WrapMultiLine,
 }
 
+internal unsafe delegate void SetNodeTextDelegate(AtkTextNode* node, byte[] utf8NullTerminated);
+internal unsafe delegate void ResizeNodeDelegate(AtkTextNode* node);
+internal unsafe delegate void MeasureNodeDelegate(AtkTextNode* node, out ushort width, out ushort height);
+
+internal sealed unsafe class DrawNodeOperations
+{
+    public static DrawNodeOperations Default { get; } = new(
+        static (node, utf8) => node->SetText(utf8),
+        static node => node->ResizeNodeForCurrentText(),
+        static (AtkTextNode* node, out ushort width, out ushort height) =>
+        {
+            ushort w = 0;
+            ushort h = 0;
+            node->GetTextDrawSize(&w, &h);
+            width = w;
+            height = h;
+        });
+
+    public DrawNodeOperations(
+        SetNodeTextDelegate setText,
+        ResizeNodeDelegate resizeNode,
+        MeasureNodeDelegate measureNode)
+    {
+        SetText = setText;
+        ResizeNode = resizeNode;
+        MeasureNode = measureNode;
+    }
+
+    public SetNodeTextDelegate SetText { get; }
+    public ResizeNodeDelegate ResizeNode { get; }
+    public MeasureNodeDelegate MeasureNode { get; }
+}
+
 /// <summary>
 /// Shared PreDraw/PostDraw byte-buffer swapper so compatible-native handlers display Chinese during
 /// draw and immediately restore original English text afterwards with zero per-frame allocations.
@@ -14,10 +47,22 @@ internal enum NodeFitMode
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 internal sealed unsafe class DrawNodeSwapper
 {
+    private readonly DrawNodeOperations _ops;
     private readonly Dictionary<string, AddonState> _addons = new(StringComparer.Ordinal);
     private readonly List<nint> _scratchNodes = [];
+    private readonly List<nint> _staleScratch = [];
     private readonly HashSet<nint> _visitedTextNodes = [];
     private readonly HashSet<nint> _visitedResNodes = [];
+
+    public DrawNodeSwapper()
+        : this(DrawNodeOperations.Default)
+    {
+    }
+
+    internal DrawNodeSwapper(DrawNodeOperations ops)
+    {
+        _ops = ops;
+    }
 
     public List<nint> CollectTextNodes(AtkUnitBase* addon)
     {
@@ -61,6 +106,62 @@ internal sealed unsafe class DrawNodeSwapper
         var address = (nint)node;
         if (_visitedTextNodes.Add(address))
             _scratchNodes.Add(address);
+    }
+
+    public bool BindAddon(string addonName, AtkUnitBase* addon)
+    {
+        if (addon is null)
+            return false;
+
+        var address = (nint)addon;
+        var state = GetOrAddState(addonName);
+        if (state.AddonAddress != 0 && state.AddonAddress != address)
+        {
+            // The addon was recreated at a new address; never dereference stale node pointers.
+            state.Swaps.Clear();
+            state.Defaults.Clear();
+            state.Dirty = true;
+            state.AddonAddress = address;
+            return true;
+        }
+
+        state.AddonAddress = address;
+        return false;
+    }
+
+    /// <summary>
+    /// Prunes tracked swaps and style defaults that are no longer in the last collected node set
+    /// so recycled list or tree renderers are never dereferenced on later PreDraw/PostDraw calls.
+    /// </summary>
+    public int PruneToCollectedNodes(string addonName)
+        => PruneMissingNodes(addonName, _visitedTextNodes);
+
+    public int PruneMissingNodes(string addonName, IReadOnlySet<nint> liveNodes)
+    {
+        if (!_addons.TryGetValue(addonName, out var state))
+            return 0;
+
+        var removed = PruneDictionary(state.Swaps, liveNodes);
+        PruneDictionary(state.Defaults, liveNodes);
+        return removed;
+    }
+
+    private int PruneDictionary<TValue>(Dictionary<nint, TValue> map, IReadOnlySet<nint> liveNodes)
+    {
+        if (map.Count == 0)
+            return 0;
+
+        _staleScratch.Clear();
+        foreach (var address in map.Keys)
+        {
+            if (!liveNodes.Contains(address))
+                _staleScratch.Add(address);
+        }
+
+        foreach (var stale in _staleScratch)
+            map.Remove(stale);
+
+        return _staleScratch.Count;
     }
 
     public void MarkDirty(string addonName)
@@ -163,9 +264,11 @@ internal sealed unsafe class DrawNodeSwapper
         var address = (nint)node;
         if (entries.TryGetValue(address, out var existing))
         {
+            var currentSpan = node->NodeText.AsSpan();
             if (string.Equals(existing.DisplayKey, displayKey, StringComparison.Ordinal)
                 && existing.SkipResize == (fitMode == NodeFitMode.FitColumnEllipsis)
-                && node->NodeText.AsSpan().SequenceEqual(existing.ChineseBytes))
+                && (currentSpan.SequenceEqual(existing.ChineseBytes)
+                    || currentSpan.SequenceEqual(existing.OriginalBytes)))
             {
                 ApplySwap(node, existing);
                 return true;
@@ -207,7 +310,7 @@ internal sealed unsafe class DrawNodeSwapper
                           | TextFlags.Ellipsis
                           | TextFlags.OverflowHidden;
 
-            node->SetText(chosenUtf8);
+            _ops.SetText(node, chosenUtf8);
             node->TextFlags = fittedFlags;
 
             if (explicitFitWidth > 0)
@@ -217,9 +320,7 @@ internal sealed unsafe class DrawNodeSwapper
             else if ((originalFlags & TextFlags.AutoAdjustNodeSize) != 0)
             {
                 var maxWidth = ComputeColumnMaxWidth(node, originalWidth, originalFlags);
-                ushort w = 0;
-                ushort h = 0;
-                node->GetTextDrawSize(&w, &h);
+                _ops.MeasureNode(node, out var w, out _);
                 fittedWidth = (ushort)Math.Clamp(w, originalWidth, maxWidth);
             }
 
@@ -230,11 +331,9 @@ internal sealed unsafe class DrawNodeSwapper
         {
             fittedFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
             node->TextFlags = fittedFlags;
-            node->SetText(chosenUtf8);
-            node->ResizeNodeForCurrentText();
-            ushort w = 0;
-            ushort h = 0;
-            node->GetTextDrawSize(&w, &h);
+            _ops.SetText(node, chosenUtf8);
+            _ops.ResizeNode(node);
+            _ops.MeasureNode(node, out var w, out _);
             fittedWidth = w > originalWidth ? w : originalWidth;
             node->Width = fittedWidth;
             node->Height = originalHeight;
@@ -280,7 +379,7 @@ internal sealed unsafe class DrawNodeSwapper
                 node->TextFlags = originalFlags;
                 node->Width = originalWidth;
                 node->Height = originalHeight;
-                node->SetText(originalUtf8);
+                _ops.SetText(node, originalUtf8);
                 entries.Remove(address);
                 return false;
             }
@@ -332,7 +431,7 @@ internal sealed unsafe class DrawNodeSwapper
         return DrawNodeWrapPolicy.ComputeWrapWidth(originalWidth, explicitFitWidth, node->X, parentWidth, rightLimit);
     }
 
-    private static bool TryFitWrap(
+    private bool TryFitWrap(
         AtkTextNode* node,
         byte[] candidateUtf8,
         ushort wrapWidth,
@@ -344,6 +443,7 @@ internal sealed unsafe class DrawNodeSwapper
         out ushort fittedHeight)
     {
         var address = (nint)node;
+        var ops = _ops;
         return DrawNodeWrapPolicy.TryChooseWrapFit(
             originalFontSize,
             originalLineSpacing,
@@ -354,8 +454,8 @@ internal sealed unsafe class DrawNodeSwapper
                 current->FontSize = size;
                 current->LineSpacing = spacing;
                 current->Width = wrapWidth;
-                current->SetText(candidateUtf8);
-                current->ResizeNodeForCurrentText();
+                ops.SetText(current, candidateUtf8);
+                ops.ResizeNode(current);
                 return current->Height;
             },
             out fittedFontSize,
@@ -366,8 +466,17 @@ internal sealed unsafe class DrawNodeSwapper
     /// <summary>
     /// Persistent PreDraw check: when the node already holds our Chinese bytes, does nothing
     /// (zero <c>SetText</c>, zero glyph-cache invalidation). Re-applies only if the game
-    /// rewrote the same English bytes, and signals <see langword="true"/> when new text appeared.
+    /// rewrote the same English bytes (or <see cref="RestoreAfterDraw"/> restored them), and
+    /// signals <see langword="true"/> when new text appeared or the addon was recreated.
     /// </summary>
+    public bool SyncForDraw(string addonName, AtkUnitBase* addon)
+    {
+        if (addon is not null && BindAddon(addonName, addon))
+            return true;
+
+        return SyncForDraw(addonName);
+    }
+
     public bool SyncForDraw(string addonName)
     {
         if (!_addons.TryGetValue(addonName, out var state) || state.Swaps.Count == 0)
@@ -399,6 +508,17 @@ internal sealed unsafe class DrawNodeSwapper
     public bool ApplyForDraw(string addonName)
         => SyncForDraw(addonName);
 
+    public bool ApplyForDraw(string addonName, AtkUnitBase* addon)
+        => SyncForDraw(addonName, addon);
+
+    public void RestoreAfterDraw(string addonName, AtkUnitBase* addon)
+    {
+        if (addon is not null && BindAddon(addonName, addon))
+            return;
+
+        RestoreAfterDraw(addonName);
+    }
+
     public void RestoreAfterDraw(string addonName)
     {
         if (!_addons.TryGetValue(addonName, out var state) || state.Swaps.Count == 0)
@@ -410,6 +530,14 @@ internal sealed unsafe class DrawNodeSwapper
             if (node is not null)
                 RestoreSwap(node, swap);
         }
+    }
+
+    public void ClearAddon(string addonName, AtkUnitBase* addon)
+    {
+        if (addon is not null && BindAddon(addonName, addon))
+            return;
+
+        ClearAddon(addonName);
     }
 
     public void ClearAddon(string addonName)
@@ -507,7 +635,7 @@ internal sealed unsafe class DrawNodeSwapper
             return;
 
         if (node->Type == NodeType.Text)
-            AddNode(node->GetAsAtkTextNode());
+            AddNode((AtkTextNode*)node);
 
         if ((ushort)node->Type >= 1000)
         {
@@ -523,25 +651,24 @@ internal sealed unsafe class DrawNodeSwapper
             WalkTree(node->ChildNode, depth + 1);
     }
 
-    private static void ApplySwap(AtkTextNode* node, NodeSwap swap)
+    private void ApplySwap(AtkTextNode* node, NodeSwap swap)
     {
+        // FittedWidth and FittedHeight were already measured once in SwapUtf8Core, so re-applying
+        // on PreDraw after a PostDraw restore skips ResizeNodeForCurrentText() completely.
         node->FontSize = swap.FittedFontSize;
         node->LineSpacing = swap.FittedLineSpacing;
         node->TextFlags = swap.FittedFlags;
         node->Width = swap.FittedWidth;
+        node->Height = swap.FittedHeight;
         if (!node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
-        {
-            node->SetText(swap.ChineseUtf8);
-            if (!swap.SkipResize)
-                node->ResizeNodeForCurrentText();
-        }
+            _ops.SetText(node, swap.ChineseUtf8);
 
         node->TextFlags = swap.FittedFlags;
         node->Width = swap.FittedWidth;
         node->Height = swap.FittedHeight;
     }
 
-    private static void RestoreSwap(AtkTextNode* node, NodeSwap swap)
+    private void RestoreSwap(AtkTextNode* node, NodeSwap swap)
     {
         if (node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
         {
@@ -550,7 +677,7 @@ internal sealed unsafe class DrawNodeSwapper
             node->TextFlags = swap.OriginalFlags;
             node->Width = swap.OriginalWidth;
             node->Height = swap.OriginalHeight;
-            node->SetText(swap.OriginalUtf8);
+            _ops.SetText(node, swap.OriginalUtf8);
             return;
         }
 
@@ -587,7 +714,7 @@ internal sealed unsafe class DrawNodeSwapper
         if (DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored, lineSpacingRestored, swap.SkipResize))
         {
             var beforeWidth = node->Width;
-            node->ResizeNodeForCurrentText();
+            _ops.ResizeNode(node);
             if (node->Width < beforeWidth)
                 node->Width = beforeWidth;
         }
@@ -610,6 +737,7 @@ internal sealed unsafe class DrawNodeSwapper
 
     private sealed class AddonState
     {
+        public nint AddonAddress { get; set; }
         public Dictionary<nint, NodeSwap> Swaps { get; } = [];
         public Dictionary<nint, NodeStyleDefaults> Defaults { get; } = [];
         public bool Dirty { get; set; } = true;
