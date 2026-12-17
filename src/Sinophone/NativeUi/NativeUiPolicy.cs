@@ -756,6 +756,386 @@ public static class NativeUiPolicy
         return scripts.Count == 0 ? rules : rules.Concat(scripts).ToArray();
     }
 
+    /// <summary>
+    /// Dynamically classifies an unlisted non-script EXD sheet to its owning component so future
+    /// FFXIV patch sheets automatically follow the right component instead of leaking into
+    /// <see cref="NativeComponent.Others"/>. Explicit rules in <see cref="Rules"/> and
+    /// <see cref="NativeProtection"/> always take precedence.
+    /// </summary>
+    public static NativeComponent? ClassifyDynamicSheet(string sheetName)
+    {
+        if (string.IsNullOrWhiteSpace(sheetName)
+            || sheetName.Contains('/')
+            || NativeProtection.Default.IsBlockedSheet(sheetName))
+        {
+            return null;
+        }
+
+        // Guard internal-ID-only sheets and slash-command sheets that need an explicit column audit.
+        if (sheetName.Equals("TerritoryType", StringComparison.OrdinalIgnoreCase)
+            || sheetName.Equals("ScenarioTree", StringComparison.OrdinalIgnoreCase)
+            || sheetName.Equals("World", StringComparison.OrdinalIgnoreCase)
+            || sheetName.StartsWith("TextCommand", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // Tier-1 / Tier-2 sensitive prefixes first so future variants never leak into Tier-3 or Others.
+        if (StartsWithAny(sheetName, "Addon", "Lobby", "MainCommand", "QuickChat", "ConfigKey"))
+            return NativeComponent.Menus;
+
+        if (StartsWithAny(sheetName, "LogMessage", "LogFilter", "LogKind"))
+            return NativeComponent.ChatLog;
+
+        if (sheetName.StartsWith("EObjName", StringComparison.OrdinalIgnoreCase))
+            return NativeComponent.Interactables;
+
+        if (StartsWithAny(sheetName, "ENpcResident", "BNpcName"))
+            return NativeComponent.Names;
+
+        if (sheetName.StartsWith("PetAction", StringComparison.OrdinalIgnoreCase))
+            return NativeComponent.Actions;
+
+        if (StartsWithAny(sheetName, "Companion", "Minion", "Pet"))
+            return NativeComponent.MinionsAndPets;
+
+        if (StartsWithAny(sheetName, "HousingAethernet", "Aetheryte", "PlaceName", "FishingSpot", "FishParameter"))
+            return NativeComponent.Map;
+
+        if (StartsWithAny(sheetName, "CustomTalk", "Warp", "GimmickYesNo", "PreHandler", "PointMenu"))
+            return NativeComponent.Selection;
+
+        if (StartsWithAny(sheetName, "QuestSelect", "CompleteJournal", "DeliveryQuest", "LegacyQuest", "Journal"))
+            return NativeComponent.Quests;
+
+        if (sheetName.StartsWith("ContentFinderConditionTransient", StringComparison.OrdinalIgnoreCase))
+            return NativeComponent.DutyDescriptions;
+
+        if (StartsWithAny(sheetName, "ContentFinderCondition", "ContentEntry", "ContentType", "ContentUICategory"))
+            return NativeComponent.Duties;
+
+        if (StartsWithAny(
+                sheetName,
+                "GilShop",
+                "SpecialShop",
+                "InclusionShop",
+                "CollectablesShop",
+                "DisposalShop",
+                "FccShop",
+                "GCShop",
+                "GCScripShop",
+                "FateShop",
+                "LotteryExchangeShop",
+                "FittingShop",
+                "TopicSelect",
+                "TomestoneConvert"))
+        {
+            return NativeComponent.Shops;
+        }
+
+        // Tier-3 safe prefixes: guides, achievements, voyages, housing, portraits, minigames, social.
+        if (StartsWithAny(
+                sheetName,
+                "HowTo",
+                "Guide",
+                "ContentsTutorial",
+                "EventTutorial",
+                "MultipleHelp",
+                "Description",
+                "Credit",
+                "WebGuidance"))
+        {
+            return NativeComponent.Guides;
+        }
+
+        if (StartsWithAny(sheetName, "Achievement", "WKSAchievement"))
+            return NativeComponent.Achievements;
+
+        if (StartsWithAny(sheetName, "Submarine", "Airship"))
+            return NativeComponent.Voyages;
+
+        if (StartsWithAny(sheetName, "Housing", "MJI", "MateAuthority"))
+            return NativeComponent.Housing;
+
+        if (EndsWithAny(sheetName, "Shop", "ShopCategory", "ShopItemCategory", "ShopItemGroup"))
+            return NativeComponent.Shops;
+
+        if (StartsWithAny(sheetName, "Banner", "CharaCard", "GroupPose", "Tofu"))
+            return NativeComponent.Portraits;
+
+        if (StartsWithAny(
+                sheetName,
+                "GoldSaucer",
+                "ChocoboRace",
+                "RacingChocobo",
+                "GFate",
+                "FashionCheck",
+                "TripleTriad",
+                "Emj",
+                "FGS",
+                "KTG",
+                "Omikuji",
+                "XBM",
+                "RideShooting"))
+        {
+            return NativeComponent.GoldSaucer;
+        }
+
+        if (StartsWithAny(
+                sheetName,
+                "Emote",
+                "FCActivity",
+                "FCAuthority",
+                "FCChest",
+                "FCHierarchy",
+                "FCProfile",
+                "FCReputation",
+                "FCRights",
+                "GrandCompany",
+                "GCRank",
+                "GcArmy",
+                "CircleActivity",
+                "Wedding",
+                "RetainerTask"))
+        {
+            return NativeComponent.Social;
+        }
+
+        if (StartsWithAny(sheetName, "Mount", "Ornament", "Title", "OnlineStatus", "CharaMake"))
+            return NativeComponent.CollectibleNames;
+
+        if (StartsWithAny(
+                sheetName,
+                "Recipe",
+                "SecretRecipeBook",
+                "NotebookDivision",
+                "CompanyCraft",
+                "Spearfishing",
+                "Aquarium",
+                "Satisfaction",
+                "AnimaWeapon5Param",
+                "AnimaWeapon5Pattern")
+            || sheetName.Contains("CraftWorks", StringComparison.OrdinalIgnoreCase))
+        {
+            return NativeComponent.CraftingLogs;
+        }
+
+        if (StartsWithAny(
+                sheetName,
+                "ItemSearchCategory",
+                "ItemSeries",
+                "ItemSpecialBonus",
+                "ItemUICategory",
+                "EventItemCategory",
+                "EventItemHelp",
+                "Cabinet",
+                "FurnitureCatalog",
+                "YardCatalog",
+                "Orchestrion",
+                "MYCTemporaryItem"))
+        {
+            return NativeComponent.ItemDescriptions;
+        }
+
+        if (StartsWithAny(
+                sheetName,
+                "ActionTransient",
+                "TraitTransient",
+                "PerformTransient",
+                "BgcArmyActionTransient",
+                "AozActionTransient",
+                "PvPSelectTraitTransient",
+                "ActionComboRouteTransient"))
+        {
+            return NativeComponent.ActionDescriptions;
+        }
+
+        if (StartsWithAny(
+                sheetName,
+                "Action",
+                "CraftAction",
+                "GeneralAction",
+                "BuddyAction",
+                "CompanyAction",
+                "BgcArmyAction",
+                "EventAction",
+                "ExtraCommand",
+                "Trait",
+                "ClassJob",
+                "BaseParam",
+                "GatheringCondition",
+                "GatheringPointBonus",
+                "GatheringSubCategory",
+                "GatheringType",
+                "CraftType",
+                "Perform",
+                "DeepDungeonDemiclone",
+                "DeepDungeonFloorEffect",
+                "DeepDungeonMagicStone",
+                "DeepDungeon4Gimmick",
+                "MKDSupportJob",
+                "MKDTrait",
+                "EurekaMagicite"))
+        {
+            return NativeComponent.Actions;
+        }
+
+        if (StartsWithAny(
+                sheetName,
+                "VVD",
+                "MYCWarResult",
+                "MKDLore",
+                "ScenarioTreeTips",
+                "QuestRedo",
+                "QuestCustomTodo",
+                "QuestReward",
+                "ContentTodo",
+                "MassivePcContentTodo",
+                "WKSMissionToDo",
+                "WeeklyBingo",
+                "PhantomWeapon",
+                "RelicNote",
+                "AkatsukiNote",
+                "LoadingTips"))
+        {
+            return NativeComponent.QuestDetails;
+        }
+
+        if (StartsWithAny(
+                sheetName,
+                "Leve",
+                "Guildleve",
+                "GuildOrder",
+                "Fate",
+                "DynamicEvent",
+                "BeastTribe",
+                "BeastReputation",
+                "MonsterNote",
+                "SkyIsland",
+                "Adventure"))
+        {
+            return NativeComponent.OverworldActivities;
+        }
+
+        if (StartsWithAny(
+                sheetName,
+                "WKS",
+                "MKD",
+                "HWD",
+                "IKD",
+                "PartyContent",
+                "PublicContentText",
+                "InstanceContentText",
+                "MassivePcContentText",
+                "ContentGauge",
+                "ContentsNote",
+                "CSBonus",
+                "DpsChallenge",
+                "AOZScore",
+                "Colosseum",
+                "PvPRank",
+                "XPVP",
+                "Maneuvers"))
+        {
+            return NativeComponent.DutyDescriptions;
+        }
+
+        if (StartsWithAny(sheetName, "MovieSubtitle", "CutsceneName"))
+            return NativeComponent.Subtitles;
+
+        if (StartsWithAny(sheetName, "Balloon", "ChatBubble"))
+            return NativeComponent.ChatBubbles;
+
+        if (StartsWithAny(sheetName, "DefaultTalk", "GimmickTalk", "SnipeTalk", "ContentTalk"))
+            return NativeComponent.Talk;
+
+        if (StartsWithAny(
+                sheetName,
+                "Weather",
+                "ExVersion",
+                "ChocoboTaxi",
+                "GatheringPointName",
+                "FieldMarker",
+                "PlayerSearchLocation",
+                "PlayerSearchSubLocation",
+                "WorldPhysicalDC",
+                "WorldRegionGroup"))
+        {
+            return NativeComponent.Map;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Builds rules for unlisted non-script sheets whose dynamic owner component is enabled.
+    /// Explicit rules in <see cref="Rules"/> and <see cref="NativeProtection"/> always win.
+    /// </summary>
+    public static IReadOnlyList<NativeSheetRule> DynamicRules(
+        Configuration configuration,
+        IEnumerable<string> sheetNames)
+    {
+        var rules = new List<NativeSheetRule>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var sheetName in sheetNames)
+        {
+            if (NativeSheetCatalog.IsScriptSheet(sheetName)
+                || RulesBySheet.ContainsKey(sheetName)
+                || NativeProtection.Default.IsBlockedSheet(sheetName)
+                || !seen.Add(sheetName))
+            {
+                continue;
+            }
+
+            var owner = ClassifyDynamicSheet(sheetName);
+            if (owner is null || !IsComponentEnabled(configuration, owner.Value))
+                continue;
+
+            rules.Add(new NativeSheetRule(sheetName, [owner.Value], false));
+        }
+
+        rules.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Sheet, right.Sheet));
+        return rules;
+    }
+
+    /// <summary>Adds script pages and dynamically classified future-patch sheets to the fixed rules.</summary>
+    public static IReadOnlyList<NativeSheetRule> ExpandDynamicSheets(
+        Configuration configuration,
+        IReadOnlyList<NativeSheetRule> rules,
+        IEnumerable<string> sheetNames)
+    {
+        var sheetList = sheetNames as IReadOnlyCollection<string> ?? sheetNames.ToArray();
+        var scripts = ScriptRules(configuration, sheetList);
+        var dynamic = DynamicRules(configuration, sheetList);
+        if (scripts.Count == 0 && dynamic.Count == 0)
+            return rules;
+
+        return rules.Concat(scripts).Concat(dynamic).ToArray();
+    }
+
+    private static bool StartsWithAny(string value, params ReadOnlySpan<string> prefixes)
+    {
+        foreach (var prefix in prefixes)
+        {
+            if (value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool EndsWithAny(string value, params ReadOnlySpan<string> suffixes)
+    {
+        foreach (var suffix in suffixes)
+        {
+            if (value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Owners of a script sheet based on its folder root.</summary>
     public static NativeComponent[] ScriptOwnersFor(string sheetName)
     {

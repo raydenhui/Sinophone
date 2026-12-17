@@ -551,7 +551,7 @@ public sealed class NativePageService : IDisposable
                 availableSheets.Add(name);
         }
 
-        var rules = NativeUiPolicy.ExpandScripts(_configuration, baseRules, availableSheets);
+        var rules = NativeUiPolicy.ExpandDynamicSheets(_configuration, baseRules, availableSheets);
 
         var poolIndex = pool.LoadIndex(FormatVersion);
         var indexDirty = false;
@@ -1256,8 +1256,12 @@ public sealed class NativePageService : IDisposable
             }
             else
             {
-                if (!othersEnabled || NativeUiPolicy.RuleFor(name) is not null)
+                if (!othersEnabled
+                    || NativeUiPolicy.RuleFor(name) is not null
+                    || NativeUiPolicy.ClassifyDynamicSheet(name) is not null)
+                {
                     continue;
+                }
 
                 owners = [NativeComponent.Others];
                 rowFilter = ScriptRowFilter.All;

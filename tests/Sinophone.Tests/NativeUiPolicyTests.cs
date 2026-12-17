@@ -946,6 +946,125 @@ public class NativeUiPolicyTests
         foreach (var component in Enum.GetValues<NativeComponent>())
             Assert.True(NativeUiPolicy.PageRequested(configuration, component));
     }
+
+    [Theory]
+    [InlineData("WKSNewMission2", NativeComponent.DutyDescriptions)]
+    [InlineData("WKSAchievement2", NativeComponent.Achievements)]
+    [InlineData("WKSMissionToDo2", NativeComponent.QuestDetails)]
+    [InlineData("MKDZoneText", NativeComponent.DutyDescriptions)]
+    [InlineData("MKDLore2", NativeComponent.QuestDetails)]
+    [InlineData("MKDSupportJob2", NativeComponent.Actions)]
+    [InlineData("VVDNotebook3", NativeComponent.QuestDetails)]
+    [InlineData("HWDSeason2", NativeComponent.DutyDescriptions)]
+    [InlineData("IKDRouteBonus", NativeComponent.DutyDescriptions)]
+    [InlineData("HousingExterior2", NativeComponent.Housing)]
+    [InlineData("HousingAethernet2", NativeComponent.Map)]
+    [InlineData("MJINewBuilding", NativeComponent.Housing)]
+    [InlineData("MJIDisposalShopExtra", NativeComponent.Housing)]
+    [InlineData("BannerFrame2", NativeComponent.Portraits)]
+    [InlineData("CharaCardNew", NativeComponent.Portraits)]
+    [InlineData("GroupPoseFilter", NativeComponent.Portraits)]
+    [InlineData("TofuExtra", NativeComponent.Portraits)]
+    [InlineData("HowToPatch8", NativeComponent.Guides)]
+    [InlineData("GuidePageExtra", NativeComponent.Guides)]
+    [InlineData("ContentsTutorialExtra", NativeComponent.Guides)]
+    [InlineData("SubmarineZone2", NativeComponent.Voyages)]
+    [InlineData("AirshipSector2", NativeComponent.Voyages)]
+    [InlineData("SpecialShop2", NativeComponent.Shops)]
+    [InlineData("Patch8TokenShop", NativeComponent.Shops)]
+    [InlineData("AchievementNew", NativeComponent.Achievements)]
+    [InlineData("AddonNew", NativeComponent.Menus)]
+    [InlineData("LobbyExtra", NativeComponent.Menus)]
+    [InlineData("LogMessage2", NativeComponent.ChatLog)]
+    [InlineData("EObjName2", NativeComponent.Interactables)]
+    [InlineData("CompanionNew", NativeComponent.MinionsAndPets)]
+    [InlineData("PetActionExtra", NativeComponent.Actions)]
+    [InlineData("PetExtra", NativeComponent.MinionsAndPets)]
+    [InlineData("MountExtra", NativeComponent.CollectibleNames)]
+    [InlineData("RecipePatch8", NativeComponent.CraftingLogs)]
+    [InlineData("TuralCraftWorks", NativeComponent.CraftingLogs)]
+    [InlineData("ItemUICategory2", NativeComponent.ItemDescriptions)]
+    [InlineData("ActionTransient2", NativeComponent.ActionDescriptions)]
+    [InlineData("ContentFinderCondition2", NativeComponent.Duties)]
+    [InlineData("ContentFinderConditionTransient2", NativeComponent.DutyDescriptions)]
+    [InlineData("FateExtra", NativeComponent.OverworldActivities)]
+    [InlineData("GoldSaucerExtra", NativeComponent.GoldSaucer)]
+    [InlineData("EmoteExtra", NativeComponent.Social)]
+    [InlineData("MovieSubtitle700", NativeComponent.Subtitles)]
+    [InlineData("BalloonExtra", NativeComponent.ChatBubbles)]
+    [InlineData("DefaultTalkExtra", NativeComponent.Talk)]
+    [InlineData("WeatherExtra", NativeComponent.Map)]
+    public void ClassifyDynamicSheet_RoutesFuturePatchSheetsToExpectedOwner(
+        string sheetName,
+        NativeComponent expectedOwner)
+        => Assert.Equal(expectedOwner, NativeUiPolicy.ClassifyDynamicSheet(sheetName));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("quest/000/Example_00001")]
+    [InlineData("WebURL")]
+    [InlineData("TextCommandParam")]
+    [InlineData("World")]
+    [InlineData("TerritoryType")]
+    [InlineData("ScenarioTree")]
+    [InlineData("TextCommandNew")]
+    [InlineData("CompletelyUnknownSheet")]
+    public void ClassifyDynamicSheet_ReturnsNullForBlockedGuardedScriptOrUnknownSheets(string sheetName)
+        => Assert.Null(NativeUiPolicy.ClassifyDynamicSheet(sheetName));
+
+    [Fact]
+    public void DynamicRulesAndExpandDynamicSheets_RespectEnabledOwnersExplicitRulesAndProtection()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+            config.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
+
+        config.HousingSettings.Mode = DisplayMode.NativePage;
+        config.GuideSettings.Mode = DisplayMode.NativePage;
+        config.DutyDescriptionSettings.Mode = DisplayMode.NativePage;
+
+        string[] candidateSheets =
+        [
+            "HousingExterior2",          // dynamic -> Housing (enabled)
+            "HowToPatch8",               // dynamic -> Guides (enabled)
+            "WKSNewMission2",            // dynamic -> DutyDescriptions (enabled)
+            "WKSNewMission2",            // duplicate -> deduplicated
+            "SpecialShop2",              // dynamic -> Shops (disabled -> excluded)
+            "HousingAethernet2",         // dynamic -> Map (disabled -> excluded, NOT Housing!)
+            "HousingAethernet",          // explicit static -> Map (disabled -> excluded)
+            "HousingAppeal",             // explicit static -> already in baseRules (not duplicated)
+            "WKSText",                   // explicit static -> [Talk, DutyDescriptions] (not duplicated)
+            "WebURL",                    // protected -> excluded
+            "World",                     // protected -> excluded
+            "TextCommandNew",            // guarded -> excluded
+            "CompletelyUnknownSheet",    // unclassified -> Others only (excluded)
+            "quest/000/Example_00001",   // script -> handled by ScriptRules, not DynamicRules
+        ];
+
+        var dynamicRules = NativeUiPolicy.DynamicRules(config, candidateSheets);
+        Assert.Equal(
+            ["HousingExterior2", "HowToPatch8", "WKSNewMission2"],
+            dynamicRules.Select(static r => r.Sheet).ToArray());
+        Assert.Equal([NativeComponent.Housing], dynamicRules[0].Components);
+        Assert.Equal([NativeComponent.Guides], dynamicRules[1].Components);
+        Assert.Equal([NativeComponent.DutyDescriptions], dynamicRules[2].Components);
+        Assert.All(dynamicRules, static r => Assert.False(r.Bilingual));
+
+        // ExpandDynamicSheets combines fixed baseRules + scripts + dynamic without duplicating explicit rules.
+        config.TalkSettings.Mode = DisplayMode.NativePage;
+        var baseRules = NativeUiPolicy.EnabledRules(config);
+        var expanded = NativeUiPolicy.ExpandDynamicSheets(config, baseRules, candidateSheets);
+        Assert.Contains(expanded, static r => r.Sheet == "HousingExterior2");
+        Assert.Contains(expanded, static r => r.Sheet == "HowToPatch8");
+        Assert.Contains(expanded, static r => r.Sheet == "WKSNewMission2");
+        Assert.Contains(expanded, static r => r.Sheet == "quest/000/Example_00001");
+        Assert.Single(expanded, static r => r.Sheet == "HousingAppeal");
+        Assert.Single(expanded, static r => r.Sheet == "WKSText");
+        Assert.DoesNotContain(expanded, static r => r.Sheet == "SpecialShop2");
+        Assert.DoesNotContain(expanded, static r => r.Sheet == "HousingAethernet2");
+        Assert.DoesNotContain(expanded, static r => r.Sheet == "CompletelyUnknownSheet");
+    }
 }
 
 [Collection("NativeUiRuntime")]
