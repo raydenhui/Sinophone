@@ -203,6 +203,48 @@ public sealed unsafe class TooltipVerticalReflowTests : IDisposable
         Assert.Equal(144f, footer->Y);
     }
 
+    [Fact]
+    public void Apply_ClearsPriorStateWhenDeltaIsZeroSoStaleReflowIsNeverReapplied()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        var footer = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        LinkSiblings(root, descGroup, footer);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.True(reflow.HasActiveReflow);
+        Assert.Equal(144f, footer->Y);
+
+        // Simulate hovering to a second item whose game layout reset and whose Chinese height matches English (deltaY == 0).
+        root->Height = 200;
+        descGroup->Height = 50;
+        footer->Y = 120f;
+        descText->Height = 32;
+
+        Assert.Equal(0, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 32, screenHeight: 1080));
+        Assert.False(reflow.HasActiveReflow);
+
+        // ReapplyIfReset must be a no-op and never re-apply the prior item's +24px shift.
+        reflow.ReapplyIfReset(addon, _ => true);
+        Assert.Equal((ushort)200, root->Height);
+        Assert.Equal((ushort)50, descGroup->Height);
+        Assert.Equal(120f, footer->Y);
+    }
+
     private AtkResNode* AllocResNode(uint nodeId, float y, ushort height, AtkResNode* parent)
     {
         var node = Alloc<AtkResNode>();

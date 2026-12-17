@@ -41,6 +41,7 @@ internal sealed unsafe class TooltipVerticalReflow
         int screenHeight,
         AtkResNode* explicitDescContainer = null)
     {
+        _state = null;
         if (addon is null || addon->RootNode is null || descNode is null)
             return 0;
 

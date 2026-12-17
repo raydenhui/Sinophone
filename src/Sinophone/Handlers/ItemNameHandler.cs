@@ -234,10 +234,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         }
 
         _swapper.MarkDirty(ItemDetailAddon);
-        var hovered = _gameGui.HoveredItem;
-        Show(hovered);
-        if (IsItemDescriptionInGameText(_configuration))
-            TranslateItemDetailDescription(hovered, liveAddon);
+        Show(_gameGui.HoveredItem);
     }
 
     private void HandleItemDetailPreDraw(AtkUnitBase* liveAddon)
@@ -331,8 +328,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
         }
 
         _swapper.MarkDirty(MiragePrismItemDetailAddon);
-        if (IsMirageDetailEnabled())
-            TranslateMirageItemDetail(liveAddon, ReadMirageHoveredItemId());
     }
 
     /// <summary>
