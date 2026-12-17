@@ -375,6 +375,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         nint areaHeaderNode = 0;
         nint subAreaHeaderNode = 0;
         nint titleHeaderNode = 0;
+        nint regionHeaderNode = 0;
+        nint territoryHeaderNode = 0;
         nint currentPosNode = 0;
         nint cursorPosNode = 0;
 
@@ -384,6 +386,10 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             areaHeaderNode = (nint)areaMap->AreaTextNode;
             subAreaHeaderNode = (nint)areaMap->SubAreaTextNode;
             titleHeaderNode = (nint)areaMap->TitleTextNode;
+            if (areaMap->RegionDropDownList is not null && areaMap->RegionDropDownList->Checkbox is not null)
+                regionHeaderNode = (nint)areaMap->RegionDropDownList->Checkbox->ButtonTextNode;
+            if (areaMap->TerritoryDropDownList is not null && areaMap->TerritoryDropDownList->Checkbox is not null)
+                territoryHeaderNode = (nint)areaMap->TerritoryDropDownList->Checkbox->ButtonTextNode;
             currentPosNode = (nint)areaMap->CurrentPositionTextNode;
             cursorPosNode = (nint)areaMap->CursorPositionTextNode;
             AddAreaMapExtraNodes(swapper, areaMap, dropdownNodesScratch);
@@ -421,18 +427,29 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 continue;
 
             NodeFitMode singleLineFitMode;
+            var isAreaDropdownListRow = false;
             if (isLocationBanner || isTooltip)
             {
                 singleLineFitMode = NodeFitMode.GrowSingleLine;
             }
             else if (isAreaMap)
             {
-                if (address == areaHeaderNode || address == subAreaHeaderNode || address == titleHeaderNode)
+                if (address == areaHeaderNode
+                    || address == subAreaHeaderNode
+                    || address == titleHeaderNode
+                    || address == regionHeaderNode
+                    || address == territoryHeaderNode)
+                {
                     singleLineFitMode = NodeFitMode.GrowSingleLine;
-                else if (IsAreaMapDropdownNode(node, (AddonAreaMap*)addon, dropdownNodesScratch))
-                    singleLineFitMode = NodeFitMode.FitColumnEllipsis;
+                }
                 else
+                {
+                    // Never force Ellipsis or OverflowHidden onto reused persistent AreaMap nodes;
+                    // FFXIV's AtkTextNode::SetText truncates NodeText in-place on later region switches
+                    // when Ellipsis is set.
                     singleLineFitMode = NodeFitMode.PreserveLayout;
+                    isAreaDropdownListRow = IsAreaMapDropdownListNode(node, (AddonAreaMap*)addon, dropdownNodesScratch);
+                }
             }
             else if (isTelepotTown)
             {
@@ -448,10 +465,11 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             }
 
             Func<string, bool, string>? fitPlainText = null;
-            if (singleLineFitMode == NodeFitMode.FitColumnEllipsis)
+            if (singleLineFitMode == NodeFitMode.FitColumnEllipsis || isAreaDropdownListRow)
             {
                 var maxWidth = swapper.GetColumnMaxWidth(node);
-                if (maxWidth > 0)
+                var minWidth = isAreaDropdownListRow ? 80 : 1;
+                if (maxWidth >= minWidth)
                 {
                     fitPlainText = (text, hasDecorIcon) =>
                     {
@@ -608,13 +626,24 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         swapper.AddNode(areaMap->SubAreaTextNode);
         swapper.AddNode(areaMap->TitleTextNode);
 
-        if (areaMap->RegionDropDownList is not null && areaMap->RegionDropDownList->List is not null)
-            AddComponentListRendererNodes(swapper, areaMap->RegionDropDownList->List, dropdownNodes);
-        if (areaMap->TerritoryDropDownList is not null && areaMap->TerritoryDropDownList->List is not null)
-            AddComponentListRendererNodes(swapper, areaMap->TerritoryDropDownList->List, dropdownNodes);
+        if (areaMap->RegionDropDownList is not null)
+        {
+            if (areaMap->RegionDropDownList->Checkbox is not null)
+                swapper.AddNode(areaMap->RegionDropDownList->Checkbox->ButtonTextNode);
+            if (areaMap->RegionDropDownList->List is not null)
+                AddComponentListRendererNodes(swapper, areaMap->RegionDropDownList->List, dropdownNodes);
+        }
+
+        if (areaMap->TerritoryDropDownList is not null)
+        {
+            if (areaMap->TerritoryDropDownList->Checkbox is not null)
+                swapper.AddNode(areaMap->TerritoryDropDownList->Checkbox->ButtonTextNode);
+            if (areaMap->TerritoryDropDownList->List is not null)
+                AddComponentListRendererNodes(swapper, areaMap->TerritoryDropDownList->List, dropdownNodes);
+        }
     }
 
-    private static bool IsAreaMapDropdownNode(
+    private static bool IsAreaMapDropdownListNode(
         AtkTextNode* node,
         AddonAreaMap* areaMap,
         IReadOnlySet<nint>? dropdownNodes)
@@ -626,24 +655,18 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             return false;
 
         var resNode = (AtkResNode*)node;
-        if (areaMap->RegionDropDownList is not null)
+        if (areaMap->RegionDropDownList is not null
+            && areaMap->RegionDropDownList->List is not null
+            && IsDescendantOf(resNode, (AtkResNode*)areaMap->RegionDropDownList->List->OwnerNode))
         {
-            if (IsDescendantOf(resNode, (AtkResNode*)areaMap->RegionDropDownList->OwnerNode)
-                || (areaMap->RegionDropDownList->List is not null
-                    && IsDescendantOf(resNode, (AtkResNode*)areaMap->RegionDropDownList->List->OwnerNode)))
-            {
-                return true;
-            }
+            return true;
         }
 
-        if (areaMap->TerritoryDropDownList is not null)
+        if (areaMap->TerritoryDropDownList is not null
+            && areaMap->TerritoryDropDownList->List is not null
+            && IsDescendantOf(resNode, (AtkResNode*)areaMap->TerritoryDropDownList->List->OwnerNode))
         {
-            if (IsDescendantOf(resNode, (AtkResNode*)areaMap->TerritoryDropDownList->OwnerNode)
-                || (areaMap->TerritoryDropDownList->List is not null
-                    && IsDescendantOf(resNode, (AtkResNode*)areaMap->TerritoryDropDownList->List->OwnerNode)))
-            {
-                return true;
-            }
+            return true;
         }
 
         return false;
@@ -709,6 +732,10 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         hash = HashNodeText(hash, areaMap->AreaTextNode);
         hash = HashNodeText(hash, areaMap->SubAreaTextNode);
         hash = HashNodeText(hash, areaMap->TitleTextNode);
+        if (areaMap->RegionDropDownList is not null && areaMap->RegionDropDownList->Checkbox is not null)
+            hash = HashNodeText(hash, areaMap->RegionDropDownList->Checkbox->ButtonTextNode);
+        if (areaMap->TerritoryDropDownList is not null && areaMap->TerritoryDropDownList->Checkbox is not null)
+            hash = HashNodeText(hash, areaMap->TerritoryDropDownList->Checkbox->ButtonTextNode);
 
         var agentMap = AgentMap.Instance();
         if (agentMap is not null)

@@ -646,6 +646,31 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         var dropDown = Alloc<AtkComponentDropDownList>();
         var dropOwner = Alloc<AtkComponentNode>();
         dropDown->OwnerNode = dropOwner;
+        var regionCheckbox = Alloc<AtkComponentCheckBox>();
+        var regionHeaderNode = AllocTextNode(
+            "Thanalan",
+            width: 254,
+            height: 22,
+            parent: &dropOwner->AtkResNode,
+            flags: TextFlags.Edge);
+        regionCheckbox->ButtonTextNode = regionHeaderNode;
+        dropDown->Checkbox = regionCheckbox;
+        dropOwner->AtkResNode.ChildNode = (AtkResNode*)regionHeaderNode;
+
+        var territoryDropDown = Alloc<AtkComponentDropDownList>();
+        var territoryOwner = Alloc<AtkComponentNode>();
+        territoryDropDown->OwnerNode = territoryOwner;
+        var territoryCheckbox = Alloc<AtkComponentCheckBox>();
+        var territoryHeaderNode = AllocTextNode(
+            "Central Thanalan",
+            width: 254,
+            height: 22,
+            parent: &territoryOwner->AtkResNode,
+            flags: TextFlags.Edge);
+        territoryCheckbox->ButtonTextNode = territoryHeaderNode;
+        territoryDropDown->Checkbox = territoryCheckbox;
+        territoryOwner->AtkResNode.ChildNode = (AtkResNode*)territoryHeaderNode;
+
         var dropList = Alloc<AtkComponentList>();
         var dropItems = AllocArray<AtkComponentList.ListItem>(1);
         var dropRenderer = Alloc<AtkComponentListItemRenderer>();
@@ -659,8 +684,11 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
 
         areaMap->AreaTextNode = areaNode;
         areaMap->RegionDropDownList = dropDown;
+        areaMap->TerritoryDropDownList = territoryDropDown;
         mapRoot->ChildNode = (AtkResNode*)areaNode;
         areaNode->AtkResNode.NextSiblingNode = (AtkResNode*)mapCanvasNode;
+        mapCanvasNode->AtkResNode.NextSiblingNode = &dropOwner->AtkResNode;
+        dropOwner->AtkResNode.NextSiblingNode = &territoryOwner->AtkResNode;
 
         Assert.True(PlaceNameHandler.TranslateAddonCore(
             swapper,
@@ -676,9 +704,28 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         Assert.True((mapCanvasNode->TextFlags & TextFlags.MultiLine) != 0);
         Assert.Equal(TextFlags.None, mapCanvasNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
 
-        // Dropdown item keeps FitColumnEllipsis so long bilingual labels drop the English suffix within 102px.
+        // Dropdown header Checkbox nodes use GrowSingleLine and never enable Ellipsis or OverflowHidden.
+        Assert.Equal("薩納蘭 (Thanalan)", ReadNodeText(regionHeaderNode));
+        Assert.Equal("中薩納蘭 (Central Thanalan)", ReadNodeText(territoryHeaderNode));
+        Assert.Equal(TextFlags.None, regionHeaderNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+        Assert.Equal(TextFlags.None, territoryHeaderNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+
+        // Switching region in-place while AreaMap stays open detects the change and translates cleanly.
+        WriteRawNodeText(regionHeaderNode, DrawNodeSwapper.ToNullTerminatedUtf8("The Black Shroud"));
+        Assert.True(swapper.SyncForDraw(MapTextPolicy.AreaMapAddon, &areaMap->AtkUnitBase));
+        Assert.True(PlaceNameHandler.TranslateAddonCore(
+            swapper,
+            MapTextPolicy.AreaMapAddon,
+            &areaMap->AtkUnitBase,
+            lookup,
+            showEnglish: true));
+        Assert.Equal("黑衣森林 (The Black Shroud)", ReadNodeText(regionHeaderNode));
+        Assert.Equal(TextFlags.None, regionHeaderNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+
+        // Dropdown list rows trim overflowing bilingual English suffixes within 102px while keeping PreserveLayout
+        // so Ellipsis / OverflowHidden stay off on reused AreaMap nodes.
         Assert.Equal("利姆薩·羅敏薩上層甲板", ReadNodeText(dropRowNode));
-        Assert.True((dropRowNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)) == (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+        Assert.Equal(TextFlags.None, dropRowNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
 
         // TelepotTown ComponentMap descendant also preserves layout while list items use FitColumnEllipsis.
         var telepotTown = Alloc<AddonTeleportTown>();
@@ -949,6 +996,8 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
                 [205] = [Utf8("魔女咖啡館\n（冒險者行會）")],
                 [206] = [Utf8("芬·伊爾製革工坊")],
                 [207] = [Utf8("阿斯塔利西亞號")],
+                [208] = [Utf8("薩納蘭")],
+                [209] = [Utf8("黑衣森林")],
             },
             ["Aetheryte"] = new()
             {
@@ -983,6 +1032,8 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
                 (205u, "Carline Canopy\n(Adventurers' Guild)", ""),
                 (206u, "Atelier Fen-Yll", ""),
                 (207u, "The Astalicia", ""),
+                (208u, "Thanalan", ""),
+                (209u, "The Black Shroud", "Black Shroud"),
             ],
             englishAetherytes: [(8u, 28u, 28u, "Limsa Lominsa Aetheryte Plaza", "")],
             englishHousingAethernets: [(50u, 201u, "Mist Northeast Subdivision")],
