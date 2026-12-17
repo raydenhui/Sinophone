@@ -226,8 +226,9 @@ public class SurfaceRegistryTests
                 .Select(static d => d.Surface)
                 .ToArray());
 
-        // ItemDescriptions, Quests, QuestDetails, Duties, and DutyDescriptions support compatible-native InGameText.
+        // ItemDescriptions, Shops, Quests, QuestDetails, Duties, and DutyDescriptions support compatible-native InGameText.
         Assert.True(SurfaceRegistry.For(TranslationSurface.ItemDescriptions).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.Shops).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Quests).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.QuestDetails).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Duties).SupportsInGameText);
