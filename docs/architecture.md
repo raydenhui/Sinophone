@@ -68,6 +68,8 @@ src/Sinophone/
     TargetHudHandler.cs   Translates _TargetInfo, _TargetInfoMainTarget, _TargetInfoTargetOfTarget, _FocusTargetInfo, and _EnemyList in compatible native mode without mutating IGameObject.Name or EXD pages.
     TargetHudTextPolicy.cs Pure entity-to-surface gating, bilingual formatting, and dynamic affix-preserving HUD node matching rules.
     ItemNameHandler.cs    Watches the hovered item and MiragePrismPrismItemDetail. Translates item names (overlay or tooltip) and compatible-native item descriptions with TooltipVerticalReflow.
+    ShopHandler.cs        Translates Shop, InclusionShop, ShopExchangeCurrency, ShopExchangeItem, and MiragePrismPrismBoxCrystallize in compatible native mode with mandatory PostDraw English restore and HQ \uE03C preservation.
+    ShopTextPolicy.cs     Pure Items/Shops gating, PostDraw policy, HQ/Collectible/stack-suffix preservation, and SeString translation rules.
     ActionStatusHandler.cs Translates ActionDetail, ActionMenu, and Tooltip (statuses, including mixed-mode status titles) in compatible native mode.
     PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, Teleport, TelepotTown, and map-marker Tooltip in compatible native mode (with mandatory PostDraw English restore on TelepotTown and Teleport).
     MapTextPolicy.cs      Pure Map gating, PostDraw policy, coordinate/rank/level/icon affix preservation, and status-tooltip non-collision rules.
@@ -114,10 +116,11 @@ src/Sinophone/
     ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches on the framework thread when routes change.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
-    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, PlaceName, Quest, and Duty handlers.
+    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, PlaceName, Quest, Duty, and Shop handlers.
     QuestLookup.cs        Dynamic Quest/Leve/Journal* index and bounded LRU on-demand quest/{dir}/{id} (_TODO_/_SEQ_) script loader.
     DutyLookup.cs         Dynamic ContentFinderCondition / Transient / ContentRoulette / ContentType / ContentUICategory / ContentsNote / DeepDungeon index.
     MapLookup.cs          Dynamic PlaceName / Aetheryte / HousingAethernet / Weather / FishingSpot / GatheringPointName / Town index.
+    ShopLookup.cs         Dynamic 17-sheet shop title/category/welcome index plus Item/EventItem id and English lookups.
     NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits.
     GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
     GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
@@ -419,7 +422,7 @@ the last few lines.
 
 Compatible native mode (`InGameText`) always restores the caller's original text so other plugins
 and the game's chat log continue to read the original language (`TalkHandler.SharesTranslation`
-always returns `false`, `SelectionDialogHandler`, `QuestHandler` (`JournalResult` / `JournalAccept`), `DutyHandler` (`LookingForGroup` / `LookingForGroupDetail`), and `PlaceNameHandler` (`TelepotTown` / `Teleport`) restore on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` (`AreaMap`, `_NaviMap`, `_LocationTitle*`, `_DTR`, map-marker `Tooltip`) / `QuestHandler` (`_ToDoList`, `Journal`, `JournalDetail`) / `DutyHandler` (`ContentsFinder`, `ContentsFinderConfirm`, `ContentsInfo`) keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
+always returns `false`, `SelectionDialogHandler`, `QuestHandler` (`JournalResult` / `JournalAccept`), `DutyHandler` (`LookingForGroup` / `LookingForGroupDetail`), `PlaceNameHandler` (`TelepotTown` / `Teleport`), and `ShopHandler` (`Shop`, `InclusionShop`, `ShopExchangeCurrency`, `ShopExchangeItem`, `MiragePrismPrismBoxCrystallize`) restore on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` (`AreaMap`, `_NaviMap`, `_LocationTitle*`, `_DTR`, map-marker `Tooltip`) / `QuestHandler` (`_ToDoList`, `Journal`, `JournalDetail`) / `DutyHandler` (`ContentsFinder`, `ContentsFinderConfirm`, `ContentsInfo`) keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
 `BattleTalkHandler` records lines in `ChatLogRestorer`). Legacy v1–v4 per-surface flags are read
 only once during v5 migration via JSON extension data and are never written back to disk.
 
@@ -897,6 +900,31 @@ fishing-spot, gathering-point, and town labels in compatible native (`InGameText
   `TelepotTown`, or `Teleport` is visible, adds `Weather` and `GatheringPointName` matches, and
   yields to `ActionStatusHandler` whenever `MapTextPolicy.IsStatusTooltipText` detects a status
   tooltip.
+
+### Shops and glamour crystallize
+
+`ShopHandler` translates vendor shop headers, categories, tabs, and item rows in compatible native
+(`InGameText`) mode across `Shop`, `InclusionShop`, `ShopExchangeCurrency`, `ShopExchangeItem`, and
+`MiragePrismPrismBoxCrystallize`. `Items` (with optional bilingual `ShowEnglish`) and `Shops` are
+gated independently and yield whenever `NativeUiPolicy.Claims` reports Native Page ownership;
+`MiragePrismPrismBoxCrystallize` activates only for `Items`.
+
+- **Dynamic shop and item data (`ShopLookup`).** Indexes all 17 shop/category/welcome sheets
+  (`GilShop`, `SpecialShop`, `SpecialShopItemCategory`, `TopicSelect`, `InclusionShop`,
+  `InclusionShopCategory`, `InclusionShopWelcomText`, `CollectablesShop`,
+  `CollectablesShopItemGroup`, `DisposalShop`, `DisposalShopFilterType`, `FccShop`,
+  `GCShopItemCategory`, `LotteryExchangeShop` slot 0 only, `FittingShopCategory`,
+  `FittingShopItemSet`, `TomestoneConvert`) plus `Item` and `EventItem` directly from installed raw
+  SqPack archives with OpenCC conversion and fallback variant support (zero hardcoded row ids).
+- **Mandatory `PostDraw` restore on all five addons.** Every addon applies Chinese on `PreDraw`
+  (capturing its English signature beforehand so steady frames stay on the zero-rescan,
+  zero-resize `ApplyForDraw` fast path), restores exact original English bytes on `PostDraw`, and
+  clears without translating in `Refresh()`, so ItemVendorLocation, PandorasBox
+  (`DisableKnownGlam`), AutoRetainer, and PennyPincher always read original English between frames.
+- **HQ `\uE03C`, Collectible `\uE03D`, and stack-suffix preservation.** `ShopTextPolicy` peels
+  leading PUA/bullet markers and trailing `\uE03C`, `\uE03D`, `x99`, `×5`, and `(3)` counts before
+  lookup, re-appends the exact original suffix verbatim, and reserves suffix width during
+  `FitColumnEllipsis` truncation so HQ badges are never clipped on narrow columns.
 
 ### Runtime data updates
 
