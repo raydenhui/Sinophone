@@ -1,0 +1,816 @@
+using System.Text;
+using Lumina.Text.Payloads;
+using Lumina.Text.ReadOnly;
+using Sinophone.Display;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Handlers;
+
+/// <summary>
+/// Pure gating, <c>PostDraw</c> policy, coordinate/rank/level/icon affix preservation, and
+/// non-colliding map-tooltip translation rules for compatible-native (<c>InGameText</c>)
+/// <c>Map</c> rendering.
+/// </summary>
+internal static class MapTextPolicy
+{
+    public const string AreaMapAddon = "AreaMap";
+    public const string NaviMapAddon = "_NaviMap";
+    public const string LocationTitleAddon = "_LocationTitle";
+    public const string LocationTitleShortAddon = "_LocationTitleShort";
+    public const string DtrAddon = "_DTR";
+    public const string TeleportAddon = "Teleport";
+    public const string TelepotTownAddon = "TelepotTown";
+    public const string TooltipAddon = "Tooltip";
+
+    public static bool IsMapInGameText(Configuration configuration)
+        => configuration.Enabled
+           && !NativeUiPolicy.Claims(configuration, NativeComponent.Map)
+           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Map) == DisplayMode.InGameText;
+
+    /// <summary>
+    /// True for teleport addons that other Dalamud plugins (such as Lifestream and
+    /// GatherBuddyReborn) inspect between frames and therefore require mandatory <c>PostDraw</c>
+    /// English restoration.
+    /// </summary>
+    public static bool RequiresPostDrawRestore(string addonName)
+        => string.Equals(addonName, TelepotTownAddon, StringComparison.Ordinal)
+           || string.Equals(addonName, TeleportAddon, StringComparison.Ordinal);
+
+    /// <summary>
+    /// True for addons where weather and gathering-point hover labels can appear.
+    /// </summary>
+    public static bool SupportsTooltipCategories(string addonName)
+        => string.Equals(addonName, TooltipAddon, StringComparison.Ordinal)
+           || string.Equals(addonName, AreaMapAddon, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Formats a map, aetheryte, weather, or gathering-point name with an optional bilingual
+    /// English suffix.
+    /// </summary>
+    public static string FormatMapName(string chineseName, string? englishName, bool showEnglish)
+        => NativeSurfaceLookup.FormatBilingual(chineseName, englishName, showEnglish);
+
+    /// <summary>
+    /// Returns true when the text is purely a coordinate string (for example
+    /// <c>X: 11.4  Y: 12.8</c> or <c>( 12.3 , 14.5 )</c>) with no translatable place name.
+    /// </summary>
+    public static bool IsCoordinateOnly(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        var trimmed = text.Trim();
+        return TryMatchParenthesizedCoords(trimmed, 0, trimmed.Length)
+               || TryMatchBareXYCoords(trimmed, 0, trimmed.Length)
+               || TryMatchBareNumericPair(trimmed);
+    }
+
+    /// <summary>
+    /// Splits leading icon/level/rank prefixes and trailing icon/coordinate/level/rank suffixes
+    /// away from a translatable map or marker label so runtime annotations stay verbatim.
+    /// </summary>
+    public static (string Prefix, string Core, string Suffix, bool HasPua) SplitAffixes(string input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return (string.Empty, string.Empty, string.Empty, false);
+
+        var start = 0;
+        var end = input.Length;
+        var hasPua = false;
+
+        // Strip leading PUA glyphs, whitespace, and optional level/rank badges.
+        while (start < end)
+        {
+            var before = start;
+            while (start < end && IsEdgeDecorOrSpace(input[start], ref hasPua))
+                start++;
+
+            if (start < end)
+            {
+                var badgeLen = MatchLeadingLevelOrRankBadge(input, start, end);
+                if (badgeLen > 0 && start + badgeLen < end)
+                    start += badgeLen;
+            }
+
+            if (start == before)
+                break;
+        }
+
+        // Strip trailing PUA glyphs, whitespace, coordinate suffixes, and trailing level/rank tags.
+        while (end > start)
+        {
+            var before = end;
+            while (end > start && IsEdgeDecorOrSpace(input[end - 1], ref hasPua))
+                end--;
+
+            if (end > start)
+            {
+                var coordStart = FindTrailingCoordinateStart(input, start, end);
+                if (coordStart >= start && coordStart < end)
+                {
+                    end = coordStart;
+                    continue;
+                }
+
+                var badgeStart = FindTrailingLevelOrRankStart(input, start, end);
+                if (badgeStart > start && badgeStart < end)
+                {
+                    end = badgeStart;
+                    continue;
+                }
+            }
+
+            if (end == before)
+                break;
+        }
+
+        if (end <= start)
+            return (input, string.Empty, string.Empty, hasPua);
+
+        return (input[..start], input[start..end], input[end..], hasPua);
+    }
+
+    /// <summary>
+    /// Returns true when <paramref name="plainTooltipText"/> looks like a buff/debuff status
+    /// tooltip owned by <c>ActionStatusHandler</c>, so <c>PlaceNameHandler</c> never collides with
+    /// status tooltips even while <c>AreaMap</c> or <c>TelepotTown</c> is open.
+    /// </summary>
+    public static bool IsStatusTooltipText(NativeSurfaceLookup lookup, string plainTooltipText)
+    {
+        if (string.IsNullOrWhiteSpace(plainTooltipText))
+            return false;
+
+        if (!lookup.TryResolveStatusTooltip(
+                plainTooltipText,
+                translateName: true,
+                translateDescription: true,
+                showEnglish: false,
+                out _))
+        {
+            return false;
+        }
+
+        // A status tooltip is always "StatusName\nDescription...". If line 2+ is purely a
+        // coordinate or known map/place label, treat it as a map tooltip instead of a status.
+        var nl = plainTooltipText.IndexOfAny(['\r', '\n']);
+        if (nl < 0)
+            return false;
+
+        var secondLine = plainTooltipText[(nl + 1)..].Trim();
+        var secondNl = secondLine.IndexOfAny(['\r', '\n']);
+        if (secondNl >= 0)
+            secondLine = secondLine[..secondNl].Trim();
+
+        if (secondLine.Length == 0)
+            return false;
+
+        if (IsCoordinateOnly(secondLine))
+            return false;
+
+        if (lookup.Maps.TryResolveLabelByEnglish(secondLine, includeTooltipCategories: true, out _, out _))
+            return false;
+
+        var (_, core, _, _) = SplitAffixes(secondLine);
+        if (core.Length > 0
+            && lookup.Maps.TryResolveLabelByEnglish(core, includeTooltipCategories: true, out _, out _))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Translates one plain map or tooltip line while preserving coordinates, level/rank badges,
+    /// and PUA icon glyphs. Tries exact trimmed match first so place names containing parentheses
+    /// match verbatim before any suffix stripping.
+    /// </summary>
+    public static bool TryTranslateLine(
+        string line,
+        MapLookup mapLookup,
+        IReadOnlyDictionary<string, string>? priorityOverrides,
+        bool includeTooltipCategories,
+        bool showEnglish,
+        out string translated,
+        out bool hasPua)
+    {
+        translated = string.Empty;
+        hasPua = false;
+        if (string.IsNullOrWhiteSpace(line))
+            return false;
+
+        var leadWs = 0;
+        while (leadWs < line.Length && char.IsWhiteSpace(line[leadWs]))
+            leadWs++;
+
+        var trailWs = line.Length;
+        while (trailWs > leadWs && char.IsWhiteSpace(line[trailWs - 1]))
+            trailWs--;
+
+        var fullCore = line[leadWs..trailWs];
+        if (fullCore.Length < 2 || IsCoordinateOnly(fullCore))
+            return false;
+
+        if (TryResolveCore(fullCore, mapLookup, priorityOverrides, includeTooltipCategories, showEnglish, out var direct))
+        {
+            translated = leadWs == 0 && trailWs == line.Length
+                ? direct
+                : string.Concat(line.AsSpan(0, leadWs), direct, line.AsSpan(trailWs));
+            return !string.Equals(translated, line, StringComparison.Ordinal);
+        }
+
+        var (prefix, core, suffix, foundPua) = SplitAffixes(line);
+        hasPua = foundPua;
+        if (core.Length < 2
+            || string.Equals(core, fullCore, StringComparison.Ordinal)
+            || IsCoordinateOnly(core))
+        {
+            return false;
+        }
+
+        if (!TryResolveCore(core, mapLookup, priorityOverrides, includeTooltipCategories, showEnglish, out var mapped))
+            return false;
+
+        translated = string.Concat(prefix, mapped, suffix);
+        return !string.Equals(translated, line, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Translates raw SeString bytes from any map, teleport, or map-marker tooltip node while
+    /// preserving all SeString macros (inline icons, colors, line breaks), PUA glyphs, coordinates,
+    /// and rank/level badges.
+    /// </summary>
+    public static bool TryTranslateSeString(
+        ReadOnlySpan<byte> rawBytes,
+        NativeSurfaceLookup lookup,
+        IReadOnlyDictionary<string, string>? priorityOverrides,
+        bool includeTooltipCategories,
+        bool excludeStatusTooltips,
+        bool showEnglish,
+        Func<string, bool, string>? fitPlainText,
+        out string displayKey,
+        out byte[] translatedUtf8,
+        out bool isMultiLine)
+    {
+        displayKey = string.Empty;
+        translatedUtf8 = [];
+        isMultiLine = false;
+
+        if (rawBytes.IsEmpty)
+            return false;
+
+        var seString = new ReadOnlySeStringSpan(rawBytes);
+
+        // Extract plain text once for status-tooltip exclusion and multiline detection.
+        var plainBuilder = new StringBuilder(rawBytes.Length);
+        var hasDecorIcon = false;
+        var payloadCount = 0;
+        foreach (var payload in seString)
+        {
+            payloadCount++;
+            if (payload.Type == ReadOnlySePayloadType.Macro)
+            {
+                if (payload.MacroCode == MacroCode.NewLine)
+                {
+                    plainBuilder.Append('\n');
+                    isMultiLine = true;
+                }
+                else
+                {
+                    hasDecorIcon = true;
+                }
+
+                continue;
+            }
+
+            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
+            {
+                var segment = Encoding.UTF8.GetString(payload.Body);
+                if (segment.IndexOfAny(['\r', '\n']) >= 0)
+                    isMultiLine = true;
+                plainBuilder.Append(segment);
+            }
+        }
+
+        var plainText = plainBuilder.ToString();
+        if (string.IsNullOrWhiteSpace(plainText))
+            return false;
+
+        if (excludeStatusTooltips && IsStatusTooltipText(lookup, plainText))
+            return false;
+
+        string?[]? replacements = null;
+        var anyTranslated = false;
+        var anyPua = false;
+        var firstTranslatedKey = string.Empty;
+        var index = 0;
+
+        foreach (var payload in seString)
+        {
+            var currentIndex = index++;
+            if (payload.Type != ReadOnlySePayloadType.Text || payload.Body.IsEmpty)
+                continue;
+
+            var text = Encoding.UTF8.GetString(payload.Body);
+            if (TryTranslateTextPayload(
+                    text,
+                    lookup.Maps,
+                    priorityOverrides,
+                    includeTooltipCategories,
+                    showEnglish,
+                    out var replaced,
+                    out var payloadHasPua))
+            {
+                replacements ??= new string?[payloadCount];
+                replacements[currentIndex] = replaced;
+                anyTranslated = true;
+                if (payloadHasPua)
+                    anyPua = true;
+                if (firstTranslatedKey.Length == 0)
+                    firstTranslatedKey = replaced;
+            }
+        }
+
+        if (!anyTranslated || replacements is null)
+            return false;
+
+        var decorPresent = hasDecorIcon || anyPua;
+
+        // Apply optional column truncation on single-line nodes (e.g. Teleport / TelepotTown /
+        // AreaMap dropdown rows) while keeping inline SeString macros intact.
+        if (!isMultiLine && fitPlainText is not null)
+        {
+            for (var i = 0; i < replacements.Length; i++)
+            {
+                if (replacements[i] is { Length: > 0 } singleLine)
+                    replacements[i] = fitPlainText(singleLine, decorPresent);
+            }
+        }
+
+        var outputByteCount = 0;
+        index = 0;
+        foreach (var payload in seString)
+        {
+            outputByteCount += replacements[index] is { } rep
+                ? Encoding.UTF8.GetByteCount(rep)
+                : payload.EnvelopeByteLength;
+            index++;
+        }
+
+        var output = new byte[outputByteCount + 1];
+        var cursor = 0;
+        index = 0;
+        foreach (var payload in seString)
+        {
+            if (replacements[index] is { } rep)
+            {
+                var written = Encoding.UTF8.GetBytes(rep, output.AsSpan(cursor));
+                cursor += written;
+            }
+            else
+            {
+                cursor += payload.WriteEnvelopeTo(output.AsSpan(cursor));
+            }
+
+            index++;
+        }
+
+        if (output.AsSpan(0, cursor).SequenceEqual(rawBytes))
+            return false;
+
+        displayKey = firstTranslatedKey;
+        translatedUtf8 = output;
+        return true;
+    }
+
+    private static bool TryTranslateTextPayload(
+        string text,
+        MapLookup mapLookup,
+        IReadOnlyDictionary<string, string>? priorityOverrides,
+        bool includeTooltipCategories,
+        bool showEnglish,
+        out string replaced,
+        out bool hasPua)
+    {
+        hasPua = false;
+        if (text.IndexOfAny(['\r', '\n']) < 0)
+            return TryTranslateLine(text, mapLookup, priorityOverrides, includeTooltipCategories, showEnglish, out replaced, out hasPua);
+
+        var sb = new StringBuilder(text.Length + 16);
+        var anyLineChanged = false;
+        var pos = 0;
+        while (pos < text.Length)
+        {
+            var nlRel = text.AsSpan(pos).IndexOfAny('\r', '\n');
+            var lineEnd = nlRel < 0 ? text.Length : pos + nlRel;
+            var line = text[pos..lineEnd];
+
+            if (TryTranslateLine(line, mapLookup, priorityOverrides, includeTooltipCategories, showEnglish, out var translatedLine, out var linePua))
+            {
+                sb.Append(translatedLine);
+                anyLineChanged = true;
+                if (linePua)
+                    hasPua = true;
+            }
+            else
+            {
+                sb.Append(line);
+            }
+
+            if (lineEnd < text.Length)
+            {
+                if (text[lineEnd] == '\r' && lineEnd + 1 < text.Length && text[lineEnd + 1] == '\n')
+                {
+                    sb.Append("\r\n");
+                    pos = lineEnd + 2;
+                }
+                else
+                {
+                    sb.Append(text[lineEnd]);
+                    pos = lineEnd + 1;
+                }
+            }
+            else
+            {
+                pos = lineEnd;
+            }
+        }
+
+        if (!anyLineChanged)
+        {
+            replaced = string.Empty;
+            return false;
+        }
+
+        replaced = sb.ToString();
+        return true;
+    }
+
+    private static bool TryResolveCore(
+        string core,
+        MapLookup mapLookup,
+        IReadOnlyDictionary<string, string>? priorityOverrides,
+        bool includeTooltipCategories,
+        bool showEnglish,
+        out string formatted)
+    {
+        if (priorityOverrides is not null && priorityOverrides.Count > 0)
+        {
+            var key = MapLookup.NormalizeKey(core);
+            if (key.Length > 0 && priorityOverrides.TryGetValue(key, out var overrideCn) && !string.IsNullOrEmpty(overrideCn))
+            {
+                formatted = FormatMapName(overrideCn, core, showEnglish);
+                return true;
+            }
+        }
+
+        if (mapLookup.TryResolveLabelByEnglish(core, includeTooltipCategories, out var chinese, out var supportsBilingual))
+        {
+            formatted = supportsBilingual ? FormatMapName(chinese, core, showEnglish) : chinese;
+            return true;
+        }
+
+        formatted = string.Empty;
+        return false;
+    }
+
+    private static bool IsEdgeDecorOrSpace(char c, ref bool hasPua)
+    {
+        if (c is >= '\uE000' and <= '\uF8FF')
+        {
+            hasPua = true;
+            return true;
+        }
+
+        return char.IsWhiteSpace(c);
+    }
+
+    private static int MatchLeadingLevelOrRankBadge(string text, int start, int end)
+    {
+        var i = start;
+        var bracketed = i < end && text[i] == '[';
+        if (bracketed)
+            i++;
+
+        // Try "Lv. 90" / "Lv90" / "Lv 90"
+        if (i + 2 <= end && (text[i] is 'L' or 'l') && (text[i + 1] is 'v' or 'V'))
+        {
+            var j = i + 2;
+            if (j < end && text[j] == '.')
+                j++;
+            while (j < end && text[j] == ' ')
+                j++;
+            var digits = 0;
+            while (j < end && text[j] is >= '0' and <= '9')
+            {
+                j++;
+                digits++;
+            }
+
+            if (digits is >= 1 and <= 3)
+                return FinishLeadingBadge(text, start, j, end, bracketed);
+        }
+
+        // Try "[90] "
+        if (bracketed)
+        {
+            var j = i;
+            var digits = 0;
+            while (j < end && text[j] is >= '0' and <= '9')
+            {
+                j++;
+                digits++;
+            }
+
+            if (digits is >= 1 and <= 3 && j < end && text[j] == ']')
+                return FinishLeadingBadge(text, start, j, end, bracketed: true);
+        }
+
+        // Try "Rank S " / "Rank A " / "Rank B " / "[Rank S] "
+        if (i + 5 <= end
+            && text.AsSpan(i, 4).Equals("Rank", StringComparison.OrdinalIgnoreCase)
+            && text[i + 4] == ' ')
+        {
+            var j = i + 5;
+            while (j < end && text[j] == ' ')
+                j++;
+            if (j < end && text[j] is 'S' or 'A' or 'B' or 's' or 'a' or 'b')
+            {
+                j++;
+                if (j < end && text[j] is 'S' or 's')
+                    j++;
+                return FinishLeadingBadge(text, start, j, end, bracketed);
+            }
+        }
+
+        return 0;
+    }
+
+    private static int FinishLeadingBadge(string text, int start, int j, int end, bool bracketed)
+    {
+        if (bracketed)
+        {
+            if (j >= end || text[j] != ']')
+                return 0;
+            j++;
+            if (j < end && !char.IsWhiteSpace(text[j]))
+                return 0;
+        }
+        else if (j >= end || !char.IsWhiteSpace(text[j]))
+        {
+            return 0;
+        }
+
+        while (j < end && char.IsWhiteSpace(text[j]))
+            j++;
+
+        return j < end ? j - start : 0;
+    }
+
+    private static int FindTrailingCoordinateStart(string text, int start, int end)
+    {
+        // Case 1: Parenthesized coordinate suffix "( 12.3 , 14.5 )" / "(X: 12.3, Y: 14.5)"
+        if (end > start && text[end - 1] == ')')
+        {
+            var open = text.LastIndexOf('(', end - 1, end - start);
+            if (open >= start && TryMatchParenthesizedCoords(text, open, end))
+            {
+                var beforeOpen = open;
+                while (beforeOpen > start && char.IsWhiteSpace(text[beforeOpen - 1]))
+                    beforeOpen--;
+                return beforeOpen;
+            }
+        }
+
+        // Case 2: Bare trailing "X:12.3 Y:14.5" / "X: 12.3, Y: 14.5"
+        for (var i = end - 1; i >= start; i--)
+        {
+            if (text[i] is not ('X' or 'x'))
+                continue;
+
+            if (i > start && !char.IsWhiteSpace(text[i - 1]))
+                continue;
+
+            if (TryMatchBareXYCoords(text, i, end))
+            {
+                var beforeX = i;
+                while (beforeX > start && char.IsWhiteSpace(text[beforeX - 1]))
+                    beforeX--;
+                return beforeX;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int FindTrailingLevelOrRankStart(string text, int start, int end)
+    {
+        if (end <= start + 3)
+            return -1;
+
+        var close = text[end - 1];
+        if (close is not (')' or ']'))
+            return -1;
+
+        var openChar = close == ')' ? '(' : '[';
+        var open = text.LastIndexOf(openChar, end - 1, end - start);
+        if (open <= start)
+            return -1;
+
+        var inner = text.AsSpan(open + 1, end - open - 2).Trim();
+        if (IsLevelOrRankTag(inner))
+        {
+            var beforeOpen = open;
+            while (beforeOpen > start && char.IsWhiteSpace(text[beforeOpen - 1]))
+                beforeOpen--;
+            return beforeOpen;
+        }
+
+        return -1;
+    }
+
+    private static bool IsLevelOrRankTag(ReadOnlySpan<char> inner)
+    {
+        if (inner.Length < 3)
+            return false;
+
+        if ((inner[0] is 'L' or 'l') && (inner[1] is 'v' or 'V'))
+        {
+            var i = 2;
+            if (i < inner.Length && inner[i] == '.')
+                i++;
+            while (i < inner.Length && inner[i] == ' ')
+                i++;
+            var digits = 0;
+            while (i < inner.Length && inner[i] is >= '0' and <= '9')
+            {
+                i++;
+                digits++;
+            }
+
+            return digits is >= 1 and <= 3 && i == inner.Length;
+        }
+
+        if (inner.Length >= 6
+            && inner[..4].Equals("Rank", StringComparison.OrdinalIgnoreCase)
+            && inner[4] == ' ')
+        {
+            var rest = inner[5..].Trim();
+            return rest.Equals("S", StringComparison.OrdinalIgnoreCase)
+                   || rest.Equals("SS", StringComparison.OrdinalIgnoreCase)
+                   || rest.Equals("A", StringComparison.OrdinalIgnoreCase)
+                   || rest.Equals("B", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static bool TryMatchParenthesizedCoords(string text, int open, int end)
+    {
+        if (end - open < 5 || text[open] != '(' || text[end - 1] != ')')
+            return false;
+
+        var innerStart = open + 1;
+        var innerEnd = end - 1;
+        while (innerStart < innerEnd && char.IsWhiteSpace(text[innerStart]))
+            innerStart++;
+        while (innerEnd > innerStart && char.IsWhiteSpace(text[innerEnd - 1]))
+            innerEnd--;
+
+        if (innerStart >= innerEnd)
+            return false;
+
+        if (TryMatchBareXYCoords(text, innerStart, innerEnd))
+            return true;
+
+        return TryMatchBareNumericPair(text.AsSpan(innerStart, innerEnd - innerStart));
+    }
+
+    private static bool TryMatchBareXYCoords(string text, int start, int end)
+    {
+        var i = start;
+        if (!ConsumeLabeledAxis(text, ref i, end, 'X'))
+            return false;
+
+        SkipAxisSeparator(text, ref i, end);
+        if (!ConsumeLabeledAxis(text, ref i, end, 'Y'))
+            return false;
+
+        SkipAxisSeparator(text, ref i, end);
+        if (i < end)
+        {
+            if (!ConsumeLabeledAxis(text, ref i, end, 'Z'))
+                return false;
+            while (i < end && char.IsWhiteSpace(text[i]))
+                i++;
+        }
+
+        return i == end;
+    }
+
+    private static bool ConsumeLabeledAxis(string text, ref int i, int end, char axis)
+    {
+        if (i >= end || char.ToUpperInvariant(text[i]) != axis)
+            return false;
+        i++;
+
+        while (i < end && char.IsWhiteSpace(text[i]))
+            i++;
+
+        if (i >= end || text[i] is not (':' or '：'))
+            return false;
+        i++;
+
+        while (i < end && char.IsWhiteSpace(text[i]))
+            i++;
+
+        return ConsumeCoordinateNumber(text, ref i, end);
+    }
+
+    private static void SkipAxisSeparator(string text, ref int i, int end)
+    {
+        while (i < end && (char.IsWhiteSpace(text[i]) || text[i] is ',' or '，'))
+            i++;
+    }
+
+    private static bool TryMatchBareNumericPair(ReadOnlySpan<char> span)
+    {
+        var s = span.Trim();
+        if (s.Length < 3)
+            return false;
+
+        var i = 0;
+        if (!ConsumeCoordinateNumber(s, ref i))
+            return false;
+
+        var sawComma = false;
+        while (i < s.Length && (char.IsWhiteSpace(s[i]) || s[i] is ',' or '，'))
+        {
+            if (s[i] is ',' or '，')
+                sawComma = true;
+            i++;
+        }
+
+        if (!sawComma || !ConsumeCoordinateNumber(s, ref i))
+            return false;
+
+        while (i < s.Length && char.IsWhiteSpace(s[i]))
+            i++;
+
+        // Optional Z coordinate: "( 12.3 , 14.5 , 0.2 )"
+        if (i < s.Length && s[i] is ',' or '，')
+        {
+            i++;
+            while (i < s.Length && char.IsWhiteSpace(s[i]))
+                i++;
+            if (!ConsumeCoordinateNumber(s, ref i))
+                return false;
+            while (i < s.Length && char.IsWhiteSpace(s[i]))
+                i++;
+        }
+
+        return i == s.Length;
+    }
+
+    private static bool ConsumeCoordinateNumber(string text, ref int i, int end)
+    {
+        var slice = text.AsSpan(i, end - i);
+        var rel = 0;
+        if (!ConsumeCoordinateNumber(slice, ref rel))
+            return false;
+        i += rel;
+        return true;
+    }
+
+    private static bool ConsumeCoordinateNumber(ReadOnlySpan<char> span, ref int i)
+    {
+        if (i < span.Length && span[i] is '+' or '-')
+            i++;
+
+        var intDigits = 0;
+        while (i < span.Length && span[i] is >= '0' and <= '9')
+        {
+            i++;
+            intDigits++;
+        }
+
+        if (intDigits is < 1 or > 3)
+            return false;
+
+        if (i < span.Length && span[i] == '.')
+        {
+            i++;
+            var fracDigits = 0;
+            while (i < span.Length && span[i] is >= '0' and <= '9')
+            {
+                i++;
+                fracDigits++;
+            }
+
+            if (fracDigits is < 1 or > 2)
+                return false;
+        }
+
+        return true;
+    }
+}
