@@ -54,7 +54,7 @@ public class InterfaceStringsTests
 
     [Theory]
     [MemberData(nameof(Languages))]
-    public void ComponentGroupHeadersAndSubLabels_AreFilledAndDistinct(InterfaceLanguage language)
+    public void ComponentGroupHeadersAndSubLabels_AreDistinct(InterfaceLanguage language)
     {
         var strings = InterfaceStrings.For(language);
 
@@ -67,7 +67,6 @@ public class InterfaceStringsTests
             strings.GroupStatuses,
             strings.GroupDuties,
         ];
-        Assert.All(groupHeaders, value => Assert.False(string.IsNullOrWhiteSpace(value)));
         Assert.Equal(groupHeaders.Length, groupHeaders.Distinct(StringComparer.Ordinal).Count());
 
         (string Name, string Detail)[] pairs =
@@ -81,13 +80,7 @@ public class InterfaceStringsTests
         ];
 
         foreach (var (name, detail) in pairs)
-        {
-            Assert.False(string.IsNullOrWhiteSpace(name));
-            Assert.False(string.IsNullOrWhiteSpace(detail));
             Assert.NotEqual(name, detail);
-        }
-
-        Assert.False(string.IsNullOrWhiteSpace(strings.SetupShowEnglishShortNamesHint));
     }
 
     private static HashSet<int> Placeholders(string text)

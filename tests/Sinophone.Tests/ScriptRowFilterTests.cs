@@ -25,6 +25,13 @@ public class ScriptRowFilterTests : IDisposable
     // 1. ScriptRowClassifier unit tests
     // -------------------------------------------------------------------------
 
+    [Fact]
+    public void ScriptRowFilter_HasExpectedBitValues()
+    {
+        Assert.Equal(0x3F, (int)ScriptRowFilter.All);
+        Assert.Equal(1 << 5, (int)ScriptRowFilter.Ui);
+    }
+
     [Theory]
     [InlineData("TEXT_CLSARC000_00021_SEQ_00", ScriptRowFilter.Quest)]
     [InlineData("TEXT_CLSARC000_00021_TODO_00", ScriptRowFilter.Quest)]
@@ -154,8 +161,6 @@ public class ScriptRowFilterTests : IDisposable
     [InlineData("", ScriptRowFilter.Dialogue)]
     public void Classify_AssignsExpectedRowCategory(string key, ScriptRowFilter expected)
     {
-        Assert.Equal(0x3F, (int)ScriptRowFilter.All);
-        Assert.Equal(1 << 5, (int)ScriptRowFilter.Ui);
         Assert.Equal(expected, ScriptRowClassifier.Classify(key));
         Assert.Equal(expected, ScriptRowClassifier.ClassifyUtf8(Encoding.UTF8.GetBytes(key)));
         Assert.True(ScriptRowClassifier.Matches(key, expected));
@@ -198,7 +203,7 @@ public class ScriptRowFilterTests : IDisposable
 
     private static (ExhSchema Schema, byte[] LivePage, byte[] RawPage) BuildMixedQuestSheet()
     {
-        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, TwoStringOffsets, [(0, 12)], 1));
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, TwoStringOffsets, [(0, 13)], 1));
         var live = NativeTestData.BuildExd(
         [
             (0u, BuildRowWithFixedTag("TEXT_Q_001_SEQ_00", "Journal step 0", 0x11111111u), 0),
@@ -213,6 +218,7 @@ public class ScriptRowFilterTests : IDisposable
             (9u, BuildRowWithFixedTag("TEXT_Q_001_INSTANCE_BATTLE_YESNO_TITLE", "Commence the battle?", 0xAAAAAAAAu), 0),
             (10u, BuildRowWithFixedTag("TEXT_Q_001_IXAL_BATTLETALK_01", "Intruders!", 0xBBBBBBBBu), 0),
             (11u, BuildRowWithFixedTag("TEXT_Q_001_BALLOON_000_10", "Over here!", 0xCCCCCCCCu), 0),
+            (12u, BuildRowWithFixedTag("TEXT_Q_001_QIB_GAUGE_01", "Duty Gauge", 0xDDDDDDDDu), 0),
         ]);
 
         var raw = NativeTestData.BuildExd(
@@ -229,13 +235,14 @@ public class ScriptRowFilterTests : IDisposable
             (9u, NativeTestData.BuildPayload(12, TwoStringOffsets, "TEXT_Q_001_INSTANCE_BATTLE_YESNO_TITLE", "要開始戰鬥嗎？"), 0),
             (10u, NativeTestData.BuildPayload(12, TwoStringOffsets, "TEXT_Q_001_IXAL_BATTLETALK_01", "什麼人？！"), 0),
             (11u, NativeTestData.BuildPayload(12, TwoStringOffsets, "TEXT_Q_001_BALLOON_000_10", "在這裡！"), 0),
+            (12u, NativeTestData.BuildPayload(12, TwoStringOffsets, "TEXT_Q_001_QIB_GAUGE_01", "副本量表"), 0),
         ]);
 
         return (schema, live, raw);
     }
 
     [Fact]
-    public void FilterScriptRows_TalkOnly_TranslatesDialogueAndKeepsJournalChoicesBattleAndBalloonsEnglish()
+    public void FilterScriptRows_TalkOnly_PreservesFixedNonStringBytesAndColumnZeroKeys()
     {
         var (schema, live, raw) = BuildMixedQuestSheet();
 
@@ -244,86 +251,19 @@ public class ScriptRowFilterTests : IDisposable
             live,
             schema,
             ScriptRowFilter.Dialogue,
-            new ExhPage(0, 12));
+            new ExhPage(0, 13));
 
         Assert.Null(result.Error);
         Assert.True(result.Changed);
         Assert.Equal(3, result.PatchedCells);
 
-        // Quest rows stay English
-        Assert.Equal("Journal step 0", NativeTestData.ReadString(result.Data, 0, 12, 4));
-        Assert.Equal("Speak with Athelyna.", NativeTestData.ReadString(result.Data, 1, 12, 4));
-        Assert.Equal("Defeat the invaders!", NativeTestData.ReadString(result.Data, 2, 12, 4));
-        // Dialogue rows become Chinese (including _SYSTEM_ and zero-padded A00910)
-        Assert.Equal("歡迎來到行會。", NativeTestData.ReadString(result.Data, 3, 12, 4));
-        Assert.Equal("開啟了職業任務。", NativeTestData.ReadString(result.Data, 4, 12, 4));
-        Assert.Equal("全員撤退完畢！", NativeTestData.ReadString(result.Data, 5, 12, 4));
-        // Selection rows stay English
-        Assert.Equal("Will you join the guild?", NativeTestData.ReadString(result.Data, 6, 12, 4));
-        Assert.Equal("Yes", NativeTestData.ReadString(result.Data, 7, 12, 4));
-        Assert.Equal("Maybe later", NativeTestData.ReadString(result.Data, 8, 12, 4));
-        Assert.Equal("Commence the battle?", NativeTestData.ReadString(result.Data, 9, 12, 4));
-        // BattleTalk & ChatBubbles stay English
-        Assert.Equal("Intruders!", NativeTestData.ReadString(result.Data, 10, 12, 4));
-        Assert.Equal("Over here!", NativeTestData.ReadString(result.Data, 11, 12, 4));
-
-        // Non-string fixed bytes and column-0 keys remain untouched on every row.
+        // Non-string fixed bytes and column-0 keys remain untouched on both patched and kept rows.
         var parsed = ExdFile.Parse(result.Data);
         Assert.Equal(0x44444444u, BinaryPrimitives.ReadUInt32BigEndian(parsed.Rows[3].Payload.AsSpan(8)));
         Assert.Equal("TEXT_Q_001_ATHELYNA_000_1", NativeTestData.ReadString(result.Data, 3, 12, 0));
-        Assert.Equal(0x11111111u, BinaryPrimitives.ReadUInt32BigEndian(parsed.Rows[0].Payload.AsSpan(8)));
-    }
-
-    [Fact]
-    public void FilterScriptRows_QuestsOnly_TranslatesOnlySeqAndTodoRows()
-    {
-        var (schema, live, raw) = BuildMixedQuestSheet();
-
-        var result = ExdPageBuilder.FilterScriptRows(
-            raw,
-            live,
-            schema,
-            ScriptRowFilter.Quest,
-            new ExhPage(0, 12));
-
-        Assert.Null(result.Error);
-        Assert.True(result.Changed);
-        Assert.Equal(3, result.PatchedCells);
-
-        Assert.Equal("任務日誌0", NativeTestData.ReadString(result.Data, 0, 12, 4));
-        Assert.Equal("和艾塞麗娜對話", NativeTestData.ReadString(result.Data, 1, 12, 4));
-        Assert.Equal("打倒侵略者！", NativeTestData.ReadString(result.Data, 2, 12, 4));
-        Assert.Equal("Welcome to the guild.", NativeTestData.ReadString(result.Data, 3, 12, 4));
-        Assert.Equal("Will you join the guild?", NativeTestData.ReadString(result.Data, 6, 12, 4));
-        Assert.Equal("Intruders!", NativeTestData.ReadString(result.Data, 10, 12, 4));
-        Assert.Equal("Over here!", NativeTestData.ReadString(result.Data, 11, 12, 4));
-    }
-
-    [Fact]
-    public void FilterScriptRows_StoryWithoutSelection_KeepsEverySelectionRowEnglish()
-    {
-        var (schema, live, raw) = BuildMixedQuestSheet();
-        var filter = ScriptRowFilter.Dialogue
-                     | ScriptRowFilter.Quest
-                     | ScriptRowFilter.BattleTalk
-                     | ScriptRowFilter.ChatBubbles;
-
-        var result = ExdPageBuilder.FilterScriptRows(raw, live, schema, filter, new ExhPage(0, 12));
-
-        Assert.Null(result.Error);
-        Assert.True(result.Changed);
-        Assert.Equal(8, result.PatchedCells);
-
-        // Journal, Dialogue, BattleTalk, Balloon -> Chinese
-        Assert.Equal("任務日誌0", NativeTestData.ReadString(result.Data, 0, 12, 4));
         Assert.Equal("歡迎來到行會。", NativeTestData.ReadString(result.Data, 3, 12, 4));
-        Assert.Equal("什麼人？！", NativeTestData.ReadString(result.Data, 10, 12, 4));
-        Assert.Equal("在這裡！", NativeTestData.ReadString(result.Data, 11, 12, 4));
-        // Selection -> English
-        Assert.Equal("Will you join the guild?", NativeTestData.ReadString(result.Data, 6, 12, 4));
-        Assert.Equal("Yes", NativeTestData.ReadString(result.Data, 7, 12, 4));
-        Assert.Equal("Maybe later", NativeTestData.ReadString(result.Data, 8, 12, 4));
-        Assert.Equal("Commence the battle?", NativeTestData.ReadString(result.Data, 9, 12, 4));
+        Assert.Equal(0x11111111u, BinaryPrimitives.ReadUInt32BigEndian(parsed.Rows[0].Payload.AsSpan(8)));
+        Assert.Equal("Journal step 0", NativeTestData.ReadString(result.Data, 0, 12, 4));
     }
 
     [Fact]
@@ -428,7 +368,7 @@ public class ScriptRowFilterTests : IDisposable
         Assert.Equal(live, none.Data);
 
         // All -> translates every row (delegates to FillEmptyCells)
-        var all = ExdPageBuilder.FilterScriptRows(raw, live, schema, ScriptRowFilter.All, new ExhPage(0, 12));
+        var all = ExdPageBuilder.FilterScriptRows(raw, live, schema, ScriptRowFilter.All, new ExhPage(0, 13));
         Assert.Null(all.Error);
         Assert.Equal("任務日誌0", NativeTestData.ReadString(all.Data, 0, 12, 4));
         Assert.Equal("要加入行會嗎？", NativeTestData.ReadString(all.Data, 6, 12, 4));
@@ -482,12 +422,13 @@ public class ScriptRowFilterTests : IDisposable
             (9u, ScriptRowFilter.Selection, "Commence the battle?", "要開始戰鬥嗎？"),
             (10u, ScriptRowFilter.BattleTalk, "Intruders!", "什麼人？！"),
             (11u, ScriptRowFilter.ChatBubbles, "Over here!", "在這裡！"),
+            (12u, ScriptRowFilter.Ui, "Duty Gauge", "副本量表"),
         ];
 
         for (var mask = 0; mask <= (int)ScriptRowFilter.All; mask++)
         {
             var filter = (ScriptRowFilter)mask;
-            var result = ExdPageBuilder.FilterScriptRows(raw, live, schema, filter, new ExhPage(0, 12));
+            var result = ExdPageBuilder.FilterScriptRows(raw, live, schema, filter, new ExhPage(0, 13));
 
             Assert.Null(result.Error);
             var parsed = ExdFile.Parse(result.Data);

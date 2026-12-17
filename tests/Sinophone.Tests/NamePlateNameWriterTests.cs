@@ -1,6 +1,9 @@
 using System.IO.Compression;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.ClientState.Objects.Types;
 using Sinophone.Data;
 using Sinophone.Handlers;
 
@@ -8,23 +11,52 @@ namespace Sinophone.Tests;
 
 public class NamePlateNameWriterTests
 {
-    [Fact]
-    public void FormatNamePlateText_UsesChineseOnly_WhenEnglishIsOff()
-    {
-        Assert.Equal("雅·修特拉", NamePlateNameWriter.FormatNamePlateText("雅·修特拉", "Y'shtola", false));
-    }
+    [Theory]
+    [InlineData("雅·修特拉", "Y'shtola", false, "雅·修特拉")]
+    [InlineData("雅·修特拉", "Y'shtola", true, "雅·修特拉 (Y'shtola)")]
+    [InlineData("雅·修特拉", "", true, "雅·修特拉")]
+    public void FormatNamePlateText_FormatsChineseAndOptionalEnglish(
+        string chinese,
+        string english,
+        bool showEnglish,
+        string expected)
+        => Assert.Equal(expected, NamePlateNameWriter.FormatNamePlateText(chinese, english, showEnglish));
 
     [Fact]
-    public void FormatNamePlateText_PutsEnglishInBracketsOnTheSameLine()
+    public void IdentifyNameSource_MapsGameObjectKindsToExpectedSheets()
     {
-        Assert.Equal("雅·修特拉 (Y'shtola)", NamePlateNameWriter.FormatNamePlateText(
-            "雅·修特拉", "Y'shtola", true));
-    }
+        Assert.Equal((null, 0u), NamePlateNameWriter.IdentifyNameSource(null));
 
-    [Fact]
-    public void FormatNamePlateText_UsesChineseOnly_WhenEnglishNameIsEmpty()
-    {
-        Assert.Equal("雅·修特拉", NamePlateNameWriter.FormatNamePlateText("雅·修特拉", string.Empty, true));
+        Assert.Equal(
+            ("BNpcName", 512u),
+            NamePlateNameWriter.IdentifyNameSource(CreateBattleNpc(ObjectKind.BattleNpc, baseId: 99, nameId: 512)));
+        Assert.Equal(
+            (null, 0u),
+            NamePlateNameWriter.IdentifyNameSource(CreateBattleNpc(ObjectKind.BattleNpc, baseId: 99, nameId: 0)));
+
+        Assert.Equal(
+            ("ENpcResident", 1001u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.EventNpc, baseId: 1001)));
+        Assert.Equal(
+            (null, 0u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.EventNpc, baseId: 0)));
+
+        Assert.Equal(
+            ("EObjName", 2001u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.EventObj, baseId: 2001)));
+        Assert.Equal(
+            ("EObjName", 2002u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Treasure, baseId: 2002)));
+        Assert.Equal(
+            ("EObjName", 2003u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Aetheryte, baseId: 2003)));
+        Assert.Equal(
+            (null, 0u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Aetheryte, baseId: 0)));
+
+        Assert.Equal(
+            (null, 0u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Pc, baseId: 55)));
     }
 
     [Fact]
@@ -66,6 +98,43 @@ public class NamePlateNameWriterTests
 
         Assert.Equal("盾衛魔像", NamePlateNameWriter.ResolveName(store, "BNpcName", 42, "Wrong English"));
         Assert.Equal("雜貨商人", NamePlateNameWriter.ResolveName(store, null, 0, "Generic Merchant"));
+        // Valid (sheet, rowId) that misses falls back to text lookup.
+        Assert.Equal("雜貨商人", NamePlateNameWriter.ResolveName(store, "ENpcResident", 999, "Generic Merchant"));
         Assert.Null(NamePlateNameWriter.ResolveName(store, "BNpcName", 999, "Unknown"));
+    }
+
+    private static IGameObject CreateGameObject(ObjectKind kind, uint baseId)
+    {
+        var proxy = DispatchProxy.Create<IGameObject, GameObjectProxy>();
+        var handler = (GameObjectProxy)(object)proxy;
+        handler.ObjectKind = kind;
+        handler.BaseId = baseId;
+        return proxy;
+    }
+
+    private static IBattleNpc CreateBattleNpc(ObjectKind kind, uint baseId, uint nameId)
+    {
+        var proxy = DispatchProxy.Create<IBattleNpc, GameObjectProxy>();
+        var handler = (GameObjectProxy)(object)proxy;
+        handler.ObjectKind = kind;
+        handler.BaseId = baseId;
+        handler.NameId = nameId;
+        return proxy;
+    }
+
+    public class GameObjectProxy : DispatchProxy
+    {
+        public ObjectKind ObjectKind { get; set; }
+        public uint BaseId { get; set; }
+        public uint NameId { get; set; }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            => targetMethod?.Name switch
+            {
+                "get_ObjectKind" => ObjectKind,
+                "get_BaseId" => BaseId,
+                "get_NameId" => NameId,
+                _ => throw new NotImplementedException(targetMethod?.Name),
+            };
     }
 }

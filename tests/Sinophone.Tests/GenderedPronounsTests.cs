@@ -54,4 +54,19 @@ public class GenderedPronounsTests
     [Fact]
     public void Neutralize_ReturnsEmpty_ForEmptyInput()
         => Assert.Equal(string.Empty, GenderedPronouns.Neutralize(string.Empty));
+
+    [Theory]
+    [InlineData("he", "she")]
+    [InlineData("him", "her")]
+    [InlineData("his", "hers")]
+    [InlineData("himself", "herself")]
+    [InlineData("he's", "she's")]
+    public void Neutralize_CollapsesEveryTablePairAndIsIdempotent(string male, string female)
+    {
+        var first = GenderedPronouns.Neutralize($"It was {male}.");
+        var second = GenderedPronouns.Neutralize($"It was {female}.");
+
+        Assert.Equal(first, second);
+        Assert.Equal(first, GenderedPronouns.Neutralize(first));
+    }
 }

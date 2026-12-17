@@ -193,6 +193,170 @@ public class AddonIndexTests
         Assert.Equal("現在給我。", chinese);
     }
 
+    [Fact]
+    public void AddParameterizedExact_ResolvesDeduplicatesRoundTripsAndFallsThroughToTemplates()
+    {
+        var index = new AddonIndex();
+        index.AddParameterizedExact("Pay 0 gil?", "支付IntegerParameter(1)金幣？", [1], "<num(lnum1)>");
+        // Duplicate rawChinese is ignored.
+        index.AddParameterizedExact("Pay 0 gil?", "支付IntegerParameter(1)金幣？", [1], "<num(lnum1)>");
+        // Second distinct rawChinese for same exact key is kept.
+        index.AddParameterizedExact("Pay 0 gil?", "花費IntegerParameter(1)金幣？", [1], null);
+        // Template fallback if exact entries fail to resolve.
+        index.AddParameterized(
+            new AddonParameterTemplate($"Pay {Wildcard} gil?", [1]),
+            "範本IntegerParameter(1)金幣？",
+            null);
+
+        // Exact hit takes priority over template; if first exact candidate returns null, second is tried.
+        var seen = new List<string>();
+        Assert.True(index.TryResolveText(
+            "Pay 0 gil?",
+            null,
+            (ch, _, _, _) =>
+            {
+                seen.Add(ch);
+                return ch.StartsWith("花費", StringComparison.Ordinal) ? "花費500金幣？" : null;
+            },
+            out var exactResolved));
+        Assert.Equal("花費500金幣？", exactResolved);
+        Assert.Equal(["支付IntegerParameter(1)金幣？", "花費IntegerParameter(1)金幣？"], seen);
+
+        // If all exact entries return null/empty, resolution falls through to matching templates.
+        Assert.True(index.TryResolveText(
+            "Pay 0 gil?",
+            null,
+            (ch, cap, _, _) => ch.StartsWith("範本", StringComparison.Ordinal) ? $"範本{cap[0]}金幣？" : null,
+            out var templateResolved));
+        Assert.Equal("範本0金幣？", templateResolved);
+
+        // Parameterized exact entries survive binary cache round-trip.
+        var copy = RoundTrip(index);
+        Assert.True(copy.TryResolveText(
+            "Pay 0 gil?",
+            null,
+            (ch, _, idx, macro) =>
+                macro == "<num(lnum1)>" && idx is [1] ? ch : null,
+            out var cached));
+        Assert.Equal("支付IntegerParameter(1)金幣？", cached);
+    }
+
+    [Fact]
+    public void AddPromptVariants_ParameterizedPath_ReplacesPlaceholdersDatesZerosAndAdjacentWildcards()
+    {
+        var index = new AddonIndex();
+
+        // " ?", " .", "“”", and standalone "0" with IntegerParameter / <Format(.
+        index.AddPromptVariants(
+            "Discard “” for 0 ?",
+            "確定要以<Format(IntegerParameter(1),FF022C)/>丟棄StringParameter(2)嗎？",
+            null);
+        index.AddPromptVariants(
+            "Returned to .",
+            "已返回StringParameter(1)。",
+            null);
+        // Adjacent wildcards (double space + standalone zero) collapse into a single wildcard.
+        index.AddPromptVariants(
+            "Pay  0 gil now.",
+            "立即支付IntegerParameter(1)金幣。",
+            null);
+        // <Time(...)> sample date and clock patterns.
+        index.AddPromptVariants(
+            "Maintenance ends 2013/08/27 8:00 a.m. in your area.",
+            "<Time(IntegerParameter(1))/>維護將於TopLevelParameter(222)結束。",
+            null);
+
+        Assert.True(index.TryResolveText(
+            "Discard “Potion” for 250 gil?",
+            null,
+            (ch, cap, _, _) => $"{ch}|{string.Join(",", cap)}",
+            out var discard));
+        Assert.EndsWith("|Potion,250,gil", discard);
+
+        Assert.True(index.TryResolveText(
+            "Returned to Limsa Lominsa.",
+            null,
+            (ch, cap, _, _) => $"{ch}|{string.Join(",", cap)}",
+            out var returned));
+        Assert.EndsWith("|Limsa Lominsa", returned);
+
+        Assert.True(index.TryResolveText(
+            "Pay 500 gil now.",
+            null,
+            (ch, cap, _, _) => $"{ch}|{string.Join(",", cap)}",
+            out var collapsed));
+        Assert.EndsWith("| 500", collapsed);
+
+        Assert.True(index.TryResolveText(
+            "Maintenance ends 2026/12/17 9:30 p.m. in your area.",
+            null,
+            (ch, cap, _, _) => $"{ch}|{string.Join(",", cap)}",
+            out var maintenance));
+        Assert.EndsWith("|2026/12/17,9:30 p.m.", maintenance);
+    }
+
+    [Fact]
+    public void TryResolveText_MergesWildcardLeadingTemplatesWithPrefixBucketInSpecificityOrder()
+    {
+        var index = new AddonIndex();
+        // Wildcard-leading template with MORE literal text (30 chars) than the prefix-bucket one (17 chars).
+        index.AddParameterized(
+            new AddonParameterTemplate($"{Wildcard} has been added to your armory.", [1]),
+            "更具體的萬用開頭",
+            null);
+        index.AddParameterized(
+            new AddonParameterTemplate($"Iron {Wildcard} to your armory.", [1]),
+            "較短的前綴桶",
+            null);
+        // Wildcard-leading template with LESS literal text (14 chars) than the prefix-bucket one.
+        index.AddParameterized(
+            new AddonParameterTemplate($"{Wildcard} your armory.", [1]),
+            "最寬鬆的萬用開頭",
+            null);
+        index.SortTemplates();
+
+        Assert.True(index.TryResolveText(
+            "Iron Sword has been added to your armory.",
+            null,
+            (ch, _, _, _) => ch,
+            out var winner));
+        Assert.Equal("更具體的萬用開頭", winner);
+
+        // When the most-specific template's callback returns null, the next-most-specific candidate wins.
+        var tried = new List<string>();
+        Assert.True(index.TryResolveText(
+            "Iron Sword has been added to your armory.",
+            null,
+            (ch, _, _, _) =>
+            {
+                tried.Add(ch);
+                return ch == "較短的前綴桶" ? ch : null;
+            },
+            out var fallbackWinner));
+        Assert.Equal("較短的前綴桶", fallbackWinner);
+        Assert.Equal(["更具體的萬用開頭", "較短的前綴桶"], tried);
+    }
+
+    [Fact]
+    public void AddParameterized_EnforcesSixCharAnchoredVsTenCharUnanchoredThreshold()
+    {
+        var index = new AddonIndex();
+
+        // Anchored on both ends: 6 literal chars ("Take ?") passes; 5 literal chars ("Use ?") is dropped.
+        index.AddParameterized(new AddonParameterTemplate($"Use {Wildcard}?", [1]), "使用？", null);
+        Assert.Equal(0, index.TemplateCount);
+
+        index.AddParameterized(new AddonParameterTemplate($"Take {Wildcard}?", [1]), "拿取？", null);
+        Assert.Equal(1, index.TemplateCount);
+
+        // Unanchored (ends with wildcard): 9 literal chars ("Enter to ") is dropped; 10 chars ("Enter the ") passes.
+        index.AddParameterized(new AddonParameterTemplate($"Enter to {Wildcard}", [1]), "進入九字", null);
+        Assert.Equal(1, index.TemplateCount);
+
+        index.AddParameterized(new AddonParameterTemplate($"Enter the {Wildcard}", [1]), "進入十字", null);
+        Assert.Equal(2, index.TemplateCount);
+    }
+
     private static AddonIndex RoundTrip(AddonIndex index)
     {
         using var stream = new MemoryStream();

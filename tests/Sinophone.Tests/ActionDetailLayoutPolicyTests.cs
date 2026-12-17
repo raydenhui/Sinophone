@@ -247,4 +247,52 @@ public class ActionDetailLayoutPolicyTests
         Assert.Equal(-(260 - ActionDetailLayoutPolicy.MinTooltipHeight), maxShrinkDelta);
         Assert.Equal(ActionDetailLayoutPolicy.MinTooltipHeight, shrunkRootHeight);
     }
+
+    [Fact]
+    public void ComputeVerticalReflow_HandlesScaledViewportClampFloorZeroScreenAndMinGuards()
+    {
+        var children = CreateStandardChildren(descContainerHeight: 78, footerOffset: 188f, rootHeight: 234);
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        // addonScale = 1.5f: newRootHeight = 262, Ceiling(262 * 1.5) = 393, 750 + 393 = 1143 > 1080 -> 750 - 63 = 687.
+        var scaledDelta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            106f, 78, 6f, 72, 100, 234, children,
+            addonY: 750, addonScale: 1.5f, screenHeight: 1080,
+            adjustments, out var scaledRootHeight, out var scaledAddonY);
+        Assert.Equal(28, scaledDelta);
+        Assert.Equal((ushort)262, scaledRootHeight);
+        Assert.Equal((short)687, scaledAddonY);
+
+        // Floor clamp at 0 when scaled tooltip exceeds the entire screen height.
+        ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            106f, 78, 6f, 72, 100, 234, children,
+            addonY: 50, addonScale: 1.5f, screenHeight: 300,
+            adjustments, out _, out var flooredAddonY);
+        Assert.Equal((short)0, flooredAddonY);
+
+        // screenHeight == 0 skips viewport clamp even when growing.
+        ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            106f, 78, 6f, 72, 100, 234, children,
+            addonY: 900, addonScale: 1.5f, screenHeight: 0,
+            adjustments, out _, out var unclampedAddonY);
+        Assert.Equal((short)900, unclampedAddonY);
+
+        // Below-minimum guards return 0 and leave adjustments empty.
+        Assert.Equal(0, ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            106f, 78, 6f, originalDescHeight: 11, fittedDescHeight: 40, rootHeight: 234, children,
+            addonY: 100, addonScale: 1f, screenHeight: 1080, adjustments, out var r1, out var y1));
+        Assert.Empty(adjustments);
+        Assert.Equal((ushort)234, r1);
+        Assert.Equal((short)100, y1);
+
+        Assert.Equal(0, ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            106f, 78, 6f, originalDescHeight: 40, fittedDescHeight: 11, rootHeight: 234, children,
+            addonY: 100, addonScale: 1f, screenHeight: 1080, adjustments, out _, out _));
+        Assert.Empty(adjustments);
+
+        Assert.Equal(0, ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            106f, 78, 6f, originalDescHeight: 40, fittedDescHeight: 60, rootHeight: 47, children,
+            addonY: 100, addonScale: 1f, screenHeight: 1080, adjustments, out _, out _));
+        Assert.Empty(adjustments);
+    }
 }

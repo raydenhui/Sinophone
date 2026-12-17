@@ -90,26 +90,6 @@ public sealed class NativePagePoolTests : IDisposable
     }
 
     [Fact]
-    public void TryLoadManifest_RejectsMissingTargetFilesAndPathTraversal()
-    {
-        var pool = new NativePagePool(Path.Combine(_root, "p_env"));
-        var manifest = new ActivePageManifest
-        {
-            Key = "bad-route",
-            FormatVersion = 13,
-            Sheets = 1,
-            Pages = 1,
-            Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["exd/Item_0_en.exd"] = "../outside.exd",
-            },
-        };
-
-        Assert.True(pool.SaveManifest("bad-route", manifest));
-        Assert.False(pool.TryLoadManifest("bad-route", 13, out _, out _));
-    }
-
-    [Fact]
     public void PruneOtherEnvironments_RemovesStaleDirectoriesAndKeepsActive()
     {
         Directory.CreateDirectory(_root);
@@ -125,7 +105,7 @@ public sealed class NativePagePoolTests : IDisposable
     }
 
     [Fact]
-    public void TryLoadManifest_SkipsFileCheckOnlyWhenVerifyFilesIsFalse_StillRejectsTraversal()
+    public void TryLoadManifest_SkipsFileCheckOnlyWhenVerifyFilesIsFalse_AndRejectsInvalidOrCorruptManifests()
     {
         var pool = new NativePagePool(Path.Combine(_root, "p_env"));
         var manifest = new ActivePageManifest
@@ -145,6 +125,25 @@ public sealed class NativePagePoolTests : IDisposable
         Assert.True(pool.TryLoadManifest("missing-file", 13, out _, out var routes, verifyFiles: false));
         Assert.Single(routes);
 
+        // Wrong format version, wrong key, or empty routes are rejected.
+        Assert.False(pool.TryLoadManifest("missing-file", 14, out _, out _, verifyFiles: false));
+        Assert.True(pool.SaveManifest("wrong-key", new ActivePageManifest
+        {
+            Key = "other-key",
+            FormatVersion = 13,
+            Routes = new() { ["exd/Item_0_en.exd"] = "z/exd/Item_0_en.exd" },
+        }));
+        Assert.False(pool.TryLoadManifest("wrong-key", 13, out _, out _, verifyFiles: false));
+
+        Assert.True(pool.SaveManifest("empty-routes", new ActivePageManifest
+        {
+            Key = "empty-routes",
+            FormatVersion = 13,
+            Routes = [],
+        }));
+        Assert.False(pool.TryLoadManifest("empty-routes", 13, out _, out _, verifyFiles: false));
+
+        // Path traversal is rejected regardless of verifyFiles.
         var traversal = new ActivePageManifest
         {
             Key = "bad",
@@ -157,7 +156,47 @@ public sealed class NativePagePoolTests : IDisposable
             },
         };
         Assert.True(pool.SaveManifest("bad", traversal));
+        Assert.False(pool.TryLoadManifest("bad", 13, out _, out _, verifyFiles: true));
         Assert.False(pool.TryLoadManifest("bad", 13, out _, out _, verifyFiles: false));
+
+        // Corrupt JSON in pool index and config manifest fails open cleanly.
+        File.WriteAllText(Path.Combine(pool.Root, "pool.json"), "{not-valid-json");
+        var corruptIndex = pool.LoadIndex(13);
+        Assert.Equal(13, corruptIndex.FormatVersion);
+        Assert.Empty(corruptIndex.Sheets);
+
+        File.WriteAllText(Path.Combine(pool.Root, "configs", NativePagePool.ConfigFileName("corrupt")), "{broken");
+        Assert.False(pool.TryLoadManifest("corrupt", 13, out _, out _, verifyFiles: false));
+    }
+
+    [Fact]
+    public void HasAllPages_CacheFor_AndBucketFor_HandleEdgeCases()
+    {
+        var pool = new NativePagePool(Path.Combine(_root, "p_edge"));
+
+        Assert.False(pool.HasAllPages(NativePagePool.BucketChinese, []));
+        Assert.Same(pool.ChineseCache, pool.CacheFor(string.Empty));
+        Assert.Same(pool.ChineseCache, pool.CacheFor(NativePagePool.BucketChinese));
+        Assert.Same(pool.BilingualCache, pool.CacheFor(NativePagePool.BucketBilingual));
+        Assert.Throws<ArgumentException>(() => pool.CacheFor("../evil"));
+        Assert.Throws<ArgumentException>(() => pool.CacheFor("UPPER"));
+
+        // BucketFor filters negative and >= totalStringColumns slots and handles totalStringColumns > 64.
+        Assert.Equal(
+            "m_z_r3f_s5",
+            NativePagePool.BucketFor(
+                NativePageTextMode.Chinese,
+                ScriptRowFilter.All,
+                new HashSet<int>([-1, 0, 2, 10]),
+                totalStringColumns: 4));
+
+        var wideBucket = NativePagePool.BucketFor(
+            NativePageTextMode.Chinese,
+            ScriptRowFilter.All,
+            new HashSet<int>([0, 65]),
+            totalStringColumns: 70);
+        Assert.True(NativePagePool.IsValidBucketName(wideBucket));
+        Assert.Contains("_sh", wideBucket, StringComparison.Ordinal);
     }
 
     [Fact]

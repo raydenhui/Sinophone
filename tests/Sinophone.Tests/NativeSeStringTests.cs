@@ -98,4 +98,28 @@ public class NativeSeStringTests
         Assert.True(NativeSeString.TryValidate(data, out var count));
         Assert.Equal(1, count);
     }
+
+    [Fact]
+    public void TryReadPackedUInt_HandlesMultiByteLengthsAndRejectsInvalidMarkersOrOverflow()
+    {
+        // Invalid marker bytes: 0x00, gap 0xD0..0xEF, and 0xFF.
+        foreach (byte badMarker in new byte[] { 0x00, 0xD0, 0xEF, 0xFF })
+            Assert.False(NativeSeString.TryReadPackedUInt([badMarker, 0x01, 0x02, 0x03, 0x04], 0, out _, out _));
+
+        // Truncated multi-byte packed integer (0xF2 expects 2 bytes, only 1 provided).
+        Assert.False(NativeSeString.TryReadPackedUInt([0xF2, 0x01], 0, out _, out _));
+
+        // 3-byte length (marker 0xF6 => mask 0x07 => bytes 2,1,0): 0x010203.
+        Assert.True(NativeSeString.TryReadPackedUInt([0xF6, 0x01, 0x02, 0x03], 0, out var len3, out var next3));
+        Assert.Equal(0x010203, len3);
+        Assert.Equal(4, next3);
+
+        // 4-byte length (marker 0xFE => mask 0x0F => bytes 3,2,1,0): 0x01020304.
+        Assert.True(NativeSeString.TryReadPackedUInt([0xFE, 0x01, 0x02, 0x03, 0x04], 0, out var len4, out var next4));
+        Assert.Equal(0x01020304, len4);
+        Assert.Equal(5, next4);
+
+        // Negative int overflow (bit 31 set via 0xFE with top byte 0x80) must be rejected.
+        Assert.False(NativeSeString.TryReadPackedUInt([0xFE, 0x80, 0x00, 0x00, 0x01], 0, out _, out _));
+    }
 }

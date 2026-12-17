@@ -1,0 +1,164 @@
+using Sinophone.Data;
+
+namespace Sinophone.Tests;
+
+public class SheetExtractionTests
+{
+    [Fact]
+    public void Extract_DeduplicatesRowsAcrossPrimaryAndFallbackAndSkipsInvalidRows()
+    {
+        var primary = new TranslationArtifact
+        {
+            Language = "TC",
+            Sheets =
+            {
+                ["DefaultTalk"] = new()
+                {
+                    ["1"] = new() { ["Text"] = ["主繁體一"] },
+                    ["not-a-number"] = new() { ["Text"] = ["壞鍵"] },
+                    ["2"] = new() { ["Text"] = [] },
+                },
+            },
+        };
+        var fallback = new TranslationArtifact
+        {
+            Language = "CN",
+            Sheets =
+            {
+                ["DefaultTalk"] = new()
+                {
+                    ["1"] = new() { ["Text"] = ["備援簡體一"] },
+                    ["3"] = new() { ["Text"] = ["備援簡體三"] },
+                },
+            },
+        };
+
+        var extractedIds = new List<uint>();
+        var descriptor = new CountingParameterizedDescriptor(
+            "DefaultTalk",
+            "Text",
+            new Dictionary<uint, string[]>
+            {
+                [1] = ["Line one."],
+                [2] = ["Line two."],
+                [3] = ["Line three."],
+            },
+            templates: null,
+            extractedIds);
+
+        var extraction = new SheetExtraction(
+            new ParsedArtifacts(ChineseVariant.Traditional, primary, fallback),
+            [descriptor]);
+
+        while (!extraction.IsComplete)
+            extraction.Extract(TimeSpan.Zero);
+
+        // Row 1 appeared in both primary and fallback, so TryExtract must run only once for it.
+        // Row "not-a-number" and row 2 (empty array) must be skipped completely.
+        Assert.Equal([1u, 3u], extractedIds);
+        Assert.Equal(2, extraction.RowCount);
+        Assert.True(extraction.TryGet("DefaultTalk", "Text", 1, out var row1));
+        Assert.Equal("Line one.", row1.EnglishSlots[0][0]);
+        Assert.True(extraction.TryGet("DefaultTalk", "Text", 3, out var row3));
+        Assert.Equal("Line three.", row3.EnglishSlots[0][0]);
+        Assert.False(extraction.TryGet("DefaultTalk", "Text", 2, out _));
+    }
+
+    [Fact]
+    public void Extract_CapturesParameterizedTemplatesAcrossMultipleDescriptors()
+    {
+        var primary = new TranslationArtifact
+        {
+            Language = "TC",
+            Sheets =
+            {
+                ["Addon"] = new()
+                {
+                    ["100"] = new() { ["Text"] = ["支付IntegerParameter(1)金幣？"] },
+                    ["101"] = new() { ["Text"] = ["確定"] },
+                },
+                ["ENpcResident"] = new()
+                {
+                    ["5"] = new() { ["Singular"] = ["穆恩"] },
+                },
+            },
+        };
+
+        var expectedTemplate = new AddonParameterTemplate($"Pay {ScriptTextTemplate.Wildcard} gil?", [1]);
+        var addonDescriptor = new CountingParameterizedDescriptor(
+            "Addon",
+            "Text",
+            new Dictionary<uint, string[]>
+            {
+                [100] = ["Pay 0 gil?"],
+                [101] = ["Yes"],
+            },
+            new Dictionary<uint, AddonParameterTemplate>
+            {
+                [100] = expectedTemplate,
+            },
+            []);
+        var npcDescriptor = new FakeSheetDescriptor(
+            "ENpcResident",
+            "Singular",
+            isNameSheet: true,
+            new Dictionary<uint, string[]> { [5] = ["Mother Miounne"] });
+
+        var extraction = new SheetExtraction(
+            new ParsedArtifacts(ChineseVariant.Traditional, primary, fallback: null),
+            [addonDescriptor, npcDescriptor]);
+
+        while (!extraction.IsComplete)
+            extraction.Extract(TimeSpan.Zero);
+
+        Assert.Equal(3, extraction.RowCount);
+        Assert.True(extraction.TryGet("Addon", "Text", 100, out var row100));
+        Assert.Equal(expectedTemplate, row100.ParameterTemplate);
+
+        Assert.True(extraction.TryGet("Addon", "Text", 101, out var row101));
+        Assert.Null(row101.ParameterTemplate);
+
+        Assert.True(extraction.TryGet("ENpcResident", "Singular", 5, out var row5));
+        Assert.Equal("Mother Miounne", row5.EnglishSlots[0][0]);
+        Assert.Null(row5.ParameterTemplate);
+    }
+
+    private sealed class CountingParameterizedDescriptor(
+        string name,
+        string fieldName,
+        Dictionary<uint, string[]> rows,
+        Dictionary<uint, AddonParameterTemplate>? templates,
+        List<uint> extractedIds) : ISheetDescriptor, IParameterizedTemplateDescriptor
+    {
+        public string Name => name;
+
+        public string FieldName => fieldName;
+
+        public bool IsNameSheet => false;
+
+        public bool TryExtract(uint rowId, out IReadOnlyList<IReadOnlyList<string>> texts)
+        {
+            extractedIds.Add(rowId);
+            if (rows.TryGetValue(rowId, out var slots))
+            {
+                texts = slots.Select(s => (IReadOnlyList<string>)[s]).ToArray();
+                return true;
+            }
+
+            texts = [];
+            return false;
+        }
+
+        public bool TryBuildTemplate(uint rowId, out AddonParameterTemplate template)
+        {
+            if (templates is not null && templates.TryGetValue(rowId, out var built))
+            {
+                template = built;
+                return true;
+            }
+
+            template = null!;
+            return false;
+        }
+    }
+}

@@ -108,7 +108,6 @@ public class RawExdTranslationLoaderTests
         Assert.True(artifact.Scripts.TryGetValue("TEXT_Q_001_NPC_50", out var npc));
         Assert.Equal("Welcome back!", npc.English);
         Assert.Equal("歡迎回來，<Highlight>ObjectParameter(1)</Highlight>！", npc.Text);
-        Assert.True(TranslationStore.IndexFormatVersion >= 17);
     }
 
     [Fact]
@@ -219,5 +218,160 @@ public class RawExdTranslationLoaderTests
         Assert.Equal("黑渦團", artifact.Sheets["GrandCompany"]["1"]["Name"][0]);
         Assert.Equal("階級設定", artifact.Sheets["FCAuthority"]["2"]["Name"][0]);
         Assert.Equal("巡邏城內", artifact.Sheets["GcArmyExpedition"]["1"]["Name"][0]);
+    }
+
+    [Fact]
+    public void SheetSpecs_MatchesSheetCatalogOneToOne()
+    {
+        var dataManager = new StubDataManager();
+        var catalogPairs = SheetCatalog.Create(dataManager)
+            .Select(d => (d.Name, d.FieldName))
+            .ToHashSet();
+
+        var rawSpecPairs = RawExdTranslationLoader.SheetSpecs
+            .SelectMany(spec => spec.Fields.Select(field => (spec.SheetName, field.FieldName)))
+            .ToHashSet();
+
+        Assert.Equal(catalogPairs, rawSpecPairs);
+    }
+
+    [Fact]
+    public void BuildArtifact_SkipsCorruptExhCorruptExdAndSingleColumnScriptSheetsSafely()
+    {
+        var singleColExh = NativeTestData.BuildExh(8, [0], [(1, 1)], 1);
+        var validExh = NativeTestData.BuildExh(8, [0, 4], [(1, 1)], 1);
+
+        var rows = new Dictionary<uint, byte[][]>
+        {
+            [1] = [Utf8("TEXT_TEST_01"), Utf8("中文")],
+        };
+
+        var artifact = RawExdTranslationLoader.BuildArtifact(
+            [
+                "quest/000/CorruptExh_00001",
+                "quest/000/SingleCol_00002",
+                "quest/000/CorruptExd_00003",
+            ],
+            _ => rows,
+            path => path switch
+            {
+                "exd/quest/000/CorruptExh_00001.exh" => [1, 2, 3, 4],
+                "exd/quest/000/SingleCol_00002.exh" => singleColExh,
+                "exd/quest/000/CorruptExd_00003.exh" => validExh,
+                "exd/quest/000/CorruptExd_00003_1_en.exd" => [9, 8, 7, 6],
+                _ => null,
+            },
+            "en",
+            "TC",
+            "2026.11.05");
+
+        Assert.Empty(artifact.Scripts);
+    }
+
+    [Fact]
+    public void BuildArtifact_HandlesLanguageAgnosticRowIdFallbackNonQuestSeqSubRowsAndOutOfBoundsSlots()
+    {
+        // Language-agnostic EXH (language code 0 -> page path has no "_en" suffix).
+        var agnosticExh = NativeTestData.BuildExh(8, [0, 4], [(1, 3)], 0);
+        var exd = NativeTestData.BuildExd(
+        [
+            // Row 1: client key differs from localized key -> falls back to ByRowId.
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_CLIENT_DIFF_01", "Matched by row id."), 0),
+            // Row 2: non-quest script with _SEQ_ marker -> must NOT be skipped.
+            (2u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_CUSTOM_001_SEQ_00", "Custom sequence line."), 0),
+            // Row 3: SubRowCount patched to 2 -> skipped.
+            (3u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_CUSTOM_001_SUBROW", "Multi subrow."), 0),
+        ]);
+
+        // Patch row 3's SubRowCount in EXD body from 1 to 2.
+        var parsedExd = ExdFile.Parse(exd);
+        var tableSize = parsedExd.Rows.Count * 8;
+        var row3DataOffset = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(exd.AsSpan(32 + 2 * 8 + 4));
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(exd.AsSpan((int)row3DataOffset + 4), 2);
+
+        var localizedSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["custom/000/Example_00001"] = new()
+            {
+                [1] = [Utf8("TEXT_LOCALIZED_KEY_01"), Utf8("以行號配對")],
+                [2] = [Utf8("TEXT_CUSTOM_001_SEQ_00"), Utf8("非任務腳本保留")],
+                [3] = [Utf8("TEXT_CUSTOM_001_SUBROW"), Utf8("應跳過")],
+            },
+            // Warp expects slots [0] (Name) and [1] (Question); supply only 1 slot so slot 1 is out-of-bounds.
+            ["Warp"] = new()
+            {
+                [5] = [Utf8("只有名稱")],
+            },
+        };
+
+        var artifact = RawExdTranslationLoader.BuildArtifact(
+            ["custom/000/Example_00001"],
+            sheet => localizedSheets.GetValueOrDefault(sheet),
+            path => path switch
+            {
+                "exd/custom/000/Example_00001.exh" => agnosticExh,
+                "exd/custom/000/Example_00001_1.exd" => exd,
+                _ => null,
+            },
+            "en",
+            "TC",
+            "2026.11.05");
+
+        Assert.True(artifact.Scripts.TryGetValue("TEXT_LOCALIZED_KEY_01", out var byRow));
+        Assert.Equal("Matched by row id.", byRow.English);
+        Assert.Equal("以行號配對", byRow.Text);
+
+        Assert.True(artifact.Scripts.TryGetValue("TEXT_CUSTOM_001_SEQ_00", out var nonQuestSeq));
+        Assert.Equal("Custom sequence line.", nonQuestSeq.English);
+        Assert.Equal("非任務腳本保留", nonQuestSeq.Text);
+
+        Assert.False(artifact.Scripts.ContainsKey("TEXT_CUSTOM_001_SUBROW"));
+
+        Assert.Equal("只有名稱", artifact.Sheets["Warp"]["5"]["Name"][0]);
+        Assert.False(artifact.Sheets["Warp"]["5"].ContainsKey("Question"));
+    }
+
+    [Fact]
+    public void LoadFromDirectories_And_LoadFromRawSources_ReturnNullWhenSourcesUnavailable()
+    {
+        var dataManager = new StubDataManager();
+        var missingDir = Path.Combine(Path.GetTempPath(), $"sinophone-missing-{Guid.NewGuid():N}");
+
+        Assert.Null(RawExdTranslationLoader.LoadFromDirectories(
+            missingDir,
+            missingDir,
+            ChineseVariant.Traditional,
+            useFallbackVariant: true,
+            dataManager,
+            "1.0",
+            "1.0"));
+
+        Assert.Null(RawExdTranslationLoader.LoadFromRawSources(
+            primary: null,
+            fallback: null,
+            ChineseVariant.Traditional,
+            useFallbackVariant: true,
+            dataManager,
+            "1.0",
+            "1.0"));
+    }
+
+    private sealed class StubDataManager : Dalamud.Plugin.Services.IDataManager
+    {
+        public Dalamud.Game.ClientLanguage Language => Dalamud.Game.ClientLanguage.English;
+        public Lumina.GameData GameData => null!;
+        public Lumina.Excel.ExcelModule Excel => null!;
+        public bool HasModifiedGameDataFiles => false;
+
+        public Lumina.Excel.ExcelSheet<T> GetExcelSheet<T>(Dalamud.Game.ClientLanguage? language = null, string? name = null)
+            where T : struct, Lumina.Excel.IExcelRow<T> => null!;
+
+        public Lumina.Excel.SubrowExcelSheet<T> GetSubrowExcelSheet<T>(Dalamud.Game.ClientLanguage? language = null, string? name = null)
+            where T : struct, Lumina.Excel.IExcelSubrow<T> => null!;
+
+        public Lumina.Data.FileResource? GetFile(string path) => null;
+        public T? GetFile<T>(string path) where T : Lumina.Data.FileResource => null;
+        public Task<T> GetFileAsync<T>(string path, CancellationToken cancellationToken = default) where T : Lumina.Data.FileResource => Task.FromResult<T>(null!);
+        public bool FileExists(string path) => false;
     }
 }

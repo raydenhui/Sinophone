@@ -239,6 +239,47 @@ public sealed unsafe class BubbleLayoutTests : IDisposable
         Assert.Equal(15, layout.CapsHeight);
     }
 
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(-4, -4, 0)]
+    [InlineData(128, 128, 0)]
+    [InlineData(128, 127, 255)]
+    public void Capture_RejectsOutOfRangeNineGridCaps(short left, short right, int expectedCaps)
+    {
+        Arrange(100, 20, 127, 35, 10, 20, capsWidth: 0, capsHeight: 0, 50, 30);
+        _nineGrid->LeftOffset = left;
+        _nineGrid->RightOffset = right;
+
+        var layout = BubbleLayout.Capture(_text, _nineGrid, _bubble);
+
+        Assert.Equal(expectedCaps, layout.CapsWidth);
+    }
+
+    [Fact]
+    public void FitToAndRestore_HandleNullBubbleAndNullBothSafely()
+    {
+        Arrange(124, 21, 151, 36, 100, 50, 36, 34, 60, 36);
+
+        // NineGrid only (bubble == null)
+        var nineGridOnly = BubbleLayout.Capture(_text, _nineGrid, bubble: null);
+        _text->Width = 200;
+        _text->Height = 50;
+        var fitNineGrid = nineGridOnly.FitTo(_text);
+        Assert.Equal(227, _nineGrid->AtkResNode.Width);
+        Assert.Equal(227, fitNineGrid.BubbleWidth);
+        nineGridOnly.Restore();
+        Assert.Equal(151, _nineGrid->AtkResNode.Width);
+
+        // Both nineGrid and bubble null
+        var neither = BubbleLayout.Capture(_text, nineGrid: null, bubble: null);
+        var fitNeither = neither.FitTo(_text);
+        Assert.Equal(200, fitNeither.Width);
+        Assert.Equal(50, fitNeither.Height);
+        Assert.Equal(0f, fitNeither.X);
+        Assert.Equal(0f, fitNeither.Y);
+        neither.Restore();
+    }
+
     private void Arrange(
         int englishWidth,
         int englishHeight,

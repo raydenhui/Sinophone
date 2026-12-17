@@ -29,10 +29,6 @@ public class HarnessCaseTests
     }
 
     [Fact]
-    public void Case_DefaultsToEveryCheck()
-        => Assert.Equal(HarnessCheck.All, new HarnessCase("id", HarnessSurface.Talk, "Hello").Checks);
-
-    [Fact]
     public void HarnessCheck_All_HoldsEveryNamedCheck()
     {
         var named = Enum.GetValues<HarnessCheck>()

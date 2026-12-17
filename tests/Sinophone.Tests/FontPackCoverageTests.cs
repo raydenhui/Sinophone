@@ -95,6 +95,46 @@ public class FontPackCoverageTests
     }
 
     [Theory]
+    [InlineData("common/font/axis_18.fdt", "axis")]
+    [InlineData("common/font/font1.tex", "font1")]
+    [InlineData("common/font/font_lobby2.tex", "font")]
+    public void FamilyOf_ExtractsPrefixBeforeUnderscoreOrStemWithoutUnderscore(string gamePath, string expected)
+        => Assert.Equal(expected, FontPackCoverage.FamilyOf(gamePath));
+
+    [Fact]
+    public void AnalyzePaths_TreatsMissingFilesAsZeroSize_AndAnalyzeFolderReadsDiskSizes()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "sinophone-cov-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var bigFile = Path.Combine(dir, "axis_12.fdt");
+            var smallFile = Path.Combine(dir, "jupiter_16.fdt");
+            File.WriteAllBytes(bigFile, new byte[FontPackCoverage.CjkTableFloor]);
+            File.WriteAllBytes(smallFile, new byte[1024]);
+
+            var fromPaths = FontPackCoverage.AnalyzePaths(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["common/font/axis_12.fdt"] = bigFile,
+                ["common/font/jupiter_16.fdt"] = Path.Combine(dir, "missing.fdt"),
+            });
+            Assert.Equal(1, fromPaths.SmallTableCount);
+            Assert.Equal(0, fromPaths.Files.Single(f => f.FileName == "jupiter_16.fdt").Size);
+            Assert.Equal(["jupiter"], fromPaths.SmallInGameFamilies);
+
+            var fromFolder = FontPackCoverage.AnalyzeFolder(dir);
+            Assert.Equal(2, fromFolder.Files.Count);
+            Assert.Equal(1, fromFolder.SmallTableCount);
+            Assert.Equal(["jupiter"], fromFolder.SmallInGameFamilies);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData("SinophoneCJK.json", "Source Han Sans TC")]
     public void Presets_UseDirectWriteForEveryRequiredFaceAndCoverCjkTextSlots(
         string fileName,

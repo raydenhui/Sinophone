@@ -21,30 +21,45 @@ public class ExhSchemaTests
     }
 
     [Fact]
-    public void PageSuffixIsEmptyForALanguageAgnosticSheet()
+    public void PageSuffixAndHasLanguages_DistinguishLocalizedAgnosticAndEmpty()
     {
-        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(10, 0)], 0));
+        var agnostic = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(10, 0)], 0));
+        Assert.True(agnostic.IsLanguageAgnostic);
+        Assert.False(agnostic.HasLanguages);
+        Assert.Equal(string.Empty, agnostic.PageSuffix("en"));
 
-        Assert.True(schema.IsLanguageAgnostic);
-        Assert.Equal(string.Empty, schema.PageSuffix("en"));
+        var localized = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(10, 0)], 1, 2));
+        Assert.False(localized.IsLanguageAgnostic);
+        Assert.True(localized.HasLanguages);
+        Assert.Equal("_en", localized.PageSuffix("en"));
+
+        var noLanguages = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(10, 0)]));
+        Assert.False(noLanguages.IsLanguageAgnostic);
+        Assert.False(noLanguages.HasLanguages);
     }
 
     [Fact]
-    public void PageSuffixNamesTheLanguageWhenTheSheetHasVariants()
+    public void TryGetPage_ReturnsMatchingPageOrFalse()
     {
-        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(10, 0)], 1, 2));
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, [0, 4], [(100, 50), (200, 25)], 1));
 
-        Assert.False(schema.IsLanguageAgnostic);
-        Assert.Equal("_en", schema.PageSuffix("en"));
+        Assert.True(schema.TryGetPage(200, out var page));
+        Assert.Equal(new ExhPage(200, 25), page);
+
+        Assert.False(schema.TryGetPage(150, out var missing));
+        Assert.Equal(default, missing);
     }
 
     [Fact]
-    public void ParseRejectsAnotherMagic()
+    public void ParseRejectsAnotherMagicOrVersion()
     {
-        var data = NativeTestData.BuildExh(8, [0], [(1, 0)], 1);
-        data[0] = (byte)'X';
+        var badMagic = NativeTestData.BuildExh(8, [0], [(1, 0)], 1);
+        badMagic[0] = (byte)'X';
+        Assert.Throws<NativeFormatException>(() => ExhSchema.Parse(badMagic));
 
-        Assert.Throws<NativeFormatException>(() => ExhSchema.Parse(data));
+        var badVersion = NativeTestData.BuildExh(8, [0], [(1, 0)], 1);
+        badVersion[5] = 2;
+        Assert.Throws<NativeFormatException>(() => ExhSchema.Parse(badVersion));
     }
 
     [Fact]

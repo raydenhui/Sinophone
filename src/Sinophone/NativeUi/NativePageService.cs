@@ -2252,43 +2252,60 @@ public sealed class NativePageService : IDisposable
             plugin.IsLoaded && string.Equals(plugin.InternalName, "Gubal", StringComparison.OrdinalIgnoreCase));
 
     private string BuildEnvironmentKey(string? rawVersion = null, string? fallbackRawVersion = null)
-    {
-        var primaryVer = rawVersion ?? _rawStore.Version;
-        var baseKey = NativePageCacheKey.Build(
+        => BuildEnvironmentKey(
             GameVersion(),
-            _configuration.Variant.ToString(),
-            primaryVer,
+            _configuration,
+            rawVersion ?? _rawStore.Version,
+            fallbackRawVersion ?? (_configuration.UseFallbackVariant ? _rawStore.FallbackVersion : string.Empty),
+            _dataManager.Language);
+
+    internal static string BuildEnvironmentKey(
+        string gameVersion,
+        Configuration configuration,
+        string primaryVersion,
+        string fallbackVersion,
+        ClientLanguage clientLanguage)
+    {
+        var baseKey = NativePageCacheKey.Build(
+            gameVersion,
+            configuration.Variant.ToString(),
+            primaryVersion,
             FormatVersion,
             []);
 
-        var fallbackVer = fallbackRawVersion ?? (_configuration.UseFallbackVariant ? _rawStore.FallbackVersion : string.Empty);
-        var fallbackPart = fallbackVer.Length > 0
-            ? "|rawfb:" + fallbackVer
+        var fallbackPart = fallbackVersion.Length > 0
+            ? "|rawfb:" + fallbackVersion
             : string.Empty;
 
         return baseKey
                + fallbackPart
-               + "|conversion:" + _configuration.Conversion
-               + "|language:" + _dataManager.Language;
+               + "|conversion:" + configuration.Conversion
+               + "|language:" + clientLanguage;
     }
 
     private string BuildKey(
         IReadOnlyList<NativeSheetRule> rules,
         string environmentKey)
+        => BuildKey(_configuration, rules, environmentKey);
+
+    internal static string BuildKey(
+        Configuration configuration,
+        IReadOnlyList<NativeSheetRule> rules,
+        string environmentKey)
     {
         var parts = rules
-            .Select(rule => BuildRuleKeyPart(rule, _configuration))
+            .Select(rule => BuildRuleKeyPart(rule, configuration))
             .OrderBy(static value => value, StringComparer.Ordinal);
 
         // Script pages are selected from the pack at preparation time. Markers keep the early
         // hook's key equal to the prepared key without listing thousands of sheet names here.
-        var scripts = NativeUiPolicy.ScriptComponents(_configuration);
+        var scripts = NativeUiPolicy.ScriptComponents(configuration);
         var scriptPart = scripts.Count == 0
             ? string.Empty
             : "|scripts:" + string.Join(",", scripts.OrderBy(component => component.ToString(), StringComparer.Ordinal));
 
-        var allPart = _configuration.PageAllSheets ? "|all:1" : string.Empty;
-        var othersPart = NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others) ? "|others:1" : string.Empty;
+        var allPart = configuration.PageAllSheets ? "|all:1" : string.Empty;
+        var othersPart = NativeUiPolicy.IsComponentEnabled(configuration, NativeComponent.Others) ? "|others:1" : string.Empty;
 
         return environmentKey
                + "|policy:" + NativeUiPolicy.ScriptPolicyVersion

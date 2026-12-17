@@ -8,27 +8,48 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <IsPackable>false</IsPackable>
+    <Use_DalamudPackager>false</Use_DalamudPackager>
+    <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Sinophone\Sinophone.csproj" />
   </ItemGroup>
 
-  <!-- A plugin gets Dalamud from the game; this tool runs alone, so the assemblies the plugin
-       references are referenced here too. That puts them in the deps file, which is what the
-       runtime probes; a plain file copy next to the exe is not enough. -->
+  <!-- A plugin gets Dalamud from the game; this tool runs alone, so flip the SDK's managed
+       Dalamud/Lumina/Serilog references to Private="true" so they land in the output and
+       deps file. Avoid wildcard Dalamud*.dll globs, which pick up native DLLs like
+       Dalamud.Boot.dll and emit MSB3246 warnings. -->
   <ItemGroup>
-    <Reference Include="$(DalamudLibPath)Dalamud*.dll">
+    <Reference Update="Dalamud">
+      <Private>true</Private>
+    </Reference>
+    <Reference Update="Dalamud.Bindings.ImGui">
+      <Private>true</Private>
+    </Reference>
+    <Reference Update="Dalamud.Bindings.ImPlot">
+      <Private>true</Private>
+    </Reference>
+    <Reference Update="Dalamud.Bindings.ImGuizmo">
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Dalamud.Common">
+      <HintPath>$(DalamudLibPath)Dalamud.Common.dll</HintPath>
       <Private>true</Private>
     </Reference>
     <!-- The evaluator resolves an Addon macro through Lumina, so the tool needs it at run time. -->
-    <Reference Include="$(DalamudLibPath)Lumina*.dll">
+    <Reference Update="Lumina">
       <Private>true</Private>
     </Reference>
-    <Reference Include="$(DalamudLibPath)Serilog*.dll">
+    <Reference Update="Lumina.Excel">
       <Private>true</Private>
     </Reference>
-    <Reference Include="$(DalamudLibPath)Microsoft.Extensions.ObjectPool.dll">
+    <Reference Update="Serilog">
+      <Private>true</Private>
+    </Reference>
+    <Reference Update="Microsoft.Extensions.ObjectPool">
       <Private>true</Private>
     </Reference>
   </ItemGroup>

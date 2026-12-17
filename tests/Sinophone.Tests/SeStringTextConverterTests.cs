@@ -104,4 +104,75 @@ public class SeStringTextConverterTests
         Assert.NotNull(macro);
         _ = ReadOnlySeString.FromMacroString(macro);
     }
+
+    [Fact]
+    public void ToStoreText_ConvertsIfPcGenderTwoArgIfSwitchAndConditionalFallbacks()
+    {
+        var genderBytes = BytesFromMacro("<ifpcgender(小姐,先生)>");
+        Assert.Equal("<If(PlayerParameter(4))>小姐<Else/>先生</If>", SeStringTextConverter.ToStoreText(genderBytes));
+
+        var twoArgIf = BytesFromMacro("<if(gnum4,僅真分支)>");
+        Assert.Equal("<If(PlayerParameter(4))>僅真分支</If>", SeStringTextConverter.ToStoreText(twoArgIf));
+
+        var switchBytes = BytesFromMacro("<switch(lnum1,甲,乙,丙)>");
+        Assert.Equal(
+            "<Switch(IntegerParameter(1))><Case(1)>甲</Case><Case(2)>乙</Case><Case(3)>丙</Case></Switch>",
+            SeStringTextConverter.ToStoreText(switchBytes));
+
+        var ifSelfBytes = BytesFromMacro("<ifself(自己,別人)>");
+        Assert.Equal("<If(1)>自己<Else/>別人</If>", SeStringTextConverter.ToStoreText(ifSelfBytes));
+
+        var ifPcNameBytes = BytesFromMacro("<ifpcname(gstr1,同人,他人)>");
+        Assert.Equal("<If(1)>同人<Else/>他人</If>", SeStringTextConverter.ToStoreText(ifPcNameBytes));
+    }
+
+    [Fact]
+    public void ToStoreText_ConvertsNumericStringWhitespaceAndSheetDefaults()
+    {
+        Assert.Equal("<Digit(IntegerParameter(1),4)/>", SeStringTextConverter.ToStoreText(BytesFromMacro("<digit(lnum1,4)>")));
+        Assert.Equal("<Digit(IntegerParameter(1),2)/>", SeStringTextConverter.ToStoreText(BytesFromMacro("<digit(lnum1)>")));
+        Assert.Equal("<Format(IntegerParameter(2),FF022C)/>", SeStringTextConverter.ToStoreText(BytesFromMacro("<kilo(lnum2)>")));
+
+        Assert.Equal("<Highlight>StringParameter(1)</Highlight>", SeStringTextConverter.ToStoreText(BytesFromMacro("<string(lstr1)>")));
+        Assert.Equal("<Highlight>StringParameter(2)</Highlight>", SeStringTextConverter.ToStoreText(BytesFromMacro("<head(lstr2)>")));
+        Assert.Equal("<Highlight>ObjectParameter(1)</Highlight>", SeStringTextConverter.ToStoreText(BytesFromMacro("<caps(gstr1)>")));
+        Assert.Equal("<Highlight>StringParameter(3)</Highlight>", SeStringTextConverter.ToStoreText(BytesFromMacro("<lower(lstr3)>")));
+
+        Assert.Equal("A\u00A0B", SeStringTextConverter.ToStoreText(BytesFromMacro("A<nbsp>B")));
+        Assert.Equal("AB", SeStringTextConverter.ToStoreText(BytesFromMacro("A<->B")));
+
+        // Sheet with only 2 arguments defaults the column index to 0.
+        Assert.Equal("<Sheet(Item,10,0)/>", SeStringTextConverter.ToStoreText(BytesFromMacro("<sheet(Item,10)>")));
+    }
+
+    [Theory]
+    [InlineData("<if([lnum1>=2],A,B)>", "<If(GreaterThanOrEqual(IntegerParameter(1),2))>A<Else/>B</If>")]
+    [InlineData("<if([lnum1<=2],A,B)>", "<If(LessThanOrEqual(IntegerParameter(1),2))>A<Else/>B</If>")]
+    [InlineData("<if([lnum1<2],A,B)>", "<If(LessThan(IntegerParameter(1),2))>A<Else/>B</If>")]
+    [InlineData("<if([lnum1==2],A,B)>", "<If(Equal(IntegerParameter(1),2))>A<Else/>B</If>")]
+    [InlineData("<if([lnum1!=2],A,B)>", "<If(NotEqual(IntegerParameter(1),2))>A<Else/>B</If>")]
+    public void ToStoreText_ConvertsAllBinaryComparisonOperators(string macro, string expected)
+    {
+        Assert.Equal(expected, SeStringTextConverter.ToStoreText(BytesFromMacro(macro)));
+    }
+
+    [Fact]
+    public void ToStoreText_HandlesNestedStringExpressionsInsideConditional()
+    {
+        var nested = BytesFromMacro("<if(gnum4,<colortype(547)>真<colortype(Reset)>,假)>");
+        Assert.Equal(
+            "<If(PlayerParameter(4))><UIForeground>0223</UIForeground>真<UIForeground>01</UIForeground><Else/>假</If>",
+            SeStringTextConverter.ToStoreText(nested));
+    }
+
+    [Fact]
+    public void ToAddonMacroTemplate_HandlesEmptyPlainAndMalformedBinaryPayloadsSafely()
+    {
+        Assert.Null(SeStringTextConverter.ToAddonMacroTemplate([]));
+        Assert.Null(SeStringTextConverter.ToAddonMacroTemplate("plain text"u8));
+
+        // Truncated or corrupt macro payloads must never throw.
+        _ = SeStringTextConverter.ToAddonMacroTemplate([0x02]);
+        _ = SeStringTextConverter.ToAddonMacroTemplate([0x02, 0x20, 0xFF, 0x01]);
+    }
 }

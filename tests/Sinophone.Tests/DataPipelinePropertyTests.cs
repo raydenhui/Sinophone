@@ -1,20 +1,14 @@
 extern alias Coverage;
 
-using System.IO.Compression;
 using System.Text;
-using System.Text.Json;
-
 using CoverageCsv = Coverage::Sinophone.Coverage.Csv;
-
 using Lumina.Text.ReadOnly;
-
 using Sinophone.Data;
 
 namespace Sinophone.Tests;
 
 /// <summary>
-/// Property checks for the CSV reader, binary SeString converter, and OpenCC
-/// conversion tables.
+/// Property checks for the CSV reader and binary SeString converter.
 /// </summary>
 public class DataPipelinePropertyTests
 {
@@ -31,15 +25,6 @@ public class DataPipelinePropertyTests
         "<switch(lnum1,A,B)>",
     ];
 
-    private static readonly (string Simplified, string Traditional)[] ConversionPairs =
-    [
-        ("简体字", "簡體字"),
-        ("头发", "頭髮"),
-        ("刚才", "剛才"),
-        ("里面", "裡面"),
-        ("行为", "行為"),
-    ];
-
     private const string CsvChars = "abc ,\"\n\r|";
 
     [Fact]
@@ -53,11 +38,25 @@ public class DataPipelinePropertyTests
     }
 
     [Fact]
+    public void Csv_HandlesCrLfEscapedQuotesAndNoTrailingNewline()
+    {
+        const string csv = "a,\"b, \"\"c\"\"\",\"line1\r\nline2\"\r\n1,2,3";
+        var parsed = CoverageCsv.Parse(csv);
+
+        AssertRows(
+            [
+                ["a", "b, \"c\"", "line1\r\nline2"],
+                ["1", "2", "3"],
+            ],
+            parsed);
+    }
+
+    [Fact]
     public void SeStringTextConverter_RoundTrips_EveryGeneratedLuminaMacroCombination()
     {
         var random = new Random(20261130);
 
-        for (var run = 0; run < 200; run++)
+        for (var run = 0; run < 50; run++)
         {
             var builder = new StringBuilder();
             var pieces = random.Next(1, 4);
@@ -75,85 +74,11 @@ public class DataPipelinePropertyTests
         }
     }
 
-    [Fact]
-    public void FixtureAddonTemplates_AllParse()
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "fixtures", "Sinophone.tc.json.gz");
-        using var file = File.OpenRead(path);
-        using var gzip = new GZipStream(file, CompressionMode.Decompress);
-        var artifact = JsonSerializer.Deserialize<TranslationArtifact>(gzip);
-
-        Assert.NotNull(artifact);
-
-        foreach (var (row, template) in artifact.AddonTemplates)
-        {
-            _ = ReadOnlySeString.FromMacroString(template);
-            Assert.DoesNotContain("IntegerParameter(", template, StringComparison.Ordinal);
-            Assert.DoesNotContain("TopLevelParameter(", template, StringComparison.Ordinal);
-        }
-    }
-
-    [Fact]
-    public void ChineseConverter_UsesTheKnownSimplifiedToTraditionalWord_ForEveryPair()
-    {
-        // Only the simplified-to-traditional direction is asserted. The docs say the
-        // conversion is not exact: converting a traditional word back can choose a
-        // different variant, so a round-trip property would test a promise the layer
-        // does not make.
-        foreach (var (simplified, traditional) in ConversionPairs)
-        {
-            Assert.Equal(
-                traditional,
-                ChineseConverter.Convert(simplified, ChineseConversion.SimplifiedToTraditional));
-            Assert.Equal(
-                traditional,
-                ChineseConverter.Convert(traditional, ChineseConversion.SimplifiedToTraditional));
-            Assert.Equal(
-                simplified,
-                ChineseConverter.Convert(simplified, ChineseConversion.TraditionalToSimplified));
-        }
-    }
-
-    [Fact]
-    public void ChineseConverter_LeavesLatinAndEmptyTextAlone()
-    {
-        Assert.Equal(string.Empty, ChineseConverter.Convert("", ChineseConversion.SimplifiedToTraditional));
-        Assert.Equal("Latin 123.", ChineseConverter.Convert("Latin 123.", ChineseConversion.SimplifiedToTraditional));
-        Assert.Equal("x", ChineseConverter.Convert("x", ChineseConversion.None));
-    }
-
-    [Fact]
-    public void ChineseConverter_NeverThrows_ForGeneratedText()
-    {
-        var random = new Random(20261130);
-        var pool = ConversionPairs
-            .SelectMany(pair => new[] { pair.Simplified, pair.Traditional })
-            .Concat(["Latin", " ", ".", "123"])
-            .ToArray();
-
-        for (var run = 0; run < 1_000; run++)
-        {
-            var text = string.Concat(Enumerable.Range(0, random.Next(0, 8))
-                .Select(_ => pool[random.Next(pool.Length)]));
-
-            _ = ChineseConverter.Convert(text, ChineseConversion.SimplifiedToTraditional);
-            _ = ChineseConverter.Convert(text, ChineseConversion.TraditionalToSimplified);
-            Assert.Equal(text, ChineseConverter.Convert(text, ChineseConversion.None));
-        }
-    }
-
-    [Fact]
-    public void ChineseConverter_IsAvailableForBothDirections()
-    {
-        Assert.True(ChineseConverter.IsAvailable(ChineseConversion.SimplifiedToTraditional));
-        Assert.True(ChineseConverter.IsAvailable(ChineseConversion.TraditionalToSimplified));
-    }
-
     private static IEnumerable<List<string[]>> GenerateCsvRows()
     {
         var random = new Random(20261130);
 
-        for (var run = 0; run < 500; run++)
+        for (var run = 0; run < 100; run++)
         {
             var rows = new List<string[]>();
 

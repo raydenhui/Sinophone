@@ -54,11 +54,22 @@ public sealed class NativeRawDataStore : IDisposable
     private bool _disposed;
 
     public NativeRawDataStore(Configuration configuration, string pluginConfigDirectory, IPluginLog log)
+        : this(configuration, pluginConfigDirectory, log, httpHandler: null)
+    {
+    }
+
+    internal NativeRawDataStore(
+        Configuration configuration,
+        string pluginConfigDirectory,
+        IPluginLog log,
+        HttpMessageHandler? httpHandler)
     {
         _configuration = configuration;
         _directory = Path.Combine(pluginConfigDirectory, "native", "raw");
         _log = new PluginLog(log, configuration, LogCategory.Data);
-        _http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        _http = httpHandler is null
+            ? new HttpClient { Timeout = TimeSpan.FromMinutes(5) }
+            : new HttpClient(httpHandler, disposeHandler: true) { Timeout = TimeSpan.FromMinutes(5) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Sinophone/native (+https://github.com/raydenhui/Sinophone)");
         _variant = configuration.Variant;
         _version = ReadInstalledVersion(_variant);
@@ -791,9 +802,6 @@ public sealed class NativeRawDataStore : IDisposable
         ChineseVariant variant,
         CancellationToken cancellationToken)
     {
-        var prefix = variant == ChineseVariant.Traditional ? "userjoy-" : "sdo-";
-        var wanted = prefix + targetVersion + ".zip";
-
         var manifestAsset = await TryFindFromManifestAsync(variant, cancellationToken).ConfigureAwait(false);
         if (manifestAsset is not null)
         {
@@ -806,38 +814,8 @@ public sealed class NativeRawDataStore : IDisposable
             using var response = await _http.GetAsync(ReleaseApi, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            RawAsset? latestAsset = null;
-            RawAsset? exact = null;
-
-            foreach (var release in document.RootElement.EnumerateArray())
-            {
-                if (!release.TryGetProperty("assets", out var assets))
-                    continue;
-
-                foreach (var asset in assets.EnumerateArray())
-                {
-                    var name = asset.GetProperty("name").GetString() ?? string.Empty;
-                    if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                        || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    var version = name[prefix.Length..^4];
-                    var url = asset.GetProperty("browser_download_url").GetString();
-                    if (string.IsNullOrWhiteSpace(url))
-                        continue;
-
-                    var candidate = new RawAsset(name, url, version);
-                    latestAsset ??= candidate;
-                    if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
-                        exact = candidate;
-                }
-            }
-
-            return latest ? (latestAsset ?? manifestAsset) : (exact ?? latestAsset ?? manifestAsset);
+            var parsed = ParseGitHubReleasesAsset(stream, targetVersion, latest, variant);
+            return parsed ?? manifestAsset;
         }
         catch (Exception) when (manifestAsset is not null)
         {
@@ -862,6 +840,48 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
+    internal static RawAsset? ParseGitHubReleasesAsset(
+        Stream stream,
+        string targetVersion,
+        bool latest,
+        ChineseVariant variant)
+    {
+        var prefix = variant == ChineseVariant.Traditional ? "userjoy-" : "sdo-";
+        var wanted = prefix + targetVersion + ".zip";
+
+        using var document = JsonDocument.Parse(stream);
+        RawAsset? latestAsset = null;
+        RawAsset? exact = null;
+
+        foreach (var release in document.RootElement.EnumerateArray())
+        {
+            if (!release.TryGetProperty("assets", out var assets))
+                continue;
+
+            foreach (var asset in assets.EnumerateArray())
+            {
+                var name = asset.GetProperty("name").GetString() ?? string.Empty;
+                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var version = name[prefix.Length..^4];
+                var url = asset.GetProperty("browser_download_url").GetString();
+                if (string.IsNullOrWhiteSpace(url))
+                    continue;
+
+                var candidate = new RawAsset(name, url, version);
+                latestAsset ??= candidate;
+                if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
+                    exact = candidate;
+            }
+        }
+
+        return latest ? latestAsset : (exact ?? latestAsset);
+    }
+
     internal static RawAsset? ParseManifestAsset(Stream stream, ChineseVariant variant)
     {
         using var document = JsonDocument.Parse(stream);
@@ -884,7 +904,7 @@ public sealed class NativeRawDataStore : IDisposable
         return new RawAsset($"{prefix}{version}.zip", url, version);
     }
 
-    private static string Extract(string zipPath, string directory)
+    internal static string Extract(string zipPath, string directory)
     {
         Directory.CreateDirectory(directory);
         using var archive = ZipFile.OpenRead(zipPath);
@@ -1030,7 +1050,7 @@ public sealed class NativeRawDataStore : IDisposable
         return false;
     }
 
-    private static bool SameMajorMinor(string source, string target)
+    internal static bool SameMajorMinor(string source, string target)
     {
         var sourceParts = source.Split('.');
         var targetParts = target.Split('.');

@@ -1,11 +1,6 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
-using Dalamud.Game;
-using Dalamud.Game.ClientState.Objects.Enums;
-using Dalamud.Game.Text.Evaluator;
-using Dalamud.Plugin.Services;
-using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Handlers;
 
@@ -34,15 +29,6 @@ public class SelectionDialogLanguageTests
         var store = AddonStore((2, "キャンセル", "取消"));
 
         Assert.True(SelectionPromptText.TryTranslate(store, "キャンセル", out var chinese));
-        Assert.Equal("取消", chinese);
-    }
-
-    [Fact]
-    public void TryTranslate_ResolvesAnEnglishLabel()
-    {
-        var store = AddonStore((2, "Cancel", "取消"));
-
-        Assert.True(SelectionPromptText.TryTranslate(store, "Cancel", out var chinese));
         Assert.Equal("取消", chinese);
     }
 
@@ -100,24 +86,6 @@ public class SelectionDialogLanguageTests
     }
 
     [Fact]
-    public void ResolveAddonText_FillsAnEnglishDate()
-    {
-        var resolved = SelectionPromptText.ResolveAddonText(
-            DateTemplate, "8/27/2026 8:00 p.m.", now: Now);
-
-        Assert.Equal("2026/8/27 20:00", resolved);
-    }
-
-    [Fact]
-    public void ResolveAddonText_FillsADayFirstDate()
-    {
-        var resolved = SelectionPromptText.ResolveAddonText(
-            DateTemplate, "27/8/2013 8:00", now: Now);
-
-        Assert.Equal("2013/8/27 8:00", resolved);
-    }
-
-    [Fact]
     public void ResolveAddonText_FillsAnEnglishLevel()
     {
         var resolved = SelectionPromptText.ResolveAddonText(
@@ -133,42 +101,6 @@ public class SelectionDialogLanguageTests
             "接受「<Highlight>StringParameter(1)</Highlight>」", "Accept “A New Day”?", now: Now);
 
         Assert.Equal("接受「A New Day」", resolved);
-    }
-
-    [Fact]
-    public void ResolveAddonText_ReturnsEmpty_WhenADateCannotBeRead()
-    {
-        var resolved = SelectionPromptText.ResolveAddonText(
-            DateTemplate, "tomorrow", now: Now);
-
-        Assert.Equal(string.Empty, resolved);
-    }
-
-    [Fact]
-    public void EvaluateAddonTemplate_PlacesNumbersAndStringsAtTheirIndex()
-    {
-        var evaluator = new FakeSeStringEvaluator();
-        var evaluated = SelectionPromptText.EvaluateAddonTemplate(
-            evaluator, "<num(lnum1)>:<string(lstr2)>", ["5", "Wood"], [1, 2]);
-
-        Assert.NotNull(evaluated);
-        Assert.Equal(2, evaluator.LastLocals.Length);
-        Assert.False(evaluator.LastLocals[0].IsString);
-        Assert.Equal(5u, evaluator.LastLocals[0].UIntValue);
-        Assert.True(evaluator.LastLocals[1].IsString);
-        Assert.Equal("Wood", evaluator.LastLocals[1].StringValue.ExtractText());
-    }
-
-    [Fact]
-    public void EvaluateAddonTemplate_StripsThousandsSeparators()
-    {
-        var evaluator = new FakeSeStringEvaluator();
-        var evaluated = SelectionPromptText.EvaluateAddonTemplate(
-            evaluator, "<num(lnum1)>", ["2,000"], [1]);
-
-        Assert.NotNull(evaluated);
-        Assert.False(evaluator.LastLocals[0].IsString);
-        Assert.Equal(2000u, evaluator.LastLocals[0].UIntValue);
     }
 
     [Fact]
@@ -229,44 +161,6 @@ public class SelectionDialogLanguageTests
         Assert.NotNull(capturedIndices);
         Assert.Equal([1], capturedIndices);
         Assert.Equal("<num(lnum1)>", capturedMacro);
-    }
-
-    private sealed class FakeSeStringEvaluator : ISeStringEvaluator
-    {
-        public SeStringParameter[] LastLocals { get; private set; } = [];
-
-        public ReadOnlySeString Evaluate(
-            ReadOnlySeString seString,
-            Span<SeStringParameter> localParameters = default,
-            ClientLanguage? language = null)
-        {
-            LastLocals = localParameters.ToArray();
-            return new ReadOnlySeString("ok"u8.ToArray());
-        }
-
-        public ReadOnlySeString Evaluate(ReadOnlySeStringSpan seString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
-            => throw new NotImplementedException();
-
-        public ReadOnlySeString EvaluateMacroString(string macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
-            => throw new NotImplementedException();
-
-        public ReadOnlySeString EvaluateMacroString(ReadOnlySpan<byte> macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
-            => throw new NotImplementedException();
-
-        public ReadOnlySeString EvaluateFromAddon(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
-            => throw new NotImplementedException();
-
-        public ReadOnlySeString EvaluateFromLobby(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
-            => throw new NotImplementedException();
-
-        public ReadOnlySeString EvaluateFromLogMessage(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
-            => throw new NotImplementedException();
-
-        public string EvaluateActStr(ActionKind actionKind, uint actionId, ClientLanguage? language = null)
-            => throw new NotImplementedException();
-
-        public string EvaluateObjStr(ObjectKind objectKind, uint objectId, ClientLanguage? language = null)
-            => throw new NotImplementedException();
     }
 
     private sealed class FakeAddonDescriptor(

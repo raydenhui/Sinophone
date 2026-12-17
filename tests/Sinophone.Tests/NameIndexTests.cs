@@ -15,13 +15,21 @@ public class NameIndexTests
         Assert.Equal("眺望者", name);
     }
 
-    [Fact]
-    public void Match_TrimsTrailingPunctuation()
+    [Theory]
+    [InlineData("Pattin?")]
+    [InlineData("Pattin!")]
+    [InlineData("Pattin.")]
+    [InlineData("Pattin？")]
+    [InlineData("Pattin！")]
+    [InlineData("Pattin。")]
+    [InlineData("Pattin…")]
+    [InlineData("Pattin?!…")]
+    public void Match_TrimsTrailingPunctuation(string input)
     {
         var index = new NameIndex();
         index.AddText("Pattin", "帕汀");
 
-        Assert.Equal(NameMatch.Trimmed, index.Match("Pattin?", out var name, out var matchedKey));
+        Assert.Equal(NameMatch.Trimmed, index.Match(input, out var name, out var matchedKey));
         Assert.Equal("帕汀", name);
         Assert.Equal("Pattin", matchedKey);
     }
@@ -57,13 +65,20 @@ public class NameIndexTests
     }
 
     [Fact]
-    public void AddText_PrefersChineseOverJapanese()
+    public void AddText_PrefersChineseOverJapanese_RegardlessOfOrder()
     {
-        var index = new NameIndex();
-        index.AddText("Stella", "ステラ");
-        index.AddText("Stella", "斯特拉");
+        var kanaFirst = new NameIndex();
+        kanaFirst.AddText("Stella", "ステラ");
+        kanaFirst.AddText("STELLA", "斯特拉");
 
-        Assert.Equal(NameMatch.Exact, index.Match("Stella", out var name, out _));
+        Assert.Equal(NameMatch.Exact, kanaFirst.Match("Stella", out var name, out _));
+        Assert.Equal("斯特拉", name);
+
+        var chineseFirst = new NameIndex();
+        chineseFirst.AddText("Stella", "斯特拉");
+        chineseFirst.AddText("STELLA", "ステラ");
+
+        Assert.Equal(NameMatch.Exact, chineseFirst.Match("Stella", out name, out _));
         Assert.Equal("斯特拉", name);
     }
 

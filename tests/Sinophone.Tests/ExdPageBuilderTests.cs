@@ -782,4 +782,185 @@ public class ExdPageBuilderTests
         Assert.False(emptyAllowed.Changed);
         Assert.Equal(OriginalPage(), emptyAllowed.Data);
     }
+
+    [Fact]
+    public void BuildBilingualFromRaw_HandlesMasksIdenticalEmptyMacrosAndErrors()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, Offsets, [(10, 4)], 1));
+        byte[] macro = [0x02, 0x10, 0x01, 0x03];
+        var cnWithMacro = System.Text.Encoding.UTF8.GetBytes("中文").Concat(macro).ToArray();
+        var enWithMacro = System.Text.Encoding.UTF8.GetBytes("Name").Concat(macro).ToArray();
+
+        var raw = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(12, Offsets, "神秘人", "相同"), 0),
+            (11u, NativeTestData.BuildPayload(12, Offsets, "省略", ""), 0),
+            (12u, NativeTestData.BuildPayloadBytes(12, Offsets, cnWithMacro, System.Text.Encoding.UTF8.GetBytes("無英文")), 0),
+        ]);
+        var game = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(12, Offsets, "???", "相同"), 0),
+            (11u, NativeTestData.BuildPayload(12, Offsets, "…", "EmptyCn"), 0),
+            (12u, NativeTestData.BuildPayloadBytes(12, Offsets, enWithMacro, []), 0),
+        ]);
+
+        // Empty bilingual slot set returns raw unchanged.
+        var noSlots = ExdPageBuilder.BuildBilingualFromRaw(raw, game, schema, new HashSet<int>());
+        Assert.Null(noSlots.Error);
+        Assert.False(noSlots.Changed);
+        Assert.Equal(raw, noSlots.Data);
+
+        var result = ExdPageBuilder.BuildBilingualFromRaw(raw, game, schema, new HashSet<int>([0, 1]), new ExhPage(10, 4));
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(1, result.PatchedCells);
+        // Masked "???" and "…", identical "相同", empty Chinese, and empty English all stay uncombined.
+        Assert.Equal("神秘人", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("相同", NativeTestData.ReadString(result.Data, 10, 12, 4));
+        Assert.Equal("省略", NativeTestData.ReadString(result.Data, 11, 12, 0));
+        Assert.Equal("", NativeTestData.ReadString(result.Data, 11, 12, 4));
+        // Macro-bearing Chinese + macro-bearing English combine validly with macros intact.
+        var combinedBytes = NativeTestData.ReadBytes(result.Data, 12, 12, 0);
+        Assert.True(NativeSeString.TryValidate(combinedBytes, out var macroCount));
+        Assert.Equal(2, macroCount);
+        Assert.Equal("無英文", NativeTestData.ReadString(result.Data, 12, 12, 4));
+
+        // Expected page window mismatch and corrupt input fail open cleanly.
+        var badWindow = ExdPageBuilder.BuildBilingualFromRaw(raw, game, schema, new HashSet<int>([0]), new ExhPage(500, 1));
+        Assert.NotNull(badWindow.Error);
+        Assert.False(badWindow.Changed);
+        Assert.Equal(raw, badWindow.Data);
+
+        var corrupt = ExdPageBuilder.BuildBilingualFromRaw([1, 2, 3], game, schema, new HashSet<int>([0]));
+        Assert.NotNull(corrupt.Error);
+        Assert.False(corrupt.Changed);
+    }
+
+    [Fact]
+    public void ConvertRawPageAndMergeFallbackRaw_PreserveBinaryMacrosWithOpenCcAndSortInsertedRows()
+    {
+        var schema = Schema();
+        byte[] macro = [0x02, 0x10, 0x01, 0x03];
+        var cnMacroCell = System.Text.Encoding.UTF8.GetBytes("简体")
+            .Concat(macro)
+            .Concat(System.Text.Encoding.UTF8.GetBytes("冒险者"))
+            .ToArray();
+        var expectedTcMacroCell = System.Text.Encoding.UTF8.GetBytes("簡體")
+            .Concat(macro)
+            .Concat(System.Text.Encoding.UTF8.GetBytes("冒險者"))
+            .ToArray();
+
+        static string ToTc(string s) => Sinophone.Data.ChineseConverter.Convert(s, Sinophone.ChineseConversion.SimplifiedToTraditional);
+
+        var cnOnly = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayloadBytes(12, Offsets, cnMacroCell, System.Text.Encoding.UTF8.GetBytes("说明")), 0),
+        ]);
+
+        var converted = ExdPageBuilder.ConvertRawPage(cnOnly, schema, ToTc);
+        Assert.Null(converted.Error);
+        Assert.True(converted.Changed);
+        Assert.Equal(expectedTcMacroCell, NativeTestData.ReadBytes(converted.Data, 10, 12, 0));
+        Assert.Equal("說明", NativeTestData.ReadString(converted.Data, 10, 12, 4));
+
+        // Primary has rows 10 and 20; fallback adds row 5 (before), row 15 (between), and fills untranslated cell on 10.
+        var primary = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(12, Offsets, "繁體", "English"), 0),
+            (20u, NativeTestData.BuildPayload(12, Offsets, "結尾", "文字"), 0),
+        ]);
+        var fallback = NativeTestData.BuildExd(
+        [
+            (5u, NativeTestData.BuildPayloadBytes(12, Offsets, cnMacroCell, System.Text.Encoding.UTF8.GetBytes("开头")), 0),
+            (10u, NativeTestData.BuildPayloadBytes(12, Offsets, System.Text.Encoding.UTF8.GetBytes("简体"), cnMacroCell), 0),
+            (15u, NativeTestData.BuildPayload(12, Offsets, "中间", "补全"), 0),
+        ]);
+
+        var merged = ExdPageBuilder.MergeFallbackRaw(primary, fallback, schema, ToTc);
+        Assert.Null(merged.Error);
+        Assert.True(merged.Changed);
+        Assert.Equal(2, merged.AddedRows);
+        Assert.Equal(1, merged.PatchedCells);
+        Assert.Equal([5u, 10u, 15u, 20u], ExdFile.Parse(merged.Data).Rows.Select(static r => r.Key));
+        Assert.Equal(expectedTcMacroCell, NativeTestData.ReadBytes(merged.Data, 5, 12, 0));
+        Assert.Equal("繁體", NativeTestData.ReadString(merged.Data, 10, 12, 0));
+        Assert.Equal(expectedTcMacroCell, NativeTestData.ReadBytes(merged.Data, 10, 12, 4));
+        Assert.Equal("中間", NativeTestData.ReadString(merged.Data, 15, 12, 0));
+
+        // Corrupt primary fails open cleanly.
+        var corruptPrimary = ExdPageBuilder.MergeFallbackRaw([1, 2, 3], fallback, schema, ToTc);
+        Assert.NotNull(corruptPrimary.Error);
+        Assert.False(corruptPrimary.Changed);
+    }
+
+    [Fact]
+    public void PatchFromRawStrings_AppliesConvertOutput_SkipsInvalidSeStrings_AndPreservesMultiSubRows()
+    {
+        var schema = Schema();
+        var subRowPayload = new byte[] { 0xAA, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 };
+        var page = NativeTestData.BuildExd(
+        [
+            (10u, 1, NativeTestData.BuildPayload(12, Offsets, "hello", "world"), 0),
+            (20u, 3, subRowPayload, 0),
+        ]);
+
+        var raw = new Dictionary<uint, Dictionary<int, byte[]>>
+        {
+            [10] = new()
+            {
+                [0] = System.Text.Encoding.UTF8.GetBytes("简体中文"),
+                [1] = [0x02, 0x10, 0x05, 0x01], // broken SeString macro (missing terminator)
+            },
+            [20] = new()
+            {
+                [0] = System.Text.Encoding.UTF8.GetBytes("不應覆蓋"),
+            },
+        };
+
+        var result = ExdPageBuilder.PatchFromRawStrings(
+            page,
+            schema,
+            raw,
+            null,
+            convertOutput: static s => Sinophone.Data.ChineseConverter.Convert(s, Sinophone.ChineseConversion.SimplifiedToTraditional));
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(1, result.PatchedCells);
+        Assert.Equal(2, result.SkippedCells); // 1 invalid SeString cell + 1 SubRowCount != 1 row
+        Assert.Equal("簡體中文", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("world", NativeTestData.ReadString(result.Data, 10, 12, 4));
+        var preserved = ExdFile.Parse(result.Data).Rows.Single(r => r.Key == 20);
+        Assert.Equal((ushort)3, preserved.SubRowCount);
+        Assert.Equal(subRowPayload, preserved.Payload);
+
+        // FillEmptyCells preserves matching SubRowCount > 1 and falls back to live row on SubRowCount mismatch.
+        var rawMulti = NativeTestData.BuildExd(
+        [
+            (10u, 1, NativeTestData.BuildPayload(12, Offsets, "名稱", ""), 0),
+            (20u, 2, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, 0),
+            (21u, 3, new byte[] { 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 }, 0),
+        ]);
+        var liveMulti = NativeTestData.BuildExd(
+        [
+            (10u, 1, NativeTestData.BuildPayload(12, Offsets, "Name", "Text"), 0),
+            (20u, 3, subRowPayload, 0),
+            (21u, 3, subRowPayload, 0),
+        ]);
+        var mismatchFilled = ExdPageBuilder.FillEmptyCells(rawMulti, liveMulti, schema);
+        Assert.Null(mismatchFilled.Error);
+        Assert.True(mismatchFilled.Changed);
+        var filledRows = ExdFile.Parse(mismatchFilled.Data).Rows.ToDictionary(static r => r.Key);
+        Assert.Equal((ushort)3, filledRows[20].SubRowCount);
+        Assert.Equal(subRowPayload, filledRows[20].Payload);
+        Assert.Equal(new byte[] { 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 }, filledRows[21].Payload);
+
+        // MergeSelectedSlots preserves SubRowCount > 1 intact.
+        var slotMerged = ExdPageBuilder.MergeSelectedSlots(rawMulti, liveMulti, schema, new HashSet<int>([0]));
+        Assert.Null(slotMerged.Error);
+        Assert.True(slotMerged.Changed);
+        var slotRow20 = ExdFile.Parse(slotMerged.Data).Rows.Single(r => r.Key == 20);
+        Assert.Equal((ushort)3, slotRow20.SubRowCount);
+        Assert.Equal(subRowPayload, slotRow20.Payload);
+    }
 }

@@ -190,6 +190,13 @@ public class NativeTextModeTests
     [InlineData("已獲得 100 Exp。", false)]
     [InlineData("iLv 710 裝備", false)]
     [InlineData("利姆薩・羅敏薩 (Limsa Lominsa)", false)]
+    [InlineData("利姆薩・羅敏薩（Limsa Lominsa）", false)]
+    [InlineData("「金碟遊樂場」 (The Gold Saucer)", false)]
+    [InlineData("任務 (use 藥水)", true)]
+    [InlineData("I'm 藥水", true)]
+    [InlineData("藥水 don't", true)]
+    [InlineData("歡迎 Alice，版本 3.5", false)]
+    [InlineData("\U00020000", false)]
     [InlineData("歡迎回來，Alice Rivers！", false)]
     [InlineData(null, false)]
     [InlineData("", false)]
@@ -306,6 +313,10 @@ public class NativeTextModeTests
                 "TEXT_Q_001_QIB_20": {
                   "English": "Exit 樂園?",
                   "Text": "要離開樂園嗎？"
+                },
+                "TEXT_Q_001_QIB_30": {
+                  "English": "Take 500 damage!",
+                  "Text": "承受<Value>IntegerParameter(1)</Value>點傷害！"
                 }
               }
             }
@@ -554,6 +565,29 @@ public class NativeTextSurfaceModeTests
             var hiddenPaged = BattleTalkHandler.ResolveNativePage(store, config, "守住防線！", "阿爾菲諾");
             Assert.Null(hiddenPaged.Text);
             Assert.Equal(string.Empty, hiddenPaged.SpeakerName);
+
+            // 5b. Null store leaves speaker untouched unless hideSpeakerName is set; originalName vs
+            //     effectiveName and integerParameters work in fallback mode.
+            config.ShowSpeakerName = true;
+            config.TalkSettings.ShowEnglish = true;
+            var nullStoreVisible = BattleTalkHandler.ResolveNativePage(null, config, "Hold the line!", "Alphinaud");
+            Assert.True(nullStoreVisible.IsFallback);
+            Assert.False(nullStoreVisible.HasChanges);
+            Assert.Null(nullStoreVisible.SpeakerName);
+
+            var nullStoreHidden = BattleTalkHandler.ResolveNativePage(
+                null, config, "Hold the line!", "Alphinaud", hideSpeakerName: true);
+            Assert.True(nullStoreHidden.IsFallback);
+            Assert.Equal(string.Empty, nullStoreHidden.SpeakerName);
+
+            var originalVsEffective = BattleTalkHandler.ResolveNativePage(
+                store, config, "Unknown battle shout!", effectiveName: "Other", originalName: "Alphinaud");
+            Assert.Equal("阿爾菲諾 (Alphinaud)", originalVsEffective.SpeakerName);
+
+            var withParams = BattleTalkHandler.ResolveNativePage(
+                store, config, "Take 500 damage!", "Alphinaud", integerParameters: [500]);
+            Assert.True(withParams.IsFallback);
+            Assert.Equal("承受500點傷害！", withParams.Text);
 
             // 6. PageAllSheets turns off BattleTalk native-page resolution completely.
             config.ShowSpeakerName = true;

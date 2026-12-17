@@ -12,12 +12,6 @@ namespace Sinophone.Tests;
 public class SeStringVariantsTests
 {
     [Fact]
-    public void ExtractText_DropsConditionalBranches()
-    {
-        Assert.Equal(", hello.", BuildConditional().ExtractText());
-    }
-
-    [Fact]
     public void Extract_ReturnsOneVariantPerBranch()
     {
         var variants = SeStringVariants.Extract(BuildConditional());

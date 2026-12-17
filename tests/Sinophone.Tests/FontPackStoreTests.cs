@@ -179,6 +179,76 @@ public class FontPackStoreTests
         Assert.Equal(["Alpha", "Zeta"], fixture.Store.List().Select(pack => pack.Name));
     }
 
+    [Theory]
+    [InlineData("Source Han: Sans/TC*", "Source Han_ Sans_TC_")]
+    [InlineData("  Multi   Space   Pack  ", "Multi Space Pack")]
+    [InlineData("...trimmed...", "___trimmed___")]
+    [InlineData("      ", "font-pack")]
+    [InlineData("!!!", "___")]
+    public void Slug_SanitizesCollapsesAndFallsBackSafely(string input, string expected)
+        => Assert.Equal(expected, FontPackStore.Slug(input));
+
+    [Fact]
+    public void Slug_TruncatesNamesLongerThanSixtyCharacters()
+    {
+        var longName = new string('a', 59) + "   extra characters";
+        var slug = FontPackStore.Slug(longName);
+
+        Assert.True(slug.Length <= 60);
+        Assert.False(char.IsWhiteSpace(slug[^1]));
+        Assert.Equal(new string('a', 59), slug);
+    }
+
+    [Fact]
+    public void List_AndGetName_SkipHiddenDirectoriesAndFallbackToFolderIdOnMissingOrCorruptInfo()
+    {
+        using var fixture = new StoreFixture();
+        Directory.CreateDirectory(fixture.Store.Root);
+        Directory.CreateDirectory(Path.Combine(fixture.Store.Root, ".import-stale"));
+        Directory.CreateDirectory(Path.Combine(fixture.Store.Root, ".download-stale"));
+
+        var noInfoDir = Path.Combine(fixture.Store.Root, "no-info-pack");
+        Directory.CreateDirectory(noInfoDir);
+        File.WriteAllBytes(Path.Combine(noInfoDir, "axis_12.fdt"), [1, 2, 3]);
+
+        var corruptInfoDir = Path.Combine(fixture.Store.Root, "corrupt-info-pack");
+        Directory.CreateDirectory(corruptInfoDir);
+        File.WriteAllText(Path.Combine(corruptInfoDir, FontPackStore.InfoFileName), "{not valid json");
+
+        var listed = fixture.Store.List();
+
+        Assert.Equal(["corrupt-info-pack", "no-info-pack"], listed.Select(p => p.Id));
+        Assert.Equal(["corrupt-info-pack", "no-info-pack"], listed.Select(p => p.Name));
+        Assert.Equal("no-info-pack", fixture.Store.GetName("no-info-pack"));
+        Assert.Equal("corrupt-info-pack", fixture.Store.GetName("corrupt-info-pack"));
+        Assert.Null(fixture.Store.GetName("does-not-exist"));
+    }
+
+    [Fact]
+    public void Import_AcceptsQuotedPath_AndFallsBackToFileNameWhenManifestHasNoName()
+    {
+        using var fixture = new StoreFixture();
+        var pack = fixture.WritePackWithoutName("FallbackFileName", ToyFiles());
+
+        var result = fixture.Store.Import($"  \"{pack}\"  ");
+
+        Assert.True(result.Success, result.Message);
+        Assert.NotNull(result.Pack);
+        Assert.Equal("FallbackFileName", result.Pack!.Name);
+    }
+
+    [Fact]
+    public void Adopt_FailsWhenFolderDoesNotExist()
+    {
+        using var fixture = new StoreFixture();
+        var missing = Path.Combine(fixture.Root, "no-such-folder");
+
+        var result = fixture.Store.Adopt(missing, "Missing");
+
+        Assert.False(result.Success);
+        Assert.Contains("does not exist", result.Message);
+    }
+
     private static (string Path, byte[] Bytes)[] ToyFiles()
         => FontPackFiles.Required
             .Select((path, index) => (path, Encoding.UTF8.GetBytes($"font-{index}-{path}")))
@@ -227,6 +297,37 @@ public class FontPackStoreTests
                     SimpleModsList = entries,
                 }));
             }
+
+            using (var dataStream = archive.CreateEntry("TTMPD.mpd").Open())
+            {
+                data.Position = 0;
+                data.CopyTo(dataStream);
+            }
+
+            return path;
+        }
+
+        public string WritePackWithoutName(string fileStem, IReadOnlyList<(string Path, byte[] Bytes)> files)
+        {
+            var path = Path.Combine(_directory, fileStem + ".ttmp2");
+            using var data = new MemoryStream();
+            var entries = new List<object>();
+            foreach (var (filePath, bytes) in files)
+            {
+                var (offset, size) = SqPackTestWriter.WriteFile(data, bytes);
+                entries.Add(new
+                {
+                    FullPath = filePath,
+                    ModOffset = offset,
+                    ModSize = size,
+                    DatFile = "000000",
+                });
+            }
+
+            using var archive = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create);
+            using (var manifestStream = archive.CreateEntry("TTMPL.mpl").Open())
+            using (var writer = new StreamWriter(manifestStream, Encoding.UTF8))
+                writer.Write(JsonSerializer.Serialize(new { SimpleModsList = entries }));
 
             using (var dataStream = archive.CreateEntry("TTMPD.mpd").Open())
             {

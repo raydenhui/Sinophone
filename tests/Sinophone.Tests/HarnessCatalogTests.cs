@@ -1,3 +1,7 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using Sinophone.Data;
 using Sinophone.Diagnostics;
 
 namespace Sinophone.Tests;
@@ -161,6 +165,52 @@ public class HarnessCatalogTests
     [Fact]
     public void FromStore_WithNoStore_ReturnsNothing()
         => Assert.Empty(HarnessCatalog.FromStore(HarnessSurface.Talk, null));
+
+    [Fact]
+    public void FromStore_SamplesPopulatedStoreFiltersMacrosAndRespectsLimit()
+    {
+        var englishRows = new Dictionary<uint, string[]>();
+        var chineseRows = new Dictionary<string, object>();
+        for (uint i = 1; i <= 25; i++)
+        {
+            englishRows[i] = [$"Dialogue line {i:00}."];
+            chineseRows[i.ToString()] = new Dictionary<string, string[]> { ["Text[0]"] = [$"對話行{i:00}。"] };
+        }
+
+        // Add a row whose Chinese contains a macro leak that FromPairs must filter out.
+        englishRows[26] = ["Macro leak line."];
+        chineseRows["26"] = new Dictionary<string, string[]> { ["Text[0]"] = ["<StringParameter(1)>洩漏"] };
+
+        var descriptor = new FakeSheetDescriptor("DefaultTalk", "Text[0]", false, englishRows);
+        var json = JsonSerializer.Serialize(new
+        {
+            FormatVersion = 1,
+            Language = "TC",
+            GeneratedAt = "test",
+            GameVersion = "test",
+            Sheets = new Dictionary<string, object> { ["DefaultTalk"] = chineseRows },
+            Scripts = new Dictionary<string, ScriptEntry>(),
+        });
+        var stream = new MemoryStream();
+        using (var gzip = new GZipStream(stream, CompressionMode.Compress, leaveOpen: true))
+        using (var writer = new StreamWriter(gzip, new UTF8Encoding(false)))
+            writer.Write(json);
+        stream.Position = 0;
+
+        var store = TranslationStore.Load([descriptor], ChineseVariant.Traditional, false, _ => stream, new FakePluginLog())!;
+
+        Assert.Empty(HarnessCatalog.FromStore(HarnessSurface.Talk, store, limit: 0));
+        Assert.Empty(HarnessCatalog.FromStore(HarnessSurface.Talk, store, limit: -5));
+
+        var sampled = HarnessCatalog.FromStore(HarnessSurface.Talk, store, limit: 5);
+        Assert.Equal(5, sampled.Count);
+        Assert.All(sampled, c =>
+        {
+            Assert.Equal(HarnessSurface.Talk, c.Surface);
+            Assert.NotNull(c.ExpectedChinese);
+            Assert.DoesNotContain("Macro leak", c.English);
+        });
+    }
 
     [Fact]
     public void SingleLine_TakesTheFirstCase()

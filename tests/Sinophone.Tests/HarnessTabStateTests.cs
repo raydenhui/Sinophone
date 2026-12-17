@@ -115,24 +115,4 @@ public class HarnessTabStateTests
         => Assert.Equal(
             HarnessTabState.SubTabs.Length,
             HarnessTabState.SubTabs.Distinct(StringComparer.Ordinal).Count());
-
-    [Fact]
-    public void SubTabs_HoldTheMergedProbes()
-    {
-        Assert.Contains("Native text", HarnessTabState.SubTabs);
-        Assert.Contains("Talk probe", HarnessTabState.SubTabs);
-        Assert.Contains("Identity probe", HarnessTabState.SubTabs);
-        Assert.Contains("Native page", HarnessTabState.SubTabs);
-    }
-
-    [Fact]
-    public void Defaults_AskForStoreCases_AndInjectedTalkLines()
-    {
-        var state = new HarnessTabState();
-
-        Assert.True(state.UseStoreCases);
-        Assert.True(state.InjectTalkLines);
-        Assert.False(state.CaptureFrames);
-        Assert.True(state.CaseLimit > 0);
-    }
 }

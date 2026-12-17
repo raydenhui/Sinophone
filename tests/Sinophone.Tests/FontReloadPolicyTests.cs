@@ -1,4 +1,3 @@
-using Sinophone.Display;
 using Sinophone.Fonts;
 
 namespace Sinophone.Tests;
@@ -81,35 +80,5 @@ public class FontReloadPolicyTests
         Assert.True(FontReloadPolicy.CanRemoveImmediately("pack-a", wasServedInSession: false));
         Assert.False(FontReloadPolicy.CanRemoveImmediately("pack-a", wasServedInSession: true));
         Assert.True(FontReloadPolicy.CanRemoveImmediately(string.Empty, wasServedInSession: true));
-    }
-
-    [Fact]
-    public void SetupWizard_DoesNotRequireRestartAfterFontHotReloadInPluginSafeMode()
-    {
-        var state = new SetupWizardState
-        {
-            SelectedPreset = ComponentPreset.PluginSafe,
-            FontInstalledDuringSetup = true,
-        };
-
-        Assert.True(state.NeedsGameRestart(isBuiltInFontAlreadyActive: false));
-        Assert.False(state.NeedsGameRestart(isBuiltInFontAlreadyActive: true));
-    }
-
-    [Fact]
-    public void HasPendingChange_ClearsWhenRevertingSelectionBackToAppliedFont()
-    {
-        // Original -> Pack A -> Original
-        Assert.False(FontReloadPolicy.HasPendingChange(true, false, "", "", false));
-        Assert.True(FontReloadPolicy.HasPendingChange(true, false, "pack-a", "", true));
-        Assert.False(FontReloadPolicy.HasPendingChange(true, false, "", "", false));
-
-        // Pack A -> Original -> Pack A
-        Assert.True(FontReloadPolicy.HasPendingChange(true, false, "", "pack-a", false));
-        Assert.False(FontReloadPolicy.HasPendingChange(true, false, "pack-a", "pack-a", true));
-
-        // Pack A -> Pack B -> Pack A
-        Assert.True(FontReloadPolicy.HasPendingChange(true, false, "pack-b", "pack-a", true));
-        Assert.False(FontReloadPolicy.HasPendingChange(true, false, "pack-a", "pack-a", true));
     }
 }

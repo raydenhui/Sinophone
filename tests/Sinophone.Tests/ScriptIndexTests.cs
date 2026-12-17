@@ -447,4 +447,112 @@ public class ScriptIndexTests
         Assert.False(index.TryLookupAmbiguous(
             "You bastard!", null, default, false, Log, null, out _));
     }
+
+    [Fact]
+    public void AmbiguousLookup_DoesNotPickBranch_WhenCutsceneKeysHaveNoRealSpeakerToken()
+    {
+        // SYSTEM, VOICE, NONE, short (<4 char), and digit-bearing tokens are not speaker names.
+        // Two NONE_VOICE or SYSTEM lines in one cutscene must NOT collapse to the first branch.
+        var noneVoice = new ScriptIndex();
+        noneVoice.AddCandidate("Wait.", "TEXT_VOICEMAN_06005_000010_NONE_VOICE", "等一下。");
+        noneVoice.AddCandidate("Wait.", "TEXT_VOICEMAN_06005_000020_NONE_VOICE", "等等！");
+        Assert.False(noneVoice.TryLookupAmbiguous(
+            "Wait.", null, new DialogueContext(CutsceneId: 6005), false, Log, null, out _));
+
+        var systemLines = new ScriptIndex();
+        systemLines.AddCandidate("Wait.", "TEXT_VOICEMAN_06005_000010_SYSTEM", "系統一");
+        systemLines.AddCandidate("Wait.", "TEXT_VOICEMAN_06005_000020_SYSTEM", "系統二");
+        Assert.False(systemLines.TryLookupAmbiguous(
+            "Wait.", null, new DialogueContext(CutsceneId: 6005), false, Log, null, out _));
+
+        var shortOrDigitTokens = new ScriptIndex();
+        shortOrDigitTokens.AddCandidate("Wait.", "TEXT_VOICEMAN_06005_000010_CID", "甲");
+        shortOrDigitTokens.AddCandidate("Wait.", "TEXT_VOICEMAN_06005_000020_NPC1", "乙");
+        Assert.False(shortOrDigitTokens.TryLookupAmbiguous(
+            "Wait.", null, new DialogueContext(CutsceneId: 6005), false, Log, null, out _));
+
+        // Two distinct real speakers in the same cutscene also stay unanswered without speakerName.
+        var twoSpeakers = new ScriptIndex();
+        twoSpeakers.AddCandidate("Wait.", "TEXT_VOICEMAN_06005_000010_JULLUS", "甲");
+        twoSpeakers.AddCandidate("Wait.", "TEXT_VOICEMAN_06005_000020_THANCRED", "乙");
+        Assert.False(twoSpeakers.TryLookupAmbiguous(
+            "Wait.", null, new DialogueContext(CutsceneId: 6005), false, Log, null, out _));
+    }
+
+    [Fact]
+    public void AddCandidate_MergesKeysAndSpeakerTokens_WhenTwoKeysShareSameChineseDisplay()
+    {
+        var index = new ScriptIndex();
+        index.AddCandidate("Forward!", "TEXT_VOICEMAN_06005_000010_JULLUS", "前進！");
+        index.AddCandidate("Forward!", "TEXT_VOICEMAN_06006_000020_ESTINIEN", "前進！");
+        index.AddCandidate("Forward!", "TEXT_VOICEMAN_06007_000030_THANCRED", "衝啊！");
+
+        Assert.True(index.TryGetAmbiguous("Forward!", out var candidates));
+        Assert.Equal(2, candidates.Count);
+        Assert.Equal(2, candidates[0].Keys.Length);
+        Assert.Contains("JULLUS", candidates[0].SpeakerTokens);
+        Assert.Contains("ESTINIEN", candidates[0].SpeakerTokens);
+
+        // Speaker from the merged second key still resolves the merged candidate.
+        Assert.True(index.TryLookupAmbiguous(
+            "Forward!", "Estinien", default, false, Log, null, out var chinese));
+        Assert.Equal("前進！", chinese);
+    }
+
+    [Fact]
+    public void AmbiguousLookup_DoesNotTreatObjectParameterLinesAsSameText()
+    {
+        var index = new ScriptIndex();
+        index.AddCandidate(
+            "Hello.",
+            "TEXT_TEST_00001_JULLUS",
+            "你好，ObjectParameter(1)。");
+        index.AddCandidate(
+            "Hello.",
+            "TEXT_TEST_00002_THANCRED",
+            "你好，ObjectParameter(55)！");
+
+        Assert.False(index.TryLookupAmbiguous(
+            "Hello.", null, default, false, Log, null, out _));
+    }
+
+    [Fact]
+    public void AmbiguousLookup_MatchesScriptHintByFamilyPrefix()
+    {
+        var index = new ScriptIndex();
+        index.AddCandidate("Proceed?", "TEXT_AKTKMG113_04462_ALDIS_000_010", "前進嗎？");
+        index.AddCandidate("Proceed?", "TEXT_OTHER_00001_ALDIS_000_010", "繼續嗎？");
+
+        // Hint family "AKTKMG113" matches candidate family "AKTKMG113_04462" via prefix match.
+        Assert.True(index.TryLookupAmbiguous(
+            "Proceed?",
+            null,
+            new DialogueContext(ScriptKeyHints: ["AKTKMG113"]),
+            false,
+            Log,
+            null,
+            out var chinese));
+        Assert.Equal("前進嗎？", chinese);
+    }
+
+    [Fact]
+    public void CacheRoundTrip_PreservesSceneConflicts()
+    {
+        var index = new ScriptIndex();
+        index.MergeScenes(
+            new Dictionary<string, uint>(StringComparer.Ordinal) { ["Shared."] = 6005 },
+            new HashSet<string>(StringComparer.Ordinal));
+        index.MergeScenes(
+            new Dictionary<string, uint>(StringComparer.Ordinal) { ["Shared."] = 6006 },
+            new HashSet<string>(StringComparer.Ordinal));
+
+        var copy = RoundTrip(index);
+
+        // Merging a single scene after loading from cache must still respect the saved conflict.
+        copy.MergeScenes(
+            new Dictionary<string, uint>(StringComparer.Ordinal) { ["Shared."] = 6007 },
+            new HashSet<string>(StringComparer.Ordinal));
+
+        Assert.False(copy.TryGetCutsceneId("Shared.", out _));
+    }
 }

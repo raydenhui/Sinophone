@@ -39,4 +39,21 @@ public class TimeOfDayWordsTests
     [Fact]
     public void Neutralize_ReturnsEmpty_ForEmptyInput()
         => Assert.Equal(string.Empty, TimeOfDayWords.Neutralize(string.Empty));
+
+    [Theory]
+    [InlineData("morning", "afternoon")]
+    [InlineData("morning", "evening")]
+    [InlineData("morning", "night")]
+    [InlineData("day", "evening")]
+    [InlineData("mornin", "morning")]
+    [InlineData("evenin", "evening")]
+    [InlineData("noon", "night")]
+    public void Neutralize_CollapsesEveryTablePairAndIsIdempotent(string firstWord, string secondWord)
+    {
+        var first = TimeOfDayWords.Neutralize($"Fine {firstWord}, friend.");
+        var second = TimeOfDayWords.Neutralize($"Fine {secondWord}, friend.");
+
+        Assert.Equal(first, second);
+        Assert.Equal(first, TimeOfDayWords.Neutralize(first));
+    }
 }

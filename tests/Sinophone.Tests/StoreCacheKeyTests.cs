@@ -51,6 +51,70 @@ public class StoreCacheKeyTests
         Assert.NotEqual(current, next);
     }
 
+    [Fact]
+    public void Build_DoesNotCollide_WhenAFieldHoldsTheSeparator()
+    {
+        var first = StoreCacheKey.Build(
+            ChineseVariant.Simplified, false, ChineseConversion.None, 12,
+            "game", ClientLanguage.English, "y|z", "w");
+        var second = StoreCacheKey.Build(
+            ChineseVariant.Simplified, false, ChineseConversion.None, 12,
+            "game", ClientLanguage.English, "y", "z|w");
+
+        Assert.NotEqual(first, second);
+    }
+
+    [Fact]
+    public void Build_IsInjective_AcrossGeneratedTuples()
+    {
+        ChineseConversion[] conversions =
+        [
+            ChineseConversion.None,
+            ChineseConversion.SimplifiedToTraditional,
+            ChineseConversion.TraditionalToSimplified,
+        ];
+        ClientLanguage[] languages =
+        [
+            ClientLanguage.English,
+            ClientLanguage.Japanese,
+            ClientLanguage.German,
+            ClientLanguage.French,
+        ];
+        string[] pool = ["", "a", "|", ":", "game", "cn", "tc", "1"];
+
+        var random = new Random(20261130);
+
+        string RandomPart()
+        {
+            var length = random.Next(0, 5);
+            var builder = new System.Text.StringBuilder();
+            for (var i = 0; i < length; i++)
+                builder.Append(pool[random.Next(pool.Length)]);
+            return builder.ToString();
+        }
+
+        (ChineseVariant, bool, ChineseConversion, int, string, ClientLanguage, string, string) RandomTuple()
+            => (
+                random.Next(2) == 0 ? ChineseVariant.Simplified : ChineseVariant.Traditional,
+                random.Next(2) == 0,
+                conversions[random.Next(conversions.Length)],
+                random.Next(0, 20),
+                RandomPart(),
+                languages[random.Next(languages.Length)],
+                RandomPart(),
+                RandomPart());
+
+        for (var run = 0; run < 50; run++)
+        {
+            var a = RandomTuple();
+            var b = RandomTuple();
+            var keyA = StoreCacheKey.Build(a.Item1, a.Item2, a.Item3, a.Item4, a.Item5, a.Item6, a.Item7, a.Item8);
+            var keyB = StoreCacheKey.Build(b.Item1, b.Item2, b.Item3, b.Item4, b.Item5, b.Item6, b.Item7, b.Item8);
+
+            Assert.Equal(a == b, keyA == keyB);
+        }
+    }
+
     private static string Build(
         ClientLanguage language,
         string game = "game",

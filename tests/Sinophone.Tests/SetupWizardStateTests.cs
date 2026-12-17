@@ -74,6 +74,33 @@ public class SetupWizardStateTests
         Assert.False(state.CanGoNext(hasActiveFontPack: true));
     }
 
+    [Fact]
+    public void GoBack_CanReadChinese_AndBackwardGoTo_WorkAcrossSteps()
+    {
+        var state = new SetupWizardState();
+        state.ResetFrom(new Configuration());
+
+        Assert.False(state.GoBack());
+        Assert.Equal(SetupStep.Language, state.CurrentStep);
+
+        Assert.True(state.GoNext(hasActiveFontPack: false));
+        Assert.Equal(SetupStep.FontCheck, state.CurrentStep);
+
+        state.SelectFontChoice(FontCheckChoice.CanReadChinese);
+        Assert.True(state.CanGoNext(hasActiveFontPack: false));
+        Assert.True(state.CanGoTo(SetupStep.Preset, hasActiveFontPack: false));
+        Assert.True(state.GoTo(SetupStep.Preset, hasActiveFontPack: false));
+        Assert.Equal(SetupStep.Preset, state.CurrentStep);
+
+        Assert.True(state.GoBack());
+        Assert.Equal(SetupStep.Variant, state.CurrentStep);
+
+        // Backward GoTo always succeeds even without a font pack.
+        Assert.True(state.CanGoTo(SetupStep.Language, hasActiveFontPack: false));
+        Assert.True(state.GoTo(SetupStep.Language, hasActiveFontPack: false));
+        Assert.Equal(SetupStep.Language, state.CurrentStep);
+    }
+
     [Theory]
     [InlineData(ComponentPreset.PluginSafe, false, false, false)]
     [InlineData(ComponentPreset.OverlayOnly, false, false, false)]

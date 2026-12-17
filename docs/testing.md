@@ -1,5 +1,20 @@
 # Testing
 
+### Running tests
+
+Run `pwsh -File scripts/Test.ps1` to build and run both test suites offline in Release mode.
+By default it builds through `tests/Sinophone.Tests.slnf` (skipping unrelated tools and
+`DalamudPackager` zipping).
+
+Fast-path options for local iteration:
+
+```sh
+pwsh -File scripts/Test.ps1 -Suite Unit                                   # unit tests only
+pwsh -File scripts/Test.ps1 -Suite Integration                            # integration tests only
+pwsh -File scripts/Test.ps1 -Suite Unit -NoBuild -Filter "FullyQualifiedName~MacroNormalizer"
+pwsh -File scripts/Test.ps1 -NoRestore                                    # skip NuGet restore
+```
+
 ### Unit tests
 
 Every function that can be tested without the game gets a unit test. Priority order:

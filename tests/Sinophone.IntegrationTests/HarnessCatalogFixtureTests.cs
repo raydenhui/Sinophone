@@ -10,7 +10,7 @@ namespace Sinophone.IntegrationTests;
 public class HarnessCatalogFixtureTests
 {
     [Fact]
-    public void FromStore_BuildsCasesFromTheFixture()
+    public void FromStore_BuildsValidStoreBackedCasesWithinLimit()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
 
@@ -18,35 +18,18 @@ public class HarnessCatalogFixtureTests
 
         Assert.NotEmpty(cases);
         Assert.True(cases.Count <= 5);
-    }
-
-    [Fact]
-    public void FromStore_EveryCaseHoldsTheEnglishAndTheChinese()
-    {
-        var store = FixtureStore.Load(ChineseVariant.Traditional);
-
-        var cases = HarnessCatalog.FromStore(HarnessSurface.Talk, store, limit: 5);
-
         Assert.All(cases, harnessCase =>
         {
             Assert.False(string.IsNullOrWhiteSpace(harnessCase.English));
             Assert.False(string.IsNullOrWhiteSpace(harnessCase.ExpectedChinese));
-        });
-    }
-
-    [Fact]
-    public void FromStore_EveryCaseIsAnsweredByTheStore()
-    {
-        var store = FixtureStore.Load(ChineseVariant.Traditional);
-        var cases = HarnessCatalog.FromStore(HarnessSurface.Talk, store, limit: 5);
-
-        Assert.All(cases, harnessCase =>
-        {
             Assert.True(
                 store.TryGetDialogue(harnessCase.English, out var chinese),
                 $"The store did not answer '{harnessCase.English}'.");
             Assert.Equal(harnessCase.ExpectedChinese, chinese);
         });
+
+        var smaller = HarnessCatalog.FromStore(HarnessSurface.Talk, store, limit: 2);
+        Assert.True(smaller.Count <= 2);
     }
 
     [Fact]
@@ -71,16 +54,6 @@ public class HarnessCatalogFixtureTests
     }
 
     [Fact]
-    public void FromStore_KeepsTheSampleLimit()
-    {
-        var store = FixtureStore.Load(ChineseVariant.Traditional);
-
-        var cases = HarnessCatalog.FromStore(HarnessSurface.Talk, store, limit: 2);
-
-        Assert.True(cases.Count <= 2);
-    }
-
-    [Fact]
     public void FromStore_DropsNoMarkupLines()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
@@ -95,7 +68,7 @@ public class HarnessCatalogFixtureTests
     }
 
     [Fact]
-    public void SheetTextEntries_AreSorted()
+    public void SheetTextEntries_AreSortedAndNonEmpty()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
 
@@ -106,14 +79,7 @@ public class HarnessCatalogFixtureTests
             .ToArray();
 
         Assert.Equal(sorted, entries.Select(static entry => entry.English).ToArray());
-    }
-
-    [Fact]
-    public void SheetTextEntries_EveryEntryResolves()
-    {
-        var store = FixtureStore.Load(ChineseVariant.Traditional);
-
-        Assert.All(store.SheetTextEntries, entry =>
+        Assert.All(entries, entry =>
         {
             Assert.False(string.IsNullOrWhiteSpace(entry.English));
             Assert.False(string.IsNullOrWhiteSpace(entry.Chinese));

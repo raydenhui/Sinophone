@@ -241,6 +241,14 @@ public class ActionStatusAndPlaceNameTests
         var plainTrimmed = TextFitter.TruncateToFit("Estate Hall (Free Company)", 100, MonospaceMeasure);
         Assert.EndsWith("…", plainTrimmed);
         Assert.True(MonospaceMeasure(plainTrimmed) <= 100);
+
+        // Boundary cases: non-positive maxWidth, empty string, single-char overflow, and bilingual where Chinese itself overflows.
+        Assert.Equal("abc", TextFitter.TruncateToFit("abc", 0, MonospaceMeasure));
+        Assert.Equal(string.Empty, TextFitter.TruncateToFit(string.Empty, 100, MonospaceMeasure));
+        Assert.Equal("A", TextFitter.TruncateToFit("A", 5, MonospaceMeasure));
+        var overflowChinese = TextFitter.TruncateToFit("利姆薩·羅敏薩下層甲板 (Limsa)", 60, MonospaceMeasure);
+        Assert.EndsWith("…", overflowChinese);
+        Assert.True(MonospaceMeasure(overflowChinese) <= 60);
     }
 
     [Fact]
@@ -639,5 +647,228 @@ public class ActionStatusAndPlaceNameTests
             showEnglish: true,
             out var statusTooltip));
         Assert.Equal("回返 (Return)\n與以太軌跡產生了纏繞……", statusTooltip);
+
+        // Both translate flags off returns false cleanly.
+        Assert.False(lookup.TryResolveStatusTooltip(
+            "Return\nAetherially entwined with the temporal manifold.",
+            translateName: false,
+            translateDescription: false,
+            showEnglish: true,
+            out _));
+
+        // Status with empty CleanDescription keeps the original English description line.
+        var emptyDescLookup = new NativeSurfaceLookup(
+            emptyUint, emptyUint, emptyUint, emptyUint, emptyUint,
+            emptyText,
+            new Dictionary<string, StatusLookupEntry>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Regen"] = new("再生", string.Empty),
+            },
+            emptyText);
+        Assert.True(emptyDescLookup.TryResolveStatusTooltip(
+            "Regen\nRestores HP over time.",
+            translateName: true,
+            translateDescription: true,
+            showEnglish: false,
+            out var emptyDescResult));
+        Assert.Equal("再生\nRestores HP over time.", emptyDescResult);
+    }
+
+    [Fact]
+    public void ActionDescriptionEvaluator_SupportsAllComparisonOpsSequentialBlocksAndFailsOpenWhenMalformed()
+    {
+        var ctx = new PlayerParameterContext(ClassJobId: 22, ActualLevel: 80, EffectiveLevel: 70);
+
+        Assert.Equal("yes", ActionDescriptionEvaluator.TryEvaluate("<If(NotEqual(PlayerParameter(68),1))>yes<Else/>no</If>", ctx));
+        Assert.Equal("yes", ActionDescriptionEvaluator.TryEvaluate("<If(GreaterThan(PlayerParameter(69),79))>yes<Else/>no</If>", ctx));
+        Assert.Equal("yes", ActionDescriptionEvaluator.TryEvaluate("<If(LessThanOrEqualTo(PlayerParameter(72),70))>yes<Else/>no</If>", ctx));
+        Assert.Equal("yes", ActionDescriptionEvaluator.TryEvaluate("<If(LessThan(PlayerParameter(72),71))>yes<Else/>no</If>", ctx));
+
+        // No <Else/> branch returns trueBranch when matched and empty when unmatched.
+        Assert.Equal("bonus", ActionDescriptionEvaluator.TryEvaluate("<If(Equal(PlayerParameter(68),22))>bonus</If>", ctx));
+        Assert.Equal(string.Empty, ActionDescriptionEvaluator.TryEvaluate("<If(Equal(PlayerParameter(68),1))>bonus</If>", ctx));
+
+        // Multiple sequential <If> blocks.
+        Assert.Equal("A+B", ActionDescriptionEvaluator.TryEvaluate(
+            "<If(Equal(PlayerParameter(68),22))>A<Else/>X</If>+<If(GreaterThan(PlayerParameter(69),50))>B<Else/>Y</If>",
+            ctx));
+
+        // Malformed / unclosed tags fail open to null.
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluate("<If(Equal(PlayerParameter(68),22))>unclosed", ctx));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluate("<If(UnknownOp(PlayerParameter(68),22))>A<Else/>B</If>", ctx));
+
+        // Lumina operators (<=, <, >=, >, ==, !=) + nested angle-bracket color tag inside args + malformed fail-open.
+        Assert.Equal("<color(1)>Hi</color>", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum68!=1],<color(1)>Hi</color>,Lo)>", ctx));
+        Assert.Equal("A", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum69>70],A,B)>", ctx));
+        Assert.Equal("A", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72>=70],A,B)>", ctx));
+        Assert.Equal("B", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72>=71],A,B)>", ctx));
+        Assert.Equal("A", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70],A,B)>", ctx));
+        Assert.Equal("B", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=69],A,B)>", ctx));
+        Assert.Equal("A", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<71],A,B)>", ctx));
+        Assert.Equal("B", ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<70],A,B)>", ctx));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum68==22],unclosed", ctx));
+    }
+
+    [Theory]
+    [InlineData("<if([gnum72<=70],A,B)>", 70, "A")]
+    [InlineData("<if([gnum72<=70],A,B)>", 71, "B")]
+    [InlineData("<if([gnum72<70],A,B)>", 69, "A")]
+    [InlineData("<if([gnum72<70],A,B)>", 70, "B")]
+    [InlineData("<if([gnum72>=70],A,B)>", 70, "A")]
+    [InlineData("<if([gnum72>=70],A,B)>", 69, "B")]
+    [InlineData("<if([gnum72>70],A,B)>", 71, "A")]
+    [InlineData("<if([gnum72>70],A,B)>", 70, "B")]
+    [InlineData("<if([gnum72==70],A,B)>", 70, "A")]
+    [InlineData("<if([gnum72==70],A,B)>", 71, "B")]
+    [InlineData("<if([gnum72!=70],A,B)>", 71, "A")]
+    [InlineData("<if([gnum72!=70],A,B)>", 70, "B")]
+    public void ActionDescriptionEvaluator_TryEvaluateLumina_HandlesAllComparisonOperators(
+        string template,
+        int effectiveLevel,
+        string expected)
+    {
+        var ctx = new PlayerParameterContext(ClassJobId: 22, ActualLevel: 90, EffectiveLevel: effectiveLevel);
+        Assert.Equal(expected, ActionDescriptionEvaluator.TryEvaluateLumina(template, ctx));
+    }
+
+    [Fact]
+    public void ActionDescriptionEvaluator_TryEvaluateLumina_HandlesNestedComparisonsNewLinesAndMalformedBrackets()
+    {
+        const string nested =
+            "威力：<if([gnum68==22],<if([gnum72<=70],100<NewLine/>低等,<if([gnum72<80],150,200)>)>,<if([gnum72>=70],其他高<NewLine/>效,<if([gnum72>50],其他中,其他低)>)>)>";
+
+        Assert.Equal("威力：100<NewLine/>低等", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(22, 90, 70)));
+        Assert.Equal("威力：150", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(22, 90, 75)));
+        Assert.Equal("威力：200", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(22, 90, 80)));
+        Assert.Equal("威力：其他高<NewLine/>效", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(4, 90, 70)));
+        Assert.Equal("威力：其他中", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(4, 90, 60)));
+        Assert.Equal("威力：其他低", ActionDescriptionEvaluator.TryEvaluateLumina(nested, new PlayerParameterContext(4, 90, 50)));
+
+        // Malformed / unclosed brackets and angle tags fail open cleanly to null.
+        var ctx = new PlayerParameterContext(22, 90, 70);
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70,A,B)>", ctx));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70]],A,B)>", ctx));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70],A,[B)>", ctx));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateLumina("<if([gnum72<=70],A,<NewLine/)>", ctx));
+    }
+
+    [Fact]
+    public void SeStringCompact_DetectsOtherDynamicMacrosAndHandlesLeadingConsecutiveAndInvalidNewLines()
+    {
+        // Sheet macro is dynamic (even without If).
+        var sheetMacro = MacroBytes("<sheet(Item,1,0)>");
+        Assert.True(SeStringCompact.HasDynamicMacro(sheetMacro));
+        Assert.False(SeStringCompact.HasIfMacro(sheetMacro));
+
+        // Invalid SeString returns false for macro checks and uses plain UTF-8 fallback in CollapseNewLines.
+        byte[] invalidSe = [0x02, 0x10, 0x05, 0x41, (byte)'\n', 0x42];
+        Assert.False(SeStringCompact.HasDynamicMacro(invalidSe));
+        Assert.False(SeStringCompact.HasIfMacro(invalidSe));
+        var invalidCollapsed = SeStringCompact.CollapseNewLines(invalidSe);
+        Assert.Equal(0, invalidCollapsed[^1]);
+        Assert.Contains("　", Encoding.UTF8.GetString(invalidCollapsed, 0, invalidCollapsed.Length - 1));
+
+        // Empty input returns single NUL byte.
+        Assert.Equal(new byte[] { 0 }, SeStringCompact.CollapseNewLines([]));
+
+        // Leading <NewLine/> is dropped and consecutive <NewLine/> collapse into one full-width space.
+        byte[] nl = [0x02, 0x10, 0x01, 0x03];
+        var seq = nl.Concat(Utf8("A")).Concat(nl).Concat(nl).Concat(Utf8("B")).Append((byte)0).ToArray();
+        var collapsed = SeStringCompact.CollapseNewLines(seq);
+        var text = new ReadOnlySeStringSpan(collapsed.AsSpan(0, collapsed.Length - 1)).ExtractText();
+        Assert.Equal("A　B", text);
+    }
+
+    [Fact]
+    public void NativeSurfaceLookup_ResolvesExtraDetailKindsAozFallbackTextFallbackAndOpenCcMacros()
+    {
+        byte[] colorMacro = [0x02, 0x48, 0x02, 0x01, 0x03];
+        var cnDescWithMacro = colorMacro.Concat(Utf8("简化技能说明")).ToArray();
+
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Action"] = new()
+            {
+                [10] = [Utf8("青魔法")],
+                [20] = [Utf8("召唤技能")],
+                [30] = [Utf8("幻影技能")],
+            },
+            ["AozActionTransient"] = new()
+            {
+                [1] = [Utf8("Ignored"), Utf8("青魔专属说明")],
+            },
+            ["PetAction"] = new()
+            {
+                [5] = [Utf8("宠物指令"), Utf8("宠物说明")],
+            },
+            ["ExtraCommand"] = new() { [7] = [Utf8("额外指令"), Utf8("额外说明")] },
+            ["CompanyAction"] = new() { [8] = [Utf8("部队特效"), Utf8("部队说明")] },
+            ["BgcArmyAction"] = new() { [9] = [Utf8("小队指令")] },
+            ["BgcArmyActionTransient"] = new() { [9] = [Utf8("小队说明")] },
+            ["ActionComboRoute"] = new() { [11] = [Utf8("连击路线")] },
+            ["ActionComboRouteTransient"] = new() { [11] = [Utf8("连击说明")] },
+            ["PvPSelectTrait"] = new() { [12] = [Utf8("对战特性")] },
+            ["PvPSelectTraitTransient"] = new() { [12] = [Utf8("对战说明")] },
+            ["MKDTrait"] = new() { [13] = [Utf8("辅助特性"), cnDescWithMacro] },
+        };
+
+        var extras = new NativeSurfaceExtraSheets(
+            ExtraCommands: [(7, "Extra Cmd")],
+            CompanyActions: [(8, "Company Act")],
+            BgcArmyActions: [(9, "Squadron Order")],
+            ActionComboRoutes: [(11, "Combo Route")],
+            PvPSelectTraits: [(12, "PvP Trait")],
+            MkdTraits: [(13, "MKD Trait")],
+            AozActionToActionId: new Dictionary<uint, uint> { [1] = 10 },
+            PrimaryRawSheets: rawSheets);
+
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Simplified,
+            ChineseConversion.SimplifiedToTraditional,
+            [(10, "Blue Spell"), (20, "Pet Linked"), (30, "Phantom Skill")],
+            [],
+            [],
+            [],
+            [],
+            linkedPetActions: [(5, 20, "Pet Order"), (6, 20, "Linked Only Pet")],
+            extras: extras);
+
+        // AozActionTransient supplies description when ActionTransient is absent, converted to TC.
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.Action, 10, 0, "Blue Spell", false, out var aoz));
+        Assert.Equal("青魔法", aoz.FormattedName);
+        Assert.Equal("青魔專屬說明", Encoding.UTF8.GetString(aoz.EncodedDescriptionUtf8!, 0, aoz.EncodedDescriptionUtf8!.Length - 1));
+
+        // PhantomAction resolves via ActionById.
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.PhantomAction, 30, 0, "Phantom Skill", false, out var phantom));
+        Assert.Equal("幻影技能", phantom.FormattedName);
+
+        // PetOrder resolves direct PetAction and falls back to linked Action name.
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.PetOrder, 5, 0, "Pet Order", false, out var pet));
+        Assert.Equal("寵物指令", pet.FormattedName);
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.PetOrder, 6, 0, "Linked Only Pet", false, out var petLinked));
+        Assert.Equal("召喚技能", petLinked.FormattedName);
+
+        // Extra kinds all resolve with output conversion and preserved binary macros.
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.ExtraCommand, 7, 0, "Extra Cmd", false, out var extra));
+        Assert.Equal("額外指令", extra.FormattedName);
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.CompanyAction, 8, 0, "Company Act", false, out var company));
+        Assert.Equal("部隊特效", company.FormattedName);
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.BgcArmyAction, 9, 0, "Squadron Order", false, out var bgc));
+        Assert.Equal("小隊指令", bgc.FormattedName);
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.ActionComboRoute, 11, 0, "Combo Route", false, out var combo));
+        Assert.Equal("連擊路線", combo.FormattedName);
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.PvPSelectTrait, 12, 0, "PvP Trait", false, out var pvp));
+        Assert.Equal("對戰特性", pvp.FormattedName);
+
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.MKDTrait, 13, 0, "MKD Trait", false, out var mkd));
+        Assert.Equal("輔助特性", mkd.FormattedName);
+        Assert.NotNull(mkd.EncodedDescriptionUtf8);
+        Assert.True(mkd.EncodedDescriptionUtf8!.AsSpan(0, colorMacro.Length).SequenceEqual(colorMacro));
+        Assert.Contains("簡化技能說明", new ReadOnlySeStringSpan(mkd.EncodedDescriptionUtf8.AsSpan(0, mkd.EncodedDescriptionUtf8.Length - 1)).ExtractText());
+
+        // ActionNameByText fallback when ID misses for Action, but NOT for MainCommand.
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.Action, 9999, 0, "Blue Spell", false, out var byText));
+        Assert.Equal("青魔法", byText.FormattedName);
+        Assert.False(lookup.TryResolveHoveredAction(DetailKind.MainCommand, 9999, 0, "Blue Spell", false, out _));
     }
 }

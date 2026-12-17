@@ -25,12 +25,25 @@ public class NativePageCacheTests : IDisposable
     }
 
     [Fact]
-    public void RejectsATraversalPath()
+    public void RejectsTraversalEmptyAndDotPathsAndNormalizesSlashes()
     {
         var cache = new NativePageCache(_root);
 
         Assert.False(cache.Write("../outside.exd", [1]));
         Assert.False(cache.TryRead("..\\outside.exd", out _));
+        Assert.False(cache.Write("", [1]));
+        Assert.False(cache.Write("   ", [1]));
+        Assert.False(cache.Write("exd/./DefaultTalk_0_en.exd", [1]));
+        Assert.False(cache.Delete("../outside.exd"));
+
+        Assert.True(cache.Write(@"\exd\DefaultTalk_0_en.exd", [4, 5]));
+        Assert.True(cache.TryRead("/exd/DefaultTalk_0_en.exd", out var data));
+        Assert.Equal([4, 5], data);
+
+        Assert.True(cache.Delete("exd/DefaultTalk_0_en.exd"));
+        Assert.False(cache.TryRead("exd/DefaultTalk_0_en.exd", out _));
+        // Deleting a non-existent valid path is idempotent and succeeds.
+        Assert.True(cache.Delete("exd/DefaultTalk_0_en.exd"));
     }
 
     [Fact]

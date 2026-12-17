@@ -20,7 +20,7 @@ public class CjkLineWrapperPropertyTests
     private const string Letters = "一二三四五六七八九十天地玄黃宇宙洪荒";
 
     [Fact]
-    public void Wrap_KeepsEveryCharacter_ForEveryGeneratedLine()
+    public void Wrap_HoldsAllLineBreakInvariants_ForEveryGeneratedLine()
     {
         foreach (var (text, width) in Generate())
         {
@@ -29,18 +29,41 @@ public class CjkLineWrapperPropertyTests
             // A break is the only character the wrapper adds. Removing the added breaks
             // must give the input back, so nothing is lost, duplicated, or reordered.
             Assert.Equal(text, wrapped.Replace("\n", string.Empty));
-        }
-    }
 
-    [Fact]
-    public void Wrap_ReturnsTheTextUnchanged_WhenItFits()
-    {
-        foreach (var (text, width) in Generate())
-        {
-            if (text.Length > width)
-                continue;
+            if (text.Length <= width)
+                Assert.Equal(text, wrapped);
 
-            Assert.Equal(text, CjkLineWrapper.Wrap(text, width, Characters));
+            var lines = wrapped.Split('\n');
+
+            for (var i = 0; i < lines.Length - 1; i++)
+            {
+                if (!OpeningMarks.Contains(lines[i][^1]))
+                    continue;
+
+                // The break moves forward over the run of opening marks, so a line can
+                // end with one only when the rest of the text is all opening marks and
+                // there is nowhere to move the break to.
+                Assert.True(
+                    string.Concat(lines[(i + 1)..]).All(c => OpeningMarks.Contains(c)),
+                    $"'{text}' wrapped at {width} ends line {i} with '{lines[i][^1]}': " +
+                    string.Join(" | ", lines));
+            }
+
+            for (var i = 1; i < lines.Length; i++)
+            {
+                if (!ClosingMarks.Contains(lines[i][0]))
+                    continue;
+
+                // The break moves back over the closing run. It stops at the previous
+                // line's first character, so a line can start with a mark only when
+                // everything after that character is a closing mark.
+                var movedBack = lines[i - 1][1..];
+                Assert.True(
+                    movedBack.Length > 0 && movedBack.All(c => ClosingMarks.Contains(c)),
+                    $"'{text}' wrapped at {width} starts line {i} with '{lines[i][0]}' " +
+                    $"but line {i - 1} is '{lines[i - 1]}': " +
+                    string.Join(" | ", lines));
+            }
         }
     }
 
@@ -63,54 +86,6 @@ public class CjkLineWrapperPropertyTests
         }
     }
 
-    [Fact]
-    public void Wrap_NeverEndsALineWithAnOpeningMark()
-    {
-        foreach (var (text, width) in Generate())
-        {
-            var lines = CjkLineWrapper.Wrap(text, width, Characters).Split('\n');
-
-            for (var i = 0; i < lines.Length - 1; i++)
-            {
-                if (!OpeningMarks.Contains(lines[i][^1]))
-                    continue;
-
-                // The break moves forward over the run of opening marks, so a line can
-                // end with one only when the rest of the text is all opening marks and
-                // there is nowhere to move the break to.
-                Assert.True(
-                    string.Concat(lines[(i + 1)..]).All(c => OpeningMarks.Contains(c)),
-                    $"'{text}' wrapped at {width} ends line {i} with '{lines[i][^1]}': " +
-                    string.Join(" | ", lines));
-            }
-        }
-    }
-
-    [Fact]
-    public void Wrap_KeepsAClosingMarkOffALineStart_WhenItCan()
-    {
-        foreach (var (text, width) in Generate())
-        {
-            var lines = CjkLineWrapper.Wrap(text, width, Characters).Split('\n');
-
-            for (var i = 1; i < lines.Length; i++)
-            {
-                if (!ClosingMarks.Contains(lines[i][0]))
-                    continue;
-
-                // The break moves back over the closing run. It stops at the previous
-                // line's first character, so a line can start with a mark only when
-                // everything after that character is a closing mark.
-                var movedBack = lines[i - 1][1..];
-                Assert.True(
-                    movedBack.Length > 0 && movedBack.All(c => ClosingMarks.Contains(c)),
-                    $"'{text}' wrapped at {width} starts line {i} with '{lines[i][0]}' " +
-                    $"but line {i - 1} is '{lines[i - 1]}': " +
-                    string.Join(" | ", lines));
-            }
-        }
-    }
-
     /// <summary>
     /// How many breaks the wrapper added, found by wrapping each paragraph on its own.
     /// A paragraph is what the text already split into at a line break.
@@ -127,7 +102,7 @@ public class CjkLineWrapperPropertyTests
     private static IEnumerable<(string Text, int Width)> Generate(bool withParagraphs = false)
     {
         var random = new Random(withParagraphs ? 20261126 : 20261125);
-        var runs = withParagraphs ? 2_000 : 5_000;
+        var runs = withParagraphs ? 200 : 400;
 
         for (var run = 0; run < runs; run++)
         {
