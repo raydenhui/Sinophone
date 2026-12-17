@@ -213,7 +213,6 @@ public class SurfaceRegistryTests
             TranslationSurface.CraftingLogs,
             TranslationSurface.Voyages,
             TranslationSurface.Guides,
-            TranslationSurface.DutyDescriptions,
             TranslationSurface.Achievements,
             TranslationSurface.Social,
             TranslationSurface.Housing,
@@ -227,10 +226,12 @@ public class SurfaceRegistryTests
                 .Select(static d => d.Surface)
                 .ToArray());
 
-        // ItemDescriptions, Quests, and QuestDetails support compatible-native InGameText.
+        // ItemDescriptions, Quests, QuestDetails, Duties, and DutyDescriptions support compatible-native InGameText.
         Assert.True(SurfaceRegistry.For(TranslationSurface.ItemDescriptions).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Quests).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.QuestDetails).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.Duties).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.DutyDescriptions).SupportsInGameText);
     }
 
     [Fact]

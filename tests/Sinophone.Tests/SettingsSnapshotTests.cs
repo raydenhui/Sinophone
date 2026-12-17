@@ -35,6 +35,7 @@ public class SettingsSnapshotTests
         Assert.True(changes.TargetRefresh);
         Assert.True(changes.ItemRefresh);
         Assert.True(changes.QuestRefresh);
+        Assert.True(changes.DutyRefresh);
         Assert.False(changes.DownloadCheck);
     }
 
@@ -148,6 +149,7 @@ public class SettingsSnapshotTests
         Assert.False(changes.ActionsRefresh);
         Assert.False(changes.MapRefresh);
         Assert.False(changes.QuestRefresh);
+        Assert.False(changes.DutyRefresh);
     }
 
     [Theory]
@@ -176,6 +178,36 @@ public class SettingsSnapshotTests
         Assert.False(changes.ItemRefresh);
         Assert.False(changes.ActionsRefresh);
         Assert.False(changes.MapRefresh);
+        Assert.False(changes.DutyRefresh);
+    }
+
+    [Theory]
+    [InlineData("DutyInGameText")]
+    [InlineData("DutyShowEnglish")]
+    [InlineData("DutyDescriptionsInGameText")]
+    public void Diff_RefreshesDuties_ForDutyOrDutyDescriptionSetting(string setting)
+    {
+        var changes = Change(configuration =>
+        {
+            switch (setting)
+            {
+                case "DutyInGameText":
+                    configuration.DutySettings.Mode = DisplayMode.InGameText;
+                    break;
+                case "DutyShowEnglish":
+                    configuration.DutySettings.ShowEnglish = true;
+                    break;
+                default:
+                    configuration.DutyDescriptionSettings.Mode = DisplayMode.InGameText;
+                    break;
+            }
+        });
+
+        Assert.True(changes.DutyRefresh);
+        Assert.False(changes.ItemRefresh);
+        Assert.False(changes.ActionsRefresh);
+        Assert.False(changes.MapRefresh);
+        Assert.False(changes.QuestRefresh);
     }
 
     [Theory]

@@ -58,12 +58,14 @@ public class ComponentPresetsTests
                 offCount++;
         }
 
-        Assert.Equal(16, inGameCount);
-        Assert.Equal(11, nativePageCount);
-        Assert.Equal(6, offCount);
+        Assert.Equal(18, inGameCount);
+        Assert.Equal(10, nativePageCount);
+        Assert.Equal(5, offCount);
         Assert.Equal(DisplayMode.InGameText, config.ItemDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.QuestSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.QuestDetailSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.DutySettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.DutyDescriptionSettings.Mode);
     }
 
     [Fact]
@@ -125,7 +127,7 @@ public class ComponentPresetsTests
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText, DisplayMode.Overlay], storyModes);
 
         var uiModes = ComponentPresets.AvailableModesForCategory(SurfaceCategory.UiSystems);
-        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], uiModes);
+        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], uiModes);
     }
 
     [Fact]
@@ -237,7 +239,7 @@ public class ComponentPresetsTests
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Statuses));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Map));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Menus));
-        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Duties));
+        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Duties));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Social));
         Assert.Equal([DisplayMode.Off], ComponentPresets.AvailableModesForGroup(SurfaceGroup.None));
     }
@@ -393,8 +395,8 @@ public class ComponentPresetsTests
         Assert.False(config.ItemDescriptionSettings.ShowEnglish);
         Assert.True(ComponentPresets.GetGroupShowEnglish(config, SurfaceGroup.Items));
 
-        // Page-only groups (Duties) disable GroupCanShowEnglish when NativeUiEnabled is false,
-        // while Quests stays usable because Quests supports InGameText fallback.
+        // Quests and Duties stay usable when NativeUiEnabled is false because both support
+        // InGameText fallback.
         config.QuestSettings.Mode = DisplayMode.NativePage;
         config.QuestSettings.ShowEnglish = true;
         config.DutySettings.Mode = DisplayMode.NativePage;
@@ -404,8 +406,9 @@ public class ComponentPresetsTests
 
         config.NativeUiEnabled = false;
         Assert.True(ComponentPresets.GroupCanShowEnglish(config, SurfaceGroup.Quests));
-        Assert.False(ComponentPresets.GroupCanShowEnglish(config, SurfaceGroup.Duties));
+        Assert.True(ComponentPresets.GroupCanShowEnglish(config, SurfaceGroup.Duties));
         Assert.True(ComponentPresets.GetGroupShowEnglish(config, SurfaceGroup.Quests));
+        Assert.True(ComponentPresets.GetGroupShowEnglish(config, SurfaceGroup.Duties));
 
         // Statuses stays usable with NativeUiEnabled=false because StatusNames supports InGameText fallback.
         config.StatusNameSettings.Mode = DisplayMode.InGameText;

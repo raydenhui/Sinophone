@@ -142,6 +142,16 @@ internal readonly record struct SettingsSnapshot(
                            || quests.ShowEnglish != previousQuests.ShowEnglish
                            || questDetails.Mode != previousQuestDetails.Mode;
 
+        var duties = Surface(TranslationSurface.Duties);
+        var previousDuties = previous.Surface(TranslationSurface.Duties);
+        var dutyDescriptions = Surface(TranslationSurface.DutyDescriptions);
+        var previousDutyDescriptions = previous.Surface(TranslationSurface.DutyDescriptions);
+        var dutyRefresh = storeReload
+                          || Enabled != previous.Enabled
+                          || duties.Mode != previousDuties.Mode
+                          || duties.ShowEnglish != previousDuties.ShowEnglish
+                          || dutyDescriptions.Mode != previousDutyDescriptions.Mode;
+
         var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
                                   || StoryPages != previous.StoryPages
                                   || PageSensitiveSheets != previous.PageSensitiveSheets
@@ -163,6 +173,7 @@ internal readonly record struct SettingsSnapshot(
             ActionsRefresh: actionsRefresh,
             MapRefresh: mapRefresh,
             QuestRefresh: questRefresh,
+            DutyRefresh: dutyRefresh,
             NativeTextModeChanged: ModeOf(TranslationSurface.Talk) != previous.ModeOf(TranslationSurface.Talk)
                                    || ModeOf(TranslationSurface.Subtitle) != previous.ModeOf(TranslationSurface.Subtitle),
             ChatBubbleSettingsChanged: ModeOf(TranslationSurface.ChatBubbles) != previous.ModeOf(TranslationSurface.ChatBubbles),
@@ -235,6 +246,7 @@ internal readonly record struct SettingsChanges(
     bool ActionsRefresh,
     bool MapRefresh,
     bool QuestRefresh,
+    bool DutyRefresh,
     bool NativeTextModeChanged,
     bool ChatBubbleSettingsChanged,
     bool SelectionSettingsChanged,
