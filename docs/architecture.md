@@ -70,6 +70,8 @@ src/Sinophone/
     PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, and Teleport in compatible native mode.
     QuestHandler.cs       Translates _ToDoList, Journal, JournalDetail, JournalAccept, and JournalResult in compatible native mode (with PostDraw English restore on JournalResult and JournalAccept).
     QuestTextPolicy.cs    Pure gating, bilingual quest title formatting, _ToDoList affix/counter preservation, and right-aligned fitting rules.
+    DutyHandler.cs        Translates ContentsFinder, ContentsFinderConfirm, ContentsInfo, LookingForGroup, and LookingForGroupDetail in compatible native mode (with mandatory PostDraw English restore on LookingForGroup and LookingForGroupDetail).
+    DutyTextPolicy.cs     Pure gating, bilingual duty title formatting, affix/badge preservation, and dynamic selected-description matching rules.
     DrawNodeSwapper.cs    Shared PreDraw/PostDraw byte-buffer swapper with cached fit metrics, AddonAddress guard, stale node pruning, and TextFitter column truncation; restores original English on PostDraw or hide/close/disable/dispose.
     TooltipVerticalReflow.cs Shared vertical reflow controller for ActionDetail, ItemDetail, and MiragePrismPrismItemDetail backed by ActionDetailLayoutPolicy.
     TextFitter.cs         Binary-search text truncation helper for fixed-width column labels.
@@ -109,8 +111,9 @@ src/Sinophone/
     ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches on the framework thread when routes change.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
-    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, PlaceName, and Quest handlers.
+    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, PlaceName, Quest, and Duty handlers.
     QuestLookup.cs        Dynamic Quest/Leve/Journal* index and bounded LRU on-demand quest/{dir}/{id} (_TODO_/_SEQ_) script loader.
+    DutyLookup.cs         Dynamic ContentFinderCondition / Transient / ContentRoulette / ContentType / ContentUICategory / ContentsNote / DeepDungeon index.
     NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits.
     GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
     GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
@@ -412,7 +415,7 @@ the last few lines.
 
 Compatible native mode (`InGameText`) always restores the caller's original text so other plugins
 and the game's chat log continue to read the original language (`TalkHandler.SharesTranslation`
-always returns `false`, `SelectionDialogHandler` and `QuestHandler` (`JournalResult` / `JournalAccept`) restore on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` / `QuestHandler` (`_ToDoList`, `Journal`, `JournalDetail`) keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
+always returns `false`, `SelectionDialogHandler`, `QuestHandler` (`JournalResult` / `JournalAccept`), and `DutyHandler` (`LookingForGroup` / `LookingForGroupDetail`) restore on `PostDraw` with cached dimensions, `ItemNameHandler` / `ActionStatusHandler` / `PlaceNameHandler` / `QuestHandler` (`_ToDoList`, `Journal`, `JournalDetail`) / `DutyHandler` (`ContentsFinder`, `ContentsFinderConfirm`, `ContentsInfo`) keep display nodes translated with zero per-frame `SetText` and restore on hide/disable while game sheets stay original, and
 `BattleTalkHandler` records lines in `ChatLogRestorer`). Legacy v1–v4 per-surface flags are read
 only once during v5 migration via JSON extension data and are never written back to disk.
 
@@ -841,6 +844,30 @@ served.
   (`AtkTextNode250` / `AtkTextNode258`, never touching reward item rows) restore exact original
   English bytes on `PostDraw` so plugins such as TextAdvance and Questionable always read English
   between frames.
+
+### Duties and duty descriptions
+
+`DutyHandler` translates duty/roulette/category names (`Duties`, including optional `ShowEnglish`
+bilingual labels) and duty descriptions (`DutyDescriptions`) independently in compatible native
+(`InGameText`) mode, checking `NativeUiPolicy.Claims` for both components so Native Page keeps
+ownership when served.
+
+- **Dynamic duty data (`DutyLookup`).** Indexes `ContentFinderCondition` (EXH string slots 1 `Name`
+  and 2 `NameShort`, skipping slot 0 `ShortCode`), `ContentFinderConditionTransient` (`Description`),
+  `ContentRoulette` (slots 0/1/4 names & categories, slot 3 description), `ContentType`,
+  `ContentUICategory`, `ContentsNote` (slots 0/1), and `DeepDungeon` directly from installed raw
+  SqPack archives with OpenCC conversion and fallback variant support (zero hardcoded duty ids).
+- **Surfaces and restore rules.** `ContentsFinder` (`AgentContentsFinder` `ContentList`,
+  `SelectedDuty`, and dynamic `InterfaceSub.Description` matching with zero magic node ids),
+  `ContentsFinderConfirm` (`ContentsFinder.QueueInfo.PoppedQueueEntry` and `QueuedContentRouletteId`),
+  and `ContentsInfo` (dynamic `AtkUnitBase` node walk) use persistent `PreDraw` swaps via
+  `DrawNodeSwapper`. `LookingForGroup` (scoped strictly to `StandardViewList`, `CompactViewList`,
+  and `CategoryButtons` with exact single-line duty/roulette/category matches) and
+  `LookingForGroupDetail` (targeting ONLY typed `DutyNameTextNode` via
+  `AgentLookingForGroup.LastViewedListing.DutyId` and `LocationTextNode`, explicitly never touching
+  `DescriptionTextNode` player comments or `PartyLeaderTextNode` leader names) enforce mandatory
+  `PostDraw` English restoration so plugins such as SimpleTweaks (`EchoPartyFinder`) always read
+  English between frames.
 
 ### Runtime data updates
 
