@@ -65,6 +65,8 @@ src/Sinophone/
     SelectionLayoutPolicy.cs Pure role-based box sizing and FNV-1a node fingerprinting for selection dialogs.
     SelectionPromptText.cs  The dialog's lookup, template fill, date, and line fitting.
     NamePlateNameWriter.cs Translates the game's nameplates through Dalamud's nameplate API.
+    TargetHudHandler.cs   Translates _TargetInfo, _TargetInfoMainTarget, _TargetInfoTargetOfTarget, _FocusTargetInfo, and _EnemyList in compatible native mode without mutating IGameObject.Name or EXD pages.
+    TargetHudTextPolicy.cs Pure entity-to-surface gating, bilingual formatting, and dynamic affix-preserving HUD node matching rules.
     ItemNameHandler.cs    Watches the hovered item and MiragePrismPrismItemDetail. Translates item names (overlay or tooltip) and compatible-native item descriptions with TooltipVerticalReflow.
     ActionStatusHandler.cs Translates ActionDetail, ActionMenu, and Tooltip (statuses, including mixed-mode status titles) in compatible native mode.
     PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, and Teleport in compatible native mode.

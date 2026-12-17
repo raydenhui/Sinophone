@@ -1,0 +1,665 @@
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.Text.SeStringHandling;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Sinophone.Data;
+using Sinophone.Display;
+using Sinophone.Handlers;
+using Sinophone.NativeUi;
+
+namespace Sinophone.Tests;
+
+/// <summary>
+/// Unit and allocated unmanaged ATK-node tests for <see cref="TargetHudTextPolicy"/> and
+/// <see cref="TargetHudHandler"/> covering <c>_TargetInfo</c>, <c>_TargetInfoMainTarget</c>,
+/// <c>_TargetInfoTargetOfTarget</c>, <c>_FocusTargetInfo</c>, and <c>_EnemyList</c>.
+/// </summary>
+public sealed unsafe class TargetHudHandlerTests : IDisposable
+{
+    private readonly List<nint> _allocations = [];
+    private readonly Dictionary<nint, byte[]> _nodeBuffers = [];
+    private int _setTextCalls;
+    private int _resizeCalls;
+
+    public void Dispose()
+    {
+        foreach (var ptr in _allocations)
+            NativeMemory.Free((void*)ptr);
+        _allocations.Clear();
+    }
+
+    [Fact]
+    public void SupportedKindsAndSurfaces_SeparateNpcsAndInteractables_AndSkipPlayersAndCompanions()
+    {
+        Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.BattleNpc, out var battleSurface));
+        Assert.Equal(TranslationSurface.Nameplates, battleSurface);
+
+        Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.EventNpc, out var eventNpcSurface));
+        Assert.Equal(TranslationSurface.Nameplates, eventNpcSurface);
+
+        Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.EventObj, out var eventObjSurface));
+        Assert.Equal(TranslationSurface.Interactables, eventObjSurface);
+
+        Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.Treasure, out var treasureSurface));
+        Assert.Equal(TranslationSurface.Interactables, treasureSurface);
+
+        Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.Aetheryte, out var aetheryteSurface));
+        Assert.Equal(TranslationSurface.Interactables, aetheryteSurface);
+
+        // Players are ALWAYS skipped, and Companions stay skipped until MinionsAndPets InGameText lands.
+        Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.Pc, out _));
+        Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.Companion, out _));
+        Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.Retainer, out _));
+        Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.None, out _));
+        Assert.False(TargetHudTextPolicy.TryGetSurface((IGameObject?)null, out _));
+    }
+
+    [Fact]
+    public void TryResolveEntity_UsesIdFirstBySheet_RespectsIndependentShowEnglish_AndSkipsPlayerAndCompanion()
+    {
+        var store = CreateSampleNameStore();
+        var config = new Configuration { Enabled = true, NativeUiEnabled = false };
+        config.NameplateSettings.Mode = DisplayMode.InGameText;
+        config.NameplateSettings.ShowEnglish = false;
+        config.InteractableSettings.Mode = DisplayMode.InGameText;
+        config.InteractableSettings.ShowEnglish = true;
+
+        // BattleNpc uses NameId -> BNpcName (NOT BaseId!).
+        var battleNpc = CreateBattleNpc(baseId: 999, nameId: 42, name: "Striking Dummy");
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(battleNpc, config, store, out var battleCand));
+        Assert.Equal("木人", battleCand.ChineseName);
+        Assert.Equal("Striking Dummy", battleCand.EnglishName);
+        Assert.False(battleCand.ShowEnglish);
+
+        // EventNpc uses BaseId -> ENpcResident.
+        var eventNpc = CreateGameObject(ObjectKind.EventNpc, baseId: 7, name: "Y'shtola");
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(eventNpc, config, store, out var npcCand));
+        Assert.Equal("雅·修特拉", npcCand.ChineseName);
+        Assert.False(npcCand.ShowEnglish);
+
+        // EventObj / Treasure / Aetheryte use BaseId -> EObjName under Interactables (independent ShowEnglish).
+        var aetheryte = CreateGameObject(ObjectKind.Aetheryte, baseId: 2001, name: "Aetheryte");
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(aetheryte, config, store, out var aetheryteCand));
+        Assert.Equal("乙太之光", aetheryteCand.ChineseName);
+        Assert.True(aetheryteCand.ShowEnglish);
+
+        var treasure = CreateGameObject(ObjectKind.Treasure, baseId: 2002, name: "Treasure Coffer");
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(treasure, config, store, out var treasureCand));
+        Assert.Equal("寶箱", treasureCand.ChineseName);
+        Assert.True(treasureCand.ShowEnglish);
+
+        var eventObj = CreateGameObject(ObjectKind.EventObj, baseId: 2003, name: "Summoning Bell");
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(eventObj, config, store, out var bellCand));
+        Assert.Equal("傳喚鈴", bellCand.ChineseName);
+        Assert.True(bellCand.ShowEnglish);
+
+        // Player and Companion are ALWAYS skipped even if their name exists in the store!
+        var player = CreateGameObject(ObjectKind.Pc, baseId: 7, name: "Y'shtola");
+        Assert.False(TargetHudTextPolicy.TryResolveEntity(player, config, store, out _));
+
+        var companion = CreateGameObject(ObjectKind.Companion, baseId: 7, name: "Y'shtola");
+        Assert.False(TargetHudTextPolicy.TryResolveEntity(companion, config, store, out _));
+
+        // Independent surface disabling: turning off Interactables keeps Nameplates working and stops EObjName.
+        config.InteractableSettings.Mode = DisplayMode.Off;
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(battleNpc, config, store, out _));
+        Assert.False(TargetHudTextPolicy.TryResolveEntity(aetheryte, config, store, out _));
+
+        // Value-struct TargetHudEntity path and FormatHudName edge cases.
+        var entity = TargetHudEntity.FromGameObject(battleNpc);
+        Assert.NotNull(entity);
+        Assert.Null(TargetHudEntity.FromGameObject(player));
+        Assert.Null(TargetHudEntity.FromGameObject(companion));
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(entity.Value, config, store, out var fromEntity));
+        Assert.Equal("木人", fromEntity.ChineseName);
+
+        Assert.Equal("木人", TargetHudTextPolicy.FormatHudName("木人", "Striking Dummy", showEnglish: false));
+        Assert.Equal("木人 (Striking Dummy)", TargetHudTextPolicy.FormatHudName("木人", "Striking Dummy", showEnglish: true));
+        Assert.Equal("Alpha", TargetHudTextPolicy.FormatHudName("Alpha", "Alpha", showEnglish: true));
+        Assert.Equal("木人", TargetHudTextPolicy.FormatHudName("木人", " ", showEnglish: true));
+    }
+
+    [Theory]
+    [InlineData("Spriggan", "Spriggan", "", "Spriggan", "")]
+    [InlineData("Spriggan A", "Spriggan", "", "Spriggan", " A")]
+    [InlineData("Spriggan Z", "Spriggan", "", "Spriggan", " Z")]
+    [InlineData("Lv. 90 Spriggan", "Spriggan", "Lv. 90 ", "Spriggan", "")]
+    [InlineData("Lv90 Spriggan", "Spriggan", "Lv90 ", "Spriggan", "")]
+    [InlineData("Lv.90 Spriggan B", "Spriggan", "Lv.90 ", "Spriggan", " B")]
+    [InlineData("Lv 100 Striking Dummy", "Striking Dummy", "Lv 100 ", "Striking Dummy", "")]
+    [InlineData("[90] Striking Dummy", "Striking Dummy", "[90] ", "Striking Dummy", "")]
+    [InlineData("\uE0BE Lv. 90 Spriggan C", "Spriggan", "\uE0BE Lv. 90 ", "Spriggan", " C")]
+    [InlineData("Skywatcher", "skywatcher", "", "Skywatcher", "")]
+    public void TryMatchHudNodeText_PreservesValidPrefixesAndEnemyLetterSuffixes(
+        string nodeText,
+        string expectedEnglish,
+        string expectedPrefix,
+        string expectedMatched,
+        string expectedSuffix)
+    {
+        Assert.True(TargetHudTextPolicy.TryMatchHudNodeText(
+            nodeText,
+            expectedEnglish,
+            out var prefix,
+            out var matched,
+            out var suffix));
+        Assert.Equal(expectedPrefix, prefix);
+        Assert.Equal(expectedMatched, matched);
+        Assert.Equal(expectedSuffix, suffix);
+        Assert.Equal(nodeText, prefix + matched + suffix);
+    }
+
+    [Theory]
+    [InlineData("100%", "Spriggan")]
+    [InlineData("99.4%", "Spriggan")]
+    [InlineData("Fire IV", "Bahamut Prime")]
+    [InlineData("Bahamut Prime's Wrath", "Bahamut Prime")]
+    [InlineData("Spriggan AA", "Spriggan")]
+    [InlineData("Spriggan a", "Spriggan")]
+    [InlineData("SprigganA", "Spriggan")]
+    [InlineData("Lv90Spriggan", "Spriggan")]
+    [InlineData("Casting Spriggan", "Spriggan")]
+    [InlineData("Spriggan\nSecond Line", "Spriggan")]
+    [InlineData("Cloud Strife", "Spriggan")]
+    [InlineData("00:15", "Spriggan")]
+    public void TryMatchHudNodeText_RejectsUnrelatedHudNodesAndInvalidAffixes(
+        string nodeText,
+        string expectedEnglish)
+    {
+        Assert.False(TargetHudTextPolicy.TryMatchHudNodeText(nodeText, expectedEnglish, out _, out _, out _));
+    }
+
+    [Fact]
+    public void TryTranslateHudNodeText_FormatsAffixesAndPrefersExactNameOverSuffixMatch()
+    {
+        ReadOnlySpan<ResolvedHudCandidate> candidates =
+        [
+            new("Spriggan", "魔石精", ShowEnglish: false),
+            new("Bahamut Prime", "巴哈姆特至尊", ShowEnglish: true),
+            new("Alpha I", "阿爾法 I", ShowEnglish: false),
+        ];
+
+        Assert.True(TargetHudTextPolicy.TryTranslateHudNodeText("Lv. 90 Spriggan A", candidates, out var mobA));
+        Assert.Equal("Lv. 90 魔石精 A", mobA);
+
+        Assert.True(TargetHudTextPolicy.TryTranslateHudNodeText("Lv90 Bahamut Prime", candidates, out var boss));
+        Assert.Equal("Lv90 巴哈姆特至尊 (Bahamut Prime)", boss);
+
+        // Name naturally ending with a single uppercase letter ("Alpha I") keeps its full name and any duplicate letter.
+        Assert.True(TargetHudTextPolicy.TryTranslateHudNodeText("Alpha I", candidates, out var exactAlpha));
+        Assert.Equal("阿爾法 I", exactAlpha);
+
+        Assert.True(TargetHudTextPolicy.TryTranslateHudNodeText("Alpha I B", candidates, out var dupAlpha));
+        Assert.Equal("阿爾法 I B", dupAlpha);
+
+        // Unrelated HP% and castbars are never modified.
+        Assert.False(TargetHudTextPolicy.TryTranslateHudNodeText("84.2%", candidates, out _));
+        Assert.False(TargetHudTextPolicy.TryTranslateHudNodeText("Akh Morn", candidates, out _));
+    }
+
+    [Fact]
+    public void TargetInfo_AllocatedAtkNodes_TranslatesTargetAndTargetOfTarget_LeavingHpAndCastbarIntact()
+    {
+        var swapper = CreateSwapper();
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 420;
+
+        var targetNameNode = AllocTextNode("Lv. 90 Bahamut Prime", width: 220, height: 22, parent: root);
+        var hpPercentNode = AllocTextNode("84%", width: 60, height: 20, parent: root);
+        var castBarNode = AllocTextNode("Akh Morn", width: 180, height: 20, parent: root);
+        var totNameNode = AllocTextNode("Alphinaud", width: 160, height: 20, parent: root);
+
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)targetNameNode;
+        targetNameNode->AtkResNode.NextSiblingNode = (AtkResNode*)hpPercentNode;
+        hpPercentNode->AtkResNode.NextSiblingNode = (AtkResNode*)castBarNode;
+        castBarNode->AtkResNode.NextSiblingNode = (AtkResNode*)totNameNode;
+
+        ReadOnlySpan<ResolvedHudCandidate> candidates =
+        [
+            new("Bahamut Prime", "巴哈姆特至尊", ShowEnglish: false),
+            new("Alphinaud", "阿爾菲諾", ShowEnglish: false),
+        ];
+
+        var swapped = TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.TargetInfoAddon,
+            addon,
+            candidates);
+
+        Assert.True(swapped);
+        Assert.Equal("Lv. 90 巴哈姆特至尊", ReadNodeText(targetNameNode));
+        Assert.Equal("阿爾菲諾", ReadNodeText(totNameNode));
+        Assert.Equal("84%", ReadNodeText(hpPercentNode));
+        Assert.Equal("Akh Morn", ReadNodeText(castBarNode));
+
+        // FitColumnEllipsis enforces Ellipsis + OverflowHidden so HUD names never spill over HP%/castbars.
+        Assert.True((targetNameNode->TextFlags & TextFlags.Ellipsis) != 0);
+        Assert.True((targetNameNode->TextFlags & TextFlags.OverflowHidden) != 0);
+        Assert.True((totNameNode->TextFlags & TextFlags.Ellipsis) != 0);
+
+        // Steady PreDraw SyncForDraw does ZERO SetText and ZERO ResizeNode calls.
+        var setCallsBefore = _setTextCalls;
+        var resizeCallsBefore = _resizeCalls;
+        Assert.False(swapper.SyncForDraw(TargetHudTextPolicy.TargetInfoAddon, addon));
+        Assert.Equal(setCallsBefore, _setTextCalls);
+        Assert.Equal(resizeCallsBefore, _resizeCalls);
+
+        // If the game rewrites the target node back to English, SyncForDraw re-applies Chinese with ZERO ResizeNode calls.
+        WriteRawNodeText(targetNameNode, DrawNodeSwapper.ToNullTerminatedUtf8("Lv. 90 Bahamut Prime"));
+        Assert.False(swapper.SyncForDraw(TargetHudTextPolicy.TargetInfoAddon, addon));
+        Assert.Equal("Lv. 90 巴哈姆特至尊", ReadNodeText(targetNameNode));
+        Assert.Equal(resizeCallsBefore, _resizeCalls);
+    }
+
+    [Fact]
+    public void TargetInfoMainTarget_TargetSwitchAndPlayerTarget_RestoresPriorSwapCleanly()
+    {
+        var swapper = CreateSwapper();
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 320;
+        var nameNode = AllocTextNode("Striking Dummy", width: 220, height: 22, parent: root);
+        var originalFlags = nameNode->TextFlags;
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)nameNode;
+
+        // 1. Target BattleNpc -> translates.
+        ReadOnlySpan<ResolvedHudCandidate> npc1 = [new("Striking Dummy", "木人", ShowEnglish: false)];
+        Assert.True(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.TargetInfoMainTargetAddon,
+            addon,
+            npc1));
+        Assert.Equal("木人", ReadNodeText(nameNode));
+
+        // 2. Switch to another BattleNpc -> ClearAddon restores prior node, then translates new target.
+        swapper.ClearAddon(TargetHudTextPolicy.TargetInfoMainTargetAddon, addon);
+        Assert.Equal("Striking Dummy", ReadNodeText(nameNode));
+        Assert.Equal(originalFlags, nameNode->TextFlags);
+
+        WriteRawNodeText(nameNode, DrawNodeSwapper.ToNullTerminatedUtf8("Spriggan A"));
+        ReadOnlySpan<ResolvedHudCandidate> npc2 = [new("Spriggan", "魔石精", ShowEnglish: false)];
+        Assert.True(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.TargetInfoMainTargetAddon,
+            addon,
+            npc2));
+        Assert.Equal("魔石精 A", ReadNodeText(nameNode));
+
+        // 3. Switch to a Player target (game overwrote node with player name, candidates is empty).
+        WriteRawNodeText(nameNode, DrawNodeSwapper.ToNullTerminatedUtf8("Cloud Strife"));
+        swapper.ClearAddon(TargetHudTextPolicy.TargetInfoMainTargetAddon, addon);
+        Assert.False(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.TargetInfoMainTargetAddon,
+            addon,
+            ReadOnlySpan<ResolvedHudCandidate>.Empty));
+
+        // Player name stays untouched and original node flags/width are restored.
+        Assert.Equal("Cloud Strife", ReadNodeText(nameNode));
+        Assert.Equal(originalFlags, nameNode->TextFlags);
+        Assert.Equal((ushort)220, nameNode->Width);
+    }
+
+    [Fact]
+    public void TargetOfTargetAndFocusTarget_AllocatedAtkNodes_TranslateAndRestoreOnDisable()
+    {
+        var swapper = CreateSwapper();
+
+        // _TargetInfoTargetOfTarget: EventNpc with ShowEnglish=true.
+        var totAddon = Alloc<AtkUnitBase>();
+        var totRoot = Alloc<AtkResNode>();
+        totRoot->Width = 260;
+        var totNode = AllocTextNode("Y'shtola", width: 200, height: 20, parent: totRoot);
+        totAddon->RootNode = totRoot;
+        totRoot->ChildNode = (AtkResNode*)totNode;
+
+        ReadOnlySpan<ResolvedHudCandidate> totCands = [new("Y'shtola", "雅·修特拉", ShowEnglish: true)];
+        Assert.True(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.TargetInfoTargetOfTargetAddon,
+            totAddon,
+            totCands));
+        Assert.Equal("雅·修特拉 (Y'shtola)", ReadNodeText(totNode));
+
+        // _FocusTargetInfo: Interactable (Aetheryte) with ShowEnglish=true.
+        var focusAddon = Alloc<AtkUnitBase>();
+        var focusRoot = Alloc<AtkResNode>();
+        focusRoot->Width = 260;
+        var focusNode = AllocTextNode("Aetheryte", width: 200, height: 20, parent: focusRoot);
+        focusAddon->RootNode = focusRoot;
+        focusRoot->ChildNode = (AtkResNode*)focusNode;
+
+        ReadOnlySpan<ResolvedHudCandidate> focusCands = [new("Aetheryte", "乙太之光", ShowEnglish: true)];
+        Assert.True(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.FocusTargetInfoAddon,
+            focusAddon,
+            focusCands));
+        Assert.Equal("乙太之光 (Aetheryte)", ReadNodeText(focusNode));
+
+        // RestoreAll (disable/dispose) restores exact original English text on both addons.
+        swapper.RestoreAll();
+        Assert.Equal("Y'shtola", ReadNodeText(totNode));
+        Assert.Equal("Aetheryte", ReadNodeText(focusNode));
+    }
+
+    [Fact]
+    public void EnemyList_AllocatedAtkComponentRows_TranslatesVisibleEnemyNamesAndPreservesSuffixes()
+    {
+        var swapper = CreateSwapper();
+        var addon = Alloc<AddonEnemyList>();
+        addon->EnemyCount = 3;
+
+        var root = Alloc<AtkResNode>();
+        root->Width = 240;
+        addon->AtkUnitBase.RootNode = root;
+
+        var row0 = AllocComponentRow("Spriggan A", "Stone", rowWidth: 200, visible: true, out var row0Name, out var row0Cast);
+        var row1 = AllocComponentRow("Spriggan B", "", rowWidth: 200, visible: true, out var row1Name, out _);
+        var row2 = AllocComponentRow("Lv. 50 Puk", "Windburst", rowWidth: 200, visible: true, out var row2Name, out var row2Cast);
+        var hiddenRow = AllocComponentRow("Spriggan C", "", rowWidth: 200, visible: false, out var hiddenRowName, out _);
+
+        root->ChildNode = (AtkResNode*)row0;
+        row0->AtkResNode.NextSiblingNode = (AtkResNode*)row1;
+        row1->AtkResNode.NextSiblingNode = (AtkResNode*)row2;
+        row2->AtkResNode.NextSiblingNode = (AtkResNode*)hiddenRow;
+
+        ReadOnlySpan<ResolvedHudCandidate> enemies =
+        [
+            new("Spriggan", "魔石精", ShowEnglish: false),
+            new("Puk", "風精", ShowEnglish: false),
+        ];
+
+        Assert.True(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.EnemyListAddon,
+            &addon->AtkUnitBase,
+            enemies));
+
+        Assert.Equal("魔石精 A", ReadNodeText(row0Name));
+        Assert.Equal("Stone", ReadNodeText(row0Cast));
+        Assert.Equal("魔石精 B", ReadNodeText(row1Name));
+        Assert.Equal("Lv. 50 風精", ReadNodeText(row2Name));
+        Assert.Equal("Windburst", ReadNodeText(row2Cast));
+        // Invisible row is skipped.
+        Assert.Equal("Spriggan C", ReadNodeText(hiddenRowName));
+
+        // Enemy list enforces FitColumnEllipsis so names never overflow the fixed column.
+        Assert.True((row0Name->TextFlags & TextFlags.Ellipsis) != 0);
+        Assert.True((row0Name->TextFlags & TextFlags.OverflowHidden) != 0);
+
+        // Clean restore on hide/disable.
+        swapper.ClearAddon(TargetHudTextPolicy.EnemyListAddon, &addon->AtkUnitBase);
+        Assert.Equal("Spriggan A", ReadNodeText(row0Name));
+        Assert.Equal("Spriggan B", ReadNodeText(row1Name));
+        Assert.Equal("Lv. 50 Puk", ReadNodeText(row2Name));
+    }
+
+    private AtkComponentNode* AllocComponentRow(
+        string enemyName,
+        string castName,
+        ushort rowWidth,
+        bool visible,
+        out AtkTextNode* nameNode,
+        out AtkTextNode* castNode)
+    {
+        var compNode = Alloc<AtkComponentNode>();
+        compNode->AtkResNode.Type = (NodeType)1001;
+        compNode->AtkResNode.Width = rowWidth;
+        compNode->AtkResNode.Height = 24;
+        if (visible)
+            compNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+
+        var comp = Alloc<AtkComponentBase>();
+        compNode->Component = comp;
+
+        nameNode = AllocTextNode(enemyName, width: 150, height: 20, parent: (AtkResNode*)compNode, visible: visible);
+        castNode = AllocTextNode(castName, width: 120, height: 18, parent: (AtkResNode*)compNode, visible: visible);
+
+        var nodeList = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(sizeof(AtkResNode*) * 2));
+        _allocations.Add((nint)nodeList);
+        nodeList[0] = (AtkResNode*)nameNode;
+        nodeList[1] = (AtkResNode*)castNode;
+
+        comp->UldManager.NodeList = nodeList;
+        comp->UldManager.NodeListCount = 2;
+
+        return compNode;
+    }
+
+    private DrawNodeSwapper CreateSwapper()
+    {
+        var ops = new DrawNodeOperations(
+            (node, utf8) =>
+            {
+                _setTextCalls++;
+                WriteRawNodeText(node, utf8);
+            },
+            node => _resizeCalls++,
+            (AtkTextNode* node, out ushort width, out ushort height) =>
+            {
+                var text = ReadNodeText(node);
+                width = (ushort)Math.Clamp(text.Length * 8, 16, 400);
+                height = Math.Max(node->Height, (ushort)18);
+            },
+            (_, text) => ((ushort)Math.Clamp(text.Length * 8, 8, 400), (ushort)18));
+        return new DrawNodeSwapper(ops);
+    }
+
+    private AtkTextNode* AllocTextNode(
+        string initialText,
+        ushort width,
+        ushort height,
+        AtkResNode* parent = null,
+        bool visible = true,
+        TextFlags flags = TextFlags.None)
+    {
+        var node = Alloc<AtkTextNode>();
+        node->AtkResNode.Type = NodeType.Text;
+        node->AtkResNode.NodeFlags = visible ? NodeFlags.Visible : (NodeFlags)0;
+        node->AtkResNode.ParentNode = parent;
+        node->Width = width;
+        node->Height = height;
+        node->FontSize = 14;
+        node->LineSpacing = 16;
+        node->TextFlags = flags;
+        WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(initialText));
+        return node;
+    }
+
+    private void WriteRawNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    {
+        var copy = new byte[utf8NullTerminated.Length];
+        Buffer.BlockCopy(utf8NullTerminated, 0, copy, 0, utf8NullTerminated.Length);
+        var ptr = (byte*)NativeMemory.Alloc((nuint)copy.Length);
+        _allocations.Add((nint)ptr);
+        Marshal.Copy(copy, 0, (nint)ptr, copy.Length);
+
+        node->NodeText.StringPtr = ptr;
+        node->NodeText.BufSize = copy.Length;
+        node->NodeText.BufUsed = copy.Length;
+        node->NodeText.StringLength = copy.Length - 1;
+        node->NodeText.IsEmpty = copy.Length <= 1;
+        _nodeBuffers[(nint)node] = copy;
+    }
+
+    private static string ReadNodeText(AtkTextNode* node)
+        => Encoding.UTF8.GetString(node->NodeText.AsSpan());
+
+    private T* Alloc<T>() where T : unmanaged
+    {
+        var ptr = (T*)NativeMemory.AllocZeroed((nuint)sizeof(T));
+        _allocations.Add((nint)ptr);
+        return ptr;
+    }
+
+    private static TranslationStore CreateSampleNameStore()
+    {
+        var bnpc = new FakeSheetDescriptor("BNpcName", "Singular", true,
+            new Dictionary<uint, string[]>
+            {
+                [42] = ["Striking Dummy"],
+                [43] = ["Spriggan"],
+            });
+        var enpc = new FakeSheetDescriptor("ENpcResident", "Singular", true,
+            new Dictionary<uint, string[]>
+            {
+                [7] = ["Y'shtola"],
+            });
+        var eobj = new FakeSheetDescriptor("EObjName", "Singular", true,
+            new Dictionary<uint, string[]>
+            {
+                [2001] = ["Aetheryte"],
+                [2002] = ["Treasure Coffer"],
+                [2003] = ["Summoning Bell"],
+            });
+
+        var json = JsonSerializer.Serialize(new
+        {
+            FormatVersion = 1,
+            Language = "TC",
+            GeneratedAt = "test",
+            GameVersion = "test",
+            Sheets = new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>
+            {
+                ["BNpcName"] = new()
+                {
+                    ["42"] = new() { ["Singular"] = ["木人"] },
+                    ["43"] = new() { ["Singular"] = ["魔石精"] },
+                },
+                ["ENpcResident"] = new()
+                {
+                    ["7"] = new() { ["Singular"] = ["雅·修特拉"] },
+                },
+                ["EObjName"] = new()
+                {
+                    ["2001"] = new() { ["Singular"] = ["乙太之光"] },
+                    ["2002"] = new() { ["Singular"] = ["寶箱"] },
+                    ["2003"] = new() { ["Singular"] = ["傳喚鈴"] },
+                },
+            },
+        });
+
+        using var stream = new MemoryStream();
+        using (var gzip = new GZipStream(stream, CompressionMode.Compress, leaveOpen: true))
+        using (var writer = new StreamWriter(gzip, new UTF8Encoding(false)))
+            writer.Write(json);
+        stream.Position = 0;
+
+        var store = TranslationStore.Load(
+            [bnpc, enpc, eobj],
+            ChineseVariant.Traditional,
+            false,
+            _ => stream,
+            new FakePluginLog());
+        Assert.NotNull(store);
+        return store;
+    }
+
+    private static IGameObject CreateGameObject(ObjectKind kind, uint baseId, string name)
+    {
+        var proxy = DispatchProxy.Create<IGameObject, TargetGameObjectProxy>();
+        var handler = (TargetGameObjectProxy)(object)proxy;
+        handler.ObjectKind = kind;
+        handler.BaseId = baseId;
+        handler.Name = new SeStringBuilder().AddText(name).Build();
+        return proxy;
+    }
+
+    private static IBattleNpc CreateBattleNpc(uint baseId, uint nameId, string name)
+    {
+        var proxy = DispatchProxy.Create<IBattleNpc, TargetGameObjectProxy>();
+        var handler = (TargetGameObjectProxy)(object)proxy;
+        handler.ObjectKind = ObjectKind.BattleNpc;
+        handler.BaseId = baseId;
+        handler.NameId = nameId;
+        handler.Name = new SeStringBuilder().AddText(name).Build();
+        return proxy;
+    }
+
+    public class TargetGameObjectProxy : DispatchProxy
+    {
+        public ObjectKind ObjectKind { get; set; }
+        public uint BaseId { get; set; }
+        public uint NameId { get; set; }
+        public SeString Name { get; set; } = SeString.Empty;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            => targetMethod?.Name switch
+            {
+                "get_ObjectKind" => ObjectKind,
+                "get_BaseId" => BaseId,
+                "get_NameId" => NameId,
+                "get_Name" => Name,
+                _ => throw new NotImplementedException(targetMethod?.Name),
+            };
+    }
+}
+
+[Collection("NativeUiRuntime")]
+public sealed class TargetHudGatingTests : IDisposable
+{
+    private readonly bool _wasServing = NativeUiRuntime.Serving;
+
+    public void Dispose()
+    {
+        NativeUiRuntime.Serving = _wasServing;
+        NativeUiRuntime.SetServed(null);
+    }
+
+    [Fact]
+    public void SurfaceGating_GatesNamesAndInteractablesIndependently_AndYieldsWhenNativePageClaims()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        config.NameplateSettings.Mode = DisplayMode.InGameText;
+        config.InteractableSettings.Mode = DisplayMode.Off;
+
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.True(TargetHudTextPolicy.IsNameplatesInGameText(config));
+        Assert.False(TargetHudTextPolicy.IsInteractablesInGameText(config));
+        Assert.True(TargetHudTextPolicy.IsAnyHudTargetInGameText(config));
+        Assert.True(TargetHudTextPolicy.IsEntityEnabled(config, ObjectKind.BattleNpc));
+        Assert.False(TargetHudTextPolicy.IsEntityEnabled(config, ObjectKind.Aetheryte));
+
+        // Names claimed by NativePage -> Nameplates yields while Interactables stays active.
+        config.NameplateSettings.Mode = DisplayMode.NativePage;
+        config.InteractableSettings.Mode = DisplayMode.InGameText;
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Names]);
+        Assert.False(TargetHudTextPolicy.IsNameplatesInGameText(config));
+        Assert.True(TargetHudTextPolicy.IsInteractablesInGameText(config));
+        Assert.False(TargetHudTextPolicy.IsEntityEnabled(config, ObjectKind.EventNpc));
+        Assert.True(TargetHudTextPolicy.IsEntityEnabled(config, ObjectKind.EventObj));
+
+        // Interactables claimed by NativePage -> Interactables yields while Nameplates stays active.
+        config.NameplateSettings.Mode = DisplayMode.InGameText;
+        config.InteractableSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.SetServed([NativeComponent.Interactables]);
+        Assert.True(TargetHudTextPolicy.IsNameplatesInGameText(config));
+        Assert.False(TargetHudTextPolicy.IsInteractablesInGameText(config));
+
+        // PageAllSheets while serving claims both -> both yield.
+        config.PageAllSheets = true;
+        NativeUiRuntime.SetServed([NativeComponent.Names, NativeComponent.Interactables]);
+        Assert.False(TargetHudTextPolicy.IsNameplatesInGameText(config));
+        Assert.False(TargetHudTextPolicy.IsInteractablesInGameText(config));
+        Assert.False(TargetHudTextPolicy.IsAnyHudTargetInGameText(config));
+
+        // Master switch off disables both.
+        config.PageAllSheets = false;
+        config.NameplateSettings.Mode = DisplayMode.InGameText;
+        config.InteractableSettings.Mode = DisplayMode.InGameText;
+        config.Enabled = false;
+        Assert.False(TargetHudTextPolicy.IsAnyHudTargetInGameText(config));
+    }
+}
