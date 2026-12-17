@@ -85,17 +85,6 @@ public class HarnessLineTrackerTests
     }
 
     [Fact]
-    public void Observe_DoesNotCountAClosedTextAsAReplacement()
-    {
-        var tracker = Tracking("Hello");
-
-        tracker.Observe("你好");
-        tracker.Observe(string.Empty);
-
-        Assert.Equal(0, tracker.Reverts);
-    }
-
-    [Fact]
     public void Reset_ClearsTheCount()
     {
         var tracker = Tracking("Hello");

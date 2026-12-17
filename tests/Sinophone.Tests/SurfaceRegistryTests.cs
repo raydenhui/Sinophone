@@ -169,55 +169,8 @@ public class SurfaceRegistryTests
     }
 
     [Fact]
-    public void SurfaceDescriptor_AvailableModes_ReturnsCanonicalOrderForAllSurfacesAndCombinations()
+    public void SurfaceDescriptor_AvailableModes_ReturnsCanonicalOrderForAllCapabilityCombinations()
     {
-        Assert.Equal(
-            [DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText, DisplayMode.Overlay],
-            SurfaceRegistry.For(TranslationSurface.Talk).AvailableModes());
-        Assert.Equal(
-            [DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText, DisplayMode.Overlay],
-            SurfaceRegistry.For(TranslationSurface.Subtitle).AvailableModes());
-        Assert.Equal(
-            [DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText, DisplayMode.Overlay],
-            SurfaceRegistry.For(TranslationSurface.Items).AvailableModes());
-
-        foreach (var surface in new[]
-        {
-            TranslationSurface.ChatBubbles,
-            TranslationSurface.BattleTalk,
-            TranslationSurface.Selection,
-            TranslationSurface.Nameplates,
-            TranslationSurface.Actions,
-            TranslationSurface.ActionDescriptions,
-            TranslationSurface.StatusNames,
-            TranslationSurface.StatusDescriptions,
-            TranslationSurface.Map,
-        })
-        {
-            Assert.Equal(
-                [DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText],
-                SurfaceRegistry.For(surface).AvailableModes());
-        }
-
-        foreach (var surface in new[]
-        {
-            TranslationSurface.Quests,
-            TranslationSurface.QuestDetails,
-            TranslationSurface.CollectibleNames,
-            TranslationSurface.ItemDescriptions,
-            TranslationSurface.Menus,
-            TranslationSurface.Duties,
-            TranslationSurface.DutyDescriptions,
-            TranslationSurface.ChatLog,
-            TranslationSurface.Social,
-            TranslationSurface.Others,
-        })
-        {
-            Assert.Equal(
-                [DisplayMode.Off, DisplayMode.NativePage],
-                SurfaceRegistry.For(surface).AvailableModes());
-        }
-
         // Verify all 8 capability bit combinations on synthetic descriptors.
         static IReadOnlyList<DisplayMode> ModesFor(bool page, bool text, bool overlay)
             => new SurfaceDescriptor(

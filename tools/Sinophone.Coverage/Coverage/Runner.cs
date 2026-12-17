@@ -475,7 +475,7 @@ internal sealed class Runner
     /// reader which of these the game can still resolve at run time: a speaker it names, or the
     /// cutscene the line belongs to.
     /// </summary>
-    private static string Classify(Dictionary<string, List<ScriptCandidate>> groups, string english)
+    internal static string Classify(Dictionary<string, List<ScriptCandidate>> groups, string english)
     {
         if (!groups.TryGetValue(MacroNormalizer.NormalizeKey(english), out var candidates))
             return "not indexed";

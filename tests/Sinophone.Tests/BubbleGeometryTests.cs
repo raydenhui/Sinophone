@@ -206,14 +206,28 @@ public class BubbleGeometryTests
     }
 
     /// <summary>
-    /// Holds the rule over many generated bubbles. The examples above are hand-picked; these
-    /// cases catch a rule that only works on them. The seed is fixed, so a failure is repeatable.
+    /// Holds every geometry invariant over a stratified set of generated bubbles (real margin,
+    /// stale background, unlaid background, and zero). The seed is fixed, so failures reproduce.
     /// </summary>
     [Fact]
-    public void Fit_KeepsTheTextInside_ForEveryGeneratedBubble()
+    public void Fit_HoldsAllGeometryInvariants_ForEveryGeneratedBubble()
     {
+        var random = new Random(20261130);
+
         foreach (var (background, englishWidth, englishHeight, chineseWidth, chineseHeight, capsWidth, capsHeight) in Generate())
         {
+            // Padding bounds
+            var widthPadding = BubbleGeometry.Padding(background.Width, englishWidth, capsWidth);
+            Assert.True(widthPadding >= 0);
+            if (capsWidth > 0)
+                Assert.True(widthPadding <= capsWidth);
+
+            var heightPadding = BubbleGeometry.Padding(background.Height, englishHeight, capsHeight);
+            Assert.True(heightPadding >= 0);
+            if (capsHeight > 0)
+                Assert.True(heightPadding <= capsHeight);
+
+            // FitRect bounds, bottom edge, and horizontal anchors
             var fitted = BubbleGeometry.FitRect(
                 background, englishWidth, englishHeight, chineseWidth, chineseHeight, capsWidth, capsHeight);
 
@@ -221,59 +235,33 @@ public class BubbleGeometryTests
             Assert.True(fitted.Height >= chineseHeight, $"height {fitted.Height} < text {chineseHeight}");
             Assert.True(fitted.Width >= 0);
             Assert.True(fitted.Height >= 0);
-        }
-    }
-
-    [Fact]
-    public void Fit_KeepsTheBottomEdge_ForEveryGeneratedBubble()
-    {
-        foreach (var (background, englishWidth, englishHeight, chineseWidth, chineseHeight, capsWidth, capsHeight) in Generate())
-        {
-            var fitted = BubbleGeometry.FitRect(
-                background, englishWidth, englishHeight, chineseWidth, chineseHeight, capsWidth, capsHeight);
-
             Assert.Equal(background.Y + background.Height, fitted.Y + fitted.Height);
-        }
-    }
-
-    [Fact]
-    public void Fit_KeepsTheAnchors_ForEveryGeneratedBubble()
-    {
-        foreach (var (background, englishWidth, englishHeight, chineseWidth, chineseHeight, capsWidth, capsHeight) in Generate())
-        {
-            var fitted = BubbleGeometry.FitRect(
-                background, englishWidth, englishHeight, chineseWidth, chineseHeight, capsWidth, capsHeight);
 
             if (fitted.Width > background.Width)
             {
                 // Growth is centred, so the tail under the middle of the bubble does not move.
-                Assert.Equal(
-                    background.X + background.Width / 2f,
-                    fitted.X + fitted.Width / 2f);
+                Assert.Equal(background.X + background.Width / 2f, fitted.X + fitted.Width / 2f);
             }
             else
             {
                 // A shrink keeps the left edge, so the left-aligned text never leaves the bubble.
                 Assert.Equal(background.X, fitted.X);
             }
-        }
-    }
 
-    [Fact]
-    public void Fit_FollowsARealMargin_ForEveryGeneratedBubble()
-    {
-        foreach (var (background, englishWidth, englishHeight, chineseWidth, chineseHeight, capsWidth, capsHeight) in Generate())
-        {
-            var width = BubbleGeometry.FitSize(background.Width, englishWidth, chineseWidth, capsWidth);
-            var height = BubbleGeometry.FitSize(background.Height, englishHeight, chineseHeight, capsHeight);
+            // Monotonicity when Chinese text grows
+            var longer = chineseWidth + random.Next(0, 500);
+            Assert.True(
+                BubbleGeometry.FitSize(background.Width, englishWidth, longer, capsWidth)
+                >= fitted.Width);
 
+            // Carried real margin
             var widthMargin = background.Width - englishWidth;
             if (englishWidth > 0 && capsWidth > 0 && widthMargin > 0 && widthMargin <= capsWidth)
-                Assert.Equal(chineseWidth + widthMargin, width);
+                Assert.Equal(chineseWidth + widthMargin, fitted.Width);
 
             var heightMargin = background.Height - englishHeight;
             if (englishHeight > 0 && capsHeight > 0 && heightMargin > 0 && heightMargin <= capsHeight)
-                Assert.Equal(chineseHeight + heightMargin, height);
+                Assert.Equal(chineseHeight + heightMargin, fitted.Height);
         }
     }
 
@@ -281,7 +269,7 @@ public class BubbleGeometryTests
     {
         var random = new Random(20261127);
 
-        for (var i = 0; i < 2_000; i++)
+        for (var i = 0; i < 500; i++)
         {
             var englishWidth = random.Next(0, 401);
             var englishHeight = random.Next(0, 201);

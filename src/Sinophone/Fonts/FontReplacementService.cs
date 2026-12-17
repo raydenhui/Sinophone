@@ -132,6 +132,29 @@ public sealed unsafe class FontReplacementService : IDisposable
         _legacyStagingDirectory = Path.Combine(pluginInterface.GetPluginConfigDirectory(), FontDirectoryName);
     }
 
+    internal FontReplacementService(
+        Configuration configuration,
+        string pluginConfigDirectory,
+        IPluginLog log)
+    {
+        _configuration = configuration;
+        _pluginInterface = null!;
+        _interop = null!;
+        _sigScanner = null!;
+        _clientState = null!;
+        _framework = null!;
+        _log = new PluginLog(log, configuration, LogCategory.NativeText);
+        _packs = new FontPackStore(pluginConfigDirectory);
+        _legacyStagingDirectory = Path.Combine(pluginConfigDirectory, FontDirectoryName);
+    }
+
+    internal void MarkPackAppliedForTests(string packId, IReadOnlyDictionary<string, string> localPaths)
+    {
+        _registry.Activate(packId, localPaths);
+        _activePackId = packId;
+        _appliedPackId = packId;
+    }
+
     /// <summary>What the settings show. Kept short so it fits beside the pack list.</summary>
     public string Status { get; private set; } = "The built-in font replacement is off.";
 

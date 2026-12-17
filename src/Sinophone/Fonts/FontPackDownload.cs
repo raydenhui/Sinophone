@@ -22,8 +22,15 @@ public static class FontPackDownload
     /// <summary>The unified Source Han Sans TC font pack covering Traditional and Simplified Chinese.</summary>
     public const string PackUrl = ReleaseBase + "/SinophoneCJK.zip";
 
-    public static async Task<FontPackImport> DownloadAndImportAsync(
+    public static Task<FontPackImport> DownloadAndImportAsync(
         FontPackStore packs,
+        Action<float>? progress = null,
+        CancellationToken cancellationToken = default)
+        => DownloadAndImportAsync(packs, Http, progress, cancellationToken);
+
+    internal static async Task<FontPackImport> DownloadAndImportAsync(
+        FontPackStore packs,
+        HttpClient client,
         Action<float>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -33,7 +40,7 @@ public static class FontPackDownload
         {
             Directory.CreateDirectory(work);
             var zipPath = Path.Combine(work, "pack.zip");
-            await DownloadAsync(PackUrl, zipPath, progress, cancellationToken).ConfigureAwait(false);
+            await DownloadAsync(client, PackUrl, zipPath, progress, cancellationToken).ConfigureAwait(false);
 
             string? ttmpPath = null;
             string? licensePath = null;
@@ -92,12 +99,13 @@ public static class FontPackDownload
     }
 
     private static async Task DownloadAsync(
+        HttpClient client,
         string url,
         string destination,
         Action<float>? progress,
         CancellationToken cancellationToken)
     {
-        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 

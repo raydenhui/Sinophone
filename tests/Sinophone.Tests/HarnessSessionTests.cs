@@ -1,3 +1,7 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using Sinophone.Data;
 using Sinophone.Diagnostics;
 
 namespace Sinophone.Tests;
@@ -259,5 +263,107 @@ public class HarnessSessionTests
         var restarted = session.Start([Case("b")], new FakeHarnessDriver().Repeating(Translated), "Traditional", null);
 
         Assert.True(restarted);
+    }
+
+    [Fact]
+    public void Tick_CatchesDriverException_LogsWarningAndCancelsRun()
+    {
+        var warnings = new List<(Exception Ex, string Message)>();
+        var session = new HarnessSession(
+            () => null,
+            static () => string.Empty,
+            logWarning: (ex, msg) => warnings.Add((ex, msg)));
+
+        session.Start([Case("a")], new ThrowingDriver(), "Traditional", null);
+        session.Tick();
+
+        Assert.False(session.IsRunning);
+        Assert.NotNull(session.LastReport);
+        Assert.Single(warnings);
+        Assert.IsType<InvalidOperationException>(warnings[0].Ex);
+        Assert.Contains(session.LastReport!.Results, r => r.Detail?.Contains("error", StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    [Fact]
+    public void BuildCases_InvalidatesCache_WhenTranslationStoreInstanceChanges()
+    {
+        TranslationStore? current = BuildStore("First line.", "第一句。");
+        var session = new HarnessSession(() => current, static () => string.Empty);
+
+        var firstCases = session.BuildCases(HarnessSurface.Talk, 10, fromStore: true);
+        Assert.Single(firstCases);
+        Assert.Equal("First line.", firstCases[0].English);
+        Assert.Same(firstCases, session.BuildCases(HarnessSurface.Talk, 10, fromStore: true));
+
+        current = BuildStore("Second line.", "第二句。");
+        var secondCases = session.BuildCases(HarnessSurface.Talk, 10, fromStore: true);
+        Assert.NotSame(firstCases, secondCases);
+        Assert.Single(secondCases);
+        Assert.Equal("Second line.", secondCases[0].English);
+    }
+
+    [Fact]
+    public void SaveReport_LogsWarningAndReturnsNull_WhenDirectoryIsUnwritable()
+    {
+        var tempFile = Path.Combine(Path.GetTempPath(), "sinophone-harness-blocker-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(tempFile, "blocker");
+        try
+        {
+            var warnings = new List<string>();
+            var session = new HarnessSession(
+                () => null,
+                () => Path.Combine(tempFile, "nested"),
+                logWarning: (_, msg) => warnings.Add(msg));
+
+            var path = session.SaveReport(new HarnessReport());
+
+            Assert.Null(path);
+            Assert.Single(warnings);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    private static TranslationStore BuildStore(string english, string chinese)
+    {
+        var descriptor = new FakeSheetDescriptor(
+            "DefaultTalk",
+            "Text[0]",
+            false,
+            new Dictionary<uint, string[]> { [1] = [english] });
+        var json = JsonSerializer.Serialize(new
+        {
+            FormatVersion = 1,
+            Language = "TC",
+            GeneratedAt = "test",
+            GameVersion = "test",
+            Sheets = new Dictionary<string, object>
+            {
+                ["DefaultTalk"] = new Dictionary<string, object>
+                {
+                    ["1"] = new Dictionary<string, string[]> { ["Text[0]"] = [chinese] },
+                },
+            },
+            Scripts = new Dictionary<string, ScriptEntry>(),
+        });
+        var stream = new MemoryStream();
+        using (var gzip = new GZipStream(stream, CompressionMode.Compress, leaveOpen: true))
+        using (var writer = new StreamWriter(gzip, new UTF8Encoding(false)))
+            writer.Write(json);
+        stream.Position = 0;
+
+        return TranslationStore.Load([descriptor], ChineseVariant.Traditional, false, _ => stream, new FakePluginLog())!;
+    }
+
+    private sealed class ThrowingDriver : IHarnessDriver
+    {
+        public bool Begin(HarnessCase harnessCase, out string reason)
+            => throw new InvalidOperationException("driver boom");
+        public HarnessMeasurement Measure(HarnessCase harnessCase) => new();
+        public void End(HarnessCase harnessCase) { }
+        public void Finish() { }
     }
 }

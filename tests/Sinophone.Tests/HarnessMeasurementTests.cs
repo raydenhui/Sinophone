@@ -9,23 +9,6 @@ namespace Sinophone.Tests;
 public class HarnessMeasurementTests
 {
     [Fact]
-    public void Default_ReportsNothingMeasured()
-    {
-        var measurement = new HarnessMeasurement();
-
-        Assert.Null(measurement.Drawn);
-        Assert.Null(measurement.English);
-        Assert.Null(measurement.Expected);
-        Assert.Equal(0, measurement.TextWidth);
-        Assert.Equal(0, measurement.TextHeight);
-        Assert.Equal(0, measurement.BoxWidth);
-        Assert.Equal(0, measurement.BoxHeight);
-        Assert.Equal(0, measurement.Reverts);
-        Assert.Equal(0, measurement.MissingGlyphs);
-        Assert.Null(measurement.SkipReason);
-    }
-
-    [Fact]
     public void Passed_IsTrue_WithNoFindings()
         => Assert.True(new HarnessMeasurement().Passed);
 

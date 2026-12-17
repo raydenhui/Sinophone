@@ -185,6 +185,108 @@ public class FailureRecorderTests
         Assert.Null(recorder.Begin("talk", "test", "Hello."));
     }
 
+    [Fact]
+    public void Begin_ReturnsNullForBlankSubject()
+    {
+        using var folder = new TempFolder();
+        using var recorder = new FailureRecorder(folder.Path, Build());
+
+        Assert.Null(recorder.Begin("talk", "test", null));
+        Assert.Null(recorder.Begin("talk", "test", ""));
+        Assert.Null(recorder.Begin("talk", "test", "   "));
+    }
+
+    [Fact]
+    public void MissLevel_KeepsMissAndError_DropsOthersAndAllowsRetryOnSameSubject()
+    {
+        using var folder = new TempFolder();
+        using var recorder = new FailureRecorder(folder.Path, Build(), FailureLevel.Miss);
+
+        // Fallback, Partial, and Hit are dropped and removed from _seen.
+        var fallback = recorder.Begin("talk", "test", "Line A");
+        fallback!.Finish(FailureOutcome.Fallback);
+        var partial = recorder.Begin("talk", "test", "Line B");
+        partial!.Finish(FailureOutcome.Partial);
+        var hit = recorder.Begin("talk", "test", "Line C");
+        hit!.Finish(FailureOutcome.Hit);
+
+        // Because "Line A" was dropped, a subsequent Miss on "Line A" must be recorded.
+        var miss = recorder.Begin("talk", "test", "Line A");
+        Assert.NotNull(miss);
+        miss!.Finish(FailureOutcome.Miss, "no-match");
+
+        var error = recorder.Begin("item", "test", "Line E");
+        error!.Finish(FailureOutcome.Error, "io-error");
+
+        recorder.Flush();
+
+        var caseFiles = Directory.GetFiles(Path.Combine(recorder.SessionDirectory, "cases"), "*.json");
+        Assert.Equal(2, caseFiles.Length);
+
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(recorder.SessionDirectory, "summary.json")));
+        var root = summary.RootElement;
+        Assert.Equal(2, root.GetProperty("cases").GetInt32());
+        Assert.Equal(2, root.GetProperty("repeats").GetInt32());
+        Assert.Equal(1, root.GetProperty("bySurface").GetProperty("talk").GetInt32());
+        Assert.Equal(1, root.GetProperty("bySurface").GetProperty("item").GetInt32());
+        Assert.Equal(1, root.GetProperty("byOutcome").GetProperty("Miss").GetInt32());
+        Assert.Equal(1, root.GetProperty("byOutcome").GetProperty("Error").GetInt32());
+        Assert.Equal(1, root.GetProperty("byReason").GetProperty("no-match").GetInt32());
+        Assert.Equal(1, root.GetProperty("byReason").GetProperty("io-error").GetInt32());
+    }
+
+    [Fact]
+    public void Trace_TruncatesInputDataMarksStep64AndIgnoresPostFinishCalls()
+    {
+        using var folder = new TempFolder();
+        using var recorder = new FailureRecorder(folder.Path, Build());
+
+        var trace = recorder.Begin("talk", "test", "Short");
+        Assert.NotNull(trace);
+
+        trace!.Input("extra", new string('x', FailureText.MaxLength + 100));
+        trace.Data("payload", new string('y', FailureText.MaxLength + 100));
+        for (var i = 0; i < 70; i++)
+            trace.Step("s", i.ToString());
+
+        trace.Finish(FailureOutcome.Miss, "first-reason");
+
+        // Post-finish calls must be ignored.
+        trace.Step("after", "ignored");
+        trace.Finish(FailureOutcome.Error, "second-reason");
+
+        Assert.Equal(FailureOutcome.Miss, trace.Case.Outcome);
+        Assert.Equal("first-reason", trace.Case.Reason);
+        Assert.Equal(FailureText.MaxLength + 1, trace.Case.Input["extra"]!.Length);
+        Assert.Equal(FailureText.MaxLength + 1, trace.Case.Data["payload"]!.Length);
+        Assert.Equal(65, trace.Case.Steps.Count);
+        Assert.Equal("truncated", trace.Case.Steps[64].Result);
+    }
+
+    [Fact]
+    public void Flush_WriteFailure_DisablesRecorderAndWarnsOnce()
+    {
+        using var folder = new TempFolder();
+        var warnings = new List<string>();
+        using var recorder = new FailureRecorder(folder.Path, Build(), warning: warnings.Add);
+
+        var trace = recorder.Begin("talk", "test", "Will fail flush");
+        trace!.Finish(FailureOutcome.Miss);
+
+        // Replace the cases directory with a regular file so Directory.CreateDirectory/WriteCase fails.
+        var casesPath = Path.Combine(recorder.SessionDirectory, "cases");
+        Directory.Delete(casesPath, recursive: true);
+        File.WriteAllText(casesPath, "blocker");
+
+        recorder.Flush();
+        recorder.Flush();
+
+        Assert.False(recorder.Enabled);
+        Assert.Single(warnings);
+        Assert.Contains("file write failed", warnings[0]);
+        Assert.Null(recorder.Begin("talk", "test", "After failure"));
+    }
+
     private sealed class TempFolder : IDisposable
     {
         public string Path { get; } =

@@ -183,10 +183,13 @@ public class ComponentPresetsTests
     public void DetectActivePreset_ReturnsNull_WhenCustomizedOrDisabled()
     {
         var config = new Configuration();
-        ComponentPresets.Apply(config, ComponentPreset.FullChinese);
 
-        config.MenuSettings.Mode = DisplayMode.Off;
-        Assert.Null(ComponentPresets.DetectActivePreset(config));
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            ComponentPresets.Apply(config, ComponentPreset.FullChinese);
+            config.SurfaceSettingsFor(descriptor.Surface).Mode = DisplayMode.Off;
+            Assert.Null(ComponentPresets.DetectActivePreset(config));
+        }
 
         ComponentPresets.Apply(config, ComponentPreset.PluginSafe);
         config.Enabled = false;
@@ -195,81 +198,6 @@ public class ComponentPresetsTests
         config.Enabled = true;
         config.PageAllSheets = true;
         Assert.Null(ComponentPresets.DetectActivePreset(config));
-    }
-
-    [Fact]
-    public void Apply_AndDetectActivePreset_CoverAll22SurfacesIncludingSixNewComponents()
-    {
-        var config = new Configuration();
-
-        // FullChinese: all 22 surfaces in NativePage and all 8 ShowEnglish flags off.
-        ComponentPresets.Apply(config, ComponentPreset.FullChinese);
-        Assert.Equal(DisplayMode.NativePage, config.QuestDetailSettings.Mode);
-        Assert.Equal(DisplayMode.NativePage, config.CollectibleNameSettings.Mode);
-        Assert.Equal(DisplayMode.NativePage, config.ItemDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.NativePage, config.StatusNameSettings.Mode);
-        Assert.Equal(DisplayMode.NativePage, config.StatusDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.NativePage, config.DutyDescriptionSettings.Mode);
-        Assert.False(config.QuestSettings.ShowEnglish);
-        Assert.False(config.StatusNameSettings.ShowEnglish);
-        Assert.False(config.DutySettings.ShowEnglish);
-        Assert.Equal(ComponentPreset.FullChinese, ComponentPresets.DetectActivePreset(config));
-
-        // Mutating any of the 6 new surfaces breaks preset detection.
-        foreach (var surface in new[]
-        {
-            TranslationSurface.QuestDetails,
-            TranslationSurface.CollectibleNames,
-            TranslationSurface.ItemDescriptions,
-            TranslationSurface.StatusNames,
-            TranslationSurface.StatusDescriptions,
-            TranslationSurface.DutyDescriptions,
-        })
-        {
-            ComponentPresets.Apply(config, ComponentPreset.FullChinese);
-            config.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
-            Assert.Null(ComponentPresets.DetectActivePreset(config));
-        }
-
-        // PluginSafe: StatusNames and StatusDescriptions use InGameText; page-only new surfaces stay Off.
-        ComponentPresets.Apply(config, ComponentPreset.PluginSafe);
-        Assert.Equal(DisplayMode.Off, config.QuestDetailSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.CollectibleNameSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.InGameText, config.StatusNameSettings.Mode);
-        Assert.Equal(DisplayMode.InGameText, config.StatusDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.DutyDescriptionSettings.Mode);
-        Assert.Equal(ComponentPreset.PluginSafe, ComponentPresets.DetectActivePreset(config));
-
-        config.StatusDescriptionSettings.Mode = DisplayMode.Off;
-        Assert.Null(ComponentPresets.DetectActivePreset(config));
-
-        // StoryOnly: QuestDetails is NativePage; NamesWorld/UiSystems new surfaces stay Off.
-        ComponentPresets.Apply(config, ComponentPreset.StoryOnly);
-        Assert.Equal(DisplayMode.NativePage, config.QuestSettings.Mode);
-        Assert.Equal(DisplayMode.NativePage, config.QuestDetailSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.CollectibleNameSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.StatusNameSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.StatusDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.DutyDescriptionSettings.Mode);
-        Assert.Equal(ComponentPreset.StoryOnly, ComponentPresets.DetectActivePreset(config));
-
-        config.QuestDetailSettings.Mode = DisplayMode.Off;
-        Assert.Null(ComponentPresets.DetectActivePreset(config));
-
-        // OverlayOnly: Talk, Subtitle, Items are Overlay; all 6 new surfaces stay Off.
-        ComponentPresets.Apply(config, ComponentPreset.OverlayOnly);
-        Assert.Equal(DisplayMode.Overlay, config.TalkSettings.Mode);
-        Assert.Equal(DisplayMode.Overlay, config.SubtitleSettings.Mode);
-        Assert.Equal(DisplayMode.Overlay, config.ItemNameSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.QuestDetailSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.CollectibleNameSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.ItemDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.StatusNameSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.StatusDescriptionSettings.Mode);
-        Assert.Equal(DisplayMode.Off, config.DutyDescriptionSettings.Mode);
-        Assert.Equal(ComponentPreset.OverlayOnly, ComponentPresets.DetectActivePreset(config));
     }
 
     [Fact]

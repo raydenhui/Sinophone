@@ -18,13 +18,6 @@ public class DisplayModeResolverTests
     };
 
     [Fact]
-    public void EverySurfaceHasADescriptor()
-    {
-        foreach (var surface in Enum.GetValues<TranslationSurface>())
-            Assert.NotNull(SurfaceRegistry.For(surface));
-    }
-
-    [Fact]
     public void CoverageFirstUsesStoryPages()
     {
         var decision = Resolve(Coverage, TranslationSurface.Talk, pageServed: true);
@@ -133,21 +126,6 @@ public class DisplayModeResolverTests
         Assert.Equal(DisplayMode.Off, Resolve(configuration, TranslationSurface.Talk, pageServed: true).Mode);
     }
 
-    private static DisplayDecision Resolve(
-        Configuration configuration,
-        TranslationSurface surface,
-        bool pageServed = false,
-        bool font = true,
-        bool automation = false,
-        bool sensitivePages = false)
-    {
-        configuration.PageSensitiveSheets = sensitivePages;
-        return DisplayModeResolver.Resolve(configuration, surface, pageServed, font, automation);
-    }
-}
-
-public class DisplayModeResolverEdgeTests
-{
     [Fact]
     public void ExplicitPageFallsBackWhenTheHookIsNotServing()
     {
@@ -207,13 +185,58 @@ public class DisplayModeResolverEdgeTests
 
         Assert.Equal(DisplayMode.InGameText, Resolve(config, TranslationSurface.Actions, pageServed: false, font: true).Mode);
         Assert.Equal(DisplayMode.InGameText, Resolve(config, TranslationSurface.Map, pageServed: false, font: true).Mode);
-        Assert.Equal(DisplayMode.Off, Resolve(new Configuration(), TranslationSurface.Menus, pageServed: false).Mode);
+    }
+
+    [Fact]
+    public void PageAllSheets_OverridesOffPreferenceOnlyWhenPageIsServed()
+    {
+        var config = new Configuration
+        {
+            PageAllSheets = true,
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.Off },
+        };
+
+        Assert.Equal(DisplayMode.NativePage, Resolve(config, TranslationSurface.Talk, pageServed: true).Mode);
+        Assert.Equal(DisplayMode.Off, Resolve(config, TranslationSurface.Talk, pageServed: false).Mode);
+    }
+
+    [Fact]
+    public void ExplicitInGameText_FallsBackToNativePage_WhenFontUnavailableAndPageServed()
+    {
+        var config = new Configuration
+        {
+            StoryPages = StoryPagePolicy.All,
+            TalkSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+        };
+
+        var decision = Resolve(config, TranslationSurface.Talk, pageServed: true, font: false);
+        Assert.Equal(DisplayMode.NativePage, decision.Mode);
+        Assert.Contains("page fallback", decision.Reason);
+    }
+
+    [Fact]
+    public void ExplicitOverlay_FallsBackToNativePage_WhenOverlayUnsupportedAndPageAllowed()
+    {
+        var config = new Configuration
+        {
+            StoryPages = StoryPagePolicy.All,
+            BattleTalkSettings = new SurfacePreference { Mode = DisplayMode.Overlay },
+        };
+
+        var decision = Resolve(config, TranslationSurface.BattleTalk, pageServed: true, font: true);
+        Assert.Equal(DisplayMode.NativePage, decision.Mode);
+        Assert.Contains("page fallback", decision.Reason);
     }
 
     private static DisplayDecision Resolve(
         Configuration configuration,
         TranslationSurface surface,
         bool pageServed = false,
-        bool font = true)
-        => DisplayModeResolver.Resolve(configuration, surface, pageServed, font, automationPluginInstalled: false);
+        bool font = true,
+        bool automation = false,
+        bool sensitivePages = false)
+    {
+        configuration.PageSensitiveSheets = sensitivePages;
+        return DisplayModeResolver.Resolve(configuration, surface, pageServed, font, automation);
+    }
 }

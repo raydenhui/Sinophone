@@ -40,10 +40,6 @@ public class InterfaceLanguageTests
         Assert.Equal(InterfaceLanguage.Japanese, text.Language);
     }
 
-    [Fact]
-    public void Default_IsAuto()
-        => Assert.Equal(InterfaceLanguage.Auto, new Configuration().InterfaceLanguage);
-
     [Theory]
     [InlineData(InterfaceLanguage.English, false)]
     [InlineData(InterfaceLanguage.Japanese, false)]

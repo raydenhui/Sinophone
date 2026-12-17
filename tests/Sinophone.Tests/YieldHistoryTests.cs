@@ -80,4 +80,37 @@ public class YieldHistoryTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new YieldHistory(0));
     }
+
+    [Fact]
+    public void Snapshot_MatchesLastRecordsNewestFirst_AcrossWrapArounds()
+    {
+        var random = new Random(20261130);
+
+        for (var run = 0; run < 50; run++)
+        {
+            var capacity = random.Next(1, 11);
+            var history = new YieldHistory(capacity);
+            var records = new List<YieldRecord>();
+
+            for (var i = 0; i < random.Next(0, 30); i++)
+            {
+                var record = new YieldRecord((uint)i, (short)random.Next(-1, 10), (byte)i, [i, i + 1], i);
+                records.Add(record);
+                history.Add(record);
+            }
+
+            var snapshot = history.Snapshot();
+            var expected = records.TakeLast(capacity).Reverse().ToList();
+
+            Assert.Equal(expected.Count, snapshot.Count);
+            for (var i = 0; i < expected.Count; i++)
+            {
+                Assert.Equal(expected[i].EventId, snapshot[i].EventId);
+                Assert.Equal(expected[i].Scene, snapshot[i].Scene);
+                Assert.Equal(expected[i].YieldId, snapshot[i].YieldId);
+                Assert.Equal(expected[i].Parameters, snapshot[i].Parameters);
+                Assert.Equal(expected[i].Timestamp, snapshot[i].Timestamp);
+            }
+        }
+    }
 }
