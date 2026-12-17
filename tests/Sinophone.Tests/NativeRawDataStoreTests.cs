@@ -12,17 +12,18 @@ public class NativeRawDataStoreTests : IDisposable
 
     public void Dispose()
     {
-        for (var attempt = 0; attempt < 5 && Directory.Exists(_root); attempt++)
+        for (var attempt = 0; attempt < 10 && Directory.Exists(_root); attempt++)
         {
             try
             {
                 Directory.Delete(_root, recursive: true);
                 return;
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // store.Clear() deletes raw.deleting.* in the background; retry briefly if racing.
-                Thread.Sleep(20);
+                // store.Clear() deletes raw.deleting.* in the background; Windows throws
+                // UnauthorizedAccessException (STATUS_DELETE_PENDING) as well as IOException while racing.
+                Thread.Sleep(25);
             }
         }
     }
