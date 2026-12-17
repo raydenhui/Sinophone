@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Text.Payloads;
 using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Display;
@@ -545,7 +546,26 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         treeList->AtkComponentList.ItemRendererList = items;
         treeList->AtkComponentList.ListLength = 2;
         treeList->AtkComponentList.AllocatedItemRendererListLength = 2;
-        addon->TeleportTreeList = treeList;
+
+        // Register TreeList cleanly inside UldManager.NodeList with AtkUldComponentInfo, and put a
+        // bogus text-node pointer in the outdated AddonTeleport.TeleportTreeList slot to prove
+        // PlaceNameHandler never reads shifted AddonTeleport* offsets (Dawntrail 13-tab crash).
+        var treeInfo = Alloc<AtkUldComponentInfo>();
+        treeInfo->ComponentType = ComponentType.TreeList;
+        treeList->AtkComponentList.AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)treeInfo;
+        treeList->AtkComponentList.AtkComponentBase.UldManager.ObjectCount = 1;
+
+        var treeNode = Alloc<AtkComponentNode>();
+        treeNode->AtkResNode.Type = (NodeType)1014;
+        treeNode->Component = &treeList->AtkComponentList.AtkComponentBase;
+
+        var nodeList = (AtkResNode**)AllocArray<nint>(1);
+        nodeList[0] = &treeNode->AtkResNode;
+        addon->AtkUnitBase.UldManager.NodeList = nodeList;
+        addon->AtkUnitBase.UldManager.NodeListCount = 1;
+        addon->TeleportTreeList = (AtkComponentTreeList*)gilNode;
+
+        var initialSignature = PlaceNameHandler.ComputeTeleportSignature(&addon->AtkUnitBase);
 
         Assert.True(PlaceNameHandler.TranslateAddonCore(
             swapper,
@@ -557,12 +577,14 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         // Narrow column drops the bilingual English suffix cleanly via TextFitter instead of overflowing.
         Assert.Equal("利姆薩·羅敏薩上層甲板", ReadNodeText(narrowNode));
         Assert.Equal("240", ReadNodeText(gilNode));
+        Assert.NotEqual(initialSignature, PlaceNameHandler.ComputeTeleportSignature(&addon->AtkUnitBase));
 
         var resizeCallsAfterInitial = _resizeCalls;
 
         swapper.RestoreAfterDraw(MapTextPolicy.TeleportAddon, &addon->AtkUnitBase);
         Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(aetheryteNode));
         Assert.Equal("Limsa Lominsa Upper Decks", ReadNodeText(narrowNode));
+        Assert.Equal(initialSignature, PlaceNameHandler.ComputeTeleportSignature(&addon->AtkUnitBase));
 
         // Re-apply skips ResizeNodeForCurrentText completely.
         Assert.False(swapper.ApplyForDraw(MapTextPolicy.TeleportAddon, &addon->AtkUnitBase));
@@ -580,6 +602,240 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         Assert.True(swapper.IsDirty(MapTextPolicy.TeleportAddon));
         Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(aetheryteNode));
         Assert.Equal("Limsa Lominsa Upper Decks", ReadNodeText(narrowNode));
+    }
+
+    [Fact]
+    public void AddComponentListRendererNodes_SkipsWhenAllocatedLengthIsZero()
+    {
+        var swapper = CreateSwapper();
+        var list = Alloc<AtkComponentList>();
+        var items = AllocArray<AtkComponentList.ListItem>(1);
+        list->ItemRendererList = items;
+        list->ListLength = 8;
+        list->AllocatedItemRendererListLength = 0;
+
+        // Corrupt slot past allocated bounds would crash if AllocatedItemRendererListLength == 0 fell back to ListLength.
+        items[0].AtkComponentListItemRenderer = (AtkComponentListItemRenderer*)0x12345679;
+
+        PlaceNameHandler.AddComponentListRendererNodes(swapper, list);
+
+        Assert.Empty(swapper.CollectTextNodes(null));
+    }
+
+    [Fact]
+    public void AreaMapAndTelepotTown_FloatingCanvasLabelsPreserveLayoutWhileDropdownsAndListsTruncate()
+    {
+        var lookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+
+        var areaMap = Alloc<AddonAreaMap>();
+        var mapRoot = Alloc<AtkResNode>();
+        mapRoot->Width = 500;
+        areaMap->AtkUnitBase.RootNode = mapRoot;
+        areaMap->AtkUnitBase.IsVisible = true;
+
+        var areaNode = AllocTextNode("Limsa Lominsa Lower Decks", width: 330, height: 16, parent: mapRoot, flags: TextFlags.Edge);
+        var mapCanvasNode = AllocTextNode(
+            "Limsa Lominsa Lower Decks",
+            width: 128,
+            height: 20,
+            parent: mapRoot,
+            flags: TextFlags.Edge | TextFlags.MultiLine);
+        mapCanvasNode->FontSize = 20;
+
+        var dropDown = Alloc<AtkComponentDropDownList>();
+        var dropOwner = Alloc<AtkComponentNode>();
+        dropDown->OwnerNode = dropOwner;
+        var dropList = Alloc<AtkComponentList>();
+        var dropItems = AllocArray<AtkComponentList.ListItem>(1);
+        var dropRenderer = Alloc<AtkComponentListItemRenderer>();
+        var dropRowNode = AllocTextNode("Limsa Lominsa Upper Decks", width: 102, height: 24, flags: TextFlags.Emboss);
+        dropRenderer->ButtonTextNode = dropRowNode;
+        dropItems[0].AtkComponentListItemRenderer = dropRenderer;
+        dropList->ItemRendererList = dropItems;
+        dropList->ListLength = 1;
+        dropList->AllocatedItemRendererListLength = 1;
+        dropDown->List = dropList;
+
+        areaMap->AreaTextNode = areaNode;
+        areaMap->RegionDropDownList = dropDown;
+        mapRoot->ChildNode = (AtkResNode*)areaNode;
+        areaNode->AtkResNode.NextSiblingNode = (AtkResNode*)mapCanvasNode;
+
+        Assert.True(PlaceNameHandler.TranslateAddonCore(
+            swapper,
+            MapTextPolicy.AreaMapAddon,
+            &areaMap->AtkUnitBase,
+            lookup,
+            showEnglish: true));
+
+        // Floating map-canvas label keeps full bilingual text, MultiLine, original width, and no Ellipsis/OverflowHidden.
+        Assert.Equal("利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks)", ReadNodeText(mapCanvasNode));
+        Assert.Equal((ushort)128, mapCanvasNode->Width);
+        Assert.Equal((byte)20, mapCanvasNode->FontSize);
+        Assert.True((mapCanvasNode->TextFlags & TextFlags.MultiLine) != 0);
+        Assert.Equal(TextFlags.None, mapCanvasNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+
+        // Dropdown item keeps FitColumnEllipsis so long bilingual labels drop the English suffix within 102px.
+        Assert.Equal("利姆薩·羅敏薩上層甲板", ReadNodeText(dropRowNode));
+        Assert.True((dropRowNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)) == (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+
+        // TelepotTown ComponentMap descendant also preserves layout while list items use FitColumnEllipsis.
+        var telepotTown = Alloc<AddonTeleportTown>();
+        var townRoot = Alloc<AtkResNode>();
+        townRoot->Width = 508;
+        telepotTown->AtkUnitBase.RootNode = townRoot;
+        telepotTown->AtkUnitBase.IsVisible = true;
+
+        var townMapComp = Alloc<AtkComponentMap>();
+        var townMapOwner = Alloc<AtkComponentNode>();
+        townMapComp->OwnerNode = townMapOwner;
+        townMapOwner->Component = &townMapComp->AtkComponentBase;
+        var townCanvasNode = AllocTextNode(
+            "Limsa Lominsa Lower Decks",
+            width: 128,
+            height: 20,
+            parent: &townMapOwner->AtkResNode,
+            flags: TextFlags.Edge | TextFlags.MultiLine);
+        townMapOwner->AtkResNode.ChildNode = (AtkResNode*)townCanvasNode;
+        townRoot->ChildNode = &townMapOwner->AtkResNode;
+        telepotTown->ComponentMap = townMapComp;
+
+        Assert.True(PlaceNameHandler.TranslateAddonCore(
+            swapper,
+            MapTextPolicy.TelepotTownAddon,
+            &telepotTown->AtkUnitBase,
+            lookup,
+            showEnglish: true));
+        Assert.Equal("利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks)", ReadNodeText(townCanvasNode));
+        Assert.Equal(TextFlags.None, townCanvasNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+    }
+
+    [Fact]
+    public void TryTranslateSeString_IgnoresNonIconMacrosForDecorBudget_And_TranslatesMultiLineAndMacroPlaceNames()
+    {
+        var lookup = CreateSampleSurfaceLookup();
+
+        // 1. Non-icon ColorType / EdgeColorType / Italic macros MUST NOT trigger hasDecorIcon.
+        byte[] colorPrefix = [0x02, (byte)MacroCode.ColorType, 0x03, 0xF4, 0x01, 0x03];
+        byte[] colorSuffix = [0x02, (byte)MacroCode.ColorType, 0x01, 0x03];
+        var coloredPlace = colorPrefix
+            .Concat(Encoding.UTF8.GetBytes("Limsa Lominsa Lower Decks"))
+            .Concat(colorSuffix)
+            .ToArray();
+
+        bool? sawDecor = null;
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            coloredPlace,
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: (s, hasDecor) => { sawDecor = hasDecor; return s; },
+            out _,
+            out _,
+            out _));
+        Assert.False(sawDecor);
+
+        // Actual Icon macro / PUA glyph still sets hasDecorIcon = true.
+        byte[] realIcon = [0x02, (byte)MacroCode.Icon, 0x02, 0x59, 0x03];
+        var iconPlace = realIcon.Concat(Encoding.UTF8.GetBytes("Limsa Lominsa Lower Decks")).ToArray();
+        sawDecor = null;
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            iconPlace,
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: (s, hasDecor) => { sawDecor = hasDecor; return s; },
+            out _,
+            out _,
+            out _));
+        Assert.True(sawDecor);
+
+        // 2. Multi-line PlaceName with MacroCode.NewLine translates as one entry and preserves <NewLine/>.
+        byte[] newLineMacro = [0x02, (byte)MacroCode.NewLine, 0x01, 0x03];
+        var guildBytes = colorPrefix
+            .Concat(Encoding.UTF8.GetBytes("Carline Canopy"))
+            .Concat(newLineMacro)
+            .Concat(Encoding.UTF8.GetBytes("(Adventurers' Guild)"))
+            .Concat(colorSuffix)
+            .ToArray();
+
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            guildBytes,
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var guildOut,
+            out var guildMulti));
+        Assert.True(guildMulti);
+        var guildSpan = new ReadOnlySeStringSpan(guildOut.AsSpan(0, guildOut.Length - 1));
+        Assert.Equal("魔女咖啡館\n（冒險者行會）", guildSpan.ExtractText().Replace("\r\n", "\n", StringComparison.Ordinal));
+        Assert.True(guildOut.AsSpan(0, colorPrefix.Length).SequenceEqual(colorPrefix));
+        Assert.True(guildOut.AsSpan(guildOut.Length - 1 - colorSuffix.Length, colorSuffix.Length).SequenceEqual(colorSuffix));
+
+        // 3. Literal '\n' in a single text payload matches combined multi-line PlaceName first.
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Carline Canopy\n(Adventurers' Guild)"),
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var literalMultiOut,
+            out _));
+        Assert.Equal("魔女咖啡館\n（冒險者行會）", new ReadOnlySeStringSpan(literalMultiOut.AsSpan(0, literalMultiOut.Length - 1)).ExtractText());
+
+        // 4. MacroCode.Hyphen maps to '-' during whole-SeString lookup.
+        byte[] hyphenMacro = [0x02, (byte)MacroCode.Hyphen, 0x01, 0x03];
+        var hyphenBytes = Encoding.UTF8.GetBytes("Atelier Fen")
+            .Concat(hyphenMacro)
+            .Concat(Encoding.UTF8.GetBytes("Yll"))
+            .ToArray();
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            hyphenBytes,
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var hyphenOut,
+            out _));
+        Assert.Equal("芬·伊爾製革工坊", Encoding.UTF8.GetString(hyphenOut, 0, hyphenOut.Length - 1));
+
+        // 5. Mid-phrase Italic macros ("The <italic(1)>Astalicia<italic(0)>") drop orphan closing Italic(0).
+        byte[] italicOn = [0x02, (byte)MacroCode.Italic, 0x02, 0x02, 0x03];
+        byte[] italicOff = [0x02, (byte)MacroCode.Italic, 0x02, 0x01, 0x03];
+        var italicBytes = Encoding.UTF8.GetBytes("The ")
+            .Concat(italicOn)
+            .Concat(Encoding.UTF8.GetBytes("Astalicia"))
+            .Concat(italicOff)
+            .ToArray();
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            italicBytes,
+            lookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var italicOut,
+            out _));
+        var italicOutSpan = new ReadOnlySeStringSpan(italicOut.AsSpan(0, italicOut.Length - 1));
+        Assert.Equal("阿斯塔利西亞號", italicOutSpan.ExtractText());
+        Assert.DoesNotContain("<italic", italicOutSpan.ToMacroString(), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -690,6 +946,9 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
                 [202] = [Utf8("秘術師公會前")],
                 [203] = [Utf8("鹽灘釣場")],
                 [204] = [Utf8("中薩納蘭")],
+                [205] = [Utf8("魔女咖啡館\n（冒險者行會）")],
+                [206] = [Utf8("芬·伊爾製革工坊")],
+                [207] = [Utf8("阿斯塔利西亞號")],
             },
             ["Aetheryte"] = new()
             {
@@ -721,6 +980,9 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
                 (202u, "Arcanists' Guild", ""),
                 (203u, "The Salt Strand", "Salt Strand"),
                 (204u, "Central Thanalan", ""),
+                (205u, "Carline Canopy\n(Adventurers' Guild)", ""),
+                (206u, "Atelier Fen-Yll", ""),
+                (207u, "The Astalicia", ""),
             ],
             englishAetherytes: [(8u, 28u, 28u, "Limsa Lominsa Aetheryte Plaza", "")],
             englishHousingAethernets: [(50u, 201u, "Mist Northeast Subdivision")],

@@ -5,6 +5,7 @@ internal enum NodeFitMode
     GrowSingleLine,
     FitColumnEllipsis,
     WrapMultiLine,
+    PreserveLayout,
 }
 
 internal unsafe delegate void SetNodeTextDelegate(AtkTextNode* node, byte[] utf8NullTerminated);
@@ -274,7 +275,7 @@ internal sealed unsafe class DrawNodeSwapper
         {
             var currentSpan = node->NodeText.AsSpan();
             if (string.Equals(existing.DisplayKey, displayKey, StringComparison.Ordinal)
-                && existing.SkipResize == (fitMode == NodeFitMode.FitColumnEllipsis)
+                && existing.FitMode == fitMode
                 && (currentSpan.SequenceEqual(existing.ChineseBytes)
                     || currentSpan.SequenceEqual(existing.OriginalBytes)))
             {
@@ -310,7 +311,7 @@ internal sealed unsafe class DrawNodeSwapper
         TextFlags fittedFlags = originalFlags;
         byte fittedFontSize = originalFontSize;
         byte fittedLineSpacing = originalLineSpacing;
-        var skipResize = fitMode == NodeFitMode.FitColumnEllipsis;
+        var skipResize = fitMode is NodeFitMode.FitColumnEllipsis or NodeFitMode.PreserveLayout;
 
         if (fitMode == NodeFitMode.FitColumnEllipsis)
         {
@@ -333,6 +334,15 @@ internal sealed unsafe class DrawNodeSwapper
             }
 
             node->Width = fittedWidth;
+            node->Height = originalHeight;
+        }
+        else if (fitMode == NodeFitMode.PreserveLayout)
+        {
+            // Floating map-canvas labels rely on centered/right-aligned overflow without Ellipsis or
+            // OverflowHidden; keep the node's original flags, font size, and dimensions verbatim.
+            _ops.SetText(node, chosenUtf8);
+            node->TextFlags = originalFlags;
+            node->Width = originalWidth;
             node->Height = originalHeight;
         }
         else if (fitMode == NodeFitMode.GrowSingleLine)
@@ -412,6 +422,7 @@ internal sealed unsafe class DrawNodeSwapper
             fittedFontSize,
             originalLineSpacing,
             fittedLineSpacing,
+            fitMode,
             skipResize);
         return true;
     }
@@ -653,10 +664,16 @@ internal sealed unsafe class DrawNodeSwapper
         if ((ushort)node->Type >= 1000)
         {
             var component = ((AtkComponentNode*)node)->Component;
-            if (component is not null && component->UldManager.NodeList is not null)
+            if (component is not null)
             {
-                for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                    VisitNodeAndChildren(component->UldManager.NodeList[i], depth + 1);
+                if (component->UldManager.RootNode is not null)
+                    WalkTree(component->UldManager.RootNode, depth + 1);
+
+                if (component->UldManager.NodeList is not null)
+                {
+                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
+                        VisitNodeAndChildren(component->UldManager.NodeList[i], depth + 1);
+                }
             }
         }
 
@@ -776,6 +793,7 @@ internal sealed unsafe class DrawNodeSwapper
         byte FittedFontSize,
         byte OriginalLineSpacing,
         byte FittedLineSpacing,
+        NodeFitMode FitMode,
         bool SkipResize)
     {
         public ReadOnlySpan<byte> OriginalBytes => OriginalUtf8.AsSpan(0, OriginalUtf8.Length - 1);

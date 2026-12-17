@@ -655,13 +655,15 @@ public sealed unsafe class ShopHandler : IDisposable
 
     private static void AddComponentListRendererNodes(DrawNodeSwapper swapper, AtkComponentList* list)
     {
-        if (list is null || list->ItemRendererList is null || list->ListLength <= 0)
+        if (list is null
+            || list->ItemRendererList is null
+            || list->ListLength <= 0
+            || list->AllocatedItemRendererListLength <= 0)
+        {
             return;
+        }
 
-        var allocated = list->AllocatedItemRendererListLength > 0
-            ? list->AllocatedItemRendererListLength
-            : list->ListLength;
-        var count = Math.Min(Math.Min(list->ListLength, allocated), 256);
+        var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 256);
 
         for (var i = 0; i < count; i++)
         {
@@ -696,13 +698,14 @@ public sealed unsafe class ShopHandler : IDisposable
         hash = MixUInt(hash, (uint)list->ScrollOffset);
         hash = MixUInt(hash, (uint)list->SelectedItemIndex);
 
-        if (list->ItemRendererList is null || list->ListLength <= 0)
+        if (list->ItemRendererList is null
+            || list->ListLength <= 0
+            || list->AllocatedItemRendererListLength <= 0)
+        {
             return hash;
+        }
 
-        var allocated = list->AllocatedItemRendererListLength > 0
-            ? list->AllocatedItemRendererListLength
-            : list->ListLength;
-        var count = Math.Min(Math.Min(list->ListLength, allocated), 64);
+        var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 64);
 
         for (var i = 0; i < count; i++)
         {
