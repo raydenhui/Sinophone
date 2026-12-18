@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Sinophone.Data;
 using Sinophone.Display;
 using Sinophone.Handlers;
 using Sinophone.Native;
@@ -80,9 +81,9 @@ public sealed unsafe class QuestHandlerTests : IDisposable
 
     [Theory]
     [InlineData(true, false, false, nameof(NodeFitMode.GrowSingleLine))]
-    [InlineData(true, false, true, nameof(NodeFitMode.FitColumnEllipsis))]
-    [InlineData(false, false, false, nameof(NodeFitMode.FitColumnEllipsis))]
-    [InlineData(false, false, true, nameof(NodeFitMode.FitColumnEllipsis))]
+    [InlineData(true, false, true, nameof(NodeFitMode.PreserveLayout))]
+    [InlineData(false, false, false, nameof(NodeFitMode.PreserveLayout))]
+    [InlineData(false, false, true, nameof(NodeFitMode.PreserveLayout))]
     [InlineData(false, true, false, nameof(NodeFitMode.WrapMultiLine))]
     [InlineData(false, true, true, nameof(NodeFitMode.WrapMultiLine))]
     [InlineData(true, true, true, nameof(NodeFitMode.WrapMultiLine))]
@@ -255,9 +256,10 @@ public sealed unsafe class QuestHandlerTests : IDisposable
         Assert.Equal("初出茅廬", ReadNodeText(titleNode));
         Assert.Equal("• 與沉溺海豚亭的巴德龍對話。 0/1", ReadNodeText(objectiveNode));
 
-        // Right-aligned HUD must use FitColumnEllipsis (OverflowHidden | Ellipsis) so it never grows off-screen.
-        Assert.True((titleNode->TextFlags & TextFlags.Ellipsis) != 0);
-        Assert.True((titleNode->TextFlags & TextFlags.OverflowHidden) != 0);
+        // Persistent right-aligned HUD keeps PreserveLayout (never forcing Ellipsis|OverflowHidden
+        // onto reused persistent nodes) while trimming narrow columns via TextFitter.
+        Assert.Equal(TextFlags.None, titleNode->TextFlags);
+        Assert.Equal(TextFlags.None, objectiveNode->TextFlags);
 
         // Persistent PreDraw SyncForDraw does zero SetText calls when Chinese is intact.
         var setTextBeforeSync = _setTextCalls;
@@ -295,10 +297,13 @@ public sealed unsafe class QuestHandlerTests : IDisposable
 
         Assert.Equal("初出茅廬 (Close to Home)", ReadNodeText(dutyTitle));
         Assert.Equal("巴德龍想為你介紹利姆薩·羅敏薩。", ReadNodeText(canvasBody));
+        // Persistent JournalDetail header must not force Ellipsis/OverflowHidden onto reused title nodes.
+        Assert.Equal(0, (int)(dutyTitle->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
         // Canvas body height must never exceed original height (maxWrapExtraHeight: 0).
         Assert.True(canvasBody->Height <= 48);
 
-        // Journal (plain AtkUnitBase, zero magic node IDs): translates quest titles & genre labels.
+        // Journal (plain AtkUnitBase, zero magic node IDs): translates quest titles & genre labels
+        // without forcing Ellipsis flags onto persistent list rows.
         var journal = Alloc<AtkUnitBase>();
         var journalRoot = Alloc<AtkResNode>();
         var genreNode = AllocTextNode("Seventh Umbral Era", width: 200, height: 20);
@@ -316,6 +321,218 @@ public sealed unsafe class QuestHandlerTests : IDisposable
 
         Assert.Equal("第七靈災篇", ReadNodeText(genreNode));
         Assert.Equal("初出茅廬", ReadNodeText(listQuestNode));
+        Assert.Equal(0, (int)(genreNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
+        Assert.Equal(0, (int)(listQuestNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
+    }
+
+    [Fact]
+    public void JournalAndJournalDetail_CollectsSafeTreeListRenderersAndTracksTitleSignature()
+    {
+        var lookup = CreateSampleQuestLookup();
+        var swapper = CreateSwapper();
+
+        // Build a Journal addon with a ComponentType.TreeList (AllocatedItemRendererListLength > 0)
+        // plus an unallocated second list (AllocatedItemRendererListLength == 0, ListLength == 4) to
+        // prove zero-allocation bounds safety.
+        var journal = Alloc<AtkUnitBase>();
+        var treeCompNode = Alloc<AtkComponentNode>();
+        treeCompNode->AtkResNode.Type = (NodeType)1001;
+        var treeList = Alloc<AtkComponentTreeList>();
+        var treeInfo = Alloc<AtkUldComponentInfo>();
+        treeInfo->ComponentType = ComponentType.TreeList;
+        treeList->AtkComponentList.AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)treeInfo;
+        treeList->AtkComponentList.AtkComponentBase.UldManager.ObjectCount = 1;
+
+        var renderer = Alloc<AtkComponentListItemRenderer>();
+        var rendererTitle = AllocTextNode("Close to Home", width: 200, height: 20);
+        renderer->ButtonTextNode = rendererTitle;
+        var rendererList = (AtkComponentList.ListItem*)NativeMemory.AllocZeroed((nuint)sizeof(AtkComponentList.ListItem));
+        _allocations.Add((nint)rendererList);
+        rendererList[0].AtkComponentListItemRenderer = renderer;
+        treeList->AtkComponentList.ItemRendererList = rendererList;
+        treeList->AtkComponentList.ListLength = 1;
+        treeList->AtkComponentList.AllocatedItemRendererListLength = 1;
+        treeCompNode->Component = &treeList->AtkComponentList.AtkComponentBase;
+
+        var emptyCompNode = Alloc<AtkComponentNode>();
+        emptyCompNode->AtkResNode.Type = (NodeType)1002;
+        var emptyList = Alloc<AtkComponentList>();
+        var emptyInfo = Alloc<AtkUldComponentInfo>();
+        emptyInfo->ComponentType = ComponentType.List;
+        emptyList->AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)emptyInfo;
+        emptyList->AtkComponentBase.UldManager.ObjectCount = 1;
+        emptyList->ItemRendererList = (AtkComponentList.ListItem*)0x1000; // must NOT be dereferenced!
+        emptyList->ListLength = 4;
+        emptyList->AllocatedItemRendererListLength = 0;
+        emptyCompNode->Component = &emptyList->AtkComponentBase;
+
+        var nodeList = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(sizeof(AtkResNode*) * 2));
+        _allocations.Add((nint)nodeList);
+        nodeList[0] = (AtkResNode*)treeCompNode;
+        nodeList[1] = (AtkResNode*)emptyCompNode;
+        journal->UldManager.NodeList = nodeList;
+        journal->UldManager.NodeListCount = 2;
+
+        Assert.True(QuestHandler.TranslateJournalCore(
+            swapper,
+            journal,
+            lookup,
+            translateTitles: true,
+            showEnglish: false));
+        Assert.Equal("初出茅廬", ReadNodeText(rendererTitle));
+        Assert.Equal(0, (int)(rendererTitle->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
+
+        // JournalDetail signature must change when DutyNameTextNode changes even if SelectedQuestId lags.
+        var detail = Alloc<AddonJournalDetail>();
+        var titleNode = AllocTextNode("Close to Home", width: 220, height: 22);
+        detail->DutyNameTextNode = titleNode;
+        var sig1 = QuestHandler.ComputeJournalDetailSignature(selectedQuestId: 65_537u, detail);
+        WriteRawNodeText(titleNode, DrawNodeSwapper.ToNullTerminatedUtf8("Storming the Hull"));
+        var sig2 = QuestHandler.ComputeJournalDetailSignature(selectedQuestId: 65_537u, detail);
+        Assert.NotEqual(sig1, sig2);
+    }
+
+    [Fact]
+    public void JournalAcceptAndJournalResult_KeepAuthoritativeActiveQuestIdOnDuplicateTitles_AndExcludeButtons()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 100)], 1);
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+
+        // Two starting-city quests sharing the EXACT same English name "Close to Home" but different
+        // Chinese titles and scripts.
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_537u, NativeTestData.BuildPayload(8, [0, 4], "初出茅廬（海都）", "ManFst001_00001"), 0),
+            (65_538u, NativeTestData.BuildPayload(8, [0, 4], "初出茅廬（沙都）", "ManUld001_00002"), 0),
+        ]);
+        var clientScript1 = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_SEQ_00", "Speak with Baderon at the Drowning Wench."), 0),
+        ]);
+        var tcScript1 = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_SEQ_00", "與沉溺海豚亭的巴德龍對話。"), 0),
+        ]);
+        var clientScript2 = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANULD001_00002_SEQ_00", "Speak with Momodi at the Quicksand."), 0),
+        ]);
+        var tcScript2 = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANULD001_00002_SEQ_00", "與流沙屋的莫莫蒂對話。"), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/ManFst001_00001.exh"] = scriptExh,
+            ["exd/quest/000/ManFst001_00001_0_en.exd"] = clientScript1,
+            ["exd/quest/000/ManUld001_00002.exh"] = scriptExh,
+            ["exd/quest/000/ManUld001_00002_0_en.exd"] = clientScript2,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+            ["exd/quest/000/ManFst001_00001.exh"] = scriptExh,
+            ["exd/quest/000/ManFst001_00001_0_tc.exd"] = tcScript1,
+            ["exd/quest/000/ManUld001_00002.exh"] = scriptExh,
+            ["exd/quest/000/ManUld001_00002_0_tc.exd"] = tcScript2,
+        };
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_537u, "Close to Home", "ManFst001_00001"),
+                (65_538u, "Close to Home", "ManUld001_00002"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource),
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        // Dialogue store deliberately holds colliding button text (even sentence-length) and reward names.
+        var artifact = new TranslationArtifact
+        {
+            Language = "tc",
+            Scripts = new Dictionary<string, ScriptEntry>(StringComparer.Ordinal)
+            {
+                ["TEXT_COLLIDE_01"] = new() { English = "Complete", Text = "誤譯按鈕！" },
+                ["TEXT_COLLIDE_02"] = new() { English = "Accept this quest now.", Text = "誤譯按鈕長句！" },
+                ["TEXT_COLLIDE_03"] = new() { English = "Allagan Bronze Piece", Text = "誤譯獎勵！" },
+            },
+        };
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, artifact, null),
+            [],
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+
+        var swapper = CreateSwapper();
+
+        // 1. JournalAccept with authoritative activeQuestId = 65_538 (Ul'dah) must NOT be clobbered by 65_537.
+        var accept = Alloc<AddonJournalAccept>();
+        var acceptRoot = Alloc<AtkResNode>();
+        var acceptTitle = AllocTextNode("Close to Home", width: 220, height: 22);
+        var acceptCanvas = AllocTextNode("Speak with Momodi at the Quicksand.", width: 260, height: 48, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var acceptBtnText = AllocTextNode("Accept this quest now.", width: 120, height: 20);
+        var acceptBtn = Alloc<AtkComponentButton>();
+        acceptBtn->ButtonTextNode = acceptBtnText;
+        accept->AtkUnitBase.RootNode = acceptRoot;
+        acceptRoot->ChildNode = (AtkResNode*)acceptTitle;
+        acceptTitle->AtkResNode.NextSiblingNode = (AtkResNode*)acceptCanvas;
+        acceptCanvas->AtkResNode.NextSiblingNode = (AtkResNode*)acceptBtnText;
+        accept->QuestTitleText = acceptTitle;
+        accept->JournalCanvasText = acceptCanvas;
+        accept->AcceptButton = acceptBtn;
+
+        Assert.True(QuestHandler.TranslateJournalAcceptCore(
+            swapper,
+            accept,
+            activeQuestId: 65_538u,
+            lookup,
+            store,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null));
+        Assert.Equal("初出茅廬（沙都）", ReadNodeText(acceptTitle));
+        Assert.Equal("與流沙屋的莫莫蒂對話。", ReadNodeText(acceptCanvas));
+        Assert.Equal("Accept this quest now.", ReadNodeText(acceptBtnText));
+
+        // 2. JournalResult with authoritative activeQuestId = 65_538 keeps Ul'dah quest and excludes CompleteButton + rewards.
+        var result = Alloc<AddonJournalResult>();
+        var resultRoot = Alloc<AtkResNode>();
+        var resultTitle = AllocTextNode("Close to Home", width: 220, height: 22);
+        var resultSummary = AllocTextNode("Speak with Momodi at the Quicksand.", width: 260, height: 48, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var rewardNode = AllocTextNode("Allagan Bronze Piece", width: 180, height: 20);
+        var completeBtnText = AllocTextNode("Complete", width: 100, height: 20);
+        var completeBtn = Alloc<AtkComponentButton>();
+        completeBtn->ButtonTextNode = completeBtnText;
+        result->AtkUnitBase.RootNode = resultRoot;
+        resultRoot->ChildNode = (AtkResNode*)resultTitle;
+        resultTitle->AtkResNode.NextSiblingNode = (AtkResNode*)resultSummary;
+        resultSummary->AtkResNode.NextSiblingNode = (AtkResNode*)rewardNode;
+        rewardNode->AtkResNode.NextSiblingNode = (AtkResNode*)completeBtnText;
+        result->AtkTextNode250 = resultTitle;
+        result->AtkTextNode258 = resultSummary;
+        result->CompleteButton = completeBtn;
+
+        Assert.True(QuestHandler.TranslateJournalResultCore(
+            swapper,
+            result,
+            activeQuestId: 65_538u,
+            lookup,
+            store,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null));
+        Assert.Equal("初出茅廬（沙都）", ReadNodeText(resultTitle));
+        Assert.Equal("與流沙屋的莫莫蒂對話。", ReadNodeText(resultSummary));
+        Assert.Equal("Allagan Bronze Piece", ReadNodeText(rewardNode));
+        Assert.Equal("Complete", ReadNodeText(completeBtnText));
     }
 
     [Fact]

@@ -64,9 +64,11 @@ internal static class QuestTextPolicy
     }
 
     /// <summary>
-    /// Selects a safe <see cref="NodeFitMode"/> for <c>_ToDoList</c> nodes. Right-aligned HUD
-    /// entries must never grow rightward past the screen edge, and multi-line objectives wrap
-    /// in place without altering <c>ListPanel</c> row height.
+    /// Selects a safe <see cref="NodeFitMode"/> for persistent <c>_ToDoList</c> nodes.
+    /// Right-aligned HUD entries and single-line objectives keep <see cref="NodeFitMode.PreserveLayout"/>
+    /// (paired with <c>TextFitter</c> trimming) instead of forcing <c>TextFlags.Ellipsis</c> onto
+    /// reused persistent nodes, while multi-line objectives wrap in place without altering
+    /// <c>ListPanel</c> row height.
     /// </summary>
     public static NodeFitMode ChooseToDoListFitMode(bool isTitle, bool isMultiLine, bool rightAligned)
     {
@@ -74,9 +76,9 @@ internal static class QuestTextPolicy
             return NodeFitMode.WrapMultiLine;
 
         if (rightAligned)
-            return NodeFitMode.FitColumnEllipsis;
+            return NodeFitMode.PreserveLayout;
 
-        return isTitle ? NodeFitMode.GrowSingleLine : NodeFitMode.FitColumnEllipsis;
+        return isTitle ? NodeFitMode.GrowSingleLine : NodeFitMode.PreserveLayout;
     }
 
     /// <summary>

@@ -322,4 +322,61 @@ public class QuestLookupTests
         Assert.True(surfaceLookup.Quests.TryResolveQuestNameById(65_537u, out var simplified));
         Assert.Equal(ChineseConverter.Convert("歡迎來到艾奧傑亞", ChineseConversion.TraditionalToSimplified), simplified);
     }
+
+    [Fact]
+    public void ExtractCleanTextAndNormalizeKey_MapSeStringHyphenAndNonBreakingSpace()
+    {
+        // "托托<Hyphen>拉克<NBSP>千獄"
+        byte[] rawCn =
+        [
+            .. Encoding.UTF8.GetBytes("托托"),
+            0x02, 0x1F, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("拉克"),
+            0x02, 0x1D, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("千獄"),
+        ];
+
+        Assert.Equal("托托-拉克 千獄", QuestLookup.ExtractCleanText(rawCn));
+        Assert.Equal("Close to Home", QuestLookup.NormalizeKey("Close\u00A0to\u00A0Home"));
+    }
+
+    [Theory]
+    [InlineData("Complete", false)]
+    [InlineData("Decline", false)]
+    [InlineData("Accept", false)]
+    [InlineData("Rewards", false)]
+    [InlineData("Optional Rewards", false)]
+    [InlineData("Allagan Bronze Piece", false)]
+    [InlineData("Lv. 90", false)]
+    [InlineData("Slay spriggans.", true)]
+    [InlineData("Speak with Baderon.", true)]
+    [InlineData("Deliver the sealed letter to Baderon at the Drowning Wench", true)]
+    public void IsEligibleForDialogueFallback_GatesShortChromeLabelsAndAcceptsQuestSentences(string key, bool expected)
+        => Assert.Equal(expected, QuestLookup.IsEligibleForDialogueFallback(key));
+
+    [Fact]
+    public void TryResolveQuestDetailLineForAny_SkipsDialogueStoreFallbackForShortChromeLabels()
+    {
+        var artifact = new TranslationArtifact
+        {
+            Language = "tc",
+            Scripts = new Dictionary<string, ScriptEntry>(StringComparer.Ordinal)
+            {
+                ["TEXT_TEST_00001_000_010"] = new() { English = "Complete", Text = "完成了！" },
+                ["TEXT_TEST_00001_000_020"] = new() { English = "Allagan Bronze Piece", Text = "亞拉戈青銅幣" },
+                ["TEXT_TEST_00001_000_030"] = new() { English = "Speak with Baderon at the Drowning Wench.", Text = "與沉溺海豚亭的巴德龍對話。" },
+            },
+        };
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, artifact, null),
+            [],
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+        Assert.NotNull(store);
+
+        Assert.False(QuestLookup.Empty.TryResolveQuestDetailLineForAny([], "Complete", store, out _));
+        Assert.False(QuestLookup.Empty.TryResolveQuestDetailLineForAny([], "Allagan Bronze Piece", store, out _));
+        Assert.True(QuestLookup.Empty.TryResolveQuestDetailLineForAny([], "Speak with Baderon at the Drowning Wench.", store, out var sentence));
+        Assert.Equal("與沉溺海豚亭的巴德龍對話。", sentence);
+    }
 }
