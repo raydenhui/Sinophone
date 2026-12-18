@@ -119,6 +119,37 @@ public class NameIndexTests
         Assert.Equal("眺望者", name);
         Assert.True(copy.TryGetRow("BNpcName", 10416, out var rowName));
         Assert.Equal("斯特拉", rowName);
+        Assert.True(copy.HasEnglishSpeakerLookup);
+        Assert.True(copy.TryGetEnglishSpeakerName("眺望者", out var englishSpeaker));
+        Assert.Equal("Skywatcher", englishSpeaker);
+    }
+
+    [Fact]
+    public void PrepareEnglishSpeakerLookup_EagerlyBuildsAndLazyFallbackHandlesSubsequentEdits()
+    {
+        var index = new NameIndex();
+        index.AddSheetText("ENpcResident", "skywatcher", "眺望者");
+        index.AddSheetText("Item", "potion", "治療藥");
+        index.AddText("potion", "治療藥");
+        index.AddIfMissing("Distant Echo", "遠方的回音");
+
+        Assert.False(index.HasEnglishSpeakerLookup);
+
+        index.PrepareEnglishSpeakerLookup();
+        Assert.True(index.HasEnglishSpeakerLookup);
+
+        Assert.True(index.TryGetEnglishSpeakerName("眺望者", out var npc));
+        Assert.Equal("Skywatcher", npc);
+        Assert.True(index.TryGetEnglishSpeakerName("遠方的回音", out var alias));
+        Assert.Equal("Distant Echo", alias);
+        Assert.False(index.TryGetEnglishSpeakerName("治療藥", out _));
+
+        // Direct edits in tests still invalidate the reverse lookup and fall back lazily.
+        index.AddText("Alphinaud", "阿爾菲諾");
+        Assert.False(index.HasEnglishSpeakerLookup);
+        Assert.True(index.TryGetEnglishSpeakerName("阿爾菲諾", out var lazy));
+        Assert.Equal("Alphinaud", lazy);
+        Assert.True(index.HasEnglishSpeakerLookup);
     }
 
     private static NameIndex RoundTrip(NameIndex index)

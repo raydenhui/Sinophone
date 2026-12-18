@@ -165,7 +165,7 @@ public class QuestLookupTests
     }
 
     [Fact]
-    public void OnDemandQuestScriptLookup_LoadsTodoAndSeqRowsLazilyWithFallbackOpenCcPlayerNameAndLruEviction()
+    public async Task OnDemandQuestScriptLookup_LoadsTodoAndSeqRowsLazilyWithFallbackOpenCcPlayerNameAndLruEviction()
     {
         var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
 
@@ -239,6 +239,7 @@ public class QuestLookupTests
         using var fallbackSource = new NativeRawPageSource(p => fallbackFiles.GetValueOrDefault(p), "chs");
 
         var primaryReads = 0;
+        var fallbackReads = 0;
         var lookup = QuestLookup.Build(
             primaryVariant: ChineseVariant.Traditional,
             conversion: ChineseConversion.None,
@@ -250,23 +251,35 @@ public class QuestLookupTests
             ],
             readPrimarySheet: sheet =>
             {
-                primaryReads++;
+                Interlocked.Increment(ref primaryReads);
                 return primarySource.ReadSheetStrings(sheet);
             },
-            readFallbackSheet: fallbackSource.ReadSheetStrings,
+            readFallbackSheet: sheet =>
+            {
+                Interlocked.Increment(ref fallbackReads);
+                return fallbackSource.ReadSheetStrings(sheet);
+            },
             readClientFile: p => clientFiles.GetValueOrDefault(p),
             clientLanguageSuffix: "en",
             maxCachedScripts: 2);
 
         // Zero startup reads before first quest detail lookup.
         Assert.Equal(0, primaryReads);
+        Assert.Equal(0, fallbackReads);
         Assert.Equal(0, lookup.CachedScriptCount);
+        Assert.Equal(0, lookup.ScriptLoadVersion);
 
-        // First lookup lazily loads quest/000/ManFst001_00001 (supporting compact ushort ID 1).
+        // First lookup queues quest/000/ManFst001_00001 asynchronously (supporting compact ushort ID 1).
+        Assert.False(lookup.TryResolveQuestDetailLine(1u, "Speak with Baderon at the Drowning Wench.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+
+        Assert.Equal(1, primaryReads);
+        Assert.Equal(1, fallbackReads); // quest 1 had an empty primary _SEQ_00 row
+        Assert.Equal(1, lookup.CachedScriptCount);
+        Assert.Equal(1, lookup.ScriptLoadVersion);
+
         Assert.True(lookup.TryResolveQuestDetailLine(1u, "Speak with Baderon at the Drowning Wench.", null, out var todo));
         Assert.Equal("與沉溺海豚亭的巴德龍對話。", todo);
-        Assert.Equal(1, primaryReads);
-        Assert.Equal(1, lookup.CachedScriptCount);
 
         // Second lookup on same quest hits cache (zero extra disk reads) and resolves fallback-converted _SEQ_ + _QIB_TODO_.
         Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Baderon wishes to introduce you to Limsa Lominsa.", null, out var seq));
@@ -278,19 +291,29 @@ public class QuestLookupTests
         // Non-quest dialogue row is NOT returned by QuestDetails script lookup.
         Assert.False(lookup.TryResolveQuestDetailLine(65_537u, "Welcome to the Drowning Wench, adventurer!", null, out _));
 
-        // Loading quest 2 and quest 3 respects maxCachedScripts = 2 (evicting oldest LRU entry).
+        // Loading quest 2 and quest 3 respects maxCachedScripts = 2 (evicting oldest LRU entry)
+        // and skips fallback reads when primary translates every row.
+        Assert.False(lookup.TryResolveQuestDetailLine(65_538u, "Deliver the letter.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
         Assert.True(lookup.TryResolveQuestDetailLine(65_538u, "Deliver the letter.", null, out var q2Todo));
         Assert.Equal("遞交信件。", q2Todo);
         Assert.Equal(2, lookup.CachedScriptCount);
+        Assert.Equal(1, fallbackReads);
 
+        Assert.False(lookup.TryResolveQuestDetailLine(65_539u, "Return to the guild.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
         Assert.True(lookup.TryResolveQuestDetailLine(65_539u, "Return to the guild.", null, out var q3Todo));
         Assert.Equal("返回公會。", q3Todo);
         Assert.Equal(2, lookup.CachedScriptCount);
         Assert.Equal(3, primaryReads);
+        Assert.Equal(1, fallbackReads);
 
-        // Re-requesting evicted quest 1 triggers a fresh read.
+        // Re-requesting evicted quest 1 triggers a fresh async read.
+        Assert.False(lookup.TryResolveQuestDetailLine(65_537u, "Speak with Baderon at the Drowning Wench.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
         Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Speak with Baderon at the Drowning Wench.", null, out _));
         Assert.Equal(4, primaryReads);
+        Assert.Equal(2, fallbackReads);
     }
 
     [Fact]
@@ -378,5 +401,292 @@ public class QuestLookupTests
         Assert.False(QuestLookup.Empty.TryResolveQuestDetailLineForAny([], "Allagan Bronze Piece", store, out _));
         Assert.True(QuestLookup.Empty.TryResolveQuestDetailLineForAny([], "Speak with Baderon at the Drowning Wench.", store, out var sentence));
         Assert.Equal("與沉溺海豚亭的巴德龍對話。", sentence);
+    }
+
+    [Theory]
+    [InlineData("Hello\rworld", "Hello world")]
+    [InlineData("Hello\r\nworld", "Hello world")]
+    [InlineData("First paragraph.\r\rSecond paragraph.", "First paragraph. Second paragraph.")]
+    [InlineData("First paragraph.\n\nSecond paragraph.", "First paragraph. Second paragraph.")]
+    [InlineData("prepare to re-\renter the island", "prepare to re-enter the island")]
+    [InlineData("prepare to re-\nenter the island", "prepare to re-enter the island")]
+    [InlineData("behind the mask─\rthe truth waits", "behind the mask─the truth waits")]
+    [InlineData("step one -\rstep two", "step one - step two")]
+    public void NormalizeKey_CollapsesWordWrapBreaksAndPreservesIntraWordDashes(string input, string expected)
+        => Assert.Equal(expected, QuestLookup.NormalizeKey(input));
+
+    [Fact]
+    public async Task TryResolveQuestDetailLine_MatchesWrappedMultiParagraphHyphenAndSoftHyphenDescriptions()
+    {
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        byte[] newLineSe = [0x02, 0x10, 0x01, 0x03];
+
+        static byte[] JoinWithTwoNewLines(string part1, byte[] nl, string part2)
+        {
+            var b1 = Encoding.UTF8.GetBytes(part1);
+            var b2 = Encoding.UTF8.GetBytes(part2);
+            var buf = new byte[b1.Length + nl.Length * 2 + b2.Length];
+            Buffer.BlockCopy(b1, 0, buf, 0, b1.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length, nl.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length + nl.Length, nl.Length);
+            Buffer.BlockCopy(b2, 0, buf, b1.Length + nl.Length * 2, b2.Length);
+            return buf;
+        }
+
+        static byte[] BuildRawScriptRow(string key, byte[] textBytes)
+        {
+            var keyBytes = Encoding.UTF8.GetBytes(key);
+            var payload = new byte[8 + keyBytes.Length + 1 + textBytes.Length + 1];
+            BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0, 4), 0u);
+            BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4, 4), (uint)(keyBytes.Length + 1));
+            Buffer.BlockCopy(keyBytes, 0, payload, 8, keyBytes.Length);
+            Buffer.BlockCopy(textBytes, 0, payload, 8 + keyBytes.Length + 1, textBytes.Length);
+            return payload;
+        }
+
+        var neverreapEn = JoinWithTwoNewLines(
+            "You are ready to re-enter Neverreap behind the mask─the sacred island of the Vanu awaits your extraordinary courage.",
+            newLineSe,
+            "※Neverreap can be accessed via the Duty Finder.");
+        var neverreapTc = JoinWithTwoNewLines(
+            "可以進入不獲島了。突破空中神域不獲島。",
+            newLineSe,
+            "※可以透過任務搜尋器參加。");
+
+        var noSlowingDownEn = JoinWithTwoNewLines(
+            "Alpha urges you to steel yourself before entering Sigmascape V1.0 and confronting the phantom train.",
+            newLineSe,
+            "※Sigmascape V1.0 can be accessed via the Duty Finder.");
+        var noSlowingDownTc = JoinWithTwoNewLines(
+            "和阿爾法進行了交談。做好充分的準備，前往西格瑪幻境，擊敗西格瑪1！",
+            newLineSe,
+            "※可以透過任務搜尋器參加。");
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/021/HeaVny002_02112.exh"] = scriptExh,
+            ["exd/quest/021/HeaVny002_02112_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, BuildRawScriptRow("TEXT_HEAVNY002_02112_SEQ_02", neverreapEn), 0),
+            ]),
+            ["exd/quest/030/StmBdr202_03032.exh"] = scriptExh,
+            ["exd/quest/030/StmBdr202_03032_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, BuildRawScriptRow("TEXT_STMBDR202_03032_SEQ_02", noSlowingDownEn), 0),
+            ]),
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/021/HeaVny002_02112.exh"] = scriptExh,
+            ["exd/quest/021/HeaVny002_02112_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, BuildRawScriptRow("TEXT_HEAVNY002_02112_SEQ_02", neverreapTc), 0),
+            ]),
+            ["exd/quest/030/StmBdr202_03032.exh"] = scriptExh,
+            ["exd/quest/030/StmBdr202_03032_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, BuildRawScriptRow("TEXT_STMBDR202_03032_SEQ_02", noSlowingDownTc), 0),
+            ]),
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (67_648u, "Reap What You Sow", "HeaVny002_02112"),
+                (68_568u, "No Slowing Down", "StmBdr202_03032"),
+            ],
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        // Trigger and await background loads for both quests.
+        Assert.False(lookup.TryResolveQuestDetailLineForAny([67_648u, 68_568u], "seed", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+
+        // 1. Mid-sentence \r + \r\r paragraph breaks + intra-word "re-\renter" and "mask─\rthe" match directly.
+        var wrappedNeverreap =
+            "You are ready to re-\renter Neverreap behind the mask─\rthe sacred island\rof the Vanu awaits your extraordinary courage.\r\r※Neverreap can be accessed\rvia the Duty Finder.";
+        Assert.True(lookup.TryResolveQuestDetailLine(67_648u, wrappedNeverreap, null, out var resolvedNeverreap));
+        Assert.Equal("可以進入不獲島了。突破空中神域不獲島。\n\n※可以透過任務搜尋器參加。", resolvedNeverreap);
+
+        // 2. Soft-hyphen wrap ("extraor-\rdinary") matches via soft-hyphen fallback when primary lookup misses.
+        var softHyphenWrapped =
+            "You are ready to re-enter Neverreap behind the mask─the sacred island\rof the Vanu awaits your extraor-\rdinary courage.\r\r※Neverreap can be accessed via the Duty Finder.";
+        Assert.True(lookup.TryResolveQuestDetailLine(67_648u, softHyphenWrapped, null, out var resolvedSoftHyphen));
+        Assert.Equal("可以進入不獲島了。突破空中神域不獲島。\n\n※可以透過任務搜尋器參加。", resolvedSoftHyphen);
+
+        // 3. Multi-paragraph wrapped No Slowing Down matches cleanly.
+        var wrappedNoSlowingDown =
+            "Alpha urges you to steel yourself\rbefore entering Sigmascape V1.0 and\rconfronting the phantom train.\r\r※Sigmascape V1.0 can be\raccessed via the Duty Finder.";
+        Assert.True(lookup.TryResolveQuestDetailLineForAny([68_568u], wrappedNoSlowingDown, null, out var resolvedSigma));
+        Assert.Equal("和阿爾法進行了交談。做好充分的準備，前往西格瑪幻境，擊敗西格瑪1！\n\n※可以透過任務搜尋器參加。", resolvedSigma);
+    }
+
+    [Fact]
+    public async Task TryResolveQuestDetailLineForAny_IsNonBlockingSkipsDialogueFallbackWhilePendingAndDeduplicates()
+    {
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/ManFst001_00001.exh"] = scriptExh,
+            ["exd/quest/000/ManFst001_00001_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_TODO_00", "Speak with Baderon at the Drowning Wench."), 0),
+            ]),
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/ManFst001_00001.exh"] = scriptExh,
+            ["exd/quest/000/ManFst001_00001_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_TODO_00", "來自任務腳本的正確翻譯。"), 0),
+            ]),
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        using var readerEntered = new ManualResetEventSlim(false);
+        using var releaseReader = new ManualResetEventSlim(false);
+        var primaryReadCount = 0;
+
+        // Dialogue store has a DIFFERENT colliding line for the same English text; while the
+        // quest script is loading in the background, QuestLookup MUST NOT fall back to it.
+        var artifact = new TranslationArtifact
+        {
+            Language = "tc",
+            Scripts = new Dictionary<string, ScriptEntry>(StringComparer.Ordinal)
+            {
+                ["TEXT_FALLBACK_01"] = new() { English = "Speak with Baderon at the Drowning Wench.", Text = "不應提前使用的對話後備。" },
+            },
+        };
+        var fallbackStore = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, artifact, null),
+            [],
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+        Assert.NotNull(fallbackStore);
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65_537u, "Close to Home", "ManFst001_00001")],
+            readPrimarySheet: sheet =>
+            {
+                Interlocked.Increment(ref primaryReadCount);
+                readerEntered.Set();
+                releaseReader.Wait(TimeSpan.FromSeconds(5));
+                return primarySource.ReadSheetStrings(sheet);
+            },
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        try
+        {
+            // First call MUST return false immediately without blocking, even while reader is blocked.
+            Assert.False(lookup.TryResolveQuestDetailLineForAny(
+                [65_537u],
+                "Speak with Baderon at the Drowning Wench.",
+                fallbackStore,
+                out var firstResult));
+            Assert.Equal(string.Empty, firstResult);
+
+            // Prove background worker actually entered the blocked reader.
+            Assert.True(readerEntered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.Equal(0, lookup.ScriptLoadVersion);
+            Assert.Equal(1, lookup.InFlightScriptCount);
+
+            // Concurrent second call deduplicates (no second Task/read) and still skips dialogue fallback.
+            Assert.False(lookup.TryResolveQuestDetailLineForAny(
+                [65_537u],
+                "Speak with Baderon at the Drowning Wench.",
+                fallbackStore,
+                out _));
+            Assert.Equal(1, Volatile.Read(ref primaryReadCount));
+        }
+        finally
+        {
+            releaseReader.Set();
+        }
+
+        await lookup.WaitForPendingScriptsAsync();
+
+        Assert.Equal(1, lookup.ScriptLoadVersion);
+        Assert.Equal(0, lookup.InFlightScriptCount);
+        Assert.Equal(1, lookup.CachedScriptCount);
+        Assert.Equal(1, Volatile.Read(ref primaryReadCount));
+
+        // Next call resolves immediately from cache using the quest's own script translation.
+        Assert.True(lookup.TryResolveQuestDetailLineForAny(
+            [65_537u],
+            "Speak with Baderon at the Drowning Wench.",
+            fallbackStore,
+            out var resolved));
+        Assert.Equal("來自任務腳本的正確翻譯。", resolved);
+    }
+
+    [Fact]
+    public async Task BackgroundScriptLoad_SkipsFallbackReadWhenPrimaryTranslatesAllRows_AndSurvivesExceptions()
+    {
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Complete_00001.exh"] = scriptExh,
+            ["exd/quest/000/Complete_00001_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_COMPLETE_00001_TODO_00", "Deliver the parcel."), 0),
+                (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_COMPLETE_00001_SEQ_00", "The parcel has been delivered safely."), 0),
+            ]),
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Complete_00001.exh"] = scriptExh,
+            ["exd/quest/000/Complete_00001_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_COMPLETE_00001_TODO_00", "送達包裹。"), 0),
+                (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_COMPLETE_00001_SEQ_00", "已平安送達包裹。"), 0),
+            ]),
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var fallbackCalls = 0;
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_537u, "Complete Primary Quest", "Complete_00001"),
+                (65_538u, "Throwing Client Quest", "Throws_00002"),
+            ],
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readFallbackSheet: _ =>
+            {
+                Interlocked.Increment(ref fallbackCalls);
+                return null;
+            },
+            readClientFile: p =>
+            {
+                if (p.Contains("Throws_00002", StringComparison.Ordinal))
+                    throw new ObjectDisposedException("Simulated disposed raw source");
+                return clientFiles.GetValueOrDefault(p);
+            },
+            clientLanguageSuffix: "en");
+
+        // Primary translates every row -> fallback sheet reader must NOT be invoked.
+        Assert.False(lookup.TryResolveQuestDetailLine(65_537u, "Deliver the parcel.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+        Assert.Equal(0, Volatile.Read(ref fallbackCalls));
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Deliver the parcel.", null, out var cn));
+        Assert.Equal("送達包裹。", cn);
+
+        // Background exception caches empty table, cleans up _inFlightScripts, and increments ScriptLoadVersion.
+        var versionBefore = lookup.ScriptLoadVersion;
+        Assert.False(lookup.TryResolveQuestDetailLine(65_538u, "Any line.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+        Assert.Equal(0, lookup.InFlightScriptCount);
+        Assert.Equal(versionBefore + 1, lookup.ScriptLoadVersion);
+        Assert.False(lookup.TryResolveQuestDetailLine(65_538u, "Any line.", null, out _));
     }
 }

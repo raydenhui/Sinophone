@@ -183,7 +183,7 @@ internal sealed unsafe class DrawNodeSwapper
         => node is not null
            && _addons.TryGetValue(addonName, out var state)
            && state.Swaps.TryGetValue((nint)node, out var swap)
-           && node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes);
+           && node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes);
 
     public bool ShouldRetryEmptyScan(string addonName, long minIntervalMs)
     {
@@ -204,7 +204,7 @@ internal sealed unsafe class DrawNodeSwapper
             state.Dirty = false;
     }
 
-    public void SwapText(
+    public bool SwapText(
         string addonName,
         AtkTextNode* node,
         string text,
@@ -212,7 +212,7 @@ internal sealed unsafe class DrawNodeSwapper
         ushort maxWrapExtraHeight = 32)
     {
         if (node is null || string.IsNullOrEmpty(text))
-            return;
+            return false;
 
         var displayKey = text;
         var fittedText = text;
@@ -236,7 +236,7 @@ internal sealed unsafe class DrawNodeSwapper
             }
         }
 
-        SwapUtf8Core(addonName, node, displayKey, ToNullTerminatedUtf8(fittedText), fitMode, maxWrapExtraHeight, explicitFitWidth);
+        return SwapUtf8Core(addonName, node, displayKey, ToNullTerminatedUtf8(fittedText), fitMode, maxWrapExtraHeight, explicitFitWidth);
     }
 
     public int GetColumnMaxWidth(AtkTextNode* node)
@@ -485,7 +485,7 @@ internal sealed unsafe class DrawNodeSwapper
             var currentSpan = node->NodeText.AsSpan();
             if (string.Equals(existing.DisplayKey, displayKey, StringComparison.Ordinal)
                 && existing.FitMode == fitMode
-                && (currentSpan.SequenceEqual(existing.ChineseBytes)
+                && (currentSpan.SequenceEqual(existing.AppliedBytes)
                     || currentSpan.SequenceEqual(existing.OriginalBytes)))
             {
                 ApplySwap(node, existing);
@@ -528,6 +528,9 @@ internal sealed unsafe class DrawNodeSwapper
                           | TextFlags.Ellipsis
                           | TextFlags.OverflowHidden;
 
+            // Clear WordWrap before SetText so FFXIV does not insert wrap \r bytes that would
+            // diverge from ApplySwap (which applies FittedFlags before SetText).
+            node->TextFlags = fittedFlags;
             _ops.SetText(node, chosenUtf8);
             node->TextFlags = fittedFlags;
 
@@ -549,6 +552,7 @@ internal sealed unsafe class DrawNodeSwapper
         {
             // Floating map-canvas labels rely on centered/right-aligned overflow without Ellipsis or
             // OverflowHidden; keep the node's original flags, font size, and dimensions verbatim.
+            node->TextFlags = originalFlags;
             _ops.SetText(node, chosenUtf8);
             node->TextFlags = originalFlags;
             node->Width = originalWidth;
@@ -567,8 +571,15 @@ internal sealed unsafe class DrawNodeSwapper
         }
         else
         {
+            // Measure live English rendered height before mutating the node. Container-owned panels
+            // like AtkComponentJournalCanvas leave the text node at its stub ULD height (e.g. 22px)
+            // while sizing the parent container to the measured draw height.
+            _ops.MeasureNode(node, out _, out var originalDrawHeight);
             var wrapWidth = ComputeWrapWidth(node, originalWidth, explicitFitWidth);
-            var maxHeight = originalHeight + maxWrapExtraHeight;
+            var heightBaseline = Math.Max(originalHeight, originalDrawHeight);
+            var maxHeight = heightBaseline + maxWrapExtraHeight;
+            var containerOwnsHeight = originalDrawHeight > originalHeight && !allowShrinkHeight;
+            node->TextFlags = fittedFlags;
             var fitSucceeded = TryFitWrap(
                 node,
                 chosenUtf8,
@@ -611,16 +622,28 @@ internal sealed unsafe class DrawNodeSwapper
                 return false;
             }
 
+            if (containerOwnsHeight)
+                skipResize = true;
+
             fittedWidth = wrapWidth;
-            fittedHeight = allowShrinkHeight || fittedHeight > originalHeight ? fittedHeight : originalHeight;
+            fittedHeight = containerOwnsHeight
+                ? originalHeight
+                : allowShrinkHeight || fittedHeight > originalHeight
+                    ? fittedHeight
+                    : originalHeight;
             node->Width = fittedWidth;
             node->Height = fittedHeight;
         }
+
+        // Capture post-SetText bytes because WordWrap rewrites \n / NewLine macros to \r and
+        // inserts \r at wrap boundaries.
+        var appliedUtf8 = CopyNullTerminated(node->NodeText.AsSpan());
 
         entries[address] = new NodeSwap(
             displayKey,
             originalUtf8,
             chosenUtf8,
+            appliedUtf8,
             originalFlags,
             fittedFlags,
             originalWidth,
@@ -718,7 +741,7 @@ internal sealed unsafe class DrawNodeSwapper
                 continue;
 
             var current = node->NodeText.AsSpan();
-            if (current.SequenceEqual(swap.ChineseBytes))
+            if (current.SequenceEqual(swap.AppliedBytes))
                 continue;
 
             if (!current.SequenceEqual(swap.OriginalBytes))
@@ -916,8 +939,13 @@ internal sealed unsafe class DrawNodeSwapper
         node->TextFlags = swap.FittedFlags;
         node->Width = swap.FittedWidth;
         node->Height = swap.FittedHeight;
-        if (!node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
+        if (!node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes))
+        {
             _ops.SetText(node, swap.ChineseUtf8);
+            var postSpan = node->NodeText.AsSpan();
+            if (!postSpan.SequenceEqual(swap.AppliedBytes))
+                swap.AppliedUtf8 = CopyNullTerminated(postSpan);
+        }
 
         node->TextFlags = swap.FittedFlags;
         node->Width = swap.FittedWidth;
@@ -926,7 +954,7 @@ internal sealed unsafe class DrawNodeSwapper
 
     private void RestoreSwap(AtkTextNode* node, NodeSwap swap)
     {
-        if (node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
+        if (node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes))
         {
             node->FontSize = swap.OriginalFontSize;
             node->LineSpacing = swap.OriginalLineSpacing;
@@ -958,6 +986,9 @@ internal sealed unsafe class DrawNodeSwapper
 
         if (swap.FittedWidth != swap.OriginalWidth && node->Width == swap.FittedWidth)
             node->Width = swap.OriginalWidth;
+
+        if (swap.FittedHeight != swap.OriginalHeight && node->Height == swap.FittedHeight)
+            node->Height = swap.OriginalHeight;
 
         if (DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored, lineSpacingRestored, swap.SkipResize))
         {
@@ -1001,6 +1032,7 @@ internal sealed unsafe class DrawNodeSwapper
         string DisplayKey,
         byte[] OriginalUtf8,
         byte[] ChineseUtf8,
+        byte[] AppliedUtf8,
         TextFlags OriginalFlags,
         TextFlags FittedFlags,
         ushort OriginalWidth,
@@ -1014,8 +1046,10 @@ internal sealed unsafe class DrawNodeSwapper
         NodeFitMode FitMode,
         bool SkipResize)
     {
+        public byte[] AppliedUtf8 { get; set; } = AppliedUtf8;
+
         public ReadOnlySpan<byte> OriginalBytes => OriginalUtf8.AsSpan(0, OriginalUtf8.Length - 1);
 
-        public ReadOnlySpan<byte> ChineseBytes => ChineseUtf8.AsSpan(0, ChineseUtf8.Length - 1);
+        public ReadOnlySpan<byte> AppliedBytes => AppliedUtf8.AsSpan(0, AppliedUtf8.Length - 1);
     }
 }

@@ -289,6 +289,7 @@ public class DutyLookupTests
 
         Assert.Equal("托托-拉克 千獄", DutyLookup.ExtractCleanText(rawCn));
         Assert.Equal("The Thousand Maws of Toto-Rak", DutyLookup.NormalizeKey("The\u00A0Thousand\u00A0Maws of Toto-Rak"));
+        Assert.Equal("The Thousand Maws of Toto-Rak", DutyLookup.NormalizeKey("The Thousand Maws\rof Toto-\rRak"));
     }
 
     [Fact]

@@ -204,6 +204,7 @@ public sealed partial class TranslationStore
         // also matches prompts written for another row. The template with the most
         // literal text names the prompt most exactly, so try it first.
         store._addon.SortTemplates();
+        store._names.PrepareEnglishSpeakerLookup();
 
         stopwatch.Stop();
         dataLog.Info(

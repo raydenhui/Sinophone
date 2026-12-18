@@ -164,4 +164,179 @@ public class NativeRawPageSourceTests
         Assert.Null(source.ReadSheetStrings("MixedSheet"));
         Assert.Null(source.ReadSheetStringsByColumnIndex("MixedSheet"));
     }
+
+    [Fact]
+    public async Task Dispose_WaitsForInFlightReaderBeforeCompletingAndSubsequentReadsFailClosed()
+    {
+        var page0 = NativeTestData.BuildExd([(0u, NativeTestData.BuildPayload(8, [0], "測試"), 0)]);
+        using var enteredRead = new ManualResetEventSlim(false);
+        using var allowReadToFinish = new ManualResetEventSlim(false);
+        var readCallsAfterDispose = 0;
+        var disposeCompleted = 0;
+
+        var source = new NativeRawPageSource(
+            path =>
+            {
+                if (Volatile.Read(ref disposeCompleted) != 0)
+                    Interlocked.Increment(ref readCallsAfterDispose);
+
+                enteredRead.Set();
+                allowReadToFinish.Wait(TimeSpan.FromSeconds(5));
+                return string.Equals(path, "exd/Quest_0_tc.exd", StringComparison.OrdinalIgnoreCase)
+                    ? page0
+                    : null;
+            },
+            "tc");
+
+        byte[]? readBytes = null;
+        var readTask = Task.Run(() => source.TryRead("Quest", 0, out readBytes));
+
+        Assert.True(enteredRead.Wait(TimeSpan.FromSeconds(5)));
+
+        var disposeTask = Task.Run(() =>
+        {
+            source.Dispose();
+            Volatile.Write(ref disposeCompleted, 1);
+        });
+
+        // Dispose must wait for the in-flight reader to exit the read lock.
+        Assert.NotSame(disposeTask, await Task.WhenAny(disposeTask, Task.Delay(50)));
+
+        allowReadToFinish.Set();
+
+        Assert.True(await readTask.WaitAsync(TimeSpan.FromSeconds(5)));
+        await disposeTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(page0, readBytes);
+
+        // Reads after Dispose must never invoke _readFile again.
+        Assert.False(source.TryRead("Quest", 0, out _));
+        Assert.False(source.TryGetSchema("Quest", out _));
+        Assert.Empty(source.ListSheets());
+        Assert.Equal(0, Volatile.Read(ref readCallsAfterDispose));
+    }
+
+    [Fact]
+    public async Task ConcurrentReadsAndListSheets_RacingWithDispose_NeverThrow()
+    {
+        var exh = NativeTestData.BuildExh(8, [0], [(0, 1)], 1);
+        var page = NativeTestData.BuildExd([(0u, NativeTestData.BuildPayload(8, [0], "頁"), 0)]);
+        var rootExl = System.Text.Encoding.UTF8.GetBytes("EXLT,2\nQuest,1\nItem,2\n");
+        var rootReadCount = 0;
+        var disposeFinished = 0;
+        var readsObservedAfterDisposeFinished = 0;
+
+        var source = new NativeRawPageSource(
+            path =>
+            {
+                if (Volatile.Read(ref disposeFinished) != 0)
+                    Interlocked.Increment(ref readsObservedAfterDisposeFinished);
+
+                if (string.Equals(path, "exd/root.exl", StringComparison.OrdinalIgnoreCase))
+                {
+                    Interlocked.Increment(ref rootReadCount);
+                    Thread.SpinWait(50);
+                    return rootExl;
+                }
+
+                if (string.Equals(path, "exd/Quest.exh", StringComparison.OrdinalIgnoreCase))
+                    return exh;
+
+                if (string.Equals(path, "exd/Quest_0_tc.exd", StringComparison.OrdinalIgnoreCase))
+                    return page;
+
+                return null;
+            },
+            "tc");
+
+        using var startGate = new ManualResetEventSlim(false);
+        using var stopCts = new CancellationTokenSource();
+        var exceptions = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+
+        var readers = Enumerable.Range(0, 6).Select(worker => Task.Run(() =>
+        {
+            startGate.Wait();
+            try
+            {
+                while (!stopCts.IsCancellationRequested)
+                {
+                    _ = source.ListSheets();
+                    _ = source.TryGetSchema("Quest", out _);
+                    _ = source.TryRead("Quest", 0, out _);
+                    _ = source.ReadSheetStrings("Quest");
+                }
+            }
+            catch (Exception ex)
+            {
+                exceptions.Enqueue(ex);
+            }
+        })).ToArray();
+
+        startGate.Set();
+        await Task.Delay(25);
+
+        // Concurrent double-dispose while readers are active.
+        var dispose1 = Task.Run(() => source.Dispose());
+        var dispose2 = Task.Run(() => source.Dispose());
+        await Task.WhenAll(dispose1, dispose2);
+        Volatile.Write(ref disposeFinished, 1);
+
+        await Task.Delay(25);
+        stopCts.Cancel();
+        await Task.WhenAll(readers);
+
+        Assert.Empty(exceptions);
+        Assert.True(Volatile.Read(ref rootReadCount) <= 1);
+        Assert.Equal(0, Volatile.Read(ref readsObservedAfterDisposeFinished));
+    }
+
+    [Fact]
+    public async Task ReadSheetStrings_ReturnsNullInsteadOfPartialData_WhenDisposedBetweenPages()
+    {
+        var twoPageExh = NativeTestData.BuildExh(8, [0], [(0, 1), (100, 1)], 1);
+        var page0 = NativeTestData.BuildExd([(0u, NativeTestData.BuildPayload(8, [0], "第一頁"), 0)]);
+        var page100 = NativeTestData.BuildExd([(100u, NativeTestData.BuildPayload(8, [0], "第二頁"), 0)]);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/TwoPage.exh"] = twoPageExh,
+            ["exd/TwoPage_0_tc.exd"] = page0,
+            ["exd/TwoPage_100_tc.exd"] = page100,
+        };
+
+        using var inPage0 = new ManualResetEventSlim(false);
+        using var disposeQueued = new ManualResetEventSlim(false);
+        var page100ReadAttempted = 0;
+
+        // Queue Dispose on the write lock while page 0 holds the read lock so Dispose acquires the
+        // write lock as soon as page 0 finishes, strictly before page 100's TryRead can enter.
+        var source = new NativeRawPageSource(
+            path =>
+            {
+                if (string.Equals(path, "exd/TwoPage_0_tc.exd", StringComparison.OrdinalIgnoreCase))
+                {
+                    inPage0.Set();
+                    disposeQueued.Wait(TimeSpan.FromSeconds(5));
+                    Thread.Sleep(25);
+                    return page0;
+                }
+
+                if (string.Equals(path, "exd/TwoPage_100_tc.exd", StringComparison.OrdinalIgnoreCase))
+                    Interlocked.Increment(ref page100ReadAttempted);
+
+                return files.GetValueOrDefault(path);
+            },
+            "tc");
+
+        var disposeTask = Task.Run(() =>
+        {
+            inPage0.Wait(TimeSpan.FromSeconds(5));
+            disposeQueued.Set();
+            source.Dispose();
+        });
+
+        var result = source.ReadSheetStrings("TwoPage");
+        await disposeTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Null(result);
+        Assert.Equal(0, Volatile.Read(ref page100ReadAttempted));
+    }
 }

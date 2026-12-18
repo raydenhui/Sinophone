@@ -17,8 +17,13 @@ internal sealed class ScriptIndex
     private readonly Dictionary<string, uint> _sceneByEnglish = new(StringComparer.Ordinal);
     private readonly HashSet<string> _sceneConflicts = new(StringComparer.Ordinal);
     private readonly List<(string Template, string Chinese)> _templates = [];
+    private readonly HashSet<string> _templateKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<char, List<CompiledScriptTemplate>> _prefixBuckets = [];
+    private readonly List<CompiledScriptTemplate> _wildcardTemplates = [];
 
     public int AmbiguousKeyCount => _ambiguous.Count;
+
+    public int TemplateCount => _templates.Count;
 
     public void AddKey(string scriptKey, string display, string englishKey, string sheet, uint rowId)
     {
@@ -34,7 +39,33 @@ internal sealed class ScriptIndex
     }
 
     public void AddTemplate(string template, string display)
-        => _templates.Add((template, display));
+    {
+        if (string.IsNullOrEmpty(template)
+            || !ScriptTextTemplate.CanIdentify(template)
+            || !_templateKeys.Add(template))
+        {
+            return;
+        }
+
+        _templates.Add((template, display));
+
+        var parts = template.Split(ScriptTextTemplate.Wildcard);
+        var compiled = new CompiledScriptTemplate(parts, display);
+        if (parts[0].Length == 0)
+        {
+            _wildcardTemplates.Add(compiled);
+            return;
+        }
+
+        var first = parts[0][0];
+        if (!_prefixBuckets.TryGetValue(first, out var bucket))
+        {
+            bucket = [];
+            _prefixBuckets[first] = bucket;
+        }
+
+        bucket.Add(compiled);
+    }
 
     public bool TryGetText(string scriptKey, out string stored)
         => _byKey.TryGetValue(scriptKey, out stored!);
@@ -57,16 +88,28 @@ internal sealed class ScriptIndex
     {
         stored = string.Empty;
 
-        foreach (var (template, chinese) in _templates)
+        if (string.IsNullOrEmpty(key))
+            return false;
+
+        if (_prefixBuckets.TryGetValue(key[0], out var bucket))
         {
-            if (!ScriptTextTemplate.CanIdentify(template))
-                continue;
+            foreach (var entry in bucket)
+            {
+                if (ScriptTextTemplate.MatchesParts(entry.Parts, key))
+                {
+                    stored = entry.Chinese;
+                    return true;
+                }
+            }
+        }
 
-            if (!ScriptTextTemplate.TryMatch(template, key, out _))
-                continue;
-
-            stored = chinese;
-            return true;
+        foreach (var entry in _wildcardTemplates)
+        {
+            if (ScriptTextTemplate.MatchesParts(entry.Parts, key))
+            {
+                stored = entry.Chinese;
+                return true;
+            }
         }
 
         return false;
@@ -841,7 +884,11 @@ internal sealed class ScriptIndex
 
         var templates = reader.ReadInt32();
         for (var i = 0; i < templates; i++)
-            _templates.Add((reader.ReadString(), reader.ReadString()));
+        {
+            var template = reader.ReadString();
+            var chinese = reader.ReadString();
+            AddTemplate(template, chinese);
+        }
 
         var ambiguous = reader.ReadInt32();
         for (var i = 0; i < ambiguous; i++)
@@ -868,6 +915,8 @@ internal sealed class ScriptIndex
             _ambiguous.Add(key, candidates);
         }
     }
+
+    private readonly record struct CompiledScriptTemplate(string[] Parts, string Chinese);
 
     /// <summary>One line of a script key that more than one Chinese line shares.</summary>
     /// <remarks>

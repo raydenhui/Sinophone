@@ -52,11 +52,15 @@ public sealed unsafe class QuestHandler : IDisposable
     private ulong _lastToDoSignature;
     private ulong _toDoFingerprint;
     private long _lastToDoFingerprintTickMs;
+    private AddonScriptVersionState _toDoScriptVersion;
     private ulong _journalFingerprint;
     private long _lastJournalFingerprintTickMs;
     private ulong _lastJournalDetailSignature;
     private ulong _journalDetailFingerprint;
     private long _lastJournalDetailFingerprintTickMs;
+    private AddonScriptVersionState _journalDetailScriptVersion;
+    private AddonScriptVersionState _journalAcceptScriptVersion;
+    private AddonScriptVersionState _journalResultScriptVersion;
     private bool _disposed;
 
     public QuestHandler(
@@ -111,16 +115,10 @@ public sealed unsafe class QuestHandler : IDisposable
                 var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
                 _swapper.ClearAddon(addonName, liveAddon);
 
-                // PostDraw-restored addons (JournalResult, JournalAccept) must never hold Chinese
-                // between frames; leave them Dirty so the next PreDraw translates and PostDraw restores.
-                if (QuestTextPolicy.RequiresPostDrawRestore(addonName)
-                    || !QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
-                {
-                    continue;
-                }
-
-                if (liveAddon is not null && liveAddon->IsVisible)
-                    TranslateAddon(addonName, liveAddon);
+                // Never run TranslateAddon synchronously inside UiBuilder.Draw / OnTick; mark
+                // enabled addons dirty so the next PreDraw translates without hitching.
+                if (QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
+                    _swapper.MarkDirty(addonName);
             }
         });
     }
@@ -197,6 +195,9 @@ public sealed unsafe class QuestHandler : IDisposable
         if (liveAddon is null || !liveAddon->IsVisible)
             return;
 
+        if (CheckScriptLoadVersionChanged(addonName, _getLookup()?.Quests))
+            _swapper.MarkDirty(addonName);
+
         if (string.Equals(addonName, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
         {
             var sig = ComputeToDoSignature((AddonToDoList*)liveAddon);
@@ -260,16 +261,34 @@ public sealed unsafe class QuestHandler : IDisposable
             _swapper.MarkDirty(addonName);
     }
 
+    private bool CheckScriptLoadVersionChanged(string addonName, QuestLookup? currentLookup)
+    {
+        if (string.Equals(addonName, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
+            return _toDoScriptVersion.SyncAndDetectChange(currentLookup);
+        if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
+            return _journalDetailScriptVersion.SyncAndDetectChange(currentLookup);
+        if (string.Equals(addonName, QuestTextPolicy.JournalAcceptAddon, StringComparison.Ordinal))
+            return _journalAcceptScriptVersion.SyncAndDetectChange(currentLookup);
+        if (string.Equals(addonName, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
+            return _journalResultScriptVersion.SyncAndDetectChange(currentLookup);
+
+        return false;
+    }
+
     private void ResetAllTracking()
     {
         _lastToDoSignature = 0;
         _toDoFingerprint = 0;
         _lastToDoFingerprintTickMs = 0;
+        _toDoScriptVersion.Reset();
         _journalFingerprint = 0;
         _lastJournalFingerprintTickMs = 0;
         _lastJournalDetailSignature = 0;
         _journalDetailFingerprint = 0;
         _lastJournalDetailFingerprintTickMs = 0;
+        _journalDetailScriptVersion.Reset();
+        _journalAcceptScriptVersion.Reset();
+        _journalResultScriptVersion.Reset();
     }
 
     private void ResetAddonTracking(string addonName)
@@ -279,6 +298,7 @@ public sealed unsafe class QuestHandler : IDisposable
             _lastToDoSignature = 0;
             _toDoFingerprint = 0;
             _lastToDoFingerprintTickMs = 0;
+            _toDoScriptVersion.Reset();
         }
         else if (string.Equals(addonName, QuestTextPolicy.JournalAddon, StringComparison.Ordinal))
         {
@@ -290,6 +310,15 @@ public sealed unsafe class QuestHandler : IDisposable
             _lastJournalDetailSignature = 0;
             _journalDetailFingerprint = 0;
             _lastJournalDetailFingerprintTickMs = 0;
+            _journalDetailScriptVersion.Reset();
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.JournalAcceptAddon, StringComparison.Ordinal))
+        {
+            _journalAcceptScriptVersion.Reset();
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
+        {
+            _journalResultScriptVersion.Reset();
         }
     }
 
@@ -334,7 +363,8 @@ public sealed unsafe class QuestHandler : IDisposable
                 translateTitles,
                 translateDetails,
                 showEnglish,
-                playerName);
+                playerName,
+                _log);
             _toDoFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false);
             _lastToDoFingerprintTickMs = Environment.TickCount64;
         }
@@ -362,7 +392,8 @@ public sealed unsafe class QuestHandler : IDisposable
                 translateTitles,
                 translateDetails,
                 showEnglish,
-                playerName);
+                playerName,
+                _log);
             _lastJournalDetailSignature = ComputeJournalDetailSignature(detailAddon);
             _journalDetailFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false);
             _lastJournalDetailFingerprintTickMs = Environment.TickCount64;
@@ -379,7 +410,8 @@ public sealed unsafe class QuestHandler : IDisposable
                 translateTitles,
                 translateDetails,
                 showEnglish,
-                playerName);
+                playerName,
+                _log);
         }
         else if (string.Equals(addonName, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
         {
@@ -393,7 +425,8 @@ public sealed unsafe class QuestHandler : IDisposable
                 translateTitles,
                 translateDetails,
                 showEnglish,
-                playerName);
+                playerName,
+                _log);
         }
         else
         {
@@ -417,7 +450,8 @@ public sealed unsafe class QuestHandler : IDisposable
         bool translateTitles,
         bool translateDetails,
         bool showEnglish,
-        string? playerName)
+        string? playerName,
+        PluginLog? log = null)
     {
         if (addon is null)
             return false;
@@ -429,6 +463,7 @@ public sealed unsafe class QuestHandler : IDisposable
 
         var rightAligned = addon->RightAligned;
         var swappedAny = false;
+        var loggedFitFailure = false;
 
         foreach (var address in nodes)
         {
@@ -452,8 +487,8 @@ public sealed unsafe class QuestHandler : IDisposable
                     out var translatedTitle))
             {
                 var fitMode = QuestTextPolicy.ChooseToDoListFitMode(isTitle: true, isMultiLine, rightAligned);
-                SwapQuestNode(swapper, QuestTextPolicy.ToDoListAddon, node, translatedTitle, fitMode, isDetail: false);
-                swappedAny = true;
+                if (SwapQuestNode(swapper, QuestTextPolicy.ToDoListAddon, node, translatedTitle, fitMode, isDetail: false))
+                    swappedAny = true;
                 continue;
             }
 
@@ -468,8 +503,15 @@ public sealed unsafe class QuestHandler : IDisposable
                     out var translatedDetail))
             {
                 var fitMode = QuestTextPolicy.ChooseToDoListFitMode(isTitle: false, isMultiLine, rightAligned);
-                SwapQuestNode(swapper, QuestTextPolicy.ToDoListAddon, node, translatedDetail, fitMode, isDetail: true);
-                swappedAny = true;
+                if (SwapQuestNode(swapper, QuestTextPolicy.ToDoListAddon, node, translatedDetail, fitMode, isDetail: true))
+                {
+                    swappedAny = true;
+                }
+                else if (!loggedFitFailure)
+                {
+                    loggedFitFailure = true;
+                    LogDetailFitFailure(log, QuestTextPolicy.ToDoListAddon, node, fitMode, translatedDetail.Length);
+                }
             }
         }
 
@@ -516,8 +558,8 @@ public sealed unsafe class QuestHandler : IDisposable
                     },
                     out var translated))
             {
-                SwapPreservingRowLayout(swapper, QuestTextPolicy.JournalAddon, node, translated);
-                swappedAny = true;
+                if (SwapPreservingRowLayout(swapper, QuestTextPolicy.JournalAddon, node, translated))
+                    swappedAny = true;
             }
         }
 
@@ -533,7 +575,8 @@ public sealed unsafe class QuestHandler : IDisposable
         bool translateTitles,
         bool translateDetails,
         bool showEnglish,
-        string? playerName)
+        string? playerName,
+        PluginLog? log = null)
     {
         if (addon is null)
             return false;
@@ -557,6 +600,7 @@ public sealed unsafe class QuestHandler : IDisposable
             out var normalizedSelected);
 
         var swappedAny = false;
+        var loggedFitFailure = false;
 
         if (translateTitles && IsNodeVisible(titleNode))
         {
@@ -566,8 +610,16 @@ public sealed unsafe class QuestHandler : IDisposable
                 var titleFitMode = (titleNode->TextFlags & TextFlags.MultiLine) != 0
                     ? NodeFitMode.PreserveLayout
                     : NodeFitMode.GrowSingleLine;
-                swapper.SwapText(QuestTextPolicy.JournalDetailAddon, titleNode, translatedTitle, titleFitMode, maxWrapExtraHeight: 0);
-                swappedAny = true;
+                if (swapper.SwapUtf8(
+                        QuestTextPolicy.JournalDetailAddon,
+                        titleNode,
+                        translatedTitle,
+                        DrawNodeSwapper.ToNullTerminatedUtf8(translatedTitle),
+                        titleFitMode,
+                        maxWrapExtraHeight: 0))
+                {
+                    swappedAny = true;
+                }
             }
         }
 
@@ -602,14 +654,22 @@ public sealed unsafe class QuestHandler : IDisposable
                 // Keep maxWrapExtraHeight = 0 so AtkComponentJournalCanvas scroll/paragraph
                 // container geometry is never altered; keep single-line persistent nodes off Ellipsis.
                 var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0 || (node->TextFlags & TextFlags.MultiLine) != 0;
-                SwapQuestNode(
-                    swapper,
-                    QuestTextPolicy.JournalDetailAddon,
-                    node,
-                    translatedDetail,
-                    isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.PreserveLayout,
-                    isDetail: true);
-                swappedAny = true;
+                var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.PreserveLayout;
+                if (SwapQuestNode(
+                        swapper,
+                        QuestTextPolicy.JournalDetailAddon,
+                        node,
+                        translatedDetail,
+                        fitMode,
+                        isDetail: true))
+                {
+                    swappedAny = true;
+                }
+                else if (!loggedFitFailure)
+                {
+                    loggedFitFailure = true;
+                    LogDetailFitFailure(log, QuestTextPolicy.JournalDetailAddon, node, fitMode, translatedDetail.Length);
+                }
             }
         }
 
@@ -625,7 +685,8 @@ public sealed unsafe class QuestHandler : IDisposable
         bool translateTitles,
         bool translateDetails,
         bool showEnglish,
-        string? playerName)
+        string? playerName,
+        PluginLog? log = null)
     {
         if (addon is null)
             return false;
@@ -650,14 +711,15 @@ public sealed unsafe class QuestHandler : IDisposable
             out var normalizedActive);
 
         var swappedAny = false;
+        var loggedFitFailure = false;
 
         if (translateTitles && IsNodeVisible(titleNode))
         {
             if (!string.IsNullOrWhiteSpace(titleText)
                 && TryTranslateTitleForQuestId(titleText, resolvedQuestId, lookup, showEnglish, out var translatedTitle))
             {
-                swapper.SwapText(QuestTextPolicy.JournalAcceptAddon, titleNode, translatedTitle, NodeFitMode.FitColumnEllipsis);
-                swappedAny = true;
+                if (swapper.SwapText(QuestTextPolicy.JournalAcceptAddon, titleNode, translatedTitle, NodeFitMode.FitColumnEllipsis))
+                    swappedAny = true;
             }
         }
 
@@ -678,8 +740,15 @@ public sealed unsafe class QuestHandler : IDisposable
             if (!string.IsNullOrWhiteSpace(canvasText)
                 && TryTranslateDetailBlock(canvasText, questIds, [], lookup, store, playerName, out var translatedCanvas))
             {
-                SwapQuestNode(swapper, QuestTextPolicy.JournalAcceptAddon, canvasNode, translatedCanvas, NodeFitMode.WrapMultiLine, isDetail: true);
-                swappedAny = true;
+                if (SwapQuestNode(swapper, QuestTextPolicy.JournalAcceptAddon, canvasNode, translatedCanvas, NodeFitMode.WrapMultiLine, isDetail: true))
+                {
+                    swappedAny = true;
+                }
+                else if (!loggedFitFailure)
+                {
+                    loggedFitFailure = true;
+                    LogDetailFitFailure(log, QuestTextPolicy.JournalAcceptAddon, canvasNode, NodeFitMode.WrapMultiLine, translatedCanvas.Length);
+                }
             }
         }
 
@@ -701,14 +770,22 @@ public sealed unsafe class QuestHandler : IDisposable
             if (TryTranslateDetailBlock(text, questIds, [], lookup, store, playerName, out var translatedDetail))
             {
                 var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0 || (node->TextFlags & TextFlags.MultiLine) != 0;
-                SwapQuestNode(
-                    swapper,
-                    QuestTextPolicy.JournalAcceptAddon,
-                    node,
-                    translatedDetail,
-                    isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.FitColumnEllipsis,
-                    isDetail: true);
-                swappedAny = true;
+                var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.FitColumnEllipsis;
+                if (SwapQuestNode(
+                        swapper,
+                        QuestTextPolicy.JournalAcceptAddon,
+                        node,
+                        translatedDetail,
+                        fitMode,
+                        isDetail: true))
+                {
+                    swappedAny = true;
+                }
+                else if (!loggedFitFailure)
+                {
+                    loggedFitFailure = true;
+                    LogDetailFitFailure(log, QuestTextPolicy.JournalAcceptAddon, node, fitMode, translatedDetail.Length);
+                }
             }
         }
 
@@ -724,7 +801,8 @@ public sealed unsafe class QuestHandler : IDisposable
         bool translateTitles,
         bool translateDetails,
         bool showEnglish,
-        string? playerName)
+        string? playerName,
+        PluginLog? log = null)
     {
         if (addon is null)
             return false;
@@ -744,6 +822,7 @@ public sealed unsafe class QuestHandler : IDisposable
         var resolvedQuestId = ResolveResultQuestId(primaryNode, secondaryNode, activeQuestId, lookup, out var normalizedActive);
 
         var swappedAny = false;
+        var loggedFitFailure = false;
         AtkTextNode* translatedTitleNode = null;
 
         if (translateTitles)
@@ -789,14 +868,22 @@ public sealed unsafe class QuestHandler : IDisposable
             if (TryTranslateDetailBlock(text, questIds, [], lookup, store, playerName, out var translatedDetail))
             {
                 var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0 || (node->TextFlags & TextFlags.MultiLine) != 0;
-                SwapQuestNode(
-                    swapper,
-                    QuestTextPolicy.JournalResultAddon,
-                    node,
-                    translatedDetail,
-                    isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.FitColumnEllipsis,
-                    isDetail: true);
-                swappedAny = true;
+                var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.FitColumnEllipsis;
+                if (SwapQuestNode(
+                        swapper,
+                        QuestTextPolicy.JournalResultAddon,
+                        node,
+                        translatedDetail,
+                        fitMode,
+                        isDetail: true))
+                {
+                    swappedAny = true;
+                }
+                else if (!loggedFitFailure)
+                {
+                    loggedFitFailure = true;
+                    LogDetailFitFailure(log, QuestTextPolicy.JournalResultAddon, node, fitMode, translatedDetail.Length);
+                }
             }
         }
 
@@ -810,21 +897,22 @@ public sealed unsafe class QuestHandler : IDisposable
         out uint normalizedCandidate)
     {
         normalizedCandidate = QuestLookup.NormalizeQuestRowId(candidateQuestId);
-        var titleTrimmed = titleText.Trim();
+        var normalizedTitle = QuestLookup.NormalizeKey(titleText);
         uint byTitleQuestId = 0;
         var titleCore = string.Empty;
-        if (titleTrimmed.Length > 0)
+        var normalizedTitleCore = string.Empty;
+        if (normalizedTitle.Length > 0)
         {
             (_, titleCore, _) = QuestTextPolicy.SplitAffixes(titleText);
+            normalizedTitleCore = QuestLookup.NormalizeKey(titleCore);
             if (!lookup.TryGetQuestIdByEnglishName(titleText, out byTitleQuestId) && titleCore.Length > 0)
                 lookup.TryGetQuestIdByEnglishName(titleCore, out byTitleQuestId);
         }
 
         var candidateMatchesTitle = normalizedCandidate != 0
-            && (titleTrimmed.Length == 0
+            && (normalizedTitle.Length == 0
                 || !lookup.TryGetEnglishQuestName(normalizedCandidate, out var expectedEn)
-                || string.Equals(titleTrimmed, expectedEn, StringComparison.OrdinalIgnoreCase)
-                || (titleCore.Length > 0 && string.Equals(titleCore, expectedEn, StringComparison.OrdinalIgnoreCase)));
+                || MatchesNormalizedTitle(normalizedTitle, normalizedTitleCore, expectedEn));
 
         return candidateMatchesTitle
             ? normalizedCandidate
@@ -861,15 +949,23 @@ public sealed unsafe class QuestHandler : IDisposable
 
     private static bool MatchesTitle(string nodeText, string expectedEnglish)
     {
-        var trimmed = nodeText.Trim();
-        if (trimmed.Length == 0)
+        var normalizedNode = QuestLookup.NormalizeKey(nodeText);
+        if (normalizedNode.Length == 0)
             return false;
 
-        if (string.Equals(trimmed, expectedEnglish, StringComparison.OrdinalIgnoreCase))
-            return true;
-
         var (_, core, _) = QuestTextPolicy.SplitAffixes(nodeText);
-        return core.Length > 0 && string.Equals(core, expectedEnglish, StringComparison.OrdinalIgnoreCase);
+        return MatchesNormalizedTitle(normalizedNode, QuestLookup.NormalizeKey(core), expectedEnglish);
+    }
+
+    private static bool MatchesNormalizedTitle(string normalizedTitle, string normalizedCore, string expectedEnglish)
+    {
+        var normalizedExpected = QuestLookup.NormalizeKey(expectedEnglish);
+        if (normalizedExpected.Length == 0)
+            return false;
+
+        return string.Equals(normalizedTitle, normalizedExpected, StringComparison.OrdinalIgnoreCase)
+               || (normalizedCore.Length > 0
+                   && string.Equals(normalizedCore, normalizedExpected, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool TryLookupQuestIdFromTitle(string nodeText, QuestLookup lookup, out uint questRowId)
@@ -902,8 +998,7 @@ public sealed unsafe class QuestHandler : IDisposable
         if (!TryTranslateTitleForQuestId(text, resolvedQuestId, lookup, showEnglish, out var translated))
             return false;
 
-        swapper.SwapText(QuestTextPolicy.JournalResultAddon, node, translated, NodeFitMode.FitColumnEllipsis);
-        return true;
+        return swapper.SwapText(QuestTextPolicy.JournalResultAddon, node, translated, NodeFitMode.FitColumnEllipsis);
     }
 
     private static bool TryTranslateTitleForQuestId(
@@ -917,17 +1012,20 @@ public sealed unsafe class QuestHandler : IDisposable
         {
             var (prefix, core, suffix) = QuestTextPolicy.SplitAffixes(nodeText);
             var trimmed = nodeText.Trim();
+            var normalizedTrimmed = QuestLookup.NormalizeKey(trimmed);
+            var normalizedCore = QuestLookup.NormalizeKey(core);
             if (lookup.TryGetEnglishQuestName(questRowId, out var expectedEn))
             {
-                if (string.Equals(trimmed, expectedEn, StringComparison.OrdinalIgnoreCase))
+                var normalizedExpected = QuestLookup.NormalizeKey(expectedEn);
+                if (string.Equals(normalizedTrimmed, normalizedExpected, StringComparison.OrdinalIgnoreCase))
                 {
-                    translated = QuestTextPolicy.FormatQuestTitle(idChinese, trimmed, showEnglish);
+                    translated = QuestTextPolicy.FormatQuestTitle(idChinese, expectedEn, showEnglish);
                     return true;
                 }
 
-                if (core.Length > 0 && string.Equals(core, expectedEn, StringComparison.OrdinalIgnoreCase))
+                if (normalizedCore.Length > 0 && string.Equals(normalizedCore, normalizedExpected, StringComparison.OrdinalIgnoreCase))
                 {
-                    translated = string.Concat(prefix, QuestTextPolicy.FormatQuestTitle(idChinese, core, showEnglish), suffix);
+                    translated = string.Concat(prefix, QuestTextPolicy.FormatQuestTitle(idChinese, expectedEn, showEnglish), suffix);
                     return true;
                 }
             }
@@ -948,9 +1046,9 @@ public sealed unsafe class QuestHandler : IDisposable
             core =>
             {
                 if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out _))
-                    return QuestTextPolicy.FormatQuestTitle(qCn, core, showEnglish);
+                    return QuestTextPolicy.FormatQuestTitle(qCn, QuestLookup.NormalizeKey(core), showEnglish);
                 if (lookup.TryResolveLeveNameByEnglish(core, out var lCn))
-                    return QuestTextPolicy.FormatQuestTitle(lCn, core, showEnglish);
+                    return QuestTextPolicy.FormatQuestTitle(lCn, QuestLookup.NormalizeKey(core), showEnglish);
                 return null;
             },
             out translated);
@@ -1155,7 +1253,7 @@ public sealed unsafe class QuestHandler : IDisposable
     internal static string ReadNodePlainText(AtkTextNode* node)
         => SeStringNodeText.ReadNodePlainText(node);
 
-    private static void SwapPreservingRowLayout(
+    private static bool SwapPreservingRowLayout(
         DrawNodeSwapper swapper,
         string addonName,
         AtkTextNode* node,
@@ -1168,7 +1266,7 @@ public sealed unsafe class QuestHandler : IDisposable
                 maxWidth,
                 candidate => swapper.MeasureText(node, candidate).Width)
             : text;
-        swapper.SwapUtf8(
+        return swapper.SwapUtf8(
             addonName,
             node,
             text,
@@ -1177,7 +1275,7 @@ public sealed unsafe class QuestHandler : IDisposable
             maxWrapExtraHeight: 0);
     }
 
-    private static void SwapQuestNode(
+    private static bool SwapQuestNode(
         DrawNodeSwapper swapper,
         string addonName,
         AtkTextNode* node,
@@ -1189,17 +1287,62 @@ public sealed unsafe class QuestHandler : IDisposable
         if (isDetail && hasSeString && translated.IndexOfAny(['\r', '\n']) >= 0)
         {
             var encodedBytes = SeStringNodeText.EncodeSeStringWithNewLines(translated);
-            swapper.SwapUtf8(addonName, node, translated, encodedBytes, fitMode, maxWrapExtraHeight: 0);
-            return;
+            return swapper.SwapUtf8(addonName, node, translated, encodedBytes, fitMode, maxWrapExtraHeight: 0);
         }
 
         if (fitMode == NodeFitMode.PreserveLayout)
+            return SwapPreservingRowLayout(swapper, addonName, node, translated);
+
+        if (fitMode == NodeFitMode.FitColumnEllipsis)
+            return swapper.SwapText(addonName, node, translated, fitMode, maxWrapExtraHeight: 0);
+
+        return swapper.SwapUtf8(
+            addonName,
+            node,
+            translated,
+            DrawNodeSwapper.ToNullTerminatedUtf8(translated),
+            fitMode,
+            maxWrapExtraHeight: 0);
+    }
+
+    private static void LogDetailFitFailure(
+        PluginLog? log,
+        string addonName,
+        AtkTextNode* node,
+        NodeFitMode fitMode,
+        int translatedLength)
+    {
+        log?.Debug(
+            "Quest detail swap did not fit on {Addon} (node {NodeId}, {Width}x{Height}, fit={FitMode}, len={Length}).",
+            addonName,
+            node->NodeId,
+            node->Width,
+            node->Height,
+            fitMode,
+            translatedLength);
+    }
+
+    internal struct AddonScriptVersionState
+    {
+        public QuestLookup? Lookup;
+        public long ScriptLoadVersion;
+
+        public bool SyncAndDetectChange(QuestLookup? currentLookup)
         {
-            SwapPreservingRowLayout(swapper, addonName, node, translated);
-            return;
+            var currentVersion = currentLookup?.ScriptLoadVersion ?? 0;
+            if (ReferenceEquals(Lookup, currentLookup) && ScriptLoadVersion == currentVersion)
+                return false;
+
+            Lookup = currentLookup;
+            ScriptLoadVersion = currentVersion;
+            return true;
         }
 
-        swapper.SwapText(addonName, node, translated, fitMode, maxWrapExtraHeight: 0);
+        public void Reset()
+        {
+            Lookup = null;
+            ScriptLoadVersion = 0;
+        }
     }
 
     private static void CollectButtonSubtreeNodes(AtkComponentButton* button, ref HashSet<nint>? excluded)
