@@ -718,8 +718,7 @@ public sealed unsafe class QuestHandler : IDisposable
             if (!string.IsNullOrWhiteSpace(titleText)
                 && TryTranslateTitleForQuestId(titleText, resolvedQuestId, lookup, showEnglish, out var translatedTitle))
             {
-                swapper.SwapText(QuestTextPolicy.JournalAcceptAddon, titleNode, translatedTitle, NodeFitMode.FitColumnEllipsis);
-                if (swapper.HasIntactSwap(QuestTextPolicy.JournalAcceptAddon, titleNode))
+                if (swapper.SwapText(QuestTextPolicy.JournalAcceptAddon, titleNode, translatedTitle, NodeFitMode.FitColumnEllipsis))
                     swappedAny = true;
             }
         }
@@ -999,8 +998,7 @@ public sealed unsafe class QuestHandler : IDisposable
         if (!TryTranslateTitleForQuestId(text, resolvedQuestId, lookup, showEnglish, out var translated))
             return false;
 
-        swapper.SwapText(QuestTextPolicy.JournalResultAddon, node, translated, NodeFitMode.FitColumnEllipsis);
-        return swapper.HasIntactSwap(QuestTextPolicy.JournalResultAddon, node);
+        return swapper.SwapText(QuestTextPolicy.JournalResultAddon, node, translated, NodeFitMode.FitColumnEllipsis);
     }
 
     private static bool TryTranslateTitleForQuestId(
@@ -1296,10 +1294,7 @@ public sealed unsafe class QuestHandler : IDisposable
             return SwapPreservingRowLayout(swapper, addonName, node, translated);
 
         if (fitMode == NodeFitMode.FitColumnEllipsis)
-        {
-            swapper.SwapText(addonName, node, translated, fitMode, maxWrapExtraHeight: 0);
-            return swapper.HasIntactSwap(addonName, node);
-        }
+            return swapper.SwapText(addonName, node, translated, fitMode, maxWrapExtraHeight: 0);
 
         return swapper.SwapUtf8(
             addonName,

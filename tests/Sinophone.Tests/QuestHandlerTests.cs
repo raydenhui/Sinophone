@@ -905,7 +905,7 @@ public sealed unsafe class QuestHandlerTests : IDisposable
         return node;
     }
 
-    private void WriteRawNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    internal void WriteRawNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
     {
         var copy = new byte[utf8NullTerminated.Length];
         Buffer.BlockCopy(utf8NullTerminated, 0, copy, 0, utf8NullTerminated.Length);
@@ -1121,6 +1121,294 @@ public sealed class QuestHandlerAsyncTests
             Assert.Equal("初出茅廬", QuestHandlerTests.ReadNodeText(titleNode));
             Assert.Equal("巴德龍想為你介紹利姆薩·羅敏薩。", QuestHandlerTests.ReadNodeText(bodyNode));
             Assert.False(versionTracker.SyncAndDetectChange(lookup));
+        }
+    }
+
+    [Fact]
+    public async Task JournalDetail_EndToEnd_AsyncScriptLoad_StubHeight_AndWordWrapMutatingSetText()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 3000)], 1);
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_537u, NativeTestData.BuildPayload(8, [0, 4], "初出茅廬", "ManFst001_00001"), 0),
+            (67_784u, NativeTestData.BuildPayload(8, [0, 4], "驚濤駭浪破艦島", "HeaVny102_02248"), 0),
+        ]);
+
+        byte[] newLineSe = [0x02, 0x10, 0x01, 0x03];
+        static byte[] JoinWithTwoNewLines(string part1, byte[] nl, string part2)
+        {
+            var b1 = Encoding.UTF8.GetBytes(part1);
+            var b2 = Encoding.UTF8.GetBytes(part2);
+            var buf = new byte[b1.Length + nl.Length * 2 + b2.Length];
+            Buffer.BlockCopy(b1, 0, buf, 0, b1.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length, nl.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length + nl.Length, nl.Length);
+            Buffer.BlockCopy(b2, 0, buf, b1.Length + nl.Length * 2, b2.Length);
+            return buf;
+        }
+
+        static byte[] BuildRawScriptRow(string key, byte[] textBytes)
+        {
+            var keyBytes = Encoding.UTF8.GetBytes(key);
+            var payload = new byte[8 + keyBytes.Length + 1 + textBytes.Length + 1];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0, 4), 0u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4, 4), (uint)(keyBytes.Length + 1));
+            Buffer.BlockCopy(keyBytes, 0, payload, 8, keyBytes.Length);
+            Buffer.BlockCopy(textBytes, 0, payload, 8 + keyBytes.Length + 1, textBytes.Length);
+            return payload;
+        }
+
+        static byte[] SimulateWordWrapMutation(byte[] utf8NullTerminated)
+        {
+            // Simulate FFXIV AtkTextNode.SetText with TextFlags.WordWrap:
+            // 1) Convert SeString NewLine (02 10 01 03) and \n (0x0A) into \r (0x0D).
+            // 2) Insert a wrap \r after the first Chinese full stop ("。") in multi-paragraph text.
+            var len = utf8NullTerminated.Length > 0 && utf8NullTerminated[^1] == 0
+                ? utf8NullTerminated.Length - 1
+                : utf8NullTerminated.Length;
+            var output = new List<byte>(len + 4);
+            var insertedWrap = false;
+            for (var i = 0; i < len; i++)
+            {
+                if (i + 3 < len
+                    && utf8NullTerminated[i] == 0x02
+                    && utf8NullTerminated[i + 1] == 0x10
+                    && utf8NullTerminated[i + 2] == 0x01
+                    && utf8NullTerminated[i + 3] == 0x03)
+                {
+                    output.Add((byte)'\r');
+                    i += 3;
+                    continue;
+                }
+
+                if (utf8NullTerminated[i] == (byte)'\n')
+                {
+                    output.Add((byte)'\r');
+                    continue;
+                }
+
+                output.Add(utf8NullTerminated[i]);
+
+                // UTF-8 bytes for "。" are E3 80 82.
+                if (!insertedWrap
+                    && i >= 2
+                    && utf8NullTerminated[i - 2] == 0xE3
+                    && utf8NullTerminated[i - 1] == 0x80
+                    && utf8NullTerminated[i] == 0x82)
+                {
+                    output.Add((byte)'\r');
+                    insertedWrap = true;
+                }
+            }
+
+            output.Add(0);
+            return [.. output];
+        }
+
+        var enDescBody = JoinWithTwoNewLines(
+            "With the mists around the Cieldalaes having obligingly parted, Denston deems it safe to re-enter Hullbreaker Isle.",
+            newLineSe,
+            "※Hullbreaker Isle (Hard) can be accessed via the Duty Finder.");
+        var tcDescBody = JoinWithTwoNewLines(
+            "船隻已經準備好了。突破謝爾達萊群島的黑渦傳說破艦島。",
+            newLineSe,
+            "※可以透過任務搜尋器參加。");
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/022/HeaVny102_02248.exh"] = scriptExh,
+            ["exd/quest/022/HeaVny102_02248_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, BuildRawScriptRow("TEXT_HEAVNY102_02248_SEQ_02", enDescBody), 0),
+            ]),
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+            ["exd/quest/022/HeaVny102_02248.exh"] = scriptExh,
+            ["exd/quest/022/HeaVny102_02248_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, BuildRawScriptRow("TEXT_HEAVNY102_02248_SEQ_02", tcDescBody), 0),
+            ]),
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        using var readerEntered = new ManualResetEventSlim(false);
+        using var releaseReader = new ManualResetEventSlim(false);
+        using var harness = new QuestHandlerTests();
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_537u, "Close to Home", "ManFst001_00001"),
+                (67_784u, "Storming the Hull", "HeaVny102_02248"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource),
+            readPrimarySheet: sheet =>
+            {
+                readerEntered.Set();
+                releaseReader.Wait(TimeSpan.FromSeconds(5));
+                return primarySource.ReadSheetStrings(sheet);
+            },
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        var setTextCalls = 0;
+        var resizeCalls = 0;
+        nint addonPtr = 0;
+        nint titlePtr = 0;
+        nint descPtr = 0;
+
+        DrawNodeSwapper swapper;
+        unsafe
+        {
+            swapper = new DrawNodeSwapper(new DrawNodeOperations(
+                (node, utf8) =>
+                {
+                    setTextCalls++;
+                    var written = (node->TextFlags & TextFlags.WordWrap) != 0
+                        ? SimulateWordWrapMutation(utf8)
+                        : utf8;
+                    harness.WriteRawNodeText(node, written);
+                },
+                node =>
+                {
+                    resizeCalls++;
+                    if ((nint)node == descPtr)
+                    {
+                        var text = QuestHandlerTests.ReadNodeText(node);
+                        node->Height = text.Contains('船') ? (ushort)96 : (ushort)140;
+                    }
+                    else
+                    {
+                        node->Height = 22;
+                    }
+                },
+                (AtkTextNode* node, out ushort width, out ushort height) =>
+                {
+                    if ((nint)node == descPtr)
+                    {
+                        width = 376;
+                        var text = QuestHandlerTests.ReadNodeText(node);
+                        height = text.Contains('船') ? (ushort)96 : (ushort)140;
+                        return;
+                    }
+
+                    width = 180;
+                    height = 22;
+                },
+                static (_, text) => ((ushort)Math.Min(220, Math.Max(16, text.Length * 8)), 20)));
+        }
+
+        var versionTracker = default(QuestHandler.AddonScriptVersionState);
+
+        try
+        {
+            unsafe
+            {
+                var addon = harness.Alloc<AddonJournalDetail>();
+                var root = harness.Alloc<AtkResNode>();
+                var titleNode = harness.AllocTextNode(
+                    "Storming the\rHull",
+                    width: 220,
+                    height: 40,
+                    flags: TextFlags.MultiLine | TextFlags.WordWrap);
+
+                // Stub ULD Height = 22 on AtkComponentJournalCanvas while live English draw height is 140,
+                // carrying both SeString NewLine macros (02 10 01 03) and WordWrap-inserted \r + re-\renter.
+                var wrappedEnDescBytes = JoinWithTwoNewLines(
+                    "With the mists around the Cieldalaes having obligingly parted,\rDenston deems it safe to re-\renter Hullbreaker Isle.",
+                    newLineSe,
+                    "※Hullbreaker Isle (Hard) can be accessed\rvia the Duty Finder.");
+                var wrappedEnNullTerminated = new byte[wrappedEnDescBytes.Length + 1];
+                Buffer.BlockCopy(wrappedEnDescBytes, 0, wrappedEnNullTerminated, 0, wrappedEnDescBytes.Length);
+                var descNode = harness.AllocTextNode(
+                    string.Empty,
+                    width: 376,
+                    height: 22,
+                    flags: TextFlags.MultiLine | TextFlags.WordWrap);
+                harness.WriteRawNodeText(descNode, wrappedEnNullTerminated);
+
+                addon->AtkUnitBase.RootNode = root;
+                root->ChildNode = (AtkResNode*)titleNode;
+                titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)descNode;
+                addon->DutyNameTextNode = titleNode;
+
+                addonPtr = (nint)addon;
+                titlePtr = (nint)titleNode;
+                descPtr = (nint)descNode;
+
+                // Frame 0: title swaps immediately without blocking while script loads asynchronously.
+                Assert.True(versionTracker.SyncAndDetectChange(lookup));
+                Assert.True(QuestHandler.TranslateJournalDetailCore(
+                    swapper,
+                    addon,
+                    selectedQuestId: 65_537u,
+                    lookup,
+                    store: null,
+                    translateTitles: true,
+                    translateDetails: true,
+                    showEnglish: false,
+                    playerName: null));
+                swapper.MarkScanned(QuestTextPolicy.JournalDetailAddon, clearDirty: true);
+
+                Assert.True(readerEntered.Wait(TimeSpan.FromSeconds(5)));
+                Assert.Equal("驚濤駭浪破艦島", QuestHandlerTests.ReadNodeText(titleNode));
+                Assert.True(descNode->NodeText.AsSpan().SequenceEqual(wrappedEnDescBytes));
+                Assert.Equal((ushort)22, descNode->Height);
+                Assert.False(versionTracker.SyncAndDetectChange(lookup));
+            }
+        }
+        finally
+        {
+            releaseReader.Set();
+        }
+
+        await lookup.WaitForPendingScriptsAsync();
+
+        unsafe
+        {
+            var addon = (AddonJournalDetail*)addonPtr;
+            var titleNode = (AtkTextNode*)titlePtr;
+            var descNode = (AtkTextNode*)descPtr;
+
+            // Frame 1: ScriptLoadVersion bumped -> re-scan swaps multi-paragraph Chinese cleanly,
+            // fitting within English draw height 140 while preserving stub Height = 22.
+            Assert.True(versionTracker.SyncAndDetectChange(lookup));
+            swapper.MarkDirty(QuestTextPolicy.JournalDetailAddon);
+            swapper.ClearAddon(QuestTextPolicy.JournalDetailAddon, &addon->AtkUnitBase);
+
+            Assert.True(QuestHandler.TranslateJournalDetailCore(
+                swapper,
+                addon,
+                selectedQuestId: 65_537u,
+                lookup,
+                store: null,
+                translateTitles: true,
+                translateDetails: true,
+                showEnglish: false,
+                playerName: null));
+            swapper.MarkScanned(QuestTextPolicy.JournalDetailAddon, clearDirty: true);
+
+            Assert.Equal("驚濤駭浪破艦島", QuestHandlerTests.ReadNodeText(titleNode));
+            Assert.Equal(
+                "船隻已經準備好了。\r突破謝爾達萊群島的黑渦傳說破艦島。\r\r※可以透過任務搜尋器參加。",
+                QuestHandlerTests.ReadNodeText(descNode));
+            Assert.Equal((ushort)22, descNode->Height);
+            Assert.False(versionTracker.SyncAndDetectChange(lookup));
+
+            // Frame 2: steady SyncForDraw recognizes WordWrap-mutated AppliedUtf8 bytes ->
+            // returns false with zero extra SetText or ResizeNode calls.
+            var setTextBeforeFrame2 = setTextCalls;
+            var resizeBeforeFrame2 = resizeCalls;
+            Assert.False(swapper.SyncForDraw(QuestTextPolicy.JournalDetailAddon, &addon->AtkUnitBase));
+            Assert.Equal(setTextBeforeFrame2, setTextCalls);
+            Assert.Equal(resizeBeforeFrame2, resizeCalls);
+            Assert.Equal((ushort)22, descNode->Height);
         }
     }
 }
