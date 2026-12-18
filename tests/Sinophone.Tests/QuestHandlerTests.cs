@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Serilog.Events;
 using Sinophone.Data;
 using Sinophone.Display;
 using Sinophone.Handlers;
@@ -451,6 +452,7 @@ public sealed unsafe class QuestHandlerTests : IDisposable
             readPrimarySheet: primarySource.ReadSheetStrings,
             readClientFile: p => clientFiles.GetValueOrDefault(p),
             clientLanguageSuffix: "en");
+        lookup.LoadScriptsSynchronously = true;
 
         // Dialogue store deliberately holds colliding button text (even sentence-length) and reward names.
         var artifact = new TranslationArtifact
@@ -615,6 +617,7 @@ public sealed unsafe class QuestHandlerTests : IDisposable
             readPrimarySheet: primarySource.ReadSheetStrings,
             readClientFile: p => clientFiles.GetValueOrDefault(p),
             clientLanguageSuffix: "en");
+        lookup.LoadScriptsSynchronously = true;
 
         var swapper = CreateSwapper();
         var addon = Alloc<AddonJournalDetail>();
@@ -647,7 +650,156 @@ public sealed unsafe class QuestHandlerTests : IDisposable
         Assert.True(descNode->NodeText.AsSpan().SequenceEqual(tcDescBody));
     }
 
-    private static QuestLookup CreateSampleQuestLookup()
+    [Fact]
+    public void JournalDetail_MatchesWrappedTwoLineTitleAndMultiParagraphWrappedDescription()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 3000)], 1);
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_537u, NativeTestData.BuildPayload(8, [0, 4], "初出茅廬", "ManFst001_00001"), 0),
+            (67_784u, NativeTestData.BuildPayload(8, [0, 4], "驚濤駭浪破艦島", "HeaVny102_02248"), 0),
+        ]);
+
+        byte[] newLineSe = [0x02, 0x10, 0x01, 0x03];
+        static byte[] JoinWithTwoNewLines(string part1, byte[] nl, string part2)
+        {
+            var b1 = Encoding.UTF8.GetBytes(part1);
+            var b2 = Encoding.UTF8.GetBytes(part2);
+            var buf = new byte[b1.Length + nl.Length * 2 + b2.Length];
+            Buffer.BlockCopy(b1, 0, buf, 0, b1.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length, nl.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length + nl.Length, nl.Length);
+            Buffer.BlockCopy(b2, 0, buf, b1.Length + nl.Length * 2, b2.Length);
+            return buf;
+        }
+
+        static byte[] BuildRawScriptRow(string key, byte[] textBytes)
+        {
+            var keyBytes = Encoding.UTF8.GetBytes(key);
+            var payload = new byte[8 + keyBytes.Length + 1 + textBytes.Length + 1];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0, 4), 0u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4, 4), (uint)(keyBytes.Length + 1));
+            Buffer.BlockCopy(keyBytes, 0, payload, 8, keyBytes.Length);
+            Buffer.BlockCopy(textBytes, 0, payload, 8 + keyBytes.Length + 1, textBytes.Length);
+            return payload;
+        }
+
+        var enDescBody = JoinWithTwoNewLines(
+            "Denston deems it safe to re-enter Hullbreaker Isle.",
+            newLineSe,
+            "※Hullbreaker Isle (Hard) can be accessed via the Duty Finder.");
+        var tcDescBody = JoinWithTwoNewLines(
+            "船隻已經準備好了。突破謝爾達萊群島的黑渦傳說破艦島。",
+            newLineSe,
+            "※可以透過任務搜尋器參加。");
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/022/HeaVny102_02248.exh"] = scriptExh,
+            ["exd/quest/022/HeaVny102_02248_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, BuildRawScriptRow("TEXT_HEAVNY102_02248_SEQ_02", enDescBody), 0),
+            ]),
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+            ["exd/quest/022/HeaVny102_02248.exh"] = scriptExh,
+            ["exd/quest/022/HeaVny102_02248_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, BuildRawScriptRow("TEXT_HEAVNY102_02248_SEQ_02", tcDescBody), 0),
+            ]),
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_537u, "Close to Home", "ManFst001_00001"),
+                (67_784u, "Storming the Hull", "HeaVny102_02248"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource),
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+        lookup.LoadScriptsSynchronously = true;
+
+        var swapper = CreateSwapper();
+        var addon = Alloc<AddonJournalDetail>();
+        var root = Alloc<AtkResNode>();
+        // Wrapped 2-line title in DutyNameTextNode + WordWrap-mutated description with \r and re-\renter.
+        var titleNode = AllocTextNode("Storming the\rHull", width: 220, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var wrappedDesc = "Denston deems it safe to re-\renter\rHullbreaker Isle.\r\r※Hullbreaker Isle (Hard) can be accessed\rvia the Duty Finder.";
+        var descNode = AllocTextNode(wrappedDesc, width: 376, height: 120, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+
+        addon->AtkUnitBase.RootNode = root;
+        root->ChildNode = (AtkResNode*)titleNode;
+        titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)descNode;
+        addon->DutyNameTextNode = titleNode;
+
+        var swapped = QuestHandler.TranslateJournalDetailCore(
+            swapper,
+            addon,
+            selectedQuestId: 65_537u,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: true,
+            playerName: null);
+
+        Assert.True(swapped);
+        Assert.Equal("驚濤駭浪破艦島 (Storming the Hull)", ReadNodeText(titleNode));
+        Assert.Equal("船隻已經準備好了。突破謝爾達萊群島的黑渦傳說破艦島。\n\n※可以透過任務搜尋器參加。", ReadNodeText(descNode));
+    }
+
+    [Fact]
+    public void JournalDetail_WhenDetailSwapDoesNotFit_ReturnsFalseAndLogsSingleDebugMessage()
+    {
+        var lookup = CreateSampleQuestLookup();
+        // Force ResizeNode to report height 96 > node height 22 so WrapMultiLine fails to fit.
+        var failingSwapper = new DrawNodeSwapper(new DrawNodeOperations(
+            SetNodeText,
+            static node => { node->Height = 96; },
+            MeasureNode,
+            static (_, text) => ((ushort)Math.Min(220, Math.Max(16, text.Length * 8)), 20)));
+
+        var addon = Alloc<AddonJournalDetail>();
+        var root = Alloc<AtkResNode>();
+        var body1 = AllocTextNode("Baderon wishes to introduce you to Limsa Lominsa.", width: 280, height: 22,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var body2 = AllocTextNode("Speak with Baderon at the Drowning Wench.", width: 280, height: 22,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        addon->AtkUnitBase.RootNode = root;
+        root->ChildNode = (AtkResNode*)body1;
+        body1->AtkResNode.NextSiblingNode = (AtkResNode*)body2;
+
+        var fakeLog = new FakePluginLog();
+        var pluginLog = new PluginLog(fakeLog);
+
+        var swapped = QuestHandler.TranslateJournalDetailCore(
+            failingSwapper,
+            addon,
+            selectedQuestId: 65_537u,
+            lookup,
+            store: null,
+            translateTitles: false,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null,
+            pluginLog);
+
+        Assert.False(swapped);
+        Assert.Equal("Baderon wishes to introduce you to Limsa Lominsa.", ReadNodeText(body1));
+        Assert.Equal("Speak with Baderon at the Drowning Wench.", ReadNodeText(body2));
+        Assert.Single(fakeLog.Entries, e => e.Level == LogEventLevel.Debug);
+    }
+
+    private static QuestLookup CreateSampleQuestLookup(bool loadSynchronously = true)
     {
         var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 100)], 1);
         var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100)], 1);
@@ -688,7 +840,7 @@ public sealed unsafe class QuestHandlerTests : IDisposable
         };
 
         var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
-        return QuestLookup.Build(
+        var lookup = QuestLookup.Build(
             primaryVariant: ChineseVariant.Traditional,
             conversion: ChineseConversion.None,
             englishQuests: [(65_537u, "Close to Home", "ManFst001_00001")],
@@ -697,9 +849,11 @@ public sealed unsafe class QuestHandlerTests : IDisposable
             readPrimarySheet: primarySource.ReadSheetStrings,
             readClientFile: p => clientFiles.GetValueOrDefault(p),
             clientLanguageSuffix: "en");
+        lookup.LoadScriptsSynchronously = loadSynchronously;
+        return lookup;
     }
 
-    private DrawNodeSwapper CreateSwapper()
+    internal DrawNodeSwapper CreateSwapper()
         => new(new DrawNodeOperations(
             SetNodeText,
             ResizeNode,
@@ -731,7 +885,7 @@ public sealed unsafe class QuestHandlerTests : IDisposable
         height = 20;
     }
 
-    private AtkTextNode* AllocTextNode(
+    internal AtkTextNode* AllocTextNode(
         string initialText,
         ushort width,
         ushort height,
@@ -767,10 +921,10 @@ public sealed unsafe class QuestHandlerTests : IDisposable
         _nodeBuffers[(nint)node] = copy;
     }
 
-    private static string ReadNodeText(AtkTextNode* node)
+    internal static string ReadNodeText(AtkTextNode* node)
         => Encoding.UTF8.GetString(node->NodeText.AsSpan());
 
-    private T* Alloc<T>() where T : unmanaged
+    internal T* Alloc<T>() where T : unmanaged
     {
         var ptr = (T*)NativeMemory.AllocZeroed((nuint)sizeof(T));
         _allocations.Add((nint)ptr);
@@ -835,5 +989,138 @@ public sealed class QuestHandlerGatingTests : IDisposable
         config.QuestDetailSettings.Mode = DisplayMode.InGameText;
         config.Enabled = false;
         Assert.False(QuestTextPolicy.IsAnyQuestInGameText(config));
+    }
+}
+
+public sealed class QuestHandlerAsyncTests
+{
+    [Fact]
+    public async Task JournalDetail_AsyncScriptLoad_SwapsTitleImmediatelyThenSwapsDetailsAfterVersionChange()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 100)], 1);
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_537u, NativeTestData.BuildPayload(8, [0, 4], "初出茅廬", "ManFst001_00001"), 0),
+        ]);
+        var clientScript = NativeTestData.BuildExd(
+        [
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_SEQ_00", "Baderon wishes to introduce you to Limsa Lominsa."), 0),
+        ]);
+        var tcScript = NativeTestData.BuildExd(
+        [
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_SEQ_00", "巴德龍想為你介紹利姆薩·羅敏薩。"), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/ManFst001_00001.exh"] = scriptExh,
+            ["exd/quest/000/ManFst001_00001_0_en.exd"] = clientScript,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+            ["exd/quest/000/ManFst001_00001.exh"] = scriptExh,
+            ["exd/quest/000/ManFst001_00001_0_tc.exd"] = tcScript,
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        using var readerEntered = new ManualResetEventSlim(false);
+        using var releaseReader = new ManualResetEventSlim(false);
+        using var harness = new QuestHandlerTests();
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65_537u, "Close to Home", "ManFst001_00001")],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource),
+            readPrimarySheet: sheet =>
+            {
+                readerEntered.Set();
+                releaseReader.Wait(TimeSpan.FromSeconds(5));
+                return primarySource.ReadSheetStrings(sheet);
+            },
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        var swapper = harness.CreateSwapper();
+        nint addonPtr = 0;
+        nint titlePtr = 0;
+        nint bodyPtr = 0;
+        var versionTracker = default(QuestHandler.AddonScriptVersionState);
+
+        try
+        {
+            unsafe
+            {
+                var addon = harness.Alloc<AddonJournalDetail>();
+                var root = harness.Alloc<AtkResNode>();
+                var titleNode = harness.AllocTextNode("Close to Home", width: 220, height: 22);
+                var bodyNode = harness.AllocTextNode("Baderon wishes to introduce you to Limsa Lominsa.", width: 280, height: 48,
+                    flags: TextFlags.MultiLine | TextFlags.WordWrap);
+                addon->AtkUnitBase.RootNode = root;
+                root->ChildNode = (AtkResNode*)titleNode;
+                titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)bodyNode;
+                addon->DutyNameTextNode = titleNode;
+
+                addonPtr = (nint)addon;
+                titlePtr = (nint)titleNode;
+                bodyPtr = (nint)bodyNode;
+
+                // Frame 0: initial lookup seen -> dirty -> title swaps immediately while script loads off-thread.
+                Assert.True(versionTracker.SyncAndDetectChange(lookup));
+                Assert.True(QuestHandler.TranslateJournalDetailCore(
+                    swapper,
+                    addon,
+                    selectedQuestId: 65_537u,
+                    lookup,
+                    store: null,
+                    translateTitles: true,
+                    translateDetails: true,
+                    showEnglish: false,
+                    playerName: null));
+                swapper.MarkScanned(QuestTextPolicy.JournalDetailAddon, clearDirty: true);
+
+                Assert.True(readerEntered.Wait(TimeSpan.FromSeconds(5)));
+                Assert.Equal("初出茅廬", QuestHandlerTests.ReadNodeText(titleNode));
+                Assert.Equal("Baderon wishes to introduce you to Limsa Lominsa.", QuestHandlerTests.ReadNodeText(bodyNode));
+                Assert.False(versionTracker.SyncAndDetectChange(lookup));
+            }
+        }
+        finally
+        {
+            releaseReader.Set();
+        }
+
+        await lookup.WaitForPendingScriptsAsync();
+
+        unsafe
+        {
+            var addon = (AddonJournalDetail*)addonPtr;
+            var titleNode = (AtkTextNode*)titlePtr;
+            var bodyNode = (AtkTextNode*)bodyPtr;
+
+            // Next PreDraw detects ScriptLoadVersion increment -> marks dirty -> re-scans and swaps body!
+            Assert.True(versionTracker.SyncAndDetectChange(lookup));
+            swapper.MarkDirty(QuestTextPolicy.JournalDetailAddon);
+            swapper.ClearAddon(QuestTextPolicy.JournalDetailAddon, &addon->AtkUnitBase);
+
+            Assert.True(QuestHandler.TranslateJournalDetailCore(
+                swapper,
+                addon,
+                selectedQuestId: 65_537u,
+                lookup,
+                store: null,
+                translateTitles: true,
+                translateDetails: true,
+                showEnglish: false,
+                playerName: null));
+            swapper.MarkScanned(QuestTextPolicy.JournalDetailAddon, clearDirty: true);
+
+            Assert.Equal("初出茅廬", QuestHandlerTests.ReadNodeText(titleNode));
+            Assert.Equal("巴德龍想為你介紹利姆薩·羅敏薩。", QuestHandlerTests.ReadNodeText(bodyNode));
+            Assert.False(versionTracker.SyncAndDetectChange(lookup));
+        }
     }
 }
