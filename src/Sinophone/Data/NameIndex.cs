@@ -40,6 +40,8 @@ internal sealed class NameIndex
 
     public int Count => _byText.Count;
 
+    internal bool HasEnglishSpeakerLookup => Volatile.Read(ref _englishByChinese) is not null;
+
     public KanaTextAdd AddText(string key, string display)
     {
         Volatile.Write(ref _englishByChinese, null);
@@ -78,6 +80,19 @@ internal sealed class NameIndex
             Volatile.Write(ref _englishByChinese, null);
     }
 
+    /// <summary>
+    /// Prebuilds the reverse Chinese-to-English speaker map on the background load thread so the
+    /// first NPC talk on the game thread does not pay a lazy build spike.
+    /// </summary>
+    public void PrepareEnglishSpeakerLookup()
+    {
+        if (Volatile.Read(ref _englishByChinese) is not null)
+            return;
+
+        var built = BuildEnglishSpeakerLookup();
+        Interlocked.CompareExchange(ref _englishByChinese, built, null);
+    }
+
     public bool TryGetEnglishSpeakerName(string chineseName, out string englishName)
     {
         englishName = string.Empty;
@@ -88,8 +103,8 @@ internal sealed class NameIndex
         var lookup = Volatile.Read(ref _englishByChinese);
         if (lookup is null)
         {
-            lookup = BuildEnglishSpeakerLookup();
-            Volatile.Write(ref _englishByChinese, lookup);
+            var built = BuildEnglishSpeakerLookup();
+            lookup = Interlocked.CompareExchange(ref _englishByChinese, built, null) ?? built;
         }
 
         if (!lookup.TryGetValue(trimmed, out var matched) || matched.Length == 0)
@@ -114,10 +129,17 @@ internal sealed class NameIndex
                 AddReverseCandidate(map, tierKeys, english, chinese);
         }
 
+        var excludedMaps = new List<Dictionary<string, string>>(ExcludedAliasSheets.Length);
+        foreach (var sheet in ExcludedAliasSheets)
+        {
+            if (_bySheetText.TryGetValue(sheet, out var excluded) && excluded.Count > 0)
+                excludedMaps.Add(excluded);
+        }
+
         tierKeys.Clear();
         foreach (var (english, chinese) in _byText)
         {
-            if (IsInExcludedSheet(english))
+            if (IsInAnyMap(excludedMaps, english))
                 continue;
 
             AddReverseCandidate(map, tierKeys, english, chinese);
@@ -126,11 +148,11 @@ internal sealed class NameIndex
         return map;
     }
 
-    private bool IsInExcludedSheet(string key)
+    private static bool IsInAnyMap(List<Dictionary<string, string>> maps, string key)
     {
-        foreach (var sheet in ExcludedAliasSheets)
+        for (var i = 0; i < maps.Count; i++)
         {
-            if (_bySheetText.TryGetValue(sheet, out var map) && map.ContainsKey(key))
+            if (maps[i].ContainsKey(key))
                 return true;
         }
 
@@ -257,5 +279,7 @@ internal sealed class NameIndex
         var count = reader.ReadInt32();
         for (var i = 0; i < count; i++)
             _byRow.Add((reader.ReadString(), reader.ReadUInt32()), reader.ReadString());
+
+        PrepareEnglishSpeakerLookup();
     }
 }

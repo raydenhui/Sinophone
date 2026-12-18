@@ -566,4 +566,103 @@ public class ScriptIndexTests
 
         Assert.False(copy.TryGetCutsceneId("Shared.", out _));
     }
+
+    [Fact]
+    public void AddTemplate_DeduplicatesByTemplateString_PrimaryWins()
+    {
+        var index = new ScriptIndex();
+        var template = $"Welcome back, {ScriptTextTemplate.Wildcard}, to Gridania.";
+
+        index.AddTemplate(template, "歡迎回到格里達尼亞。");
+        index.AddTemplate(template, "欢迎回到格里达尼亚。");
+
+        Assert.Equal(1, index.TemplateCount);
+        Assert.True(index.TryGetTemplate("Welcome back, Warrior of Light, to Gridania.", out var chinese));
+        Assert.Equal("歡迎回到格里達尼亞。", chinese);
+    }
+
+    [Fact]
+    public void AddTemplate_IgnoresEmptyAndNonIdentifyingTemplates()
+    {
+        var index = new ScriptIndex();
+        index.AddTemplate(string.Empty, "空");
+        index.AddTemplate($"{ScriptTextTemplate.Wildcard} and {ScriptTextTemplate.Wildcard}.", "弱連接詞");
+        index.AddTemplate(ScriptTextTemplate.Wildcard.ToString(), "單一萬用字元");
+
+        Assert.Equal(0, index.TemplateCount);
+        Assert.False(index.TryGetTemplate(string.Empty, out _));
+    }
+
+    [Fact]
+    public void TryGetTemplate_MatchesPrefixBucketedAndWildcardLeadingTemplates()
+    {
+        var index = new ScriptIndex();
+        index.AddTemplate($"Speak with {ScriptTextTemplate.Wildcard} in Limsa Lominsa.", "與利姆薩·羅敏薩的某人交談。");
+        index.AddTemplate($"{ScriptTextTemplate.Wildcard} has joined the Scions of the Seventh Dawn.", "加入了拂曉血盟。");
+        index.AddTemplate("May you ever walk in the light of the Crystal.", "願你永遠行走在水晶的光輝之下。");
+
+        Assert.Equal(3, index.TemplateCount);
+
+        Assert.True(index.TryGetTemplate("Speak with Merlwyb in Limsa Lominsa.", out var prefixed));
+        Assert.Equal("與利姆薩·羅敏薩的某人交談。", prefixed);
+
+        Assert.True(index.TryGetTemplate("Alphinaud has joined the Scions of the Seventh Dawn.", out var wildcardLeading));
+        Assert.Equal("加入了拂曉血盟。", wildcardLeading);
+
+        Assert.True(index.TryGetTemplate("May you ever walk in the light of the Crystal.", out var literal));
+        Assert.Equal("願你永遠行走在水晶的光輝之下。", literal);
+
+        Assert.False(index.TryGetTemplate("Unrelated quest objective line.", out _));
+        Assert.False(index.TryGetTemplate(string.Empty, out _));
+    }
+
+    [Fact]
+    public void CacheRoundTrip_RebuildsCompiledBucketsAndDeduplicatesLegacyDuplicates()
+    {
+        var index = new ScriptIndex();
+        index.AddTemplate($"Deliver {ScriptTextTemplate.Wildcard} to the guildmaster.", "交給行會會長。");
+        index.AddTemplate($"{ScriptTextTemplate.Wildcard} awaits you at the Rising Stones.", "在石之家等你。");
+
+        var copy = RoundTrip(index);
+
+        Assert.Equal(2, copy.TemplateCount);
+        Assert.True(copy.TryGetTemplate("Deliver the parcel to the guildmaster.", out var prefixed));
+        Assert.Equal("交給行會會長。", prefixed);
+        Assert.True(copy.TryGetTemplate("Tataru awaits you at the Rising Stones.", out var wildcard));
+        Assert.Equal("在石之家等你。", wildcard);
+        Assert.False(copy.TryGetTemplate("Something completely different.", out _));
+
+        // Simulate a legacy cache stream that contains duplicate primary + fallback template rows
+        // and a weak template. ReadFrom must remain wire-compatible and deduplicate on load.
+        using var legacyStream = new MemoryStream();
+        using (var writer = new BinaryWriter(legacyStream, Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write(0); // _byKey
+            writer.Write(0); // _englishByKey
+            writer.Write(0); // _rowByKey
+            writer.Write(0); // _sheetByKey
+            writer.Write(0); // _textByRow
+            writer.Write(0); // _sceneByEnglish
+            writer.Write(0); // _sceneConflicts
+
+            writer.Write(3); // _templates (2 duplicates + 1 weak)
+            writer.Write($"Deliver {ScriptTextTemplate.Wildcard} to the guildmaster.");
+            writer.Write("繁體主翻譯");
+            writer.Write($"Deliver {ScriptTextTemplate.Wildcard} to the guildmaster.");
+            writer.Write("简体后备翻译");
+            writer.Write($"{ScriptTextTemplate.Wildcard} and {ScriptTextTemplate.Wildcard}.");
+            writer.Write("弱模板");
+
+            writer.Write(0); // _ambiguous
+        }
+
+        legacyStream.Position = 0;
+        var fromLegacy = new ScriptIndex();
+        using (var reader = new BinaryReader(legacyStream, Encoding.UTF8, leaveOpen: true))
+            fromLegacy.ReadFrom(reader);
+
+        Assert.Equal(1, fromLegacy.TemplateCount);
+        Assert.True(fromLegacy.TryGetTemplate("Deliver the blade to the guildmaster.", out var legacyHit));
+        Assert.Equal("繁體主翻譯", legacyHit);
+    }
 }

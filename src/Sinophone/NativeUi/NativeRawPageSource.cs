@@ -18,12 +18,14 @@ public sealed class NativeRawPageSource : IDisposable
     private readonly GameData? _game;
     private readonly Func<string, byte[]?> _readFile;
     private readonly string _languageSuffix;
+    private readonly ReaderWriterLockSlim _lock = new();
+    private readonly object _sheetListGate = new();
     private IReadOnlyList<string>? _sheetList;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public NativeRawPageSource(string sqpackDirectory, string languageSuffix)
     {
-        var game = new GameData(sqpackDirectory, new LuminaOptions());
+        var game = new GameData(sqpackDirectory, new LuminaOptions { CacheFileResources = false });
         _game = game;
         _readFile = path => game.GetFile(path)?.Data;
         _languageSuffix = languageSuffix;
@@ -39,27 +41,35 @@ public sealed class NativeRawPageSource : IDisposable
     public bool TryRead(string sheet, uint startId, out byte[] bytes)
     {
         bytes = [];
-        if (_disposed)
-            return false;
-
-        foreach (var path in CandidatePaths(sheet, startId))
+        _lock.EnterReadLock();
+        try
         {
-            try
-            {
-                var data = _readFile(path);
-                if (data is null || data.Length == 0)
-                    continue;
+            if (_disposed)
+                return false;
 
-                bytes = data.ToArray();
-                return true;
-            }
-            catch (Exception)
+            foreach (var path in CandidatePaths(sheet, startId))
             {
-                // A missing page is normal for a language-agnostic sheet; try the next form.
+                try
+                {
+                    var data = _readFile(path);
+                    if (data is null || data.Length == 0)
+                        continue;
+
+                    bytes = data.ToArray();
+                    return true;
+                }
+                catch (Exception)
+                {
+                    // A missing page is normal for a language-agnostic sheet; try the next form.
+                }
             }
+
+            return false;
         }
-
-        return false;
+        finally
+        {
+            _lock.ExitReadLock();
+        }
     }
 
     /// <summary>
@@ -67,37 +77,53 @@ public sealed class NativeRawPageSource : IDisposable
     /// </summary>
     public IReadOnlyList<string> ListSheets()
     {
-        if (_disposed)
-            return [];
-
-        if (_sheetList is { } cached)
-            return cached;
-
+        _lock.EnterReadLock();
         try
         {
-            var data = _readFile("exd/root.exl");
-            if (data is null || data.Length == 0)
+            if (_disposed)
                 return [];
 
-            var sheets = new List<string>();
-            var text = Encoding.UTF8.GetString(data);
-            foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            var cached = Volatile.Read(ref _sheetList);
+            if (cached is not null)
+                return cached;
+
+            lock (_sheetListGate)
             {
-                if (rawLine.StartsWith("EXLT", StringComparison.Ordinal))
-                    continue;
+                cached = Volatile.Read(ref _sheetList);
+                if (cached is not null)
+                    return cached;
 
-                var comma = rawLine.IndexOf(',');
-                var name = (comma > 0 ? rawLine[..comma] : rawLine).Trim();
-                if (name.Length > 0)
-                    sheets.Add(name);
+                try
+                {
+                    var data = _readFile("exd/root.exl");
+                    if (data is null || data.Length == 0)
+                        return [];
+
+                    var sheets = new List<string>();
+                    var text = Encoding.UTF8.GetString(data);
+                    foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (rawLine.StartsWith("EXLT", StringComparison.Ordinal))
+                            continue;
+
+                        var comma = rawLine.IndexOf(',');
+                        var name = (comma > 0 ? rawLine[..comma] : rawLine).Trim();
+                        if (name.Length > 0)
+                            sheets.Add(name);
+                    }
+
+                    Volatile.Write(ref _sheetList, sheets);
+                    return sheets;
+                }
+                catch (Exception)
+                {
+                    return [];
+                }
             }
-
-            _sheetList = sheets;
-            return sheets;
         }
-        catch (Exception)
+        finally
         {
-            return [];
+            _lock.ExitReadLock();
         }
     }
 
@@ -211,21 +237,29 @@ public sealed class NativeRawPageSource : IDisposable
     public bool TryGetSchema(string sheet, out ExhSchema schema)
     {
         schema = null!;
-        if (_disposed)
-            return false;
-
+        _lock.EnterReadLock();
         try
         {
-            var data = _readFile($"exd/{sheet}.exh");
-            if (data is null || data.Length == 0)
+            if (_disposed)
                 return false;
 
-            schema = ExhSchema.Parse(data);
-            return true;
+            try
+            {
+                var data = _readFile($"exd/{sheet}.exh");
+                if (data is null || data.Length == 0)
+                    return false;
+
+                schema = ExhSchema.Parse(data);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
-        catch (Exception)
+        finally
         {
-            return false;
+            _lock.ExitReadLock();
         }
     }
 
@@ -338,10 +372,21 @@ public sealed class NativeRawPageSource : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
+        // Hold the write lock so every in-flight background reader finishes before Lumina's
+        // GameData is disposed. Leave _lock alive because disposing a ReaderWriterLockSlim while
+        // a concurrent reader enters or exits can throw SynchronizationLockException.
+        _lock.EnterWriteLock();
+        try
+        {
+            if (_disposed)
+                return;
 
-        _disposed = true;
-        _game?.Dispose();
+            _disposed = true;
+            _game?.Dispose();
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
     }
 }
