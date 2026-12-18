@@ -282,7 +282,14 @@ internal sealed unsafe class TooltipVerticalReflow
 
             var stateExplicitContainer = (AtkResNode*)_targetExplicitContainer;
             if (HasOverlappingFooter(liveAddon, stateDescNode, stateExplicitContainer))
-                Apply(liveAddon, stateDescNode, stateDescNode->Height, stateDescNode->Height, _targetScreenHeight, stateExplicitContainer);
+            {
+                var priorState = state;
+                var delta = Apply(liveAddon, stateDescNode, stateDescNode->Height, stateDescNode->Height, _targetScreenHeight, stateExplicitContainer);
+                if (delta == 0)
+                    _state = priorState;
+                else if (_state is { } recomputed)
+                    _state = MergeLayoutStates(priorState, recomputed);
+            }
             return;
         }
 
@@ -539,6 +546,72 @@ internal sealed unsafe class TooltipVerticalReflow
             if (nodeChanged)
                 MarkDirty(node);
         }
+    }
+
+    private static LayoutState MergeLayoutStates(LayoutState prior, LayoutState recomputed)
+    {
+        var originalRootHeight = recomputed.RootNodeAddress == prior.RootNodeAddress
+                                 && recomputed.OriginalRootHeight == prior.AdjustedRootHeight
+            ? prior.OriginalRootHeight
+            : recomputed.OriginalRootHeight;
+
+        var originalAddonY = recomputed.OriginalAddonY == prior.AdjustedAddonY
+            ? prior.OriginalAddonY
+            : recomputed.OriginalAddonY;
+
+        var merged = new List<AppliedNodeLayout>(recomputed.Nodes.Length + prior.Nodes.Length);
+        foreach (var entry in recomputed.Nodes)
+        {
+            var mergedEntry = entry;
+            foreach (var priorEntry in prior.Nodes)
+            {
+                if (priorEntry.Address != entry.Address)
+                    continue;
+
+                var originalY = MathF.Abs(entry.OriginalY - priorEntry.AdjustedY) <= 0.5f
+                    ? priorEntry.OriginalY
+                    : entry.OriginalY;
+                var originalHeight = entry.OriginalHeight == priorEntry.AdjustedHeight
+                    ? priorEntry.OriginalHeight
+                    : entry.OriginalHeight;
+
+                mergedEntry = new AppliedNodeLayout(
+                    entry.Address,
+                    originalY,
+                    entry.AdjustedY,
+                    originalHeight,
+                    entry.AdjustedHeight);
+                break;
+            }
+
+            merged.Add(mergedEntry);
+        }
+
+        foreach (var priorEntry in prior.Nodes)
+        {
+            var seen = false;
+            foreach (var entry in recomputed.Nodes)
+            {
+                if (entry.Address == priorEntry.Address)
+                {
+                    seen = true;
+                    break;
+                }
+            }
+
+            if (!seen)
+                merged.Add(priorEntry);
+        }
+
+        return new LayoutState(
+            recomputed.AddonAddress,
+            recomputed.DescNodeAddress,
+            recomputed.RootNodeAddress,
+            originalRootHeight,
+            recomputed.AdjustedRootHeight,
+            originalAddonY,
+            recomputed.AdjustedAddonY,
+            merged.ToArray());
     }
 
     private readonly record struct AppliedNodeLayout(

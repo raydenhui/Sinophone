@@ -220,7 +220,11 @@ internal sealed unsafe class DrawNodeSwapper
 
         if (fitMode == NodeFitMode.FitColumnEllipsis)
         {
-            var maxWidth = ComputeColumnMaxWidth(node, node->Width, node->TextFlags);
+            var effectiveFlags = _addons.TryGetValue(addonName, out var addonState)
+                                 && addonState.Defaults.TryGetValue((nint)node, out var cachedDefaults)
+                ? cachedDefaults.Flags
+                : node->TextFlags;
+            var maxWidth = ComputeColumnMaxWidth(node, node->Width, effectiveFlags);
             if (maxWidth > 0)
             {
                 fittedText = TextFitter.TruncateToFit(
@@ -237,6 +241,202 @@ internal sealed unsafe class DrawNodeSwapper
 
     public int GetColumnMaxWidth(AtkTextNode* node)
         => node is null ? 0 : ComputeColumnMaxWidth(node, node->Width, node->TextFlags);
+
+    public int GetColumnMaxWidth(string addonName, AtkTextNode* node)
+    {
+        if (node is null)
+            return 0;
+
+        var effectiveFlags = _addons.TryGetValue(addonName, out var state)
+                             && state.Defaults.TryGetValue((nint)node, out var cachedDefaults)
+            ? cachedDefaults.Flags
+            : node->TextFlags;
+        return ComputeColumnMaxWidth(node, node->Width, effectiveFlags);
+    }
+
+    /// <summary>
+    /// Discovers <see cref="ComponentType.List"/>, <see cref="ComponentType.TreeList"/>, and
+    /// <see cref="ComponentType.DropDownList"/> item renderer text nodes from
+    /// <c>addon-&gt;UldManager.NodeList</c> without casting to version-fragile <c>Addon*</c> structs.
+    /// Enforces <c>ListLength &gt; 0 &amp;&amp; AllocatedItemRendererListLength &gt; 0</c> before
+    /// indexing <c>ItemRendererList</c>.
+    /// </summary>
+    public void CollectComponentListRendererNodes(
+        AtkUnitBase* addon,
+        List<nint> results,
+        HashSet<nint>? listNodesOut = null)
+    {
+        if (addon is null || addon->UldManager.NodeList is null)
+            return;
+
+        var trackIntoScratch = ReferenceEquals(results, _scratchNodes);
+        HashSet<nint>? localSeen = trackIntoScratch ? null : new HashSet<nint>(results);
+
+        for (var i = 0; i < addon->UldManager.NodeListCount; i++)
+        {
+            var resNode = addon->UldManager.NodeList[i];
+            if (resNode is null || (ushort)resNode->Type < 1000)
+                continue;
+
+            var component = ((AtkComponentNode*)resNode)->Component;
+            if (!TryGetComponentType(component, out var componentType))
+                continue;
+
+            AtkComponentList* list = componentType switch
+            {
+                ComponentType.List => (AtkComponentList*)component,
+                ComponentType.TreeList => &((AtkComponentTreeList*)component)->AtkComponentList,
+                ComponentType.DropDownList => ((AtkComponentDropDownList*)component)->List,
+                _ => null,
+            };
+
+            if (list is not null)
+                AddComponentListRendererNodes(list, results, trackIntoScratch, localSeen, listNodesOut);
+        }
+    }
+
+    public static bool TryGetComponentType(AtkComponentBase* component, out ComponentType componentType)
+    {
+        if (component is null || component->UldManager.Objects is null || component->UldManager.ObjectCount == 0)
+        {
+            componentType = default;
+            return false;
+        }
+
+        componentType = ((AtkUldComponentInfo*)component->UldManager.Objects)->ComponentType;
+        return true;
+    }
+
+    /// <summary>
+    /// Zero-allocation FNV-1a fingerprint over visible collected text nodes (address, ancestor
+    /// visibility bits, and raw text bytes) for periodic late-population and tab-switch detection.
+    /// </summary>
+    public ulong ComputeVisibleTextFingerprint(
+        AtkUnitBase* addon,
+        bool includeListRenderers = true,
+        IReadOnlySet<nint>? excludedNodes = null)
+    {
+        if (addon is null)
+            return 14695981039346656037UL;
+
+        var nodes = CollectTextNodes(addon);
+        if (includeListRenderers)
+            CollectComponentListRendererNodes(addon, nodes);
+
+        return ComputeVisibleTextFingerprint(nodes, excludedNodes);
+    }
+
+    public static ulong ComputeVisibleTextFingerprint(
+        IReadOnlyList<nint> nodes,
+        IReadOnlySet<nint>? excludedNodes = null)
+    {
+        var hash = 14695981039346656037UL;
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var address = nodes[i];
+            if (excludedNodes is not null && excludedNodes.Contains(address))
+                continue;
+
+            var node = (AtkTextNode*)address;
+            if (node is null || (node->AtkResNode.NodeFlags & NodeFlags.Visible) == 0 || node->NodeText.IsEmpty)
+                continue;
+
+            var parentVisibleBits = 0u;
+            var parent = node->AtkResNode.ParentNode;
+            for (var depth = 0; depth < 8 && parent is not null; depth++, parent = parent->ParentNode)
+            {
+                if ((parent->NodeFlags & NodeFlags.Visible) != 0)
+                    parentVisibleBits |= 1u << depth;
+            }
+
+            hash = MixUInt(hash, (uint)address);
+            hash = MixUInt(hash, (uint)(address >> 32));
+            hash = MixUInt(hash, parentVisibleBits);
+            hash = HashNodeText(hash, node);
+        }
+
+        return hash;
+    }
+
+    private void AddComponentListRendererNodes(
+        AtkComponentList* list,
+        List<nint> results,
+        bool trackIntoScratch,
+        HashSet<nint>? localSeen,
+        HashSet<nint>? listNodesOut)
+    {
+        if (list is null
+            || list->ItemRendererList is null
+            || list->ListLength <= 0
+            || list->AllocatedItemRendererListLength <= 0)
+        {
+            return;
+        }
+
+        var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 256);
+        for (var i = 0; i < count; i++)
+        {
+            var renderer = list->ItemRendererList[i].AtkComponentListItemRenderer;
+            if (renderer is null)
+                continue;
+
+            if (renderer->ButtonTextNode is not null)
+                RecordRendererTextNode(renderer->ButtonTextNode, results, trackIntoScratch, localSeen, listNodesOut);
+
+            var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
+            if (uld->NodeList is not null)
+            {
+                for (var j = 0; j < uld->NodeListCount; j++)
+                {
+                    var child = uld->NodeList[j];
+                    if (child is not null && child->Type == NodeType.Text)
+                        RecordRendererTextNode((AtkTextNode*)child, results, trackIntoScratch, localSeen, listNodesOut);
+                }
+            }
+        }
+    }
+
+    private void RecordRendererTextNode(
+        AtkTextNode* node,
+        List<nint> results,
+        bool trackIntoScratch,
+        HashSet<nint>? localSeen,
+        HashSet<nint>? listNodesOut)
+    {
+        var address = (nint)node;
+        listNodesOut?.Add(address);
+        if (trackIntoScratch)
+        {
+            AddNode(node);
+        }
+        else if (localSeen!.Add(address))
+        {
+            results.Add(address);
+        }
+    }
+
+    private static ulong MixUInt(ulong hash, uint value)
+    {
+        hash ^= value;
+        return hash * 1099511628211UL;
+    }
+
+    private static ulong HashNodeText(ulong hash, AtkTextNode* node)
+    {
+        hash ^= 0xFF;
+        hash *= 1099511628211UL;
+        if (node is null)
+            return hash;
+
+        var span = node->NodeText.AsSpan();
+        for (var i = 0; i < span.Length; i++)
+        {
+            hash ^= span[i];
+            hash *= 1099511628211UL;
+        }
+
+        return hash;
+    }
 
     public (ushort Width, ushort Height) MeasureText(AtkTextNode* node, string text)
         => node is null ? ((ushort)0, (ushort)0) : _ops.MeasureText(node, text);
@@ -658,8 +858,25 @@ internal sealed unsafe class DrawNodeSwapper
         if (node is null || depth > 24)
             return;
 
-        for (var current = node; current is not null; current = current->NextSiblingNode)
+        // Live FFXIV ULD widgets point Parent->ChildNode to the highest-id child and link
+        // siblings backwards via PrevSiblingNode (while tests often link via NextSiblingNode).
+        VisitNodeAndChildren(node, depth);
+
+        var steps = 0;
+        for (var current = node->PrevSiblingNode;
+             current is not null && current != node && steps < 4096;
+             current = current->PrevSiblingNode, steps++)
+        {
             VisitNodeAndChildren(current, depth);
+        }
+
+        steps = 0;
+        for (var current = node->NextSiblingNode;
+             current is not null && current != node && steps < 4096;
+             current = current->NextSiblingNode, steps++)
+        {
+            VisitNodeAndChildren(current, depth);
+        }
     }
 
     private void VisitNodeAndChildren(AtkResNode* node, int depth)
@@ -736,19 +953,11 @@ internal sealed unsafe class DrawNodeSwapper
             lineSpacingRestored = true;
         }
 
-        var flagsRestored = false;
         if (swap.FittedFlags != swap.OriginalFlags && node->TextFlags == swap.FittedFlags)
-        {
             node->TextFlags = swap.OriginalFlags;
-            flagsRestored = true;
-        }
 
-        if ((fontSizeRestored || lineSpacingRestored || flagsRestored)
-            && swap.FittedWidth != swap.OriginalWidth
-            && node->Width == swap.FittedWidth)
-        {
+        if (swap.FittedWidth != swap.OriginalWidth && node->Width == swap.FittedWidth)
             node->Width = swap.OriginalWidth;
-        }
 
         if (DrawNodeWrapPolicy.ShouldResizeOnStyleRestore(fontSizeRestored, lineSpacingRestored, swap.SkipResize))
         {
