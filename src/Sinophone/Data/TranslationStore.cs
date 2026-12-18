@@ -23,7 +23,7 @@ public sealed partial class TranslationStore
     /// threw the cache away after every plugin update and every dev reload, and a full reindex
     /// costs about 20 seconds.
     /// </remarks>
-    public const int IndexFormatVersion = 18;
+    public const int IndexFormatVersion = 19;
 
     /// <summary>
     /// Name sheets indexed specifically for selection options and Addon <c>&lt;Sheet(...)&gt;</c>
