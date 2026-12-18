@@ -28,11 +28,13 @@ public sealed class DutyLookup
         EmptyStringMap,
         EmptyStringUintMap,
         EmptyUintMap,
+        EmptyUintMap,
         EmptyStringMap,
         EmptyUintMap,
         EmptyUintMap,
         EmptyStringMap,
         EmptyStringUintMap,
+        EmptyUintMap,
         EmptyUintMap,
         EmptyStringMap,
         EmptyStringMap,
@@ -45,6 +47,7 @@ public sealed class DutyLookup
     private readonly IReadOnlyDictionary<string, string> _dutyNameByEnglish;
     private readonly IReadOnlyDictionary<string, uint> _dutyIdByEnglish;
     private readonly IReadOnlyDictionary<uint, string> _dutyDescById;
+    private readonly IReadOnlyDictionary<uint, string> _dutyEnglishDescById;
     private readonly IReadOnlyDictionary<string, string> _dutyDescByEnglish;
 
     private readonly IReadOnlyDictionary<uint, string> _rouletteNameById;
@@ -52,6 +55,7 @@ public sealed class DutyLookup
     private readonly IReadOnlyDictionary<string, string> _rouletteNameByEnglish;
     private readonly IReadOnlyDictionary<string, uint> _rouletteIdByEnglish;
     private readonly IReadOnlyDictionary<uint, string> _rouletteDescById;
+    private readonly IReadOnlyDictionary<uint, string> _rouletteEnglishDescById;
     private readonly IReadOnlyDictionary<string, string> _rouletteDescByEnglish;
 
     private readonly IReadOnlyDictionary<string, string> _contentsNoteNameByEnglish;
@@ -65,12 +69,14 @@ public sealed class DutyLookup
         IReadOnlyDictionary<string, string> dutyNameByEnglish,
         IReadOnlyDictionary<string, uint> dutyIdByEnglish,
         IReadOnlyDictionary<uint, string> dutyDescById,
+        IReadOnlyDictionary<uint, string> dutyEnglishDescById,
         IReadOnlyDictionary<string, string> dutyDescByEnglish,
         IReadOnlyDictionary<uint, string> rouletteNameById,
         IReadOnlyDictionary<uint, string> rouletteEnglishNameById,
         IReadOnlyDictionary<string, string> rouletteNameByEnglish,
         IReadOnlyDictionary<string, uint> rouletteIdByEnglish,
         IReadOnlyDictionary<uint, string> rouletteDescById,
+        IReadOnlyDictionary<uint, string> rouletteEnglishDescById,
         IReadOnlyDictionary<string, string> rouletteDescByEnglish,
         IReadOnlyDictionary<string, string> contentsNoteNameByEnglish,
         IReadOnlyDictionary<string, string> contentsNoteDescByEnglish,
@@ -82,12 +88,14 @@ public sealed class DutyLookup
         _dutyNameByEnglish = dutyNameByEnglish;
         _dutyIdByEnglish = dutyIdByEnglish;
         _dutyDescById = dutyDescById;
+        _dutyEnglishDescById = dutyEnglishDescById;
         _dutyDescByEnglish = dutyDescByEnglish;
         _rouletteNameById = rouletteNameById;
         _rouletteEnglishNameById = rouletteEnglishNameById;
         _rouletteNameByEnglish = rouletteNameByEnglish;
         _rouletteIdByEnglish = rouletteIdByEnglish;
         _rouletteDescById = rouletteDescById;
+        _rouletteEnglishDescById = rouletteEnglishDescById;
         _rouletteDescByEnglish = rouletteDescByEnglish;
         _contentsNoteNameByEnglish = contentsNoteNameByEnglish;
         _contentsNoteDescByEnglish = contentsNoteDescByEnglish;
@@ -153,6 +161,18 @@ public sealed class DutyLookup
         return false;
     }
 
+    public bool TryGetEnglishDutyDescription(uint conditionId, out string englishDesc)
+    {
+        if (conditionId != 0 && _dutyEnglishDescById.TryGetValue(conditionId, out var desc))
+        {
+            englishDesc = desc;
+            return true;
+        }
+
+        englishDesc = string.Empty;
+        return false;
+    }
+
     public bool TryResolveDutyDescriptionByEnglish(string? englishDesc, out string chineseDesc)
     {
         var key = NormalizeKey(englishDesc);
@@ -214,6 +234,18 @@ public sealed class DutyLookup
         }
 
         chineseDesc = string.Empty;
+        return false;
+    }
+
+    public bool TryGetEnglishRouletteDescription(uint rouletteId, out string englishDesc)
+    {
+        if (rouletteId != 0 && _rouletteEnglishDescById.TryGetValue(rouletteId, out var desc))
+        {
+            englishDesc = desc;
+            return true;
+        }
+
+        englishDesc = string.Empty;
         return false;
     }
 
@@ -546,6 +578,7 @@ public sealed class DutyLookup
 
         // ContentFinderConditionTransient: EXH string slot 0 = Description.
         var dutyDescById = new Dictionary<uint, string>();
+        var dutyEnglishDescById = new Dictionary<uint, string>();
         var dutyDescByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         void IndexRawConditionDescs(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
@@ -571,11 +604,15 @@ public sealed class DutyLookup
         {
             foreach (var (id, enDesc) in englishConditionDescs)
             {
-                if (id == 0 || !dutyDescById.TryGetValue(id, out var cnDesc))
+                if (id == 0)
                     continue;
 
                 var key = NormalizeKey(enDesc);
-                if (key.Length > 0)
+                if (key.Length == 0)
+                    continue;
+
+                dutyEnglishDescById.TryAdd(id, key);
+                if (dutyDescById.TryGetValue(id, out var cnDesc))
                     dutyDescByEnglish.TryAdd(key, cnDesc);
             }
         }
@@ -586,6 +623,7 @@ public sealed class DutyLookup
         var rouletteNameByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var rouletteIdByEnglish = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         var rouletteDescById = new Dictionary<uint, string>();
+        var rouletteEnglishDescById = new Dictionary<uint, string>();
         var rouletteDescByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var categoryLabelByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -653,11 +691,15 @@ public sealed class DutyLookup
                         categoryLabelByEnglish.TryAdd(NormalizeKey(enDutyType), cnType);
                 }
 
-                if (rouletteDescById.TryGetValue(id, out var cnDesc) && !string.IsNullOrWhiteSpace(enDesc))
+                if (!string.IsNullOrWhiteSpace(enDesc))
                 {
                     var descKey = NormalizeKey(enDesc);
                     if (descKey.Length > 0)
-                        rouletteDescByEnglish.TryAdd(descKey, cnDesc);
+                    {
+                        rouletteEnglishDescById.TryAdd(id, descKey);
+                        if (rouletteDescById.TryGetValue(id, out var cnDesc))
+                            rouletteDescByEnglish.TryAdd(descKey, cnDesc);
+                    }
                 }
             }
         }
@@ -729,12 +771,14 @@ public sealed class DutyLookup
             dutyNameByEnglish,
             dutyIdByEnglish,
             dutyDescById,
+            dutyEnglishDescById,
             dutyDescByEnglish,
             rouletteNameById,
             rouletteEnglishNameById,
             rouletteNameByEnglish,
             rouletteIdByEnglish,
             rouletteDescById,
+            rouletteEnglishDescById,
             rouletteDescByEnglish,
             contentsNoteNameByEnglish,
             contentsNoteDescByEnglish,
@@ -760,10 +804,11 @@ public sealed class DutyLookup
         return list;
     }
 
-    private static string ExtractCleanText(ReadOnlySpan<byte> seStringBytes)
+    internal static string ExtractCleanText(ReadOnlySpan<byte> seStringBytes)
     {
         var storeText = SeStringTextConverter.ToStoreText(seStringBytes);
-        return MacroNormalizer.CleanForDisplay(storeText).Trim();
+        var clean = MacroNormalizer.CleanForDisplay(storeText).Trim();
+        return clean.Contains('\u00A0') ? clean.Replace('\u00A0', ' ') : clean;
     }
 
     internal static string NormalizeKey(string? text)

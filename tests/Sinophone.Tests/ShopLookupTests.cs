@@ -1,3 +1,5 @@
+using System.Text;
+using Lumina.Text.Payloads;
 using Sinophone.Data;
 using Sinophone.Native;
 using Sinophone.NativeUi;
@@ -235,5 +237,55 @@ public sealed class ShopLookupTests
         var (sheet, baseId) = ShopLookup.NormalizeItemId(rawItemId);
         Assert.Equal(expectedSheet, sheet);
         Assert.Equal(expectedBaseId, baseId);
+    }
+
+    [Fact]
+    public void Build_NormalizesNonBreakingSpaceKeysAndDecodesHyphenAndNbspInRawCells()
+    {
+        byte[] rawCnHyphen =
+        [
+            .. Encoding.UTF8.GetBytes("超級"),
+            0x02, (byte)MacroCode.Hyphen, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("恢復藥"),
+        ];
+        byte[] rawCnNbsp =
+        [
+            .. Encoding.UTF8.GetBytes("舊"),
+            0x02, (byte)MacroCode.NonBreakingSpace, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("神典石商店"),
+        ];
+
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Item"] = new()
+            {
+                [100u] = [rawCnHyphen, [], [], rawCnHyphen],
+            },
+            ["GilShop"] = new()
+            {
+                [200u] = [rawCnNbsp],
+            },
+        };
+
+        // Lumina's ReadOnlySeString.ExtractText() emits U+00A0 for MacroCode.NonBreakingSpace.
+        var lookup = ShopLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishItems: [(100u, "Grade\u00A08 Hi-Potion", "")],
+            englishShopSheets: new Dictionary<string, IReadOnlyList<(uint Id, string Text)>>(StringComparer.Ordinal)
+            {
+                ["GilShop"] = [(200u, "Old\u00A0Tomestone Shop")],
+            });
+
+        Assert.True(lookup.TryResolveItemById(100u, out var cnItem, out _));
+        Assert.Equal("超級-恢復藥", cnItem);
+        Assert.True(lookup.TryResolveItemByEnglish("Grade 8 Hi-Potion", out var cnItemByEn));
+        Assert.Equal("超級-恢復藥", cnItemByEn);
+
+        Assert.True(lookup.TryResolveShopTextById("GilShop", 200u, out var cnShop));
+        Assert.Equal("舊 神典石商店", cnShop);
+        Assert.True(lookup.TryResolveShopTextByEnglish("Old Tomestone Shop", out var cnShopByEn));
+        Assert.Equal("舊 神典石商店", cnShopByEn);
     }
 }

@@ -320,7 +320,9 @@ public sealed class QuestLookup
             return true;
         }
 
-        if (fallbackStore is not null && fallbackStore.TryGetDialogue(englishLine!, out var storeLine))
+        if (fallbackStore is not null
+            && IsEligibleForDialogueFallback(key)
+            && fallbackStore.TryGetDialogue(englishLine!, out var storeLine))
         {
             chineseLine = storeLine;
             return true;
@@ -365,7 +367,9 @@ public sealed class QuestLookup
             return true;
         }
 
-        if (fallbackStore is not null && fallbackStore.TryGetDialogue(englishLine!, out var storeLine))
+        if (fallbackStore is not null
+            && IsEligibleForDialogueFallback(key)
+            && fallbackStore.TryGetDialogue(englishLine!, out var storeLine))
         {
             chineseLine = storeLine;
             return true;
@@ -707,7 +711,7 @@ public sealed class QuestLookup
                 continue;
 
             var cleanEn = MacroNormalizer.CleanForDisplay(rawEn);
-            var cleanCn = MacroNormalizer.CleanForDisplay(rawCn);
+            var cleanCn = NormalizeDisplayText(MacroNormalizer.CleanForDisplay(rawCn));
             if (!string.IsNullOrWhiteSpace(cleanEn)
                 && !IsReservedOrEmpty(cleanCn)
                 && !NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(cleanCn)))
@@ -933,10 +937,59 @@ public sealed class QuestLookup
         return list;
     }
 
-    private static string ExtractCleanText(ReadOnlySpan<byte> seStringBytes)
+    internal static string ExtractCleanText(ReadOnlySpan<byte> seStringBytes)
     {
         var storeText = SeStringTextConverter.ToStoreText(seStringBytes);
-        return MacroNormalizer.CleanForDisplay(storeText).Trim();
+        return NormalizeDisplayText(MacroNormalizer.CleanForDisplay(storeText).Trim());
+    }
+
+    private static string NormalizeDisplayText(string text)
+        => text.Contains('\u00A0') ? text.Replace('\u00A0', ' ') : text;
+
+    /// <summary>
+    /// Rejects short 1-2 word UI chrome labels (such as <c>Complete</c>, <c>Decline</c>,
+    /// <c>Accept</c>, or reward item titles without sentence punctuation) before consulting the
+    /// general dialogue store so buttons and rewards are never overwritten with unrelated NPC lines.
+    /// </summary>
+    internal static bool IsEligibleForDialogueFallback(string normalizedKey)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedKey))
+            return false;
+
+        var wordCount = 0;
+        var letterCount = 0;
+        var inWord = false;
+        var wordHasLetter = false;
+
+        for (var i = 0; i < normalizedKey.Length; i++)
+        {
+            var c = normalizedKey[i];
+            if (char.IsWhiteSpace(c))
+            {
+                if (inWord && wordHasLetter)
+                    wordCount++;
+                inWord = false;
+                wordHasLetter = false;
+                continue;
+            }
+
+            inWord = true;
+            if (char.IsLetter(c))
+            {
+                letterCount++;
+                wordHasLetter = true;
+            }
+        }
+
+        if (inWord && wordHasLetter)
+            wordCount++;
+
+        var lastChar = normalizedKey[^1];
+        var hasSentencePunctuation = lastChar is '.' or '!' or '?' or '…' or '。' or '！' or '？';
+        if (hasSentencePunctuation)
+            return wordCount >= 2 && letterCount >= 6;
+
+        return wordCount >= 4 && letterCount >= 16;
     }
 
     private static string ExtractPlainText(ReadOnlySpan<byte> seStringBytes)
@@ -1045,7 +1098,7 @@ public sealed class QuestLookup
                     if (!string.Equals(expandedEn, normalizedEnglish, StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    var expandedCn = MacroNormalizer.CleanForDisplay(rawCn, null, playerName);
+                    var expandedCn = NormalizeDisplayText(MacroNormalizer.CleanForDisplay(rawCn, null, playerName));
                     if (!string.IsNullOrWhiteSpace(expandedCn))
                     {
                         chinese = expandedCn;

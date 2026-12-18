@@ -159,20 +159,65 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         var swapper = CreateSwapper();
         var liveNodes = new HashSet<nint>();
 
-        var addon = Alloc<AddonLookingForGroup>();
+        // Plain AtkUnitBase* with ComponentType.List + ComponentType.RadioButton in UldManager.NodeList
+        // (zero high-offset AddonLookingForGroup* casts).
+        var addon = Alloc<AtkUnitBase>();
+        var listCompNode = Alloc<AtkComponentNode>();
+        listCompNode->AtkResNode.Type = (NodeType)1001;
         var list = Alloc<AtkComponentList>();
-        var listRoot = Alloc<AtkResNode>();
+        var listInfo = Alloc<AtkUldComponentInfo>();
+        listInfo->ComponentType = ComponentType.List;
+        list->AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)listInfo;
+        list->AtkComponentBase.UldManager.ObjectCount = 1;
+
         var dutyRowNode = AllocTextNode("Sastasha", width: 200, height: 20);
         var playerCommentNode = AllocTextNode("Farm party, 2 chests, no salt", width: 240, height: 20);
         var multiLineCommentNode = AllocTextNode("Sastasha\nFast run", width: 240, height: 40);
+        var seMultiLineCommentNode = AllocTextNode(string.Empty, width: 240, height: 40);
+        WriteRawNodeText(seMultiLineCommentNode, [
+            .. Encoding.UTF8.GetBytes("Sastasha"),
+            0x02, 0x10, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("Fast run"),
+            0,
+        ]);
         var leaderNode = AllocTextNode("Warrior Of Light", width: 160, height: 20);
 
-        list->AtkResNode = listRoot;
-        listRoot->ChildNode = (AtkResNode*)dutyRowNode;
-        dutyRowNode->AtkResNode.NextSiblingNode = (AtkResNode*)playerCommentNode;
-        playerCommentNode->AtkResNode.NextSiblingNode = (AtkResNode*)multiLineCommentNode;
-        multiLineCommentNode->AtkResNode.NextSiblingNode = (AtkResNode*)leaderNode;
-        addon->StandardViewList = list;
+        var renderer = Alloc<AtkComponentListItemRenderer>();
+        renderer->ButtonTextNode = dutyRowNode;
+        var rendererNodes = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(sizeof(AtkResNode*) * 4));
+        _allocations.Add((nint)rendererNodes);
+        rendererNodes[0] = (AtkResNode*)playerCommentNode;
+        rendererNodes[1] = (AtkResNode*)multiLineCommentNode;
+        rendererNodes[2] = (AtkResNode*)seMultiLineCommentNode;
+        rendererNodes[3] = (AtkResNode*)leaderNode;
+        renderer->AtkComponentButton.AtkComponentBase.UldManager.NodeList = rendererNodes;
+        renderer->AtkComponentButton.AtkComponentBase.UldManager.NodeListCount = 4;
+
+        var rendererList = (AtkComponentList.ListItem*)NativeMemory.AllocZeroed((nuint)sizeof(AtkComponentList.ListItem));
+        _allocations.Add((nint)rendererList);
+        rendererList[0].AtkComponentListItemRenderer = renderer;
+        list->ItemRendererList = rendererList;
+        list->ListLength = 1;
+        list->AllocatedItemRendererListLength = 1;
+        listCompNode->Component = &list->AtkComponentBase;
+
+        var catBtnNode = Alloc<AtkComponentNode>();
+        catBtnNode->AtkResNode.Type = (NodeType)1002;
+        var catBtn = Alloc<AtkComponentRadioButton>();
+        var catInfo = Alloc<AtkUldComponentInfo>();
+        catInfo->ComponentType = ComponentType.RadioButton;
+        catBtn->AtkComponentButton.AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)catInfo;
+        catBtn->AtkComponentButton.AtkComponentBase.UldManager.ObjectCount = 1;
+        var catText = AllocTextNode("Dungeons", width: 120, height: 20);
+        catBtn->AtkComponentButton.ButtonTextNode = catText;
+        catBtnNode->Component = &catBtn->AtkComponentButton.AtkComponentBase;
+
+        var uldNodes = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(sizeof(AtkResNode*) * 2));
+        _allocations.Add((nint)uldNodes);
+        uldNodes[0] = (AtkResNode*)listCompNode;
+        uldNodes[1] = (AtkResNode*)catBtnNode;
+        addon->UldManager.NodeList = uldNodes;
+        addon->UldManager.NodeListCount = 2;
 
         var swapped = DutyHandler.TranslateLookingForGroupCore(
             swapper,
@@ -184,18 +229,22 @@ public sealed unsafe class DutyHandlerTests : IDisposable
 
         Assert.True(swapped);
         Assert.Equal("天然要害沙斯塔夏溶洞", ReadNodeText(dutyRowNode));
-        // Player comments (single-line and multi-line) and leader names are untouched.
+        Assert.Equal("迷宮挑戰", ReadNodeText(catText));
+        // Player comments (single-line, raw \n multi-line, and SeString 02 10 01 03 multi-line) and leader names are untouched.
         Assert.Equal("Farm party, 2 chests, no salt", ReadNodeText(playerCommentNode));
         Assert.Equal("Sastasha\nFast run", ReadNodeText(multiLineCommentNode));
+        Assert.Equal("Sastasha\nFast run", SeStringNodeText.ReadNodePlainText(seMultiLineCommentNode));
         Assert.Equal("Warrior Of Light", ReadNodeText(leaderNode));
 
         // PostDraw restores exact English bytes.
-        swapper.RestoreAfterDraw(DutyTextPolicy.LookingForGroupAddon, &addon->AddonLookingForGroupBase.AtkUnitBase);
+        swapper.RestoreAfterDraw(DutyTextPolicy.LookingForGroupAddon, addon);
         Assert.Equal("Sastasha", ReadNodeText(dutyRowNode));
+        Assert.Equal("Dungeons", ReadNodeText(catText));
 
         // Next PreDraw re-applies Chinese cleanly.
-        Assert.False(swapper.ApplyForDraw(DutyTextPolicy.LookingForGroupAddon, &addon->AddonLookingForGroupBase.AtkUnitBase));
+        Assert.False(swapper.ApplyForDraw(DutyTextPolicy.LookingForGroupAddon, addon));
         Assert.Equal("天然要害沙斯塔夏溶洞", ReadNodeText(dutyRowNode));
+        Assert.Equal("迷宮挑戰", ReadNodeText(catText));
     }
 
     [Fact]
@@ -240,19 +289,16 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         var (_, dutyLookup) = CreateSampleLookups();
         var swapper = CreateSwapper();
 
-        var addon = Alloc<AddonContentsFinderConfirm>();
+        var addon = Alloc<AtkUnitBase>();
         var root = Alloc<AtkResNode>();
         var dutyNode = AllocTextNode("Sastasha", width: 360, height: 22);
         var rouletteNode = AllocTextNode("Duty Roulette: Leveling", width: 360, height: 22);
         var statusNode = AllocTextNode("Awaiting other players...", width: 200, height: 20);
 
-        addon->AtkUnitBase.RootNode = root;
+        addon->RootNode = root;
         root->ChildNode = (AtkResNode*)dutyNode;
         dutyNode->AtkResNode.NextSiblingNode = (AtkResNode*)rouletteNode;
         rouletteNode->AtkResNode.NextSiblingNode = (AtkResNode*)statusNode;
-        addon->AtkTextNode228 = dutyNode;
-        addon->AtkTextNode230 = rouletteNode;
-        addon->AtkTextNode238 = statusNode;
 
         var popped = new ContentsId { ContentType = ContentsType.Regular, Id = 4u };
         var swapped = DutyHandler.TranslateContentsFinderConfirmCore(
@@ -268,10 +314,12 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         Assert.Equal("天然要害沙斯塔夏溶洞 (Sastasha)", ReadNodeText(dutyNode));
         Assert.Equal("隨機任務：練級 (Duty Roulette: Leveling)", ReadNodeText(rouletteNode));
         Assert.Equal("Awaiting other players...", ReadNodeText(statusNode));
+        // Persistent ContentsFinderConfirm never forces Ellipsis/OverflowHidden onto title nodes.
+        Assert.Equal(0, (int)(dutyNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
 
         // Steady-state SyncForDraw keeps Chinese with zero extra SetText calls.
         var setTextCountBeforeSync = _setTextCalls;
-        Assert.False(swapper.SyncForDraw(DutyTextPolicy.ContentsFinderConfirmAddon, &addon->AtkUnitBase));
+        Assert.False(swapper.SyncForDraw(DutyTextPolicy.ContentsFinderConfirmAddon, addon));
         Assert.Equal(setTextCountBeforeSync, _setTextCalls);
     }
 
@@ -281,7 +329,7 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         var (_, dutyLookup) = CreateSampleLookups();
         var swapper = CreateSwapper();
 
-        var addon = Alloc<AddonContentsFinder>();
+        var addon = Alloc<AtkUnitBase>();
         var root = Alloc<AtkResNode>();
         var listRowNode = AllocTextNode("Lv. 15 Sastasha", width: 360, height: 20);
         var rouletteRowNode = AllocTextNode("Duty Roulette: Leveling", width: 360, height: 20);
@@ -289,7 +337,7 @@ public sealed unsafe class DutyHandlerTests : IDisposable
             flags: TextFlags.MultiLine | TextFlags.WordWrap);
         var unrelatedNode = AllocTextNode("0/5 Selected", width: 120, height: 20);
 
-        addon->AtkUnitBase.RootNode = root;
+        addon->RootNode = root;
         root->ChildNode = (AtkResNode*)listRowNode;
         listRowNode->AtkResNode.NextSiblingNode = (AtkResNode*)rouletteRowNode;
         rouletteRowNode->AtkResNode.NextSiblingNode = (AtkResNode*)descNode;
@@ -321,7 +369,7 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         Assert.Equal("0/5 Selected", ReadNodeText(unrelatedNode));
 
         // Clear and run with BOTH Duties (bilingual) and DutyDescriptions enabled.
-        swapper.ClearAddon(DutyTextPolicy.ContentsFinderAddon, &addon->AtkUnitBase);
+        swapper.ClearAddon(DutyTextPolicy.ContentsFinderAddon, addon);
         Assert.Equal("A sea cave off the coast of Western La Noscea.", ReadNodeText(descNode));
 
         Assert.True(DutyHandler.TranslateContentsFinderCore(
@@ -339,6 +387,9 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         Assert.Equal("隨機任務：練級 (Duty Roulette: Leveling)", ReadNodeText(rouletteRowNode));
         Assert.Equal("位於西拉諾西亞海岸的海蝕洞穴。", ReadNodeText(descNode));
         Assert.Equal("0/5 Selected", ReadNodeText(unrelatedNode));
+        // Persistent ContentsFinder rows keep PreserveLayout (never forcing Ellipsis|OverflowHidden).
+        Assert.Equal(0, (int)(listRowNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
+        Assert.Equal(0, (int)(rouletteRowNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
     }
 
     [Fact]
@@ -370,6 +421,253 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         Assert.Equal("迷宮挑戰", ReadNodeText(noteTitle));
         Assert.Equal("攻略任意迷宮3次。", ReadNodeText(noteDesc));
         Assert.Equal("死者宮殿", ReadNodeText(potdNode));
+        Assert.Equal(0, (int)(noteTitle->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
+        Assert.Equal(0, (int)(potdNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
+    }
+
+    [Fact]
+    public void ResolveFallbackSelectedDuty_UsesRouletteOnTabZeroAndRegularOtherwise()
+    {
+        var existing = new ContentsId { ContentType = ContentsType.Regular, Id = 42u };
+        Assert.Equal(existing, DutyTextPolicy.ResolveFallbackSelectedDuty(existing, interfaceSubSelectedDutyId: 1, selectedTab: 0));
+
+        var rouletteFallback = DutyTextPolicy.ResolveFallbackSelectedDuty(default, interfaceSubSelectedDutyId: 3, selectedTab: 0);
+        Assert.Equal(ContentsType.Roulette, rouletteFallback.ContentType);
+        Assert.Equal(3u, rouletteFallback.Id);
+
+        var regularFallback = DutyTextPolicy.ResolveFallbackSelectedDuty(default, interfaceSubSelectedDutyId: 292, selectedTab: 1);
+        Assert.Equal(ContentsType.Regular, regularFallback.ContentType);
+        Assert.Equal(292u, regularFallback.Id);
+
+        Assert.Equal(default, DutyTextPolicy.ResolveFallbackSelectedDuty(default, interfaceSubSelectedDutyId: 0, selectedTab: 0));
+    }
+
+    [Fact]
+    public void ContentsFinderAndContentsInfo_DecodeSeStringReEncodeNewLinesAndRejectStaleSelectedDuty()
+    {
+        var cfcExh = NativeTestData.BuildExh(12, [0, 4, 8], [(0, 1000)], 1);
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 1000)], 1);
+        var twoColExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        byte[] nl = [0x02, 0x10, 0x01, 0x03];
+
+        byte[] cnIfritDesc =
+        [
+            .. Encoding.UTF8.GetBytes("炎神伊弗利特降臨。"),
+            .. nl,
+            .. Encoding.UTF8.GetBytes("擊敗蠻神！"),
+        ];
+        byte[] cnNoteDesc =
+        [
+            .. Encoding.UTF8.GetBytes("攻略迷宮3次。"),
+            .. nl,
+            .. Encoding.UTF8.GetBytes("每週重置。"),
+        ];
+
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/ContentFinderCondition.exh"] = cfcExh,
+            ["exd/ContentFinderCondition_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (4u, NativeTestData.BuildPayload(12, [0, 4, 8], "d1d1", "天然要害沙斯塔夏溶洞", "沙斯塔夏"), 0),
+                (292u, NativeTestData.BuildPayload(12, [0, 4, 8], "t1b1", "托托-拉克千獄", "千獄"), 0),
+            ]),
+            ["exd/ContentFinderConditionTransient.exh"] = singleColExh,
+            ["exd/ContentFinderConditionTransient_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (4u, NativeTestData.BuildPayload(4, [0], "位於西拉諾西亞海岸的海蝕洞穴。"), 0),
+                (292u, BuildSingleColRawPayload(cnIfritDesc), 0),
+            ]),
+            ["exd/ContentsNote.exh"] = twoColExh,
+            ["exd/ContentsNote_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (10u, BuildTwoColRawPayload(Encoding.UTF8.GetBytes("迷宮挑戰"), cnNoteDesc), 0),
+            ]),
+        };
+
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var rawSheets = NativeSurfaceLookup.ReadRawActionSheets(source);
+        var dutyLookup = DutyLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: rawSheets,
+            englishConditions:
+            [
+                (4u, "Sastasha", "Sastasha"),
+                (292u, "The Thousand Maws of Toto-Rak", "Toto-Rak"),
+            ],
+            englishConditionDescs:
+            [
+                (4u, "A sea cave off the coast of Western La Noscea."),
+                (292u, "Ifrit rises in flame.\nDefeat the primal!"),
+            ],
+            englishContentsNotes:
+            [
+                (10u, "Dungeon Master", "Complete 3 dungeons.\nResets weekly."),
+            ]);
+
+        var swapper = CreateSwapper();
+        var cfAddon = Alloc<AtkUnitBase>();
+        var cfRoot = Alloc<AtkResNode>();
+        // Binary SeString Hyphen + NonBreakingSpace in duty name node.
+        var nameNode = AllocTextNode(string.Empty, width: 320, height: 22);
+        WriteRawNodeText(nameNode, [
+            .. Encoding.UTF8.GetBytes("The Thousand Maws of"),
+            0x02, 0x1D, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("Toto"),
+            0x02, 0x1F, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("Rak"),
+            0,
+        ]);
+        // Binary SeString NewLine in description node.
+        var descNode = AllocTextNode(string.Empty, width: 320, height: 80, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        WriteRawNodeText(descNode, [
+            .. Encoding.UTF8.GetBytes("Ifrit rises in flame."),
+            .. nl,
+            .. Encoding.UTF8.GetBytes("Defeat the primal!"),
+            0,
+        ]);
+        cfAddon->RootNode = cfRoot;
+        cfRoot->ChildNode = (AtkResNode*)nameNode;
+        nameNode->AtkResNode.NextSiblingNode = (AtkResNode*)descNode;
+
+        // Pass STALE selectedDuty (Id = 4 Sastasha) while displayed description is Duty 292!
+        var staleSelected = new ContentsId { ContentType = ContentsType.Regular, Id = 4u };
+        Assert.True(DutyHandler.TranslateContentsFinderCore(
+            swapper,
+            cfAddon,
+            staleSelected,
+            selectedEnglishDescription: "Ifrit rises in flame.\nDefeat the primal!",
+            contentListIdsByEnglish: null,
+            dutyLookup,
+            translateNames: true,
+            translateDescriptions: true,
+            showEnglish: false));
+
+        Assert.Equal("托托-拉克千獄", ReadNodeText(nameNode));
+        // Must pick Duty 292's Chinese description (NOT stale Sastasha's!) and re-encode 02 10 01 03!
+        Assert.True(descNode->NodeText.AsSpan().SequenceEqual(cnIfritDesc));
+
+        // ContentsInfo binary SeString description also decodes and re-encodes 02 10 01 03.
+        var infoAddon = Alloc<AtkUnitBase>();
+        var infoRoot = Alloc<AtkResNode>();
+        var infoDesc = AllocTextNode(string.Empty, width: 320, height: 80, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        WriteRawNodeText(infoDesc, [
+            .. Encoding.UTF8.GetBytes("Complete 3 dungeons."),
+            .. nl,
+            .. Encoding.UTF8.GetBytes("Resets weekly."),
+            0,
+        ]);
+        infoAddon->RootNode = infoRoot;
+        infoRoot->ChildNode = (AtkResNode*)infoDesc;
+
+        Assert.True(DutyHandler.TranslateContentsInfoCore(
+            swapper,
+            infoAddon,
+            dutyLookup,
+            translateNames: false,
+            translateDescriptions: true,
+            showEnglish: false));
+        Assert.True(infoDesc->NodeText.AsSpan().SequenceEqual(cnNoteDesc));
+    }
+
+    [Fact]
+    public void ContentsFinderAndLookingForGroup_SignaturesAndRendererBoundsGuard_DetectChangesSafely()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+
+        // ContentsFinder TreeList with AllocatedItemRendererListLength > 0 plus an unallocated second list.
+        var cf = Alloc<AtkUnitBase>();
+        var treeNode = Alloc<AtkComponentNode>();
+        treeNode->AtkResNode.Type = (NodeType)1001;
+        var treeList = Alloc<AtkComponentTreeList>();
+        var treeInfo = Alloc<AtkUldComponentInfo>();
+        treeInfo->ComponentType = ComponentType.TreeList;
+        treeList->AtkComponentList.AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)treeInfo;
+        treeList->AtkComponentList.AtkComponentBase.UldManager.ObjectCount = 1;
+        var renderer = Alloc<AtkComponentListItemRenderer>();
+        var rowText = AllocTextNode("Sastasha", width: 240, height: 20);
+        renderer->ButtonTextNode = rowText;
+        var items = (AtkComponentList.ListItem*)NativeMemory.AllocZeroed((nuint)sizeof(AtkComponentList.ListItem));
+        _allocations.Add((nint)items);
+        items[0].AtkComponentListItemRenderer = renderer;
+        treeList->AtkComponentList.ItemRendererList = items;
+        treeList->AtkComponentList.ListLength = 1;
+        treeList->AtkComponentList.AllocatedItemRendererListLength = 1;
+        treeList->ItemCount = 1;
+        treeNode->Component = &treeList->AtkComponentList.AtkComponentBase;
+
+        var badListNode = Alloc<AtkComponentNode>();
+        badListNode->AtkResNode.Type = (NodeType)1002;
+        var badList = Alloc<AtkComponentList>();
+        var badInfo = Alloc<AtkUldComponentInfo>();
+        badInfo->ComponentType = ComponentType.List;
+        badList->AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)badInfo;
+        badList->AtkComponentBase.UldManager.ObjectCount = 1;
+        badList->ItemRendererList = (AtkComponentList.ListItem*)0x1000; // must NOT be dereferenced when Allocated == 0!
+        badList->ListLength = 8;
+        badList->AllocatedItemRendererListLength = 0;
+        badListNode->Component = &badList->AtkComponentBase;
+
+        var pageText = AllocTextNode("1/3", width: 60, height: 20);
+        var cfUld = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(sizeof(AtkResNode*) * 3));
+        _allocations.Add((nint)cfUld);
+        cfUld[0] = (AtkResNode*)treeNode;
+        cfUld[1] = (AtkResNode*)badListNode;
+        cfUld[2] = (AtkResNode*)pageText;
+        cf->UldManager.NodeList = cfUld;
+        cf->UldManager.NodeListCount = 3;
+
+        var cfSig1 = DutyHandler.ComputeContentsFinderAddonSignature(cf);
+        treeList->ItemCount = 2;
+        var cfSig2 = DutyHandler.ComputeContentsFinderAddonSignature(cf);
+        Assert.NotEqual(cfSig1, cfSig2);
+
+        // LFG signature detects page flip even when ListLength/ScrollOffset are unchanged.
+        var lfgSig1 = DutyHandler.ComputeLfgAddonSignature(cf);
+        WriteRawNodeText(pageText, DrawNodeSwapper.ToNullTerminatedUtf8("2/3"));
+        var lfgSig2 = DutyHandler.ComputeLfgAddonSignature(cf);
+        Assert.NotEqual(lfgSig1, lfgSig2);
+
+        // TranslateContentsFinderCore discovers the TreeList renderer row and skips badList safely.
+        Assert.True(DutyHandler.TranslateContentsFinderCore(
+            swapper,
+            cf,
+            default,
+            selectedEnglishDescription: null,
+            contentListIdsByEnglish: null,
+            dutyLookup,
+            translateNames: true,
+            translateDescriptions: false,
+            showEnglish: false));
+        Assert.Equal("天然要害沙斯塔夏溶洞", ReadNodeText(rowText));
+
+        // LookingForGroupDetail signature detects late-populated DutyNameTextNode with unchanged listingId/dutyId.
+        var detail = Alloc<AddonLookingForGroupDetail>();
+        var dutyTitle = AllocTextNode(string.Empty, width: 240, height: 22);
+        detail->DutyNameTextNode = dutyTitle;
+        var detailSig1 = DutyHandler.ComputeLfgDetailSignature(listingId: 99, dutyId: 292, detail);
+        WriteRawNodeText(dutyTitle, DrawNodeSwapper.ToNullTerminatedUtf8("The Bowl of Embers (Hard)"));
+        var detailSig2 = DutyHandler.ComputeLfgDetailSignature(listingId: 99, dutyId: 292, detail);
+        Assert.NotEqual(detailSig1, detailSig2);
+    }
+
+    private static byte[] BuildSingleColRawPayload(byte[] col0)
+    {
+        var payload = new byte[4 + col0.Length + 1];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0, 4), 0u);
+        Buffer.BlockCopy(col0, 0, payload, 4, col0.Length);
+        return payload;
+    }
+
+    private static byte[] BuildTwoColRawPayload(byte[] col0, byte[] col1)
+    {
+        var payload = new byte[8 + col0.Length + 1 + col1.Length + 1];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0, 4), 0u);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4, 4), (uint)(col0.Length + 1));
+        Buffer.BlockCopy(col0, 0, payload, 8, col0.Length);
+        Buffer.BlockCopy(col1, 0, payload, 8 + col0.Length + 1, col1.Length);
+        return payload;
     }
 
     private static (NativeSurfaceLookup SurfaceLookup, DutyLookup DutyLookup) CreateSampleLookups()

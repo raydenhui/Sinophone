@@ -61,6 +61,11 @@ public sealed class MenuLookup
     public int AddonLabelCount { get; }
     public int IndexedSheetCount { get; }
 
+    internal static string NormalizeKey(string? text)
+        => string.IsNullOrEmpty(text)
+            ? string.Empty
+            : ShopLookup.NormalizeKey(text.Contains('\u00A0') ? text.Replace('\u00A0', ' ') : text);
+
     /// <summary>
     /// Resolves a static English UI chrome label to Chinese. Uses exact case-sensitive matching for
     /// <c>Addon</c>/<c>ConfigKey</c>/<c>MainCommand</c>/<c>BaseParam</c>/<c>BeastTribe</c>, with a
@@ -69,7 +74,7 @@ public sealed class MenuLookup
     /// </summary>
     public bool TryResolveMenuLabel(string? englishText, out string chineseText)
     {
-        var key = ShopLookup.NormalizeKey(englishText);
+        var key = NormalizeKey(englishText);
         if (key.Length > 1)
         {
             if (_labelByExactEnglish.TryGetValue(key, out var exact))
@@ -259,7 +264,7 @@ public sealed class MenuLookup
             if (string.IsNullOrWhiteSpace(english) || string.IsNullOrWhiteSpace(chinese))
                 return;
 
-            var key = ShopLookup.NormalizeKey(english);
+            var key = NormalizeKey(english);
             if (key.Length <= 1 || IsPureNumericOrSymbol(key))
                 return;
 
@@ -294,14 +299,14 @@ public sealed class MenuLookup
                 var cnFemale = ResolveStaticCellText("ClassJob", id, 2, rejectRuntimeMacros: true) ?? cnName;
                 if (cnName is not null)
                 {
-                    var key = ShopLookup.NormalizeKey(enName);
+                    var key = NormalizeKey(enName);
                     if (key.Length > 1 && classJobMap.TryAdd(key, cnName))
                         indexedSheets.Add("ClassJob");
                 }
 
                 if (cnFemale is not null)
                 {
-                    var femKey = ShopLookup.NormalizeKey(enFemale);
+                    var femKey = NormalizeKey(enFemale);
                     if (femKey.Length > 1 && classJobMap.TryAdd(femKey, cnFemale))
                         indexedSheets.Add("ClassJob");
                 }
@@ -378,7 +383,7 @@ public sealed class MenuLookup
                 if (cn is null)
                     continue;
 
-                var key = ShopLookup.NormalizeKey(enText);
+                var key = NormalizeKey(enText);
                 if (key.Length <= 1 || IsPureNumericOrSymbol(key))
                     continue;
 
@@ -472,30 +477,7 @@ public sealed class MenuLookup
         if (convertedBytes.Length == 0)
             return string.Empty;
 
-        string plain;
-        if (Array.IndexOf(convertedBytes, (byte)0x02) < 0)
-        {
-            plain = Encoding.UTF8.GetString(convertedBytes);
-        }
-        else
-        {
-            var sb = new StringBuilder(convertedBytes.Length);
-            foreach (var payload in new ReadOnlySeStringSpan(convertedBytes))
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro)
-                {
-                    if (payload.MacroCode == MacroCode.NewLine)
-                        sb.Append('\n');
-                    continue;
-                }
-
-                if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-                    sb.Append(Encoding.UTF8.GetString(payload.Body));
-            }
-
-            plain = sb.ToString();
-        }
-
+        var plain = Sinophone.Handlers.SeStringNodeText.DecodeSeStringPlainText(convertedBytes);
         return plain.Replace("\r\n", "\n", StringComparison.Ordinal)
                     .Replace('\r', '\n')
                     .Trim();

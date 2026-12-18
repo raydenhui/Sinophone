@@ -1,4 +1,5 @@
 using Dalamud.Game.Chat;
+using Dalamud.Game.Text.SeStringHandling;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Sinophone.NativeUi;
 
@@ -191,7 +192,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         if (chatLookup is null)
             return;
 
-        var rendered = message.Message.TextValue;
+        var rendered = ReadCleanSeString(message.Message);
         if (string.IsNullOrWhiteSpace(rendered))
             return;
 
@@ -220,6 +221,17 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
             return;
 
         RecordStoryLinePair(_cache, englishSender, chineseSender, englishMessage, chineseMessage);
+    }
+
+    internal static string ReadCleanSeString(SeString? seString)
+    {
+        if (seString is null)
+            return string.Empty;
+
+        var encoded = seString.Encode();
+        return encoded.Length > 0
+            ? SeStringNodeText.DecodeSeStringPlainText(encoded)
+            : seString.TextValue;
     }
 
     internal static void RecordStoryLinePair(
@@ -314,7 +326,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
             return false;
 
         var chatText = panel->ChatText;
-        if (chatText is null)
+        if (chatText is null || chatText->AtkResNode.Type != NodeType.Text)
             return false;
 
         // Never rewrite while the user is actively selecting text in the chat log.
@@ -410,6 +422,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
             && panel is not null
             && (nint)panel == state.AddonAddress
             && panel->ChatText is not null
+            && panel->ChatText->AtkResNode.Type == NodeType.Text
             && (nint)panel->ChatText == state.ChatTextAddress
             && panel->ChatText->NodeText.StringPtr.HasValue
             && panel->ChatText->NodeText.BufUsed > 1)

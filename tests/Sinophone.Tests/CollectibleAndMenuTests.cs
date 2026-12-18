@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Text;
+using Lumina.Text.Payloads;
 using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Display;
@@ -790,6 +792,379 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         Assert.Equal("Screen Resolution", ReadNodeText(optionNode));
     }
 
+    [Fact]
+    public void PersistentFitModes_NeverForceEllipsis_TrimNarrowRowsAndHonorMultiLineAndAutoAdjustFlags()
+    {
+        // Neither policy ever returns FitColumnEllipsis for persistent PreDraw nodes.
+        Assert.Equal(NodeFitMode.PreserveLayout, CollectibleTextPolicy.FitModeFor(isMultiLine: false, isAutoAdjustSingleLine: false));
+        Assert.Equal(NodeFitMode.GrowSingleLine, CollectibleTextPolicy.FitModeFor(isMultiLine: false, isAutoAdjustSingleLine: true));
+        Assert.Equal(NodeFitMode.WrapMultiLine, CollectibleTextPolicy.FitModeFor(isMultiLine: true, isAutoAdjustSingleLine: false));
+        Assert.Equal(NodeFitMode.WrapMultiLine, CollectibleTextPolicy.FitModeFor(isMultiLine: true, isAutoAdjustSingleLine: true));
+
+        Assert.Equal(NodeFitMode.PreserveLayout, MenuChromeTextPolicy.FitModeFor(isMultiLine: false, isAutoAdjustSingleLine: false));
+        Assert.Equal(NodeFitMode.GrowSingleLine, MenuChromeTextPolicy.FitModeFor(isMultiLine: false, isAutoAdjustSingleLine: true));
+        Assert.Equal(NodeFitMode.WrapMultiLine, MenuChromeTextPolicy.FitModeFor(isMultiLine: true, isAutoAdjustSingleLine: false));
+
+        var raw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Companion"] = new()
+            {
+                [1u] = [Encoding.UTF8.GetBytes("超長名稱的發條玩具人偶展示項目測試"), []],
+                [2u] = [Encoding.UTF8.GetBytes("迷你陸行鳥"), []],
+            },
+            ["CompanionTransient"] = new()
+            {
+                [1u] = [Encoding.UTF8.GetBytes("簡短的多行說明文字。"), [], [], [], []],
+            },
+            ["Title"] = new()
+            {
+                [1u] = [Encoding.UTF8.GetBytes("超越三十六字元的超長單行稱號範例"), Encoding.UTF8.GetBytes("超越三十六字元的超長單行稱號範例")],
+            },
+            ["ConfigKey"] = new()
+            {
+                [1u] = [Encoding.UTF8.GetBytes("超長系統設定選項標題範例測試文字"), Encoding.UTF8.GetBytes("自動調整寬度標題")],
+            },
+        };
+        var collectibles = CollectibleLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishCompanions:
+            [
+                (1u, "Long Minion Name", ""),
+                (2u, "Mini Chocobo", ""),
+            ],
+            englishCompanionTransients:
+            [
+                (1u, "Short multi-line desc.", "", "", "", ""),
+            ],
+            englishTitles:
+            [
+                (1u, "A Very Long Single Line Title Exceeding Thirty Six Chars", "A Very Long Single Line Title Exceeding Thirty Six Chars"),
+            ]);
+        var menus = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishConfigKeys: [(1u, "Long Config Label", "Auto Header")]);
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(CollectibleLookup: collectibles, MenuLookup: menus));
+
+        var swapper = CreateSwapper();
+
+        // 1. MinionNoteBook: narrow row trimmed via TextFitter with PreserveLayout (NO Ellipsis flag!);
+        //    AutoAdjust header uses GrowSingleLine (NO Ellipsis flag!);
+        //    Short <36-char MultiLine description keeps MultiLine and maxWrapExtraHeight = 0!
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 420;
+        addon->RootNode = root;
+        addon->IsVisible = true;
+
+        var narrowRow = AllocTextNode("Long Minion Name", width: 90, height: 20, parent: root);
+        var autoHeader = AllocTextNode("Mini Chocobo", width: 30, height: 20, parent: root);
+        autoHeader->TextFlags = TextFlags.AutoAdjustNodeSize;
+        var shortMultiLineDesc = AllocTextNode("Short multi-line desc.", width: 200, height: 44, parent: root);
+        shortMultiLineDesc->TextFlags = TextFlags.MultiLine | TextFlags.WordWrap;
+        ChainSiblings(root, narrowRow, autoHeader, shortMultiLineDesc);
+
+        Assert.True(CollectibleHandler.TranslateAddonCore(
+            swapper,
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            addon,
+            collectibles));
+
+        // Narrow row trimmed with "…" by TextFitter while TextFlags stays free of Ellipsis/OverflowHidden!
+        Assert.EndsWith("…", ReadNodeText(narrowRow));
+        Assert.Equal(TextFlags.None, narrowRow->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+
+        // AutoAdjust header grows width cleanly without Ellipsis.
+        Assert.Equal("迷你陸行鳥", ReadNodeText(autoHeader));
+        Assert.True(autoHeader->Width >= 50);
+        Assert.Equal(TextFlags.None, autoHeader->TextFlags & TextFlags.Ellipsis);
+
+        // Short <36-char MultiLine description keeps MultiLine & WordWrap and does NOT grow past height 44.
+        Assert.Equal("簡短的多行說明文字。", ReadNodeText(shortMultiLineDesc));
+        Assert.NotEqual(TextFlags.None, shortMultiLineDesc->TextFlags & TextFlags.MultiLine);
+        Assert.Equal((ushort)44, shortMultiLineDesc->Height);
+
+        // 2. Long >=36-char single-line title MUST stay single-line (PreserveLayout, NOT WrapMultiLine!).
+        var titleAddon = Alloc<AtkUnitBase>();
+        var titleRoot = Alloc<AtkResNode>();
+        titleRoot->Width = 420;
+        titleAddon->RootNode = titleRoot;
+        titleAddon->IsVisible = true;
+        var longSingleTitle = AllocTextNode("A Very Long Single Line Title Exceeding Thirty Six Chars", width: 300, height: 20, parent: titleRoot);
+        titleRoot->ChildNode = (AtkResNode*)longSingleTitle;
+
+        Assert.True(CollectibleHandler.TranslateAddonCore(
+            swapper,
+            CollectibleTextPolicy.TitleListAddon,
+            titleAddon,
+            collectibles));
+        Assert.Equal(TextFlags.None, longSingleTitle->TextFlags & (TextFlags.Ellipsis | TextFlags.MultiLine));
+        Assert.Equal((ushort)20, longSingleTitle->Height);
+
+        // 3. ConfigSystem: narrow option trimmed via TextFitter on PreserveLayout (NO Ellipsis!),
+        //    AutoAdjust header uses GrowSingleLine (NO Ellipsis!).
+        var cfgAddon = Alloc<AtkUnitBase>();
+        var cfgRoot = Alloc<AtkResNode>();
+        cfgRoot->Width = 420;
+        cfgAddon->RootNode = cfgRoot;
+        cfgAddon->IsVisible = true;
+        var narrowCfg = AllocTextNode("Long Config Label", width: 90, height: 20, parent: cfgRoot);
+        var autoCfgHeader = AllocTextNode("Auto Header", width: 40, height: 20, parent: cfgRoot);
+        autoCfgHeader->TextFlags = TextFlags.AutoAdjustNodeSize;
+        ChainSiblings(cfgRoot, narrowCfg, autoCfgHeader);
+
+        var exclusions = new MenuExclusionContext();
+        Assert.True(MenuChromeHandler.TranslateAddonCore(
+            swapper,
+            MenuChromeTextPolicy.ConfigSystemAddon,
+            cfgAddon,
+            surfaceLookup,
+            translateMenus: true,
+            translateCollectibles: false,
+            in exclusions));
+        Assert.EndsWith("…", ReadNodeText(narrowCfg));
+        Assert.Equal(TextFlags.None, narrowCfg->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+        Assert.Equal("自動調整寬度標題", ReadNodeText(autoCfgHeader));
+        Assert.Equal(TextFlags.None, autoCfgHeader->TextFlags & TextFlags.Ellipsis);
+    }
+
+    [Fact]
+    public void MenuChromeHandler_WalksPrevSiblingComponentRootNodeAndListRenderers_AndFingerprintsTabSwitches()
+    {
+        var surfaceLookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+        var exclusions = new MenuExclusionContext();
+
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 520;
+        addon->RootNode = root;
+        addon->IsVisible = true;
+
+        // Siblings linked via PrevSiblingNode (live ATK ChildNode points to highest-ID sibling!).
+        var firstNode = AllocTextNode("Display Settings", width: 200, height: 22, parent: root);
+        var secondNode = AllocTextNode("Screen Resolution", width: 200, height: 22, parent: root);
+        root->ChildNode = (AtkResNode*)secondNode;
+        secondNode->AtkResNode.PrevSiblingNode = (AtkResNode*)firstNode;
+
+        // Non-editable component whose text node lives ONLY under component->UldManager.RootNode (NOT NodeList!).
+        var compRootText = AllocTextNode("Attributes", width: 200, height: 22, parent: root);
+        var buttonCompNode = Alloc<AtkComponentNode>();
+        buttonCompNode->AtkResNode.Type = (NodeType)1001;
+        buttonCompNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        var buttonComp = Alloc<AtkComponentBase>();
+        var buttonObjInfo = Alloc<AtkUldComponentInfo>();
+        buttonObjInfo->ComponentType = ComponentType.Button;
+        buttonComp->UldManager.Objects = (AtkUldObjectInfo*)buttonObjInfo;
+        buttonComp->UldManager.ObjectCount = 1;
+        buttonComp->UldManager.RootNode = (AtkResNode*)compRootText;
+        buttonCompNode->Component = buttonComp;
+        firstNode->AtkResNode.PrevSiblingNode = (AtkResNode*)buttonCompNode;
+
+        // Safe List component with 1 allocated item renderer AND an unallocated List (AllocatedItemRendererListLength == 0).
+        var listRowText = AllocTextNode("Critical Hit", width: 180, height: 20, parent: root);
+        var listCompNode = AllocListComponentNode(listRowText, allocatedLength: 1, listLength: 1);
+        var emptyAllocListNode = AllocListComponentNode(AllocTextNode("Paladin", width: 140, height: 20, parent: root), allocatedLength: 0, listLength: 4);
+        buttonCompNode->AtkResNode.PrevSiblingNode = (AtkResNode*)listCompNode;
+        listCompNode->AtkResNode.PrevSiblingNode = (AtkResNode*)emptyAllocListNode;
+
+        // Editable TextInput component whose text MUST remain untouched AND MUST NOT perturb the safe fingerprint!
+        var textInputText = AllocTextNode("Display Settings", width: 200, height: 20, parent: root);
+        var textInputCompNode = AllocComponentNode(ComponentType.TextInput, [textInputText]);
+        emptyAllocListNode->AtkResNode.PrevSiblingNode = (AtkResNode*)textInputCompNode;
+
+        // Hidden tab node (initially invisible -> becomes visible on tab switch!).
+        var tab2Container = Alloc<AtkResNode>();
+        tab2Container->NodeFlags = default; // hidden initially
+        var tab2Label = AllocTextNode("Paladin", width: 160, height: 20, parent: tab2Container);
+        tab2Container->ChildNode = (AtkResNode*)tab2Label;
+        textInputCompNode->AtkResNode.PrevSiblingNode = tab2Container;
+
+        Assert.True(MenuChromeHandler.TranslateAddonCore(
+            swapper,
+            MenuChromeTextPolicy.ConfigSystemAddon,
+            addon,
+            surfaceLookup,
+            translateMenus: true,
+            translateCollectibles: false,
+            in exclusions));
+
+        // PrevSiblingNode, component->UldManager.RootNode, and allocated List renderer MUST all translate!
+        Assert.Equal("顯示設定", ReadNodeText(firstNode));
+        Assert.Equal("畫面解析度", ReadNodeText(secondNode));
+        Assert.Equal("角色屬性", ReadNodeText(compRootText));
+        Assert.Equal("暴擊", ReadNodeText(listRowText));
+        // Editable TextInput MUST remain untouched!
+        Assert.Equal("Display Settings", ReadNodeText(textInputText));
+
+        var fpBefore = MenuChromeHandler.ComputeSafeVisibleTextFingerprint(addon);
+
+        // Typing into editable TextInput MUST NOT change the safe visible-text fingerprint.
+        WriteRawNodeText(textInputText, DrawNodeSwapper.ToNullTerminatedUtf8("User typed text"));
+        Assert.Equal(fpBefore, MenuChromeHandler.ComputeSafeVisibleTextFingerprint(addon));
+
+        // Switching tabs (toggling ancestor visibility on tab2Container) MUST change the fingerprint!
+        tab2Container->NodeFlags = NodeFlags.Visible;
+        var fpAfterTabSwitch = MenuChromeHandler.ComputeSafeVisibleTextFingerprint(addon);
+        Assert.NotEqual(fpBefore, fpAfterTabSwitch);
+
+        // Sibling cycle (both NextSiblingNode and PrevSiblingNode cycles) MUST terminate cleanly in WalkSafeTree!
+        var cycleAddon = Alloc<AtkUnitBase>();
+        var cycleRoot = Alloc<AtkResNode>();
+        cycleRoot->Width = 300;
+        cycleAddon->RootNode = cycleRoot;
+        cycleAddon->IsVisible = true;
+        var cycleA = AllocTextNode("Display Settings", width: 200, height: 22, parent: cycleRoot);
+        var cycleB = AllocTextNode("Screen Resolution", width: 200, height: 22, parent: cycleRoot);
+        cycleRoot->ChildNode = (AtkResNode*)cycleA;
+        cycleA->AtkResNode.NextSiblingNode = (AtkResNode*)cycleB;
+        cycleB->AtkResNode.NextSiblingNode = (AtkResNode*)cycleA;
+        cycleA->AtkResNode.PrevSiblingNode = (AtkResNode*)cycleB;
+        cycleB->AtkResNode.PrevSiblingNode = (AtkResNode*)cycleA;
+
+        var cycleFp = MenuChromeHandler.ComputeSafeVisibleTextFingerprint(cycleAddon);
+        Assert.NotEqual(14695981039346656037UL, cycleFp);
+    }
+
+    [Fact]
+    public void CollectiblesAndMenus_BinarySeStringHyphenNbspItalicAndNewLine_TranslateCleanly()
+    {
+        var cnMinionHyphen = new SeStringBuilder()
+            .Append("迷你")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("巴哈姆特")
+            .ToArray();
+        var cnDescMultiLine = new SeStringBuilder()
+            .Append("發條")
+            .BeginMacro(MacroCode.NonBreakingSpace).EndMacro()
+            .Append("蠻神。")
+            .BeginMacro(MacroCode.NewLine).EndMacro()
+            .Append("——西德")
+            .ToArray();
+        var cnConfigHyphen = new SeStringBuilder()
+            .Append("自動")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("鎖定目標")
+            .ToArray();
+
+        var raw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Companion"] = new() { [305u] = [cnMinionHyphen, []] },
+            ["CompanionTransient"] = new() { [305u] = [cnDescMultiLine, [], [], [], []] },
+            ["ConfigKey"] = new() { [10u] = [cnConfigHyphen, Encoding.UTF8.GetBytes("畫面解析度")] },
+        };
+
+        // English rows simulate Lumina ExtractText() emitting '\u00A0' for NonBreakingSpace.
+        var collectibles = CollectibleLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishCompanions: [(305u, "Wind-up\u00A0Bahamut", "")],
+            englishCompanionTransients: [(305u, "A clockwork primal.\n—Cid", "", "", "", "")]);
+        var menus = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishConfigKeys: [(10u, "Auto-target\u00A0Mode", "Screen\u00A0Resolution")]);
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(CollectibleLookup: collectibles, MenuLookup: menus));
+
+        // 1. Binary Hyphen + NonBreakingSpace + SoftHyphen + outer ColorType in CollectibleTextPolicy!
+        var minionNodeBytes = new SeStringBuilder()
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0xEC).EndMacro()
+            .Append("Wind")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("up")
+            .BeginMacro(MacroCode.NonBreakingSpace).EndMacro()
+            .Append("Baha")
+            .BeginMacro(MacroCode.SoftHyphen).EndMacro()
+            .Append("mut")
+            .ToArray();
+        Assert.True(CollectibleTextPolicy.TryTranslateSeString(
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            minionNodeBytes,
+            collectibles,
+            selectedOverrides: null,
+            out var minionKey,
+            out var minionUtf8,
+            out var minionMulti));
+        Assert.False(minionMulti);
+        Assert.Equal("迷你-巴哈姆特", minionKey);
+        Assert.Equal("迷你-巴哈姆特", SeStringNodeText.DecodeSeStringPlainText(minionUtf8.AsSpan(0, minionUtf8.Length - 1)));
+
+        // 2. Leading + interior balanced Italic pair + NewLine in CompanionTransient description!
+        var italicQuoteBytes = new SeStringBuilder()
+            .BeginMacro(MacroCode.Italic).AppendUIntExpression(1).EndMacro()
+            .Append("A clockwork primal.")
+            .BeginMacro(MacroCode.Italic).AppendUIntExpression(0).EndMacro()
+            .BeginMacro(MacroCode.NewLine).EndMacro()
+            .Append("—Cid")
+            .ToArray();
+        Assert.True(CollectibleTextPolicy.TryTranslateSeString(
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            italicQuoteBytes,
+            collectibles,
+            selectedOverrides: null,
+            out var descKey,
+            out var descUtf8,
+            out var descMulti));
+        Assert.True(descMulti);
+        Assert.Equal("發條 蠻神。\n——西德", descKey);
+        var descSpan = descUtf8.AsSpan(0, descUtf8.Length - 1);
+        Assert.True(NativeSeString.TryValidate(descSpan, out _));
+        Assert.DoesNotContain((byte)'\n', descSpan.ToArray());
+        Assert.Equal("發條 蠻神。\n——西德", SeStringNodeText.DecodeSeStringPlainText(descSpan));
+
+        // 3. Plain-text node whose Chinese translation has '\n' encodes binary 02 10 01 03 NewLine!
+        var plainMultiBytes = Encoding.UTF8.GetBytes("A clockwork primal.\n—Cid");
+        Assert.True(CollectibleTextPolicy.TryTranslateSeString(
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            plainMultiBytes,
+            collectibles,
+            selectedOverrides: null,
+            out _,
+            out var plainDescUtf8,
+            out var plainMulti));
+        Assert.True(plainMulti);
+        Assert.DoesNotContain((byte)'\n', plainDescUtf8);
+        Assert.True(NativeSeString.TryValidate(plainDescUtf8.AsSpan(0, plainDescUtf8.Length - 1), out _));
+
+        // 4. MenuChromeTextPolicy with binary Hyphen + NonBreakingSpace + balanced interior Italic!
+        var cfgBytes = new SeStringBuilder()
+            .Append("Auto")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .BeginMacro(MacroCode.Italic).AppendUIntExpression(1).EndMacro()
+            .Append("target")
+            .BeginMacro(MacroCode.Italic).AppendUIntExpression(0).EndMacro()
+            .BeginMacro(MacroCode.NonBreakingSpace).EndMacro()
+            .Append("Mode")
+            .ToArray();
+        var exclusions = new MenuExclusionContext();
+        Assert.True(MenuChromeTextPolicy.TryTranslateSeString(
+            MenuChromeTextPolicy.ConfigSystemAddon,
+            cfgBytes,
+            surfaceLookup,
+            translateMenus: true,
+            translateCollectibles: false,
+            in exclusions,
+            out var cfgKey,
+            out var cfgUtf8,
+            out var cfgMulti));
+        Assert.False(cfgMulti);
+        Assert.Equal("自動-鎖定目標", cfgKey);
+        Assert.Equal("自動-鎖定目標", SeStringNodeText.DecodeSeStringPlainText(cfgUtf8.AsSpan(0, cfgUtf8.Length - 1)));
+    }
+
     private static NativeSurfaceLookup CreateSampleSurfaceLookup()
     {
         var raw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
@@ -924,6 +1299,35 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         }
 
         compNode->Component = comp;
+        return compNode;
+    }
+
+    private AtkComponentNode* AllocListComponentNode(AtkTextNode* rowText, int allocatedLength, int listLength)
+    {
+        var compNode = Alloc<AtkComponentNode>();
+        compNode->AtkResNode.Type = (NodeType)1001;
+        compNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+
+        var listComp = Alloc<AtkComponentList>();
+        var objInfo = Alloc<AtkUldComponentInfo>();
+        objInfo->ComponentType = ComponentType.List;
+        listComp->AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)objInfo;
+        listComp->AtkComponentBase.UldManager.ObjectCount = 1;
+        listComp->ListLength = listLength;
+        listComp->AllocatedItemRendererListLength = allocatedLength;
+
+        if (allocatedLength > 0)
+        {
+            var renderers = (AtkComponentList.ListItem*)NativeMemory.AllocZeroed(
+                (nuint)(allocatedLength * sizeof(AtkComponentList.ListItem)));
+            _allocations.Add((nint)renderers);
+            var itemRenderer = Alloc<AtkComponentListItemRenderer>();
+            itemRenderer->ButtonTextNode = rowText;
+            renderers[0].AtkComponentListItemRenderer = itemRenderer;
+            listComp->ItemRendererList = renderers;
+        }
+
+        compNode->Component = &listComp->AtkComponentBase;
         return compNode;
     }
 

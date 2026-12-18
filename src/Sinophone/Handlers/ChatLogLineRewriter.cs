@@ -63,7 +63,7 @@ internal static class ChatLogLineRewriter
                     var code = payload.MacroCode;
                     if (code == MacroCode.NewLine)
                     {
-                        FlushLine(span, tokens, tryTranslate, output, lineStart, pos, pos, payloadLen, lineHasLink, lineHasUnsupportedMacro, ref anyChanged);
+                        FlushLine(span, tokens, tryTranslate, output, lineStart, pos, pos, payloadLen, lineHasLink, lineHasUnsupportedMacro, hasMacros, ref anyChanged);
                         lineHasLink = false;
                         lineHasUnsupportedMacro = false;
                         pos += payloadLen;
@@ -88,6 +88,7 @@ internal static class ChatLogLineRewriter
                         tokens,
                         tryTranslate,
                         output,
+                        hasMacros,
                         ref lineStart,
                         ref lineHasLink,
                         ref lineHasUnsupportedMacro,
@@ -105,6 +106,7 @@ internal static class ChatLogLineRewriter
                 tokens,
                 tryTranslate,
                 output,
+                hasMacros,
                 ref lineStart,
                 ref lineHasLink,
                 ref lineHasUnsupportedMacro,
@@ -113,7 +115,7 @@ internal static class ChatLogLineRewriter
         }
 
         if (lineStart < pos || tokens.Count > 0)
-            FlushLine(span, tokens, tryTranslate, output, lineStart, pos, pos, 0, lineHasLink, lineHasUnsupportedMacro, ref anyChanged);
+            FlushLine(span, tokens, tryTranslate, output, lineStart, pos, pos, 0, lineHasLink, lineHasUnsupportedMacro, hasMacros, ref anyChanged);
 
         if (!anyChanged)
             return false;
@@ -134,13 +136,14 @@ internal static class ChatLogLineRewriter
         int sepLength,
         bool lineHasLink,
         bool lineHasUnsupportedMacro,
+        bool encodeSeNewLines,
         ref bool anyChanged)
     {
         var lineSlice = span[lineStart..lineEnd];
         if (!lineHasLink
             && !lineHasUnsupportedMacro
             && tokens.Count > 0
-            && TryRewriteSingleLine(span, tokens, tryTranslate, output))
+            && TryRewriteSingleLine(span, tokens, tryTranslate, encodeSeNewLines, output))
         {
             anyChanged = true;
         }
@@ -162,6 +165,7 @@ internal static class ChatLogLineRewriter
         List<LineToken> tokens,
         TryTranslateLineDelegate tryTranslate,
         List<byte> output,
+        bool encodeSeNewLines,
         ref int lineStart,
         ref bool lineHasLink,
         ref bool lineHasUnsupportedMacro,
@@ -180,7 +184,7 @@ internal static class ChatLogLineRewriter
                 tokens.Add(new LineToken(false, default, chunkStart, i - chunkStart));
 
             var sepLen = (b == (byte)'\r' && i + 1 < end && span[i + 1] == (byte)'\n') ? 2 : 1;
-            FlushLine(span, tokens, tryTranslate, output, lineStart, i, i, sepLen, lineHasLink, lineHasUnsupportedMacro, ref anyChanged);
+            FlushLine(span, tokens, tryTranslate, output, lineStart, i, i, sepLen, lineHasLink, lineHasUnsupportedMacro, encodeSeNewLines, ref anyChanged);
             lineHasLink = false;
             lineHasUnsupportedMacro = false;
 
@@ -197,6 +201,7 @@ internal static class ChatLogLineRewriter
         ReadOnlySpan<byte> span,
         List<LineToken> tokens,
         TryTranslateLineDelegate tryTranslate,
+        bool encodeSeNewLines,
         List<byte> output)
     {
         var fullTextBuilder = new StringBuilder();
@@ -212,7 +217,15 @@ internal static class ChatLogLineRewriter
             {
                 var str = Encoding.UTF8.GetString(span[token.Start..(token.Start + token.Length)]);
                 tokenStrings[i] = str;
-                fullTextBuilder.Append(str);
+                fullTextBuilder.Append(str.Contains('\u00A0') ? str.Replace('\u00A0', ' ') : str);
+            }
+            else if (token.MacroCode == MacroCode.Hyphen)
+            {
+                fullTextBuilder.Append('-');
+            }
+            else if (token.MacroCode == MacroCode.NonBreakingSpace)
+            {
+                fullTextBuilder.Append(' ');
             }
 
             tokenTextEnds[i] = fullTextBuilder.Length;
@@ -258,7 +271,6 @@ internal static class ChatLogLineRewriter
             return false;
 
         var insertedChinese = false;
-        var chineseUtf8 = Encoding.UTF8.GetBytes(chineseBody);
 
         for (var i = 0; i < tokens.Count; i++)
         {
@@ -268,10 +280,24 @@ internal static class ChatLogLineRewriter
 
             if (token.IsMacro)
             {
-                // Preserve every macro before or after the replaced body range verbatim.
-                // Macros strictly inside (replaceStart, replaceEnd) were verified balanced above.
-                if (tStart <= replaceStart || tStart >= replaceEnd)
+                if (IsCharacterMacro(token.MacroCode))
+                {
+                    if (tEnd <= replaceStart || tStart >= replaceEnd)
+                    {
+                        AppendSpan(output, span[token.Start..(token.Start + token.Length)]);
+                    }
+                    else if (!insertedChinese)
+                    {
+                        AppendChineseBody(output, chineseBody, encodeSeNewLines);
+                        insertedChinese = true;
+                    }
+                }
+                else if (tStart <= replaceStart || tStart >= replaceEnd)
+                {
+                    // Preserve every zero-width formatting macro before or after the replaced
+                    // body range verbatim. Interior formatting macros were verified balanced above.
                     AppendSpan(output, span[token.Start..(token.Start + token.Length)]);
+                }
 
                 continue;
             }
@@ -292,7 +318,7 @@ internal static class ChatLogLineRewriter
 
             if (!insertedChinese)
             {
-                output.AddRange(chineseUtf8);
+                AppendChineseBody(output, chineseBody, encodeSeNewLines);
                 insertedChinese = true;
             }
 
@@ -323,6 +349,10 @@ internal static class ChatLogLineRewriter
             if (pos <= replaceStart || pos >= replaceEnd)
                 continue;
 
+            // Self-contained single-payload character macros have no open/close parity.
+            if (token.MacroCode is MacroCode.Hyphen or MacroCode.NonBreakingSpace or MacroCode.SoftHyphen)
+                continue;
+
             // Icons inside the replaced body cannot be safely repositioned into translated Chinese.
             if (token.MacroCode is MacroCode.Icon or MacroCode.Icon2)
                 return false;
@@ -341,6 +371,22 @@ internal static class ChatLogLineRewriter
         }
 
         return true;
+    }
+
+    private static bool IsCharacterMacro(MacroCode code)
+        => code is MacroCode.Hyphen or MacroCode.NonBreakingSpace or MacroCode.SoftHyphen;
+
+    private static void AppendChineseBody(List<byte> output, string chineseBody, bool encodeSeNewLines)
+    {
+        if (encodeSeNewLines && chineseBody.IndexOfAny(['\r', '\n']) >= 0)
+        {
+            var encoded = SeStringNodeText.EncodeSeStringWithNewLines(chineseBody);
+            if (encoded.Length > 1)
+                AppendSpan(output, encoded.AsSpan(0, encoded.Length - 1));
+            return;
+        }
+
+        AppendUtf8(output, chineseBody);
     }
 
     private static bool IsPreservableDisplayMacro(MacroCode code)

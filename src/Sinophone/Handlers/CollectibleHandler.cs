@@ -54,6 +54,8 @@ public sealed unsafe class CollectibleHandler : IDisposable
     private ulong _ornamentSignature;
     private ulong _titleListSignature;
     private ulong _characterTitleSignature;
+    private readonly ulong[] _fingerprints = new ulong[5];
+    private readonly long[] _lastFingerprintTickMs = new long[5];
     private bool _disposed;
 
     public CollectibleHandler(
@@ -185,6 +187,21 @@ public sealed unsafe class CollectibleHandler : IDisposable
             SetSignature(addonName, sig);
             _swapper.MarkDirty(addonName);
         }
+        else if (!_swapper.IsDirty(addonName))
+        {
+            var idx = IndexOfAddon(addonName);
+            if (idx >= 0)
+            {
+                var now = Environment.TickCount64;
+                if (now - _lastFingerprintTickMs[idx] >= 150)
+                {
+                    _lastFingerprintTickMs[idx] = now;
+                    var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
+                    if (fp != _fingerprints[idx])
+                        _swapper.MarkDirty(addonName);
+                }
+            }
+        }
 
         var changedByGame = _swapper.SyncForDraw(addonName, liveAddon);
         if (changedByGame
@@ -214,6 +231,13 @@ public sealed unsafe class CollectibleHandler : IDisposable
             addon,
             collectibles,
             _selectedOverrides.Count > 0 ? _selectedOverrides : null);
+
+        var idx = IndexOfAddon(addonName);
+        if (idx >= 0)
+        {
+            _fingerprints[idx] = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
+            _lastFingerprintTickMs[idx] = Environment.TickCount64;
+        }
     }
 
     /// <summary>
@@ -232,6 +256,7 @@ public sealed unsafe class CollectibleHandler : IDisposable
 
         swapper.BindAddon(addonName, addon);
         var nodes = swapper.CollectTextNodes(addon);
+        swapper.CollectComponentListRendererNodes(addon, nodes);
         swapper.PruneToCollectedNodes(addonName);
 
         var swappedAny = false;
@@ -245,6 +270,22 @@ public sealed unsafe class CollectibleHandler : IDisposable
             if (rawSpan.IsEmpty)
                 continue;
 
+            var nodeHasMultiLine = (node->TextFlags & TextFlags.MultiLine) != 0;
+            var isAutoAdjustSingleLine = !nodeHasMultiLine
+                                         && (node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0;
+            Func<string, string>? fitPlainText = null;
+            if (!nodeHasMultiLine && !isAutoAdjustSingleLine)
+            {
+                var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
+                if (maxWidth >= 80)
+                {
+                    fitPlainText = text => TextFitter.TruncateToFit(
+                        text,
+                        maxWidth,
+                        candidate => swapper.MeasureText(node, candidate).Width);
+                }
+            }
+
             if (!CollectibleTextPolicy.TryTranslateSeString(
                     addonName,
                     rawSpan,
@@ -252,19 +293,21 @@ public sealed unsafe class CollectibleHandler : IDisposable
                     selectedOverrides,
                     out var displayKey,
                     out var translatedBytes,
-                    out var isMultiLine))
+                    out var isMultiLine,
+                    nodeIsMultiLine: nodeHasMultiLine,
+                    fitPlainText: fitPlainText))
             {
                 continue;
             }
 
-            var fitMode = CollectibleTextPolicy.FitModeFor(isMultiLine);
+            var fitMode = CollectibleTextPolicy.FitModeFor(isMultiLine, isAutoAdjustSingleLine);
             swapper.SwapUtf8(
                 addonName,
                 node,
                 displayKey,
                 translatedBytes,
                 fitMode,
-                maxWrapExtraHeight: 64);
+                maxWrapExtraHeight: 0);
             swappedAny = true;
         }
 
@@ -340,7 +383,7 @@ public sealed unsafe class CollectibleHandler : IDisposable
         if (string.IsNullOrWhiteSpace(english) || string.IsNullOrWhiteSpace(chinese))
             return;
 
-        var key = ShopLookup.NormalizeKey(english);
+        var key = CollectibleLookup.NormalizeKey(english);
         if (key.Length > 1)
             _selectedOverrides[key] = chinese;
     }
@@ -414,8 +457,27 @@ public sealed unsafe class CollectibleHandler : IDisposable
             _characterTitleSignature = value;
     }
 
+    private static int IndexOfAddon(string addonName)
+        => addonName switch
+        {
+            CollectibleTextPolicy.MinionNoteBookAddon => 0,
+            CollectibleTextPolicy.MountNoteBookAddon => 1,
+            CollectibleTextPolicy.OrnamentNoteBookAddon => 2,
+            CollectibleTextPolicy.TitleListAddon => 3,
+            CollectibleTextPolicy.CharacterTitleAddon => 4,
+            _ => -1,
+        };
+
     private void ResetSignature(string addonName)
-        => SetSignature(addonName, 0UL);
+    {
+        SetSignature(addonName, 0UL);
+        var idx = IndexOfAddon(addonName);
+        if (idx >= 0)
+        {
+            _fingerprints[idx] = 0;
+            _lastFingerprintTickMs[idx] = 0;
+        }
+    }
 
     private void ResetAllSignatures()
     {
@@ -424,6 +486,8 @@ public sealed unsafe class CollectibleHandler : IDisposable
         _ornamentSignature = 0;
         _titleListSignature = 0;
         _characterTitleSignature = 0;
+        Array.Clear(_fingerprints);
+        Array.Clear(_lastFingerprintTickMs);
     }
 
     private static bool IsNodeVisible(AtkTextNode* node)

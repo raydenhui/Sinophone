@@ -558,6 +558,260 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
     }
 
     // -------------------------------------------------------------------------
+    // 6. Defensive hardening regressions (static-ID validation, weak templates,
+    //    SeString Hyphen/NBSP/NewLine, and AddonChatLogPanel node-type guard)
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void ChatLogLookup_StaticIdValidation_RejectsMismatchedEnglishAndPreventsCachePoisoning()
+    {
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["LogMessage"] = new()
+            {
+                [40u] = [Encoding.UTF8.GetBytes("已進入安全區域。")],
+                [42u] = [Encoding.UTF8.GetBytes("已儲存裝備套組。")],
+            },
+        };
+        var lookup = ChatLogLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishLogMessages:
+            [
+                (40u, Encoding.UTF8.GetBytes("You have entered a sanctuary.")),
+                (42u, Encoding.UTF8.GetBytes("Gear set saved.")),
+            ]);
+
+        // Unrelated English text MUST NOT resolve against static LogMessageId 40.
+        Assert.False(lookup.TryResolveLogMessage(40u, "You obtain 500 gil.", out _));
+        Assert.False(lookup.TryResolveLogMessage(40u, "Alphinaud: Let us make haste.", out _));
+        Assert.False(lookup.TryResolveLogMessage(40u, "", out _));
+
+        // End-to-end pending queue correlation: an unrelated message arriving within 250ms
+        // must NOT consume pending static ID 40 or poison the translation cache.
+        var cache = new ChatLogTranslationCache();
+        cache.EnqueuePendingLogMessageId(40u, nowTickMs: 1000);
+
+        Assert.False(cache.TryConsumePendingLogMessage(
+            "You obtain 500 gil.",
+            nowTickMs: 1050,
+            (id, en) => lookup.TryResolveLogMessage(id, en, out var cn) ? cn : null,
+            out _));
+        Assert.False(cache.TryGetChinese("You obtain 500 gil.", out _));
+
+        // Pending ID 40 remains queued and resolves its true English line cleanly.
+        Assert.True(cache.TryConsumePendingLogMessage(
+            "You have entered a sanctuary.",
+            nowTickMs: 1100,
+            (id, en) => lookup.TryResolveLogMessage(id, en, out var cn) ? cn : null,
+            out var matched));
+        Assert.Equal("已進入安全區域。", matched);
+    }
+
+    [Fact]
+    public void ChatLogLookup_TryBuildTemplate_RejectsWeakPunctuationAndShortConnectiveTemplates()
+    {
+        // Weak templates that MUST be rejected: punctuation-only or short unanchored connectives.
+        (string En, string Cn)[] weakRows =
+        [
+            ("<StringParameter(1)/> and <StringParameter(2)/>.", "<StringParameter(1)/>和<StringParameter(2)/>。"),
+            ("<StringParameter(1)/>: “<StringParameter(2)/>”.", "<StringParameter(1)/>：「<StringParameter(2)/>」。"),
+            ("<StringParameter(1)/>, <StringParameter(2)/>, <StringParameter(3)/>, <StringParameter(4)/>, <StringParameter(5)/>",
+                "<StringParameter(1)/>、<StringParameter(2)/>、<StringParameter(3)/>、<StringParameter(4)/>、<StringParameter(5)/>"),
+            ("“<StringParameter(1)/>” - “<StringParameter(2)/>”", "「<StringParameter(1)/>」-「<StringParameter(2)/>」"),
+            ("<StringParameter(1)/> with <StringParameter(2)/>.", "<StringParameter(1)/>與<StringParameter(2)/>。"),
+        ];
+
+        foreach (var (en, cn) in weakRows)
+        {
+            Assert.False(
+                ChatLogLookup.TryBuildTemplate(Encoding.UTF8.GetBytes(en), Encoding.UTF8.GetBytes(cn), out _),
+                $"Expected weak template to be rejected: {en}");
+        }
+
+        // Strong anchored & 8+-alphanumeric unanchored templates MUST still succeed.
+        Assert.True(ChatLogLookup.TryBuildTemplate(
+            Encoding.UTF8.GetBytes("<StringParameter(1)/> has joined the party."),
+            Encoding.UTF8.GetBytes("<StringParameter(1)/>加入了小隊。"),
+            out var anchoredTemplate));
+        Assert.True(anchoredTemplate.TryResolve("Alphinaud has joined the party.", out var joinedCn));
+        Assert.Equal("Alphinaud加入了小隊。", joinedCn);
+
+        Assert.True(ChatLogLookup.TryBuildTemplate(
+            Encoding.UTF8.GetBytes("<StringParameter(1)/> has been defeated by <StringParameter(2)/>."),
+            Encoding.UTF8.GetBytes("<StringParameter(1)/>被<StringParameter(2)/>擊倒了。"),
+            out var strongUnanchored));
+        Assert.True(strongUnanchored.TryResolve("Ifrit has been defeated by Warrior of Light.", out var defeatCn));
+        Assert.Equal("Ifrit被Warrior of Light擊倒了。", defeatCn);
+    }
+
+    [Fact]
+    public void ChatLogLookupAndLineRewriter_HandleBinaryHyphenNbspSoftHyphenAndMultiLineSeNewLines()
+    {
+        // Build binary SeString LogMessage rows containing Hyphen, NonBreakingSpace, and SoftHyphen.
+        var enStaticHyphen = new SeStringBuilder()
+            .Append("Cross")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("world")
+            .BeginMacro(MacroCode.NonBreakingSpace).EndMacro()
+            .Append("party")
+            .BeginMacro(MacroCode.SoftHyphen).EndMacro()
+            .Append(" formed.")
+            .ToArray();
+        var cnStaticHyphen = new SeStringBuilder()
+            .Append("已組成跨服")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("小隊。")
+            .ToArray();
+
+        var enTemplateHyphen = new SeStringBuilder()
+            .Append("You obtain a ")
+            .Append("Hi")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("Potion")
+            .BeginMacro(MacroCode.NonBreakingSpace).EndMacro()
+            .Append("from ")
+            .BeginMacro(MacroCode.String).AppendLocalStringExpression(1).EndMacro()
+            .Append(".")
+            .ToArray();
+        var cnTemplateHyphen = new SeStringBuilder()
+            .Append("從")
+            .BeginMacro(MacroCode.String).AppendLocalStringExpression(1).EndMacro()
+            .Append("獲得了高級")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("治療藥。")
+            .ToArray();
+
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["LogMessage"] = new()
+            {
+                [2001u] = [cnStaticHyphen],
+                [2002u] = [cnTemplateHyphen],
+            },
+        };
+        var lookup = ChatLogLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishLogMessages:
+            [
+                (2001u, enStaticHyphen),
+                (2002u, enTemplateHyphen),
+            ]);
+
+        // Hyphen -> '-', NonBreakingSpace -> ' ', SoftHyphen ignored, \u00A0 normalized.
+        Assert.True(lookup.TryResolveStaticEnglish("Cross-world\u00A0party formed.", out var staticCn));
+        Assert.Equal("已組成跨服-小隊。", staticCn);
+
+        // Dalamud SeString (as delivered by IChatGui.ChatMessage) turns MacroCode.Hyphen into en-dash
+        // and drops MacroCode.NonBreakingSpace in TextValue; ReadCleanSeString must decode raw bytes
+        // consistently via SeStringNodeText so ChatLogLookup matches static & template rows.
+        var dalamudStaticSeString = Dalamud.Game.Text.SeStringHandling.SeString.Parse(enStaticHyphen);
+        var decodedStatic = ChatLogPanelHandler.ReadCleanSeString(dalamudStaticSeString);
+        Assert.Equal("Cross-world party formed.", decodedStatic);
+        Assert.True(lookup.TryResolveLogMessage(2001u, decodedStatic, out var staticCnFromDalamud));
+        Assert.Equal("已組成跨服-小隊。", staticCnFromDalamud);
+
+        var dalamudTemplateSeString = Dalamud.Game.Text.SeStringHandling.SeString.Parse(new SeStringBuilder()
+            .Append("You obtain a Hi")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("Potion")
+            .BeginMacro(MacroCode.NonBreakingSpace).EndMacro()
+            .Append("from Cid.")
+            .ToArray());
+        var decodedTemplate = ChatLogPanelHandler.ReadCleanSeString(dalamudTemplateSeString);
+        Assert.Equal("You obtain a Hi-Potion from Cid.", decodedTemplate);
+        Assert.True(lookup.TryResolveLogMessage(2002u, decodedTemplate, out var tplCnFromDalamud));
+        Assert.Equal("從Cid獲得了高級-治療藥。", tplCnFromDalamud);
+
+        Assert.True(lookup.TryResolveLogMessage(2002u, "You obtain a Hi-Potion\u00A0from Cid.", out var tplCn));
+        Assert.Equal("從Cid獲得了高級-治療藥。", tplCn);
+
+        // ChatLogLineRewriter: odd count (1) of MacroCode.Hyphen + 1 NonBreakingSpace + 1 SoftHyphen
+        // inside a colored line must NOT fail AreInteriorMacrosBalanced, and multiline Chinese output
+        // inside a macro buffer must encode '\n' as binary MacroCode.NewLine (02 10 01 03).
+        var dict = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Cross-world party formed."] = "已組成跨服-小隊。\n請準備出發。",
+        };
+        bool TryTranslate(string en, out string cn) => dict.TryGetValue(en, out cn!);
+
+        var lineBytes = new SeStringBuilder()
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(57).EndMacro()
+            .Append("[12:34] Cross")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("world")
+            .BeginMacro(MacroCode.NonBreakingSpace).EndMacro()
+            .Append("party")
+            .BeginMacro(MacroCode.SoftHyphen).EndMacro()
+            .Append(" formed.")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro()
+            .ToArray();
+
+        Assert.True(ChatLogLineRewriter.TryRewrite(lineBytes, TryTranslate, out var rewritten));
+        var rewrittenSpan = rewritten.AsSpan(0, rewritten.Length - 1);
+        Assert.True(NativeSeString.TryValidate(rewrittenSpan, out _));
+
+        // Raw ASCII '\n' must NOT appear inside a SeString macro buffer; binary MacroCode.NewLine must be used.
+        Assert.DoesNotContain((byte)'\n', rewrittenSpan.ToArray());
+        var hasSeNewLine = false;
+        var colorCount = 0;
+        foreach (var payload in new ReadOnlySeStringSpan(rewrittenSpan))
+        {
+            if (payload.Type == ReadOnlySePayloadType.Macro)
+            {
+                if (payload.MacroCode == MacroCode.NewLine)
+                    hasSeNewLine = true;
+                else if (payload.MacroCode == MacroCode.ColorType)
+                    colorCount++;
+            }
+        }
+
+        Assert.True(hasSeNewLine);
+        Assert.Equal(2, colorCount);
+        Assert.Equal("[12:34] 已組成跨服-小隊。\n請準備出發。", SeStringNodeText.DecodeSeStringPlainText(rewrittenSpan));
+    }
+
+    [Fact]
+    public void ChatLogPanelHandler_NonTextChatTextNode_FailsOpenWithoutMutatingOrCrashing()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = false };
+        config.ChatLogSettings.Mode = DisplayMode.InGameText;
+
+        var panel = Alloc<AddonChatLogPanel>();
+        panel->AtkUnitBase.IsVisible = true;
+        var fakeNode = AllocTextNodeRaw(ToNullTerminated("[12:00] You have entered a sanctuary."));
+        // Simulate a shifted AddonChatLogPanel struct pointing ChatText at a non-Text node.
+        fakeNode->AtkResNode.Type = NodeType.Image;
+        panel->ChatText = fakeNode;
+
+        var state = new ChatLogPanelBufferState();
+        var cache = new ChatLogTranslationCache();
+        cache.Record("You have entered a sanctuary.", "已進入安全區域。");
+        var setTextCalls = 0;
+
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(
+            panel,
+            state,
+            config,
+            cache,
+            ChatLogLookup.Empty,
+            (_, _) => setTextCalls++));
+        Assert.Equal(0, setTextCalls);
+        Assert.False(state.HasAppliedSwap);
+
+        // Even if state previously held a swap, RestorePanelCore must fail open when Type != NodeType.Text.
+        state.AddonAddress = (nint)panel;
+        state.ChatTextAddress = (nint)fakeNode;
+        state.OriginalEnglishUtf8 = ToNullTerminated("orig");
+        state.HasAppliedSwap = true;
+        Assert.False(ChatLogPanelHandler.RestorePanelCore(panel, state, (_, _) => setTextCalls++));
+        Assert.Equal(0, setTextCalls);
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

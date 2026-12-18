@@ -1,3 +1,4 @@
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Sinophone.Display;
 using Sinophone.NativeUi;
 
@@ -70,6 +71,29 @@ internal static class DutyTextPolicy
             return chineseName;
 
         return $"{chineseName} ({trimmedEnglish})";
+    }
+
+    /// <summary>
+    /// Resolves the active <see cref="ContentsId"/> from <c>AgentContentsFinder</c> without
+    /// assuming <see cref="ContentsType.Regular"/> when the Duty Roulette tab (<c>SelectedTab == 0</c>)
+    /// is active.
+    /// </summary>
+    public static ContentsId ResolveFallbackSelectedDuty(
+        ContentsId agentSelectedDuty,
+        int interfaceSubSelectedDutyId,
+        byte selectedTab)
+    {
+        if (agentSelectedDuty.Id != 0)
+            return agentSelectedDuty;
+
+        if (interfaceSubSelectedDutyId <= 0)
+            return default;
+
+        return new ContentsId
+        {
+            ContentType = selectedTab == 0 ? ContentsType.Roulette : ContentsType.Regular,
+            Id = (uint)interfaceSubSelectedDutyId,
+        };
     }
 
     /// <summary>

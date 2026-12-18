@@ -8,6 +8,8 @@ using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Game.Text.SeStringHandling;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Text.Payloads;
+using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Display;
 using Sinophone.Handlers;
@@ -275,10 +277,10 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         Assert.Equal("84%", ReadNodeText(hpPercentNode));
         Assert.Equal("Akh Morn", ReadNodeText(castBarNode));
 
-        // FitColumnEllipsis enforces Ellipsis + OverflowHidden so HUD names never spill over HP%/castbars.
-        Assert.True((targetNameNode->TextFlags & TextFlags.Ellipsis) != 0);
-        Assert.True((targetNameNode->TextFlags & TextFlags.OverflowHidden) != 0);
-        Assert.True((totNameNode->TextFlags & TextFlags.Ellipsis) != 0);
+        // Persistent TargetInfo nodes MUST NOT force TextFlags.Ellipsis or OverflowHidden so
+        // FFXIV's AtkTextNode::SetText never truncates the next target/player English name in-place.
+        Assert.Equal(TextFlags.None, targetNameNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+        Assert.Equal(TextFlags.None, totNameNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
 
         // Steady PreDraw SyncForDraw does ZERO SetText and ZERO ResizeNode calls.
         var setCallsBefore = _setTextCalls;
@@ -428,15 +430,125 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         // Invisible row is skipped.
         Assert.Equal("Spriggan C", ReadNodeText(hiddenRowName));
 
-        // Enemy list enforces FitColumnEllipsis so names never overflow the fixed column.
-        Assert.True((row0Name->TextFlags & TextFlags.Ellipsis) != 0);
-        Assert.True((row0Name->TextFlags & TextFlags.OverflowHidden) != 0);
+        // Enemy list uses PreserveLayout + C# TextFitter (never forces TextFlags.Ellipsis on persistent rows).
+        Assert.Equal(TextFlags.None, row0Name->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
 
         // Clean restore on hide/disable.
         swapper.ClearAddon(TargetHudTextPolicy.EnemyListAddon, &addon->AtkUnitBase);
         Assert.Equal("Spriggan A", ReadNodeText(row0Name));
         Assert.Equal("Spriggan B", ReadNodeText(row1Name));
         Assert.Equal("Lv. 50 Puk", ReadNodeText(row2Name));
+    }
+
+    [Fact]
+    public void TargetHud_PreservesSuffixUnderNarrowTruncation_DecodesSeStringMacros_AndDetectsLateRows()
+    {
+        var swapper = CreateSwapper();
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 420;
+        addon->RootNode = root;
+
+        // 1. Narrow enemy-list row (width 96 >= 80): TextFitter trims the name head while reserving
+        //    trailing duplicate-enemy letter " A", and NEVER sets TextFlags.Ellipsis.
+        var narrowEnemyNode = AllocTextNode(
+            "Extremely Long Boss Name A",
+            width: 96,
+            height: 20,
+            parent: root,
+            flags: TextFlags.Edge);
+
+        // 2. AutoAdjustNodeSize target header uses GrowSingleLine (also never forces Ellipsis).
+        var autoHeaderNode = AllocTextNode(
+            "Omega-M",
+            width: 60,
+            height: 22,
+            parent: root,
+            flags: TextFlags.AutoAdjustNodeSize | TextFlags.Edge);
+
+        // 3. Binary SeString Hyphen (02 1F 01 03) + outer ColorType macro envelope.
+        byte[] colorPrefix = [0x02, (byte)MacroCode.ColorType, 0x03, 0xF4, 0x01, 0x03];
+        byte[] colorSuffix = [0x02, (byte)MacroCode.ColorType, 0x01, 0x03];
+        byte[] hyphenMacro = [0x02, (byte)MacroCode.Hyphen, 0x01, 0x03];
+        byte[] nbspMacro = [0x02, (byte)MacroCode.NonBreakingSpace, 0x01, 0x03];
+        var seHyphenBytes = colorPrefix
+            .Concat(Encoding.UTF8.GetBytes("Lv. 90 Omega"))
+            .Concat(hyphenMacro)
+            .Concat(Encoding.UTF8.GetBytes("M B"))
+            .Concat(colorSuffix)
+            .Append((byte)0)
+            .ToArray();
+        WriteRawNodeText(autoHeaderNode, seHyphenBytes);
+
+        var nbspNode = AllocTextNode("Old Sharlayan", width: 220, height: 20, parent: root);
+        WriteRawNodeText(
+            nbspNode,
+            Encoding.UTF8.GetBytes("Old")
+                .Concat(nbspMacro)
+                .Concat(Encoding.UTF8.GetBytes("Guard"))
+                .Append((byte)0)
+                .ToArray());
+
+        // 4. Initially hidden late-populated row (simulating late ToT / Enemy[1]).
+        var lateRowNode = AllocTextNode("Spriggan C", width: 180, height: 20, parent: root, visible: false);
+
+        root->ChildNode = (AtkResNode*)narrowEnemyNode;
+        narrowEnemyNode->AtkResNode.NextSiblingNode = (AtkResNode*)autoHeaderNode;
+        autoHeaderNode->AtkResNode.NextSiblingNode = (AtkResNode*)nbspNode;
+        nbspNode->AtkResNode.NextSiblingNode = (AtkResNode*)lateRowNode;
+
+        // Verify IGameObject.Name with binary SeHyphenPayload decodes to ASCII '-' for matching.
+        var hyphenNpc = CreateBattleNpcWithSeString(
+            baseId: 10,
+            nameId: 42,
+            SeString.Parse([.. Encoding.UTF8.GetBytes("Omega"), 0x02, (byte)MacroCode.Hyphen, 0x01, 0x03, .. Encoding.UTF8.GetBytes("M")]));
+        var entity = TargetHudEntity.FromGameObject(hyphenNpc);
+        Assert.NotNull(entity);
+        Assert.Equal("Omega-M", entity.Value.EnglishName);
+
+        ReadOnlySpan<ResolvedHudCandidate> candidates =
+        [
+            new("Extremely Long Boss Name", "非常長的頭目名稱測試", ShowEnglish: true),
+            new("Omega-M", "歐米茄M", ShowEnglish: false),
+            new("Old Guard", "老衛兵", ShowEnglish: false),
+            new("Spriggan", "魔石精", ShowEnglish: false),
+        ];
+
+        Assert.True(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.TargetInfoAddon,
+            addon,
+            candidates));
+
+        // Narrow row preserved trailing " A" suffix and never forced Ellipsis.
+        var narrowResult = ReadNodeText(narrowEnemyNode);
+        Assert.EndsWith(" A", narrowResult, StringComparison.Ordinal);
+        Assert.Contains("非常", narrowResult, StringComparison.Ordinal);
+        Assert.Equal(TextFlags.None, narrowEnemyNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+
+        // Binary SeString Hyphen matched and preserved outer ColorType macros verbatim.
+        var headerBytes = autoHeaderNode->NodeText.AsSpan();
+        Assert.True(headerBytes[..colorPrefix.Length].SequenceEqual(colorPrefix));
+        Assert.True(headerBytes[^colorSuffix.Length..].SequenceEqual(colorSuffix));
+        Assert.Equal("Lv. 90 歐米茄M B", SeStringNodeText.ReadNodePlainText(autoHeaderNode));
+        Assert.Equal(TextFlags.None, autoHeaderNode->TextFlags & TextFlags.Ellipsis);
+
+        // Binary NonBreakingSpace matched cleanly.
+        Assert.Equal("老衛兵", ReadNodeText(nbspNode));
+
+        // Late-populated row starts hidden (skipped); when it becomes visible, fingerprint changes!
+        Assert.Equal("Spriggan C", ReadNodeText(lateRowNode));
+        var fpBefore = swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false);
+        lateRowNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        var fpAfter = swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false);
+        Assert.NotEqual(fpBefore, fpAfter);
+
+        Assert.True(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.TargetInfoAddon,
+            addon,
+            candidates));
+        Assert.Equal("魔石精 C", ReadNodeText(lateRowNode));
     }
 
     private AtkComponentNode* AllocComponentRow(
@@ -611,13 +723,16 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
     }
 
     private static IBattleNpc CreateBattleNpc(uint baseId, uint nameId, string name)
+        => CreateBattleNpcWithSeString(baseId, nameId, new SeStringBuilder().AddText(name).Build());
+
+    private static IBattleNpc CreateBattleNpcWithSeString(uint baseId, uint nameId, SeString name)
     {
         var proxy = DispatchProxy.Create<IBattleNpc, TargetGameObjectProxy>();
         var handler = (TargetGameObjectProxy)(object)proxy;
         handler.ObjectKind = ObjectKind.BattleNpc;
         handler.BaseId = baseId;
         handler.NameId = nameId;
-        handler.Name = new SeStringBuilder().AddText(name).Build();
+        handler.Name = name;
         return proxy;
     }
 

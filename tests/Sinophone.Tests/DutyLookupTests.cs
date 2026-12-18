@@ -1,3 +1,4 @@
+using System.Text;
 using Sinophone.Data;
 using Sinophone.Native;
 using Sinophone.NativeUi;
@@ -272,5 +273,37 @@ public class DutyLookupTests
         Assert.Equal(0, lookup.DutyCount);
         Assert.False(lookup.TryResolveDutyNameById(1u, out _));
         Assert.False(lookup.TryResolveDutyNameById(2u, out _));
+    }
+
+    [Fact]
+    public void ExtractCleanTextAndNormalizeKey_MapSeStringHyphenAndNonBreakingSpace()
+    {
+        byte[] rawCn =
+        [
+            .. Encoding.UTF8.GetBytes("托托"),
+            0x02, 0x1F, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("拉克"),
+            0x02, 0x1D, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("千獄"),
+        ];
+
+        Assert.Equal("托托-拉克 千獄", DutyLookup.ExtractCleanText(rawCn));
+        Assert.Equal("The Thousand Maws of Toto-Rak", DutyLookup.NormalizeKey("The\u00A0Thousand\u00A0Maws of Toto-Rak"));
+    }
+
+    [Fact]
+    public void TryGetEnglishDescriptions_ExposesNormalizedEnglishForStaleSelectionVerification()
+    {
+        var lookup = DutyLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: null,
+            englishConditionDescs: [(4u, "A sea cave\u00A0off the coast.")],
+            englishRoulettes: [(1u, "Duty Roulette: Leveling", "Duty Roulette", "Join a randomly\u00A0selected dungeon.", "Dungeons")]);
+
+        Assert.True(lookup.TryGetEnglishDutyDescription(4u, out var dutyDesc));
+        Assert.Equal("A sea cave off the coast.", dutyDesc);
+        Assert.True(lookup.TryGetEnglishRouletteDescription(1u, out var rouletteDesc));
+        Assert.Equal("Join a randomly selected dungeon.", rouletteDesc);
     }
 }

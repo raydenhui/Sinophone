@@ -1,7 +1,11 @@
+using System.Text;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.Types;
+using Lumina.Text.Payloads;
+using Lumina.Text.ReadOnly;
 using Sinophone.Diagnostics;
 using Sinophone.Display;
+using Sinophone.Native;
 using Sinophone.NativeUi;
 
 namespace Sinophone.Handlers;
@@ -18,7 +22,7 @@ internal readonly record struct TargetHudEntity(
         if (gameObject is null || !TargetHudTextPolicy.IsSupportedKind(gameObject.ObjectKind))
             return null;
 
-        var englishName = gameObject.Name.TextValue;
+        var englishName = NamePlateNameWriter.ReadCleanSeString(gameObject.Name);
         if (string.IsNullOrWhiteSpace(englishName))
             return null;
 
@@ -150,7 +154,7 @@ internal static class TargetHudTextPolicy
         if (!IsSurfaceInGameText(configuration, surface))
             return false;
 
-        var englishName = gameObject.Name.TextValue;
+        var englishName = NamePlateNameWriter.ReadCleanSeString(gameObject.Name);
         if (string.IsNullOrWhiteSpace(englishName))
             return false;
 
@@ -272,11 +276,153 @@ internal static class TargetHudTextPolicy
         out string translated)
     {
         translated = string.Empty;
+        if (!TryMatchBestCandidate(nodeText, candidates, out var prefix, out var formatted, out var suffix))
+            return false;
+
+        translated = string.Concat(prefix, formatted, suffix);
+        return true;
+    }
+
+    /// <summary>
+    /// Translates raw SeString bytes from a target, focus-target, or enemy-list HUD text node
+    /// while decoding binary <see cref="MacroCode.Hyphen"/> and
+    /// <see cref="MacroCode.NonBreakingSpace"/> payloads, preserving outer SeString color/icon
+    /// macro envelopes, and reserving column width for trailing duplicate-enemy letters
+    /// (<c>" A"</c>..<c>" Z"</c>).
+    /// </summary>
+    public static bool TryTranslateSeString(
+        ReadOnlySpan<byte> rawBytes,
+        ReadOnlySpan<ResolvedHudCandidate> candidates,
+        Func<string, string, bool, string>? fitHeadWithSuffix,
+        out string displayKey,
+        out byte[] translatedUtf8)
+    {
+        displayKey = string.Empty;
+        translatedUtf8 = [];
+        if (rawBytes.IsEmpty || candidates.IsEmpty)
+            return false;
+
+        if (!SeStringNodeText.HasSeStringMacros(rawBytes) || !NativeSeString.TryValidate(rawBytes, out _))
+        {
+            var plainText = SeStringNodeText.DecodeSeStringPlainText(rawBytes);
+            if (!TryMatchBestCandidate(plainText, candidates, out var prefix, out var formatted, out var suffix))
+                return false;
+
+            var head = prefix.Length == 0 ? formatted : string.Concat(prefix, formatted);
+            var hasPua = ContainsPrivateUseGlyph(prefix) || ContainsPrivateUseGlyph(suffix);
+            var finalText = fitHeadWithSuffix is not null
+                ? fitHeadWithSuffix(head, suffix, hasPua)
+                : suffix.Length == 0
+                    ? head
+                    : string.Concat(head, suffix);
+            if (string.IsNullOrEmpty(finalText))
+                return false;
+
+            var output = DrawNodeSwapper.ToNullTerminatedUtf8(finalText);
+            if (output.AsSpan(0, output.Length - 1).SequenceEqual(rawBytes))
+                return false;
+
+            displayKey = finalText;
+            translatedUtf8 = output;
+            return true;
+        }
+
+        var seString = new ReadOnlySeStringSpan(rawBytes);
+        var plainBuilder = new StringBuilder(rawBytes.Length);
+        var hasDecorIcon = false;
+        var hasInteriorIcon = false;
+        var seenIconAfterText = false;
+        var firstTextIndex = -1;
+        var lastTextIndex = -1;
+        var payloadCount = 0;
+
+        foreach (var payload in seString)
+        {
+            var currentIndex = payloadCount++;
+            if (payload.Type == ReadOnlySePayloadType.Macro)
+            {
+                switch (payload.MacroCode)
+                {
+                    case MacroCode.NewLine:
+                        return false;
+                    case MacroCode.Hyphen:
+                        plainBuilder.Append('-');
+                        break;
+                    case MacroCode.NonBreakingSpace:
+                        plainBuilder.Append(' ');
+                        break;
+                    case MacroCode.SoftHyphen:
+                        break;
+                    case MacroCode.Icon:
+                    case MacroCode.Icon2:
+                        hasDecorIcon = true;
+                        if (firstTextIndex >= 0)
+                            seenIconAfterText = true;
+                        break;
+                }
+
+                continue;
+            }
+
+            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
+            {
+                if (firstTextIndex < 0)
+                    firstTextIndex = currentIndex;
+                else if (seenIconAfterText)
+                    hasInteriorIcon = true;
+
+                lastTextIndex = currentIndex;
+                var segment = Encoding.UTF8.GetString(payload.Body);
+                if (segment.IndexOfAny(['\r', '\n']) >= 0)
+                    return false;
+
+                plainBuilder.Append(segment.Contains('\u00A0') ? segment.Replace('\u00A0', ' ') : segment);
+            }
+        }
+
+        if (firstTextIndex < 0 || hasInteriorIcon)
+            return false;
+
+        var decodedText = plainBuilder.ToString();
+        if (!TryMatchBestCandidate(decodedText, candidates, out var sePrefix, out var seFormatted, out var seSuffix))
+            return false;
+
+        var seHead = sePrefix.Length == 0 ? seFormatted : string.Concat(sePrefix, seFormatted);
+        var seHasDecor = hasDecorIcon || ContainsPrivateUseGlyph(sePrefix) || ContainsPrivateUseGlyph(seSuffix);
+        var seFinalText = fitHeadWithSuffix is not null
+            ? fitHeadWithSuffix(seHead, seSuffix, seHasDecor)
+            : seSuffix.Length == 0
+                ? seHead
+                : string.Concat(seHead, seSuffix);
+        if (string.IsNullOrEmpty(seFinalText))
+            return false;
+
+        var seOutput = BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, seFinalText);
+        if (seOutput.AsSpan(0, seOutput.Length - 1).SequenceEqual(rawBytes))
+            return false;
+
+        displayKey = seFinalText;
+        translatedUtf8 = seOutput;
+        return true;
+    }
+
+    private static bool TryMatchBestCandidate(
+        string nodeText,
+        ReadOnlySpan<ResolvedHudCandidate> candidates,
+        out string bestPrefix,
+        out string bestFormatted,
+        out string bestSuffix)
+    {
+        bestPrefix = string.Empty;
+        bestFormatted = string.Empty;
+        bestSuffix = string.Empty;
         if (candidates.IsEmpty || string.IsNullOrWhiteSpace(nodeText))
             return false;
 
         var hasFallback = false;
-        var fallbackTranslated = string.Empty;
+        var fallbackPrefix = string.Empty;
+        var fallbackFormatted = string.Empty;
+        var fallbackSuffix = string.Empty;
 
         for (var i = 0; i < candidates.Length; i++)
         {
@@ -299,22 +445,102 @@ internal static class TargetHudTextPolicy
             // Exact match (no trailing enemy-letter suffix) wins immediately.
             if (suffix.Trim().Length == 0)
             {
-                translated = built;
+                bestPrefix = prefix;
+                bestFormatted = formatted;
+                bestSuffix = suffix;
                 return true;
             }
 
             if (!hasFallback)
             {
                 hasFallback = true;
-                fallbackTranslated = built;
+                fallbackPrefix = prefix;
+                fallbackFormatted = formatted;
+                fallbackSuffix = suffix;
             }
         }
 
         if (!hasFallback)
             return false;
 
-        translated = fallbackTranslated;
+        bestPrefix = fallbackPrefix;
+        bestFormatted = fallbackFormatted;
+        bestSuffix = fallbackSuffix;
         return true;
+    }
+
+    private static byte[] BuildWholeSeStringOutput(
+        ReadOnlySeStringSpan seString,
+        int firstTextIndex,
+        int lastTextIndex,
+        string translated)
+    {
+        var skippedItalicCount = 0;
+        var index = 0;
+        var outputByteCount = Encoding.UTF8.GetByteCount(translated);
+        foreach (var payload in seString)
+        {
+            if (index >= firstTextIndex && index <= lastTextIndex)
+            {
+                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
+                    skippedItalicCount++;
+            }
+            else if (index > lastTextIndex
+                     && skippedItalicCount > 0
+                     && payload.Type == ReadOnlySePayloadType.Macro
+                     && payload.MacroCode == MacroCode.Italic)
+            {
+                skippedItalicCount--;
+            }
+            else
+            {
+                outputByteCount += payload.EnvelopeByteLength;
+            }
+
+            index++;
+        }
+
+        var output = new byte[outputByteCount + 1];
+        var cursor = 0;
+        var remainingSkippedItalics = 0;
+        index = 0;
+        foreach (var payload in seString)
+        {
+            if (index == firstTextIndex)
+                cursor += Encoding.UTF8.GetBytes(translated, output.AsSpan(cursor));
+
+            if (index >= firstTextIndex && index <= lastTextIndex)
+            {
+                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
+                    remainingSkippedItalics++;
+            }
+            else if (index > lastTextIndex
+                     && remainingSkippedItalics > 0
+                     && payload.Type == ReadOnlySePayloadType.Macro
+                     && payload.MacroCode == MacroCode.Italic)
+            {
+                remainingSkippedItalics--;
+            }
+            else
+            {
+                cursor += payload.WriteEnvelopeTo(output.AsSpan(cursor));
+            }
+
+            index++;
+        }
+
+        return output;
+    }
+
+    private static bool ContainsPrivateUseGlyph(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (IsPrivateUseGlyph(text[i]))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool IsAllowedHudPrefix(ReadOnlySpan<char> prefix)

@@ -103,6 +103,20 @@ public sealed class NamePlateNameWriter
     }
 
     /// <summary>
+    /// Decodes a Dalamud <see cref="SeString"/> via <see cref="SeStringNodeText"/> so binary
+    /// <c>Hyphen</c> (<c>02 1F 01 03</c>) maps to ASCII <c>'-'</c> and <c>NonBreakingSpace</c>
+    /// (<c>02 1D 01 03</c>) maps to <c>' '</c> instead of <see cref="SeString.TextValue"/>'s
+    /// en-dash and dropped space.
+    /// </summary>
+    internal static string ReadCleanSeString(SeString? value)
+    {
+        if (value is null || value.Payloads.Count == 0)
+            return string.Empty;
+
+        return SeStringNodeText.DecodeSeStringPlainText(value.Encode());
+    }
+
+    /// <summary>
     /// Builds the text written into the nameplate. A plate holds one line, so the English
     /// name follows the Chinese name in brackets when it is shown.
     /// </summary>
@@ -111,7 +125,11 @@ public sealed class NamePlateNameWriter
         if (!showEnglish || string.IsNullOrWhiteSpace(englishName))
             return chineseName;
 
-        return $"{chineseName} ({englishName})";
+        var trimmedEnglish = englishName.Trim();
+        if (string.Equals(chineseName, trimmedEnglish, StringComparison.Ordinal))
+            return chineseName;
+
+        return $"{chineseName} ({trimmedEnglish})";
     }
 
     /// <summary>
@@ -174,7 +192,7 @@ public sealed class NamePlateNameWriter
                 _ => nameplateShowEnglish,
             };
 
-            var englishName = handler.Name.TextValue;
+            var englishName = ReadCleanSeString(handler.Name);
             if (englishName.Length > 0)
             {
                 var (sheet, rowId) = IdentifyNameSource(handler.GameObject);
@@ -190,7 +208,7 @@ public sealed class NamePlateNameWriter
             if (surface is TranslationSurface.Interactables or TranslationSurface.MinionsAndPets || store is null)
                 continue;
 
-            var englishTitle = handler.Title.TextValue;
+            var englishTitle = ReadCleanSeString(handler.Title);
             if (englishTitle.Length > 0 && store.TryGetName(englishTitle, out var chineseTitle))
             {
                 var titleText = FormatNamePlateText(chineseTitle, englishTitle, showEnglish);

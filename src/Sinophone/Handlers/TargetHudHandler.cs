@@ -18,14 +18,17 @@ namespace Sinophone.Handlers;
 /// NPC and interactable names by live <see cref="IGameObject"/> identity (<c>BNpcName</c> via
 /// <see cref="ICharacter.NameId"/>, <c>ENpcResident</c> and <c>EObjName</c> via
 /// <see cref="IGameObject.BaseId"/>) and swaps only the HUD <c>AtkTextNode</c> text on persistent
-/// <c>PreDraw</c> using <see cref="NodeFitMode.FitColumnEllipsis"/> so translated names never
-/// overlap HP percentages, icons, or castbars.
+/// <c>PreDraw</c> using <see cref="NodeFitMode.PreserveLayout"/> / <see cref="NodeFitMode.GrowSingleLine"/>
+/// with <see cref="TextFitter"/> trimming so reused HUD nodes never carry forced
+/// <c>TextFlags.Ellipsis</c> across target switches.
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class TargetHudHandler : IDisposable
 {
     private const ulong FnvOffsetBasis = 14695981039346656037UL;
     private const ulong FnvPrime = 1099511628211UL;
+    private const int MinFitColumnWidth = 80;
+    private const long FingerprintIntervalMs = 150;
 
     private static readonly string[] AddonNames =
     [
@@ -54,6 +57,16 @@ public sealed unsafe class TargetHudHandler : IDisposable
     private ulong _targetOfTargetSignature;
     private ulong _focusTargetSignature;
     private ulong _enemyListSignature;
+    private ulong _targetInfoFingerprint;
+    private ulong _mainTargetFingerprint;
+    private ulong _targetOfTargetFingerprint;
+    private ulong _focusTargetFingerprint;
+    private ulong _enemyListFingerprint;
+    private long _targetInfoFingerprintTickMs;
+    private long _mainTargetFingerprintTickMs;
+    private long _targetOfTargetFingerprintTickMs;
+    private long _focusTargetFingerprintTickMs;
+    private long _enemyListFingerprintTickMs;
     private bool _disposed;
 
     public TargetHudHandler(
@@ -181,11 +194,22 @@ public sealed unsafe class TargetHudHandler : IDisposable
         if (liveAddon is null || !liveAddon->IsVisible)
             return;
 
-        var signature = ComputeAddonSignature(addonName, liveAddon, out var hasEligibleCandidate);
+        var signature = ComputeAddonSignature(addonName, out var hasEligibleCandidate);
         if (signature != GetAddonSignature(addonName))
         {
             SetAddonSignature(addonName, signature);
             _swapper.MarkDirty(addonName);
+        }
+        else if (!_swapper.IsDirty(addonName))
+        {
+            var now = Environment.TickCount64;
+            if (now - GetLastFingerprintTickMs(addonName) >= FingerprintIntervalMs)
+            {
+                SetLastFingerprintTickMs(addonName, now);
+                var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: false);
+                if (fp != GetAddonFingerprint(addonName))
+                    _swapper.MarkDirty(addonName);
+            }
         }
 
         var changedByGame = _swapper.SyncForDraw(addonName, liveAddon);
@@ -209,9 +233,9 @@ public sealed unsafe class TargetHudHandler : IDisposable
             return;
 
         _candidateScratch.Clear();
-        CollectCandidatesForAddon(addonName, addon, store, lookup, _candidateScratch);
+        CollectCandidatesForAddon(addonName, store, lookup, _candidateScratch);
 
-        var signature = ComputeAddonSignature(addonName, addon, out _);
+        var signature = ComputeAddonSignature(addonName, out _);
         SetAddonSignature(addonName, signature);
 
         TranslateHudAddonCore(
@@ -221,9 +245,11 @@ public sealed unsafe class TargetHudHandler : IDisposable
             CollectionsMarshal.AsSpan(_candidateScratch));
 
         // Always clear Dirty after a scan so steady frames and player/non-matching targets do
-        // zero rescans; eligible targets with late node population still retry via
-        // ShouldRetryEmptyScan(addonName, 100).
+        // zero rescans; late-populated ToT or EnemyList rows still trigger via the 150ms visible
+        // text fingerprint or ShouldRetryEmptyScan(addonName, 100).
         _swapper.MarkScanned(addonName, clearDirty: true);
+        SetAddonFingerprint(addonName, _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false));
+        SetLastFingerprintTickMs(addonName, Environment.TickCount64);
     }
 
     internal static bool TranslateHudAddonCore(
@@ -242,6 +268,9 @@ public sealed unsafe class TargetHudHandler : IDisposable
         if (candidates.IsEmpty)
             return false;
 
+        var allowAutoGrow = !string.Equals(addonName, TargetHudTextPolicy.EnemyListAddon, StringComparison.Ordinal)
+                            && !string.Equals(addonName, TargetHudTextPolicy.TargetInfoTargetOfTargetAddon, StringComparison.Ordinal);
+
         var swappedAny = false;
         foreach (var address in nodes)
         {
@@ -249,15 +278,56 @@ public sealed unsafe class TargetHudHandler : IDisposable
             if (!IsNodeVisible(node))
                 continue;
 
-            var text = node->NodeText.ToString();
-            if (string.IsNullOrWhiteSpace(text))
+            var rawSpan = node->NodeText.AsSpan();
+            if (rawSpan.IsEmpty)
                 continue;
 
-            if (!TargetHudTextPolicy.TryTranslateHudNodeText(text, candidates, out var translated))
-                continue;
+            var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
+            Func<string, string, bool, string>? fitHeadWithSuffix = null;
+            if (maxWidth >= MinFitColumnWidth)
+            {
+                fitHeadWithSuffix = (head, suffix, hasDecorIcon) =>
+                {
+                    var totalBudget = hasDecorIcon ? Math.Max(32, maxWidth - 22) : maxWidth;
+                    if (suffix.Length == 0)
+                    {
+                        return TextFitter.TruncateToFit(
+                            head,
+                            totalBudget,
+                            candidate => swapper.MeasureText(node, candidate).Width);
+                    }
 
-            swapper.SwapText(addonName, node, translated, NodeFitMode.FitColumnEllipsis);
-            swappedAny = true;
+                    // Always reserve width for trailing duplicate-enemy letters (" A".." Z") so
+                    // truncation never clips the enemy marker badge.
+                    var suffixWidth = swapper.MeasureText(node, suffix).Width;
+                    var headBudget = Math.Max(24, totalBudget - suffixWidth);
+                    var fittedHead = TextFitter.TruncateToFit(
+                        head,
+                        headBudget,
+                        candidate => swapper.MeasureText(node, candidate).Width);
+                    return string.Concat(fittedHead, suffix);
+                };
+            }
+
+            if (!TargetHudTextPolicy.TryTranslateSeString(
+                    rawSpan,
+                    candidates,
+                    fitHeadWithSuffix,
+                    out var displayKey,
+                    out var translatedBytes))
+            {
+                continue;
+            }
+
+            // Never force TextFlags.Ellipsis onto persistent reused HUD nodes: FFXIV's
+            // AtkTextNode::SetText truncates new target/player English names in-place when
+            // Ellipsis is left set across target switches.
+            var fitMode = allowAutoGrow && (node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0
+                ? NodeFitMode.GrowSingleLine
+                : NodeFitMode.PreserveLayout;
+
+            if (swapper.SwapUtf8(addonName, node, displayKey, translatedBytes, fitMode))
+                swappedAny = true;
         }
 
         return swappedAny;
@@ -265,7 +335,6 @@ public sealed unsafe class TargetHudHandler : IDisposable
 
     private void CollectCandidatesForAddon(
         string addonName,
-        AtkUnitBase* addon,
         TranslationStore? store,
         NativeSurfaceLookup? lookup,
         List<ResolvedHudCandidate> destination)
@@ -302,12 +371,11 @@ public sealed unsafe class TargetHudHandler : IDisposable
 
         if (string.Equals(addonName, TargetHudTextPolicy.EnemyListAddon, StringComparison.Ordinal))
         {
-            CollectEnemyListCandidates((AddonEnemyList*)addon, store, lookup, destination);
+            CollectEnemyListCandidates(store, lookup, destination);
         }
     }
 
     private void CollectEnemyListCandidates(
-        AddonEnemyList* addon,
         TranslationStore? store,
         NativeSurfaceLookup? lookup,
         List<ResolvedHudCandidate> destination)
@@ -318,7 +386,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
 
         var enemies = numberArray->Enemies;
         var count = Math.Clamp(
-            Math.Max(numberArray->EnemyCount, addon is not null ? addon->EnemyCount : 0),
+            numberArray->EnemyCount,
             0,
             Math.Min(enemies.Length, AddonEnemyList.MaxEnemyCount));
 
@@ -342,7 +410,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
         if (gameObject is null || !TargetHudTextPolicy.IsEntityEnabled(_configuration, gameObject.ObjectKind))
             return;
 
-        var englishName = gameObject.Name.TextValue;
+        var englishName = NamePlateNameWriter.ReadCleanSeString(gameObject.Name);
         if (string.IsNullOrWhiteSpace(englishName))
             return;
 
@@ -388,7 +456,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
         return _objectTable.SearchByEntityId(totEntityId);
     }
 
-    private ulong ComputeAddonSignature(string addonName, AtkUnitBase* liveAddon, out bool hasEligibleCandidate)
+    private ulong ComputeAddonSignature(string addonName, out bool hasEligibleCandidate)
     {
         hasEligibleCandidate = false;
         var hash = FnvOffsetBasis;
@@ -437,17 +505,13 @@ public sealed unsafe class TargetHudHandler : IDisposable
 
         if (string.Equals(addonName, TargetHudTextPolicy.EnemyListAddon, StringComparison.Ordinal))
         {
-            var enemyAddon = (AddonEnemyList*)liveAddon;
-            var addonCount = enemyAddon is not null ? enemyAddon->EnemyCount : (byte)0;
-            hash = MixUInt(hash, addonCount);
-
             var numberArray = EnemyListNumberArray.Instance();
             if (numberArray is null)
                 return hash;
 
             var enemies = numberArray->Enemies;
             var count = Math.Clamp(
-                Math.Max(numberArray->EnemyCount, addonCount),
+                numberArray->EnemyCount,
                 0,
                 Math.Min(enemies.Length, AddonEnemyList.MaxEnemyCount));
             hash = MixUInt(hash, (uint)count);
@@ -456,7 +520,12 @@ public sealed unsafe class TargetHudHandler : IDisposable
             {
                 var entityId = unchecked((uint)enemies[i].EntityId);
                 hash = MixUInt(hash, entityId);
-                if (entityId is not 0 and not TargetHudTextPolicy.InvalidEntityId)
+                if (entityId is 0 or TargetHudTextPolicy.InvalidEntityId)
+                    continue;
+
+                var gameObject = _objectTable.SearchByEntityId(entityId);
+                hash = HashGameObjectIdentity(hash, gameObject);
+                if (gameObject is null || TargetHudTextPolicy.IsEntityEnabled(_configuration, gameObject.ObjectKind))
                     hasEligibleCandidate = true;
             }
 
@@ -513,8 +582,62 @@ public sealed unsafe class TargetHudHandler : IDisposable
             _enemyListSignature = value;
     }
 
+    private ulong GetAddonFingerprint(string addonName)
+        => addonName switch
+        {
+            TargetHudTextPolicy.TargetInfoAddon => _targetInfoFingerprint,
+            TargetHudTextPolicy.TargetInfoMainTargetAddon => _mainTargetFingerprint,
+            TargetHudTextPolicy.TargetInfoTargetOfTargetAddon => _targetOfTargetFingerprint,
+            TargetHudTextPolicy.FocusTargetInfoAddon => _focusTargetFingerprint,
+            TargetHudTextPolicy.EnemyListAddon => _enemyListFingerprint,
+            _ => 0UL,
+        };
+
+    private void SetAddonFingerprint(string addonName, ulong value)
+    {
+        if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoAddon, StringComparison.Ordinal))
+            _targetInfoFingerprint = value;
+        else if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoMainTargetAddon, StringComparison.Ordinal))
+            _mainTargetFingerprint = value;
+        else if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoTargetOfTargetAddon, StringComparison.Ordinal))
+            _targetOfTargetFingerprint = value;
+        else if (string.Equals(addonName, TargetHudTextPolicy.FocusTargetInfoAddon, StringComparison.Ordinal))
+            _focusTargetFingerprint = value;
+        else if (string.Equals(addonName, TargetHudTextPolicy.EnemyListAddon, StringComparison.Ordinal))
+            _enemyListFingerprint = value;
+    }
+
+    private long GetLastFingerprintTickMs(string addonName)
+        => addonName switch
+        {
+            TargetHudTextPolicy.TargetInfoAddon => _targetInfoFingerprintTickMs,
+            TargetHudTextPolicy.TargetInfoMainTargetAddon => _mainTargetFingerprintTickMs,
+            TargetHudTextPolicy.TargetInfoTargetOfTargetAddon => _targetOfTargetFingerprintTickMs,
+            TargetHudTextPolicy.FocusTargetInfoAddon => _focusTargetFingerprintTickMs,
+            TargetHudTextPolicy.EnemyListAddon => _enemyListFingerprintTickMs,
+            _ => 0L,
+        };
+
+    private void SetLastFingerprintTickMs(string addonName, long value)
+    {
+        if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoAddon, StringComparison.Ordinal))
+            _targetInfoFingerprintTickMs = value;
+        else if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoMainTargetAddon, StringComparison.Ordinal))
+            _mainTargetFingerprintTickMs = value;
+        else if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoTargetOfTargetAddon, StringComparison.Ordinal))
+            _targetOfTargetFingerprintTickMs = value;
+        else if (string.Equals(addonName, TargetHudTextPolicy.FocusTargetInfoAddon, StringComparison.Ordinal))
+            _focusTargetFingerprintTickMs = value;
+        else if (string.Equals(addonName, TargetHudTextPolicy.EnemyListAddon, StringComparison.Ordinal))
+            _enemyListFingerprintTickMs = value;
+    }
+
     private void ResetAddonSignature(string addonName)
-        => SetAddonSignature(addonName, 0UL);
+    {
+        SetAddonSignature(addonName, 0UL);
+        SetAddonFingerprint(addonName, 0UL);
+        SetLastFingerprintTickMs(addonName, 0L);
+    }
 
     private void ResetAllSignatures()
     {
@@ -523,6 +646,16 @@ public sealed unsafe class TargetHudHandler : IDisposable
         _targetOfTargetSignature = 0;
         _focusTargetSignature = 0;
         _enemyListSignature = 0;
+        _targetInfoFingerprint = 0;
+        _mainTargetFingerprint = 0;
+        _targetOfTargetFingerprint = 0;
+        _focusTargetFingerprint = 0;
+        _enemyListFingerprint = 0;
+        _targetInfoFingerprintTickMs = 0;
+        _mainTargetFingerprintTickMs = 0;
+        _targetOfTargetFingerprintTickMs = 0;
+        _focusTargetFingerprintTickMs = 0;
+        _enemyListFingerprintTickMs = 0;
     }
 
     private static bool IsNodeVisible(AtkTextNode* node)
