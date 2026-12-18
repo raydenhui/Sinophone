@@ -349,7 +349,9 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             out var weatherOut,
             out var weatherMulti));
         Assert.True(weatherMulti);
-        Assert.Equal("碧空\n( 12.3 , 14.5 )", Encoding.UTF8.GetString(weatherOut, 0, weatherOut.Length - 1));
+        var weatherSpan = weatherOut.AsSpan(0, weatherOut.Length - 1);
+        Assert.True(weatherSpan.IndexOf(new byte[] { 0x02, (byte)MacroCode.NewLine, 0x01, 0x03 }) >= 0);
+        Assert.Equal("碧空\n( 12.3 , 14.5 )", SeStringNodeText.DecodeSeStringPlainText(weatherSpan));
 
         // Weather/gathering labels do NOT translate when includeTooltipCategories is false (e.g. _DTR / Teleport).
         Assert.False(MapTextPolicy.TryTranslateSeString(
@@ -437,7 +439,36 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         list->AtkComponentList.ItemRendererList = rendererItems;
         list->AtkComponentList.ListLength = 2;
         list->AtkComponentList.AllocatedItemRendererListLength = 2;
-        addon->List = list;
+
+        // Also wire a secondary List (List2) and ComponentMap via UldManager.NodeList + ComponentType,
+        // and put bogus pointers in AddonTeleportTown fields to prove PlaceNameHandler never casts AddonTeleportTown*.
+        var list2Node = AllocTextNode("Limsa Lominsa Upper Decks", width: 220, height: 22, parent: root);
+        var list2 = Alloc<AtkComponentList>();
+        var list2Items = AllocArray<AtkComponentList.ListItem>(1);
+        var list2Renderer = Alloc<AtkComponentListItemRenderer>();
+        list2Renderer->ButtonTextNode = list2Node;
+        list2Items[0].AtkComponentListItemRenderer = list2Renderer;
+        list2->ItemRendererList = list2Items;
+        list2->ListLength = 1;
+        list2->AllocatedItemRendererListLength = 1;
+
+        var compMap = Alloc<AtkComponentMap>();
+
+        var treeCompNode = WrapComponentNode(&list->AtkComponentList.AtkComponentBase, ComponentType.TreeList);
+        var list2CompNode = WrapComponentNode(&list2->AtkComponentBase, ComponentType.List);
+        var mapCompNode = WrapComponentNode(&compMap->AtkComponentBase, ComponentType.Map);
+
+        var nodeList = (AtkResNode**)AllocArray<nint>(3);
+        nodeList[0] = &treeCompNode->AtkResNode;
+        nodeList[1] = &list2CompNode->AtkResNode;
+        nodeList[2] = &mapCompNode->AtkResNode;
+        addon->AtkUnitBase.UldManager.NodeList = nodeList;
+        addon->AtkUnitBase.UldManager.NodeListCount = 3;
+
+        // Deliberately populate shifted AddonTeleportTown* fields with bogus text-node pointer.
+        addon->List = (AtkComponentTreeList*)costNode;
+        addon->List2 = (AtkComponentList*)costNode;
+        addon->ComponentMap = (AtkComponentMap*)costNode;
 
         // Authoritative AgentTelepotTown override map (simulating AgentTelepotTown.Data->Entries).
         var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -448,7 +479,7 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
 
         // 1. Capture pre-swap English signature (just like TranslateAddon does BEFORE TranslateAddonCore),
         // then run initial PreDraw translation.
-        var englishSignature = PlaceNameHandler.ComputeTelepotTownAddonSignature(addon);
+        var englishSignature = PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase);
 
         var swapped = PlaceNameHandler.TranslateAddonCore(
             swapper,
@@ -462,8 +493,9 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         Assert.Equal("利姆薩·羅敏薩下層甲板", ReadNodeText(headerNode));
         Assert.Equal("秘術師公會前", ReadNodeText(shard1Node));
         Assert.Equal("\uE0BE 海霧村東北區", ReadNodeText(shard2Node));
+        Assert.Equal("利姆薩·羅敏薩上層甲板", ReadNodeText(list2Node));
         Assert.Equal("0", ReadNodeText(costNode));
-        Assert.NotEqual(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
+        Assert.NotEqual(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase));
 
         var resizeCallsAfterInitial = _resizeCalls;
 
@@ -473,30 +505,43 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(headerNode));
         Assert.Equal("Arcanists' Guild", ReadNodeText(shard1Node));
         Assert.Equal("\uE0BE Mist Northeast Subdivision", ReadNodeText(shard2Node));
+        Assert.Equal("Limsa Lominsa Upper Decks", ReadNodeText(list2Node));
         Assert.Equal((ushort)220, shard1Node->Width);
-        Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
+        Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase));
 
         // 3. Subsequent PreDraw/PostDraw frames stay signature-stable and re-apply/restore with ZERO ResizeNode calls.
         for (var frame = 0; frame < 3; frame++)
         {
-            Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
+            Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase));
             Assert.False(swapper.IsDirty(MapTextPolicy.TelepotTownAddon));
             Assert.False(swapper.ApplyForDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase));
             Assert.Equal("秘術師公會前", ReadNodeText(shard1Node));
             Assert.Equal("\uE0BE 海霧村東北區", ReadNodeText(shard2Node));
+            Assert.Equal("利姆薩·羅敏薩上層甲板", ReadNodeText(list2Node));
 
             swapper.RestoreAfterDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase);
             Assert.Equal("Arcanists' Guild", ReadNodeText(shard1Node));
             Assert.Equal("\uE0BE Mist Northeast Subdivision", ReadNodeText(shard2Node));
+            Assert.Equal("Limsa Lominsa Upper Decks", ReadNodeText(list2Node));
         }
 
         Assert.Equal(resizeCallsAfterInitial, _resizeCalls);
 
-        // Scrolling the TelepotTown list changes the signature so the next PreDraw rescans.
+        // Scrolling List, scrolling List2, changing a List2 row, or changing ComponentMap markers all invalidate signature.
         list->AtkComponentList.ScrollOffset = 2;
-        Assert.NotEqual(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
+        Assert.NotEqual(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase));
         list->AtkComponentList.ScrollOffset = 0;
-        Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(addon));
+        Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase));
+
+        list2->ScrollOffset = 1;
+        Assert.NotEqual(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase));
+        list2->ScrollOffset = 0;
+        Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase));
+
+        compMap->NumMarkersType0 = 5;
+        Assert.NotEqual(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase));
+        compMap->NumMarkersType0 = 0;
+        Assert.Equal(englishSignature, PlaceNameHandler.ComputeTelepotTownAddonSignature(&addon->AtkUnitBase));
 
         // 4. Refresh() MUST clear swaps and leave TelepotTown in English (never translate between frames).
         swapper.ApplyForDraw(MapTextPolicy.TelepotTownAddon, &addon->AtkUnitBase);
@@ -516,6 +561,7 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(headerNode));
         Assert.Equal("Arcanists' Guild", ReadNodeText(shard1Node));
         Assert.Equal("\uE0BE Mist Northeast Subdivision", ReadNodeText(shard2Node));
+        Assert.Equal("Limsa Lominsa Upper Decks", ReadNodeText(list2Node));
     }
 
     [Fact]
@@ -727,7 +773,8 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         Assert.Equal("利姆薩·羅敏薩上層甲板", ReadNodeText(dropRowNode));
         Assert.Equal(TextFlags.None, dropRowNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
 
-        // TelepotTown ComponentMap descendant also preserves layout while list items use FitColumnEllipsis.
+        // TelepotTown ComponentMap floating canvas label lives inside ComponentMap->UldManager.RootNode
+        // (with ParentNode == null on live FFXIV) and MUST preserve layout without Ellipsis.
         var telepotTown = Alloc<AddonTeleportTown>();
         var townRoot = Alloc<AtkResNode>();
         townRoot->Width = 508;
@@ -735,18 +782,24 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         telepotTown->AtkUnitBase.IsVisible = true;
 
         var townMapComp = Alloc<AtkComponentMap>();
-        var townMapOwner = Alloc<AtkComponentNode>();
-        townMapComp->OwnerNode = townMapOwner;
-        townMapOwner->Component = &townMapComp->AtkComponentBase;
+        var townMapInternalRoot = Alloc<AtkResNode>();
+        townMapInternalRoot->ParentNode = null; // Live FFXIV UldManager.RootNode does NOT parent-link to OwnerNode!
         var townCanvasNode = AllocTextNode(
             "Limsa Lominsa Lower Decks",
             width: 128,
             height: 20,
-            parent: &townMapOwner->AtkResNode,
+            parent: townMapInternalRoot,
             flags: TextFlags.Edge | TextFlags.MultiLine);
-        townMapOwner->AtkResNode.ChildNode = (AtkResNode*)townCanvasNode;
+        townMapInternalRoot->ChildNode = (AtkResNode*)townCanvasNode;
+        townMapComp->AtkComponentBase.UldManager.RootNode = townMapInternalRoot;
+
+        var townMapOwner = WrapComponentNode(&townMapComp->AtkComponentBase, ComponentType.Map);
+        townMapComp->OwnerNode = townMapOwner;
         townRoot->ChildNode = &townMapOwner->AtkResNode;
-        telepotTown->ComponentMap = townMapComp;
+        var townNodeList = (AtkResNode**)AllocArray<nint>(1);
+        townNodeList[0] = &townMapOwner->AtkResNode;
+        telepotTown->AtkUnitBase.UldManager.NodeList = townNodeList;
+        telepotTown->AtkUnitBase.UldManager.NodeListCount = 1;
 
         Assert.True(PlaceNameHandler.TranslateAddonCore(
             swapper,
@@ -756,6 +809,131 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             showEnglish: true));
         Assert.Equal("利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks)", ReadNodeText(townCanvasNode));
         Assert.Equal(TextFlags.None, townCanvasNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+    }
+
+    [Fact]
+    public void NaviMapAndDtr_PersistentNodesNeverForceEllipsisFlags()
+    {
+        var lookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+
+        foreach (var addonName in new[] { MapTextPolicy.NaviMapAddon, MapTextPolicy.DtrAddon })
+        {
+            var addon = Alloc<AtkUnitBase>();
+            var root = Alloc<AtkResNode>();
+            root->Width = 300;
+            addon->RootNode = root;
+            addon->IsVisible = true;
+
+            var fixedNode = AllocTextNode("Thanalan", width: 120, height: 20, parent: root, flags: TextFlags.Edge);
+            var autoNode = AllocTextNode("The Black Shroud", width: 80, height: 20, parent: root, flags: TextFlags.AutoAdjustNodeSize | TextFlags.Edge);
+            root->ChildNode = (AtkResNode*)fixedNode;
+            fixedNode->AtkResNode.NextSiblingNode = (AtkResNode*)autoNode;
+
+            Assert.True(PlaceNameHandler.TranslateAddonCore(
+                swapper,
+                addonName,
+                addon,
+                lookup,
+                showEnglish: false));
+
+            Assert.Equal("薩納蘭", ReadNodeText(fixedNode));
+            Assert.Equal("黑衣森林", ReadNodeText(autoNode));
+            Assert.Equal(TextFlags.None, fixedNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+            Assert.Equal(TextFlags.None, autoNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+        }
+    }
+
+    [Fact]
+    public void MapLookupAndPolicy_NormalizeNbspKeys_DecodeRawHyphenNbsp_AndEncodePerPayloadNewLineAsMacro()
+    {
+        byte[] cnHyphen =
+        [
+            .. Encoding.UTF8.GetBytes("芬"),
+            0x02, (byte)MacroCode.Hyphen, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("伊爾"),
+        ];
+        byte[] cnNbsp =
+        [
+            .. Encoding.UTF8.GetBytes("舊"),
+            0x02, (byte)MacroCode.NonBreakingSpace, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("薩雷安"),
+        ];
+        byte[] cnMultiLine = Encoding.UTF8.GetBytes("海霧村\n（居住區）");
+
+        var raw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["PlaceName"] = new()
+            {
+                [501u] = [cnHyphen],
+                [502u] = [cnNbsp],
+                [503u] = [cnMultiLine],
+            },
+        };
+
+        // Lumina ExtractText emits U+00A0 for MacroCode.NonBreakingSpace.
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishPlaces:
+            [
+                (501u, "Atelier Fen-Yll", ""),
+                (502u, "Old\u00A0Sharlayan", ""),
+                (503u, "Mist Ward", ""),
+            ]);
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [],
+            [],
+            [],
+            [],
+            [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: raw, MapLookup: mapLookup));
+
+        // Raw Chinese cells preserve Hyphen '-' and NonBreakingSpace ' '.
+        Assert.True(mapLookup.TryResolvePlaceNameById(501u, out var cn1));
+        Assert.Equal("芬-伊爾", cn1);
+        Assert.True(mapLookup.TryResolvePlaceNameById(502u, out var cn2));
+        Assert.Equal("舊 薩雷安", cn2);
+
+        // Live binary MacroCode.NonBreakingSpace matches Lumina's U+00A0-indexed English key!
+        byte[] liveNbspBytes =
+        [
+            .. Encoding.UTF8.GetBytes("Old"),
+            0x02, (byte)MacroCode.NonBreakingSpace, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("Sharlayan"),
+        ];
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            liveNbspBytes,
+            surfaceLookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var nbspOut,
+            out _));
+        Assert.Equal("舊 薩雷安", Encoding.UTF8.GetString(nbspOut, 0, nbspOut.Length - 1));
+
+        // Single-payload English translating to multi-line Chinese encodes '\n' as binary 02 10 01 03.
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Mist Ward"),
+            surfaceLookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var multiOut,
+            out _));
+        var multiBody = multiOut.AsSpan(0, multiOut.Length - 1);
+        Assert.DoesNotContain((byte)'\n', multiBody.ToArray());
+        Assert.True(multiBody.IndexOf(new byte[] { 0x02, (byte)MacroCode.NewLine, 0x01, 0x03 }) >= 0);
+        Assert.Equal("海霧村\n（居住區）", SeStringNodeText.DecodeSeStringPlainText(multiBody));
     }
 
     [Fact]
@@ -952,7 +1130,7 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             anyMapAddonVisible: false));
         Assert.Equal("Lv. 90 Mineral Deposit ( 12.3 , 14.5 )", ReadNodeText(tipNode));
 
-        // Multi-line map tooltip translates both lines cleanly.
+        // Multi-line map tooltip translates both lines cleanly and encodes line breaks as binary MacroCode.NewLine.
         WriteRawNodeText(tipNode, DrawNodeSwapper.ToNullTerminatedUtf8("Limsa Lominsa Aetheryte Plaza\nThe Salt Strand ( 9.9 , 11.4 )"));
         tipNode->TextFlags = TextFlags.MultiLine | TextFlags.WordWrap;
         Assert.True(PlaceNameHandler.TranslateAddonCore(
@@ -961,7 +1139,8 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             tooltip,
             lookup,
             showEnglish: false));
-        Assert.Equal("利姆薩·羅敏薩乙太之光廣場\n鹽灘釣場 ( 9.9 , 11.4 )", ReadNodeText(tipNode));
+        Assert.True(tipNode->NodeText.AsSpan().IndexOf(new byte[] { 0x02, (byte)MacroCode.NewLine, 0x01, 0x03 }) >= 0);
+        Assert.Equal("利姆薩·羅敏薩乙太之光廣場\n鹽灘釣場 ( 9.9 , 11.4 )", SeStringNodeText.ReadNodePlainText(tipNode));
 
         // Status tooltip on shared Tooltip addon stays 100% untouched (zero collision with ActionStatusHandler).
         swapper.ClearAddon(MapTextPolicy.TooltipAddon, tooltip);
@@ -1125,6 +1304,20 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
 
     private static string ReadNodeText(AtkTextNode* node)
         => Encoding.UTF8.GetString(node->NodeText.AsSpan());
+
+    private AtkComponentNode* WrapComponentNode(AtkComponentBase* component, ComponentType componentType)
+    {
+        var info = Alloc<AtkUldComponentInfo>();
+        info->ComponentType = componentType;
+        component->UldManager.Objects = (AtkUldObjectInfo*)info;
+        component->UldManager.ObjectCount = 1;
+
+        var compNode = Alloc<AtkComponentNode>();
+        compNode->AtkResNode.Type = (NodeType)1001;
+        compNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        compNode->Component = component;
+        return compNode;
+    }
 
     private T* Alloc<T>() where T : unmanaged
     {

@@ -488,7 +488,7 @@ public sealed class ShopLookup
         for (var i = 0; i < trimmed.Length; i++)
         {
             var c = trimmed[i];
-            if (c is '\r' or '\n' or '\t' or '\u3000' || (c == ' ' && i + 1 < trimmed.Length && trimmed[i + 1] == ' '))
+            if (c is '\r' or '\n' or '\t' or '\u3000' or '\u00A0' || (c == ' ' && i + 1 < trimmed.Length && trimmed[i + 1] == ' '))
             {
                 needsNormalize = true;
                 break;
@@ -502,7 +502,7 @@ public sealed class ShopLookup
         var prevSpace = false;
         foreach (var c in trimmed)
         {
-            if (c is '\r' or '\n' or '\t' or '\u3000' or ' ')
+            if (c is '\r' or '\n' or '\t' or '\u3000' or '\u00A0' or ' ')
             {
                 if (!prevSpace && sb.Length > 0)
                 {
@@ -532,6 +532,8 @@ public sealed class ShopLookup
         if (Array.IndexOf(convertedBytes, (byte)0x02) < 0)
         {
             plain = Encoding.UTF8.GetString(convertedBytes);
+            if (plain.Contains('\u00A0'))
+                plain = plain.Replace('\u00A0', ' ');
         }
         else
         {
@@ -540,13 +542,27 @@ public sealed class ShopLookup
             {
                 if (payload.Type == ReadOnlySePayloadType.Macro)
                 {
-                    if (payload.MacroCode == MacroCode.NewLine)
-                        sb.Append('\n');
+                    switch (payload.MacroCode)
+                    {
+                        case MacroCode.NewLine:
+                            sb.Append('\n');
+                            break;
+                        case MacroCode.Hyphen:
+                            sb.Append('-');
+                            break;
+                        case MacroCode.NonBreakingSpace:
+                            sb.Append(' ');
+                            break;
+                    }
+
                     continue;
                 }
 
                 if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-                    sb.Append(Encoding.UTF8.GetString(payload.Body));
+                {
+                    var chunk = Encoding.UTF8.GetString(payload.Body);
+                    sb.Append(chunk.Contains('\u00A0') ? chunk.Replace('\u00A0', ' ') : chunk);
+                }
             }
 
             plain = sb.ToString();

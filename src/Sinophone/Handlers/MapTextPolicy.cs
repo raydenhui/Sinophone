@@ -310,6 +310,8 @@ internal static class MapTextPolicy
 
                 lastTextIndex = currentIndex;
                 var segment = Encoding.UTF8.GetString(payload.Body);
+                if (segment.Contains('\u00A0'))
+                    segment = segment.Replace('\u00A0', ' ');
                 if (segment.IndexOfAny(['\r', '\n']) >= 0)
                     isMultiLine = true;
                 plainBuilder.Append(segment);
@@ -349,7 +351,8 @@ internal static class MapTextPolicy
 
             if (!string.IsNullOrEmpty(wholeTranslated))
             {
-                var wholeBytes = BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, wholeTranslated, hasNewLineMacro);
+                var encodeNewLines = hasNewLineMacro || wholeTranslated.IndexOfAny(['\r', '\n']) >= 0;
+                var wholeBytes = BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, wholeTranslated, encodeNewLines);
                 if (!wholeBytes.AsSpan(0, wholeBytes.Length - 1).SequenceEqual(rawBytes))
                 {
                     displayKey = wholeTranslated;
@@ -412,7 +415,7 @@ internal static class MapTextPolicy
         foreach (var payload in seString)
         {
             outputByteCount += replacements[index] is { } rep
-                ? Encoding.UTF8.GetByteCount(rep)
+                ? MeasureTranslatedSeStringBytes(rep)
                 : payload.EnvelopeByteLength;
             index++;
         }
@@ -424,8 +427,7 @@ internal static class MapTextPolicy
         {
             if (replacements[index] is { } rep)
             {
-                var written = Encoding.UTF8.GetBytes(rep, output.AsSpan(cursor));
-                cursor += written;
+                cursor += WriteTranslatedSeStringBytes(rep, output.AsSpan(cursor));
             }
             else
             {

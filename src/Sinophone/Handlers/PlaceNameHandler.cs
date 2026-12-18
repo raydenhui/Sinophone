@@ -40,6 +40,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
     private readonly DrawNodeSwapper _swapper = new();
     private readonly Dictionary<string, string> _telepotTownOverrides = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<nint> _areaDropdownNodes = [];
+    private readonly HashSet<nint> _telepotTownListNodes = [];
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
     private ulong _areaHeaderSignature;
@@ -226,7 +227,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         }
         else if (string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal))
         {
-            var sig = ComputeTelepotTownSignature((AddonTeleportTown*)liveAddon);
+            var sig = ComputeTelepotTownSignature(liveAddon);
             if (sig != _telepotTownSignature)
             {
                 _telepotTownSignature = sig;
@@ -293,11 +294,19 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         // BEFORE TranslateAddonCore swaps them to Chinese; otherwise the next PreDraw would see
         // English != Chinese and rescan every frame.
         if (isTelepotTown)
-            _telepotTownSignature = ComputeTelepotTownSignature((AddonTeleportTown*)addon);
+            _telepotTownSignature = ComputeTelepotTownSignature(addon);
         else if (isTeleport)
             _teleportSignature = ComputeTeleportSignature(addon);
 
-        TranslateAddonCore(_swapper, addonName, addon, lookup, showEnglish, overrides, _areaDropdownNodes);
+        TranslateAddonCore(
+            _swapper,
+            addonName,
+            addon,
+            lookup,
+            showEnglish,
+            overrides,
+            _areaDropdownNodes,
+            _telepotTownListNodes);
 
         if (isAreaMap)
         {
@@ -354,7 +363,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         NativeSurfaceLookup lookup,
         bool showEnglish,
         IReadOnlyDictionary<string, string>? priorityOverrides = null,
-        HashSet<nint>? dropdownNodesScratch = null)
+        HashSet<nint>? dropdownNodesScratch = null,
+        HashSet<nint>? telepotTownListNodesScratch = null)
     {
         if (addon is null)
             return false;
@@ -362,6 +372,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         swapper.BindAddon(addonName, addon);
 
         var isAreaMap = string.Equals(addonName, MapTextPolicy.AreaMapAddon, StringComparison.Ordinal);
+        var isNaviMap = string.Equals(addonName, MapTextPolicy.NaviMapAddon, StringComparison.Ordinal);
+        var isDtr = string.Equals(addonName, MapTextPolicy.DtrAddon, StringComparison.Ordinal);
         var isTelepotTown = string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal);
         var isTeleport = string.Equals(addonName, MapTextPolicy.TeleportAddon, StringComparison.Ordinal);
         var isTooltip = string.Equals(addonName, MapTextPolicy.TooltipAddon, StringComparison.Ordinal);
@@ -372,6 +384,9 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         if (isAreaMap)
             dropdownNodesScratch ??= [];
         dropdownNodesScratch?.Clear();
+        if (isTelepotTown)
+            telepotTownListNodesScratch ??= [];
+        telepotTownListNodesScratch?.Clear();
         nint areaHeaderNode = 0;
         nint subAreaHeaderNode = 0;
         nint titleHeaderNode = 0;
@@ -396,20 +411,16 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         }
         else if (isTelepotTown)
         {
-            var telepotTown = (AddonTeleportTown*)addon;
-            swapper.AddNode(telepotTown->Node12);
-            swapper.AddNode(telepotTown->Node15);
-            if (telepotTown->List is not null)
-                AddComponentListRendererNodes(swapper, &telepotTown->List->AtkComponentList);
-            if (telepotTown->List2 is not null)
-                AddComponentListRendererNodes(swapper, telepotTown->List2);
+            // Discover TreeList and List item renderers via UldManager.NodeList + ComponentType
+            // instead of casting (AddonTeleportTown*) so shifted addon fields never crash.
+            swapper.CollectComponentListRendererNodes(addon, nodes, telepotTownListNodesScratch);
         }
         else if (isTeleport)
         {
             // Never cast to AddonTeleport*: Dawntrail added a 13th tab (Tural), which shifts
             // AddonTeleport.TeleportTreeList onto GilCountText. Discover TreeList/List nodes
             // directly from UldManager.NodeList via ComponentType instead.
-            CollectTeleportListNodes(swapper, addon);
+            swapper.CollectComponentListRendererNodes(addon, nodes);
         }
 
         swapper.PruneToCollectedNodes(addonName);
@@ -427,7 +438,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 continue;
 
             NodeFitMode singleLineFitMode;
-            var isAreaDropdownListRow = false;
+            var usePreserveLayoutFitter = false;
             if (isLocationBanner || isTooltip)
             {
                 singleLineFitMode = NodeFitMode.GrowSingleLine;
@@ -448,16 +459,32 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                     // FFXIV's AtkTextNode::SetText truncates NodeText in-place on later region switches
                     // when Ellipsis is set.
                     singleLineFitMode = NodeFitMode.PreserveLayout;
-                    isAreaDropdownListRow = IsAreaMapDropdownListNode(node, (AddonAreaMap*)addon, dropdownNodesScratch);
+                    usePreserveLayoutFitter = IsAreaMapDropdownListNode(node, (AddonAreaMap*)addon, dropdownNodesScratch);
+                }
+            }
+            else if (isNaviMap || isDtr)
+            {
+                // Persistent HUD bars (_NaviMap, _DTR) reuse the same AtkTextNode across zone and
+                // sub-area transitions; never force TextFlags.Ellipsis onto them or FFXIV truncates
+                // incoming English names in-place before PreDraw runs.
+                if ((node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0)
+                {
+                    singleLineFitMode = NodeFitMode.GrowSingleLine;
+                }
+                else
+                {
+                    singleLineFitMode = NodeFitMode.PreserveLayout;
+                    usePreserveLayoutFitter = true;
                 }
             }
             else if (isTelepotTown)
             {
-                var telepotTown = (AddonTeleportTown*)addon;
-                singleLineFitMode = telepotTown->ComponentMap is not null
-                                    && IsDescendantOf((AtkResNode*)node, (AtkResNode*)telepotTown->ComponentMap->OwnerNode)
-                    ? NodeFitMode.PreserveLayout
-                    : NodeFitMode.FitColumnEllipsis;
+                var isListRow = telepotTownListNodesScratch is not null
+                                && telepotTownListNodesScratch.Contains(address)
+                                && !IsTelepotTownMapCanvasNode(node, addon);
+                singleLineFitMode = isListRow
+                    ? NodeFitMode.FitColumnEllipsis
+                    : NodeFitMode.PreserveLayout;
             }
             else
             {
@@ -465,10 +492,10 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             }
 
             Func<string, bool, string>? fitPlainText = null;
-            if (singleLineFitMode == NodeFitMode.FitColumnEllipsis || isAreaDropdownListRow)
+            if (singleLineFitMode == NodeFitMode.FitColumnEllipsis || usePreserveLayoutFitter)
             {
-                var maxWidth = swapper.GetColumnMaxWidth(node);
-                var minWidth = isAreaDropdownListRow ? 80 : 1;
+                var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
+                var minWidth = usePreserveLayoutFitter ? 80 : 1;
                 if (maxWidth >= minWidth)
                 {
                     fitPlainText = (text, hasDecorIcon) =>
@@ -689,38 +716,35 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         return false;
     }
 
-    private static void CollectTeleportListNodes(DrawNodeSwapper swapper, AtkUnitBase* addon)
+    private static bool IsTelepotTownMapCanvasNode(AtkTextNode* node, AtkUnitBase* addon)
     {
-        if (addon is null || addon->UldManager.NodeList is null)
-            return;
+        if (node is null || addon is null || addon->UldManager.NodeList is null)
+            return false;
 
+        var resNode = (AtkResNode*)node;
         for (var i = 0; i < addon->UldManager.NodeListCount; i++)
         {
-            var resNode = addon->UldManager.NodeList[i];
-            if (resNode is null || (ushort)resNode->Type < 1000)
+            var entry = addon->UldManager.NodeList[i];
+            if (entry is null || (ushort)entry->Type < 1000)
                 continue;
 
-            var component = ((AtkComponentNode*)resNode)->Component;
-            if (!TryGetComponentType(component, out var componentType))
+            var component = ((AtkComponentNode*)entry)->Component;
+            if (!DrawNodeSwapper.TryGetComponentType(component, out var componentType)
+                || componentType != ComponentType.Map)
+            {
                 continue;
+            }
 
-            if (componentType == ComponentType.TreeList)
-                AddComponentListRendererNodes(swapper, &((AtkComponentTreeList*)component)->AtkComponentList);
-            else if (componentType == ComponentType.List)
-                AddComponentListRendererNodes(swapper, (AtkComponentList*)component);
-        }
-    }
-
-    private static bool TryGetComponentType(AtkComponentBase* component, out ComponentType componentType)
-    {
-        if (component is null || component->UldManager.Objects is null || component->UldManager.ObjectCount == 0)
-        {
-            componentType = default;
-            return false;
+            // Internal component nodes parent-link to Component->UldManager.RootNode (whose own
+            // ParentNode is null on live FFXIV), not to OwnerNode; check both roots.
+            if (IsDescendantOf(resNode, (AtkResNode*)component->OwnerNode)
+                || IsDescendantOf(resNode, component->UldManager.RootNode))
+            {
+                return true;
+            }
         }
 
-        componentType = ((AtkUldComponentInfo*)component->UldManager.Objects)->ComponentType;
-        return true;
+        return false;
     }
 
     private static ulong ComputeAreaHeaderSignature(AddonAreaMap* areaMap)
@@ -789,27 +813,80 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         return hash;
     }
 
-    internal static ulong ComputeTelepotTownAddonSignature(AddonTeleportTown* telepotTown)
+    internal static ulong ComputeTelepotTownAddonSignature(AtkUnitBase* addon)
     {
         var hash = 14695981039346656037UL;
-        if (telepotTown is not null)
+        if (addon is null)
+            return hash;
+
+        // Hash top-level header/label text nodes under RootNode (walking both sibling directions).
+        if (addon->RootNode is not null && addon->RootNode->ChildNode is not null)
         {
-            hash = HashNodeText(hash, telepotTown->Node12);
-            hash = HashNodeText(hash, telepotTown->Node15);
-            if (telepotTown->List is not null)
+            var child = addon->RootNode->ChildNode;
+            var limit = 0;
+            for (var cur = child; cur is not null && limit < 32; cur = cur->NextSiblingNode, limit++)
             {
-                hash = MixUInt(hash, (uint)telepotTown->List->FirstVisibleItemIndex);
-                hash = MixUInt(hash, (uint)telepotTown->List->ScrollOffset);
-                hash = MixUInt(hash, telepotTown->List->ItemCount);
+                if (cur->Type == NodeType.Text)
+                    hash = HashNodeText(hash, (AtkTextNode*)cur);
+            }
+
+            limit = 0;
+            for (var cur = child->PrevSiblingNode; cur is not null && limit < 32; cur = cur->PrevSiblingNode, limit++)
+            {
+                if (cur->Type == NodeType.Text)
+                    hash = HashNodeText(hash, (AtkTextNode*)cur);
+            }
+        }
+
+        if (addon->UldManager.NodeList is not null)
+        {
+            for (var i = 0; i < addon->UldManager.NodeListCount; i++)
+            {
+                var resNode = addon->UldManager.NodeList[i];
+                if (resNode is null)
+                    continue;
+
+                if (resNode->Type == NodeType.Text)
+                {
+                    hash = HashNodeText(hash, (AtkTextNode*)resNode);
+                    continue;
+                }
+
+                if ((ushort)resNode->Type < 1000)
+                    continue;
+
+                var component = ((AtkComponentNode*)resNode)->Component;
+                if (!DrawNodeSwapper.TryGetComponentType(component, out var componentType))
+                    continue;
+
+                if (componentType == ComponentType.TreeList)
+                {
+                    var treeList = (AtkComponentTreeList*)component;
+                    hash = MixUInt(hash, treeList->ItemCount);
+                    hash = HashComponentListSignature(hash, &treeList->AtkComponentList);
+                }
+                else if (componentType == ComponentType.List)
+                {
+                    hash = HashComponentListSignature(hash, (AtkComponentList*)component);
+                }
+                else if (componentType == ComponentType.Map)
+                {
+                    var compMap = (AtkComponentMap*)component;
+                    hash = MixUInt(hash, compMap->NumMarkersType0);
+                    hash = MixUInt(hash, compMap->NumMarkersType1);
+                    hash = MixUInt(hash, compMap->NumMarkersType2);
+                    hash = MixUInt(hash, compMap->NumMarkersType3);
+                    hash = MixUInt(hash, compMap->NumMarkersType4);
+                }
             }
         }
 
         return hash;
     }
 
-    private static ulong ComputeTelepotTownSignature(AddonTeleportTown* telepotTown)
+    private static ulong ComputeTelepotTownSignature(AtkUnitBase* addon)
     {
-        var hash = ComputeTelepotTownAddonSignature(telepotTown);
+        var hash = ComputeTelepotTownAddonSignature(addon);
 
         var agent = AgentTelepotTown.Instance();
         if (agent is not null && agent->Data is not null)
@@ -835,7 +912,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 continue;
 
             var component = ((AtkComponentNode*)resNode)->Component;
-            if (!TryGetComponentType(component, out var componentType))
+            if (!DrawNodeSwapper.TryGetComponentType(component, out var componentType))
                 continue;
 
             if (componentType == ComponentType.RadioButton)
@@ -845,36 +922,52 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             else if (componentType == ComponentType.TreeList)
             {
                 var treeList = (AtkComponentTreeList*)component;
-                var list = &treeList->AtkComponentList;
-                hash = MixUInt(hash, (uint)list->ListLength);
-                hash = MixUInt(hash, (uint)list->FirstVisibleItemIndex);
-                hash = MixUInt(hash, (uint)list->ScrollOffset);
                 hash = MixUInt(hash, treeList->ItemCount);
+                hash = HashComponentListSignature(hash, &treeList->AtkComponentList);
+            }
+            else if (componentType == ComponentType.List)
+            {
+                hash = HashComponentListSignature(hash, (AtkComponentList*)component);
+            }
+        }
 
-                if (list->ItemRendererList is not null
-                    && list->ListLength > 0
-                    && list->AllocatedItemRendererListLength > 0)
+        return hash;
+    }
+
+    private static ulong HashComponentListSignature(ulong hash, AtkComponentList* list)
+    {
+        if (list is null)
+            return hash;
+
+        hash = MixUInt(hash, (uint)list->ListLength);
+        hash = MixUInt(hash, (uint)list->FirstVisibleItemIndex);
+        hash = MixUInt(hash, (uint)list->ScrollOffset);
+        hash = MixUInt(hash, (uint)list->SelectedItemIndex);
+
+        if (list->ItemRendererList is null
+            || list->ListLength <= 0
+            || list->AllocatedItemRendererListLength <= 0)
+        {
+            return hash;
+        }
+
+        var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 16);
+        for (var j = 0; j < count; j++)
+        {
+            var renderer = list->ItemRendererList[j].AtkComponentListItemRenderer;
+            if (renderer is null)
+                continue;
+
+            hash = HashNodeText(hash, renderer->ButtonTextNode);
+            var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
+            if (uld->NodeList is not null)
+            {
+                var nodeLimit = Math.Min((int)uld->NodeListCount, 12);
+                for (var k = 0; k < nodeLimit; k++)
                 {
-                    var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 16);
-                    for (var j = 0; j < count; j++)
-                    {
-                        var renderer = list->ItemRendererList[j].AtkComponentListItemRenderer;
-                        if (renderer is null)
-                            continue;
-
-                        hash = HashNodeText(hash, renderer->ButtonTextNode);
-                        var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
-                        if (uld->NodeList is not null)
-                        {
-                            var nodeLimit = Math.Min((int)uld->NodeListCount, 12);
-                            for (var k = 0; k < nodeLimit; k++)
-                            {
-                                var child = uld->NodeList[k];
-                                if (child is not null && child->Type == NodeType.Text)
-                                    hash = HashNodeText(hash, (AtkTextNode*)child);
-                            }
-                        }
-                    }
+                    var child = uld->NodeList[k];
+                    if (child is not null && child->Type == NodeType.Text)
+                        hash = HashNodeText(hash, (AtkTextNode*)child);
                 }
             }
         }

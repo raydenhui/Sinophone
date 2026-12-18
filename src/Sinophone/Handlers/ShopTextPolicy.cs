@@ -25,6 +25,8 @@ internal static class ShopTextPolicy
     /// <summary>Collectible icon glyph (<c>SeIconChar.Collectible</c>).</summary>
     public const char CollectibleGlyph = '\uE03D';
 
+    private static readonly byte[] NewLineMacroBytes = [0x02, (byte)MacroCode.NewLine, 0x01, 0x03];
+
     public static bool IsItemNameInGameText(Configuration configuration)
         => configuration.Enabled
            && !NativeUiPolicy.Claims(configuration, NativeComponent.Items)
@@ -275,27 +277,114 @@ internal static class ShopTextPolicy
 
         var seString = new ReadOnlySeStringSpan(rawBytes);
 
-        var hasMacroDecor = false;
+        // Extract plain text once for whole-SeString lookup (hyphenated items, NBSP, mid-phrase
+        // italic, and multi-line InclusionShopWelcomText), decor-icon budgeting, and multiline detection.
+        var plainBuilder = new StringBuilder(rawBytes.Length);
+        var hasDecorIcon = false;
+        var hasNewLineMacro = false;
+        var hasInteriorIcon = false;
+        var seenIconAfterText = false;
+        var firstTextIndex = -1;
+        var lastTextIndex = -1;
         var payloadCount = 0;
         foreach (var payload in seString)
         {
-            payloadCount++;
+            var currentIndex = payloadCount++;
             if (payload.Type == ReadOnlySePayloadType.Macro)
             {
-                if (payload.MacroCode == MacroCode.NewLine)
-                    isMultiLine = true;
-                else if (payload.MacroCode == MacroCode.Icon)
-                    hasMacroDecor = true;
+                switch (payload.MacroCode)
+                {
+                    case MacroCode.NewLine:
+                        plainBuilder.Append('\n');
+                        hasNewLineMacro = true;
+                        isMultiLine = true;
+                        break;
+                    case MacroCode.Hyphen:
+                        plainBuilder.Append('-');
+                        break;
+                    case MacroCode.NonBreakingSpace:
+                        plainBuilder.Append(' ');
+                        break;
+                    case MacroCode.SoftHyphen:
+                        break;
+                    case MacroCode.Icon:
+                    case MacroCode.Icon2:
+                        hasDecorIcon = true;
+                        if (firstTextIndex >= 0)
+                            seenIconAfterText = true;
+                        break;
+                }
+
+                continue;
             }
-            else if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
+
+            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
             {
-                if (payload.Body.IndexOfAny((byte)'\r', (byte)'\n') >= 0)
+                if (firstTextIndex < 0)
+                    firstTextIndex = currentIndex;
+                else if (seenIconAfterText)
+                    hasInteriorIcon = true;
+
+                lastTextIndex = currentIndex;
+                var segment = Encoding.UTF8.GetString(payload.Body);
+                if (segment.Contains('\u00A0'))
+                    segment = segment.Replace('\u00A0', ' ');
+                if (segment.IndexOfAny(['\r', '\n']) >= 0)
                     isMultiLine = true;
+                plainBuilder.Append(segment);
             }
         }
 
         if (payloadCount == 0)
             return false;
+
+        var plainText = plainBuilder.ToString();
+        if (string.IsNullOrWhiteSpace(plainText))
+            return false;
+
+        // Try matching the full reconstructed SeString plain text first so hyphenated items
+        // ("Hi<Hyphen>Potion", "Neo<Hyphen>Ishgardian ..."), NBSP labels, mid-phrase italics,
+        // and multi-line InclusionShopWelcomText translate as one entry while preserving outer
+        // color/icon macro envelopes and trailing HQ/Collectible/stack suffixes.
+        if (firstTextIndex >= 0
+            && !hasInteriorIcon
+            && (payloadCount > 1 || isMultiLine)
+            && TryTranslateLine(
+                plainText,
+                shopLookup,
+                itemOverrides,
+                shopOverrides,
+                translateItems,
+                translateShops,
+                showItemEnglish,
+                out var wholePrefix,
+                out var wholeCore,
+                out var wholeSuffix,
+                out var wholePua))
+        {
+            var wholeHead = wholePrefix.Length == 0 ? wholeCore : string.Concat(wholePrefix, wholeCore);
+            if (wholeHead.IndexOfAny(['\r', '\n']) >= 0 || wholeSuffix.IndexOfAny(['\r', '\n']) >= 0)
+                isMultiLine = true;
+
+            var wholeDecorPresent = hasDecorIcon || wholePua;
+            var wholeTranslated = !isMultiLine && fitCoreWithSuffix is not null
+                ? fitCoreWithSuffix(wholeHead, wholeSuffix, wholeDecorPresent)
+                : wholeSuffix.Length == 0
+                    ? wholeHead
+                    : string.Concat(wholeHead, wholeSuffix);
+
+            if (!string.IsNullOrEmpty(wholeTranslated))
+            {
+                var encodeNewLines = hasNewLineMacro || wholeTranslated.IndexOfAny(['\r', '\n']) >= 0;
+                var wholeBytes = BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, wholeTranslated, encodeNewLines);
+                if (!wholeBytes.AsSpan(0, wholeBytes.Length - 1).SequenceEqual(rawBytes))
+                {
+                    displayKey = wholeTranslated;
+                    translatedUtf8 = wholeBytes;
+                    return true;
+                }
+            }
+        }
 
         string?[]? replacements = null;
         var anyTranslated = false;
@@ -318,7 +407,7 @@ internal static class ShopTextPolicy
                     translateShops,
                     showItemEnglish,
                     !isMultiLine ? fitCoreWithSuffix : null,
-                    hasMacroDecor,
+                    hasDecorIcon,
                     out var replaced))
             {
                 replacements ??= new string?[payloadCount];
@@ -337,7 +426,7 @@ internal static class ShopTextPolicy
         foreach (var payload in seString)
         {
             outputByteCount += replacements[index] is { } rep
-                ? Encoding.UTF8.GetByteCount(rep)
+                ? MeasureTranslatedSeStringBytes(rep)
                 : payload.EnvelopeByteLength;
             index++;
         }
@@ -349,8 +438,7 @@ internal static class ShopTextPolicy
         {
             if (replacements[index] is { } rep)
             {
-                var written = Encoding.UTF8.GetBytes(rep, output.AsSpan(cursor));
-                cursor += written;
+                cursor += WriteTranslatedSeStringBytes(rep, output.AsSpan(cursor));
             }
             else
             {
@@ -408,6 +496,24 @@ internal static class ShopTextPolicy
             return !string.Equals(replaced, text, StringComparison.Ordinal);
         }
 
+        // Try translating the combined multi-line string before splitting line by line.
+        if (TryTranslateLine(
+                text,
+                shopLookup,
+                itemOverrides,
+                shopOverrides,
+                translateItems,
+                translateShops,
+                showItemEnglish,
+                out var wholePrefix,
+                out var wholeCore,
+                out var wholeSuffix,
+                out _))
+        {
+            replaced = string.Concat(wholePrefix, wholeCore, wholeSuffix);
+            return !string.Equals(replaced, text, StringComparison.Ordinal);
+        }
+
         var sb = new StringBuilder(text.Length + 16);
         var anyLineChanged = false;
         var pos = 0;
@@ -460,6 +566,129 @@ internal static class ShopTextPolicy
 
         replaced = sb.ToString();
         return !string.Equals(replaced, text, StringComparison.Ordinal);
+    }
+
+    private static byte[] BuildWholeSeStringOutput(
+        ReadOnlySeStringSpan seString,
+        int firstTextIndex,
+        int lastTextIndex,
+        string translated,
+        bool encodeNewLinesAsMacro)
+    {
+        var skippedItalicCount = 0;
+        var index = 0;
+        var outputByteCount = encodeNewLinesAsMacro
+            ? MeasureTranslatedSeStringBytes(translated)
+            : Encoding.UTF8.GetByteCount(translated);
+        foreach (var payload in seString)
+        {
+            if (index >= firstTextIndex && index <= lastTextIndex)
+            {
+                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
+                    skippedItalicCount++;
+            }
+            else if (index > lastTextIndex
+                     && skippedItalicCount > 0
+                     && payload.Type == ReadOnlySePayloadType.Macro
+                     && payload.MacroCode == MacroCode.Italic)
+            {
+                skippedItalicCount--;
+            }
+            else
+            {
+                outputByteCount += payload.EnvelopeByteLength;
+            }
+
+            index++;
+        }
+
+        var output = new byte[outputByteCount + 1];
+        var cursor = 0;
+        var remainingSkippedItalics = 0;
+        index = 0;
+        foreach (var payload in seString)
+        {
+            if (index == firstTextIndex)
+            {
+                cursor += encodeNewLinesAsMacro
+                    ? WriteTranslatedSeStringBytes(translated, output.AsSpan(cursor))
+                    : Encoding.UTF8.GetBytes(translated, output.AsSpan(cursor));
+            }
+
+            if (index >= firstTextIndex && index <= lastTextIndex)
+            {
+                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
+                    remainingSkippedItalics++;
+            }
+            else if (index > lastTextIndex
+                     && remainingSkippedItalics > 0
+                     && payload.Type == ReadOnlySePayloadType.Macro
+                     && payload.MacroCode == MacroCode.Italic)
+            {
+                remainingSkippedItalics--;
+            }
+            else
+            {
+                cursor += payload.WriteEnvelopeTo(output.AsSpan(cursor));
+            }
+
+            index++;
+        }
+
+        return output;
+    }
+
+    private static int MeasureTranslatedSeStringBytes(string translated)
+    {
+        if (translated.IndexOfAny(['\r', '\n']) < 0)
+            return Encoding.UTF8.GetByteCount(translated);
+
+        var bytes = 0;
+        var pos = 0;
+        while (pos < translated.Length)
+        {
+            var nlRel = translated.AsSpan(pos).IndexOfAny('\r', '\n');
+            var segEnd = nlRel < 0 ? translated.Length : pos + nlRel;
+            if (segEnd > pos)
+                bytes += Encoding.UTF8.GetByteCount(translated.AsSpan(pos, segEnd - pos));
+
+            if (segEnd >= translated.Length)
+                break;
+
+            bytes += NewLineMacroBytes.Length;
+            pos = translated[segEnd] == '\r' && segEnd + 1 < translated.Length && translated[segEnd + 1] == '\n'
+                ? segEnd + 2
+                : segEnd + 1;
+        }
+
+        return bytes;
+    }
+
+    private static int WriteTranslatedSeStringBytes(string translated, Span<byte> destination)
+    {
+        if (translated.IndexOfAny(['\r', '\n']) < 0)
+            return Encoding.UTF8.GetBytes(translated, destination);
+
+        var cursor = 0;
+        var pos = 0;
+        while (pos < translated.Length)
+        {
+            var nlRel = translated.AsSpan(pos).IndexOfAny('\r', '\n');
+            var segEnd = nlRel < 0 ? translated.Length : pos + nlRel;
+            if (segEnd > pos)
+                cursor += Encoding.UTF8.GetBytes(translated.AsSpan(pos, segEnd - pos), destination[cursor..]);
+
+            if (segEnd >= translated.Length)
+                break;
+
+            NewLineMacroBytes.CopyTo(destination[cursor..]);
+            cursor += NewLineMacroBytes.Length;
+            pos = translated[segEnd] == '\r' && segEnd + 1 < translated.Length && translated[segEnd + 1] == '\n'
+                ? segEnd + 2
+                : segEnd + 1;
+        }
+
+        return cursor;
     }
 
     private static bool TryResolveCore(

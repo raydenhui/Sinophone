@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.Text.SeStringHandling;
+using Lumina.Text.Payloads;
 using Sinophone.Data;
 using Sinophone.Display;
 using Sinophone.Handlers;
@@ -16,12 +18,35 @@ public class NamePlateNameWriterTests
     [InlineData("雅·修特拉", "Y'shtola", false, "雅·修特拉")]
     [InlineData("雅·修特拉", "Y'shtola", true, "雅·修特拉 (Y'shtola)")]
     [InlineData("雅·修特拉", "", true, "雅·修特拉")]
+    [InlineData("Alpha", "Alpha", true, "Alpha")]
+    [InlineData("Alpha", " Alpha ", true, "Alpha")]
     public void FormatNamePlateText_FormatsChineseAndOptionalEnglish(
         string chinese,
         string english,
         bool showEnglish,
         string expected)
         => Assert.Equal(expected, NamePlateNameWriter.FormatNamePlateText(chinese, english, showEnglish));
+
+    [Fact]
+    public void ReadCleanSeString_DecodesBinaryHyphenAndNonBreakingSpace()
+    {
+        byte[] hyphenName =
+        [
+            .. Encoding.UTF8.GetBytes("Omega"),
+            0x02, (byte)MacroCode.Hyphen, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("M"),
+        ];
+        byte[] nbspName =
+        [
+            .. Encoding.UTF8.GetBytes("Old"),
+            0x02, (byte)MacroCode.NonBreakingSpace, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("Sharlayan"),
+        ];
+
+        Assert.Equal("Omega-M", NamePlateNameWriter.ReadCleanSeString(SeString.Parse(hyphenName)));
+        Assert.Equal("Old Sharlayan", NamePlateNameWriter.ReadCleanSeString(SeString.Parse(nbspName)));
+        Assert.Equal(string.Empty, NamePlateNameWriter.ReadCleanSeString(null));
+    }
 
     [Fact]
     public void IdentifyNameSource_MapsGameObjectKindsToExpectedSheets()
