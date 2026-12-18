@@ -660,6 +660,12 @@ public sealed unsafe class ShopHandlerTests : IDisposable
         Assert.Equal("亞拉戈神典石交換", ReadNodeText(dropdownRowNode));
         Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(prevSiblingItem));
         Assert.Equal("亞拉戈美學神典石", ReadNodeText(nestedInternalNode));
+
+        // Cyclic sibling chains MUST terminate cleanly in ComputeAddonSignature.
+        prevSiblingItem->AtkResNode.PrevSiblingNode = (AtkResNode*)headChild;
+        headChild->AtkResNode.NextSiblingNode = (AtkResNode*)prevSiblingItem;
+        prevSiblingItem->AtkResNode.NextSiblingNode = (AtkResNode*)headChild;
+        Assert.NotEqual(0UL, ShopHandler.ComputeAddonSignature(addon));
     }
 
     private static ShopLookup CreateSampleShopLookup()

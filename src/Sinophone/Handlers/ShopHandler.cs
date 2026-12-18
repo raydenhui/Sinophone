@@ -867,11 +867,23 @@ public sealed unsafe class ShopHandler : IDisposable
         if (node is null || depth > 12 || budget <= 0)
             return hash;
 
-        for (var current = node; current is not null && budget > 0; current = current->NextSiblingNode)
-            hash = HashSingleNode(hash, current, depth, ref budget, visited);
+        hash = HashSingleNode(hash, node, depth, ref budget, visited);
 
-        for (var current = node->PrevSiblingNode; current is not null && budget > 0; current = current->PrevSiblingNode)
+        var steps = 0;
+        for (var current = node->NextSiblingNode;
+             current is not null && current != node && budget > 0 && steps < 4096;
+             current = current->NextSiblingNode, steps++)
+        {
             hash = HashSingleNode(hash, current, depth, ref budget, visited);
+        }
+
+        steps = 0;
+        for (var current = node->PrevSiblingNode;
+             current is not null && current != node && budget > 0 && steps < 4096;
+             current = current->PrevSiblingNode, steps++)
+        {
+            hash = HashSingleNode(hash, current, depth, ref budget, visited);
+        }
 
         return hash;
     }
