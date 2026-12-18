@@ -382,7 +382,7 @@ public sealed unsafe class QuestHandler : IDisposable
         else if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
         {
             var detailAddon = (AddonJournalDetail*)addon;
-            var selectedQuestId = ReadSelectedJournalQuestId();
+            var (selectedQuestId, secondaryQuestId, _) = ReadSelectedJournalQuestIds();
             swappedAny = TranslateJournalDetailCore(
                 _swapper,
                 detailAddon,
@@ -393,7 +393,8 @@ public sealed unsafe class QuestHandler : IDisposable
                 translateDetails,
                 showEnglish,
                 playerName,
-                _log);
+                _log,
+                secondaryQuestId);
             _lastJournalDetailSignature = ComputeJournalDetailSignature(detailAddon);
             _journalDetailFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false);
             _lastJournalDetailFingerprintTickMs = Environment.TickCount64;
@@ -576,7 +577,8 @@ public sealed unsafe class QuestHandler : IDisposable
         bool translateDetails,
         bool showEnglish,
         string? playerName,
-        PluginLog? log = null)
+        PluginLog? log = null,
+        uint secondarySelectedQuestId = 0)
     {
         if (addon is null)
             return false;
@@ -593,11 +595,15 @@ public sealed unsafe class QuestHandler : IDisposable
 
         var titleText = ReadNodePlainText(titleNode);
         var titleTrimmed = titleText.Trim();
-        var resolvedQuestId = ResolveQuestIdWithTitlePreference(
+        Span<uint> questIdsBuffer = stackalloc uint[16];
+        var resolvedQuestId = ResolveQuestCandidates(
             selectedQuestId,
+            secondarySelectedQuestId,
             titleText,
             lookup,
-            out var normalizedSelected);
+            questIdsBuffer,
+            out var questIdCount);
+        var questIds = questIdsBuffer[..questIdCount];
 
         var swappedAny = false;
         var loggedFitFailure = false;
@@ -632,9 +638,6 @@ public sealed unsafe class QuestHandler : IDisposable
         CollectButtonSubtreeNodes(addon->AbandonDeclineButton, ref excludedButtons);
         CollectButtonSubtreeNodes(addon->AtkComponentButton2C8, ref excludedButtons);
 
-        Span<uint> questIds = resolvedQuestId != 0 && normalizedSelected != 0 && resolvedQuestId != normalizedSelected
-            ? [resolvedQuestId, normalizedSelected]
-            : (resolvedQuestId != 0 ? [resolvedQuestId] : []);
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
@@ -704,11 +707,15 @@ public sealed unsafe class QuestHandler : IDisposable
         var canvasNode = addon->JournalCanvasText;
 
         var titleText = ReadNodePlainText(titleNode);
-        var resolvedQuestId = ResolveQuestIdWithTitlePreference(
+        Span<uint> questIdsBuffer = stackalloc uint[16];
+        var resolvedQuestId = ResolveQuestCandidates(
             activeQuestId,
+            secondaryQuestId: 0,
             titleText,
             lookup,
-            out var normalizedActive);
+            questIdsBuffer,
+            out var questIdCount);
+        var questIds = questIdsBuffer[..questIdCount];
 
         var swappedAny = false;
         var loggedFitFailure = false;
@@ -729,10 +736,6 @@ public sealed unsafe class QuestHandler : IDisposable
         HashSet<nint>? excludedButtons = null;
         CollectButtonSubtreeNodes(addon->AcceptButton, ref excludedButtons);
         CollectButtonSubtreeNodes(addon->DeclineButton, ref excludedButtons);
-
-        Span<uint> questIds = resolvedQuestId != 0 && normalizedActive != 0 && resolvedQuestId != normalizedActive
-            ? [resolvedQuestId, normalizedActive]
-            : (resolvedQuestId != 0 ? [resolvedQuestId] : []);
 
         if (IsNodeVisible(canvasNode))
         {
@@ -819,7 +822,15 @@ public sealed unsafe class QuestHandler : IDisposable
         var primaryNode = addon->AtkTextNode250;
         var secondaryNode = addon->AtkTextNode258;
 
-        var resolvedQuestId = ResolveResultQuestId(primaryNode, secondaryNode, activeQuestId, lookup, out var normalizedActive);
+        Span<uint> questIdsBuffer = stackalloc uint[16];
+        var resolvedQuestId = ResolveResultQuestCandidates(
+            primaryNode,
+            secondaryNode,
+            activeQuestId,
+            lookup,
+            questIdsBuffer,
+            out var questIdCount);
+        var questIds = questIdsBuffer[..questIdCount];
 
         var swappedAny = false;
         var loggedFitFailure = false;
@@ -848,9 +859,6 @@ public sealed unsafe class QuestHandler : IDisposable
 
         // Only translate matched quest-detail summary text; never touch reward item names or
         // Complete/Decline buttons (and PostDraw restores every swapped node back to English).
-        Span<uint> questIds = resolvedQuestId != 0 && normalizedActive != 0 && resolvedQuestId != normalizedActive
-            ? [resolvedQuestId, normalizedActive]
-            : (resolvedQuestId != 0 ? [resolvedQuestId] : []);
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
@@ -890,76 +898,141 @@ public sealed unsafe class QuestHandler : IDisposable
         return swappedAny;
     }
 
-    private static uint ResolveQuestIdWithTitlePreference(
-        uint candidateQuestId,
+    private static uint ResolveQuestCandidates(
+        uint primaryQuestId,
+        uint secondaryQuestId,
         string titleText,
         QuestLookup lookup,
-        out uint normalizedCandidate)
+        Span<uint> destination,
+        out int candidateCount)
     {
-        normalizedCandidate = QuestLookup.NormalizeQuestRowId(candidateQuestId);
+        candidateCount = 0;
+        var primary = QuestLookup.NormalizeQuestRowId(primaryQuestId);
+        var secondary = QuestLookup.NormalizeQuestRowId(secondaryQuestId);
+
         var normalizedTitle = QuestLookup.NormalizeKey(titleText);
-        uint byTitleQuestId = 0;
         var titleCore = string.Empty;
         var normalizedTitleCore = string.Empty;
         if (normalizedTitle.Length > 0)
         {
             (_, titleCore, _) = QuestTextPolicy.SplitAffixes(titleText);
             normalizedTitleCore = QuestLookup.NormalizeKey(titleCore);
-            if (!lookup.TryGetQuestIdByEnglishName(titleText, out byTitleQuestId) && titleCore.Length > 0)
-                lookup.TryGetQuestIdByEnglishName(titleCore, out byTitleQuestId);
         }
 
-        var candidateMatchesTitle = normalizedCandidate != 0
-            && (normalizedTitle.Length == 0
-                || !lookup.TryGetEnglishQuestName(normalizedCandidate, out var expectedEn)
-                || MatchesNormalizedTitle(normalizedTitle, normalizedTitleCore, expectedEn));
+        if (IsAuthoritativeCandidate(primary, normalizedTitle, normalizedTitleCore, lookup))
+        {
+            AppendUniqueQuestId(destination, ref candidateCount, primary);
+            return primary;
+        }
 
-        return candidateMatchesTitle
-            ? normalizedCandidate
-            : (byTitleQuestId != 0 ? byTitleQuestId : normalizedCandidate);
+        if (secondary != 0
+            && secondary != primary
+            && IsAuthoritativeCandidate(secondary, normalizedTitle, normalizedTitleCore, lookup))
+        {
+            AppendUniqueQuestId(destination, ref candidateCount, secondary);
+            return secondary;
+        }
+
+        if (normalizedTitle.Length > 0)
+        {
+            var matchedByTitle = lookup.GetQuestIdsByEnglishName(titleText, destination);
+            if (matchedByTitle == 0 && titleCore.Length > 0)
+                matchedByTitle = lookup.GetQuestIdsByEnglishName(titleCore, destination);
+            candidateCount = matchedByTitle;
+        }
+
+        AppendUniqueQuestId(destination, ref candidateCount, primary);
+        AppendUniqueQuestId(destination, ref candidateCount, secondary);
+        return candidateCount > 0 ? destination[0] : 0;
     }
 
-    private static uint ResolveResultQuestId(
+    private static uint ResolveResultQuestCandidates(
         AtkTextNode* primaryNode,
         AtkTextNode* secondaryNode,
         uint activeQuestId,
         QuestLookup lookup,
-        out uint normalizedActive)
+        Span<uint> destination,
+        out int candidateCount)
     {
-        normalizedActive = QuestLookup.NormalizeQuestRowId(activeQuestId);
+        candidateCount = 0;
+        var normalizedActive = QuestLookup.NormalizeQuestRowId(activeQuestId);
         var primaryText = IsNodeVisible(primaryNode) ? ReadNodePlainText(primaryNode) : string.Empty;
         var secondaryText = IsNodeVisible(secondaryNode) ? ReadNodePlainText(secondaryNode) : string.Empty;
 
         // If authoritative EventFramework activeQuestId matches either displayed title node, keep it
         // intact so duplicate-English-name quests always load the active quest's own script.
-        if (normalizedActive != 0 && lookup.TryGetEnglishQuestName(normalizedActive, out var expectedEn))
+        if (normalizedActive != 0 && MatchesCandidateQuestTitle(normalizedActive, primaryText, secondaryText, lookup))
         {
-            if (MatchesTitle(primaryText, expectedEn) || MatchesTitle(secondaryText, expectedEn))
-                return normalizedActive;
+            AppendUniqueQuestId(destination, ref candidateCount, normalizedActive);
+            return normalizedActive;
         }
 
-        if (TryLookupQuestIdFromTitle(primaryText, lookup, out var byPrimary))
-            return byPrimary;
+        var count = GetQuestIdsFromTitle(primaryText, lookup, destination);
+        if (count == 0)
+            count = GetQuestIdsFromTitle(secondaryText, lookup, destination);
+        candidateCount = count;
 
-        if (TryLookupQuestIdFromTitle(secondaryText, lookup, out var bySecondary))
-            return bySecondary;
-
-        return normalizedActive;
+        AppendUniqueQuestId(destination, ref candidateCount, normalizedActive);
+        return candidateCount > 0 ? destination[0] : 0;
     }
 
-    private static bool MatchesTitle(string nodeText, string expectedEnglish)
+    private static bool IsAuthoritativeCandidate(
+        uint normalizedQuestId,
+        string normalizedTitle,
+        string normalizedTitleCore,
+        QuestLookup lookup)
+    {
+        if (normalizedQuestId == 0)
+            return false;
+
+        if (normalizedTitle.Length == 0)
+            return true;
+
+        var hasEnglish = lookup.TryGetEnglishQuestName(normalizedQuestId, out var expectedEn);
+        if (hasEnglish && MatchesNormalizedTitle(normalizedTitle, normalizedTitleCore, expectedEn))
+            return true;
+
+        var hasChinese = lookup.TryResolveQuestNameById(normalizedQuestId, out var expectedCn);
+        if (hasChinese && MatchesNormalizedTitle(normalizedTitle, normalizedTitleCore, expectedCn))
+            return true;
+
+        return !hasEnglish && !hasChinese;
+    }
+
+    private static bool MatchesCandidateQuestTitle(
+        uint normalizedQuestId,
+        string primaryText,
+        string secondaryText,
+        QuestLookup lookup)
+    {
+        if (lookup.TryGetEnglishQuestName(normalizedQuestId, out var expectedEn)
+            && (MatchesTitle(primaryText, expectedEn) || MatchesTitle(secondaryText, expectedEn)))
+        {
+            return true;
+        }
+
+        if (lookup.TryResolveQuestNameById(normalizedQuestId, out var expectedCn)
+            && (MatchesTitle(primaryText, expectedCn) || MatchesTitle(secondaryText, expectedCn)))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool MatchesTitle(string nodeText, string expectedTitle)
     {
         var normalizedNode = QuestLookup.NormalizeKey(nodeText);
         if (normalizedNode.Length == 0)
             return false;
 
         var (_, core, _) = QuestTextPolicy.SplitAffixes(nodeText);
-        return MatchesNormalizedTitle(normalizedNode, QuestLookup.NormalizeKey(core), expectedEnglish);
+        return MatchesNormalizedTitle(normalizedNode, QuestLookup.NormalizeKey(core), expectedTitle);
     }
 
-    private static bool MatchesNormalizedTitle(string normalizedTitle, string normalizedCore, string expectedEnglish)
+    private static bool MatchesNormalizedTitle(string normalizedTitle, string normalizedCore, string expectedTitle)
     {
-        var normalizedExpected = QuestLookup.NormalizeKey(expectedEnglish);
+        var normalizedExpected = QuestLookup.NormalizeKey(expectedTitle);
         if (normalizedExpected.Length == 0)
             return false;
 
@@ -968,17 +1041,31 @@ public sealed unsafe class QuestHandler : IDisposable
                    && string.Equals(normalizedCore, normalizedExpected, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool TryLookupQuestIdFromTitle(string nodeText, QuestLookup lookup, out uint questRowId)
+    private static int GetQuestIdsFromTitle(string nodeText, QuestLookup lookup, Span<uint> destination)
     {
-        questRowId = 0;
         if (string.IsNullOrWhiteSpace(nodeText))
-            return false;
+            return 0;
 
-        if (lookup.TryGetQuestIdByEnglishName(nodeText, out questRowId))
-            return true;
+        var count = lookup.GetQuestIdsByEnglishName(nodeText, destination);
+        if (count > 0)
+            return count;
 
         var (_, core, _) = QuestTextPolicy.SplitAffixes(nodeText);
-        return core.Length > 0 && lookup.TryGetQuestIdByEnglishName(core, out questRowId);
+        return core.Length > 0 ? lookup.GetQuestIdsByEnglishName(core, destination) : 0;
+    }
+
+    private static void AppendUniqueQuestId(Span<uint> destination, ref int count, uint questRowId)
+    {
+        if (questRowId == 0 || count >= destination.Length)
+            return;
+
+        for (var i = 0; i < count; i++)
+        {
+            if (destination[i] == questRowId)
+                return;
+        }
+
+        destination[count++] = questRowId;
     }
 
     private static bool TrySwapResultTitleNode(
@@ -1199,7 +1286,15 @@ public sealed unsafe class QuestHandler : IDisposable
     }
 
     private static ulong ComputeJournalDetailSignature(AddonJournalDetail* addon)
-        => ComputeJournalDetailSignature(ReadSelectedJournalQuestId(), addon);
+    {
+        var (primary, secondary, isCompleted) = ReadSelectedJournalQuestIds();
+        var hash = ComputeJournalDetailSignature(primary, addon);
+        hash ^= secondary;
+        hash *= 1099511628211UL;
+        hash ^= isCompleted ? 1UL : 0UL;
+        hash *= 1099511628211UL;
+        return hash;
+    }
 
     internal static ulong ComputeJournalDetailSignature(uint selectedQuestId, AddonJournalDetail* addon)
     {
@@ -1222,16 +1317,17 @@ public sealed unsafe class QuestHandler : IDisposable
         return hash;
     }
 
-    private static uint ReadSelectedJournalQuestId()
+    private static (uint Primary, uint Secondary, bool IsCompleted) ReadSelectedJournalQuestIds()
     {
         var agent = AgentQuestJournal.Instance();
         if (agent is null)
-            return 0;
+            return (0, 0, false);
 
-        var raw = agent->IsDisplayingCompletedQuests
-            ? agent->SelectedCompletedQuestId
-            : agent->SelectedQuestId;
-        return QuestLookup.NormalizeQuestRowId(raw);
+        var active = QuestLookup.NormalizeQuestRowId(agent->SelectedQuestId);
+        var completed = QuestLookup.NormalizeQuestRowId(agent->SelectedCompletedQuestId);
+        return agent->IsDisplayingCompletedQuests
+            ? (completed, active, true)
+            : (active, completed, false);
     }
 
     private static uint ReadActiveQuestRowIdFromEventFramework()

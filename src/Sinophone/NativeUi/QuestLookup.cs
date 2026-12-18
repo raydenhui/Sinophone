@@ -28,6 +28,7 @@ public sealed class QuestLookup
     private static readonly IReadOnlyDictionary<uint, string> EmptyUintMap = new Dictionary<uint, string>();
     private static readonly IReadOnlyDictionary<string, string> EmptyStringMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private static readonly IReadOnlyDictionary<string, uint> EmptyStringUintMap = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+    private static readonly IReadOnlyDictionary<string, uint[]> EmptyStringUintArrayMap = new Dictionary<string, uint[]>(StringComparer.OrdinalIgnoreCase);
 
     public static QuestLookup Empty { get; } = new(
         EmptyUintMap,
@@ -35,6 +36,7 @@ public sealed class QuestLookup
         EmptyUintMap,
         EmptyStringMap,
         EmptyStringUintMap,
+        EmptyStringUintArrayMap,
         EmptyUintMap,
         EmptyStringMap,
         EmptyUintMap,
@@ -53,6 +55,7 @@ public sealed class QuestLookup
     private readonly IReadOnlyDictionary<uint, string> _questScriptIdById;
     private readonly IReadOnlyDictionary<string, string> _questNameByEnglish;
     private readonly IReadOnlyDictionary<string, uint> _questIdByEnglish;
+    private readonly IReadOnlyDictionary<string, uint[]> _duplicateQuestIdsByEnglish;
     private readonly IReadOnlyDictionary<uint, string> _leveNameById;
     private readonly IReadOnlyDictionary<string, string> _leveNameByEnglish;
     private readonly IReadOnlyDictionary<uint, string> _leveDescById;
@@ -80,6 +83,7 @@ public sealed class QuestLookup
         IReadOnlyDictionary<uint, string> questScriptIdById,
         IReadOnlyDictionary<string, string> questNameByEnglish,
         IReadOnlyDictionary<string, uint> questIdByEnglish,
+        IReadOnlyDictionary<string, uint[]> duplicateQuestIdsByEnglish,
         IReadOnlyDictionary<uint, string> leveNameById,
         IReadOnlyDictionary<string, string> leveNameByEnglish,
         IReadOnlyDictionary<uint, string> leveDescById,
@@ -98,6 +102,7 @@ public sealed class QuestLookup
         _questScriptIdById = questScriptIdById;
         _questNameByEnglish = questNameByEnglish;
         _questIdByEnglish = questIdByEnglish;
+        _duplicateQuestIdsByEnglish = duplicateQuestIdsByEnglish;
         _leveNameById = leveNameById;
         _leveNameByEnglish = leveNameByEnglish;
         _leveDescById = leveDescById;
@@ -246,6 +251,36 @@ public sealed class QuestLookup
 
         questRowId = 0;
         return false;
+    }
+
+    /// <summary>
+    /// Writes all canonical <c>Quest</c> row IDs matching <paramref name="englishName"/> into
+    /// <paramref name="destination"/> (handling duplicate titles such as the 8 starting-city
+    /// <c>Close to Home</c> quests) and returns the number of IDs written.
+    /// </summary>
+    public int GetQuestIdsByEnglishName(string? englishName, Span<uint> destination)
+    {
+        if (destination.IsEmpty)
+            return 0;
+
+        var key = NormalizeKey(englishName);
+        if (key.Length == 0)
+            return 0;
+
+        if (_duplicateQuestIdsByEnglish.TryGetValue(key, out var multi))
+        {
+            var count = Math.Min(multi.Length, destination.Length);
+            multi.AsSpan(0, count).CopyTo(destination);
+            return count;
+        }
+
+        if (_questIdByEnglish.TryGetValue(key, out var single))
+        {
+            destination[0] = single;
+            return 1;
+        }
+
+        return 0;
     }
 
     public bool TryResolveQuestNameByEnglish(string? englishName, out string chineseName, out uint questRowId)
@@ -543,6 +578,7 @@ public sealed class QuestLookup
         var questScriptIdById = new Dictionary<uint, string>();
         var questNameByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var questIdByEnglish = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+        var duplicateQuestIdsBuilder = new Dictionary<string, List<uint>>(StringComparer.OrdinalIgnoreCase);
 
         // Index all Quest rows present in raw primary/fallback archives first so row-ID lookups
         // work even without live English sheet inputs (including future-patch rows).
@@ -598,7 +634,21 @@ public sealed class QuestLookup
                 {
                     var normEn = NormalizeKey(enTrimmed);
                     questNameByEnglish.TryAdd(normEn, cn);
-                    questIdByEnglish.TryAdd(normEn, rowId);
+                    if (!questIdByEnglish.TryAdd(normEn, rowId))
+                    {
+                        var firstId = questIdByEnglish[normEn];
+                        if (firstId != rowId)
+                        {
+                            if (!duplicateQuestIdsBuilder.TryGetValue(normEn, out var ids))
+                            {
+                                ids = [firstId];
+                                duplicateQuestIdsBuilder[normEn] = ids;
+                            }
+
+                            if (!ids.Contains(rowId))
+                                ids.Add(rowId);
+                        }
+                    }
                 }
             }
         }
@@ -670,12 +720,20 @@ public sealed class QuestLookup
         IndexJournalLabels("JournalGenre", englishJournalGenres);
         IndexJournalLabels("JournalSection", englishJournalSections);
 
+        var duplicateQuestIdsByEnglish = duplicateQuestIdsBuilder.Count == 0
+            ? EmptyStringUintArrayMap
+            : duplicateQuestIdsBuilder.ToDictionary(
+                static kv => kv.Key,
+                static kv => kv.Value.ToArray(),
+                StringComparer.OrdinalIgnoreCase);
+
         return new QuestLookup(
             questNameById,
             questEnglishNameById,
             questScriptIdById,
             questNameByEnglish,
             questIdByEnglish,
+            duplicateQuestIdsByEnglish,
             leveNameById,
             leveNameByEnglish,
             leveDescById,

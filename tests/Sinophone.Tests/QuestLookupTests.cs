@@ -689,4 +689,56 @@ public class QuestLookupTests
         Assert.Equal(versionBefore + 1, lookup.ScriptLoadVersion);
         Assert.False(lookup.TryResolveQuestDetailLine(65_538u, "Any line.", null, out _));
     }
+
+    [Fact]
+    public void GetQuestIdsByEnglishName_ReturnsAllDuplicateIdsAndHandlesUniqueOrMissingTitles()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 3_000)], 1);
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_621u, NativeTestData.BuildPayload(8, [0, 4], "冒險者入門", "ManFst002_00085"), 0),
+            (65_644u, NativeTestData.BuildPayload(8, [0, 4], "冒險者入門", "ManSea002_00108"), 0),
+            (66_104u, NativeTestData.BuildPayload(8, [0, 4], "冒險者入門", "ManWil002_00568"), 0),
+            (67_784u, NativeTestData.BuildPayload(8, [0, 4], "驚濤駭浪破艦島", "HeaVny102_02248"), 0),
+        ]);
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+        };
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_621u, "Close to Home", "ManFst002_00085"),
+                (65_644u, "Close to Home", "ManSea002_00108"),
+                (66_104u, "Close to Home", "ManWil002_00568"),
+                (67_784u, "Storming the Hull", "HeaVny102_02248"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource));
+
+        Span<uint> buffer = stackalloc uint[8];
+        var dupCount = lookup.GetQuestIdsByEnglishName("Close to Home", buffer);
+        Assert.Equal(3, dupCount);
+        Assert.Equal([65_621u, 65_644u, 66_104u], buffer[..dupCount].ToArray());
+
+        // Wrapped and whitespace-padded titles normalize cleanly.
+        var wrappedCount = lookup.GetQuestIdsByEnglishName("  close to\rhome ", buffer);
+        Assert.Equal(3, wrappedCount);
+        Assert.Equal([65_621u, 65_644u, 66_104u], buffer[..wrappedCount].ToArray());
+
+        // Bounded destination span never overflows.
+        Span<uint> tiny = stackalloc uint[2];
+        Assert.Equal(2, lookup.GetQuestIdsByEnglishName("Close to Home", tiny));
+        Assert.Equal([65_621u, 65_644u], tiny.ToArray());
+
+        // Unique title returns a single ID; unknown title returns 0.
+        var uniqueCount = lookup.GetQuestIdsByEnglishName("Storming the Hull", buffer);
+        Assert.Equal(1, uniqueCount);
+        Assert.Equal(67_784u, buffer[0]);
+        Assert.Equal(0, lookup.GetQuestIdsByEnglishName("No Such Quest", buffer));
+    }
 }
