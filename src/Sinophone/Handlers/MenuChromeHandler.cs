@@ -386,11 +386,23 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         if (node is null || depth > 24)
             return;
 
-        for (var current = node; current is not null; current = current->NextSiblingNode)
-            VisitSafeNode(current, depth, nodes, liveSet, visitedRes);
+        VisitSafeNode(node, depth, nodes, liveSet, visitedRes);
 
-        for (var current = node->PrevSiblingNode; current is not null; current = current->PrevSiblingNode)
+        var steps = 0;
+        for (var current = node->PrevSiblingNode;
+             current is not null && current != node && steps < 4096;
+             current = current->PrevSiblingNode, steps++)
+        {
             VisitSafeNode(current, depth, nodes, liveSet, visitedRes);
+        }
+
+        steps = 0;
+        for (var current = node->NextSiblingNode;
+             current is not null && current != node && steps < 4096;
+             current = current->NextSiblingNode, steps++)
+        {
+            VisitSafeNode(current, depth, nodes, liveSet, visitedRes);
+        }
     }
 
     private static void VisitSafeNode(

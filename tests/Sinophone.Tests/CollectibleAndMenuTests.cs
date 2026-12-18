@@ -1014,6 +1014,23 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         tab2Container->NodeFlags = NodeFlags.Visible;
         var fpAfterTabSwitch = MenuChromeHandler.ComputeSafeVisibleTextFingerprint(addon);
         Assert.NotEqual(fpBefore, fpAfterTabSwitch);
+
+        // Sibling cycle (both NextSiblingNode and PrevSiblingNode cycles) MUST terminate cleanly in WalkSafeTree!
+        var cycleAddon = Alloc<AtkUnitBase>();
+        var cycleRoot = Alloc<AtkResNode>();
+        cycleRoot->Width = 300;
+        cycleAddon->RootNode = cycleRoot;
+        cycleAddon->IsVisible = true;
+        var cycleA = AllocTextNode("Display Settings", width: 200, height: 22, parent: cycleRoot);
+        var cycleB = AllocTextNode("Screen Resolution", width: 200, height: 22, parent: cycleRoot);
+        cycleRoot->ChildNode = (AtkResNode*)cycleA;
+        cycleA->AtkResNode.NextSiblingNode = (AtkResNode*)cycleB;
+        cycleB->AtkResNode.NextSiblingNode = (AtkResNode*)cycleA;
+        cycleA->AtkResNode.PrevSiblingNode = (AtkResNode*)cycleB;
+        cycleB->AtkResNode.PrevSiblingNode = (AtkResNode*)cycleA;
+
+        var cycleFp = MenuChromeHandler.ComputeSafeVisibleTextFingerprint(cycleAddon);
+        Assert.NotEqual(14695981039346656037UL, cycleFp);
     }
 
     [Fact]

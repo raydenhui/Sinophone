@@ -705,6 +705,27 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         Assert.True(lookup.TryResolveStaticEnglish("Cross-world\u00A0party formed.", out var staticCn));
         Assert.Equal("已組成跨服-小隊。", staticCn);
 
+        // Dalamud SeString (as delivered by IChatGui.ChatMessage) turns MacroCode.Hyphen into en-dash
+        // and drops MacroCode.NonBreakingSpace in TextValue; ReadCleanSeString must decode raw bytes
+        // consistently via SeStringNodeText so ChatLogLookup matches static & template rows.
+        var dalamudStaticSeString = Dalamud.Game.Text.SeStringHandling.SeString.Parse(enStaticHyphen);
+        var decodedStatic = ChatLogPanelHandler.ReadCleanSeString(dalamudStaticSeString);
+        Assert.Equal("Cross-world party formed.", decodedStatic);
+        Assert.True(lookup.TryResolveLogMessage(2001u, decodedStatic, out var staticCnFromDalamud));
+        Assert.Equal("已組成跨服-小隊。", staticCnFromDalamud);
+
+        var dalamudTemplateSeString = Dalamud.Game.Text.SeStringHandling.SeString.Parse(new SeStringBuilder()
+            .Append("You obtain a Hi")
+            .BeginMacro(MacroCode.Hyphen).EndMacro()
+            .Append("Potion")
+            .BeginMacro(MacroCode.NonBreakingSpace).EndMacro()
+            .Append("from Cid.")
+            .ToArray());
+        var decodedTemplate = ChatLogPanelHandler.ReadCleanSeString(dalamudTemplateSeString);
+        Assert.Equal("You obtain a Hi-Potion from Cid.", decodedTemplate);
+        Assert.True(lookup.TryResolveLogMessage(2002u, decodedTemplate, out var tplCnFromDalamud));
+        Assert.Equal("從Cid獲得了高級-治療藥。", tplCnFromDalamud);
+
         Assert.True(lookup.TryResolveLogMessage(2002u, "You obtain a Hi-Potion\u00A0from Cid.", out var tplCn));
         Assert.Equal("從Cid獲得了高級-治療藥。", tplCn);
 

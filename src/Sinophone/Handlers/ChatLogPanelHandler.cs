@@ -1,4 +1,5 @@
 using Dalamud.Game.Chat;
+using Dalamud.Game.Text.SeStringHandling;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Sinophone.NativeUi;
 
@@ -191,7 +192,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         if (chatLookup is null)
             return;
 
-        var rendered = message.Message.TextValue;
+        var rendered = ReadCleanSeString(message.Message);
         if (string.IsNullOrWhiteSpace(rendered))
             return;
 
@@ -220,6 +221,17 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
             return;
 
         RecordStoryLinePair(_cache, englishSender, chineseSender, englishMessage, chineseMessage);
+    }
+
+    internal static string ReadCleanSeString(SeString? seString)
+    {
+        if (seString is null)
+            return string.Empty;
+
+        var encoded = seString.Encode();
+        return encoded.Length > 0
+            ? SeStringNodeText.DecodeSeStringPlainText(encoded)
+            : seString.TextValue;
     }
 
     internal static void RecordStoryLinePair(
