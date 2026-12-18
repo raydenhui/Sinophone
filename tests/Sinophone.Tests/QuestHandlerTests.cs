@@ -1041,7 +1041,12 @@ public sealed class QuestHandlerAsyncTests
                 releaseReader.Wait(TimeSpan.FromSeconds(5));
                 return primarySource.ReadSheetStrings(sheet);
             },
-            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            readClientFile: p =>
+            {
+                readerEntered.Set();
+                releaseReader.Wait(TimeSpan.FromSeconds(5));
+                return clientFiles.GetValueOrDefault(p);
+            },
             clientLanguageSuffix: "en");
 
         var swapper = harness.CreateSwapper();
@@ -1254,7 +1259,12 @@ public sealed class QuestHandlerAsyncTests
                 releaseReader.Wait(TimeSpan.FromSeconds(5));
                 return primarySource.ReadSheetStrings(sheet);
             },
-            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            readClientFile: p =>
+            {
+                readerEntered.Set();
+                releaseReader.Wait(TimeSpan.FromSeconds(5));
+                return clientFiles.GetValueOrDefault(p);
+            },
             clientLanguageSuffix: "en");
 
         var setTextCalls = 0;
