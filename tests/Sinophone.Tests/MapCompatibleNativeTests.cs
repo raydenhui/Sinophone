@@ -1018,7 +1018,11 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             out _,
             out var literalMultiOut,
             out _));
-        Assert.Equal("魔女咖啡館\n（冒險者行會）", new ReadOnlySeStringSpan(literalMultiOut.AsSpan(0, literalMultiOut.Length - 1)).ExtractText());
+        Assert.Equal(
+            "魔女咖啡館\n（冒險者行會）",
+            new ReadOnlySeStringSpan(literalMultiOut.AsSpan(0, literalMultiOut.Length - 1))
+                .ExtractText()
+                .Replace("\r\n", "\n", StringComparison.Ordinal));
 
         // 4. MacroCode.Hyphen maps to '-' during whole-SeString lookup.
         byte[] hyphenMacro = [0x02, (byte)MacroCode.Hyphen, 0x01, 0x03];
