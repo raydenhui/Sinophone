@@ -283,9 +283,20 @@ public static partial class ScriptTextTemplate
         if (template.Length == 0 || textKey.Length == 0)
             return template.Length == textKey.Length;
 
-        var parts = template.Split(Wildcard);
+        return MatchesParts(template.Split(Wildcard), textKey);
+    }
+
+    /// <summary>
+    /// Matches pre-split template segments against <paramref name="textKey"/> without allocating
+    /// capture arrays or substrings on hits or misses.
+    /// </summary>
+    internal static bool MatchesParts(string[] parts, string textKey)
+    {
+        if (parts.Length == 0 || textKey.Length == 0)
+            return parts.Length == 0 && textKey.Length == 0;
+
         if (parts.Length == 1)
-            return string.Equals(template, textKey, StringComparison.Ordinal);
+            return string.Equals(parts[0], textKey, StringComparison.Ordinal);
 
         var first = parts[0];
         var last = parts[^1];

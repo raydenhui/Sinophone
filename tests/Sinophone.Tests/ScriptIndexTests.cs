@@ -665,4 +665,30 @@ public class ScriptIndexTests
         Assert.True(fromLegacy.TryGetTemplate("Deliver the blade to the guildmaster.", out var legacyHit));
         Assert.Equal("繁體主翻譯", legacyHit);
     }
+
+    [Fact]
+    public void TryGetTemplate_HandlesSingleCharKeysAndMultiWildcardMatchAndMiss()
+    {
+        var w = ScriptTextTemplate.Wildcard;
+        var index = new ScriptIndex();
+        index.AddTemplate("?", "？");
+        index.AddTemplate($"{w} brought {w} to the Waking Sands.", "帶到了沙之家。");
+        index.AddTemplate($"Speak with {w} about {w} before leaving.", "離開前先談談。");
+
+        // Single-char literal template hit and single-char miss across prefix + wildcard buckets.
+        Assert.True(index.TryGetTemplate("?", out var question));
+        Assert.Equal("？", question);
+        Assert.False(index.TryGetTemplate("!", out _));
+        Assert.False(index.TryGetTemplate("S", out _));
+
+        // Multi-wildcard wildcard-leading and prefix-bucketed hits.
+        Assert.True(index.TryGetTemplate("Alphinaud brought the crystal to the Waking Sands.", out var multiWildcard));
+        Assert.Equal("帶到了沙之家。", multiWildcard);
+        Assert.True(index.TryGetTemplate("Speak with Minfilia about the primals before leaving.", out var multiPrefixed));
+        Assert.Equal("離開前先談談。", multiPrefixed);
+
+        // Multi-wildcard misses sharing both prefix and suffix (exercises non-allocating middle-part check).
+        Assert.False(index.TryGetTemplate("Alphinaud walked over to the Waking Sands.", out _));
+        Assert.False(index.TryGetTemplate("Speak with Minfilia regarding the primals before leaving.", out _));
+    }
 }

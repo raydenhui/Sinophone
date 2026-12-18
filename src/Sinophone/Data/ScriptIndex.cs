@@ -95,7 +95,7 @@ internal sealed class ScriptIndex
         {
             foreach (var entry in bucket)
             {
-                if (ScriptTextTemplate.TryMatchParts(entry.Parts, key, out _))
+                if (ScriptTextTemplate.MatchesParts(entry.Parts, key))
                 {
                     stored = entry.Chinese;
                     return true;
@@ -105,7 +105,7 @@ internal sealed class ScriptIndex
 
         foreach (var entry in _wildcardTemplates)
         {
-            if (ScriptTextTemplate.TryMatchParts(entry.Parts, key, out _))
+            if (ScriptTextTemplate.MatchesParts(entry.Parts, key))
             {
                 stored = entry.Chinese;
                 return true;

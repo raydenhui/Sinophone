@@ -188,7 +188,15 @@ public sealed class NativeRawPageSource : IDisposable
         foreach (var page in schema.Pages)
         {
             if (!TryRead(sheet, page.StartId, out var pageBytes))
+            {
+                if (_disposed)
+                {
+                    rows.Clear();
+                    return false;
+                }
+
                 continue;
+            }
 
             try
             {
@@ -228,6 +236,12 @@ public sealed class NativeRawPageSource : IDisposable
             {
                 // Skip unreadable pages so partial raw archives degrade cleanly to other sources.
             }
+        }
+
+        if (_disposed)
+        {
+            rows.Clear();
+            return false;
         }
 
         return rows.Count > 0;

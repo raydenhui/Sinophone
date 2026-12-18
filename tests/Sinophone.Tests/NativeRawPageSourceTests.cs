@@ -288,4 +288,55 @@ public class NativeRawPageSourceTests
         Assert.True(Volatile.Read(ref rootReadCount) <= 1);
         Assert.Equal(0, Volatile.Read(ref readsObservedAfterDisposeFinished));
     }
+
+    [Fact]
+    public async Task ReadSheetStrings_ReturnsNullInsteadOfPartialData_WhenDisposedBetweenPages()
+    {
+        var twoPageExh = NativeTestData.BuildExh(8, [0], [(0, 1), (100, 1)], 1);
+        var page0 = NativeTestData.BuildExd([(0u, NativeTestData.BuildPayload(8, [0], "第一頁"), 0)]);
+        var page100 = NativeTestData.BuildExd([(100u, NativeTestData.BuildPayload(8, [0], "第二頁"), 0)]);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/TwoPage.exh"] = twoPageExh,
+            ["exd/TwoPage_0_tc.exd"] = page0,
+            ["exd/TwoPage_100_tc.exd"] = page100,
+        };
+
+        using var inPage0 = new ManualResetEventSlim(false);
+        using var disposeQueued = new ManualResetEventSlim(false);
+        var page100ReadAttempted = 0;
+
+        // Queue Dispose on the write lock while page 0 holds the read lock so Dispose acquires the
+        // write lock as soon as page 0 finishes, strictly before page 100's TryRead can enter.
+        var source = new NativeRawPageSource(
+            path =>
+            {
+                if (string.Equals(path, "exd/TwoPage_0_tc.exd", StringComparison.OrdinalIgnoreCase))
+                {
+                    inPage0.Set();
+                    disposeQueued.Wait(TimeSpan.FromSeconds(5));
+                    Thread.Sleep(25);
+                    return page0;
+                }
+
+                if (string.Equals(path, "exd/TwoPage_100_tc.exd", StringComparison.OrdinalIgnoreCase))
+                    Interlocked.Increment(ref page100ReadAttempted);
+
+                return files.GetValueOrDefault(path);
+            },
+            "tc");
+
+        var disposeTask = Task.Run(() =>
+        {
+            inPage0.Wait(TimeSpan.FromSeconds(5));
+            disposeQueued.Set();
+            source.Dispose();
+        });
+
+        var result = source.ReadSheetStrings("TwoPage");
+        await disposeTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Null(result);
+        Assert.Equal(0, Volatile.Read(ref page100ReadAttempted));
+    }
 }
