@@ -91,7 +91,9 @@ public sealed unsafe class DrawNodeSwapperTests : IDisposable
         var addon = Alloc<AtkUnitBase>();
         var node = AllocTextNode("A potion.", width: 200, height: 24, fontSize: 12, lineSpacing: 14,
             flags: TextFlags.MultiLine | TextFlags.WordWrap);
-        _measureText = static (_, _) => (200, 38);
+        _measureText = static (_, utf8) => utf8.Length > 0 && utf8[0] == (byte)'A'
+            ? ((ushort)200, (ushort)24)
+            : ((ushort)200, (ushort)38);
         var swapper = CreateSwapper();
         swapper.BindAddon("ItemDetail", addon);
 
@@ -438,12 +440,315 @@ public sealed unsafe class DrawNodeSwapperTests : IDisposable
         Assert.Same(encoded, SeStringNodeText.EnsureSeStringNewLines(encoded));
     }
 
+    [Fact]
+    public void WrapMultiLine_UsesEnglishDrawHeightBudgetAndPreservesContainerOwnedHeight()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var journalNode = AllocTextNode(
+            "You have spoken with Alpha. Prepare yourself and enter Sigmascape V1.0.",
+            width: 372,
+            height: 22,
+            fontSize: 14,
+            lineSpacing: 20,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+
+        _measureText = (_, utf8) =>
+        {
+            var text = Encoding.UTF8.GetString(utf8, 0, Math.Max(0, utf8.Length - 1));
+            if (text.StartsWith("You have", StringComparison.Ordinal))
+                return (372, 140);
+            if (text.StartsWith("OVERFLOW", StringComparison.Ordinal))
+                return (372, 180);
+            return (372, 64);
+        };
+
+        var swapper = CreateSwapper();
+        swapper.BindAddon("JournalDetail", addon);
+
+        // 3-line Chinese (64px) fits within English draw height (140px) even with maxWrapExtraHeight = 0,
+        // and leaves the container-owned stub Height (22px) untouched after TryFitWrap called ResizeNode.
+        var chineseUtf8 = DrawNodeSwapper.ToNullTerminatedUtf8("和阿爾法進行了交談。\n\n※可以透過任務搜尋器參加。");
+        Assert.True(swapper.SwapUtf8(
+            "JournalDetail",
+            journalNode,
+            "Quest:68568",
+            chineseUtf8,
+            NodeFitMode.WrapMultiLine,
+            maxWrapExtraHeight: 0,
+            allowShrinkHeight: false));
+        Assert.Equal((ushort)22, journalNode->Height);
+        Assert.Equal((ushort)372, journalNode->Width);
+        Assert.True(swapper.HasIntactSwap("JournalDetail", journalNode));
+        Assert.False(swapper.SyncForDraw("JournalDetail", addon));
+
+        swapper.RestoreAfterDraw("JournalDetail", addon);
+        Assert.Equal("You have spoken with Alpha. Prepare yourself and enter Sigmascape V1.0.", ReadNodeText(journalNode));
+        Assert.Equal((ushort)22, journalNode->Height);
+
+        // Chinese exceeding the 140px English draw height budget still fails open and preserves stub height.
+        var overflowUtf8 = DrawNodeSwapper.ToNullTerminatedUtf8("OVERFLOW");
+        Assert.False(swapper.SwapUtf8(
+            "JournalDetail",
+            journalNode,
+            "Quest:Overflow",
+            overflowUtf8,
+            NodeFitMode.WrapMultiLine,
+            maxWrapExtraHeight: 0,
+            allowShrinkHeight: false));
+        Assert.Equal("You have spoken with Alpha. Prepare yourself and enter Sigmascape V1.0.", ReadNodeText(journalNode));
+        Assert.Equal((ushort)22, journalNode->Height);
+
+        // ActionDetail / ItemDetail (allowShrinkHeight: true) must still write fittedHeight for TooltipVerticalReflow.
+        var tooltipNode = AllocTextNode(
+            "You have a long tooltip description.",
+            width: 300,
+            height: 100,
+            fontSize: 12,
+            lineSpacing: 14,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        Assert.True(swapper.SwapUtf8(
+            "ActionDetail",
+            tooltipNode,
+            "Action:9",
+            chineseUtf8,
+            NodeFitMode.WrapMultiLine,
+            maxWrapExtraHeight: 32,
+            allowShrinkHeight: true));
+        Assert.Equal((ushort)64, tooltipNode->Height);
+    }
+
+    [Fact]
+    public void WordWrapSetTextMutation_TracksAppliedBytesForSteadySyncRestoreAndReapply()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        const string originalEnglish = "You have spoken\rwith Alpha.\r\rDuty Finder.";
+        var node = AllocTextNode(
+            originalEnglish,
+            width: 372,
+            height: 22,
+            fontSize: 14,
+            lineSpacing: 20,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var originalEnglishBytes = node->NodeText.AsSpan().ToArray();
+
+        _measureText = static (_, utf8) => utf8.Length > 0 && utf8[0] == (byte)'Y'
+            ? ((ushort)372, (ushort)120)
+            : ((ushort)372, (ushort)64);
+
+        var swapper = CreateWordWrapMutatingSwapper(wrapRunesPerLine: 16);
+        swapper.BindAddon("JournalDetail", addon);
+
+        // SeString-encoded Chinese with binary NewLine (02 10 01 03) x2 and a long first paragraph.
+        var chineseInput = SeStringNodeText.EncodeSeStringWithNewLines(
+            "和阿爾法進行了交談。做好充分的準備，前往西格瑪幻境！\n\n※可以透過任務搜尋器參加。");
+
+        Assert.True(swapper.SwapUtf8(
+            "JournalDetail",
+            node,
+            "Quest:68568",
+            chineseInput,
+            NodeFitMode.WrapMultiLine,
+            maxWrapExtraHeight: 0,
+            allowShrinkHeight: false));
+
+        // Confirm mock SetText actually mutated NodeText (replaced 02 10 01 03 -> \r and inserted wrap \r).
+        var appliedBytes = node->NodeText.AsSpan().ToArray();
+        Assert.False(appliedBytes.AsSpan().SequenceEqual(chineseInput.AsSpan(0, chineseInput.Length - 1)));
+        Assert.Contains((byte)'\r', appliedBytes);
+        Assert.False(SeStringNodeText.HasSeStringMacros(appliedBytes));
+        Assert.Equal((ushort)22, node->Height);
+        Assert.True(swapper.HasIntactSwap("JournalDetail", node));
+
+        var setTextAfterSwap = _setTextCalls;
+        var resizeAfterSwap = _resizeCalls;
+
+        // Steady-state SyncForDraw must recognize AppliedBytes: returns false with zero SetText/ResizeNode.
+        Assert.False(swapper.SyncForDraw("JournalDetail", addon));
+        Assert.Equal(setTextAfterSwap, _setTextCalls);
+        Assert.Equal(resizeAfterSwap, _resizeCalls);
+
+        // Fast-path SwapUtf8 with same key while node holds AppliedBytes also does zero SetText/ResizeNode.
+        Assert.True(swapper.SwapUtf8(
+            "JournalDetail",
+            node,
+            "Quest:68568",
+            chineseInput,
+            NodeFitMode.WrapMultiLine,
+            maxWrapExtraHeight: 0,
+            allowShrinkHeight: false));
+        Assert.Equal(setTextAfterSwap, _setTextCalls);
+        Assert.Equal(resizeAfterSwap, _resizeCalls);
+
+        // RestoreAfterDraw restores the exact original English bytes.
+        swapper.RestoreAfterDraw("JournalDetail", addon);
+        Assert.True(node->NodeText.AsSpan().SequenceEqual(originalEnglishBytes));
+        Assert.Equal((ushort)22, node->Height);
+        Assert.Equal(setTextAfterSwap + 1, _setTextCalls);
+
+        // ApplyForDraw re-applies cleanly without calling ResizeNode, producing identical AppliedBytes.
+        Assert.False(swapper.ApplyForDraw("JournalDetail", addon));
+        Assert.True(node->NodeText.AsSpan().SequenceEqual(appliedBytes));
+        Assert.Equal(resizeAfterSwap, _resizeCalls);
+        Assert.Equal(setTextAfterSwap + 2, _setTextCalls);
+
+        // Following SyncForDraw stays a zero-work no-op.
+        Assert.False(swapper.SyncForDraw("JournalDetail", addon));
+        Assert.Equal(setTextAfterSwap + 2, _setTextCalls);
+        Assert.Equal(resizeAfterSwap, _resizeCalls);
+    }
+
+    [Fact]
+    public void RestoreSwap_RestoresHeightWhenGameOverwritesNode()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var node = AllocTextNode(
+            "Short English text.",
+            width: 200,
+            height: 40,
+            fontSize: 12,
+            lineSpacing: 14,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        _measureText = static (_, utf8) => utf8.Length > 0 && utf8[0] == (byte)'S'
+            ? ((ushort)200, (ushort)40)
+            : ((ushort)200, (ushort)68);
+
+        var swapper = CreateSwapper();
+        swapper.BindAddon("ItemDetail", addon);
+
+        var chineseUtf8 = DrawNodeSwapper.ToNullTerminatedUtf8("比較長的中文道具說明文字。");
+        Assert.True(swapper.SwapUtf8("ItemDetail", node, "Item:1", chineseUtf8, NodeFitMode.WrapMultiLine, maxWrapExtraHeight: 40));
+        Assert.Equal((ushort)68, node->Height);
+
+        // Game overwrites NodeText with new English without resetting Height (still 68 == FittedHeight).
+        WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8("Different English text."));
+        Assert.True(swapper.SyncForDraw("ItemDetail", addon));
+
+        swapper.ClearAddon("ItemDetail", addon);
+        Assert.Equal((ushort)40, node->Height);
+        Assert.Equal("Different English text.", ReadNodeText(node));
+
+        // When the game already wrote its own new Height (!= FittedHeight), RestoreSwap leaves it untouched.
+        var node2 = AllocTextNode(
+            "Short English text.",
+            width: 200,
+            height: 40,
+            fontSize: 12,
+            lineSpacing: 14,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        Assert.True(swapper.SwapUtf8("ItemDetail", node2, "Item:2", chineseUtf8, NodeFitMode.WrapMultiLine, maxWrapExtraHeight: 40));
+        Assert.Equal((ushort)68, node2->Height);
+        WriteRawNodeText(node2, DrawNodeSwapper.ToNullTerminatedUtf8("Tall English text."));
+        node2->Height = 92;
+        swapper.ClearAddon("ItemDetail", addon);
+        Assert.Equal((ushort)92, node2->Height);
+
+        // Container-owned node where FontSize was shrunk: game overwrite must restore FontSize without
+        // calling ResizeNode or clobbering the stub ULD Height (22px).
+        var journalNode = AllocTextNode(
+            "Short English text.",
+            width: 372,
+            height: 22,
+            fontSize: 14,
+            lineSpacing: 20,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        _measureText = (addr, utf8) =>
+        {
+            var current = (AtkTextNode*)addr;
+            if (utf8.Length > 0 && utf8[0] == (byte)'S')
+                return (372, 100);
+            if (utf8.Length > 0 && utf8[0] == (byte)'N')
+                return (372, 80);
+            return current->FontSize >= 14 ? ((ushort)372, (ushort)120) : ((ushort)372, (ushort)90);
+        };
+
+        Assert.True(swapper.SwapUtf8(
+            "JournalDetail",
+            journalNode,
+            "Quest:Shrink",
+            chineseUtf8,
+            NodeFitMode.WrapMultiLine,
+            maxWrapExtraHeight: 0,
+            allowShrinkHeight: false));
+        Assert.True(journalNode->FontSize < 14);
+        Assert.Equal((ushort)22, journalNode->Height);
+
+        var resizeBeforeOverwriteRestore = _resizeCalls;
+        WriteRawNodeText(journalNode, DrawNodeSwapper.ToNullTerminatedUtf8("Next quest English."));
+        swapper.ClearAddon("JournalDetail", addon);
+        Assert.Equal((byte)14, journalNode->FontSize);
+        Assert.Equal((ushort)22, journalNode->Height);
+        Assert.Equal(resizeBeforeOverwriteRestore, _resizeCalls);
+    }
+
     private DrawNodeSwapper CreateSwapper()
         => new(new DrawNodeOperations(
             SetNodeText,
             ResizeNode,
             MeasureNode,
             static (_, text) => ((ushort)(text.Length * 8), 20)));
+
+    private DrawNodeSwapper CreateWordWrapMutatingSwapper(int wrapRunesPerLine)
+        => new(new DrawNodeOperations(
+            (node, utf8) => SetNodeTextWithWordWrap(node, utf8, wrapRunesPerLine),
+            ResizeNode,
+            MeasureNode,
+            static (_, text) => ((ushort)(text.Length * 8), 20)));
+
+    private void SetNodeTextWithWordWrap(AtkTextNode* node, byte[] utf8NullTerminated, int wrapRunesPerLine)
+    {
+        _setTextCalls++;
+        if ((node->TextFlags & TextFlags.WordWrap) == 0)
+        {
+            WriteRawNodeText(node, utf8NullTerminated);
+            return;
+        }
+
+        // Simulate FFXIV AtkTextNode::SetText on WordWrap nodes: convert 02 10 01 03 (NewLine)
+        // and \n into \r, then insert \r at wrap boundaries (leaving lines that already fit alone).
+        var raw = utf8NullTerminated.AsSpan(0, Math.Max(0, utf8NullTerminated.Length - 1));
+        var normalized = new List<byte>(raw.Length);
+        for (var i = 0; i < raw.Length; i++)
+        {
+            if (i + 3 < raw.Length && raw[i] == 0x02 && raw[i + 1] == 0x10 && raw[i + 2] == 0x01 && raw[i + 3] == 0x03)
+            {
+                normalized.Add((byte)'\r');
+                i += 3;
+            }
+            else if (raw[i] == (byte)'\n')
+            {
+                normalized.Add((byte)'\r');
+            }
+            else
+            {
+                normalized.Add(raw[i]);
+            }
+        }
+
+        var decoded = Encoding.UTF8.GetString(normalized.ToArray());
+        var sb = new StringBuilder(decoded.Length + 8);
+        var lineLen = 0;
+        var effectiveWrap = Math.Max(1, wrapRunesPerLine * Math.Max(1, (int)node->Width) / 372);
+        foreach (var ch in decoded)
+        {
+            if (ch == '\r')
+            {
+                sb.Append('\r');
+                lineLen = 0;
+                continue;
+            }
+
+            if (lineLen >= effectiveWrap)
+            {
+                sb.Append('\r');
+                lineLen = 0;
+            }
+
+            sb.Append(ch);
+            lineLen++;
+        }
+
+        WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(sb.ToString()));
+    }
 
     private void SetNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
     {
