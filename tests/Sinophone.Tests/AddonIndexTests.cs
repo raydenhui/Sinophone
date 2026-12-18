@@ -357,6 +357,51 @@ public class AddonIndexTests
         Assert.Equal(2, index.TemplateCount);
     }
 
+    [Fact]
+    public void AddParameterizedAndAddPromptVariants_RejectWeakPunctuationAndShortConnectiveTemplates()
+    {
+        var index = new AddonIndex();
+
+        // Punctuation-only and short unanchored connective templates must never be indexed.
+        index.AddParameterized(new AddonParameterTemplate($"{Wildcard} and {Wildcard}.", [1, 2]), "與。", null);
+        index.AddParameterized(new AddonParameterTemplate($"{Wildcard} - {Wildcard}.", [1, 2]), "減。", null);
+        index.AddParameterized(new AddonParameterTemplate($"“{Wildcard}” ({Wildcard})?", [1, 2]), "括號？", null);
+        index.AddParameterized(new AddonParameterTemplate($"{Wildcard}, {Wildcard}, {Wildcard}, {Wildcard}.", [1, 2, 3, 4]), "逗號。", null);
+        index.AddParameterized(new AddonParameterTemplate($"{Wildcard} to the {Wildcard}.", [1, 2]), "短連接。", null);
+
+        index.AddPromptVariants("UNKNOWN and UNKNOWN.", "未知與未知。", null);
+        index.AddPromptVariants("UNKNOWN - UNKNOWN.", "未知減未知。", null);
+        index.AddPromptVariants("  -  .", "空白減。", null);
+
+        Assert.Equal(0, index.TemplateCount);
+        Assert.False(index.TryResolveText("Alpha and Beta.", null, (ch, _, _, _) => ch, out _));
+        Assert.False(index.TryResolveText("“Item” (HQ)?", null, (ch, _, _, _) => ch, out _));
+    }
+
+    [Fact]
+    public void TryResolveText_RejectsWeakTemplateEvenWhenReadFromStaleCache()
+    {
+        // Craft a binary cache stream containing a legacy weak template directly.
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write(0); // _labels count
+            writer.Write(1); // _templates count
+            writer.Write($"{Wildcard} and {Wildcard}.");
+            writer.Write("不應匹配。");
+            writer.Write(false); // no macro
+            writer.Write(-1);    // null indices
+            writer.Write(0); // _parameterizedExact count
+        }
+
+        stream.Position = 0;
+        var index = new AddonIndex();
+        using (var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true))
+            index.ReadFrom(reader);
+
+        Assert.False(index.TryResolveText("Alpha and Beta.", null, (ch, _, _, _) => ch, out _));
+    }
+
     private static AddonIndex RoundTrip(AddonIndex index)
     {
         using var stream = new MemoryStream();

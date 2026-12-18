@@ -240,7 +240,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private void HandleItemDetailPreDraw(AtkUnitBase* liveAddon)
     {
         if (ResolveItemNameMode(_configuration) == DisplayMode.InGameText)
-            ReapplyTooltip();
+            ReapplyTooltip(liveAddon);
         else if (_tooltipNode != 0)
             RestoreTooltip();
 
@@ -338,11 +338,13 @@ public sealed unsafe class ItemNameHandler : IDisposable
         => HookGuard.Run(_log, "Item name", () => Show(hoveredItem));
 
     /// <summary>
-    /// Persistent PreDraw check: when the tooltip node still holds our Chinese bytes, does nothing
-    /// (zero <c>GetAddonByName</c>, zero <c>SetText</c>, zero <c>ResizeNodeForCurrentText</c>).
+    /// Persistent PreDraw check: validates the tracked name node against <paramref name="liveAddon"/>
+    /// BEFORE dereferencing it so a recreated addon or replaced node can never trigger a
+    /// use-after-free. When the live node still holds our Chinese bytes, does nothing (zero
+    /// <c>GetAddonByName</c>, zero <c>SetText</c>, zero <c>ResizeNodeForCurrentText</c>).
     /// Restored cleanly when hidden, finalized, disabled, or disposed.
     /// </summary>
-    private void ReapplyTooltip()
+    private void ReapplyTooltip(AtkUnitBase* liveAddon)
     {
         if (_tooltipNode == 0
             || _tooltipSwap is not { } swap
@@ -351,19 +353,48 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
-        var node = (AtkTextNode*)_tooltipNode;
-        if (node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
-            return;
-
-        // The tooltip can replace its name node while it is open. Writing the old address
-        // would touch another addon's memory.
-        if (CurrentNameNode() != _tooltipNode)
+        var isCurrent = liveAddon is not null
+            ? IsTooltipNodeCurrent(liveAddon, _tooltipNode)
+            : CurrentNameNode() == _tooltipNode;
+        if (!isCurrent)
         {
             ForgetTooltip();
             return;
         }
 
+        var node = (AtkTextNode*)_tooltipNode;
+        if (node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
+            return;
+
         ApplySwap(node, swap);
+    }
+
+    internal static bool IsTooltipNodeCurrent(AtkUnitBase* liveAddon, nint trackedNode)
+        => trackedNode != 0
+           && liveAddon is not null
+           && (nint)((AddonItemDetail*)liveAddon)->ItemNameText == trackedNode;
+
+    internal static bool TryReapplyTrackedTooltipNode(
+        AtkUnitBase* liveAddon,
+        ref nint trackedNode,
+        ReadOnlySpan<byte> expectedChineseBytes,
+        Action<nint> reapplyAction)
+    {
+        if (trackedNode == 0)
+            return false;
+
+        if (!IsTooltipNodeCurrent(liveAddon, trackedNode))
+        {
+            trackedNode = 0;
+            return false;
+        }
+
+        var node = (AtkTextNode*)trackedNode;
+        if (node->NodeText.AsSpan().SequenceEqual(expectedChineseBytes))
+            return true;
+
+        reapplyAction(trackedNode);
+        return true;
     }
 
     private void Show(ulong hoveredItem)
@@ -668,15 +699,18 @@ public sealed unsafe class ItemNameHandler : IDisposable
         }
 
         var originalDescHeight = _swapper.MeasureCurrentWrappedHeight(descNode);
+        var payloadBytes = SeStringNodeText.HasSeStringMacros(descNode->NodeText.AsSpan())
+            ? SeStringNodeText.EnsureSeStringNewLines(descBytes)
+            : descBytes;
         var key = $"{parsed.Value.Sheet}:{parsed.Value.RowId}";
         if (_swapper.SwapUtf8(
                 ItemDetailAddon,
                 descNode,
                 key,
-                descBytes,
+                payloadBytes,
                 NodeFitMode.WrapMultiLine,
                 maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
-                compactFallbackUtf8: SeStringCompact.CollapseNewLines(descBytes),
+                compactFallbackUtf8: SeStringCompact.CollapseNewLines(payloadBytes),
                 allowShrinkHeight: true))
         {
             _itemDetailReflow.Apply(addon, descNode, originalDescHeight, descNode->Height, descGroup);
@@ -718,83 +752,29 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         var englishName = GetEnglishName(parsed.Value.Sheet, parsed.Value.RowId);
         var englishDesc = GetEnglishDescription(parsed.Value.Sheet, parsed.Value.RowId);
+        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish;
+        var store = _getStore();
+        var lookup = _getLookup();
 
-        var nodes = _swapper.CollectTextNodes(addon);
-        _swapper.PruneToCollectedNodes(MiragePrismItemDetailAddon);
-        _mirageNodeInfos.Clear();
-        _mirageNodeAddresses.Clear();
-
-        foreach (var address in nodes)
-        {
-            var node = (AtkTextNode*)address;
-            var text = node->NodeText.ToString();
-            if (string.IsNullOrWhiteSpace(text))
-                continue;
-
-            _mirageNodeAddresses.Add(address);
-            _mirageNodeInfos.Add(new MirageItemDetailNodeInfo(
-                node->AtkResNode.IsVisible(),
-                (node->TextFlags & TextFlags.MultiLine) != 0,
-                text.Trim()));
-        }
-
-        SelectMirageItemDetailNodes(
-            CollectionsMarshal.AsSpan(_mirageNodeInfos),
+        var matchedAny = TranslateMirageItemDetailCore(
+            _swapper,
+            _mirageDetailReflow,
+            _mirageNodeInfos,
+            _mirageNodeAddresses,
+            addon,
+            parsed.Value.Sheet,
+            parsed.Value.RowId,
             englishName,
             englishDesc,
-            out var titleIndex,
-            out var descIndex);
+            store,
+            lookup,
+            translateName,
+            translateDesc,
+            showEnglish,
+            ReadPlayerParameterContext());
 
-        var matchedAny = false;
-
-        if (translateName && titleIndex >= 0)
-        {
-            var content = Resolve(_getStore(), parsed.Value.Sheet, parsed.Value.RowId, englishName);
-            if (content is not null)
-            {
-                var titleNode = (AtkTextNode*)_mirageNodeAddresses[titleIndex];
-                var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish;
-                var formatted = FormatMirageItemTitle(
-                    _mirageNodeInfos[titleIndex].TrimmedText,
-                    content.Value.ChineseName,
-                    content.Value.EnglishName,
-                    showEnglish);
-                _swapper.SwapText(MiragePrismItemDetailAddon, titleNode, formatted, NodeFitMode.GrowSingleLine);
-                matchedAny = true;
-            }
-        }
-
-        if (translateDesc && descIndex >= 0)
-        {
-            var lookup = _getLookup();
-            if (lookup is not null
-                && lookup.TryResolveItemDescription(
-                    parsed.Value.Sheet,
-                    parsed.Value.RowId,
-                    out var descBytes,
-                    ReadPlayerParameterContext()))
-            {
-                var descNode = (AtkTextNode*)_mirageNodeAddresses[descIndex];
-                var originalDescHeight = _swapper.MeasureCurrentWrappedHeight(descNode);
-                var key = $"Mirage:{parsed.Value.Sheet}:{parsed.Value.RowId}";
-                if (_swapper.SwapUtf8(
-                        MiragePrismItemDetailAddon,
-                        descNode,
-                        key,
-                        descBytes,
-                        NodeFitMode.WrapMultiLine,
-                        maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
-                        compactFallbackUtf8: SeStringCompact.CollapseNewLines(descBytes),
-                        allowShrinkHeight: true))
-                {
-                    _mirageDetailReflow.Apply(addon, descNode, originalDescHeight, descNode->Height);
-                    matchedAny = true;
-                }
-            }
-        }
-
-        var descUnavailable = !translateDesc || string.IsNullOrWhiteSpace(englishDesc) || _getLookup() is null;
-        var titleUnavailable = !translateName || string.IsNullOrWhiteSpace(englishName) || _getStore() is null;
+        var descUnavailable = !translateDesc || string.IsNullOrWhiteSpace(englishDesc) || lookup is null;
+        var titleUnavailable = !translateName || string.IsNullOrWhiteSpace(englishName) || store is null;
         if (matchedAny || (descUnavailable && titleUnavailable))
         {
             _lastMirageItemId = rawItemId;
@@ -804,6 +784,118 @@ public sealed unsafe class ItemNameHandler : IDisposable
         {
             _swapper.MarkScanned(MiragePrismItemDetailAddon, clearDirty: false);
         }
+    }
+
+    internal static bool TranslateMirageItemDetailCore(
+        DrawNodeSwapper swapper,
+        TooltipVerticalReflow reflow,
+        List<MirageItemDetailNodeInfo> nodeInfos,
+        List<nint> nodeAddresses,
+        AtkUnitBase* addon,
+        string sheet,
+        uint rowId,
+        string? englishName,
+        string? englishDesc,
+        TranslationStore? store,
+        NativeSurfaceLookup? lookup,
+        bool translateName,
+        bool translateDesc,
+        bool showEnglish,
+        PlayerParameterContext playerContext = default,
+        int? screenHeight = null)
+    {
+        if (addon is null)
+            return false;
+
+        swapper.BindAddon(MiragePrismItemDetailAddon, addon);
+        var nodes = swapper.CollectTextNodes(addon);
+        swapper.PruneToCollectedNodes(MiragePrismItemDetailAddon);
+        nodeInfos.Clear();
+        nodeAddresses.Clear();
+
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            var text = SeStringNodeText.ReadNodePlainText(node);
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            nodeAddresses.Add(address);
+            nodeInfos.Add(new MirageItemDetailNodeInfo(
+                IsNodeVisibleInTree(&node->AtkResNode),
+                (node->TextFlags & TextFlags.MultiLine) != 0,
+                text.Trim()));
+        }
+
+        SelectMirageItemDetailNodes(
+            CollectionsMarshal.AsSpan(nodeInfos),
+            englishName,
+            englishDesc,
+            out var titleIndex,
+            out var descIndex);
+
+        var matchedAny = false;
+
+        if (translateName && titleIndex >= 0)
+        {
+            var content = Resolve(store, sheet, rowId, englishName);
+            if (content is not null)
+            {
+                var titleNode = (AtkTextNode*)nodeAddresses[titleIndex];
+                var formatted = FormatMirageItemTitle(
+                    nodeInfos[titleIndex].TrimmedText,
+                    content.Value.ChineseName,
+                    content.Value.EnglishName,
+                    showEnglish);
+                swapper.SwapText(MiragePrismItemDetailAddon, titleNode, formatted, NodeFitMode.GrowSingleLine);
+                matchedAny = true;
+            }
+        }
+
+        if (translateDesc && descIndex >= 0 && lookup is not null
+            && lookup.TryResolveItemDescription(sheet, rowId, out var descBytes, playerContext))
+        {
+            var descNode = (AtkTextNode*)nodeAddresses[descIndex];
+            var originalDescHeight = swapper.MeasureCurrentWrappedHeight(descNode);
+            var payloadBytes = SeStringNodeText.HasSeStringMacros(descNode->NodeText.AsSpan())
+                ? SeStringNodeText.EnsureSeStringNewLines(descBytes)
+                : descBytes;
+            var key = $"Mirage:{sheet}:{rowId}";
+            if (swapper.SwapUtf8(
+                    MiragePrismItemDetailAddon,
+                    descNode,
+                    key,
+                    payloadBytes,
+                    NodeFitMode.WrapMultiLine,
+                    maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
+                    compactFallbackUtf8: SeStringCompact.CollapseNewLines(payloadBytes),
+                    allowShrinkHeight: true))
+            {
+                if (screenHeight.HasValue)
+                    reflow.Apply(addon, descNode, originalDescHeight, descNode->Height, screenHeight.Value);
+                else
+                    reflow.Apply(addon, descNode, originalDescHeight, descNode->Height);
+                matchedAny = true;
+            }
+        }
+
+        return matchedAny;
+    }
+
+    private static bool IsNodeVisibleInTree(AtkResNode* node)
+    {
+        if (node is null)
+            return false;
+
+        var current = node;
+        for (var depth = 0; depth < 16 && current is not null; depth++)
+        {
+            if ((current->NodeFlags & NodeFlags.Visible) == 0)
+                return false;
+            current = current->ParentNode;
+        }
+
+        return true;
     }
 
     /// <summary>

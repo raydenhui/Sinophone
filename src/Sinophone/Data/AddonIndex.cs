@@ -133,8 +133,11 @@ internal sealed partial class AddonIndex
         var cursor = CreateCursor(key);
         while (cursor.TryNext(out var template))
         {
-            if (!ScriptTextTemplate.TryMatchParts(template.Parts, key, out var captures))
+            if (!ScriptTextTemplate.CanIdentify(template.Template)
+                || !ScriptTextTemplate.TryMatchParts(template.Parts, key, out var captures))
+            {
                 continue;
+            }
 
             matchedAny = true;
             var candidate = resolve(template.Chinese, captures, template.ParameterIndices, template.MacroTemplate);
@@ -196,11 +199,11 @@ internal sealed partial class AddonIndex
         if (english.Contains("UNKNOWN", StringComparison.Ordinal))
         {
             var template = ScriptTextTemplate.BuildFromPlainText(english);
-            if (ScriptTextTemplate.LiteralLength(template) >= 4)
+            if (ScriptTextTemplate.CanIdentify(template))
                 AddTemplate(template, chinese, null, macro);
 
             var loose = ScriptTextTemplate.BuildLooseFromPlainText(english);
-            if (ScriptTextTemplate.LiteralLength(loose) >= 4
+            if (ScriptTextTemplate.CanIdentify(loose)
                 && !string.Equals(loose, template, StringComparison.Ordinal))
             {
                 AddTemplate(loose, chinese, null, macro);
@@ -214,7 +217,7 @@ internal sealed partial class AddonIndex
                 var firstLine = english[..firstLineEnd].Trim();
                 var prefix = ScriptTextTemplate.BuildLooseFromPlainText(firstLine)
                              + ScriptTextTemplate.Wildcard;
-                if (ScriptTextTemplate.LiteralLength(prefix) >= 4)
+                if (ScriptTextTemplate.CanIdentify(prefix))
                     AddTemplate(prefix, chinese, null, macro);
             }
         }
@@ -227,7 +230,7 @@ internal sealed partial class AddonIndex
         if (!hasRuntimeParams && english.Contains("  ", StringComparison.Ordinal))
         {
             var wordTemplate = ScriptTextTemplate.BuildWordGapTemplate(english);
-            if (ScriptTextTemplate.LiteralLength(wordTemplate) >= 4)
+            if (ScriptTextTemplate.CanIdentify(wordTemplate))
                 AddTemplate(wordTemplate, chinese, null, macro);
         }
 
@@ -317,6 +320,9 @@ internal sealed partial class AddonIndex
 
     private static bool MeetsLiteralThreshold(string template)
     {
+        if (!ScriptTextTemplate.CanIdentify(template))
+            return false;
+
         var literalLength = ScriptTextTemplate.LiteralLength(template);
         var anchoredBothEnds = template.Length >= 2
                                && template[0] != ScriptTextTemplate.Wildcard

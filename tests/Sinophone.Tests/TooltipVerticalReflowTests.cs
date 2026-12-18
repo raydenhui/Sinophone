@@ -443,6 +443,78 @@ public sealed unsafe class TooltipVerticalReflowTests : IDisposable
         Assert.Equal((ushort)200, bgCollision->Height);
     }
 
+    [Fact]
+    public void ReapplyIfReset_PreservesOriginalDimensionsOnPartialFooterShiftAndZeroDeltaRecompute()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->NodeId = 1;
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        descGroup->NodeFlags = NodeFlags.Visible;
+        var footer1 = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        footer1->NodeFlags = NodeFlags.Visible;
+        var footer2 = AllocResNode(nodeId: 21, y: 95f, height: 20, parent: root);
+        footer2->NodeFlags = 0; // Initially hidden.
+        LinkSiblings(root, descGroup, footer1, footer2);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.Equal((ushort)224, root->Height);
+        Assert.Equal((ushort)74, descGroup->Height);
+        Assert.Equal(144f, footer1->Y);
+
+        // Partial shift: FFXIV reveals footer2 at overlapping Y=95; SyncLayoutState brings footer2 to 119
+        // and the overlap check adds +5px on top of the active +24px reflow (total +29px).
+        footer2->NodeFlags = NodeFlags.Visible;
+        footer2->Y = 95f;
+        reflow.ReapplyIfReset(addon, _ => true);
+
+        // Required footer Y is 60 + 4 + 56 + 4 = 124 -> +5px extra delta on top of +24px.
+        Assert.True(reflow.HasActiveReflow);
+        Assert.Equal(124f, footer2->Y);
+        Assert.Equal(149f, footer1->Y);
+        Assert.Equal((ushort)229, root->Height);
+        Assert.Equal((ushort)79, descGroup->Height);
+
+        // Restore must return root, descGroup, footer1, and footer2 all the way back to their TRUE pre-reflow values (200, 50, 120, 95), not 224/74/144/119.
+        reflow.Restore(addon, _ => true);
+        Assert.False(reflow.HasActiveReflow);
+        Assert.Equal((ushort)200, root->Height);
+        Assert.Equal((ushort)50, descGroup->Height);
+        Assert.Equal(120f, footer1->Y);
+        Assert.Equal(95f, footer2->Y);
+
+        // Zero-delta recompute edge case: if Apply returns 0 during ReapplyIfReset, prior _state must NOT be dropped.
+        footer2->NodeFlags = 0;
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.True(reflow.HasActiveReflow);
+        footer2->NodeFlags = NodeFlags.Visible;
+        footer2->Y = 76f;
+        descText->Height = 8; // Below MinDescriptionHeight (12) so recomputed Apply returns 0.
+        // Footer2 at Y=76 overlaps descBottom=72+4=76? Set footer2->Y=75 to trigger HasOverlappingFooter with minFooterY=76? Set descText->Height=10 so minFooterY=76, required=78, footer2=76 triggers HasOverlappingFooter while ComputeVerticalReflow returns 0!
+        descText->Height = 10;
+        footer2->Y = 76f;
+        reflow.ReapplyIfReset(addon, _ => true);
+        Assert.True(reflow.HasActiveReflow);
+
+        reflow.Restore(addon, _ => true);
+        Assert.Equal((ushort)200, root->Height);
+        Assert.Equal((ushort)50, descGroup->Height);
+        Assert.Equal(120f, footer1->Y);
+    }
+
     private static void LinkPrevSiblingsOnly(AtkResNode* parent, params AtkResNode*[] childrenFromHead)
     {
         if (childrenFromHead.Length == 0)

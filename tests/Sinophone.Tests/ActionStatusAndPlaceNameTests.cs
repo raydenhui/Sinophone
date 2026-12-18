@@ -1,5 +1,7 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Dalamud.Game.Gui;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Handlers;
@@ -870,5 +872,308 @@ public class ActionStatusAndPlaceNameTests
         Assert.True(lookup.TryResolveHoveredAction(DetailKind.Action, 9999, 0, "Blue Spell", false, out var byText));
         Assert.Equal("青魔法", byText.FormattedName);
         Assert.False(lookup.TryResolveHoveredAction(DetailKind.MainCommand, 9999, 0, "Blue Spell", false, out _));
+    }
+}
+
+public sealed unsafe class ActionStatusHandlerCoreTests : IDisposable
+{
+    private readonly List<nint> _allocations = [];
+    private readonly Dictionary<nint, byte[]> _nodeBuffers = [];
+
+    public void Dispose()
+    {
+        foreach (var ptr in _allocations)
+            NativeMemory.Free((void*)ptr);
+        _allocations.Clear();
+    }
+
+    [Fact]
+    public void TranslateStatusTooltipCore_DecodesSeStringNewLineAndReencodesBinaryNewLine()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Status"] = new()
+            {
+                [42] = [Encoding.UTF8.GetBytes("再生"), Encoding.UTF8.GetBytes("持續恢復體力。")],
+            },
+        };
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [],
+            [(42, "Regen")],
+            [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        // Status tooltip text encoded with binary SeString NewLine (02 10 01 03) instead of ASCII '\n'.
+        byte[] statusBytes =
+        [
+            .. Encoding.UTF8.GetBytes("Regen"),
+            0x02, 0x10, 0x01, 0x03,
+            .. Encoding.UTF8.GetBytes("Restores HP over time."),
+            0x00,
+        ];
+        var node = AllocTextNode(statusBytes, width: 220, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        node->AtkResNode.ParentNode = root;
+        node->AtkResNode.NodeFlags = NodeFlags.Visible;
+        root->ChildNode = (AtkResNode*)node;
+
+        var swapper = CreateSwapper();
+        var count = ActionStatusHandler.TranslateStatusTooltipCore(
+            swapper, addon, lookup, translateNames: true, translateDescriptions: true, showEnglish: false);
+
+        Assert.Equal(1, count);
+        var written = node->NodeText.AsSpan();
+        Assert.True(SeStringNodeText.HasSeStringMacros(written));
+        Assert.Equal("再生\n持續恢復體力。", SeStringNodeText.DecodeSeStringPlainText(written));
+    }
+
+    [Fact]
+    public void TranslateActionMenuCore_DiscoversPrevSiblingAndListRowsWithoutEllipsisAndPrunesStale()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Action"] = new()
+            {
+                [149] = [Encoding.UTF8.GetBytes("猛擊")],
+                [75] = [Encoding.UTF8.GetBytes("精準刺")],
+            },
+        };
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [(149, "Heavy Swing"), (75, "True Thrust")],
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        // Use a plain AtkUnitBase (zero high-offset AddonActionMenu fields!).
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        var rowPrev = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Heavy Swing"), width: 140, height: 20, flags: TextFlags.AutoAdjustNodeSize);
+        rowPrev->AtkResNode.ParentNode = root;
+        rowPrev->AtkResNode.NodeFlags = NodeFlags.Visible;
+        var rowHead = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Unmatched Label"), width: 140, height: 20);
+        rowHead->AtkResNode.ParentNode = root;
+        rowHead->AtkResNode.NodeFlags = NodeFlags.Visible;
+        rowHead->AtkResNode.PrevSiblingNode = (AtkResNode*)rowPrev;
+        root->ChildNode = (AtkResNode*)rowHead;
+
+        // Also add a ComponentType.List in UldManager.NodeList + an unallocated list (must not crash!).
+        var listComp = Alloc<AtkComponentList>();
+        var listInfo = Alloc<AtkUldComponentInfo>();
+        listInfo->ComponentType = ComponentType.List;
+        listComp->AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)listInfo;
+        listComp->AtkComponentBase.UldManager.ObjectCount = 1;
+        var listRowText = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("True Thrust"), width: 140, height: 20, flags: TextFlags.AutoAdjustNodeSize);
+        listRowText->AtkResNode.NodeFlags = NodeFlags.Visible;
+        var renderer = Alloc<AtkComponentListItemRenderer>();
+        renderer->ButtonTextNode = listRowText;
+        var items = (AtkComponentList.ListItem*)NativeMemory.AllocZeroed((nuint)sizeof(AtkComponentList.ListItem));
+        _allocations.Add((nint)items);
+        items[0].AtkComponentListItemRenderer = renderer;
+        listComp->ItemRendererList = items;
+        listComp->ListLength = 1;
+        listComp->AllocatedItemRendererListLength = 1;
+        var listNode = Alloc<AtkComponentNode>();
+        listNode->AtkResNode.Type = (NodeType)1001;
+        listNode->Component = &listComp->AtkComponentBase;
+
+        var unallocComp = Alloc<AtkComponentList>();
+        var unallocInfo = Alloc<AtkUldComponentInfo>();
+        unallocInfo->ComponentType = ComponentType.List;
+        unallocComp->AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)unallocInfo;
+        unallocComp->AtkComponentBase.UldManager.ObjectCount = 1;
+        unallocComp->ListLength = 8;
+        unallocComp->AllocatedItemRendererListLength = 0;
+        unallocComp->ItemRendererList = (AtkComponentList.ListItem*)0x1234;
+        var unallocNode = Alloc<AtkComponentNode>();
+        unallocNode->AtkResNode.Type = (NodeType)1002;
+        unallocNode->Component = &unallocComp->AtkComponentBase;
+
+        var nodeList = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(2 * sizeof(AtkResNode*)));
+        _allocations.Add((nint)nodeList);
+        nodeList[0] = (AtkResNode*)listNode;
+        nodeList[1] = (AtkResNode*)unallocNode;
+        addon->UldManager.NodeList = nodeList;
+        addon->UldManager.NodeListCount = 2;
+
+        var swapper = CreateSwapper();
+        var count = ActionStatusHandler.TranslateActionMenuCore(swapper, addon, lookup, showEnglish: false);
+        Assert.Equal(3, count);
+        Assert.Equal("猛擊", SeStringNodeText.ReadNodePlainText(rowPrev));
+        Assert.Equal("精準刺", SeStringNodeText.ReadNodePlainText(listRowText));
+        // Persistent ActionMenu rows must NOT receive TextFlags.Ellipsis or OverflowHidden.
+        Assert.Equal(TextFlags.AutoAdjustNodeSize, rowPrev->TextFlags);
+        Assert.Equal(TextFlags.AutoAdjustNodeSize, listRowText->TextFlags);
+
+        // Removing rowPrev from the live tree and re-scanning must prune it from swapper.
+        rowHead->AtkResNode.PrevSiblingNode = null;
+        ActionStatusHandler.TranslateActionMenuCore(swapper, addon, lookup, showEnglish: false);
+        Assert.False(swapper.HasIntactSwap("ActionMenu", rowPrev));
+        Assert.True(swapper.HasIntactSwap("ActionMenu", listRowText));
+    }
+
+    [Fact]
+    public void TranslateActionDetailCore_RejectsStaleHoveredWhenNode5Mismatches_AndAllowsMixedNativePageMode()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Action"] = new()
+            {
+                [149] = [Encoding.UTF8.GetBytes("猛擊")],
+                [200] = [Encoding.UTF8.GetBytes("連擊-斬")],
+            },
+            ["ActionTransient"] = new()
+            {
+                [149] = [Encoding.UTF8.GetBytes("對目標發動物理攻擊。")],
+                [200] = [Encoding.UTF8.GetBytes("對目標發動連續斬擊。")],
+            },
+        };
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [(149, "Heavy Swing"), (200, "Combo-Slash")],
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        var addon = Alloc<AtkUnitBase>();
+        addon->Scale = 1f;
+        var root = Alloc<AtkResNode>();
+        root->NodeId = 1;
+        root->Height = 200;
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        var descGroup = Alloc<AtkResNode>();
+        descGroup->NodeId = 17;
+        descGroup->Y = 100f;
+        descGroup->Height = 60;
+        descGroup->ParentNode = root;
+        descGroup->NodeFlags = NodeFlags.Visible;
+
+        var titleNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Fire"), width: 300, height: 30);
+        titleNode->AtkResNode.NodeId = DrawNodeWrapPolicy.ActionDetailTitleNodeId;
+        titleNode->AtkResNode.ParentNode = root;
+        titleNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+
+        var descNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Deals fire damage."), width: 300, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        descNode->AtkResNode.NodeId = DrawNodeWrapPolicy.ActionDetailDescriptionNodeId;
+        descNode->AtkResNode.ParentNode = descGroup;
+        descNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        descGroup->ChildNode = (AtkResNode*)descNode;
+
+        var nodeList = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(3 * sizeof(AtkResNode*)));
+        _allocations.Add((nint)nodeList);
+        nodeList[0] = (AtkResNode*)titleNode;
+        nodeList[1] = descGroup;
+        nodeList[2] = (AtkResNode*)descNode;
+        addon->UldManager.NodeList = nodeList;
+        addon->UldManager.NodeListCount = 3;
+
+        var swapper = CreateSwapper();
+        var reflow = new TooltipVerticalReflow();
+        var infos = new List<ActionDetailNodeInfo>();
+        var addrs = new List<nint>();
+
+        // 1. Stale _lastHovered (Heavy Swing) while node 5 displays "Fire": must NOT overwrite node 19!
+        var staleOutcome = ActionStatusHandler.TranslateActionDetailCore(
+            swapper, reflow, infos, addrs, addon, DetailKind.Action, 149, 149,
+            "Heavy Swing", null, lookup, default,
+            translateNames: true, translateDescriptions: true, showEnglish: false,
+            out _, out _, out _, screenHeight: 1080);
+
+        Assert.Equal(ActionStatusHandler.ActionDetailScanOutcome.StaleOrPending, staleOutcome);
+        Assert.Equal("Deals fire damage.", SeStringNodeText.ReadNodePlainText(descNode));
+
+        // 2. Mixed mode (Actions = NativePage so node 5 already displays "猛擊", ActionDescriptions = InGameText):
+        // must still recognize the matching Chinese title and translate node 19!
+        WriteRawNodeText(titleNode, DrawNodeSwapper.ToNullTerminatedUtf8("猛擊"));
+        var mixedOutcome = ActionStatusHandler.TranslateActionDetailCore(
+            swapper, reflow, infos, addrs, addon, DetailKind.Action, 149, 149,
+            "Heavy Swing", null, lookup, default,
+            translateNames: false, translateDescriptions: true, showEnglish: false,
+            out _, out _, out _, screenHeight: 1080);
+
+        Assert.Equal(ActionStatusHandler.ActionDetailScanOutcome.Matched, mixedOutcome);
+        Assert.Equal("對目標發動物理攻擊。", SeStringNodeText.ReadNodePlainText(descNode));
+
+        // 3. SeString Hyphen (02 1F 01 03) in title node matches "Combo-Slash".
+        swapper.ClearAddon("ActionDetail", addon);
+        WriteRawNodeText(titleNode, [.. Encoding.UTF8.GetBytes("Combo"), 0x02, 0x1F, 0x01, 0x03, .. Encoding.UTF8.GetBytes("Slash"), 0x00]);
+        WriteRawNodeText(descNode, DrawNodeSwapper.ToNullTerminatedUtf8("Slashes repeatedly."));
+        var hyphenOutcome = ActionStatusHandler.TranslateActionDetailCore(
+            swapper, reflow, infos, addrs, addon, DetailKind.Action, 200, 200,
+            "Combo-Slash", null, lookup, default,
+            translateNames: true, translateDescriptions: true, showEnglish: false,
+            out _, out _, out _, screenHeight: 1080);
+
+        Assert.Equal(ActionStatusHandler.ActionDetailScanOutcome.Matched, hyphenOutcome);
+        Assert.Equal("連擊-斬", SeStringNodeText.ReadNodePlainText(titleNode));
+        Assert.Equal("對目標發動連續斬擊。", SeStringNodeText.ReadNodePlainText(descNode));
+    }
+
+    private DrawNodeSwapper CreateSwapper()
+        => new(new DrawNodeOperations(
+            WriteRawNodeText,
+            ResizeNode,
+            MeasureNode,
+            static (_, text) => ((ushort)(text.Length * 8), 20)));
+
+    private void ResizeNode(AtkTextNode* node)
+    {
+        var buf = _nodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+        node->Width = (ushort)Math.Max(node->Width, (buf.Length - 1) * 8);
+        node->Height = 40;
+    }
+
+    private void MeasureNode(AtkTextNode* node, out ushort width, out ushort height)
+    {
+        var buf = _nodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+        width = (ushort)Math.Max(1, (buf.Length - 1) * 8);
+        height = node->Height > 0 ? node->Height : (ushort)20;
+    }
+
+    private AtkTextNode* AllocTextNode(byte[] nullTerminatedBytes, ushort width, ushort height, TextFlags flags = TextFlags.None)
+    {
+        var node = Alloc<AtkTextNode>();
+        node->AtkResNode.Type = NodeType.Text;
+        node->Width = width;
+        node->Height = height;
+        node->FontSize = 12;
+        node->LineSpacing = 14;
+        node->TextFlags = flags;
+        WriteRawNodeText(node, nullTerminatedBytes);
+        return node;
+    }
+
+    private void WriteRawNodeText(AtkTextNode* node, byte[] utf8NullTerminated)
+    {
+        var copy = new byte[utf8NullTerminated.Length];
+        Buffer.BlockCopy(utf8NullTerminated, 0, copy, 0, utf8NullTerminated.Length);
+        var ptr = (byte*)NativeMemory.Alloc((nuint)copy.Length);
+        _allocations.Add((nint)ptr);
+        Marshal.Copy(copy, 0, (nint)ptr, copy.Length);
+
+        node->NodeText.StringPtr = ptr;
+        node->NodeText.BufSize = copy.Length;
+        node->NodeText.BufUsed = copy.Length;
+        node->NodeText.StringLength = copy.Length - 1;
+        node->NodeText.IsEmpty = copy.Length <= 1;
+        _nodeBuffers[(nint)node] = copy;
+    }
+
+    private T* Alloc<T>() where T : unmanaged
+    {
+        var ptr = (T*)NativeMemory.AllocZeroed((nuint)sizeof(T));
+        _allocations.Add((nint)ptr);
+        return ptr;
     }
 }

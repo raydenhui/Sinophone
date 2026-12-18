@@ -39,6 +39,8 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
     private HoveredAction? _lastHovered;
     private (DetailKind Kind, uint ActionId, uint BaseActionId) _lastTranslatedHoverKey;
+    private ulong _actionMenuFingerprint;
+    private long _lastActionMenuFingerprintTickMs;
     private bool _disposed;
 
     public ActionStatusHandler(
@@ -83,16 +85,21 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         }
 
         _lastTranslatedHoverKey = default;
-        RestoreActionDetailLayout();
-        _swapper.ClearAddon(ActionDetailAddon);
-        _swapper.ClearAddon(TooltipAddon);
-        _swapper.ClearAddon(ActionMenuAddon);
+        ResetActionMenuTracking();
+        var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
+        var tooltipAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(TooltipAddon, 1);
+        var actionMenuAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionMenuAddon, 1);
+
+        RestoreActionDetailLayout(actionDetailAddon);
+        _swapper.ClearAddon(ActionDetailAddon, actionDetailAddon);
+        _swapper.ClearAddon(TooltipAddon, tooltipAddon);
+        _swapper.ClearAddon(ActionMenuAddon, actionMenuAddon);
         if (IsActionEnabled())
-            TranslateAddon(ActionDetailAddon);
+            TranslateAddon(ActionDetailAddon, actionDetailAddon);
         if (IsStatusEnabled())
-            TranslateAddon(TooltipAddon);
+            TranslateAddon(TooltipAddon, tooltipAddon);
         if (IsActionNameEnabled())
-            TranslateAddon(ActionMenuAddon);
+            TranslateAddon(ActionMenuAddon, actionMenuAddon);
     }
 
     public void RestoreAll()
@@ -101,6 +108,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             return;
 
         _lastTranslatedHoverKey = default;
+        ResetActionMenuTracking();
         RestoreActionDetailLayout();
         _swapper.RestoreAll();
     }
@@ -155,21 +163,30 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (_disposed)
             return;
 
-        HookGuard.Run(_log, "Action/Status native", () => HandleAddonEvent(eventType, args));
+        // Value-tuple + static lambda keeps PreDraw allocation-free.
+        HookGuard.Run(
+            _log,
+            "Action/Status native",
+            (Self: this, EventType: eventType, Args: args),
+            static state => state.Self.HandleAddonEvent(state.EventType, state.Args));
     }
 
     private void HandleAddonEvent(AddonEvent eventType, AddonArgs args)
     {
         var addonName = args.AddonName;
+        var liveAddon = args.GetAddonPointer<AtkUnitBase>();
 
         if (eventType == AddonEvent.PreDraw)
         {
+            if (liveAddon is null)
+                liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+
             if (string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal))
             {
                 if (!IsActionEnabled())
                 {
-                    RestoreActionDetailLayout();
-                    _swapper.ClearAddon(ActionDetailAddon);
+                    RestoreActionDetailLayout(liveAddon);
+                    _swapper.ClearAddon(ActionDetailAddon, liveAddon);
                     return;
                 }
 
@@ -179,19 +196,19 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                     ? (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId)
                     : default;
 
-                var changedByGame = _swapper.SyncForDraw(ActionDetailAddon);
+                var changedByGame = _swapper.SyncForDraw(ActionDetailAddon, liveAddon);
                 if (hoverKey != _lastTranslatedHoverKey
                     || changedByGame
                     || _swapper.IsDirty(ActionDetailAddon)
                     || (hoverKey.Item1 != DetailKind.None && _swapper.ShouldRetryEmptyScan(ActionDetailAddon, 100)))
                 {
-                    RestoreActionDetailLayout();
-                    _swapper.ClearAddon(ActionDetailAddon);
-                    TranslateActionDetail(hovered);
+                    RestoreActionDetailLayout(liveAddon);
+                    _swapper.ClearAddon(ActionDetailAddon, liveAddon);
+                    TranslateActionDetail(hovered, liveAddon);
                 }
                 else
                 {
-                    ReapplyActionDetailLayoutIfReset();
+                    ReapplyActionDetailLayoutIfReset(liveAddon);
                 }
 
                 return;
@@ -200,17 +217,31 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             var isTooltip = string.Equals(addonName, TooltipAddon, StringComparison.Ordinal);
             if (isTooltip ? !IsStatusEnabled() : !IsActionNameEnabled())
             {
-                _swapper.ClearAddon(addonName);
+                _swapper.ClearAddon(addonName, liveAddon);
+                if (!isTooltip)
+                    ResetActionMenuTracking();
                 return;
             }
 
-            var otherChanged = _swapper.SyncForDraw(addonName);
+            if (!isTooltip && liveAddon is not null && liveAddon->IsVisible && !_swapper.IsDirty(addonName))
+            {
+                var now = Environment.TickCount64;
+                if (now - _lastActionMenuFingerprintTickMs >= 150)
+                {
+                    _lastActionMenuFingerprintTickMs = now;
+                    var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
+                    if (fp != _actionMenuFingerprint)
+                        _swapper.MarkDirty(addonName);
+                }
+            }
+
+            var otherChanged = _swapper.SyncForDraw(addonName, liveAddon);
             if (otherChanged
                 || _swapper.IsDirty(addonName)
                 || _swapper.ShouldRetryEmptyScan(addonName, 250))
             {
-                _swapper.ClearAddon(addonName);
-                TranslateAddon(addonName);
+                _swapper.ClearAddon(addonName, liveAddon);
+                TranslateAddon(addonName, liveAddon);
             }
 
             return;
@@ -220,11 +251,15 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         {
             if (string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal))
             {
-                RestoreActionDetailLayout();
+                RestoreActionDetailLayout(liveAddon);
                 _lastTranslatedHoverKey = default;
             }
+            else if (string.Equals(addonName, ActionMenuAddon, StringComparison.Ordinal))
+            {
+                ResetActionMenuTracking();
+            }
 
-            _swapper.ClearAddon(addonName);
+            _swapper.ClearAddon(addonName, liveAddon);
             return;
         }
 
@@ -235,6 +270,10 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 DropActionDetailLayout();
                 _lastTranslatedHoverKey = default;
             }
+            else if (string.Equals(addonName, ActionMenuAddon, StringComparison.Ordinal))
+            {
+                ResetActionMenuTracking();
+            }
 
             _swapper.DropAddon(addonName);
             return;
@@ -243,12 +282,18 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         _swapper.MarkDirty(addonName);
     }
 
-    private void TranslateAddon(string addonName)
+    private void ResetActionMenuTracking()
+    {
+        _actionMenuFingerprint = 0;
+        _lastActionMenuFingerprintTickMs = 0;
+    }
+
+    private void TranslateAddon(string addonName, AtkUnitBase* liveAddon = null)
     {
         if (string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal))
         {
             var live = _gameGui.HoveredAction;
-            TranslateActionDetail(live.DetailKind != DetailKind.None ? live : _lastHovered);
+            TranslateActionDetail(live.DetailKind != DetailKind.None ? live : _lastHovered, liveAddon);
             return;
         }
 
@@ -256,7 +301,9 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (lookup is null)
             return;
 
-        var addon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
         if (addon is null || !addon->IsVisible)
             return;
 
@@ -270,65 +317,130 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             return;
         }
 
-        List<nint> nodes;
-        if (string.Equals(addonName, ActionMenuAddon, StringComparison.Ordinal))
-        {
-            var actionMenu = (AddonActionMenu*)addon;
-            var scopeRoot = actionMenu->ContentsContainer is not null
-                ? actionMenu->ContentsContainer
-                : actionMenu->ActionContentsContainer;
-            if (scopeRoot is null)
-            {
-                _swapper.MarkScanned(addonName, clearDirty: false);
-                return;
-            }
-
-            nodes = _swapper.CollectTextNodesFrom(scopeRoot);
-        }
-        else
-        {
-            nodes = _swapper.CollectTextNodes(addon);
-        }
-
         var showEnglish = _configuration.SurfaceSettingsFor(
             isTooltip ? TranslationSurface.StatusNames : TranslationSurface.Actions).ShowEnglish;
+
+        var scannedNodes = isTooltip
+            ? TranslateStatusTooltipCore(_swapper, addon, lookup, translateNames, translateDescriptions, showEnglish)
+            : TranslateActionMenuCore(_swapper, addon, lookup, showEnglish);
+
+        _swapper.MarkScanned(addonName, clearDirty: scannedNodes > 0);
+        if (!isTooltip)
+        {
+            _actionMenuFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
+            _lastActionMenuFingerprintTickMs = Environment.TickCount64;
+        }
+    }
+
+    internal static int TranslateStatusTooltipCore(
+        DrawNodeSwapper swapper,
+        AtkUnitBase* addon,
+        NativeSurfaceLookup lookup,
+        bool translateNames,
+        bool translateDescriptions,
+        bool showEnglish)
+    {
+        if (addon is null)
+            return 0;
+
+        swapper.BindAddon(TooltipAddon, addon);
+        var nodes = swapper.CollectTextNodes(addon);
+        swapper.PruneToCollectedNodes(TooltipAddon);
 
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            var text = node->NodeText.ToString();
+            var rawSpan = node->NodeText.AsSpan();
+            if (rawSpan.IsEmpty)
+                continue;
+
+            var text = SeStringNodeText.DecodeSeStringPlainText(rawSpan);
             if (string.IsNullOrWhiteSpace(text))
                 continue;
 
-            if (isTooltip)
+            if (lookup.TryResolveStatusTooltip(text, translateNames, translateDescriptions, showEnglish, out var translated))
             {
-                if (lookup.TryResolveStatusTooltip(text, translateNames, translateDescriptions, showEnglish, out var translated))
+                var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0;
+                var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.GrowSingleLine;
+                if (SeStringNodeText.HasSeStringMacros(rawSpan) && translated.IndexOfAny(['\r', '\n']) >= 0)
                 {
-                    var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0;
-                    _swapper.SwapText(
-                        addonName,
+                    swapper.SwapUtf8(
+                        TooltipAddon,
                         node,
                         translated,
-                        isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.GrowSingleLine,
+                        SeStringNodeText.EncodeSeStringWithNewLines(translated),
+                        fitMode,
                         maxWrapExtraHeight: 48);
                 }
-            }
-            else if (lookup.TryResolveActionName(text, showEnglish, out var actionText))
-            {
-                _swapper.SwapText(addonName, node, actionText, NodeFitMode.FitColumnEllipsis);
+                else
+                {
+                    swapper.SwapText(TooltipAddon, node, translated, fitMode, maxWrapExtraHeight: 48);
+                }
             }
         }
 
-        _swapper.MarkScanned(addonName, clearDirty: nodes.Count > 0);
+        return nodes.Count;
     }
 
-    private void TranslateActionDetail(HoveredAction? hovered)
+    /// <summary>
+    /// Discovers <c>ActionMenu</c> text and list-renderer nodes without casting to high-offset
+    /// <c>AddonActionMenu*</c> fields, and keeps persistent reused rows on
+    /// <see cref="NodeFitMode.PreserveLayout"/> with <see cref="TextFitter"/> trimming.
+    /// </summary>
+    internal static int TranslateActionMenuCore(
+        DrawNodeSwapper swapper,
+        AtkUnitBase* addon,
+        NativeSurfaceLookup lookup,
+        bool showEnglish)
+    {
+        if (addon is null)
+            return 0;
+
+        swapper.BindAddon(ActionMenuAddon, addon);
+        var nodes = swapper.CollectTextNodes(addon);
+        swapper.CollectComponentListRendererNodes(addon, nodes);
+        swapper.PruneToCollectedNodes(ActionMenuAddon);
+
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if ((node->AtkResNode.NodeFlags & NodeFlags.Visible) == 0)
+                continue;
+
+            var text = SeStringNodeText.ReadNodePlainText(node);
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            if (lookup.TryResolveActionName(text, showEnglish, out var actionText))
+            {
+                var maxWidth = swapper.GetColumnMaxWidth(ActionMenuAddon, node);
+                var fittedText = maxWidth >= 80
+                    ? TextFitter.TruncateToFit(
+                        actionText,
+                        maxWidth,
+                        candidate => swapper.MeasureText(node, candidate).Width)
+                    : actionText;
+                swapper.SwapUtf8(
+                    ActionMenuAddon,
+                    node,
+                    actionText,
+                    DrawNodeSwapper.ToNullTerminatedUtf8(fittedText),
+                    NodeFitMode.PreserveLayout);
+            }
+        }
+
+        return nodes.Count;
+    }
+
+    private void TranslateActionDetail(HoveredAction? hovered, AtkUnitBase* liveAddon = null)
     {
         var lookup = _getLookup();
         if (lookup is null)
             return;
 
-        var addon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
         if (addon is null || !addon->IsVisible)
             return;
 
@@ -343,49 +455,147 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             return;
         }
 
+        var playerContext = ReadPlayerParameterContext();
+        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish;
+        var translateNames = IsActionNameEnabled();
+        var translateDescriptions = IsActionDescriptionEnabled();
+
+        var outcome = TranslateActionDetailCore(
+            _swapper,
+            _actionDetailReflow,
+            _detailNodeInfos,
+            _detailNodeAddresses,
+            addon,
+            hovered.DetailKind,
+            hovered.ActionId,
+            hovered.BaseActionId,
+            englishPrimary,
+            englishSecondary,
+            lookup,
+            playerContext,
+            translateNames,
+            translateDescriptions,
+            showEnglish,
+            out var reflowOrigH,
+            out var reflowFitH,
+            out var reflowDelta);
+
+        if (reflowOrigH > 0)
+        {
+            _log.Debug(
+                "ActionDetail reflow for action {ActionId}: desc {OrigH}->{FitH}, delta={Delta}, rootH={RootH}, children={ChildCount}",
+                hovered.ActionId,
+                reflowOrigH,
+                reflowFitH,
+                reflowDelta,
+                addon->RootNode is not null ? addon->RootNode->Height : 0,
+                _actionDetailReflow.LastChildCount);
+        }
+
+        // If the addon hasn't updated its text nodes for this hover yet, keep Dirty true so the
+        // next PreDraw retries instead of caching an empty or stale result.
+        if (outcome != ActionDetailScanOutcome.StaleOrPending)
+        {
+            _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
+            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
+        }
+        else
+        {
+            _swapper.MarkScanned(ActionDetailAddon, clearDirty: false);
+        }
+    }
+
+    internal enum ActionDetailScanOutcome
+    {
+        StaleOrPending,
+        NoTranslation,
+        Matched,
+    }
+
+    internal static ActionDetailScanOutcome TranslateActionDetailCore(
+        DrawNodeSwapper swapper,
+        TooltipVerticalReflow reflow,
+        List<ActionDetailNodeInfo> detailNodeInfos,
+        List<nint> detailNodeAddresses,
+        AtkUnitBase* addon,
+        DetailKind detailKind,
+        uint actionId,
+        uint baseActionId,
+        string? englishPrimary,
+        string? englishSecondary,
+        NativeSurfaceLookup lookup,
+        PlayerParameterContext playerContext,
+        bool translateNames,
+        bool translateDescriptions,
+        bool showEnglish,
+        out ushort reflowOrigHeight,
+        out ushort reflowFitHeight,
+        out int reflowDelta,
+        int? screenHeight = null)
+    {
+        reflowOrigHeight = 0;
+        reflowFitHeight = 0;
+        reflowDelta = 0;
+
+        if (addon is null)
+            return ActionDetailScanOutcome.StaleOrPending;
+
+        swapper.BindAddon(ActionDetailAddon, addon);
+
         AtkTextNode* titleCandidate = null;
         string? titleMatchedText = null;
-        var titleById = addon->GetTextNodeById(DrawNodeWrapPolicy.ActionDetailTitleNodeId);
-        if (titleById is not null && titleById->AtkResNode.IsVisible())
+        var titleById = FindTextNodeById(addon, DrawNodeWrapPolicy.ActionDetailTitleNodeId);
+        var titleByIdText = string.Empty;
+        var titleByIdHasText = false;
+        if (titleById is not null && IsNodeVisibleInTree(&titleById->AtkResNode))
         {
-            var titleText = titleById->NodeText.ToString();
-            if (!string.IsNullOrWhiteSpace(titleText))
+            var rawTitleText = SeStringNodeText.ReadNodePlainText(titleById);
+            if (!string.IsNullOrWhiteSpace(rawTitleText))
             {
-                var trimmed = titleText.Trim();
-                if (MatchesAnyTitle(trimmed, englishPrimary, englishSecondary))
+                titleByIdText = rawTitleText.Trim();
+                titleByIdHasText = true;
+                if (MatchesAnyTitle(titleByIdText, englishPrimary, englishSecondary))
                 {
                     titleCandidate = titleById;
-                    titleMatchedText = trimmed;
+                    titleMatchedText = titleByIdText;
                 }
             }
         }
 
         AtkTextNode* descriptionCandidate = null;
-        var descById = addon->GetTextNodeById(DrawNodeWrapPolicy.ActionDetailDescriptionNodeId);
+        var descById = FindTextNodeById(addon, DrawNodeWrapPolicy.ActionDetailDescriptionNodeId);
         if (descById is not null
             && descById != titleCandidate
-            && descById->AtkResNode.IsVisible()
-            && !string.IsNullOrWhiteSpace(descById->NodeText.ToString()))
+            && IsNodeVisibleInTree(&descById->AtkResNode)
+            && !string.IsNullOrWhiteSpace(SeStringNodeText.ReadNodePlainText(descById)))
         {
             descriptionCandidate = descById;
         }
 
         if (titleCandidate is null || descriptionCandidate is null)
         {
-            var nodes = _swapper.CollectTextNodes(addon);
-            _detailNodeInfos.Clear();
-            _detailNodeAddresses.Clear();
+            var nodes = swapper.CollectTextNodes(addon);
+            detailNodeInfos.Clear();
+            detailNodeAddresses.Clear();
 
             foreach (var address in nodes)
             {
                 var node = (AtkTextNode*)address;
-                var text = node->NodeText.ToString();
+                var visible = IsNodeVisibleInTree(&node->AtkResNode);
+                var text = SeStringNodeText.ReadNodePlainText(node);
                 if (string.IsNullOrWhiteSpace(text))
                     continue;
 
                 var trimmed = text.Trim();
+                if (titleById is null && node->AtkResNode.NodeId == DrawNodeWrapPolicy.ActionDetailTitleNodeId && visible)
+                {
+                    titleById = node;
+                    titleByIdText = trimmed;
+                    titleByIdHasText = true;
+                }
+
                 var isTitle = node == titleCandidate;
-                if (titleCandidate is null && MatchesAnyTitle(trimmed, englishPrimary, englishSecondary))
+                if (titleCandidate is null && visible && MatchesAnyTitle(trimmed, englishPrimary, englishSecondary))
                 {
                     titleCandidate = node;
                     titleMatchedText = trimmed;
@@ -394,44 +604,69 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
                 if (descriptionCandidate is null)
                 {
-                    _detailNodeAddresses.Add(address);
-                    _detailNodeInfos.Add(new ActionDetailNodeInfo(
+                    detailNodeAddresses.Add(address);
+                    detailNodeInfos.Add(new ActionDetailNodeInfo(
                         node->AtkResNode.NodeId,
-                        node->AtkResNode.IsVisible(),
+                        visible,
                         (node->TextFlags & TextFlags.MultiLine) != 0,
                         isTitle,
                         trimmed));
                 }
             }
 
-            if (descriptionCandidate is null && _detailNodeInfos.Count > 0)
+            if (descriptionCandidate is null && detailNodeInfos.Count > 0)
             {
                 var selected = DrawNodeWrapPolicy.SelectActionDetailDescriptionIndex(
-                    System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_detailNodeInfos),
+                    System.Runtime.InteropServices.CollectionsMarshal.AsSpan(detailNodeInfos),
                     IsMetadataLabel);
                 if (selected >= 0)
-                    descriptionCandidate = (AtkTextNode*)_detailNodeAddresses[selected];
+                    descriptionCandidate = (AtkTextNode*)detailNodeAddresses[selected];
             }
+
+            if (titleCandidate is not null)
+                swapper.AddNode(titleCandidate);
+            if (descriptionCandidate is not null)
+                swapper.AddNode(descriptionCandidate);
+            swapper.PruneToCollectedNodes(ActionDetailAddon);
+        }
+        else
+        {
+            swapper.CollectTextNodesFrom(null);
+            swapper.AddNode(titleCandidate);
+            swapper.AddNode(descriptionCandidate);
+            swapper.PruneToCollectedNodes(ActionDetailAddon);
         }
 
-        var playerContext = ReadPlayerParameterContext();
-        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish;
         if (!lookup.TryResolveHoveredAction(
-                hovered.DetailKind,
-                hovered.ActionId,
-                hovered.BaseActionId,
+                detailKind,
+                actionId,
+                baseActionId,
                 titleMatchedText ?? englishPrimary ?? englishSecondary,
                 showEnglish,
                 out var resolved,
                 playerContext))
         {
-            _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
-            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
-            return;
+            return ActionDetailScanOutcome.NoTranslation;
         }
 
-        var translateNames = IsActionNameEnabled();
-        var translateDescriptions = IsActionDescriptionEnabled();
+        // Guard against stale _lastHovered: when node 5 is visible and holds a different action's
+        // title (neither the hovered action's English name nor its Chinese/bilingual name in mixed
+        // NativePage+InGameText mode), never overwrite node 19 with the wrong action's description.
+        if (titleByIdHasText && titleCandidate is null)
+        {
+            var chineseOnlyName = lookup.TryResolveHoveredAction(
+                detailKind,
+                actionId,
+                baseActionId,
+                englishPrimary ?? englishSecondary,
+                showEnglish: false,
+                out var cnOnly,
+                playerContext)
+                ? cnOnly.FormattedName
+                : null;
+            if (!MatchesAnyTitle(titleByIdText, resolved.FormattedName, chineseOnlyName))
+                return ActionDetailScanOutcome.StaleOrPending;
+        }
 
         if (translateNames && titleCandidate is not null)
         {
@@ -448,49 +683,69 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 titleCandidate->Height = repairedHeight;
             }
 
-            _swapper.SwapText(ActionDetailAddon, titleCandidate, resolved.FormattedName, NodeFitMode.GrowSingleLine);
+            swapper.SwapText(ActionDetailAddon, titleCandidate, resolved.FormattedName, NodeFitMode.GrowSingleLine);
         }
 
         if (translateDescriptions && descriptionCandidate is not null && resolved.EncodedDescriptionUtf8 is { } descBytes)
         {
-            var key = $"{hovered.DetailKind}:{hovered.ActionId}:{hovered.BaseActionId}:{playerContext.ClassJobId}:{playerContext.EffectiveLevel}";
-            var originalDescHeight = _swapper.MeasureCurrentWrappedHeight(descriptionCandidate);
-            if (_swapper.SwapUtf8(
+            var key = $"{detailKind}:{actionId}:{baseActionId}:{playerContext.ClassJobId}:{playerContext.EffectiveLevel}";
+            var originalDescHeight = swapper.MeasureCurrentWrappedHeight(descriptionCandidate);
+            var payloadBytes = SeStringNodeText.HasSeStringMacros(descriptionCandidate->NodeText.AsSpan())
+                ? SeStringNodeText.EnsureSeStringNewLines(descBytes)
+                : descBytes;
+            if (swapper.SwapUtf8(
                     ActionDetailAddon,
                     descriptionCandidate,
                     key,
-                    descBytes,
+                    payloadBytes,
                     NodeFitMode.WrapMultiLine,
                     maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
-                    compactFallbackUtf8: SeStringCompact.CollapseNewLines(descBytes),
+                    compactFallbackUtf8: SeStringCompact.CollapseNewLines(payloadBytes),
                     allowShrinkHeight: true))
             {
-                var delta = ApplyActionDetailVerticalReflow(addon, descriptionCandidate, originalDescHeight, descriptionCandidate->Height);
-                _log.Debug(
-                    "ActionDetail reflow for action {ActionId}: desc {OrigH}->{FitH}, delta={Delta}, rootH={RootH}, children={ChildCount}",
-                    hovered.ActionId,
-                    originalDescHeight,
-                    descriptionCandidate->Height,
-                    delta,
-                    addon->RootNode is not null ? addon->RootNode->Height : 0,
-                    _actionDetailReflow.LastChildCount);
+                reflowOrigHeight = originalDescHeight;
+                reflowFitHeight = descriptionCandidate->Height;
+                reflowDelta = screenHeight.HasValue
+                    ? reflow.Apply(addon, descriptionCandidate, originalDescHeight, descriptionCandidate->Height, screenHeight.Value)
+                    : reflow.Apply(addon, descriptionCandidate, originalDescHeight, descriptionCandidate->Height);
             }
         }
 
-        // If the addon hasn't updated its text nodes for this hover yet, keep Dirty true so the
-        // next PreDraw retries instead of caching an empty result on a stale frame.
         var matchedAnything = (translateNames && titleCandidate is not null)
                               || (translateDescriptions && descriptionCandidate is not null)
                               || (translateDescriptions && resolved.EncodedDescriptionUtf8 is null && titleCandidate is not null);
-        if (matchedAnything)
+        return matchedAnything ? ActionDetailScanOutcome.Matched : ActionDetailScanOutcome.StaleOrPending;
+    }
+
+    private static AtkTextNode* FindTextNodeById(AtkUnitBase* addon, uint nodeId)
+    {
+        if (addon is null || addon->UldManager.NodeList is null)
+            return null;
+
+        for (var i = 0; i < addon->UldManager.NodeListCount; i++)
         {
-            _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
-            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
+            var candidate = addon->UldManager.NodeList[i];
+            if (candidate is not null && candidate->NodeId == nodeId && candidate->Type == NodeType.Text)
+                return (AtkTextNode*)candidate;
         }
-        else
+
+        return null;
+    }
+
+    private static bool IsNodeVisibleInTree(AtkResNode* node)
+    {
+        if (node is null)
+            return false;
+
+        var current = node;
+        for (var depth = 0; depth < 16 && current is not null; depth++)
         {
-            _swapper.MarkScanned(ActionDetailAddon, clearDirty: false);
+            if ((current->NodeFlags & NodeFlags.Visible) == 0)
+                return false;
+            current = current->ParentNode;
         }
+
+        return true;
     }
 
     private static PlayerParameterContext ReadPlayerParameterContext()
@@ -606,25 +861,22 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         _swapper.RestoreAll();
     }
 
-    private int ApplyActionDetailVerticalReflow(
-        AtkUnitBase* addon,
-        AtkTextNode* descNode,
-        ushort originalDescHeight,
-        ushort fittedDescHeight)
-        => _actionDetailReflow.Apply(addon, descNode, originalDescHeight, fittedDescHeight);
-
-    private void RestoreActionDetailLayout()
+    private void RestoreActionDetailLayout(AtkUnitBase* liveAddon = null)
     {
         if (!_actionDetailReflow.HasActiveReflow)
             return;
 
-        var addon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
         _actionDetailReflow.Restore(addon, node => _swapper.HasIntactSwap(ActionDetailAddon, node));
     }
 
-    private void ReapplyActionDetailLayoutIfReset()
+    private void ReapplyActionDetailLayoutIfReset(AtkUnitBase* liveAddon = null)
     {
-        var addon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
         _actionDetailReflow.ReapplyIfReset(addon, node => _swapper.HasIntactSwap(ActionDetailAddon, node));
     }
 
