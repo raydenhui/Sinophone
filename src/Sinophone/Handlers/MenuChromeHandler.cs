@@ -45,6 +45,11 @@ public sealed unsafe class MenuChromeHandler : IDisposable
     private readonly Func<MenuExclusionContext> _getExclusions;
     private readonly PluginLog _log;
     private readonly DrawNodeSwapper _swapper = new();
+    private readonly List<nint> _walkNodesScratch = [];
+    private readonly HashSet<nint> _walkLiveScratch = [];
+    private readonly HashSet<nint> _walkVisitedScratch = [];
+    private readonly ulong[] _fingerprints = new ulong[6];
+    private readonly long[] _lastFingerprintTickMs = new long[6];
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
     private ulong _characterSignature;
@@ -85,7 +90,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
 
         HookGuard.Run(_log, "Menu chrome native refresh", () =>
         {
-            _characterSignature = 0;
+            ResetAllTracking();
 
             if (!MenuChromeTextPolicy.IsAnyMenuChromeInGameText(_configuration))
             {
@@ -112,7 +117,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         if (_disposed)
             return;
 
-        _characterSignature = 0;
+        ResetAllTracking();
         _swapper.RestoreAll();
     }
 
@@ -143,16 +148,14 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
         {
             _swapper.ClearAddon(addonName, liveAddon);
-            if (string.Equals(addonName, MenuChromeTextPolicy.CharacterAddon, StringComparison.Ordinal))
-                _characterSignature = 0;
+            ResetAddonTracking(addonName);
             return;
         }
 
         if (eventType == AddonEvent.PreFinalize)
         {
             _swapper.DropAddon(addonName);
-            if (string.Equals(addonName, MenuChromeTextPolicy.CharacterAddon, StringComparison.Ordinal))
-                _characterSignature = 0;
+            ResetAddonTracking(addonName);
             return;
         }
 
@@ -168,8 +171,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         {
             if (_swapper.HasEntries(addonName))
                 _swapper.ClearAddon(addonName, liveAddon);
-            if (string.Equals(addonName, MenuChromeTextPolicy.CharacterAddon, StringComparison.Ordinal))
-                _characterSignature = 0;
+            ResetAddonTracking(addonName);
             return;
         }
 
@@ -183,6 +185,26 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             {
                 _characterSignature = sig;
                 _swapper.MarkDirty(addonName);
+            }
+        }
+
+        if (!_swapper.IsDirty(addonName))
+        {
+            var idx = IndexOfAddon(addonName);
+            if (idx >= 0)
+            {
+                var now = Environment.TickCount64;
+                if (now - _lastFingerprintTickMs[idx] >= 150)
+                {
+                    _lastFingerprintTickMs[idx] = now;
+                    var fp = ComputeSafeVisibleTextFingerprint(
+                        liveAddon,
+                        _walkNodesScratch,
+                        _walkLiveScratch,
+                        _walkVisitedScratch);
+                    if (fp != _fingerprints[idx])
+                        _swapper.MarkDirty(addonName);
+                }
             }
         }
 
@@ -216,7 +238,21 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             lookup,
             translateMenus,
             translateCollectibles,
-            in exclusions);
+            in exclusions,
+            _walkNodesScratch,
+            _walkLiveScratch,
+            _walkVisitedScratch);
+
+        var idx = IndexOfAddon(addonName);
+        if (idx >= 0)
+        {
+            _fingerprints[idx] = ComputeSafeVisibleTextFingerprint(
+                addon,
+                _walkNodesScratch,
+                _walkLiveScratch,
+                _walkVisitedScratch);
+            _lastFingerprintTickMs[idx] = Environment.TickCount64;
+        }
     }
 
     /// <summary>
@@ -230,18 +266,24 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         NativeSurfaceLookup lookup,
         bool translateMenus,
         bool translateCollectibles,
-        in MenuExclusionContext exclusions)
+        in MenuExclusionContext exclusions,
+        List<nint>? nodesScratch = null,
+        HashSet<nint>? liveSetScratch = null,
+        HashSet<nint>? visitedResScratch = null)
     {
         if (addon is null || !MenuChromeTextPolicy.IsAllowedAddon(addonName))
             return false;
 
         swapper.BindAddon(addonName, addon);
 
-        var safeNodes = CollectSafeTextNodes(addon);
-        swapper.PruneMissingNodes(addonName, safeNodes.LiveSet);
+        var nodes = nodesScratch ?? [];
+        var liveSet = liveSetScratch ?? [];
+        var visitedRes = visitedResScratch ?? [];
+        CollectSafeTextNodes(addon, nodes, liveSet, visitedRes);
+        swapper.PruneMissingNodes(addonName, liveSet);
 
         var swappedAny = false;
-        foreach (var address in safeNodes.Nodes)
+        foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
             if (!IsNodeVisible(node))
@@ -250,6 +292,22 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             var rawSpan = node->NodeText.AsSpan();
             if (rawSpan.IsEmpty)
                 continue;
+
+            var nodeHasMultiLine = (node->TextFlags & TextFlags.MultiLine) != 0;
+            var isAutoAdjustSingleLine = !nodeHasMultiLine
+                                         && (node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0;
+            Func<string, string>? fitPlainText = null;
+            if (!nodeHasMultiLine && !isAutoAdjustSingleLine)
+            {
+                var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
+                if (maxWidth >= 80)
+                {
+                    fitPlainText = text => TextFitter.TruncateToFit(
+                        text,
+                        maxWidth,
+                        candidate => swapper.MeasureText(node, candidate).Width);
+                }
+            }
 
             if (!MenuChromeTextPolicy.TryTranslateSeString(
                     addonName,
@@ -260,19 +318,21 @@ public sealed unsafe class MenuChromeHandler : IDisposable
                     in exclusions,
                     out var displayKey,
                     out var translatedBytes,
-                    out var isMultiLine))
+                    out var isMultiLine,
+                    nodeIsMultiLine: nodeHasMultiLine,
+                    fitPlainText: fitPlainText))
             {
                 continue;
             }
 
-            var fitMode = MenuChromeTextPolicy.FitModeFor(isMultiLine);
+            var fitMode = MenuChromeTextPolicy.FitModeFor(isMultiLine, isAutoAdjustSingleLine);
             swapper.SwapUtf8(
                 addonName,
                 node,
                 displayKey,
                 translatedBytes,
                 fitMode,
-                maxWrapExtraHeight: 48);
+                maxWrapExtraHeight: 0);
             swappedAny = true;
         }
 
@@ -280,11 +340,31 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         return swappedAny;
     }
 
-    private static (List<nint> Nodes, HashSet<nint> LiveSet) CollectSafeTextNodes(AtkUnitBase* addon)
+    internal static ulong ComputeSafeVisibleTextFingerprint(
+        AtkUnitBase* addon,
+        List<nint>? nodesScratch = null,
+        HashSet<nint>? liveSetScratch = null,
+        HashSet<nint>? visitedResScratch = null)
     {
-        var nodes = new List<nint>();
-        var liveSet = new HashSet<nint>();
-        var visitedRes = new HashSet<nint>();
+        if (addon is null)
+            return FnvOffsetBasis;
+
+        var nodes = nodesScratch ?? [];
+        var liveSet = liveSetScratch ?? [];
+        var visitedRes = visitedResScratch ?? [];
+        CollectSafeTextNodes(addon, nodes, liveSet, visitedRes);
+        return DrawNodeSwapper.ComputeVisibleTextFingerprint(nodes);
+    }
+
+    private static void CollectSafeTextNodes(
+        AtkUnitBase* addon,
+        List<nint> nodes,
+        HashSet<nint> liveSet,
+        HashSet<nint> visitedRes)
+    {
+        nodes.Clear();
+        liveSet.Clear();
+        visitedRes.Clear();
 
         if (addon->RootNode is not null)
             WalkSafeTree(addon->RootNode, 0, nodes, liveSet, visitedRes);
@@ -294,8 +374,6 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             for (var i = 0; i < addon->UldManager.NodeListCount; i++)
                 VisitSafeNode(addon->UldManager.NodeList[i], 0, nodes, liveSet, visitedRes);
         }
-
-        return (nodes, liveSet);
     }
 
     private static void WalkSafeTree(
@@ -309,6 +387,9 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             return;
 
         for (var current = node; current is not null; current = current->NextSiblingNode)
+            VisitSafeNode(current, depth, nodes, liveSet, visitedRes);
+
+        for (var current = node->PrevSiblingNode; current is not null; current = current->PrevSiblingNode)
             VisitSafeNode(current, depth, nodes, liveSet, visitedRes);
     }
 
@@ -335,15 +416,71 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             if (IsEditableInputComponent(component))
                 return;
 
-            if (component is not null && component->UldManager.NodeList is not null)
+            if (component is not null)
             {
-                for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                    VisitSafeNode(component->UldManager.NodeList[i], depth + 1, nodes, liveSet, visitedRes);
+                if (component->UldManager.RootNode is not null)
+                    WalkSafeTree(component->UldManager.RootNode, depth + 1, nodes, liveSet, visitedRes);
+
+                if (component->UldManager.NodeList is not null)
+                {
+                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
+                        VisitSafeNode(component->UldManager.NodeList[i], depth + 1, nodes, liveSet, visitedRes);
+                }
+
+                CollectSafeComponentListRenderers(component, depth + 1, nodes, liveSet, visitedRes);
             }
         }
 
         if (node->ChildNode is not null)
             WalkSafeTree(node->ChildNode, depth + 1, nodes, liveSet, visitedRes);
+    }
+
+    private static void CollectSafeComponentListRenderers(
+        AtkComponentBase* component,
+        int depth,
+        List<nint> nodes,
+        HashSet<nint> liveSet,
+        HashSet<nint> visitedRes)
+    {
+        if (depth > 24 || !DrawNodeSwapper.TryGetComponentType(component, out var componentType))
+            return;
+
+        AtkComponentList* list = componentType switch
+        {
+            ComponentType.List => (AtkComponentList*)component,
+            ComponentType.TreeList => &((AtkComponentTreeList*)component)->AtkComponentList,
+            ComponentType.DropDownList => ((AtkComponentDropDownList*)component)->List,
+            _ => null,
+        };
+
+        if (list is null
+            || list->ItemRendererList is null
+            || list->ListLength <= 0
+            || list->AllocatedItemRendererListLength <= 0)
+        {
+            return;
+        }
+
+        var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 256);
+        for (var i = 0; i < count; i++)
+        {
+            var renderer = list->ItemRendererList[i].AtkComponentListItemRenderer;
+            if (renderer is null)
+                continue;
+
+            if (renderer->ButtonTextNode is not null)
+                VisitSafeNode((AtkResNode*)renderer->ButtonTextNode, depth, nodes, liveSet, visitedRes);
+
+            var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
+            if (uld->RootNode is not null)
+                WalkSafeTree(uld->RootNode, depth, nodes, liveSet, visitedRes);
+
+            if (uld->NodeList is not null)
+            {
+                for (var j = 0; j < uld->NodeListCount; j++)
+                    VisitSafeNode(uld->NodeList[j], depth, nodes, liveSet, visitedRes);
+            }
+        }
     }
 
     private static bool IsEditableInputComponent(AtkComponentBase* component)
@@ -368,6 +505,38 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         return hash;
     }
 
+    private static int IndexOfAddon(string addonName)
+        => addonName switch
+        {
+            MenuChromeTextPolicy.CharacterAddon => 0,
+            MenuChromeTextPolicy.CharacterStatusAddon => 1,
+            MenuChromeTextPolicy.CharacterClassAddon => 2,
+            MenuChromeTextPolicy.CharacterReputeAddon => 3,
+            MenuChromeTextPolicy.ConfigSystemAddon => 4,
+            MenuChromeTextPolicy.ConfigCharacterAddon => 5,
+            _ => -1,
+        };
+
+    private void ResetAddonTracking(string addonName)
+    {
+        if (string.Equals(addonName, MenuChromeTextPolicy.CharacterAddon, StringComparison.Ordinal))
+            _characterSignature = 0;
+
+        var idx = IndexOfAddon(addonName);
+        if (idx >= 0)
+        {
+            _fingerprints[idx] = 0;
+            _lastFingerprintTickMs[idx] = 0;
+        }
+    }
+
+    private void ResetAllTracking()
+    {
+        _characterSignature = 0;
+        Array.Clear(_fingerprints);
+        Array.Clear(_lastFingerprintTickMs);
+    }
+
     private static bool IsNodeVisible(AtkTextNode* node)
         => node is not null && (node->AtkResNode.NodeFlags & NodeFlags.Visible) != 0;
 
@@ -388,7 +557,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
         }
 
-        _characterSignature = 0;
+        ResetAllTracking();
         _swapper.RestoreAll();
     }
 }

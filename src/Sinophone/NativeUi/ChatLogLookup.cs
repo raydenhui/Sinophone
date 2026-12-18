@@ -30,18 +30,21 @@ public sealed class ChatLogLookup
     private static readonly IReadOnlyDictionary<uint, LogMessageTemplate> EmptyTemplatesById =
         new Dictionary<uint, LogMessageTemplate>();
 
-    public static ChatLogLookup Empty { get; } = new(EmptyStaticById, EmptyStaticByEnglish, EmptyTemplatesById);
+    public static ChatLogLookup Empty { get; } = new(EmptyStaticById, EmptyStaticById, EmptyStaticByEnglish, EmptyTemplatesById);
 
     private readonly IReadOnlyDictionary<uint, string> _staticById;
+    private readonly IReadOnlyDictionary<uint, string> _staticEnglishById;
     private readonly IReadOnlyDictionary<string, string> _staticByExactEnglish;
     private readonly IReadOnlyDictionary<uint, LogMessageTemplate> _templatesById;
 
     private ChatLogLookup(
         IReadOnlyDictionary<uint, string> staticById,
+        IReadOnlyDictionary<uint, string> staticEnglishById,
         IReadOnlyDictionary<string, string> staticByExactEnglish,
         IReadOnlyDictionary<uint, LogMessageTemplate> templatesById)
     {
         _staticById = staticById;
+        _staticEnglishById = staticEnglishById;
         _staticByExactEnglish = staticByExactEnglish;
         _templatesById = templatesById;
     }
@@ -62,14 +65,25 @@ public sealed class ChatLogLookup
         {
             if (_staticById.TryGetValue(logMessageId, out var staticCn))
             {
+                if (_staticEnglishById.TryGetValue(logMessageId, out var expectedEnglish))
+                {
+                    var normalizedRendered = NormalizeKey(renderedEnglish);
+                    if (!string.Equals(normalizedRendered, expectedEnglish, StringComparison.Ordinal))
+                    {
+                        chinese = string.Empty;
+                        return false;
+                    }
+                }
+
                 chinese = staticCn;
                 return true;
             }
 
             if (_templatesById.TryGetValue(logMessageId, out var template))
             {
-                if (!string.IsNullOrWhiteSpace(renderedEnglish)
-                    && template.TryResolve(renderedEnglish.Trim(), out chinese))
+                var normalizedRendered = NormalizeKey(renderedEnglish);
+                if (normalizedRendered.Length > 0
+                    && template.TryResolve(normalizedRendered, out chinese))
                 {
                     return true;
                 }
@@ -140,6 +154,7 @@ public sealed class ChatLogLookup
             : ChineseConversion.TraditionalToSimplified;
 
         var staticById = new Dictionary<uint, string>();
+        var staticEnglishById = new Dictionary<uint, string>();
         var staticByEnglish = new Dictionary<string, string>(StringComparer.Ordinal);
         var templatesById = new Dictionary<uint, LogMessageTemplate>();
 
@@ -179,6 +194,8 @@ public sealed class ChatLogLookup
                     staticById[rowId] = cleanCn;
 
                     var cleanEn = NormalizeKey(ExtractCleanText(englishRaw));
+                    if (cleanEn.Length > 0)
+                        staticEnglishById[rowId] = cleanEn;
                     if (cleanEn.Length > 1 && !IsReservedOrEmpty(cleanEn) && !IsPureNumericOrSymbol(cleanEn))
                         staticByEnglish.TryAdd(cleanEn, cleanCn);
 
@@ -195,7 +212,7 @@ public sealed class ChatLogLookup
             IndexStaticIdsFromRaw(primaryRawSheets, fallbackRawSheets, fallbackConversion, conversion, staticById);
         }
 
-        return new ChatLogLookup(staticById, staticByEnglish, templatesById);
+        return new ChatLogLookup(staticById, staticEnglishById, staticByEnglish, templatesById);
     }
 
     private static void IndexStaticIdsFromRaw(
@@ -297,8 +314,10 @@ public sealed class ChatLogLookup
         }
 
         // Reject ambiguous English templates: need a non-empty literal separator between adjacent
-        // placeholders and at least 4 non-whitespace literal characters to anchor matching.
-        var literalNonWhitespace = 0;
+        // placeholders and enough alphanumeric literal characters to identify the row (4 when
+        // anchored by alphanumeric text on at least one end; 8 when both ends are placeholders
+        // modulo punctuation, mirroring ScriptTextTemplate.CanIdentify).
+        var literalAlphaNum = 0;
         var hasChineseHan = false;
         for (var i = 0; i < englishParts.Count; i++)
         {
@@ -315,13 +334,18 @@ public sealed class ChatLogLookup
 
                 foreach (var c in part.Value)
                 {
-                    if (!char.IsWhiteSpace(c))
-                        literalNonWhitespace++;
+                    if (char.IsLetterOrDigit(c))
+                        literalAlphaNum++;
                 }
             }
         }
 
-        if (literalNonWhitespace < 4)
+        if (literalAlphaNum < 4)
+            return false;
+
+        var startsUnanchored = englishParts[0].IsPlaceholder || !HasLetterOrDigit(englishParts[0].Value);
+        var endsUnanchored = englishParts[^1].IsPlaceholder || !HasLetterOrDigit(englishParts[^1].Value);
+        if (startsUnanchored && endsUnanchored && literalAlphaNum < 8)
             return false;
 
         foreach (var part in chineseParts)
@@ -391,6 +415,21 @@ public sealed class ChatLogLookup
                 else if (payload.Type == ReadOnlySePayloadType.Macro)
                 {
                     var code = payload.MacroCode;
+                    if (code == MacroCode.Hyphen)
+                    {
+                        literalBuilder.Append('-');
+                        continue;
+                    }
+
+                    if (code == MacroCode.NonBreakingSpace)
+                    {
+                        literalBuilder.Append(' ');
+                        continue;
+                    }
+
+                    if (code == MacroCode.SoftHyphen)
+                        continue;
+
                     if (IsBenignFormattingMacro(code))
                         continue;
 
@@ -449,6 +488,9 @@ public sealed class ChatLogLookup
     {
         if (text.IndexOfAny(['\r', '\n']) >= 0)
             return false;
+
+        if (text.Contains('\u00A0'))
+            text = text.Replace('\u00A0', ' ');
 
         if (text.IndexOf('<') < 0)
         {
@@ -672,10 +714,10 @@ public sealed class ChatLogLookup
         if (bytes.IsEmpty)
             return string.Empty;
 
-        var raw = bytes.Contains((byte)0x02)
-            ? new ReadOnlySeStringSpan(bytes).ExtractText()
-            : Encoding.UTF8.GetString(bytes);
-        return raw.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        var raw = Sinophone.Handlers.SeStringNodeText.DecodeSeStringPlainText(bytes);
+        return raw.Replace("\r\n", "\n", StringComparison.Ordinal)
+                  .Replace('\r', '\n')
+                  .Trim();
     }
 
     internal static string NormalizeKey(string? text)
@@ -683,7 +725,19 @@ public sealed class ChatLogLookup
         if (string.IsNullOrWhiteSpace(text))
             return string.Empty;
 
-        return text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        var normalized = text.Contains('\u00A0') ? text.Replace('\u00A0', ' ') : text;
+        return normalized.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+    }
+
+    private static bool HasLetterOrDigit(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsLetterOrDigit(text[i]))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool IsReservedOrEmpty(string text)

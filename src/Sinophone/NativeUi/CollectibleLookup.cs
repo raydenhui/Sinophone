@@ -165,9 +165,14 @@ public sealed class CollectibleLookup
         return false;
     }
 
+    internal static string NormalizeKey(string? text)
+        => string.IsNullOrEmpty(text)
+            ? string.Empty
+            : ShopLookup.NormalizeKey(text.Contains('\u00A0') ? text.Replace('\u00A0', ' ') : text);
+
     public bool TryResolveCompanionByEnglish(string? englishName, out string chineseName)
     {
-        var key = ShopLookup.NormalizeKey(englishName);
+        var key = NormalizeKey(englishName);
         if (key.Length > 0 && _companionNameByEnglish.TryGetValue(key, out var cn))
         {
             chineseName = cn;
@@ -180,7 +185,7 @@ public sealed class CollectibleLookup
 
     public bool TryResolveMinionTextByEnglish(string? englishText, out string chineseText)
     {
-        var key = ShopLookup.NormalizeKey(englishText);
+        var key = NormalizeKey(englishText);
         if (key.Length > 0)
         {
             if (_companionNameByEnglish.TryGetValue(key, out var cnName))
@@ -225,7 +230,7 @@ public sealed class CollectibleLookup
 
     public bool TryResolveMountByEnglish(string? englishName, out string chineseName)
     {
-        var key = ShopLookup.NormalizeKey(englishName);
+        var key = NormalizeKey(englishName);
         if (key.Length > 0 && _mountNameByEnglish.TryGetValue(key, out var cn))
         {
             chineseName = cn;
@@ -252,7 +257,7 @@ public sealed class CollectibleLookup
 
     public bool TryResolveOrnamentByEnglish(string? englishName, out string chineseName)
     {
-        var key = ShopLookup.NormalizeKey(englishName);
+        var key = NormalizeKey(englishName);
         if (key.Length > 0 && _ornamentNameByEnglish.TryGetValue(key, out var cn))
         {
             chineseName = cn;
@@ -265,7 +270,7 @@ public sealed class CollectibleLookup
 
     public bool TryResolveTitleByEnglish(string? englishTitle, out string chineseTitle)
     {
-        var key = ShopLookup.NormalizeKey(englishTitle);
+        var key = NormalizeKey(englishTitle);
         if (key.Length > 0 && _titleByEnglish.TryGetValue(key, out var cn))
         {
             chineseTitle = cn;
@@ -282,7 +287,7 @@ public sealed class CollectibleLookup
     /// </summary>
     public bool TryResolveCharacterCollectibleByEnglish(string? englishText, out string chineseText)
     {
-        var key = ShopLookup.NormalizeKey(englishText);
+        var key = NormalizeKey(englishText);
         if (key.Length > 0)
         {
             if (_titleByEnglish.TryGetValue(key, out var cnTitle))
@@ -304,7 +309,7 @@ public sealed class CollectibleLookup
 
     public bool TryResolveCollectibleTextByEnglish(string? englishText, out string chineseText)
     {
-        var key = ShopLookup.NormalizeKey(englishText);
+        var key = NormalizeKey(englishText);
         if (key.Length > 0)
         {
             if (_mountNameByEnglish.TryGetValue(key, out var cnMount))
@@ -470,7 +475,7 @@ public sealed class CollectibleLookup
             if (string.IsNullOrWhiteSpace(english) || string.IsNullOrWhiteSpace(chinese))
                 return;
 
-            var key = ShopLookup.NormalizeKey(english);
+            var key = NormalizeKey(english);
             if (key.Length > 0)
                 map.TryAdd(key, chinese);
         }
@@ -842,30 +847,7 @@ public sealed class CollectibleLookup
         if (convertedBytes.Length == 0)
             return string.Empty;
 
-        string plain;
-        if (Array.IndexOf(convertedBytes, (byte)0x02) < 0)
-        {
-            plain = Encoding.UTF8.GetString(convertedBytes);
-        }
-        else
-        {
-            var sb = new StringBuilder(convertedBytes.Length);
-            foreach (var payload in new ReadOnlySeStringSpan(convertedBytes))
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro)
-                {
-                    if (payload.MacroCode == MacroCode.NewLine)
-                        sb.Append('\n');
-                    continue;
-                }
-
-                if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-                    sb.Append(Encoding.UTF8.GetString(payload.Body));
-            }
-
-            plain = sb.ToString();
-        }
-
+        var plain = Sinophone.Handlers.SeStringNodeText.DecodeSeStringPlainText(convertedBytes);
         return plain.Replace("\r\n", "\n", StringComparison.Ordinal)
                     .Replace('\r', '\n')
                     .Trim();

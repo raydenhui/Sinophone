@@ -118,7 +118,8 @@ internal static class ChatLogTextPolicy
         if (string.IsNullOrWhiteSpace(line))
             return string.Empty;
 
-        return line.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        var normalized = line.Contains('\u00A0') ? line.Replace('\u00A0', ' ') : line;
+        return normalized.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
     }
 
     private static bool IsClockTimestamp(ReadOnlySpan<char> span)

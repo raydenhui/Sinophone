@@ -314,7 +314,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
             return false;
 
         var chatText = panel->ChatText;
-        if (chatText is null)
+        if (chatText is null || chatText->AtkResNode.Type != NodeType.Text)
             return false;
 
         // Never rewrite while the user is actively selecting text in the chat log.
@@ -410,6 +410,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
             && panel is not null
             && (nint)panel == state.AddonAddress
             && panel->ChatText is not null
+            && panel->ChatText->AtkResNode.Type == NodeType.Text
             && (nint)panel->ChatText == state.ChatTextAddress
             && panel->ChatText->NodeText.StringPtr.HasValue
             && panel->ChatText->NodeText.BufUsed > 1)
