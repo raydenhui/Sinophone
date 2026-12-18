@@ -80,6 +80,68 @@ public sealed unsafe class QuestHandlerTests : IDisposable
         Assert.Equal("• 運送物資 0/3\n・與巴德龍對話 (04:15)\nUntranslated extra line", translated);
     }
 
+    [Fact]
+    public void TryTranslateMultiLine_TranslatesCompletedQuestParagraphsAndAdjacentMultiParagraphSeqEntries()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Miounne has given you three tasks to perform. As you make your way around Gridania, try approaching citizens who appear to be in need of help."]
+                = "繆恩介紹了3處設施。在巡遊格里達尼亞的同時，試著積極地與有困難的市民進行對話。",
+            ["You have completed all three tasks. Report back to Miounne at the Carline Canopy."]
+                = "拜訪完了3處設施。回到魔女咖啡館，向繆恩報告。",
+            ["Miounne explains that the three locations you visited will prove indispensable in your adventuring life. Heed well her advice, and travel further afield as your experience grows."]
+                = "繆恩說，對於以格里達尼亞為據點的冒險者來說，這3處設施是不可或缺的。以這些設施為立足點，在認清自身能力的同時，適當拓寬行動範圍。",
+            ["Denston mentions that Eynzahr had been hoping to speak with you."]
+                = "丹斯頓提到艾恩札爾一直想和你談談。",
+            ["With the mists parted, Denston deems it safe to set sail. ※Hullbreaker Isle (Hard) can be accessed via the Duty Finder."]
+                = "船隻已經準備好了。突破謝爾達萊群島的黑渦傳說破艦島。\n\n※可以透過任務搜尋器參加。",
+            ["Bear word of the day's events to Denston back in Limsa Lominsa."]
+                = "回到利姆薩·羅敏薩向丹斯頓報告今天的經過。",
+        };
+
+        string? Lookup(string raw) => map.GetValueOrDefault(QuestLookup.NormalizeKey(raw));
+
+        // 1. Completed quest with 3 paragraphs separated by \r\r and WordWrap single \r inside each paragraph.
+        var completedBody =
+            "Miounne has given you three tasks to perform. As you make your\rway around Gridania, try approaching citizens who appear to be in\rneed of help.\r\r"
+            + "You have completed all three tasks. Report back to Miounne at the\rCarline Canopy.\r\r"
+            + "Miounne explains that the three locations you visited will prove\rindispensable in your adventuring life. Heed well her advice, and\rtravel further afield as your experience grows.";
+
+        Assert.True(QuestTextPolicy.TryTranslateMultiLine(completedBody, Lookup, out var translatedCompleted));
+        Assert.Equal(
+            "繆恩介紹了3處設施。在巡遊格里達尼亞的同時，試著積極地與有困難的市民進行對話。\n\n"
+            + "拜訪完了3處設施。回到魔女咖啡館，向繆恩報告。\n\n"
+            + "繆恩說，對於以格里達尼亞為據點的冒險者來說，這3處設施是不可或缺的。以這些設施為立足點，在認清自身能力的同時，適當拓寬行動範圍。",
+            translatedCompleted);
+
+        // 2. Completed quest where SEQ_02 itself contains \n\n※... alongside SEQ_01 and SEQ_03 in one node.
+        var mixedSeqBody =
+            "Denston mentions that Eynzahr\rhad been hoping to speak with you.\r\r"
+            + "With the mists parted, Denston\rdeems it safe to set sail.\r\r"
+            + "※Hullbreaker Isle (Hard) can be\raccessed via the Duty Finder.\r\r"
+            + "Bear word of the day's events to\rDenston back in Limsa Lominsa.";
+
+        Assert.True(QuestTextPolicy.TryTranslateMultiLine(mixedSeqBody, Lookup, out var translatedMixed));
+        Assert.Equal(
+            "丹斯頓提到艾恩札爾一直想和你談談。\n\n"
+            + "船隻已經準備好了。突破謝爾達萊群島的黑渦傳說破艦島。\n\n※可以透過任務搜尋器參加。\n\n"
+            + "回到利姆薩·羅敏薩向丹斯頓報告今天的經過。",
+            translatedMixed);
+
+        // 3. Partial match keeps an untranslated middle paragraph intact while preserving \n\n spacing.
+        var partialBody =
+            "You have completed all three tasks.\rReport back to Miounne at the Carline Canopy.\r\r"
+            + "An untranslated future-patch\rparagraph stays English.\r\r"
+            + "Bear word of the day's events to Denston back in Limsa Lominsa.";
+
+        Assert.True(QuestTextPolicy.TryTranslateMultiLine(partialBody, Lookup, out var translatedPartial));
+        Assert.Equal(
+            "拜訪完了3處設施。回到魔女咖啡館，向繆恩報告。\n\n"
+            + "An untranslated future-patch\rparagraph stays English.\n\n"
+            + "回到利姆薩·羅敏薩向丹斯頓報告今天的經過。",
+            translatedPartial);
+    }
+
     [Theory]
     [InlineData(true, false, false, nameof(NodeFitMode.GrowSingleLine))]
     [InlineData(true, false, true, nameof(NodeFitMode.PreserveLayout))]
@@ -797,6 +859,269 @@ public sealed unsafe class QuestHandlerTests : IDisposable
         Assert.Equal("Baderon wishes to introduce you to Limsa Lominsa.", ReadNodeText(body1));
         Assert.Equal("Speak with Baderon at the Drowning Wench.", ReadNodeText(body2));
         Assert.Single(fakeLog.Entries, e => e.Level == LogEventLevel.Debug);
+    }
+
+    [Fact]
+    public void JournalDetail_CompletedQuest_TranslatesMultiParagraphBodyAndDuplicateTitlesWithOrWithoutSelectedId()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 3_000)], 1);
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_621u, NativeTestData.BuildPayload(8, [0, 4], "冒險者入門", "ManFst002_00085"), 0),
+            (65_644u, NativeTestData.BuildPayload(8, [0, 4], "冒險者入門", "ManSea002_00108"), 0),
+            (67_784u, NativeTestData.BuildPayload(8, [0, 4], "驚濤駭浪破艦島", "HeaVny102_02248"), 0),
+        ]);
+
+        byte[] newLineSe = [0x02, 0x10, 0x01, 0x03];
+        static byte[] JoinWithTwoNewLines(string part1, byte[] nl, string part2)
+        {
+            var b1 = Encoding.UTF8.GetBytes(part1);
+            var b2 = Encoding.UTF8.GetBytes(part2);
+            var buf = new byte[b1.Length + nl.Length * 2 + b2.Length];
+            Buffer.BlockCopy(b1, 0, buf, 0, b1.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length, nl.Length);
+            Buffer.BlockCopy(nl, 0, buf, b1.Length + nl.Length, nl.Length);
+            Buffer.BlockCopy(b2, 0, buf, b1.Length + nl.Length * 2, b2.Length);
+            return buf;
+        }
+
+        static byte[] BuildRawScriptRow(string key, byte[] textBytes)
+        {
+            var keyBytes = Encoding.UTF8.GetBytes(key);
+            var payload = new byte[8 + keyBytes.Length + 1 + textBytes.Length + 1];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0, 4), 0u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4, 4), (uint)(keyBytes.Length + 1));
+            Buffer.BlockCopy(keyBytes, 0, payload, 8, keyBytes.Length);
+            Buffer.BlockCopy(textBytes, 0, payload, 8 + keyBytes.Length + 1, textBytes.Length);
+            return payload;
+        }
+
+        // Gridania "Close to Home" (65621) — 3 _SEQ_ paragraphs.
+        var gridaniaEn = NativeTestData.BuildExd(
+        [
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST002_00085_SEQ_01", "Miounne has given you three tasks to perform. As you make your way around Gridania, try approaching citizens who appear to be in need of help."), 0),
+            (2u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST002_00085_SEQ_02", "You have completed all three tasks. Report back to Miounne at the Carline Canopy."), 0),
+            (3u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST002_00085_SEQ_03", "Miounne explains that the three locations you visited will prove indispensable in your adventuring life. Heed well her advice, and travel further afield as your experience grows."), 0),
+        ]);
+        var gridaniaTc = NativeTestData.BuildExd(
+        [
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST002_00085_SEQ_01", "繆恩介紹了3處設施。在巡遊格里達尼亞的同時，試著積極地與有困難的市民進行對話。"), 0),
+            (2u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST002_00085_SEQ_02", "拜訪完了3處設施。回到魔女咖啡館，向繆恩報告。"), 0),
+            (3u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST002_00085_SEQ_03", "繆恩說，對於以格里達尼亞為據點的冒險者來說，這3處設施是不可或缺的。以這些設施為立足點，在認清自身能力的同時，適當拓寬行動範圍。"), 0),
+        ]);
+
+        // Limsa "Close to Home" (65644) — 3 _SEQ_ rows where SEQ_02 itself contains \n\n※...
+        var limsaSeq2En = JoinWithTwoNewLines(
+            "You have completed all three tasks. Report back to Baderon at the Drowning Wench.",
+            newLineSe,
+            "※The Drowning Wench is located on the upper decks.");
+        var limsaSeq2Tc = JoinWithTwoNewLines(
+            "拜訪完了3處設施。回到沉溺海豚亭，向巴德龍報告。",
+            newLineSe,
+            "※沉溺海豚亭位於上層甲板。");
+
+        var limsaEn = NativeTestData.BuildExd(
+        [
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANSEA002_00108_SEQ_01", "Baderon has given you three tasks to perform. As you make your way around Limsa Lominsa, try approaching citizens who appear to be in need of help."), 0),
+            (2u, BuildRawScriptRow("TEXT_MANSEA002_00108_SEQ_02", limsaSeq2En), 0),
+            (3u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANSEA002_00108_SEQ_03", "Baderon explains that the three locations you visited will feature prominently in your adventuring life."), 0),
+        ]);
+        var limsaTc = NativeTestData.BuildExd(
+        [
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANSEA002_00108_SEQ_01", "巴德龍介紹了3處設施。在巡遊利姆薩·羅敏薩的同時，試著積極地與有困難的市民進行對話。"), 0),
+            (2u, BuildRawScriptRow("TEXT_MANSEA002_00108_SEQ_02", limsaSeq2Tc), 0),
+            (3u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANSEA002_00108_SEQ_03", "巴德龍說，這3處設施對你的冒險生涯至關重要。"), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/ManFst002_00085.exh"] = scriptExh,
+            ["exd/quest/000/ManFst002_00085_0_en.exd"] = gridaniaEn,
+            ["exd/quest/001/ManSea002_00108.exh"] = scriptExh,
+            ["exd/quest/001/ManSea002_00108_0_en.exd"] = limsaEn,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+            ["exd/quest/000/ManFst002_00085.exh"] = scriptExh,
+            ["exd/quest/000/ManFst002_00085_0_tc.exd"] = gridaniaTc,
+            ["exd/quest/001/ManSea002_00108.exh"] = scriptExh,
+            ["exd/quest/001/ManSea002_00108_0_tc.exd"] = limsaTc,
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var readSheets = new List<string>();
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_621u, "Close to Home", "ManFst002_00085"),
+                (65_644u, "Close to Home", "ManSea002_00108"),
+                (67_784u, "Storming the Hull", "HeaVny102_02248"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource),
+            readPrimarySheet: sheet =>
+            {
+                readSheets.Add(sheet);
+                return primarySource.ReadSheetStrings(sheet);
+            },
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+        lookup.LoadScriptsSynchronously = true;
+
+        var gridaniaWrappedBody =
+            "Miounne has given you three tasks to perform. As you make your\rway around Gridania, try approaching citizens who appear to be in\rneed of help.\r\r"
+            + "You have completed all three tasks. Report back to Miounne at the\rCarline Canopy.\r\r"
+            + "Miounne explains that the three locations you visited will prove\rindispensable in your adventuring life. Heed well her advice, and\rtravel further afield as your experience grows.";
+        var expectedGridaniaTc =
+            "繆恩介紹了3處設施。在巡遊格里達尼亞的同時，試著積極地與有困難的市民進行對話。\n\n"
+            + "拜訪完了3處設施。回到魔女咖啡館，向繆恩報告。\n\n"
+            + "繆恩說，對於以格里達尼亞為據點的冒險者來說，這3處設施是不可或缺的。以這些設施為立足點，在認清自身能力的同時，適當拓寬行動範圍。";
+
+        var limsaWrappedBody =
+            "Baderon has given you three tasks to perform. As you make your\rway around Limsa Lominsa, try approaching citizens who appear to be\rin need of help.\r\r"
+            + "You have completed all three tasks. Report back to Baderon at the\rDrowning Wench.\r\r"
+            + "※The Drowning Wench is located on\rthe upper decks.\r\r"
+            + "Baderon explains that the three locations you visited will feature\rprominently in your adventuring life.";
+        var expectedLimsaTc =
+            "巴德龍介紹了3處設施。在巡遊利姆薩·羅敏薩的同時，試著積極地與有困難的市民進行對話。\n\n"
+            + "拜訪完了3處設施。回到沉溺海豚亭，向巴德龍報告。\n\n※沉溺海豚亭位於上層甲板。\n\n"
+            + "巴德龍說，這3處設施對你的冒險生涯至關重要。";
+
+        // 1. Authoritative SelectedCompletedQuestId = 65621 (Gridania) translates all 3 paragraphs and loads ONLY Gridania's script.
+        var swapper1 = CreateSwapper();
+        var addon1 = Alloc<AddonJournalDetail>();
+        var root1 = Alloc<AtkResNode>();
+        var title1 = AllocTextNode("Close to Home", width: 340, height: 50, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var body1 = AllocTextNode(gridaniaWrappedBody, width: 376, height: 300, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        addon1->AtkUnitBase.RootNode = root1;
+        root1->ChildNode = (AtkResNode*)title1;
+        title1->AtkResNode.NextSiblingNode = (AtkResNode*)body1;
+        addon1->DutyNameTextNode = title1;
+        addon1->AtkTextNode2A8 = body1;
+
+        Assert.True(QuestHandler.TranslateJournalDetailCore(
+            swapper1,
+            addon1,
+            selectedQuestId: 65_621u,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null));
+        Assert.Equal("冒險者入門", ReadNodeText(title1));
+        Assert.Equal(expectedGridaniaTc, ReadNodeText(body1));
+        Assert.Single(readSheets);
+        Assert.Equal("quest/000/ManFst002_00085", readSheets[0]);
+
+        // 2. Authoritative SelectedCompletedQuestId = 65644 (Limsa) translates Limsa's 3 _SEQ_ rows including internal \n\n※...
+        var swapper2 = CreateSwapper();
+        var addon2 = Alloc<AddonJournalDetail>();
+        var root2 = Alloc<AtkResNode>();
+        var title2 = AllocTextNode("Close to Home", width: 340, height: 50, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var body2 = AllocTextNode(limsaWrappedBody, width: 376, height: 300, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        addon2->AtkUnitBase.RootNode = root2;
+        root2->ChildNode = (AtkResNode*)title2;
+        title2->AtkResNode.NextSiblingNode = (AtkResNode*)body2;
+        addon2->DutyNameTextNode = title2;
+        addon2->AtkTextNode2A8 = body2;
+
+        Assert.True(QuestHandler.TranslateJournalDetailCore(
+            swapper2,
+            addon2,
+            selectedQuestId: 65_644u,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null));
+        Assert.Equal("冒險者入門", ReadNodeText(title2));
+        Assert.Equal(expectedLimsaTc, ReadNodeText(body2));
+
+        // 3. SelectedCompletedQuestId == 0 (e.g. opened from link / lagging agent) displaying Limsa "Close to Home"
+        // falls back across ALL duplicate-title quest IDs and still translates Limsa's body!
+        var swapper3 = CreateSwapper();
+        var addon3 = Alloc<AddonJournalDetail>();
+        var root3 = Alloc<AtkResNode>();
+        var title3 = AllocTextNode("Close to Home", width: 340, height: 50, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var body3 = AllocTextNode(limsaWrappedBody, width: 376, height: 300, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        addon3->AtkUnitBase.RootNode = root3;
+        root3->ChildNode = (AtkResNode*)title3;
+        title3->AtkResNode.NextSiblingNode = (AtkResNode*)body3;
+        addon3->DutyNameTextNode = title3;
+        addon3->AtkTextNode2A8 = body3;
+
+        Assert.True(QuestHandler.TranslateJournalDetailCore(
+            swapper3,
+            addon3,
+            selectedQuestId: 0u,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null));
+        Assert.Equal("冒險者入門", ReadNodeText(title3));
+        Assert.Equal(expectedLimsaTc, ReadNodeText(body3));
+
+        // 4. Stale primary selectedQuestId (67784) + matching secondarySelectedQuestId (65644) resolves Limsa cleanly.
+        var swapper4 = CreateSwapper();
+        var addon4 = Alloc<AddonJournalDetail>();
+        var root4 = Alloc<AtkResNode>();
+        var title4 = AllocTextNode("Close to Home", width: 340, height: 50, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var body4 = AllocTextNode(limsaWrappedBody, width: 376, height: 300, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        addon4->AtkUnitBase.RootNode = root4;
+        root4->ChildNode = (AtkResNode*)title4;
+        title4->AtkResNode.NextSiblingNode = (AtkResNode*)body4;
+        addon4->DutyNameTextNode = title4;
+        addon4->AtkTextNode2A8 = body4;
+
+        Assert.True(QuestHandler.TranslateJournalDetailCore(
+            swapper4,
+            addon4,
+            selectedQuestId: 67_784u,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null,
+            log: null,
+            secondarySelectedQuestId: 65_644u));
+        Assert.Equal("冒險者入門", ReadNodeText(title4));
+        Assert.Equal(expectedLimsaTc, ReadNodeText(body4));
+
+        // 5. SeString-bearing completed quest node re-encodes \n\n back to binary SeString NewLine (02 10 01 03).
+        var swapper5 = CreateSwapper();
+        var addon5 = Alloc<AddonJournalDetail>();
+        var root5 = Alloc<AtkResNode>();
+        var title5 = AllocTextNode("Close to Home", width: 340, height: 50, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var seBodyEn = SeStringNodeText.EncodeSeStringWithNewLines(gridaniaWrappedBody);
+        var body5 = AllocTextNode(string.Empty, width: 376, height: 300, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        WriteRawNodeText(body5, seBodyEn);
+        addon5->AtkUnitBase.RootNode = root5;
+        root5->ChildNode = (AtkResNode*)title5;
+        title5->AtkResNode.NextSiblingNode = (AtkResNode*)body5;
+        addon5->DutyNameTextNode = title5;
+        addon5->AtkTextNode2A8 = body5;
+
+        Assert.True(QuestHandler.TranslateJournalDetailCore(
+            swapper5,
+            addon5,
+            selectedQuestId: 65_621u,
+            lookup,
+            store: null,
+            translateTitles: true,
+            translateDetails: true,
+            showEnglish: false,
+            playerName: null));
+        var expectedSeBytes = SeStringNodeText.EncodeSeStringWithNewLines(expectedGridaniaTc);
+        Assert.True(body5->NodeText.AsSpan().SequenceEqual(expectedSeBytes.AsSpan(0, expectedSeBytes.Length - 1)));
     }
 
     private static QuestLookup CreateSampleQuestLookup(bool loadSynchronously = true)

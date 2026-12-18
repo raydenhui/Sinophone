@@ -166,9 +166,14 @@ internal static class QuestTextPolicy
         return true;
     }
 
+    private const int MaxParagraphSpan = 6;
+
     /// <summary>
     /// Translates a potentially multi-line quest objective or journal block, trying the whole
-    /// block first and falling back to line-by-line translation while preserving line breaks.
+    /// block first, then paragraph-level translation across blank-line breaks (<c>\r\r</c> /
+    /// <c>\n\n</c>, including adjacent-paragraph spans for <c>_SEQ_</c> entries that contain
+    /// internal blank lines such as <c>\n\n※...</c>), and finally line-by-line fallback while
+    /// preserving line and paragraph breaks.
     /// </summary>
     public static bool TryTranslateMultiLine(
         string input,
@@ -181,6 +186,165 @@ internal static class QuestTextPolicy
         if (input.IndexOfAny(['\r', '\n']) < 0)
             return false;
 
+        var paragraphs = SplitParagraphs(input);
+        if (paragraphs.Count > 1)
+            return TryTranslateParagraphs(paragraphs, translateLine, out translated);
+
+        return TryTranslateByLine(input, translateLine, out translated);
+    }
+
+    private readonly record struct ParagraphSegment(string Text, int FollowingBreakCount);
+
+    private static List<ParagraphSegment> SplitParagraphs(string input)
+    {
+        var paragraphs = new List<ParagraphSegment>();
+        var paraStart = 0;
+        var i = 0;
+        while (i < input.Length)
+        {
+            if (input[i] is not ('\r' or '\n'))
+            {
+                i++;
+                continue;
+            }
+
+            var breakStart = i;
+            var breaks = 0;
+            var afterLastBreak = i;
+            var scan = i;
+
+            while (scan < input.Length)
+            {
+                if (input[scan] == '\r')
+                {
+                    scan += scan + 1 < input.Length && input[scan + 1] == '\n' ? 2 : 1;
+                    breaks++;
+                    afterLastBreak = scan;
+                }
+                else if (input[scan] == '\n')
+                {
+                    scan++;
+                    breaks++;
+                    afterLastBreak = scan;
+                }
+                else if (input[scan] is ' ' or '\t')
+                {
+                    scan++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (breaks >= 2)
+            {
+                paragraphs.Add(new ParagraphSegment(input[paraStart..breakStart], breaks));
+                paraStart = afterLastBreak;
+                i = afterLastBreak;
+            }
+            else
+            {
+                i = afterLastBreak;
+            }
+        }
+
+        if (paraStart < input.Length || paragraphs.Count == 0)
+            paragraphs.Add(new ParagraphSegment(input[paraStart..], 0));
+
+        return paragraphs;
+    }
+
+    private static bool TryTranslateParagraphs(
+        List<ParagraphSegment> paragraphs,
+        Func<string, string?> translateLine,
+        out string translated)
+    {
+        var builder = new StringBuilder();
+        var anyTranslated = false;
+        var i = 0;
+
+        while (i < paragraphs.Count)
+        {
+            var current = paragraphs[i];
+            if (string.IsNullOrWhiteSpace(current.Text))
+            {
+                builder.Append(current.Text);
+                AppendNewLines(builder, current.FollowingBreakCount);
+                i++;
+                continue;
+            }
+
+            if (TryTranslateWithAffixes(current.Text, translateLine, out var singleTranslated))
+            {
+                builder.Append(singleTranslated);
+                AppendNewLines(builder, current.FollowingBreakCount);
+                anyTranslated = true;
+                i++;
+                continue;
+            }
+
+            var matchedSpan = false;
+            var maxSpan = Math.Min(MaxParagraphSpan, paragraphs.Count - i);
+            if (maxSpan >= 2)
+            {
+                var spanBuilder = new StringBuilder(current.Text);
+                for (var spanLen = 2; spanLen <= maxSpan; spanLen++)
+                {
+                    var prev = paragraphs[i + spanLen - 2];
+                    var next = paragraphs[i + spanLen - 1];
+                    AppendNewLines(spanBuilder, prev.FollowingBreakCount);
+                    spanBuilder.Append(next.Text);
+
+                    // Skip re-testing the entire input block (already attempted before splitting).
+                    if (i == 0 && spanLen == paragraphs.Count)
+                        continue;
+
+                    if (TryTranslateWithAffixes(spanBuilder.ToString(), translateLine, out var spanTranslated))
+                    {
+                        builder.Append(spanTranslated);
+                        AppendNewLines(builder, next.FollowingBreakCount);
+                        anyTranslated = true;
+                        i += spanLen;
+                        matchedSpan = true;
+                        break;
+                    }
+                }
+            }
+
+            if (matchedSpan)
+                continue;
+
+            if (current.Text.IndexOfAny(['\r', '\n']) >= 0
+                && TryTranslateByLine(current.Text, translateLine, out var lineTranslated))
+            {
+                builder.Append(lineTranslated);
+                anyTranslated = true;
+            }
+            else
+            {
+                builder.Append(current.Text);
+            }
+
+            AppendNewLines(builder, current.FollowingBreakCount);
+            i++;
+        }
+
+        if (!anyTranslated)
+        {
+            translated = string.Empty;
+            return false;
+        }
+
+        translated = builder.ToString();
+        return true;
+    }
+
+    private static bool TryTranslateByLine(
+        string input,
+        Func<string, string?> translateLine,
+        out string translated)
+    {
         var builder = new StringBuilder(input.Length);
         var anyTranslated = false;
         var pos = 0;
@@ -223,6 +387,12 @@ internal static class QuestTextPolicy
 
         translated = builder.ToString();
         return true;
+    }
+
+    private static void AppendNewLines(StringBuilder builder, int count)
+    {
+        for (var i = 0; i < count; i++)
+            builder.Append('\n');
     }
 
     private static bool IsLeadingMarker(char c)
