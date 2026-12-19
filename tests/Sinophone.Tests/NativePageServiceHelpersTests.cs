@@ -51,6 +51,21 @@ public class NativePageServiceHelpersTests
     }
 
     [Fact]
+    public void ShouldReportIncompletePageSet_AvoidsRedundantErrorWhenZeroPageSkipAlreadyLogged()
+    {
+        Assert.True(NativePageService.ShouldReportIncompletePageSet(builtPages: 1, skippedBeforeRule: 0, skippedAfterRule: 1));
+        Assert.True(NativePageService.ShouldReportIncompletePageSet(builtPages: 0, skippedBeforeRule: 2, skippedAfterRule: 2));
+        Assert.False(NativePageService.ShouldReportIncompletePageSet(builtPages: 0, skippedBeforeRule: 2, skippedAfterRule: 3));
+
+        var skipped = new List<string> { "CutsceneName: raw row layout differs" };
+        if (NativePageService.ShouldReportIncompletePageSet(builtPages: 0, skippedBeforeRule: 0, skippedAfterRule: skipped.Count))
+            skipped.Add("CutsceneName: incomplete page set");
+
+        Assert.Single(skipped);
+        Assert.Null(NativePageService.FormatRealErrors(skipped));
+    }
+
+    [Fact]
     public void BuildRawPage_DispatchesNpcYellOutputAndFateEventWidgetFilters()
     {
         // 1. NpcYellOutput
