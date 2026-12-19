@@ -171,9 +171,13 @@ public sealed class NamePlateNameWriter
 
         foreach (var handler in handlers)
         {
-            // Player names are chosen by the player and are never translated.
-            if (handler.PlayerCharacter is not null)
+            // Player characters, player-named retainers/chocobos, and non-NPC/interactable objects
+            // are never translated.
+            if (handler.PlayerCharacter is not null
+                || !IsSupportedNamePlate(handler.NamePlateKind, handler.GameObject))
+            {
                 continue;
+            }
 
             var surface = SurfaceFor(handler.GameObject);
             var surfaceEnabled = surface switch
@@ -230,11 +234,40 @@ public sealed class NamePlateNameWriter
         return built;
     }
 
+    internal static bool IsSkippedBattleNpcSubKind(BattleNpcSubKind subKind)
+        => subKind is BattleNpcSubKind.Buddy
+            or BattleNpcSubKind.Player
+            or BattleNpcSubKind.RaceChocobo;
+
+    internal static bool IsSupportedNamePlate(NamePlateKind plateKind, IGameObject? gameObject)
+        => plateKind is not (NamePlateKind.PlayerCharacter or NamePlateKind.Retainer)
+           && IsSupportedGameObject(gameObject);
+
+    internal static bool IsSupportedGameObject(IGameObject? gameObject)
+    {
+        if (gameObject is null)
+            return false;
+
+        return gameObject.ObjectKind switch
+        {
+            ObjectKind.BattleNpc => gameObject is not IBattleNpc bnpc
+                                    || !IsSkippedBattleNpcSubKind(bnpc.BattleNpcKind),
+            ObjectKind.EventNpc
+                or ObjectKind.EventObj
+                or ObjectKind.Treasure
+                or ObjectKind.Aetheryte
+                or ObjectKind.Companion => true,
+            _ => false,
+        };
+    }
+
     internal static TranslationSurface SurfaceFor(IGameObject? gameObject)
         => gameObject?.ObjectKind switch
         {
             ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte => TranslationSurface.Interactables,
             ObjectKind.Companion => TranslationSurface.MinionsAndPets,
+            ObjectKind.BattleNpc when gameObject is IBattleNpc { BattleNpcKind: BattleNpcSubKind.Pet }
+                => TranslationSurface.MinionsAndPets,
             _ => TranslationSurface.Nameplates,
         };
 
@@ -245,7 +278,9 @@ public sealed class NamePlateNameWriter
 
         return gameObject.ObjectKind switch
         {
-            ObjectKind.BattleNpc when gameObject is IBattleNpc bnpc && bnpc.NameId != 0
+            ObjectKind.BattleNpc when gameObject is IBattleNpc bnpc
+                                      && !IsSkippedBattleNpcSubKind(bnpc.BattleNpcKind)
+                                      && bnpc.NameId != 0
                 => ("BNpcName", bnpc.NameId),
             ObjectKind.EventNpc when gameObject.BaseId != 0
                 => ("ENpcResident", gameObject.BaseId),

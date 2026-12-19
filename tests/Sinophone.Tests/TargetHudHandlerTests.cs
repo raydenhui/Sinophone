@@ -62,6 +62,13 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.Retainer, out _));
         Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.None, out _));
         Assert.False(TargetHudTextPolicy.TryGetSurface((IGameObject?)null, out _));
+
+        // BattleNpcSubKind.Buddy / Player / RaceChocobo are skipped; Pet routes to MinionsAndPets.
+        Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.BattleNpc, BattleNpcSubKind.Buddy, out _));
+        Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.BattleNpc, BattleNpcSubKind.Player, out _));
+        Assert.False(TargetHudTextPolicy.TryGetSurface(ObjectKind.BattleNpc, BattleNpcSubKind.RaceChocobo, out _));
+        Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.BattleNpc, BattleNpcSubKind.Pet, out var petSurface));
+        Assert.Equal(TranslationSurface.MinionsAndPets, petSurface);
     }
 
     [Fact]
@@ -107,6 +114,33 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         // Player is ALWAYS skipped even if their name exists in the store!
         var player = CreateGameObject(ObjectKind.Pc, baseId: 7, name: "Y'shtola");
         Assert.False(TargetHudTextPolicy.TryResolveEntity(player, config, store, out _));
+
+        // Player-named Chocobo Companion (BattleNpcSubKind.Buddy) is ALWAYS skipped even with a valid BNpcName NameId.
+        var chocoboBuddy = CreateBattleNpc(baseId: 999, nameId: 42, name: "Boko", BattleNpcSubKind.Buddy);
+        Assert.False(TargetHudTextPolicy.IsEntityEnabled(config, chocoboBuddy));
+        Assert.Null(TargetHudEntity.FromGameObject(chocoboBuddy));
+        Assert.False(TargetHudTextPolicy.TryResolveEntity(chocoboBuddy, config, store, out _));
+        Assert.False(TargetHudTextPolicy.TryResolveEntity(
+            new TargetHudEntity(ObjectKind.BattleNpc, 999, 42, "Boko", BattleNpcSubKind.Buddy),
+            config,
+            store,
+            out _));
+
+        // Summoner/Scholar Pet (BattleNpcSubKind.Pet) respects MinionsAndPets gating (PetRenamer safety).
+        var pet = CreateBattleNpc(baseId: 999, nameId: 42, name: "Striking Dummy", BattleNpcSubKind.Pet);
+        Assert.False(TargetHudTextPolicy.IsEntityEnabled(config, pet));
+        Assert.False(TargetHudTextPolicy.TryResolveEntity(pet, config, store, out _));
+        var petEntity = TargetHudEntity.FromGameObject(pet);
+        Assert.NotNull(petEntity);
+        Assert.Equal(BattleNpcSubKind.Pet, petEntity.Value.BattleNpcKind);
+        Assert.False(TargetHudTextPolicy.TryResolveEntity(petEntity.Value, config, store, out _));
+
+        config.MinionAndPetSettings.Mode = DisplayMode.InGameText;
+        Assert.True(TargetHudTextPolicy.IsEntityEnabled(config, pet));
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(pet, config, store, out var petCand));
+        Assert.Equal("木人", petCand.ChineseName);
+        Assert.False(petCand.ShowEnglish);
+        config.MinionAndPetSettings.Mode = DisplayMode.Off;
 
         // Companion is skipped when MinionsAndPets is Off, and resolves via Companion BaseId when InGameText.
         var companion = CreateGameObject(ObjectKind.Companion, baseId: 305, name: "Wind-up Bahamut");
@@ -294,6 +328,153 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         Assert.False(swapper.SyncForDraw(TargetHudTextPolicy.TargetInfoAddon, addon));
         Assert.Equal("Lv. 90 巴哈姆特至尊", ReadNodeText(targetNameNode));
         Assert.Equal(resizeCallsBefore, _resizeCalls);
+    }
+
+    [Fact]
+    public void TargetHud_RefreshClearsWithoutSyncTranslate_AndCombatTicksDoNotTriggerLateNodeRescan()
+    {
+        var swapper = CreateSwapper();
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 420;
+
+        var targetNameNode = AllocTextNode("Lv. 90 Bahamut Prime", width: 220, height: 22, parent: root);
+        var hpPercentNode = AllocTextNode("84.2%", width: 60, height: 20, parent: root);
+        var castBarNode = AllocTextNode("Akh Morn", width: 180, height: 20, parent: root);
+        var buffTimerNode = AllocTextNode("18", width: 32, height: 20, parent: root);
+        var totNameNode = AllocTextNode("Alphinaud", width: 160, height: 20, parent: root, visible: false);
+
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)targetNameNode;
+        targetNameNode->AtkResNode.NextSiblingNode = (AtkResNode*)hpPercentNode;
+        hpPercentNode->AtkResNode.NextSiblingNode = (AtkResNode*)castBarNode;
+        castBarNode->AtkResNode.NextSiblingNode = (AtkResNode*)buffTimerNode;
+        buffTimerNode->AtkResNode.NextSiblingNode = (AtkResNode*)totNameNode;
+
+        ReadOnlySpan<ResolvedHudCandidate> candidates =
+        [
+            new("Bahamut Prime", "巴哈姆特至尊", ShowEnglish: false),
+            new("Alphinaud", "阿爾菲諾", ShowEnglish: false),
+        ];
+
+        // Initial scan swaps only the visible target node (ToT not visible yet).
+        Assert.True(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.TargetInfoAddon,
+            addon,
+            candidates,
+            out var swappedCount));
+        Assert.Equal(1, swappedCount);
+        Assert.Equal("Lv. 90 巴哈姆特至尊", ReadNodeText(targetNameNode));
+
+        // Ticking HP%, castbar spell changes, and buff countdowns MUST NOT trigger a rescan!
+        var setCallsBeforeTicks = _setTextCalls;
+        WriteRawNodeText(hpPercentNode, DrawNodeSwapper.ToNullTerminatedUtf8("71.5%"));
+        WriteRawNodeText(castBarNode, DrawNodeSwapper.ToNullTerminatedUtf8("Teraflare"));
+        WriteRawNodeText(buffTimerNode, DrawNodeSwapper.ToNullTerminatedUtf8("17"));
+        Assert.False(TargetHudHandler.HasUnmatchedCandidateNode(
+            swapper,
+            TargetHudTextPolicy.TargetInfoAddon,
+            addon,
+            candidates));
+        Assert.False(swapper.SyncForDraw(TargetHudTextPolicy.TargetInfoAddon, addon));
+        Assert.Equal(setCallsBeforeTicks, _setTextCalls);
+
+        // Once the late ToT node becomes visible with a matching candidate, HasUnmatchedCandidateNode detects it.
+        totNameNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        Assert.True(TargetHudHandler.HasUnmatchedCandidateNode(
+            swapper,
+            TargetHudTextPolicy.TargetInfoAddon,
+            addon,
+            candidates));
+        Assert.True(TargetHudHandler.TranslateHudAddonCore(
+            swapper,
+            TargetHudTextPolicy.TargetInfoAddon,
+            addon,
+            candidates,
+            out swappedCount));
+        Assert.Equal(2, swappedCount);
+        Assert.Equal("阿爾菲諾", ReadNodeText(totNameNode));
+        Assert.False(TargetHudHandler.HasUnmatchedCandidateNode(
+            swapper,
+            TargetHudTextPolicy.TargetInfoAddon,
+            addon,
+            candidates));
+
+        // RefreshAddonCore clears swaps back to English and marks dirty without synchronous re-translation.
+        Assert.False(TargetHudHandler.RefreshAddonCore(swapper, TargetHudTextPolicy.TargetInfoAddon, addon));
+        Assert.True(swapper.IsDirty(TargetHudTextPolicy.TargetInfoAddon));
+        Assert.Equal("Lv. 90 Bahamut Prime", ReadNodeText(targetNameNode));
+        Assert.Equal("Alphinaud", ReadNodeText(totNameNode));
+    }
+
+    [Fact]
+    public void TryTranslateSeString_HandlesInteriorIconsPerPayloadAndIgnoresTrailingWhitespaceAfterIcon()
+    {
+        ReadOnlySpan<ResolvedHudCandidate> candidates =
+        [
+            new("Spriggan", "魔石精", ShowEnglish: false),
+            new("Omega-M", "歐米茄M", ShowEnglish: false),
+        ];
+
+        byte[] iconMacro = [0x02, (byte)MacroCode.Icon, 0x02, 0x59, 0x03];
+        byte[] icon2Macro = [0x02, (byte)MacroCode.Icon2, 0x02, 0x59, 0x03];
+        byte[] hyphenMacro = [0x02, (byte)MacroCode.Hyphen, 0x01, 0x03];
+
+        // 1. Interior Icon between level badge text and target name translates the name payload while keeping Icon verbatim.
+        byte[] interiorIconBytes =
+        [
+            .. Encoding.UTF8.GetBytes("Lv. 90 "),
+            .. iconMacro,
+            .. Encoding.UTF8.GetBytes("Spriggan A"),
+        ];
+        Assert.True(TargetHudTextPolicy.TryTranslateSeString(
+            interiorIconBytes,
+            candidates,
+            fitHeadWithSuffix: null,
+            out var interiorKey,
+            out var interiorOut));
+        var interiorSpan = interiorOut.AsSpan(0, interiorOut.Length - 1);
+        Assert.Equal("魔石精 A", interiorKey);
+        Assert.True(interiorSpan.IndexOf(iconMacro) >= 0);
+        Assert.Equal("Lv. 90 魔石精 A", SeStringNodeText.DecodeSeStringPlainText(interiorSpan));
+
+        // 2. Interior Icon2 between name and trailing suffix keeps Icon2 verbatim.
+        byte[] interiorIcon2Bytes =
+        [
+            .. Encoding.UTF8.GetBytes("Spriggan"),
+            .. icon2Macro,
+            .. Encoding.UTF8.GetBytes(" A"),
+        ];
+        Assert.True(TargetHudTextPolicy.TryTranslateSeString(
+            interiorIcon2Bytes,
+            candidates,
+            fitHeadWithSuffix: null,
+            out _,
+            out var interior2Out));
+        var interior2Span = interior2Out.AsSpan(0, interior2Out.Length - 1);
+        Assert.True(interior2Span.IndexOf(icon2Macro) >= 0);
+        Assert.Equal("魔石精 A", SeStringNodeText.DecodeSeStringPlainText(interior2Span));
+
+        // 3. Trailing whitespace after a trailing Icon stays on the whole-SeString path (preserving binary Hyphen match + Icon).
+        byte[] trailingWhitespaceAfterIcon =
+        [
+            .. Encoding.UTF8.GetBytes("Omega"),
+            .. hyphenMacro,
+            .. Encoding.UTF8.GetBytes("M"),
+            .. iconMacro,
+            .. Encoding.UTF8.GetBytes(" "),
+        ];
+        Assert.True(TargetHudTextPolicy.TryTranslateSeString(
+            trailingWhitespaceAfterIcon,
+            candidates,
+            fitHeadWithSuffix: null,
+            out var hyphenKey,
+            out var trailingOut));
+        var trailingSpan = trailingOut.AsSpan(0, trailingOut.Length - 1);
+        Assert.Equal("歐米茄M", hyphenKey);
+        Assert.True(trailingSpan.IndexOf(iconMacro) >= 0);
+        Assert.Equal("歐米茄M ", SeStringNodeText.DecodeSeStringPlainText(trailingSpan));
     }
 
     [Fact]
@@ -722,10 +903,18 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         return proxy;
     }
 
-    private static IBattleNpc CreateBattleNpc(uint baseId, uint nameId, string name)
-        => CreateBattleNpcWithSeString(baseId, nameId, new SeStringBuilder().AddText(name).Build());
+    private static IBattleNpc CreateBattleNpc(
+        uint baseId,
+        uint nameId,
+        string name,
+        BattleNpcSubKind battleNpcKind = BattleNpcSubKind.None)
+        => CreateBattleNpcWithSeString(baseId, nameId, new SeStringBuilder().AddText(name).Build(), battleNpcKind);
 
-    private static IBattleNpc CreateBattleNpcWithSeString(uint baseId, uint nameId, SeString name)
+    private static IBattleNpc CreateBattleNpcWithSeString(
+        uint baseId,
+        uint nameId,
+        SeString name,
+        BattleNpcSubKind battleNpcKind = BattleNpcSubKind.None)
     {
         var proxy = DispatchProxy.Create<IBattleNpc, TargetGameObjectProxy>();
         var handler = (TargetGameObjectProxy)(object)proxy;
@@ -733,6 +922,7 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         handler.BaseId = baseId;
         handler.NameId = nameId;
         handler.Name = name;
+        handler.BattleNpcKind = battleNpcKind;
         return proxy;
     }
 
@@ -742,6 +932,7 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         public uint BaseId { get; set; }
         public uint NameId { get; set; }
         public SeString Name { get; set; } = SeString.Empty;
+        public BattleNpcSubKind BattleNpcKind { get; set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
             => targetMethod?.Name switch
@@ -750,6 +941,7 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
                 "get_BaseId" => BaseId,
                 "get_NameId" => NameId,
                 "get_Name" => Name,
+                "get_BattleNpcKind" => BattleNpcKind,
                 _ => throw new NotImplementedException(targetMethod?.Name),
             };
     }

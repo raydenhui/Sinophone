@@ -245,30 +245,10 @@ public sealed class MapLookup
     }
 
     public bool TryResolveWeatherByEnglish(string? englishName, out string chineseName)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _weatherByEnglish.TryGetValue(key, out var name))
-        {
-            chineseName = name;
-            return true;
-        }
-
-        chineseName = string.Empty;
-        return false;
-    }
+        => TryLookupWithSoftHyphenRetry(_weatherByEnglish, englishName, out chineseName);
 
     public bool TryResolveWeatherDescriptionByEnglish(string? englishDesc, out string chineseDesc)
-    {
-        var key = NormalizeKey(englishDesc);
-        if (key.Length > 0 && _weatherDescByEnglish.TryGetValue(key, out var desc))
-        {
-            chineseDesc = desc;
-            return true;
-        }
-
-        chineseDesc = string.Empty;
-        return false;
-    }
+        => TryLookupWithSoftHyphenRetry(_weatherDescByEnglish, englishDesc, out chineseDesc);
 
     public bool TryResolveFishingSpotById(uint fishingSpotId, out string chineseName)
     {
@@ -295,17 +275,7 @@ public sealed class MapLookup
     }
 
     public bool TryResolveGatheringPointByEnglish(string? englishName, out string chineseName)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _gatheringPointByEnglish.TryGetValue(key, out var name))
-        {
-            chineseName = name;
-            return true;
-        }
-
-        chineseName = string.Empty;
-        return false;
-    }
+        => TryLookupWithSoftHyphenRetry(_gatheringPointByEnglish, englishName, out chineseName);
 
     public bool TryResolveTownById(uint townId, out string chineseName)
     {
@@ -320,17 +290,7 @@ public sealed class MapLookup
     }
 
     public bool TryResolvePlaceNameByEnglish(string? englishText, out string chineseName)
-    {
-        var key = NormalizeKey(englishText);
-        if (key.Length > 0 && _placeNameByEnglish.TryGetValue(key, out var name))
-        {
-            chineseName = name;
-            return true;
-        }
-
-        chineseName = string.Empty;
-        return false;
-    }
+        => TryLookupWithSoftHyphenRetry(_placeNameByEnglish, englishText, out chineseName);
 
     /// <summary>
     /// Resolves a map or tooltip label by exact English text. When
@@ -342,15 +302,54 @@ public sealed class MapLookup
         bool includeTooltipCategories,
         out string chineseText,
         out bool supportsBilingual)
+        => TryResolveLabelByEnglish(
+            englishText,
+            includeTooltipCategories,
+            out chineseText,
+            out supportsBilingual,
+            out _);
+
+    internal bool TryResolveLabelByEnglish(
+        string? englishText,
+        bool includeTooltipCategories,
+        out string chineseText,
+        out bool supportsBilingual,
+        out string matchedEnglishKey)
     {
         var key = NormalizeKey(englishText);
         if (key.Length == 0)
         {
             chineseText = string.Empty;
             supportsBilingual = false;
+            matchedEnglishKey = string.Empty;
             return false;
         }
 
+        if (TryResolveNormalizedLabel(key, includeTooltipCategories, out chineseText, out supportsBilingual))
+        {
+            matchedEnglishKey = key;
+            return true;
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var softHyphenKey)
+            && TryResolveNormalizedLabel(softHyphenKey, includeTooltipCategories, out chineseText, out supportsBilingual))
+        {
+            matchedEnglishKey = softHyphenKey;
+            return true;
+        }
+
+        chineseText = string.Empty;
+        supportsBilingual = false;
+        matchedEnglishKey = string.Empty;
+        return false;
+    }
+
+    private bool TryResolveNormalizedLabel(
+        string key,
+        bool includeTooltipCategories,
+        out string chineseText,
+        out bool supportsBilingual)
+    {
         if (_placeNameByEnglish.TryGetValue(key, out var placeCn))
         {
             chineseText = placeCn;
@@ -384,6 +383,35 @@ public sealed class MapLookup
 
         chineseText = string.Empty;
         supportsBilingual = false;
+        return false;
+    }
+
+    private static bool TryLookupWithSoftHyphenRetry(
+        IReadOnlyDictionary<string, string> map,
+        string? englishText,
+        out string value)
+    {
+        var key = NormalizeKey(englishText);
+        if (key.Length == 0)
+        {
+            value = string.Empty;
+            return false;
+        }
+
+        if (map.TryGetValue(key, out var found))
+        {
+            value = found;
+            return true;
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var softHyphenKey)
+            && map.TryGetValue(softHyphenKey, out found))
+        {
+            value = found;
+            return true;
+        }
+
+        value = string.Empty;
         return false;
     }
 
@@ -895,49 +923,7 @@ public sealed class MapLookup
     }
 
     internal static string NormalizeKey(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return string.Empty;
-
-        var trimmed = text.Trim();
-        var needsNormalize = false;
-        for (var i = 0; i < trimmed.Length; i++)
-        {
-            var c = trimmed[i];
-            if (c is '\r' or '\n' or '\t' or '\u3000' or '\u00A0' || (c == ' ' && i + 1 < trimmed.Length && trimmed[i + 1] == ' '))
-            {
-                needsNormalize = true;
-                break;
-            }
-        }
-
-        if (!needsNormalize)
-            return trimmed;
-
-        var sb = new StringBuilder(trimmed.Length);
-        var prevSpace = false;
-        foreach (var c in trimmed)
-        {
-            if (c is '\r' or '\n' or '\t' or '\u3000' or '\u00A0' or ' ')
-            {
-                if (!prevSpace && sb.Length > 0)
-                {
-                    sb.Append(' ');
-                    prevSpace = true;
-                }
-            }
-            else
-            {
-                sb.Append(c);
-                prevSpace = false;
-            }
-        }
-
-        if (sb.Length > 0 && sb[^1] == ' ')
-            sb.Length--;
-
-        return sb.ToString();
-    }
+        => WrappedTextNormalizer.NormalizeKey(text);
 
     private static string ExtractCleanText(byte[] convertedBytes)
     {

@@ -462,15 +462,60 @@ internal static class MapTextPolicy
         if (TryTranslateLine(text, mapLookup, priorityOverrides, includeTooltipCategories, showEnglish, out replaced, out hasPua))
             return true;
 
+        var segments = SplitLineSegments(text);
         var sb = new StringBuilder(text.Length + 16);
         var anyLineChanged = false;
-        var pos = 0;
-        while (pos < text.Length)
-        {
-            var nlRel = text.AsSpan(pos).IndexOfAny('\r', '\n');
-            var lineEnd = nlRel < 0 ? text.Length : pos + nlRel;
-            var line = text[pos..lineEnd];
+        const int maxWrappedSpan = 8;
 
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var seg = segments[i];
+            var matchedSpanEnd = -1;
+            var translatedSpan = string.Empty;
+            var spanHasPua = false;
+
+            if (!IsWhitespaceOnly(text, seg.Start, seg.End))
+            {
+                // Try joining adjacent wrapped lines (for example a WordWrap-broken Weather
+                // description after a Weather name line) before falling back to a single line.
+                var maxEnd = Math.Min(segments.Count - 1, i + maxWrappedSpan - 1);
+                var spanLimit = i;
+                while (spanLimit < maxEnd
+                       && segments[spanLimit + 1].End > segments[spanLimit + 1].Start
+                       && !IsWhitespaceOnly(text, segments[spanLimit + 1].Start, segments[spanLimit + 1].End))
+                {
+                    spanLimit++;
+                }
+
+                for (var endIdx = spanLimit; endIdx > i; endIdx--)
+                {
+                    // Whole text (0..Count-1) was already tried above.
+                    if (i == 0 && endIdx == segments.Count - 1)
+                        continue;
+
+                    var spanText = text[seg.Start..segments[endIdx].End];
+                    if (TryTranslateLine(spanText, mapLookup, priorityOverrides, includeTooltipCategories, showEnglish, out var candidate, out var candidatePua))
+                    {
+                        matchedSpanEnd = endIdx;
+                        translatedSpan = candidate;
+                        spanHasPua = candidatePua;
+                        break;
+                    }
+                }
+            }
+
+            if (matchedSpanEnd >= 0)
+            {
+                sb.Append(translatedSpan);
+                anyLineChanged = true;
+                if (spanHasPua)
+                    hasPua = true;
+                AppendSegmentBreak(sb, text, segments[matchedSpanEnd]);
+                i = matchedSpanEnd;
+                continue;
+            }
+
+            var line = text[seg.Start..seg.End];
             if (TryTranslateLine(line, mapLookup, priorityOverrides, includeTooltipCategories, showEnglish, out var translatedLine, out var linePua))
             {
                 sb.Append(translatedLine);
@@ -483,23 +528,7 @@ internal static class MapTextPolicy
                 sb.Append(line);
             }
 
-            if (lineEnd < text.Length)
-            {
-                if (text[lineEnd] == '\r' && lineEnd + 1 < text.Length && text[lineEnd + 1] == '\n')
-                {
-                    sb.Append("\r\n");
-                    pos = lineEnd + 2;
-                }
-                else
-                {
-                    sb.Append(text[lineEnd]);
-                    pos = lineEnd + 1;
-                }
-            }
-            else
-            {
-                pos = lineEnd;
-            }
+            AppendSegmentBreak(sb, text, seg);
         }
 
         if (!anyLineChanged)
@@ -509,6 +538,49 @@ internal static class MapTextPolicy
         }
 
         replaced = sb.ToString();
+        return true;
+    }
+
+    private readonly record struct LineSegment(int Start, int End, int BreakLength);
+
+    private static List<LineSegment> SplitLineSegments(string text)
+    {
+        var segments = new List<LineSegment>(4);
+        var pos = 0;
+        while (pos < text.Length)
+        {
+            var nlRel = text.AsSpan(pos).IndexOfAny('\r', '\n');
+            if (nlRel < 0)
+            {
+                segments.Add(new LineSegment(pos, text.Length, 0));
+                break;
+            }
+
+            var lineEnd = pos + nlRel;
+            var breakLen = text[lineEnd] == '\r' && lineEnd + 1 < text.Length && text[lineEnd + 1] == '\n'
+                ? 2
+                : 1;
+            segments.Add(new LineSegment(pos, lineEnd, breakLen));
+            pos = lineEnd + breakLen;
+        }
+
+        return segments;
+    }
+
+    private static void AppendSegmentBreak(StringBuilder sb, string text, LineSegment seg)
+    {
+        if (seg.BreakLength > 0)
+            sb.Append(text, seg.End, seg.BreakLength);
+    }
+
+    private static bool IsWhitespaceOnly(string text, int start, int end)
+    {
+        for (var i = start; i < end; i++)
+        {
+            if (!char.IsWhiteSpace(text[i]))
+                return false;
+        }
+
         return true;
     }
 
@@ -648,18 +720,34 @@ internal static class MapTextPolicy
         if (priorityOverrides is not null && priorityOverrides.Count > 0)
         {
             var key = MapLookup.NormalizeKey(core);
-            if (key.Length > 0 && priorityOverrides.TryGetValue(key, out var overrideCn) && !string.IsNullOrEmpty(overrideCn))
+            if (key.Length > 0)
             {
-                var englishForDisplay = core.IndexOfAny(['\r', '\n']) >= 0 ? key : core;
-                formatted = FormatMapName(overrideCn, englishForDisplay, showEnglish);
-                return true;
+                if (priorityOverrides.TryGetValue(key, out var overrideCn) && !string.IsNullOrEmpty(overrideCn))
+                {
+                    var englishForDisplay = core.IndexOfAny(['\r', '\n']) >= 0 ? key : core;
+                    formatted = FormatMapName(overrideCn, englishForDisplay, showEnglish);
+                    return true;
+                }
+
+                if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(core, key, out var softHyphenKey)
+                    && priorityOverrides.TryGetValue(softHyphenKey, out overrideCn)
+                    && !string.IsNullOrEmpty(overrideCn))
+                {
+                    formatted = FormatMapName(overrideCn, softHyphenKey, showEnglish);
+                    return true;
+                }
             }
         }
 
-        if (mapLookup.TryResolveLabelByEnglish(core, includeTooltipCategories, out var chinese, out var supportsBilingual))
+        if (mapLookup.TryResolveLabelByEnglish(
+                core,
+                includeTooltipCategories,
+                out var chinese,
+                out var supportsBilingual,
+                out var matchedEnglishKey))
         {
             var englishForDisplay = showEnglish && core.IndexOfAny(['\r', '\n']) >= 0
-                ? MapLookup.NormalizeKey(core)
+                ? matchedEnglishKey
                 : core;
             formatted = supportsBilingual ? FormatMapName(chinese, englishForDisplay, showEnglish) : chinese;
             return true;

@@ -171,17 +171,10 @@ public sealed class ShopLookup
     }
 
     public bool TryResolveItemByEnglish(string? englishName, out string chineseName)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _itemNameByEnglish.TryGetValue(key, out var cn))
-        {
-            chineseName = cn;
-            return true;
-        }
+        => TryResolveItemByEnglish(englishName, out chineseName, out _);
 
-        chineseName = string.Empty;
-        return false;
-    }
+    internal bool TryResolveItemByEnglish(string? englishName, out string chineseName, out string matchedEnglishKey)
+        => TryLookupWithSoftHyphenRetry(_itemNameByEnglish, englishName, out chineseName, out matchedEnglishKey);
 
     public bool TryResolveShopTextById(string sheetName, uint rowId, out string chineseText)
     {
@@ -199,15 +192,39 @@ public sealed class ShopLookup
     }
 
     public bool TryResolveShopTextByEnglish(string? englishText, out string chineseText)
+        => TryLookupWithSoftHyphenRetry(_shopTextByEnglish, englishText, out chineseText, out _);
+
+    private static bool TryLookupWithSoftHyphenRetry(
+        IReadOnlyDictionary<string, string> map,
+        string? englishText,
+        out string chineseText,
+        out string matchedEnglishKey)
     {
         var key = NormalizeKey(englishText);
-        if (key.Length > 0 && _shopTextByEnglish.TryGetValue(key, out var cn))
+        if (key.Length == 0)
+        {
+            chineseText = string.Empty;
+            matchedEnglishKey = string.Empty;
+            return false;
+        }
+
+        if (map.TryGetValue(key, out var cn))
         {
             chineseText = cn;
+            matchedEnglishKey = key;
+            return true;
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var softHyphenKey)
+            && map.TryGetValue(softHyphenKey, out cn))
+        {
+            chineseText = cn;
+            matchedEnglishKey = softHyphenKey;
             return true;
         }
 
         chineseText = string.Empty;
+        matchedEnglishKey = string.Empty;
         return false;
     }
 
@@ -479,49 +496,7 @@ public sealed class ShopLookup
     }
 
     internal static string NormalizeKey(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return string.Empty;
-
-        var trimmed = text.Trim();
-        var needsNormalize = false;
-        for (var i = 0; i < trimmed.Length; i++)
-        {
-            var c = trimmed[i];
-            if (c is '\r' or '\n' or '\t' or '\u3000' or '\u00A0' || (c == ' ' && i + 1 < trimmed.Length && trimmed[i + 1] == ' '))
-            {
-                needsNormalize = true;
-                break;
-            }
-        }
-
-        if (!needsNormalize)
-            return trimmed;
-
-        var sb = new StringBuilder(trimmed.Length);
-        var prevSpace = false;
-        foreach (var c in trimmed)
-        {
-            if (c is '\r' or '\n' or '\t' or '\u3000' or '\u00A0' or ' ')
-            {
-                if (!prevSpace && sb.Length > 0)
-                {
-                    sb.Append(' ');
-                    prevSpace = true;
-                }
-            }
-            else
-            {
-                sb.Append(c);
-                prevSpace = false;
-            }
-        }
-
-        if (sb.Length > 0 && sb[^1] == ' ')
-            sb.Length--;
-
-        return sb.ToString();
-    }
+        => WrappedTextNormalizer.NormalizeKey(text);
 
     private static string ExtractCleanText(byte[] convertedBytes)
     {
