@@ -347,15 +347,23 @@ public sealed class QuestLookup
     }
 
     public bool TryResolveQuestNameByEnglish(string? englishName, out string chineseName, out uint questRowId)
+        => TryResolveQuestNameByEnglish(englishName, out chineseName, out questRowId, out _);
+
+    internal bool TryResolveQuestNameByEnglish(
+        string? englishName,
+        out string chineseName,
+        out uint questRowId,
+        out string matchedEnglishKey)
     {
-        if (TryGetByNormalizedKey(_questNameByEnglish, englishName, out chineseName, out var matchedKey))
+        if (TryGetByNormalizedKey(_questNameByEnglish, englishName, out chineseName, out matchedEnglishKey))
         {
-            _questIdByEnglish.TryGetValue(matchedKey, out questRowId);
+            _questIdByEnglish.TryGetValue(matchedEnglishKey, out questRowId);
             return true;
         }
 
         chineseName = string.Empty;
         questRowId = 0;
+        matchedEnglishKey = string.Empty;
         return false;
     }
 
@@ -372,7 +380,13 @@ public sealed class QuestLookup
     }
 
     public bool TryResolveLeveNameByEnglish(string? englishName, out string chineseName)
-        => TryGetByNormalizedKey(_leveNameByEnglish, englishName, out chineseName, out _);
+        => TryResolveLeveNameByEnglish(englishName, out chineseName, out _);
+
+    internal bool TryResolveLeveNameByEnglish(
+        string? englishName,
+        out string chineseName,
+        out string matchedEnglishKey)
+        => TryGetByNormalizedKey(_leveNameByEnglish, englishName, out chineseName, out matchedEnglishKey);
 
     public bool TryResolveLeveDescriptionById(uint leveId, out string chineseDesc)
     {

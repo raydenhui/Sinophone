@@ -2031,6 +2031,7 @@ public sealed class QuestHandlerAsyncTests
     public void WrappedQuestTitles_NormalizeBilingualShowEnglishWithoutLeakingCarriageReturns()
     {
         var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 100)], 1);
+        var leveExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
         {
             ["exd/Quest.exh"] = questExh,
@@ -2038,12 +2039,23 @@ public sealed class QuestHandlerAsyncTests
             [
                 (65_537u, NativeTestData.BuildPayload(8, [0, 4], "非凡的冒險", "Extra_00001"), 0),
             ]),
+            ["exd/Leve.exh"] = leveExh,
+            ["exd/Leve_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (101u, NativeTestData.BuildPayload(8, [0, 4], "意外之喜", "委託內容。"), 0),
+                (102u, NativeTestData.BuildPayload(8, [0, 4], "非凡委託", "委託內容二。"), 0),
+            ]),
         };
         using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
         var lookup = QuestLookup.Build(
             ChineseVariant.Traditional,
             ChineseConversion.None,
             englishQuests: [(65_537u, "Extraordinary Endeavor", "Extra_00001")],
+            englishLeves:
+            [
+                (101u, "Out-of-the-Blue", "Leve body."),
+                (102u, "Extraordinary Leve", "Leve body 2."),
+            ],
             primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source));
 
         using var harness = new QuestHandlerTests();
@@ -2051,23 +2063,31 @@ public sealed class QuestHandlerAsyncTests
 
         unsafe
         {
-            // 1. Journal list row with wrapped soft-hyphen title + ShowEnglish.
+            // 1. Journal list rows: soft-hyphen quest, real-hyphen wrapped Leve, and soft-hyphen Leve.
             var journal = harness.Alloc<AtkUnitBase>();
             var jRoot = harness.Alloc<AtkResNode>();
             var jTitle = harness.AllocTextNode("Extraor-\rdinary\rEndeavor", width: 320, height: 22);
+            var jHyphenLeve = harness.AllocTextNode("Out-\rof-the-Blue", width: 320, height: 22);
+            var jSoftLeve = harness.AllocTextNode("Extraor-\rdinary Leve", width: 320, height: 22);
             journal->RootNode = jRoot;
             jRoot->ChildNode = (AtkResNode*)jTitle;
+            jTitle->AtkResNode.NextSiblingNode = (AtkResNode*)jHyphenLeve;
+            jHyphenLeve->AtkResNode.NextSiblingNode = (AtkResNode*)jSoftLeve;
 
             Assert.True(QuestHandler.TranslateJournalCore(swapper, journal, lookup, translateTitles: true, showEnglish: true));
             Assert.Equal("非凡的冒險 (Extraordinary Endeavor)", QuestHandlerTests.ReadNodeText(jTitle));
+            Assert.Equal("意外之喜 (Out-of-the-Blue)", QuestHandlerTests.ReadNodeText(jHyphenLeve));
+            Assert.Equal("非凡委託 (Extraordinary Leve)", QuestHandlerTests.ReadNodeText(jSoftLeve));
             Assert.DoesNotContain('\r', QuestHandlerTests.ReadNodeText(jTitle));
 
-            // 2. _ToDoList tracked quest title with wrapped soft-hyphen title + ShowEnglish.
+            // 2. _ToDoList tracked quest title + wrapped real-hyphen Leve title with ShowEnglish.
             var todo = harness.Alloc<AddonToDoList>();
             var tRoot = harness.Alloc<AtkResNode>();
             var tTitle = harness.AllocTextNode("Extraor-\rdinary\rEndeavor", width: 320, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+            var tLeve = harness.AllocTextNode("Out-\rof-the-Blue", width: 320, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
             todo->AtkUnitBase.RootNode = tRoot;
             tRoot->ChildNode = (AtkResNode*)tTitle;
+            tTitle->AtkResNode.NextSiblingNode = (AtkResNode*)tLeve;
             var trackedMap = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Extraordinary Endeavor"] = 65_537u,
@@ -2077,7 +2097,7 @@ public sealed class QuestHandlerAsyncTests
                 swapper,
                 todo,
                 trackedQuestIds: [65_537u],
-                trackedLeveIds: [],
+                trackedLeveIds: [101u],
                 trackedQuestIdByName: trackedMap,
                 lookup,
                 store: null,
@@ -2086,6 +2106,7 @@ public sealed class QuestHandlerAsyncTests
                 showEnglish: true,
                 playerName: null));
             Assert.Equal("非凡的冒險 (Extraordinary Endeavor)", QuestHandlerTests.ReadNodeText(tTitle));
+            Assert.Equal("意外之喜 (Out-of-the-Blue)", QuestHandlerTests.ReadNodeText(tLeve));
             Assert.DoesNotContain('\r', QuestHandlerTests.ReadNodeText(tTitle));
         }
     }

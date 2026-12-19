@@ -135,15 +135,23 @@ public sealed class DutyLookup
     }
 
     public bool TryResolveDutyNameByEnglish(string? englishName, out string chineseName, out uint conditionId)
+        => TryResolveDutyNameByEnglish(englishName, out chineseName, out conditionId, out _);
+
+    internal bool TryResolveDutyNameByEnglish(
+        string? englishName,
+        out string chineseName,
+        out uint conditionId,
+        out string matchedEnglishKey)
     {
-        if (TryGetByNormalizedKey(_dutyNameByEnglish, englishName, out chineseName, out var matchedKey))
+        if (TryGetByNormalizedKey(_dutyNameByEnglish, englishName, out chineseName, out matchedEnglishKey))
         {
-            _dutyIdByEnglish.TryGetValue(matchedKey, out conditionId);
+            _dutyIdByEnglish.TryGetValue(matchedEnglishKey, out conditionId);
             return true;
         }
 
         chineseName = string.Empty;
         conditionId = 0;
+        matchedEnglishKey = string.Empty;
         return false;
     }
 
@@ -199,15 +207,23 @@ public sealed class DutyLookup
     }
 
     public bool TryResolveRouletteNameByEnglish(string? englishName, out string chineseName, out uint rouletteId)
+        => TryResolveRouletteNameByEnglish(englishName, out chineseName, out rouletteId, out _);
+
+    internal bool TryResolveRouletteNameByEnglish(
+        string? englishName,
+        out string chineseName,
+        out uint rouletteId,
+        out string matchedEnglishKey)
     {
-        if (TryGetByNormalizedKey(_rouletteNameByEnglish, englishName, out chineseName, out var matchedKey))
+        if (TryGetByNormalizedKey(_rouletteNameByEnglish, englishName, out chineseName, out matchedEnglishKey))
         {
-            _rouletteIdByEnglish.TryGetValue(matchedKey, out rouletteId);
+            _rouletteIdByEnglish.TryGetValue(matchedEnglishKey, out rouletteId);
             return true;
         }
 
         chineseName = string.Empty;
         rouletteId = 0;
+        matchedEnglishKey = string.Empty;
         return false;
     }
 
@@ -248,7 +264,13 @@ public sealed class DutyLookup
         => TryGetByNormalizedKey(_categoryLabelByEnglish, englishLabel, out chineseLabel, out _);
 
     public bool TryResolveDeepDungeonNameByEnglish(string? englishName, out string chineseName)
-        => TryGetByNormalizedKey(_deepDungeonNameByEnglish, englishName, out chineseName, out _);
+        => TryResolveDeepDungeonNameByEnglish(englishName, out chineseName, out _);
+
+    internal bool TryResolveDeepDungeonNameByEnglish(
+        string? englishName,
+        out string chineseName,
+        out string matchedEnglishKey)
+        => TryGetByNormalizedKey(_deepDungeonNameByEnglish, englishName, out chineseName, out matchedEnglishKey);
 
     /// <summary>
     /// Resolves any exact duty/roulette/deep-dungeon/challenge/category label by its English text.
@@ -260,20 +282,37 @@ public sealed class DutyLookup
         bool includeContentsNote,
         out string chineseText,
         out bool supportsBilingual)
+        => TryResolveDutyOrCategoryByEnglish(
+            englishText,
+            includeContentsNote,
+            out chineseText,
+            out supportsBilingual,
+            out _);
+
+    internal bool TryResolveDutyOrCategoryByEnglish(
+        string? englishText,
+        bool includeContentsNote,
+        out string chineseText,
+        out bool supportsBilingual,
+        out string matchedEnglishKey)
     {
-        if (TryResolveDutyNameByEnglish(englishText, out chineseText, out _))
+        if (TryResolveDutyNameByEnglish(englishText, out chineseText, out var dutyId, out matchedEnglishKey))
         {
+            if (TryGetEnglishDutyName(dutyId, out var expectedDutyEn))
+                matchedEnglishKey = NormalizeKey(expectedDutyEn);
             supportsBilingual = true;
             return true;
         }
 
-        if (TryResolveRouletteNameByEnglish(englishText, out chineseText, out _))
+        if (TryResolveRouletteNameByEnglish(englishText, out chineseText, out var rouletteId, out matchedEnglishKey))
         {
+            if (TryGetEnglishRouletteName(rouletteId, out var expectedRouletteEn))
+                matchedEnglishKey = NormalizeKey(expectedRouletteEn);
             supportsBilingual = true;
             return true;
         }
 
-        if (TryResolveDeepDungeonNameByEnglish(englishText, out chineseText))
+        if (TryResolveDeepDungeonNameByEnglish(englishText, out chineseText, out matchedEnglishKey))
         {
             supportsBilingual = true;
             return true;
@@ -281,18 +320,21 @@ public sealed class DutyLookup
 
         if (includeContentsNote && TryResolveContentsNoteNameByEnglish(englishText, out chineseText))
         {
+            matchedEnglishKey = string.Empty;
             supportsBilingual = false;
             return true;
         }
 
         if (TryResolveCategoryLabelByEnglish(englishText, out chineseText))
         {
+            matchedEnglishKey = string.Empty;
             supportsBilingual = false;
             return true;
         }
 
         chineseText = string.Empty;
         supportsBilingual = false;
+        matchedEnglishKey = string.Empty;
         return false;
     }
 

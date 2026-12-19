@@ -742,18 +742,18 @@ public sealed unsafe class DutyHandler : IDisposable
             // translated.
             var trimmed = text.Trim();
             string? translated = null;
-            if (lookup.TryResolveDutyNameByEnglish(trimmed, out var dutyCn, out var dutyId))
+            if (lookup.TryResolveDutyNameByEnglish(trimmed, out var dutyCn, out var dutyId, out var matchedDutyEn))
             {
                 var cleanEn = lookup.TryGetEnglishDutyName(dutyId, out var expectedEn)
                     ? DutyLookup.NormalizeKey(expectedEn)
-                    : DutyLookup.NormalizeKey(trimmed);
+                    : matchedDutyEn;
                 translated = DutyTextPolicy.FormatDutyName(dutyCn, cleanEn, showEnglish);
             }
-            else if (lookup.TryResolveRouletteNameByEnglish(trimmed, out var rouletteCn, out var rouletteId))
+            else if (lookup.TryResolveRouletteNameByEnglish(trimmed, out var rouletteCn, out var rouletteId, out var matchedRouletteEn))
             {
                 var cleanEn = lookup.TryGetEnglishRouletteName(rouletteId, out var expectedEn)
                     ? DutyLookup.NormalizeKey(expectedEn)
-                    : DutyLookup.NormalizeKey(trimmed);
+                    : matchedRouletteEn;
                 translated = DutyTextPolicy.FormatDutyName(rouletteCn, cleanEn, showEnglish);
             }
 
@@ -1060,12 +1060,12 @@ public sealed unsafe class DutyHandler : IDisposable
             }
             else if (core.Length > 0 && !string.Equals(core, trimmed, StringComparison.Ordinal))
             {
-                translated = string.Concat(prefix, DutyTextPolicy.FormatDutyName(idChinese, NormalizeEnglishTitleForDisplay(core), showEnglish), suffix);
+                translated = string.Concat(prefix, DutyTextPolicy.FormatDutyName(idChinese, DutyLookup.NormalizeKey(core), showEnglish), suffix);
                 return true;
             }
             else
             {
-                translated = DutyTextPolicy.FormatDutyName(idChinese, NormalizeEnglishTitleForDisplay(trimmed), showEnglish);
+                translated = DutyTextPolicy.FormatDutyName(idChinese, DutyLookup.NormalizeKey(trimmed), showEnglish);
                 return true;
             }
         }
@@ -1082,27 +1082,17 @@ public sealed unsafe class DutyHandler : IDisposable
         DutyLookup lookup,
         bool showEnglish)
     {
-        if (!lookup.TryResolveDutyOrCategoryByEnglish(rawCore, includeContentsNote, out var cn, out var bilingual))
+        if (!lookup.TryResolveDutyOrCategoryByEnglish(
+                rawCore,
+                includeContentsNote,
+                out var cn,
+                out var bilingual,
+                out var matchedEnglishKey))
+        {
             return null;
-
-        if (!bilingual)
-            return cn;
-
-        var cleanEn = NormalizeEnglishTitleForDisplay(rawCore);
-        if (lookup.TryResolveDutyNameByEnglish(rawCore, out _, out var dutyId)
-            && lookup.TryGetEnglishDutyName(dutyId, out var expectedDutyEn)
-            && MatchesExpectedEnglishTitle(rawCore, DutyLookup.NormalizeKey(expectedDutyEn)))
-        {
-            cleanEn = DutyLookup.NormalizeKey(expectedDutyEn);
-        }
-        else if (lookup.TryResolveRouletteNameByEnglish(rawCore, out _, out var rouletteId)
-                 && lookup.TryGetEnglishRouletteName(rouletteId, out var expectedRouletteEn)
-                 && MatchesExpectedEnglishTitle(rawCore, DutyLookup.NormalizeKey(expectedRouletteEn)))
-        {
-            cleanEn = DutyLookup.NormalizeKey(expectedRouletteEn);
         }
 
-        return DutyTextPolicy.FormatDutyName(cn, cleanEn, showEnglish);
+        return bilingual ? DutyTextPolicy.FormatDutyName(cn, matchedEnglishKey, showEnglish) : cn;
     }
 
     private static bool TryGetContentListId(
@@ -1143,14 +1133,6 @@ public sealed unsafe class DutyHandler : IDisposable
 
         return WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawText, normalized, out var softKey)
                && string.Equals(softKey, normalizedExpected, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string NormalizeEnglishTitleForDisplay(string rawText)
-    {
-        var normalized = DutyLookup.NormalizeKey(rawText);
-        return WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawText, normalized, out var softKey)
-            ? softKey
-            : normalized;
     }
 
     private static void ReadContentsFinderAgentState(

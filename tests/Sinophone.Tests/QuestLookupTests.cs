@@ -1215,7 +1215,8 @@ public class QuestLookupTests
 
         using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
         using var gate = new ManualResetEventSlim(false);
-        using var workersEntered = new CountdownEvent(QuestLookup.MaxConcurrentScriptLoads);
+        var enteredCount = 0;
+        var workersEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var activeLoads = 0;
         var maxObservedConcurrency = 0;
 
@@ -1235,10 +1236,10 @@ public class QuestLookupTests
                         break;
                 }
 
-                if (workersEntered.CurrentCount > 0)
-                    workersEntered.Signal();
+                if (Interlocked.Increment(ref enteredCount) == QuestLookup.MaxConcurrentScriptLoads)
+                    workersEntered.TrySetResult();
 
-                gate.Wait(TimeSpan.FromSeconds(5));
+                gate.Wait(TimeSpan.FromSeconds(10));
                 try
                 {
                     return primarySource.ReadSheetStrings(sheet);
@@ -1262,7 +1263,7 @@ public class QuestLookupTests
                 out _,
                 out var anyPending));
             Assert.True(anyPending);
-            Assert.True(workersEntered.Wait(TimeSpan.FromSeconds(5)));
+            await workersEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(QuestLookup.MaxConcurrentScriptLoads, Volatile.Read(ref maxObservedConcurrency));
         }
         finally

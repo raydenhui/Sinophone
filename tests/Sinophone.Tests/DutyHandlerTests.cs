@@ -810,6 +810,48 @@ public sealed unsafe class DutyHandlerTests : IDisposable
             mapShowEnglish: false));
         Assert.Equal("伊弗利特殲滅戰 (The Bowl of Embers (Hard))", ReadNodeText(detailTitle));
         Assert.DoesNotContain('\r', ReadNodeText(detailTitle));
+
+        // 3. Real intra-word hyphen wrapped at its hyphen ("Heaven-\ron-High" DeepDungeon) MUST
+        // keep the real hyphen in ShowEnglish ("天之御柱 (Heaven-on-High)"), while a soft-hyphen
+        // wrapped title ("Extraor-\rdinary Dungeon") still strips the soft hyphen!
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100)], 1);
+        var ddFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/DeepDungeon.exh"] = singleColExh,
+            ["exd/DeepDungeon_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, NativeTestData.BuildPayload(4, [0], "天之御柱"), 0),
+                (3u, NativeTestData.BuildPayload(4, [0], "非凡深層迷宮"), 0),
+            ]),
+        };
+        using var ddSource = new NativeRawPageSource(p => ddFiles.GetValueOrDefault(p), "tc");
+        var ddLookup = DutyLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(ddSource),
+            englishDeepDungeons:
+            [
+                (2u, "Heaven-on-High"),
+                (3u, "Extraordinary Dungeon"),
+            ]);
+
+        var infoAddon = Alloc<AtkUnitBase>();
+        var infoRoot = Alloc<AtkResNode>();
+        var hohNode = AllocTextNode("Heaven-\ron-High", width: 260, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var softDdNode = AllocTextNode("Extraor-\rdinary Dungeon", width: 260, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        infoAddon->RootNode = infoRoot;
+        infoRoot->ChildNode = (AtkResNode*)hohNode;
+        hohNode->AtkResNode.NextSiblingNode = (AtkResNode*)softDdNode;
+
+        Assert.True(DutyHandler.TranslateContentsInfoCore(
+            swapper,
+            infoAddon,
+            ddLookup,
+            translateNames: true,
+            translateDescriptions: false,
+            showEnglish: true));
+        Assert.Equal("天之御柱 (Heaven-on-High)", ReadNodeText(hohNode));
+        Assert.Equal("非凡深層迷宮 (Extraordinary Dungeon)", ReadNodeText(softDdNode));
     }
 
     [Fact]

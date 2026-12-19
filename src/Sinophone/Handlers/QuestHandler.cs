@@ -594,16 +594,16 @@ public sealed unsafe class QuestHandler : IDisposable
                     text,
                     core =>
                     {
-                        if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out var qId))
+                        if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out var qId, out var matchedQuestEn))
                         {
                             var cleanEn = lookup.TryGetEnglishQuestName(qId, out var en)
                                 ? QuestLookup.NormalizeKey(en)
-                                : NormalizeEnglishTitleForDisplay(core);
+                                : matchedQuestEn;
                             return QuestTextPolicy.FormatQuestTitle(qCn, cleanEn, showEnglish);
                         }
 
-                        if (lookup.TryResolveLeveNameByEnglish(core, out var lCn))
-                            return QuestTextPolicy.FormatQuestTitle(lCn, NormalizeEnglishTitleForDisplay(core), showEnglish);
+                        if (lookup.TryResolveLeveNameByEnglish(core, out var lCn, out var matchedLeveEn))
+                            return QuestTextPolicy.FormatQuestTitle(lCn, matchedLeveEn, showEnglish);
                         if (lookup.TryResolveJournalLabel(core, out var labelCn))
                             return labelCn;
                         return null;
@@ -1325,12 +1325,12 @@ public sealed unsafe class QuestHandler : IDisposable
             }
             else if (core.Length > 0 && !string.Equals(core, trimmed, StringComparison.Ordinal))
             {
-                translated = string.Concat(prefix, QuestTextPolicy.FormatQuestTitle(idChinese, NormalizeEnglishTitleForDisplay(core), showEnglish), suffix);
+                translated = string.Concat(prefix, QuestTextPolicy.FormatQuestTitle(idChinese, QuestLookup.NormalizeKey(core), showEnglish), suffix);
                 return true;
             }
             else
             {
-                translated = QuestTextPolicy.FormatQuestTitle(idChinese, NormalizeEnglishTitleForDisplay(trimmed), showEnglish);
+                translated = QuestTextPolicy.FormatQuestTitle(idChinese, QuestLookup.NormalizeKey(trimmed), showEnglish);
                 return true;
             }
         }
@@ -1339,16 +1339,16 @@ public sealed unsafe class QuestHandler : IDisposable
             nodeText,
             core =>
             {
-                if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out var qId))
+                if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out var qId, out var matchedQuestEn))
                 {
                     var cleanEn = lookup.TryGetEnglishQuestName(qId, out var en)
                         ? QuestLookup.NormalizeKey(en)
-                        : NormalizeEnglishTitleForDisplay(core);
+                        : matchedQuestEn;
                     return QuestTextPolicy.FormatQuestTitle(qCn, cleanEn, showEnglish);
                 }
 
-                if (lookup.TryResolveLeveNameByEnglish(core, out var lCn))
-                    return QuestTextPolicy.FormatQuestTitle(lCn, NormalizeEnglishTitleForDisplay(core), showEnglish);
+                if (lookup.TryResolveLeveNameByEnglish(core, out var lCn, out var matchedLeveEn))
+                    return QuestTextPolicy.FormatQuestTitle(lCn, matchedLeveEn, showEnglish);
                 return null;
             },
             out translated);
@@ -1377,16 +1377,16 @@ public sealed unsafe class QuestHandler : IDisposable
                     return QuestTextPolicy.FormatQuestTitle(trackedCn, cleanEn, showEnglish);
                 }
 
-                if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out var qId))
+                if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out var qId, out var matchedQuestEn))
                 {
                     var cleanEn = lookup.TryGetEnglishQuestName(qId, out var en)
                         ? QuestLookup.NormalizeKey(en)
-                        : NormalizeEnglishTitleForDisplay(core);
+                        : matchedQuestEn;
                     return QuestTextPolicy.FormatQuestTitle(qCn, cleanEn, showEnglish);
                 }
 
-                if (lookup.TryResolveLeveNameByEnglish(core, out var lCn))
-                    return QuestTextPolicy.FormatQuestTitle(lCn, NormalizeEnglishTitleForDisplay(core), showEnglish);
+                if (lookup.TryResolveLeveNameByEnglish(core, out var lCn, out var matchedLeveEn))
+                    return QuestTextPolicy.FormatQuestTitle(lCn, matchedLeveEn, showEnglish);
 
                 for (var i = 0; i < trackedLeves.Length; i++)
                 {
@@ -1432,14 +1432,6 @@ public sealed unsafe class QuestHandler : IDisposable
 
         questId = 0;
         return false;
-    }
-
-    private static string NormalizeEnglishTitleForDisplay(string rawText)
-    {
-        var normalized = QuestLookup.NormalizeKey(rawText);
-        return WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawText, normalized, out var softKey)
-            ? softKey
-            : normalized;
     }
 
     private static bool TryTranslateDetailBlock(
