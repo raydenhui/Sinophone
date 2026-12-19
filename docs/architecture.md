@@ -805,8 +805,11 @@ names: there is no overlay window for them.
 - `Enable` and `Disable` subscribe and unsubscribe, then call `RequestRedraw`, which makes the
   game lay out every visible plate again. That shows the Chinese names at once, and puts the
   English names back when the mode is turned off.
-- Player characters are skipped. Nameplates must be visible in the game settings; a hidden plate
-  is left alone.
+- Player characters, retainers, player-named Chocobo Companions (`BattleNpcSubKind.Buddy`),
+  `BattleNpcSubKind.Player`, `RaceChocobo`, and non-NPC objects (such as gathering points or
+  housing objects) are skipped. Summoned pets (`BattleNpcSubKind.Pet`) route to `MinionsAndPets`
+  alongside minions so PetRenamer gating stays consistent. Nameplates must be visible in the game
+  settings; a hidden plate is left alone.
 
 ### Item names and descriptions
 
@@ -848,12 +851,15 @@ and quest objectives/summaries (`QuestDetails`) independently in compatible nati
 mode, checking `NativeUiPolicy.Claims` for both components so Native Page keeps ownership when
 served.
 
-- **Dynamic quest data (`QuestLookup`).** Indexes `Quest` col 0 (`Name`) + col 1 (`Id`), `Leve`
-  col 0/1, `JournalCategory`, `JournalGenre`, and `JournalSection` from installed raw SqPack
-  archives with OpenCC conversion and fallback variant support (zero hardcoded quest ids; compact
-  16-bit ids normalize via `65536 + ushort`). Quest script `_TODO_` / `_SEQ_` rows
-  (`quest/{dir}/{id}`, classified by `ScriptRowClassifier`) are loaded lazily on demand and bounded
-  by an LRU cache (64 quests), with `TranslationStore` fallback.
+- **Dynamic quest data (`QuestLookup`).** Indexes `Quest` col 0 (`Name`, both English and Chinese
+  including duplicate titles) + col 1 (`Id`), `Leve` col 0/1, `JournalCategory`, `JournalGenre`,
+  and `JournalSection` from installed raw SqPack archives with OpenCC conversion and fallback
+  variant support (zero hardcoded quest ids; compact 16-bit ids normalize via `65536 + ushort`).
+  Quest script `_TODO_` / `_SEQ_` rows (`quest/{dir}/{id}`, classified by `ScriptRowClassifier`,
+  expanding `<If>` / `<IfPcGender>` / `<Switch>` branches via `SeStringVariants`) load off-frame
+  through a bounded worker queue (`MaxConcurrentScriptLoads = 2`) into a 64-quest LRU cache,
+  coalescing `ScriptLoadVersion` bumps per batch, skipping cache writes on transient/disposed read
+  errors with a retry cooldown, and falling back to `TranslationStore`.
 - **Surfaces and restore rules.** `_ToDoList` (reads `UIState.QuestTodoList.Todo.TrackedQuests`,
   preserves leading icons/bullets/level badges and trailing progress counters or timers via
   `QuestTextPolicy.SplitAffixes`, and uses `FitColumnEllipsis` when `RightAligned` is set),
