@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.Gui.NamePlate;
 using Dalamud.Game.Text.SeStringHandling;
 using Lumina.Text.Payloads;
 using Sinophone.Data;
@@ -105,6 +106,50 @@ public class NamePlateNameWriterTests
         Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Aetheryte, 2003)));
 
         Assert.Equal(TranslationSurface.MinionsAndPets, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Companion, 305)));
+        Assert.Equal(
+            TranslationSurface.MinionsAndPets,
+            NamePlateNameWriter.SurfaceFor(CreateBattleNpc(ObjectKind.BattleNpc, 99, 512, BattleNpcSubKind.Pet)));
+    }
+
+    [Fact]
+    public void IsSupportedNamePlateAndIdentifyNameSource_SkipPlayersRetainersChocoboBuddiesAndNonNpcKinds()
+    {
+        // Normal combatant BattleNpc, Pet, EventNpc, interactables, and Companion are supported.
+        var combatant = CreateBattleNpc(ObjectKind.BattleNpc, 99, 512, BattleNpcSubKind.Combatant);
+        var pet = CreateBattleNpc(ObjectKind.BattleNpc, 99, 513, BattleNpcSubKind.Pet);
+        Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.BattleNpcEnemy, combatant));
+        Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.BattleNpcFriendly, pet));
+        Assert.Equal(("BNpcName", 512u), NamePlateNameWriter.IdentifyNameSource(combatant));
+        Assert.Equal(("BNpcName", 513u), NamePlateNameWriter.IdentifyNameSource(pet));
+        Assert.Equal(TranslationSurface.MinionsAndPets, NamePlateNameWriter.SurfaceFor(pet));
+
+        Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.EventNpcCompanion, CreateGameObject(ObjectKind.EventNpc, 1001)));
+        Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.EventObject, CreateGameObject(ObjectKind.EventObj, 2001)));
+        Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Treasure, CreateGameObject(ObjectKind.Treasure, 2002)));
+        Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.EventObject, CreateGameObject(ObjectKind.Aetheryte, 2003)));
+        Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.EventNpcCompanion, CreateGameObject(ObjectKind.Companion, 305)));
+
+        // Player-named Chocobo Buddy, BattleNpcSubKind.Player, and RaceChocobo are ALWAYS skipped.
+        var buddy = CreateBattleNpc(ObjectKind.BattleNpc, 99, 789, BattleNpcSubKind.Buddy);
+        var bnpcPlayer = CreateBattleNpc(ObjectKind.BattleNpc, 99, 790, BattleNpcSubKind.Player);
+        var raceChocobo = CreateBattleNpc(ObjectKind.BattleNpc, 99, 791, BattleNpcSubKind.RaceChocobo);
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.BattleNpcFriendly, buddy));
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.BattleNpcFriendly, bnpcPlayer));
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.BattleNpcSubkind6, raceChocobo));
+        Assert.Equal((null, 0u), NamePlateNameWriter.IdentifyNameSource(buddy));
+        Assert.Equal((null, 0u), NamePlateNameWriter.IdentifyNameSource(bnpcPlayer));
+        Assert.Equal((null, 0u), NamePlateNameWriter.IdentifyNameSource(raceChocobo));
+
+        // Player characters, Retainers, unlinked plates (GameObject == null), GatheringPoints,
+        // and HousingEventObjects never leak into Nameplates.
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.PlayerCharacter, null));
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.PlayerCharacter, combatant));
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Retainer, CreateGameObject(ObjectKind.Retainer, 10)));
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Other, CreateGameObject(ObjectKind.Retainer, 10)));
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Other, CreateGameObject(ObjectKind.Pc, 55)));
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.GatheringPoint, CreateGameObject(ObjectKind.GatheringPoint, 40)));
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Other, CreateGameObject(ObjectKind.HousingEventObject, 50)));
+        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Other, null));
     }
 
     [Fact]
@@ -160,13 +205,18 @@ public class NamePlateNameWriterTests
         return proxy;
     }
 
-    private static IBattleNpc CreateBattleNpc(ObjectKind kind, uint baseId, uint nameId)
+    private static IBattleNpc CreateBattleNpc(
+        ObjectKind kind,
+        uint baseId,
+        uint nameId,
+        BattleNpcSubKind battleNpcKind = BattleNpcSubKind.None)
     {
         var proxy = DispatchProxy.Create<IBattleNpc, GameObjectProxy>();
         var handler = (GameObjectProxy)(object)proxy;
         handler.ObjectKind = kind;
         handler.BaseId = baseId;
         handler.NameId = nameId;
+        handler.BattleNpcKind = battleNpcKind;
         return proxy;
     }
 
@@ -175,6 +225,7 @@ public class NamePlateNameWriterTests
         public ObjectKind ObjectKind { get; set; }
         public uint BaseId { get; set; }
         public uint NameId { get; set; }
+        public BattleNpcSubKind BattleNpcKind { get; set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
             => targetMethod?.Name switch
@@ -182,6 +233,7 @@ public class NamePlateNameWriterTests
                 "get_ObjectKind" => ObjectKind,
                 "get_BaseId" => BaseId,
                 "get_NameId" => NameId,
+                "get_BattleNpcKind" => BattleNpcKind,
                 _ => throw new NotImplementedException(targetMethod?.Name),
             };
     }

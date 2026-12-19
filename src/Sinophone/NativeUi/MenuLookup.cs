@@ -62,19 +62,33 @@ public sealed class MenuLookup
     public int IndexedSheetCount { get; }
 
     internal static string NormalizeKey(string? text)
-        => string.IsNullOrEmpty(text)
-            ? string.Empty
-            : ShopLookup.NormalizeKey(text.Contains('\u00A0') ? text.Replace('\u00A0', ' ') : text);
+        => WrappedTextNormalizer.NormalizeKey(text);
 
     /// <summary>
     /// Resolves a static English UI chrome label to Chinese. Uses exact case-sensitive matching for
     /// <c>Addon</c>/<c>ConfigKey</c>/<c>MainCommand</c>/<c>BaseParam</c>/<c>BeastTribe</c>, with a
     /// case-insensitive fallback for <c>ClassJob</c> (because English <c>ClassJob.Name</c> rows are
-    /// lowercase such as <c>"paladin"</c> while the UI renders <c>"Paladin"</c>).
+    /// lowercase such as <c>"paladin"</c> while the UI renders <c>"Paladin"</c>), and retries
+    /// soft-hyphen wraps (<c>-\r</c> / <c>-\n</c>) when the primary normalized key misses.
     /// </summary>
     public bool TryResolveMenuLabel(string? englishText, out string chineseText)
     {
         var key = NormalizeKey(englishText);
+        if (TryResolveNormalizedKey(key, out chineseText))
+            return true;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var fallbackKey)
+            && TryResolveNormalizedKey(fallbackKey, out chineseText))
+        {
+            return true;
+        }
+
+        chineseText = string.Empty;
+        return false;
+    }
+
+    private bool TryResolveNormalizedKey(string key, out string chineseText)
+    {
         if (key.Length > 1)
         {
             if (_labelByExactEnglish.TryGetValue(key, out var exact))

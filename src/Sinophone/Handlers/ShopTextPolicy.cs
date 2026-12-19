@@ -708,30 +708,67 @@ internal static class ShopTextPolicy
             return false;
         }
 
-        if (translateItems)
+        var hasLineBreak = core.IndexOfAny(['\r', '\n']) >= 0;
+        string? softHyphenKey = null;
+        var softHyphenComputed = false;
+        string? GetSoftHyphenKey()
         {
-            if (itemOverrides is not null && itemOverrides.TryGetValue(key, out var overrideItemCn))
+            if (!softHyphenComputed)
             {
-                formatted = FormatItemName(overrideItemCn, core, showItemEnglish);
-                return true;
+                softHyphenComputed = true;
+                if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(core, key, out var fallback))
+                    softHyphenKey = fallback;
             }
 
-            if (shopLookup.TryResolveItemByEnglish(key, out var itemCn))
+            return softHyphenKey;
+        }
+
+        if (translateItems)
+        {
+            if (itemOverrides is not null && itemOverrides.Count > 0)
             {
-                formatted = FormatItemName(itemCn, core, showItemEnglish);
+                if (itemOverrides.TryGetValue(key, out var overrideItemCn))
+                {
+                    var englishForDisplay = showItemEnglish && hasLineBreak ? key : core;
+                    formatted = FormatItemName(overrideItemCn, englishForDisplay, showItemEnglish);
+                    return true;
+                }
+
+                if (GetSoftHyphenKey() is { } itemSoftKey
+                    && itemOverrides.TryGetValue(itemSoftKey, out overrideItemCn))
+                {
+                    formatted = FormatItemName(overrideItemCn, itemSoftKey, showItemEnglish);
+                    return true;
+                }
+            }
+
+            if (shopLookup.TryResolveItemByEnglish(core, out var itemCn, out var matchedItemKey))
+            {
+                var englishForDisplay = showItemEnglish && hasLineBreak ? matchedItemKey : core;
+                formatted = FormatItemName(itemCn, englishForDisplay, showItemEnglish);
                 return true;
             }
         }
 
         if (translateShops)
         {
-            if (shopOverrides is not null && shopOverrides.TryGetValue(key, out var overrideShopCn))
+            if (shopOverrides is not null && shopOverrides.Count > 0)
             {
-                formatted = overrideShopCn;
-                return true;
+                if (shopOverrides.TryGetValue(key, out var overrideShopCn))
+                {
+                    formatted = overrideShopCn;
+                    return true;
+                }
+
+                if (GetSoftHyphenKey() is { } shopSoftKey
+                    && shopOverrides.TryGetValue(shopSoftKey, out overrideShopCn))
+                {
+                    formatted = overrideShopCn;
+                    return true;
+                }
             }
 
-            if (shopLookup.TryResolveShopTextByEnglish(key, out var shopCn))
+            if (shopLookup.TryResolveShopTextByEnglish(core, out var shopCn))
             {
                 formatted = shopCn;
                 return true;

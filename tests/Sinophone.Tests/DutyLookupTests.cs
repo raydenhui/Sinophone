@@ -307,4 +307,81 @@ public class DutyLookupTests
         Assert.True(lookup.TryGetEnglishRouletteDescription(1u, out var rouletteDesc));
         Assert.Equal("Join a randomly selected dungeon.", rouletteDesc);
     }
+
+    [Fact]
+    public void Lookups_RetryWithoutSoftHyphenWraps_AcrossDutyRouletteNoteCategoryAndDeepDungeon()
+    {
+        var cfcExh = NativeTestData.BuildExh(12, [0, 4, 8], [(0, 100)], 1);
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100)], 1);
+        var rouletteExh = NativeTestData.BuildExh(20, [0, 4, 8, 12, 16], [(0, 100)], 1);
+        var twoColExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/ContentFinderCondition.exh"] = cfcExh,
+            ["exd/ContentFinderCondition_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (10u, NativeTestData.BuildPayload(12, [0, 4, 8], "d1", "神兵破壞作戰", ""), 0),
+            ]),
+            ["exd/ContentFinderConditionTransient.exh"] = singleColExh,
+            ["exd/ContentFinderConditionTransient_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (10u, NativeTestData.BuildPayload(4, [0], "擊敗古代兵器重現的威脅。"), 0),
+            ]),
+            ["exd/ContentRoulette.exh"] = rouletteExh,
+            ["exd/ContentRoulette_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (3u, NativeTestData.BuildPayload(20, [0, 4, 8, 12, 16], "隨機任務：導師", "隨機任務", "", "加入各種不同類型的副本挑戰。", "高難度任務"), 0),
+            ]),
+            ["exd/ContentsNote.exh"] = twoColExh,
+            ["exd/ContentsNote_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (12u, NativeTestData.BuildPayload(8, [0, 4], "魔物討伐專家", "在世界各地討伐各種魔物。"), 0),
+            ]),
+            ["exd/ContentType.exh"] = singleColExh,
+            ["exd/ContentType_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (7u, NativeTestData.BuildPayload(4, [0], "高難度討伐"), 0),
+            ]),
+            ["exd/DeepDungeon.exh"] = singleColExh,
+            ["exd/DeepDungeon_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, NativeTestData.BuildPayload(4, [0], "天之御柱"), 0),
+            ]),
+        };
+
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var lookup = DutyLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source),
+            englishConditions: [(10u, "The Weapon's Refrain (Ultimate)", "")],
+            englishConditionDescs: [(10u, "Defeat the dread manifestations of ancient weaponry.")],
+            englishRoulettes: [(3u, "Duty Roulette: Mentor", "Duty Roulette", "Participate in an extraordinary assortment of duties.", "High-end Duty")],
+            englishContentsNotes: [(12u, "Extraordinary Vanquisher", "Vanquish extraordinary adversaries across Eorzea.")],
+            englishContentTypes: [(7u, "High-end Challenges")],
+            englishDeepDungeons: [(2u, "Heaven-on-High")]);
+
+        // Wrapped descriptions with WordWrap soft-hyphen breaks (-\r / -\n / -\r\n) resolve cleanly.
+        Assert.True(lookup.TryResolveDutyDescriptionByEnglish("Defeat the dread manifes-\rtations of ancient weaponry.", out var dutyDesc));
+        Assert.Equal("擊敗古代兵器重現的威脅。", dutyDesc);
+        Assert.True(lookup.TryResolveRouletteDescriptionByEnglish("Participate in an extraor-\ndinary assortment of duties.", out var rouletteDesc));
+        Assert.Equal("加入各種不同類型的副本挑戰。", rouletteDesc);
+        Assert.True(lookup.TryResolveContentsNoteDescriptionByEnglish("Vanquish extraor-\r\ndinary adversaries across Eorzea.", out var noteDesc));
+        Assert.Equal("在世界各地討伐各種魔物。", noteDesc);
+
+        // Wrapped names/categories with soft-hyphens and real intra-word dashes both resolve cleanly.
+        Assert.True(lookup.TryResolveDutyNameByEnglish("The Weapon's Re-\rfrain (Ultimate)", out var dutyName, out var dutyId));
+        Assert.Equal("神兵破壞作戰", dutyName);
+        Assert.Equal(10u, dutyId);
+        Assert.True(lookup.TryResolveRouletteNameByEnglish("Duty Rou-\rlette: Mentor", out var rouletteName, out var rouletteId));
+        Assert.Equal("隨機任務：導師", rouletteName);
+        Assert.Equal(3u, rouletteId);
+        Assert.True(lookup.TryResolveContentsNoteNameByEnglish("Extraor-\rdinary Vanquisher", out var noteName));
+        Assert.Equal("魔物討伐專家", noteName);
+        Assert.True(lookup.TryResolveCategoryLabelByEnglish("High-\rend Challenges", out var catName));
+        Assert.Equal("高難度討伐", catName);
+        Assert.True(lookup.TryResolveDeepDungeonNameByEnglish("Heaven-\ron-High", out var ddName));
+        Assert.Equal("天之御柱", ddName);
+    }
 }

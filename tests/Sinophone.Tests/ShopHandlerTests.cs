@@ -668,6 +668,104 @@ public sealed unsafe class ShopHandlerTests : IDisposable
         Assert.NotEqual(0UL, ShopHandler.ComputeAddonSignature(addon));
     }
 
+    [Fact]
+    public void TryTranslateSeString_HandlesWrappedHyphensSoftHyphensOverridesAndCleanBilingualEnglish()
+    {
+        var lookup = CreateSampleShopLookup();
+        var itemOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Neo-Ishgardian Cap"] = "新伊修加德帽",
+        };
+        var shopOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Disciples of War"] = "戰鬥精英",
+        };
+
+        // 1. Wrapped intra-word dash item resolves via ShopLookup and ShowEnglish=true strips \r cleanly.
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Hi-\rPotion \uE03C"),
+            lookup,
+            itemOverrides: null,
+            shopOverrides: null,
+            translateItems: true,
+            translateShops: false,
+            showItemEnglish: true,
+            fitCoreWithSuffix: null,
+            out _,
+            out var dashOut,
+            out _));
+        var dashSpan = dashOut.AsSpan(0, dashOut.Length - 1);
+        Assert.Equal("高級恢復藥 (Hi-Potion) \uE03C", SeStringNodeText.DecodeSeStringPlainText(dashSpan));
+        Assert.True(dashSpan.IndexOf(new byte[] { 0x02, (byte)MacroCode.NewLine, 0x01, 0x03 }) < 0);
+
+        // 2. Multi-line wrapped item with ShowEnglish=true normalizes \r out of bilingual suffix (no embedded NewLine).
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Allagan Tomestone of\rAesthetics"),
+            lookup,
+            itemOverrides: null,
+            shopOverrides: null,
+            translateItems: true,
+            translateShops: false,
+            showItemEnglish: true,
+            fitCoreWithSuffix: null,
+            out _,
+            out var wrappedBilingualOut,
+            out _));
+        var wrappedBilingualSpan = wrappedBilingualOut.AsSpan(0, wrappedBilingualOut.Length - 1);
+        Assert.Equal("亞拉戈美學神典石 (Allagan Tomestone of Aesthetics)", SeStringNodeText.DecodeSeStringPlainText(wrappedBilingualSpan));
+        Assert.True(wrappedBilingualSpan.IndexOf(new byte[] { 0x02, (byte)MacroCode.NewLine, 0x01, 0x03 }) < 0);
+
+        // 3. Soft-hyphen wrapped item resolves via ShopLookup (raw core passed through) and formats clean English.
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Allagan Tome-\rstone of Aesthetics"),
+            lookup,
+            itemOverrides: null,
+            shopOverrides: null,
+            translateItems: true,
+            translateShops: false,
+            showItemEnglish: true,
+            fitCoreWithSuffix: null,
+            out _,
+            out var softLookupOut,
+            out _));
+        Assert.Equal(
+            "亞拉戈美學神典石 (Allagan Tomestone of Aesthetics)",
+            SeStringNodeText.DecodeSeStringPlainText(softLookupOut.AsSpan(0, softLookupOut.Length - 1)));
+
+        // 4. Soft-hyphen wrapped item and shop overrides also resolve cleanly.
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Neo-Ish-\rgardian Cap"),
+            lookup,
+            itemOverrides,
+            shopOverrides: null,
+            translateItems: true,
+            translateShops: false,
+            showItemEnglish: true,
+            fitCoreWithSuffix: null,
+            out _,
+            out var softItemOverrideOut,
+            out _));
+        Assert.Equal(
+            "新伊修加德帽 (Neo-Ishgardian Cap)",
+            SeStringNodeText.DecodeSeStringPlainText(softItemOverrideOut.AsSpan(0, softItemOverrideOut.Length - 1)));
+
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Disci-\rples of War"),
+            lookup,
+            itemOverrides: null,
+            shopOverrides,
+            translateItems: false,
+            translateShops: true,
+            showItemEnglish: false,
+            fitCoreWithSuffix: null,
+            out _,
+            out var softShopOverrideOut,
+            out _));
+        Assert.Equal(
+            "戰鬥精英",
+            SeStringNodeText.DecodeSeStringPlainText(softShopOverrideOut.AsSpan(0, softShopOverrideOut.Length - 1)));
+    }
+
     private static ShopLookup CreateSampleShopLookup()
     {
         var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)

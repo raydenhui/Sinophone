@@ -42,6 +42,7 @@ internal static class ChatLogTextPolicy
             or XivChatType.CrossParty
             or XivChatType.Alliance
             or XivChatType.FreeCompany
+            or XivChatType.FreeCompanyAnnouncement
             or XivChatType.Ls1
             or XivChatType.Ls2
             or XivChatType.Ls3
@@ -61,6 +62,7 @@ internal static class ChatLogTextPolicy
             or XivChatType.NoviceNetwork
             or XivChatType.CustomEmote
             or XivChatType.PvPTeam
+            or XivChatType.PvpTeamAnnouncement
             or XivChatType.Echo
             or XivChatType.GmTell
             or XivChatType.GmSay
@@ -119,7 +121,9 @@ internal static class ChatLogTextPolicy
             return string.Empty;
 
         var normalized = line.Contains('\u00A0') ? line.Replace('\u00A0', ' ') : line;
-        return normalized.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        return normalized.Replace("\r\n", "\n", StringComparison.Ordinal)
+                         .Replace('\r', '\n')
+                         .Trim();
     }
 
     private static bool IsClockTimestamp(ReadOnlySpan<char> span)

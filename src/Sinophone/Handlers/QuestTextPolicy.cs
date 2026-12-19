@@ -130,7 +130,8 @@ internal static class QuestTextPolicy
     public static bool TryTranslateWithAffixes(
         string input,
         Func<string, string?> translateCore,
-        out string translated)
+        out string translated,
+        Func<bool>? shouldAbort = null)
     {
         translated = string.Empty;
         if (string.IsNullOrWhiteSpace(input))
@@ -153,6 +154,9 @@ internal static class QuestTextPolicy
                 : string.Concat(input.AsSpan(0, leadWs), direct, input.AsSpan(trailWs));
             return true;
         }
+
+        if (shouldAbort?.Invoke() == true)
+            return false;
 
         var (prefix, core, suffix) = SplitAffixes(input);
         if (core.Length == 0 || string.Equals(core, fullCore, StringComparison.Ordinal))
@@ -178,19 +182,20 @@ internal static class QuestTextPolicy
     public static bool TryTranslateMultiLine(
         string input,
         Func<string, string?> translateLine,
-        out string translated)
+        out string translated,
+        Func<bool>? shouldAbort = null)
     {
-        if (TryTranslateWithAffixes(input, translateLine, out translated))
+        if (TryTranslateWithAffixes(input, translateLine, out translated, shouldAbort))
             return true;
 
-        if (input.IndexOfAny(['\r', '\n']) < 0)
+        if (shouldAbort?.Invoke() == true || input.IndexOfAny(['\r', '\n']) < 0)
             return false;
 
         var paragraphs = SplitParagraphs(input);
         if (paragraphs.Count > 1)
-            return TryTranslateParagraphs(paragraphs, translateLine, out translated);
+            return TryTranslateParagraphs(paragraphs, translateLine, out translated, shouldAbort);
 
-        return TryTranslateByLine(input, translateLine, out translated);
+        return TryTranslateByLine(input, translateLine, out translated, shouldAbort);
     }
 
     private readonly record struct ParagraphSegment(string Text, int FollowingBreakCount);
@@ -258,7 +263,8 @@ internal static class QuestTextPolicy
     private static bool TryTranslateParagraphs(
         List<ParagraphSegment> paragraphs,
         Func<string, string?> translateLine,
-        out string translated)
+        out string translated,
+        Func<bool>? shouldAbort)
     {
         var builder = new StringBuilder();
         var anyTranslated = false;
@@ -266,6 +272,12 @@ internal static class QuestTextPolicy
 
         while (i < paragraphs.Count)
         {
+            if (shouldAbort?.Invoke() == true)
+            {
+                translated = string.Empty;
+                return false;
+            }
+
             var current = paragraphs[i];
             if (string.IsNullOrWhiteSpace(current.Text))
             {
@@ -275,13 +287,19 @@ internal static class QuestTextPolicy
                 continue;
             }
 
-            if (TryTranslateWithAffixes(current.Text, translateLine, out var singleTranslated))
+            if (TryTranslateWithAffixes(current.Text, translateLine, out var singleTranslated, shouldAbort))
             {
                 builder.Append(singleTranslated);
                 AppendNewLines(builder, current.FollowingBreakCount);
                 anyTranslated = true;
                 i++;
                 continue;
+            }
+
+            if (shouldAbort?.Invoke() == true)
+            {
+                translated = string.Empty;
+                return false;
             }
 
             var matchedSpan = false;
@@ -300,7 +318,7 @@ internal static class QuestTextPolicy
                     if (i == 0 && spanLen == paragraphs.Count)
                         continue;
 
-                    if (TryTranslateWithAffixes(spanBuilder.ToString(), translateLine, out var spanTranslated))
+                    if (TryTranslateWithAffixes(spanBuilder.ToString(), translateLine, out var spanTranslated, shouldAbort))
                     {
                         builder.Append(spanTranslated);
                         AppendNewLines(builder, next.FollowingBreakCount);
@@ -309,6 +327,12 @@ internal static class QuestTextPolicy
                         matchedSpan = true;
                         break;
                     }
+
+                    if (shouldAbort?.Invoke() == true)
+                    {
+                        translated = string.Empty;
+                        return false;
+                    }
                 }
             }
 
@@ -316,7 +340,7 @@ internal static class QuestTextPolicy
                 continue;
 
             if (current.Text.IndexOfAny(['\r', '\n']) >= 0
-                && TryTranslateByLine(current.Text, translateLine, out var lineTranslated))
+                && TryTranslateByLine(current.Text, translateLine, out var lineTranslated, shouldAbort))
             {
                 builder.Append(lineTranslated);
                 anyTranslated = true;
@@ -343,21 +367,33 @@ internal static class QuestTextPolicy
     private static bool TryTranslateByLine(
         string input,
         Func<string, string?> translateLine,
-        out string translated)
+        out string translated,
+        Func<bool>? shouldAbort)
     {
         var builder = new StringBuilder(input.Length);
         var anyTranslated = false;
         var pos = 0;
         while (pos < input.Length)
         {
+            if (shouldAbort?.Invoke() == true)
+            {
+                translated = string.Empty;
+                return false;
+            }
+
             var nl = input.IndexOfAny(['\r', '\n'], pos);
             var lineEnd = nl < 0 ? input.Length : nl;
             var line = input[pos..lineEnd];
 
-            if (!string.IsNullOrWhiteSpace(line) && TryTranslateWithAffixes(line, translateLine, out var lineTranslated))
+            if (!string.IsNullOrWhiteSpace(line) && TryTranslateWithAffixes(line, translateLine, out var lineTranslated, shouldAbort))
             {
                 builder.Append(lineTranslated);
                 anyTranslated = true;
+            }
+            else if (shouldAbort?.Invoke() == true)
+            {
+                translated = string.Empty;
+                return false;
             }
             else
             {

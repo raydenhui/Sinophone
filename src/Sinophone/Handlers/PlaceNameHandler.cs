@@ -97,23 +97,10 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 return;
             }
 
-            var lookup = _getLookup();
-            var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Map).ShowEnglish;
-            var anyMapVisible = IsAnyMapAddonVisible();
-
             foreach (var addonName in AddonNames)
             {
                 var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
-                RefreshAddonCore(
-                    _swapper,
-                    addonName,
-                    liveAddon,
-                    lookup,
-                    showEnglish,
-                    anyMapVisible,
-                    liveAddon is not null && string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal)
-                        ? BuildTelepotTownOverrides(lookup)
-                        : null);
+                RefreshAddonCore(_swapper, addonName, liveAddon);
             }
         });
     }
@@ -320,36 +307,18 @@ public sealed unsafe class PlaceNameHandler : IDisposable
     }
 
     /// <summary>
-    /// Refreshes a single map addon. Clears any tracked swap and leaves <c>PostDraw</c>-restored
-    /// addons (<c>TelepotTown</c>, <c>Teleport</c>) untouched in English so Chinese never sits in
-    /// those addons between frames; persistent addons re-translate immediately while visible.
+    /// Refreshes a single map addon. Clears any tracked swap and marks the addon dirty so the next
+    /// <c>PreDraw</c> translates cleanly without hitching <c>OnTick</c>/<c>UiBuilder.Draw</c> or
+    /// leaving Chinese in <c>PostDraw</c>-restored teleport addons between frames.
     /// </summary>
     internal static bool RefreshAddonCore(
         DrawNodeSwapper swapper,
         string addonName,
-        AtkUnitBase* liveAddon,
-        NativeSurfaceLookup? lookup,
-        bool showEnglish,
-        bool anyMapAddonVisible,
-        IReadOnlyDictionary<string, string>? telepotTownOverrides = null)
+        AtkUnitBase* liveAddon)
     {
         swapper.ClearAddon(addonName, liveAddon);
-
-        // PostDraw-restored addons (TelepotTown, Teleport) must never hold Chinese between frames;
-        // leave them Dirty so the next PreDraw translates and PostDraw restores.
-        if (MapTextPolicy.RequiresPostDrawRestore(addonName))
-            return false;
-
-        if (lookup is null || liveAddon is null || !liveAddon->IsVisible)
-            return false;
-
-        if (string.Equals(addonName, MapTextPolicy.TooltipAddon, StringComparison.Ordinal)
-            && !anyMapAddonVisible)
-        {
-            return false;
-        }
-
-        return TranslateAddonCore(swapper, addonName, liveAddon, lookup, showEnglish, telepotTownOverrides);
+        swapper.MarkDirty(addonName);
+        return false;
     }
 
     /// <summary>

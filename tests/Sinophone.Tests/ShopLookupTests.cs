@@ -288,4 +288,48 @@ public sealed class ShopLookupTests
         Assert.True(lookup.TryResolveShopTextByEnglish("Old Tomestone Shop", out var cnShopByEn));
         Assert.Equal("舊 神典石商店", cnShopByEn);
     }
+
+    [Fact]
+    public void NormalizeKeyAndLookups_PreserveIntraWordDashesAndRetrySoftHyphenWraps()
+    {
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Item"] = new()
+            {
+                [4552u] = [Encoding.UTF8.GetBytes("高級恢復藥"), [], [], Encoding.UTF8.GetBytes("高級恢復藥")],
+                [4554u] = [Encoding.UTF8.GetBytes("亞拉戈美學神典石"), [], [], Encoding.UTF8.GetBytes("亞拉戈美學神典石")],
+            },
+            ["InclusionShopWelcomText"] = new()
+            {
+                [30u] = [Encoding.UTF8.GetBytes("請兌換您辛辛苦苦賺來的票據。")],
+            },
+        };
+
+        var lookup = ShopLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishItems:
+            [
+                (4552u, "Hi-Potion", ""),
+                (4554u, "Allagan Tomestone of Aesthetics", ""),
+            ],
+            englishShopSheets: new Dictionary<string, IReadOnlyList<(uint Id, string Text)>>(StringComparer.Ordinal)
+            {
+                ["InclusionShopWelcomText"] = [(30u, "Exchange your hard-earned scrips here.")],
+            });
+
+        Assert.Equal("Hi-Potion", ShopLookup.NormalizeKey("Hi-\rPotion"));
+        Assert.Equal("Exchange your hard-earned scrips here.", ShopLookup.NormalizeKey("Exchange your hard-\rearned\rscrips here."));
+
+        Assert.True(lookup.TryResolveItemByEnglish("Hi-\rPotion", out var hiPotion));
+        Assert.Equal("高級恢復藥", hiPotion);
+        Assert.True(lookup.TryResolveItemByEnglish("Allagan Tome-\rstone of Aesthetics", out var tomestone));
+        Assert.Equal("亞拉戈美學神典石", tomestone);
+
+        Assert.True(lookup.TryResolveShopTextByEnglish("Exchange your hard-\rearned\rscrips here.", out var welcomeDash));
+        Assert.Equal("請兌換您辛辛苦苦賺來的票據。", welcomeDash);
+        Assert.True(lookup.TryResolveShopTextByEnglish("Ex-\rchange your hard-earned scrips here.", out var welcomeSoft));
+        Assert.Equal("請兌換您辛辛苦苦賺來的票據。", welcomeSoft);
+    }
 }

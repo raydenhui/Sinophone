@@ -135,17 +135,23 @@ public sealed class DutyLookup
     }
 
     public bool TryResolveDutyNameByEnglish(string? englishName, out string chineseName, out uint conditionId)
+        => TryResolveDutyNameByEnglish(englishName, out chineseName, out conditionId, out _);
+
+    internal bool TryResolveDutyNameByEnglish(
+        string? englishName,
+        out string chineseName,
+        out uint conditionId,
+        out string matchedEnglishKey)
     {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _dutyNameByEnglish.TryGetValue(key, out var name))
+        if (TryGetByNormalizedKey(_dutyNameByEnglish, englishName, out chineseName, out matchedEnglishKey))
         {
-            chineseName = name;
-            _dutyIdByEnglish.TryGetValue(key, out conditionId);
+            _dutyIdByEnglish.TryGetValue(matchedEnglishKey, out conditionId);
             return true;
         }
 
         chineseName = string.Empty;
         conditionId = 0;
+        matchedEnglishKey = string.Empty;
         return false;
     }
 
@@ -174,17 +180,7 @@ public sealed class DutyLookup
     }
 
     public bool TryResolveDutyDescriptionByEnglish(string? englishDesc, out string chineseDesc)
-    {
-        var key = NormalizeKey(englishDesc);
-        if (key.Length > 0 && _dutyDescByEnglish.TryGetValue(key, out var desc))
-        {
-            chineseDesc = desc;
-            return true;
-        }
-
-        chineseDesc = string.Empty;
-        return false;
-    }
+        => TryGetByNormalizedKey(_dutyDescByEnglish, englishDesc, out chineseDesc, out _);
 
     public bool TryResolveRouletteNameById(uint rouletteId, out string chineseName)
     {
@@ -211,17 +207,23 @@ public sealed class DutyLookup
     }
 
     public bool TryResolveRouletteNameByEnglish(string? englishName, out string chineseName, out uint rouletteId)
+        => TryResolveRouletteNameByEnglish(englishName, out chineseName, out rouletteId, out _);
+
+    internal bool TryResolveRouletteNameByEnglish(
+        string? englishName,
+        out string chineseName,
+        out uint rouletteId,
+        out string matchedEnglishKey)
     {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _rouletteNameByEnglish.TryGetValue(key, out var name))
+        if (TryGetByNormalizedKey(_rouletteNameByEnglish, englishName, out chineseName, out matchedEnglishKey))
         {
-            chineseName = name;
-            _rouletteIdByEnglish.TryGetValue(key, out rouletteId);
+            _rouletteIdByEnglish.TryGetValue(matchedEnglishKey, out rouletteId);
             return true;
         }
 
         chineseName = string.Empty;
         rouletteId = 0;
+        matchedEnglishKey = string.Empty;
         return false;
     }
 
@@ -250,69 +252,25 @@ public sealed class DutyLookup
     }
 
     public bool TryResolveRouletteDescriptionByEnglish(string? englishDesc, out string chineseDesc)
-    {
-        var key = NormalizeKey(englishDesc);
-        if (key.Length > 0 && _rouletteDescByEnglish.TryGetValue(key, out var desc))
-        {
-            chineseDesc = desc;
-            return true;
-        }
-
-        chineseDesc = string.Empty;
-        return false;
-    }
+        => TryGetByNormalizedKey(_rouletteDescByEnglish, englishDesc, out chineseDesc, out _);
 
     public bool TryResolveContentsNoteNameByEnglish(string? englishName, out string chineseName)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _contentsNoteNameByEnglish.TryGetValue(key, out var name))
-        {
-            chineseName = name;
-            return true;
-        }
-
-        chineseName = string.Empty;
-        return false;
-    }
+        => TryGetByNormalizedKey(_contentsNoteNameByEnglish, englishName, out chineseName, out _);
 
     public bool TryResolveContentsNoteDescriptionByEnglish(string? englishDesc, out string chineseDesc)
-    {
-        var key = NormalizeKey(englishDesc);
-        if (key.Length > 0 && _contentsNoteDescByEnglish.TryGetValue(key, out var desc))
-        {
-            chineseDesc = desc;
-            return true;
-        }
-
-        chineseDesc = string.Empty;
-        return false;
-    }
+        => TryGetByNormalizedKey(_contentsNoteDescByEnglish, englishDesc, out chineseDesc, out _);
 
     public bool TryResolveCategoryLabelByEnglish(string? englishLabel, out string chineseLabel)
-    {
-        var key = NormalizeKey(englishLabel);
-        if (key.Length > 0 && _categoryLabelByEnglish.TryGetValue(key, out var label))
-        {
-            chineseLabel = label;
-            return true;
-        }
-
-        chineseLabel = string.Empty;
-        return false;
-    }
+        => TryGetByNormalizedKey(_categoryLabelByEnglish, englishLabel, out chineseLabel, out _);
 
     public bool TryResolveDeepDungeonNameByEnglish(string? englishName, out string chineseName)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _deepDungeonNameByEnglish.TryGetValue(key, out var name))
-        {
-            chineseName = name;
-            return true;
-        }
+        => TryResolveDeepDungeonNameByEnglish(englishName, out chineseName, out _);
 
-        chineseName = string.Empty;
-        return false;
-    }
+    internal bool TryResolveDeepDungeonNameByEnglish(
+        string? englishName,
+        out string chineseName,
+        out string matchedEnglishKey)
+        => TryGetByNormalizedKey(_deepDungeonNameByEnglish, englishName, out chineseName, out matchedEnglishKey);
 
     /// <summary>
     /// Resolves any exact duty/roulette/deep-dungeon/challenge/category label by its English text.
@@ -324,20 +282,37 @@ public sealed class DutyLookup
         bool includeContentsNote,
         out string chineseText,
         out bool supportsBilingual)
+        => TryResolveDutyOrCategoryByEnglish(
+            englishText,
+            includeContentsNote,
+            out chineseText,
+            out supportsBilingual,
+            out _);
+
+    internal bool TryResolveDutyOrCategoryByEnglish(
+        string? englishText,
+        bool includeContentsNote,
+        out string chineseText,
+        out bool supportsBilingual,
+        out string matchedEnglishKey)
     {
-        if (TryResolveDutyNameByEnglish(englishText, out chineseText, out _))
+        if (TryResolveDutyNameByEnglish(englishText, out chineseText, out var dutyId, out matchedEnglishKey))
         {
+            if (TryGetEnglishDutyName(dutyId, out var expectedDutyEn))
+                matchedEnglishKey = NormalizeKey(expectedDutyEn);
             supportsBilingual = true;
             return true;
         }
 
-        if (TryResolveRouletteNameByEnglish(englishText, out chineseText, out _))
+        if (TryResolveRouletteNameByEnglish(englishText, out chineseText, out var rouletteId, out matchedEnglishKey))
         {
+            if (TryGetEnglishRouletteName(rouletteId, out var expectedRouletteEn))
+                matchedEnglishKey = NormalizeKey(expectedRouletteEn);
             supportsBilingual = true;
             return true;
         }
 
-        if (TryResolveDeepDungeonNameByEnglish(englishText, out chineseText))
+        if (TryResolveDeepDungeonNameByEnglish(englishText, out chineseText, out matchedEnglishKey))
         {
             supportsBilingual = true;
             return true;
@@ -345,18 +320,21 @@ public sealed class DutyLookup
 
         if (includeContentsNote && TryResolveContentsNoteNameByEnglish(englishText, out chineseText))
         {
+            matchedEnglishKey = string.Empty;
             supportsBilingual = false;
             return true;
         }
 
         if (TryResolveCategoryLabelByEnglish(englishText, out chineseText))
         {
+            matchedEnglishKey = string.Empty;
             supportsBilingual = false;
             return true;
         }
 
         chineseText = string.Empty;
         supportsBilingual = false;
+        matchedEnglishKey = string.Empty;
         return false;
     }
 
@@ -812,7 +790,38 @@ public sealed class DutyLookup
     }
 
     internal static string NormalizeKey(string? text)
-        => QuestLookup.NormalizeKey(text);
+        => WrappedTextNormalizer.NormalizeKey(text);
+
+    private static bool TryGetByNormalizedKey(
+        IReadOnlyDictionary<string, string> map,
+        string? rawText,
+        out string value,
+        out string matchedKey)
+    {
+        matchedKey = NormalizeKey(rawText);
+        if (matchedKey.Length == 0)
+        {
+            value = string.Empty;
+            return false;
+        }
+
+        if (map.TryGetValue(matchedKey, out var found))
+        {
+            value = found;
+            return true;
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawText, matchedKey, out var softKey)
+            && map.TryGetValue(softKey, out found))
+        {
+            matchedKey = softKey;
+            value = found;
+            return true;
+        }
+
+        value = string.Empty;
+        return false;
+    }
 
     private static bool IsReservedOrEmpty(string value)
         => string.IsNullOrWhiteSpace(value)

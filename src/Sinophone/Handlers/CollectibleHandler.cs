@@ -1,6 +1,6 @@
+using Dalamud.Game.Player;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
-using Lumina.Excel.Sheets;
 using Sinophone.Display;
 using Sinophone.NativeUi;
 
@@ -40,10 +40,10 @@ public sealed unsafe class CollectibleHandler : IDisposable
     ];
 
     private readonly IGameGui _gameGui;
-    private readonly IDataManager _dataManager;
     private readonly IAddonLifecycle _addonLifecycle;
     private readonly Configuration _configuration;
     private readonly Func<NativeSurfaceLookup?> _getLookup;
+    private readonly Func<bool> _isLocalPlayerFemale;
     private readonly PluginLog _log;
     private readonly DrawNodeSwapper _swapper = new();
     private readonly Dictionary<string, string> _selectedOverrides = new(StringComparer.OrdinalIgnoreCase);
@@ -64,13 +64,15 @@ public sealed unsafe class CollectibleHandler : IDisposable
         IAddonLifecycle addonLifecycle,
         Configuration configuration,
         Func<NativeSurfaceLookup?> getLookup,
-        IPluginLog log)
+        IPluginLog log,
+        Func<bool>? isLocalPlayerFemale = null)
     {
+        _ = dataManager;
         _gameGui = gameGui;
-        _dataManager = dataManager;
         _addonLifecycle = addonLifecycle;
         _configuration = configuration;
         _getLookup = getLookup;
+        _isLocalPlayerFemale = isLocalPlayerFemale ?? DefaultIsLocalPlayerFemale;
         _log = new PluginLog(log, configuration, LogCategory.Plugin);
         _onAddonEvent = OnAddonEvent;
 
@@ -104,15 +106,31 @@ public sealed unsafe class CollectibleHandler : IDisposable
             foreach (var addonName in AddonNames)
             {
                 var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
-                _swapper.ClearAddon(addonName, liveAddon);
-                if (liveAddon is not null
-                    && liveAddon->IsVisible
-                    && CollectibleTextPolicy.IsAddonEnabled(_configuration, addonName))
-                {
-                    TranslateAddon(addonName, liveAddon);
-                }
+                RefreshAddonCore(
+                    _swapper,
+                    addonName,
+                    liveAddon,
+                    CollectibleTextPolicy.IsAddonEnabled(_configuration, addonName));
             }
         });
+    }
+
+    /// <summary>
+    /// Refreshes a single collectible addon without translating synchronously inside
+    /// <c>UiBuilder.Draw</c> / <c>OnTick</c>: clears tracked swaps and marks enabled addons dirty
+    /// so the next <c>PreDraw</c> translates without hitching.
+    /// </summary>
+    internal static bool RefreshAddonCore(
+        DrawNodeSwapper swapper,
+        string addonName,
+        AtkUnitBase* liveAddon,
+        bool enabled)
+    {
+        swapper.ClearAddon(addonName, liveAddon);
+        if (enabled)
+            swapper.MarkDirty(addonName);
+
+        return false;
     }
 
     public void RestoreAll()
@@ -181,7 +199,8 @@ public sealed unsafe class CollectibleHandler : IDisposable
         if (liveAddon is null || !liveAddon->IsVisible)
             return;
 
-        var sig = ComputeLiveSignature(addonName, liveAddon);
+        var isFemale = _isLocalPlayerFemale();
+        var sig = ComputeLiveSignature(addonName, liveAddon, isFemale);
         if (sig != GetSignature(addonName))
         {
             SetSignature(addonName, sig);
@@ -196,7 +215,10 @@ public sealed unsafe class CollectibleHandler : IDisposable
                 if (now - _lastFingerprintTickMs[idx] >= 150)
                 {
                     _lastFingerprintTickMs[idx] = now;
-                    var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
+                    var fp = _swapper.ComputeVisibleTextFingerprint(
+                        liveAddon,
+                        includeListRenderers: true,
+                        skipEditableInputs: true);
                     if (fp != _fingerprints[idx])
                         _swapper.MarkDirty(addonName);
                 }
@@ -220,22 +242,27 @@ public sealed unsafe class CollectibleHandler : IDisposable
             return;
 
         var collectibles = lookup.Collectibles;
+        var isFemale = _isLocalPlayerFemale();
         _selectedOverrides.Clear();
         PopulateSelectedOverrides(addonName, collectibles);
 
-        SetSignature(addonName, ComputeLiveSignature(addonName, addon));
+        SetSignature(addonName, ComputeLiveSignature(addonName, addon, isFemale));
 
         TranslateAddonCore(
             _swapper,
             addonName,
             addon,
             collectibles,
-            _selectedOverrides.Count > 0 ? _selectedOverrides : null);
+            _selectedOverrides.Count > 0 ? _selectedOverrides : null,
+            isFemale);
 
         var idx = IndexOfAddon(addonName);
         if (idx >= 0)
         {
-            _fingerprints[idx] = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
+            _fingerprints[idx] = _swapper.ComputeVisibleTextFingerprint(
+                addon,
+                includeListRenderers: true,
+                skipEditableInputs: true);
             _lastFingerprintTickMs[idx] = Environment.TickCount64;
         }
     }
@@ -249,13 +276,14 @@ public sealed unsafe class CollectibleHandler : IDisposable
         string addonName,
         AtkUnitBase* addon,
         CollectibleLookup collectibles,
-        IReadOnlyDictionary<string, string>? selectedOverrides = null)
+        IReadOnlyDictionary<string, string>? selectedOverrides = null,
+        bool isFemale = false)
     {
         if (addon is null)
             return false;
 
         swapper.BindAddon(addonName, addon);
-        var nodes = swapper.CollectTextNodes(addon);
+        var nodes = swapper.CollectTextNodes(addon, skipEditableInputs: true);
         swapper.CollectComponentListRendererNodes(addon, nodes);
         swapper.PruneToCollectedNodes(addonName);
 
@@ -295,7 +323,8 @@ public sealed unsafe class CollectibleHandler : IDisposable
                     out var translatedBytes,
                     out var isMultiLine,
                     nodeIsMultiLine: nodeHasMultiLine,
-                    fitPlainText: fitPlainText))
+                    fitPlainText: fitPlainText,
+                    isFemale: isFemale))
             {
                 continue;
             }
@@ -317,33 +346,47 @@ public sealed unsafe class CollectibleHandler : IDisposable
 
     private void PopulateSelectedOverrides(string addonName, CollectibleLookup collectibles)
     {
+        uint selectedId = 0;
         if (string.Equals(addonName, CollectibleTextPolicy.MinionNoteBookAddon, StringComparison.Ordinal))
         {
             var agent = AgentMinionNoteBook.Instance();
-            if (agent is null || agent->CurrentSelection is null)
-                return;
+            if (agent is not null && agent->CurrentSelection is not null)
+                selectedId = agent->CurrentSelection->Id;
+        }
+        else if (string.Equals(addonName, CollectibleTextPolicy.MountNoteBookAddon, StringComparison.Ordinal))
+        {
+            var agent = AgentMountNoteBook.Instance();
+            if (agent is not null && agent->CurrentSelection is not null)
+                selectedId = agent->CurrentSelection->Id;
+        }
 
-            var companionId = agent->CurrentSelection->Id;
-            if (companionId == 0)
-                return;
+        PopulateSelectedOverridesForSelection(addonName, selectedId, collectibles, _selectedOverrides);
+    }
 
-            if (collectibles.TryResolveCompanionById(companionId, out var cnName, out var enName)
+    internal static void PopulateSelectedOverridesForSelection(
+        string addonName,
+        uint selectedId,
+        CollectibleLookup collectibles,
+        Dictionary<string, string> overrides)
+    {
+        if (selectedId == 0)
+            return;
+
+        if (string.Equals(addonName, CollectibleTextPolicy.MinionNoteBookAddon, StringComparison.Ordinal))
+        {
+            if (collectibles.TryResolveCompanionById(selectedId, out var cnName, out var enName)
                 && !string.IsNullOrWhiteSpace(enName))
             {
-                AddOverride(enName, cnName);
+                AddOverride(overrides, enName, cnName);
             }
 
-            if (collectibles.TryResolveCompanionDetailById(companionId, out var detail))
+            if (collectibles.TryResolveCompanionDetailById(selectedId, out var detail))
             {
-                var row = _dataManager.GetExcelSheet<CompanionTransient>()?.GetRowOrDefault(companionId);
-                if (row is { } r)
-                {
-                    AddOverride(r.Description.ExtractText(), detail.Description);
-                    AddOverride(r.DescriptionEnhanced.ExtractText(), detail.DescriptionEnhanced);
-                    AddOverride(r.Tooltip.ExtractText(), detail.Tooltip);
-                    AddOverride(r.SpecialActionName.ExtractText(), detail.SpecialActionName);
-                    AddOverride(r.SpecialActionDescription.ExtractText(), detail.SpecialActionDescription);
-                }
+                AddOverride(overrides, detail.EnglishDescription, detail.Description);
+                AddOverride(overrides, detail.EnglishDescriptionEnhanced, detail.DescriptionEnhanced);
+                AddOverride(overrides, detail.EnglishTooltip, detail.Tooltip);
+                AddOverride(overrides, detail.EnglishSpecialActionName, detail.SpecialActionName);
+                AddOverride(overrides, detail.EnglishSpecialActionDescription, detail.SpecialActionDescription);
             }
 
             return;
@@ -351,47 +394,39 @@ public sealed unsafe class CollectibleHandler : IDisposable
 
         if (string.Equals(addonName, CollectibleTextPolicy.MountNoteBookAddon, StringComparison.Ordinal))
         {
-            var agent = AgentMountNoteBook.Instance();
-            if (agent is null || agent->CurrentSelection is null)
-                return;
-
-            var mountId = agent->CurrentSelection->Id;
-            if (mountId == 0)
-                return;
-
-            if (collectibles.TryResolveMountById(mountId, out var cnName, out var enName)
+            if (collectibles.TryResolveMountById(selectedId, out var cnName, out var enName)
                 && !string.IsNullOrWhiteSpace(enName))
             {
-                AddOverride(enName, cnName);
+                AddOverride(overrides, enName, cnName);
             }
 
-            if (collectibles.TryResolveMountDetailById(mountId, out var detail))
+            if (collectibles.TryResolveMountDetailById(selectedId, out var detail))
             {
-                var row = _dataManager.GetExcelSheet<MountTransient>()?.GetRowOrDefault(mountId);
-                if (row is { } r)
-                {
-                    AddOverride(r.Description.ExtractText(), detail.Description);
-                    AddOverride(r.DescriptionEnhanced.ExtractText(), detail.DescriptionEnhanced);
-                    AddOverride(r.Tooltip.ExtractText(), detail.Tooltip);
-                }
+                AddOverride(overrides, detail.EnglishDescription, detail.Description);
+                AddOverride(overrides, detail.EnglishDescriptionEnhanced, detail.DescriptionEnhanced);
+                AddOverride(overrides, detail.EnglishTooltip, detail.Tooltip);
             }
         }
     }
 
-    private void AddOverride(string? english, string? chinese)
+    private static void AddOverride(Dictionary<string, string> overrides, string? english, string? chinese)
     {
         if (string.IsNullOrWhiteSpace(english) || string.IsNullOrWhiteSpace(chinese))
             return;
 
         var key = CollectibleLookup.NormalizeKey(english);
         if (key.Length > 1)
-            _selectedOverrides[key] = chinese;
+            overrides[key] = chinese;
     }
 
-    private static ulong ComputeLiveSignature(string addonName, AtkUnitBase* addon)
+    private static bool DefaultIsLocalPlayerFemale()
+        => Plugin.PlayerState is { IsLoaded: true, Sex: Sex.Female };
+
+    private static ulong ComputeLiveSignature(string addonName, AtkUnitBase* addon, bool isFemale)
     {
         var hash = FnvOffsetBasis;
         hash = MixUInt(hash, (uint)(addon is not null ? addon->UldManager.NodeListCount : 0));
+        hash = MixUInt(hash, isFemale ? 1u : 0u);
 
         if (string.Equals(addonName, CollectibleTextPolicy.MinionNoteBookAddon, StringComparison.Ordinal))
         {

@@ -92,31 +92,32 @@ public sealed unsafe class DutyHandler : IDisposable
         HookGuard.Run(_log, "Duty native refresh", () =>
         {
             ResetAllTracking();
-
-            if (!DutyTextPolicy.IsAnyDutyInGameText(_configuration))
-            {
-                _swapper.RestoreAll();
-                return;
-            }
-
-            foreach (var addonName in AddonNames)
-            {
-                var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
-                _swapper.ClearAddon(addonName, liveAddon);
-
-                // PostDraw-restored addons (LookingForGroup, LookingForGroupDetail) must never hold
-                // Chinese between frames; leave them Dirty so the next PreDraw translates and
-                // PostDraw restores.
-                if (DutyTextPolicy.RequiresPostDrawRestore(addonName)
-                    || !DutyTextPolicy.IsAddonEnabled(_configuration, addonName))
-                {
-                    continue;
-                }
-
-                if (liveAddon is not null && liveAddon->IsVisible)
-                    TranslateAddon(addonName, liveAddon);
-            }
+            RefreshCore(_swapper, _configuration, name => (nint)_gameGui.GetAddonByName<AtkUnitBase>(name, 1));
         });
+    }
+
+    internal static void RefreshCore(
+        DrawNodeSwapper swapper,
+        Configuration configuration,
+        Func<string, nint> getLiveAddon)
+    {
+        if (!DutyTextPolicy.IsAnyDutyInGameText(configuration))
+        {
+            swapper.RestoreAll();
+            return;
+        }
+
+        foreach (var addonName in AddonNames)
+        {
+            var liveAddon = (AtkUnitBase*)getLiveAddon(addonName);
+            swapper.ClearAddon(addonName, liveAddon);
+
+            // Never run TranslateAddon synchronously inside UiBuilder.Draw / OnTick; mark
+            // enabled addons dirty so the next PreDraw translates without hitching (and
+            // PostDraw-restored addons never hold Chinese between frames).
+            if (DutyTextPolicy.IsAddonEnabled(configuration, addonName))
+                swapper.MarkDirty(addonName);
+        }
     }
 
     public void RestoreAll()
@@ -338,7 +339,8 @@ public sealed unsafe class DutyHandler : IDisposable
                 dutyLookup,
                 translateNames,
                 translateDescriptions,
-                showEnglish);
+                showEnglish,
+                _log);
             _lastContentsFinderSignature = ComputeContentsFinderSignature(addon);
             _contentsFinderFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
             _lastContentsFinderFingerprintTickMs = Environment.TickCount64;
@@ -363,7 +365,8 @@ public sealed unsafe class DutyHandler : IDisposable
                 dutyLookup,
                 translateNames,
                 translateDescriptions,
-                showEnglish);
+                showEnglish,
+                _log);
             _contentsInfoFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
             _lastContentsInfoFingerprintTickMs = Environment.TickCount64;
         }
@@ -415,7 +418,8 @@ public sealed unsafe class DutyHandler : IDisposable
         DutyLookup lookup,
         bool translateNames,
         bool translateDescriptions,
-        bool showEnglish)
+        bool showEnglish,
+        PluginLog? log = null)
     {
         if (addon is null)
             return false;
@@ -426,6 +430,7 @@ public sealed unsafe class DutyHandler : IDisposable
         swapper.PruneToCollectedNodes(DutyTextPolicy.ContentsFinderAddon);
 
         var swappedAny = false;
+        var loggedFitFailure = false;
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
@@ -445,13 +450,21 @@ public sealed unsafe class DutyHandler : IDisposable
                     lookup,
                     out var descCn))
             {
-                SwapDescriptionText(
-                    swapper,
-                    DutyTextPolicy.ContentsFinderAddon,
-                    node,
-                    descCn,
-                    NodeFitMode.WrapMultiLine);
-                swappedAny = true;
+                if (SwapDescriptionText(
+                        swapper,
+                        DutyTextPolicy.ContentsFinderAddon,
+                        node,
+                        descCn,
+                        NodeFitMode.WrapMultiLine))
+                {
+                    swappedAny = true;
+                }
+                else if (!loggedFitFailure)
+                {
+                    loggedFitFailure = true;
+                    LogDescriptionFitFailure(log, DutyTextPolicy.ContentsFinderAddon, node, NodeFitMode.WrapMultiLine, descCn.Length);
+                }
+
                 continue;
             }
 
@@ -464,8 +477,8 @@ public sealed unsafe class DutyHandler : IDisposable
                     showEnglish,
                     out var nameCn))
             {
-                SwapPreservingRowLayout(swapper, DutyTextPolicy.ContentsFinderAddon, node, nameCn);
-                swappedAny = true;
+                if (SwapPreservingRowLayout(swapper, DutyTextPolicy.ContentsFinderAddon, node, nameCn))
+                    swappedAny = true;
             }
         }
 
@@ -505,13 +518,15 @@ public sealed unsafe class DutyHandler : IDisposable
                 var fitMode = (node->TextFlags & TextFlags.MultiLine) != 0
                     ? NodeFitMode.PreserveLayout
                     : NodeFitMode.GrowSingleLine;
-                swapper.SwapText(
-                    DutyTextPolicy.ContentsFinderConfirmAddon,
-                    node,
-                    translated,
-                    fitMode,
-                    maxWrapExtraHeight: 0);
-                swappedAny = true;
+                if (swapper.SwapText(
+                        DutyTextPolicy.ContentsFinderConfirmAddon,
+                        node,
+                        translated,
+                        fitMode,
+                        maxWrapExtraHeight: 0))
+                {
+                    swappedAny = true;
+                }
             }
         }
 
@@ -524,7 +539,8 @@ public sealed unsafe class DutyHandler : IDisposable
         DutyLookup lookup,
         bool translateNames,
         bool translateDescriptions,
-        bool showEnglish)
+        bool showEnglish,
+        PluginLog? log = null)
     {
         if (addon is null)
             return false;
@@ -535,6 +551,7 @@ public sealed unsafe class DutyHandler : IDisposable
         swapper.PruneToCollectedNodes(DutyTextPolicy.ContentsInfoAddon);
 
         var swappedAny = false;
+        var loggedFitFailure = false;
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
@@ -548,26 +565,32 @@ public sealed unsafe class DutyHandler : IDisposable
             if (translateNames
                 && DutyTextPolicy.TryTranslateWithAffixes(
                     text,
-                    core => lookup.TryResolveDutyOrCategoryByEnglish(core, includeContentsNote: true, out var cn, out var bilingual)
-                        ? (bilingual ? DutyTextPolicy.FormatDutyName(cn, core, showEnglish) : cn)
-                        : null,
+                    core => ResolveDutyOrCategoryForDisplay(core, includeContentsNote: true, lookup, showEnglish),
                     out var translatedName))
             {
-                SwapPreservingRowLayout(swapper, DutyTextPolicy.ContentsInfoAddon, node, translatedName);
-                swappedAny = true;
+                if (SwapPreservingRowLayout(swapper, DutyTextPolicy.ContentsInfoAddon, node, translatedName))
+                    swappedAny = true;
                 continue;
             }
 
             if (translateDescriptions && lookup.TryResolveAnyDescriptionByEnglish(text, out var descCn))
             {
                 var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0 || (node->TextFlags & TextFlags.MultiLine) != 0;
-                SwapDescriptionText(
-                    swapper,
-                    DutyTextPolicy.ContentsInfoAddon,
-                    node,
-                    descCn,
-                    isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.PreserveLayout);
-                swappedAny = true;
+                var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.PreserveLayout;
+                if (SwapDescriptionText(
+                        swapper,
+                        DutyTextPolicy.ContentsInfoAddon,
+                        node,
+                        descCn,
+                        fitMode))
+                {
+                    swappedAny = true;
+                }
+                else if (!loggedFitFailure)
+                {
+                    loggedFitFailure = true;
+                    LogDescriptionFitFailure(log, DutyTextPolicy.ContentsInfoAddon, node, fitMode, descCn.Length);
+                }
             }
         }
 
@@ -652,8 +675,8 @@ public sealed unsafe class DutyHandler : IDisposable
 
             if (lookup.TryResolveCategoryLabelByEnglish(text, out var catCn))
             {
-                swapper.SwapText(DutyTextPolicy.LookingForGroupAddon, node, catCn, NodeFitMode.FitColumnEllipsis);
-                swappedAny = true;
+                if (swapper.SwapText(DutyTextPolicy.LookingForGroupAddon, node, catCn, NodeFitMode.FitColumnEllipsis))
+                    swappedAny = true;
             }
         }
 
@@ -705,26 +728,38 @@ public sealed unsafe class DutyHandler : IDisposable
             if (!IsNodeVisible(node))
                 continue;
 
+            // PF listing comments live in multi-line text nodes even when the player typed a
+            // single line; duty titles in PF rows are single-line nodes.
+            if ((node->TextFlags & TextFlags.MultiLine) != 0)
+                continue;
+
             var text = SeStringNodeText.ReadNodePlainText(node);
-            // PF listing comments can be multi-line; duty titles in PF rows are single-line.
             if (string.IsNullOrWhiteSpace(text) || text.IndexOfAny(['\r', '\n']) >= 0)
                 continue;
 
-            // Match ONLY exact ContentFinderCondition / ContentRoulette names (never arbitrary labels
-            // or player comments/leader names).
-            if (DutyTextPolicy.TryTranslateWithAffixes(
-                    text,
-                    core =>
-                    {
-                        if (lookup.TryResolveDutyNameByEnglish(core, out var dutyCn, out _))
-                            return DutyTextPolicy.FormatDutyName(dutyCn, core, showEnglish);
-                        if (lookup.TryResolveRouletteNameByEnglish(core, out var rouletteCn, out _))
-                            return DutyTextPolicy.FormatDutyName(rouletteCn, core, showEnglish);
-                        return null;
-                    },
-                    out var translated))
+            // Match ONLY exact ContentFinderCondition / ContentRoulette names without affix
+            // stripping so player PF comments ("• Ocean Fishing 0/8") or leader names are never
+            // translated.
+            var trimmed = text.Trim();
+            string? translated = null;
+            if (lookup.TryResolveDutyNameByEnglish(trimmed, out var dutyCn, out var dutyId, out var matchedDutyEn))
             {
-                swapper.SwapText(DutyTextPolicy.LookingForGroupAddon, node, translated, NodeFitMode.FitColumnEllipsis);
+                var cleanEn = lookup.TryGetEnglishDutyName(dutyId, out var expectedEn)
+                    ? DutyLookup.NormalizeKey(expectedEn)
+                    : matchedDutyEn;
+                translated = DutyTextPolicy.FormatDutyName(dutyCn, cleanEn, showEnglish);
+            }
+            else if (lookup.TryResolveRouletteNameByEnglish(trimmed, out var rouletteCn, out var rouletteId, out var matchedRouletteEn))
+            {
+                var cleanEn = lookup.TryGetEnglishRouletteName(rouletteId, out var expectedEn)
+                    ? DutyLookup.NormalizeKey(expectedEn)
+                    : matchedRouletteEn;
+                translated = DutyTextPolicy.FormatDutyName(rouletteCn, cleanEn, showEnglish);
+            }
+
+            if (!string.IsNullOrEmpty(translated)
+                && swapper.SwapText(DutyTextPolicy.LookingForGroupAddon, node, translated, NodeFitMode.FitColumnEllipsis))
+            {
                 swappedAny = true;
             }
         }
@@ -797,12 +832,14 @@ public sealed unsafe class DutyHandler : IDisposable
             if (!string.IsNullOrWhiteSpace(text)
                 && TryResolveDutyTitleForConditionId(text, lastViewedDutyId, lookup, showEnglish, out var translatedDuty))
             {
-                swapper.SwapText(
-                    DutyTextPolicy.LookingForGroupDetailAddon,
-                    dutyNode,
-                    translatedDuty,
-                    NodeFitMode.FitColumnEllipsis);
-                swappedAny = true;
+                if (swapper.SwapText(
+                        DutyTextPolicy.LookingForGroupDetailAddon,
+                        dutyNode,
+                        translatedDuty,
+                        NodeFitMode.FitColumnEllipsis))
+                {
+                    swappedAny = true;
+                }
             }
         }
 
@@ -815,9 +852,7 @@ public sealed unsafe class DutyHandler : IDisposable
 
                 if (DutyTextPolicy.TryTranslateWithAffixes(
                         locText,
-                        core => lookup.TryResolveDutyOrCategoryByEnglish(core, includeContentsNote: false, out var cn, out var bilingual)
-                            ? (bilingual ? DutyTextPolicy.FormatDutyName(cn, core, showEnglish) : cn)
-                            : null,
+                        core => ResolveDutyOrCategoryForDisplay(core, includeContentsNote: false, lookup, showEnglish),
                         out var dutyLoc))
                 {
                     translatedLocation = dutyLoc;
@@ -829,13 +864,13 @@ public sealed unsafe class DutyHandler : IDisposable
                     translatedLocation = placeCn;
                 }
 
-                if (!string.IsNullOrEmpty(translatedLocation))
-                {
-                    swapper.SwapText(
+                if (!string.IsNullOrEmpty(translatedLocation)
+                    && swapper.SwapText(
                         DutyTextPolicy.LookingForGroupDetailAddon,
                         locationNode,
                         translatedLocation,
-                        NodeFitMode.FitColumnEllipsis);
+                        NodeFitMode.FitColumnEllipsis))
+                {
                     swappedAny = true;
                 }
             }
@@ -900,22 +935,28 @@ public sealed unsafe class DutyHandler : IDisposable
             core =>
             {
                 if (contentListIdsByEnglish is not null
-                    && contentListIdsByEnglish.TryGetValue(DutyLookup.NormalizeKey(core), out var listId))
+                    && TryGetContentListId(contentListIdsByEnglish, core, out var listId, out var matchedKey))
                 {
-                    if (listId.ContentType == ContentsType.Roulette
-                        && lookup.TryResolveRouletteNameById(listId.Id, out var rCn))
+                    if (listId.ContentType == ContentsType.Roulette)
                     {
-                        return DutyTextPolicy.FormatDutyName(rCn, core, showEnglish);
+                        if (lookup.TryResolveRouletteNameById(listId.Id, out var rCn))
+                        {
+                            var en = lookup.TryGetEnglishRouletteName(listId.Id, out var expectedRouletteEn)
+                                ? DutyLookup.NormalizeKey(expectedRouletteEn)
+                                : matchedKey;
+                            return DutyTextPolicy.FormatDutyName(rCn, en, showEnglish);
+                        }
                     }
-
-                    if (listId.Id != 0 && lookup.TryResolveDutyNameById(listId.Id, out var dCn))
-                        return DutyTextPolicy.FormatDutyName(dCn, core, showEnglish);
+                    else if (listId.Id != 0 && lookup.TryResolveDutyNameById(listId.Id, out var dCn))
+                    {
+                        var en = lookup.TryGetEnglishDutyName(listId.Id, out var expectedDutyEn)
+                            ? DutyLookup.NormalizeKey(expectedDutyEn)
+                            : matchedKey;
+                        return DutyTextPolicy.FormatDutyName(dCn, en, showEnglish);
+                    }
                 }
 
-                if (lookup.TryResolveDutyOrCategoryByEnglish(core, includeContentsNote: false, out var cn, out var bilingual))
-                    return bilingual ? DutyTextPolicy.FormatDutyName(cn, core, showEnglish) : cn;
-
-                return null;
+                return ResolveDutyOrCategoryForDisplay(core, includeContentsNote: false, lookup, showEnglish);
             },
             out translated);
     }
@@ -940,9 +981,7 @@ public sealed unsafe class DutyHandler : IDisposable
 
         return DutyTextPolicy.TryTranslateWithAffixes(
             nodeText,
-            core => lookup.TryResolveDutyOrCategoryByEnglish(core, includeContentsNote: false, out var cn, out var bilingual)
-                ? (bilingual ? DutyTextPolicy.FormatDutyName(cn, core, showEnglish) : cn)
-                : null,
+            core => ResolveDutyOrCategoryForDisplay(core, includeContentsNote: false, lookup, showEnglish),
             out translated);
     }
 
@@ -972,20 +1011,21 @@ public sealed unsafe class DutyHandler : IDisposable
             lookup.TryGetEnglishDutyName(contentsId.Id, out expectedEnglish);
         }
 
-        if (string.IsNullOrWhiteSpace(expectedEnglish))
+        var normalizedExpected = DutyLookup.NormalizeKey(expectedEnglish);
+        if (normalizedExpected.Length == 0)
             return false;
 
         var trimmed = nodeText.Trim();
-        if (string.Equals(trimmed, expectedEnglish, StringComparison.OrdinalIgnoreCase))
+        if (MatchesExpectedEnglishTitle(trimmed, normalizedExpected))
         {
-            translated = DutyTextPolicy.FormatDutyName(chinese, trimmed, showEnglish);
+            translated = DutyTextPolicy.FormatDutyName(chinese, normalizedExpected, showEnglish);
             return true;
         }
 
         var (prefix, core, suffix) = DutyTextPolicy.SplitAffixes(nodeText);
-        if (core.Length > 0 && string.Equals(core, expectedEnglish, StringComparison.OrdinalIgnoreCase))
+        if (core.Length > 0 && MatchesExpectedEnglishTitle(core, normalizedExpected))
         {
-            translated = string.Concat(prefix, DutyTextPolicy.FormatDutyName(chinese, core, showEnglish), suffix);
+            translated = string.Concat(prefix, DutyTextPolicy.FormatDutyName(chinese, normalizedExpected, showEnglish), suffix);
             return true;
         }
 
@@ -1005,36 +1045,94 @@ public sealed unsafe class DutyHandler : IDisposable
             var (prefix, core, suffix) = DutyTextPolicy.SplitAffixes(nodeText);
             if (lookup.TryGetEnglishDutyName(conditionId, out var expectedEn))
             {
-                if (string.Equals(trimmed, expectedEn, StringComparison.OrdinalIgnoreCase))
+                var normalizedExpected = DutyLookup.NormalizeKey(expectedEn);
+                if (normalizedExpected.Length > 0 && MatchesExpectedEnglishTitle(trimmed, normalizedExpected))
                 {
-                    translated = DutyTextPolicy.FormatDutyName(idChinese, trimmed, showEnglish);
+                    translated = DutyTextPolicy.FormatDutyName(idChinese, normalizedExpected, showEnglish);
                     return true;
                 }
 
-                if (core.Length > 0 && string.Equals(core, expectedEn, StringComparison.OrdinalIgnoreCase))
+                if (normalizedExpected.Length > 0 && core.Length > 0 && MatchesExpectedEnglishTitle(core, normalizedExpected))
                 {
-                    translated = string.Concat(prefix, DutyTextPolicy.FormatDutyName(idChinese, core, showEnglish), suffix);
+                    translated = string.Concat(prefix, DutyTextPolicy.FormatDutyName(idChinese, normalizedExpected, showEnglish), suffix);
                     return true;
                 }
             }
             else if (core.Length > 0 && !string.Equals(core, trimmed, StringComparison.Ordinal))
             {
-                translated = string.Concat(prefix, DutyTextPolicy.FormatDutyName(idChinese, core, showEnglish), suffix);
+                translated = string.Concat(prefix, DutyTextPolicy.FormatDutyName(idChinese, DutyLookup.NormalizeKey(core), showEnglish), suffix);
                 return true;
             }
             else
             {
-                translated = DutyTextPolicy.FormatDutyName(idChinese, trimmed, showEnglish);
+                translated = DutyTextPolicy.FormatDutyName(idChinese, DutyLookup.NormalizeKey(trimmed), showEnglish);
                 return true;
             }
         }
 
         return DutyTextPolicy.TryTranslateWithAffixes(
             nodeText,
-            core => lookup.TryResolveDutyOrCategoryByEnglish(core, includeContentsNote: false, out var cn, out var bilingual)
-                ? (bilingual ? DutyTextPolicy.FormatDutyName(cn, core, showEnglish) : cn)
-                : null,
+            core => ResolveDutyOrCategoryForDisplay(core, includeContentsNote: false, lookup, showEnglish),
             out translated);
+    }
+
+    private static string? ResolveDutyOrCategoryForDisplay(
+        string rawCore,
+        bool includeContentsNote,
+        DutyLookup lookup,
+        bool showEnglish)
+    {
+        if (!lookup.TryResolveDutyOrCategoryByEnglish(
+                rawCore,
+                includeContentsNote,
+                out var cn,
+                out var bilingual,
+                out var matchedEnglishKey))
+        {
+            return null;
+        }
+
+        return bilingual ? DutyTextPolicy.FormatDutyName(cn, matchedEnglishKey, showEnglish) : cn;
+    }
+
+    private static bool TryGetContentListId(
+        IReadOnlyDictionary<string, ContentsId> contentListIdsByEnglish,
+        string rawCore,
+        out ContentsId contentsId,
+        out string matchedKey)
+    {
+        matchedKey = DutyLookup.NormalizeKey(rawCore);
+        if (matchedKey.Length == 0)
+        {
+            contentsId = default;
+            return false;
+        }
+
+        if (contentListIdsByEnglish.TryGetValue(matchedKey, out contentsId))
+            return true;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawCore, matchedKey, out var softKey)
+            && contentListIdsByEnglish.TryGetValue(softKey, out contentsId))
+        {
+            matchedKey = softKey;
+            return true;
+        }
+
+        contentsId = default;
+        return false;
+    }
+
+    private static bool MatchesExpectedEnglishTitle(string rawText, string normalizedExpected)
+    {
+        var normalized = DutyLookup.NormalizeKey(rawText);
+        if (normalized.Length == 0)
+            return false;
+
+        if (string.Equals(normalized, normalizedExpected, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawText, normalized, out var softKey)
+               && string.Equals(softKey, normalizedExpected, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void ReadContentsFinderAgentState(
@@ -1315,7 +1413,7 @@ public sealed unsafe class DutyHandler : IDisposable
         return hash * 1099511628211UL;
     }
 
-    private static void SwapPreservingRowLayout(
+    private static bool SwapPreservingRowLayout(
         DrawNodeSwapper swapper,
         string addonName,
         AtkTextNode* node,
@@ -1328,7 +1426,7 @@ public sealed unsafe class DutyHandler : IDisposable
                 maxWidth,
                 candidate => swapper.MeasureText(node, candidate).Width)
             : text;
-        swapper.SwapUtf8(
+        return swapper.SwapUtf8(
             addonName,
             node,
             text,
@@ -1337,7 +1435,7 @@ public sealed unsafe class DutyHandler : IDisposable
             maxWrapExtraHeight: 0);
     }
 
-    private static void SwapDescriptionText(
+    private static bool SwapDescriptionText(
         DrawNodeSwapper swapper,
         string addonName,
         AtkTextNode* node,
@@ -1348,17 +1446,30 @@ public sealed unsafe class DutyHandler : IDisposable
         if (hasSeString && translated.IndexOfAny(['\r', '\n']) >= 0)
         {
             var encodedBytes = SeStringNodeText.EncodeSeStringWithNewLines(translated);
-            swapper.SwapUtf8(addonName, node, translated, encodedBytes, fitMode, maxWrapExtraHeight: 0);
-            return;
+            return swapper.SwapUtf8(addonName, node, translated, encodedBytes, fitMode, maxWrapExtraHeight: 0);
         }
 
         if (fitMode == NodeFitMode.PreserveLayout)
-        {
-            SwapPreservingRowLayout(swapper, addonName, node, translated);
-            return;
-        }
+            return SwapPreservingRowLayout(swapper, addonName, node, translated);
 
-        swapper.SwapText(addonName, node, translated, fitMode, maxWrapExtraHeight: 0);
+        return swapper.SwapText(addonName, node, translated, fitMode, maxWrapExtraHeight: 0);
+    }
+
+    private static void LogDescriptionFitFailure(
+        PluginLog? log,
+        string addonName,
+        AtkTextNode* node,
+        NodeFitMode fitMode,
+        int translatedLength)
+    {
+        log?.Debug(
+            "Duty description swap did not fit on {Addon} (node {NodeId}, {Width}x{Height}, fit={FitMode}, len={Length}).",
+            addonName,
+            node->NodeId,
+            node->Width,
+            node->Height,
+            fitMode,
+            translatedLength);
     }
 
     private static bool IsNodeVisible(AtkTextNode* node)

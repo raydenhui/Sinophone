@@ -550,11 +550,7 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         var refreshedTranslated = PlaceNameHandler.RefreshAddonCore(
             swapper,
             MapTextPolicy.TelepotTownAddon,
-            &addon->AtkUnitBase,
-            lookup,
-            showEnglish: false,
-            anyMapAddonVisible: true,
-            telepotTownOverrides: overrides);
+            &addon->AtkUnitBase);
 
         Assert.False(refreshedTranslated);
         Assert.True(swapper.IsDirty(MapTextPolicy.TelepotTownAddon));
@@ -641,10 +637,7 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         Assert.False(PlaceNameHandler.RefreshAddonCore(
             swapper,
             MapTextPolicy.TeleportAddon,
-            &addon->AtkUnitBase,
-            lookup,
-            showEnglish: true,
-            anyMapAddonVisible: true));
+            &addon->AtkUnitBase));
         Assert.True(swapper.IsDirty(MapTextPolicy.TeleportAddon));
         Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(aetheryteNode));
         Assert.Equal("Limsa Lominsa Upper Decks", ReadNodeText(narrowNode));
@@ -1094,17 +1087,34 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
         subAreaNode->AtkResNode.NextSiblingNode = (AtkResNode*)currentPosNode;
         currentPosNode->AtkResNode.NextSiblingNode = (AtkResNode*)cursorPosNode;
 
-        Assert.True(PlaceNameHandler.RefreshAddonCore(
+        // RefreshAddonCore MUST only clear swaps and mark dirty (never translate synchronously
+        // inside OnTick/UiBuilder.Draw); the next PreDraw translates cleanly.
+        Assert.False(PlaceNameHandler.RefreshAddonCore(
+            swapper,
+            MapTextPolicy.AreaMapAddon,
+            &areaMap->AtkUnitBase));
+        Assert.True(swapper.IsDirty(MapTextPolicy.AreaMapAddon));
+        Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(areaNode));
+
+        Assert.True(PlaceNameHandler.TranslateAddonCore(
             swapper,
             MapTextPolicy.AreaMapAddon,
             &areaMap->AtkUnitBase,
             lookup,
-            showEnglish: false,
-            anyMapAddonVisible: true));
+            showEnglish: false));
         Assert.Equal("利姆薩·羅敏薩下層甲板", ReadNodeText(areaNode));
         Assert.Equal("海霧村", ReadNodeText(subAreaNode));
         Assert.Equal("X: 11.4  Y: 12.8", ReadNodeText(currentPosNode));
         Assert.Equal("X: 9.9  Y: 11.4", ReadNodeText(cursorPosNode));
+
+        // Calling RefreshAddonCore while translated clears back to English and leaves Dirty=true.
+        Assert.False(PlaceNameHandler.RefreshAddonCore(
+            swapper,
+            MapTextPolicy.AreaMapAddon,
+            &areaMap->AtkUnitBase));
+        Assert.True(swapper.IsDirty(MapTextPolicy.AreaMapAddon));
+        Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(areaNode));
+        Assert.Equal("Mist", ReadNodeText(subAreaNode));
 
         // 2. Map-marker Tooltip translates weather, gathering points, and multi-line markers.
         var tooltip = Alloc<AtkUnitBase>();
@@ -1124,14 +1134,12 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             showEnglish: false));
         Assert.Equal("Lv. 90 礦脈 ( 12.3 , 14.5 )", ReadNodeText(tipNode));
 
-        // Refresh when NO map addon is visible clears Tooltip and does NOT re-translate.
+        // Refresh clears Tooltip back to English and marks Dirty without translating synchronously.
         Assert.False(PlaceNameHandler.RefreshAddonCore(
             swapper,
             MapTextPolicy.TooltipAddon,
-            tooltip,
-            lookup,
-            showEnglish: false,
-            anyMapAddonVisible: false));
+            tooltip));
+        Assert.True(swapper.IsDirty(MapTextPolicy.TooltipAddon));
         Assert.Equal("Lv. 90 Mineral Deposit ( 12.3 , 14.5 )", ReadNodeText(tipNode));
 
         // Multi-line map tooltip translates both lines cleanly and encodes line breaks as binary MacroCode.NewLine.
@@ -1156,6 +1164,196 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             lookup,
             showEnglish: false));
         Assert.Equal("Regen\nRestores HP over time.", ReadNodeText(tipNode));
+    }
+
+    [Fact]
+    public void MapLookupAndPolicy_PreserveIntraWordDashesAndRetrySoftHyphenWraps()
+    {
+        static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["PlaceName"] = new()
+            {
+                [28] = [Utf8("利姆薩·羅敏薩下層甲板")],
+                [206] = [Utf8("芬·伊爾製革工坊")],
+            },
+            ["Weather"] = new()
+            {
+                [1] = [Utf8("碧空"), Utf8("萬里無雲的晴朗天空。")],
+                [2] = [Utf8("靈風"), Utf8("充滿以太氣息的狂風。")],
+            },
+            ["GatheringPointName"] = new()
+            {
+                [10] = [Utf8("礦脈"), Utf8("礦脈群")],
+            },
+        };
+
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishPlaces:
+            [
+                (28u, "Limsa Lominsa Lower Decks", ""),
+                (206u, "Atelier Fen-Yll", ""),
+            ],
+            englishWeathers:
+            [
+                (1u, "Clear Skies", "The sky is clear, with not a cloud in sight."),
+                (2u, "Umbral Wind", "Aether-charged winds blow across the land."),
+            ],
+            englishGatheringPoints: [(10u, "Mineral Deposit", "Mineral Deposits")]);
+
+        // Intra-word dashes across \r/\n stay joined (no spurious space after '-').
+        Assert.Equal("Atelier Fen-Yll", MapLookup.NormalizeKey("Atelier Fen-\rYll"));
+        Assert.Equal("Aether-charged winds.", MapLookup.NormalizeKey("Aether-\ncharged winds."));
+        Assert.True(mapLookup.TryResolvePlaceNameByEnglish("Atelier Fen-\rYll", out var fenYll));
+        Assert.Equal("芬·伊爾製革工坊", fenYll);
+        Assert.True(mapLookup.TryResolveWeatherDescriptionByEnglish("Aether-\rcharged winds blow across the land.", out var windDesc));
+        Assert.Equal("充滿以太氣息的狂風。", windDesc);
+
+        // Soft-hyphen wraps (-\r / -\n) retry with the hyphen removed across all MapLookup methods.
+        Assert.True(mapLookup.TryResolvePlaceNameByEnglish("Limsa Lo-\rminsa Lower Decks", out var limsaSoft));
+        Assert.Equal("利姆薩·羅敏薩下層甲板", limsaSoft);
+        Assert.True(mapLookup.TryResolveWeatherByEnglish("Clear Sk-\ries", out var clearSoft));
+        Assert.Equal("碧空", clearSoft);
+        Assert.True(mapLookup.TryResolveWeatherDescriptionByEnglish("The sky is clear, with not a cl-\roud in sight.", out var descSoft));
+        Assert.Equal("萬里無雲的晴朗天空。", descSoft);
+        Assert.True(mapLookup.TryResolveGatheringPointByEnglish("Mineral De-\rposit", out var gatheringSoft));
+        Assert.Equal("礦脈", gatheringSoft);
+        Assert.True(mapLookup.TryResolveLabelByEnglish("Limsa Lo-\nminsa Lower Decks", includeTooltipCategories: false, out var labelSoft, out var supportsBilingual));
+        Assert.Equal("利姆薩·羅敏薩下層甲板", labelSoft);
+        Assert.True(supportsBilingual);
+
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [],
+            [],
+            [],
+            [],
+            [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: primaryRaw, MapLookup: mapLookup));
+
+        // Priority overrides also retry soft-hyphen wraps and format clean unwrapped English when ShowEnglish=true.
+        var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Arcanists' Guild"] = "秘術師公會前",
+        };
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Arca-\rnists' Guild"),
+            surfaceLookup,
+            overrides,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: true,
+            fitPlainText: null,
+            out _,
+            out var overrideOut,
+            out _));
+        Assert.Equal(
+            "秘術師公會前 (Arcanists' Guild)",
+            SeStringNodeText.DecodeSeStringPlainText(overrideOut.AsSpan(0, overrideOut.Length - 1)));
+
+        // Direct MapLookup soft-hyphen match with ShowEnglish=true uses the clean unwrapped English key.
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Limsa Lo-\rminsa Lower Decks"),
+            surfaceLookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: true,
+            fitPlainText: null,
+            out _,
+            out var mapSoftOut,
+            out _));
+        Assert.Equal(
+            "利姆薩·羅敏薩下層甲板 (Limsa Lominsa Lower Decks)",
+            SeStringNodeText.DecodeSeStringPlainText(mapSoftOut.AsSpan(0, mapSoftOut.Length - 1)));
+    }
+
+    [Fact]
+    public void TryTranslateSeString_JoinsWrappedMultiLineWeatherTooltipDescriptionsBeforeSingleLineSplit()
+    {
+        static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Weather"] = new()
+            {
+                [1] = [Utf8("碧空"), Utf8("萬里無雲的晴朗天空。")],
+                [2] = [Utf8("靈風"), Utf8("充滿以太氣息的狂風。")],
+            },
+        };
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishWeathers:
+            [
+                (1u, "Clear Skies", "The sky is clear, with not a cloud in sight."),
+                (2u, "Umbral Wind", "Aether-charged winds blow fiercely."),
+            ]);
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [],
+            [],
+            [],
+            [],
+            [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: primaryRaw, MapLookup: mapLookup));
+
+        // FFXIV WordWrap converts the title/description break and mid-description wraps into \r
+        // inside a single text payload.
+        var wrappedWeather = Encoding.UTF8.GetBytes("Clear Skies\rThe sky is clear, with not a\rcloud in sight.");
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            wrappedWeather,
+            surfaceLookup,
+            priorityOverrides: null,
+            includeTooltipCategories: true,
+            excludeStatusTooltips: true,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var weatherOut,
+            out var isMultiLine));
+        Assert.True(isMultiLine);
+        var outSpan = weatherOut.AsSpan(0, weatherOut.Length - 1);
+        Assert.Equal("碧空\n萬里無雲的晴朗天空。", SeStringNodeText.DecodeSeStringPlainText(outSpan));
+
+        // Intra-word dash across \r inside a wrapped multi-line weather description stays joined.
+        var wrappedDashWeather = Encoding.UTF8.GetBytes("Umbral Wind\rAether-\rcharged winds blow fiercely.");
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            wrappedDashWeather,
+            surfaceLookup,
+            priorityOverrides: null,
+            includeTooltipCategories: true,
+            excludeStatusTooltips: true,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var dashOut,
+            out _));
+        Assert.Equal(
+            "靈風\n充滿以太氣息的狂風。",
+            SeStringNodeText.DecodeSeStringPlainText(dashOut.AsSpan(0, dashOut.Length - 1)));
+
+        // Soft-hyphen wrap (-\r) inside a wrapped multi-line weather description also retries cleanly.
+        var wrappedSoftWeather = Encoding.UTF8.GetBytes("Umbral Wind\rAether-charged\rwinds blow fi-\rercely.");
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            wrappedSoftWeather,
+            surfaceLookup,
+            priorityOverrides: null,
+            includeTooltipCategories: true,
+            excludeStatusTooltips: true,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var softOut,
+            out _));
+        Assert.Equal(
+            "靈風\n充滿以太氣息的狂風。",
+            SeStringNodeText.DecodeSeStringPlainText(softOut.AsSpan(0, softOut.Length - 1)));
     }
 
     private static NativeSurfaceLookup CreateSampleSurfaceLookup()
