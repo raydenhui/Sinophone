@@ -745,6 +745,7 @@ public sealed class NativePageService : IDisposable
                     primaryRawCompatible,
                     fallbackRawCompatible);
 
+                var skippedBeforeRule = skipped.Count;
                 int builtPages;
                 bool anyChanged;
                 bool noMatchingRows;
@@ -823,7 +824,8 @@ public sealed class NativePageService : IDisposable
                     targetCache.Delete(path);
 
                 handledSheets.Add(rule.Sheet);
-                skipped.Add($"{rule.Sheet}: incomplete page set");
+                if (ShouldReportIncompletePageSet(builtPages, skippedBeforeRule, skipped.Count))
+                    skipped.Add($"{rule.Sheet}: incomplete page set");
             }
 
             // Also cover any localized script sheets or unassigned sheets from the raw source so turning
@@ -1010,6 +1012,9 @@ public sealed class NativePageService : IDisposable
                && pool.TryLoadManifest(key, formatVersion, out _, out resolvedRoutes, verifyFiles: false)
                && resolvedRoutes.Count > 0;
     }
+
+    internal static bool ShouldReportIncompletePageSet(int builtPages, int skippedBeforeRule, int skippedAfterRule)
+        => builtPages > 0 || skippedAfterRule <= skippedBeforeRule;
 
     internal static string? FormatRealErrors(IEnumerable<string>? skipped)
     {
@@ -2023,6 +2028,12 @@ public sealed class NativePageService : IDisposable
                 {
                     skipped.Add($"{rule.Sheet}: raw row layout differs");
                     return (0, false, false);
+                }
+
+                if ((primaryByCol is null || primaryByCol.Count == 0)
+                    && (fallbackByCol is null || fallbackByCol.Count == 0))
+                {
+                    return (0, false, true);
                 }
             }
 

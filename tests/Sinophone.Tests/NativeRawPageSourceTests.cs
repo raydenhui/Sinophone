@@ -166,6 +166,34 @@ public class NativeRawPageSourceTests
     }
 
     [Fact]
+    public void ReadSheetStringsByColumnIndex_ReturnsEmptyDictionaryForReadableAllEmptySheet()
+    {
+        var exh = NativeTestData.BuildExh(4, [0], [(0, 2)], 0);
+        var page0 = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(4, [0], ""), 0),
+            (1u, NativeTestData.BuildPayload(4, [0], ""), 0),
+        ]);
+
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/CutsceneName.exh"] = exh,
+            ["exd/CutsceneName_0.exd"] = page0,
+        };
+
+        using var source = new NativeRawPageSource(path => files.GetValueOrDefault(path), "cht");
+
+        var byCol = source.ReadSheetStringsByColumnIndex("CutsceneName");
+        Assert.NotNull(byCol);
+        Assert.Empty(byCol);
+
+        Assert.Null(source.ReadSheetStringsByColumnIndex("MissingSheet"));
+
+        source.Dispose();
+        Assert.Null(source.ReadSheetStringsByColumnIndex("CutsceneName"));
+    }
+
+    [Fact]
     public async Task Dispose_WaitsForInFlightReaderBeforeCompletingAndSubsequentReadsFailClosed()
     {
         var page0 = NativeTestData.BuildExd([(0u, NativeTestData.BuildPayload(8, [0], "測試"), 0)]);

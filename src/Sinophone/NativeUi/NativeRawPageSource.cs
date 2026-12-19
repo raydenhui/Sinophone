@@ -148,6 +148,8 @@ public sealed class NativeRawPageSource : IDisposable
     /// <summary>
     /// Reads every single-row entry's non-empty string cells keyed by EXH column index so
     /// cross-patch cell patching stays aligned even when other columns shift.
+    /// Returns an empty dictionary when the sheet is readable but all string cells are empty,
+    /// and <see langword="null"/> when the sheet cannot be read.
     /// </summary>
     public Dictionary<uint, Dictionary<int, byte[]>>? ReadSheetStringsByColumnIndex(string sheet)
     {
@@ -171,7 +173,7 @@ public sealed class NativeRawPageSource : IDisposable
                 result[rowId] = byCol;
         }
 
-        return result.Count > 0 ? result : null;
+        return result;
     }
 
     private bool TryReadSheetRows(
