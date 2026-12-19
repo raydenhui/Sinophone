@@ -397,4 +397,91 @@ public class ActionDetailLayoutPolicyTests
         var footer27 = Assert.Single(adjustments, a => children[a.Index].NodeId == 27);
         Assert.Equal(191f, footer27.AdjustedY);
     }
+
+    [Fact]
+    public void ComputeVerticalReflow_ResizesShorterThanRootDefaultItemDetailFramesWhileSkippingHeaders()
+    {
+        // Salvaged Necklace on ItemDetail: RootNode stays at ULD default 320 while live frame nodes
+        // 102 and 104 are 280px (< 320). Short top headers and hidden groups must stay untouched.
+        var children = new ActionDetailChildLayout[]
+        {
+            new(5, 0f, 61, IsDescriptionContainer: false, IsVisible: true),
+            new(7, 0f, 100, IsDescriptionContainer: false, IsVisible: false),
+            new(17, 0f, 79, IsDescriptionContainer: false, IsVisible: false),
+            new(60, 0f, 137, IsDescriptionContainer: false, IsVisible: false),
+            new(40, 80f, 165, IsDescriptionContainer: true, IsVisible: true),
+            new(50, 249f, 22, IsDescriptionContainer: false, IsVisible: true),
+            new(97, 273f, 20, IsDescriptionContainer: false, IsVisible: true),
+            new(102, 0f, 280, IsDescriptionContainer: false, IsVisible: true),
+            new(103, 0f, 10, IsDescriptionContainer: false, IsVisible: true),
+            new(104, 0f, 280, IsDescriptionContainer: false, IsVisible: true),
+        };
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 80f,
+            descContainerHeight: 165,
+            descNodeY: 8f,
+            originalDescHeight: 157,
+            fittedDescHeight: 30,
+            rootHeight: 320,
+            rootChildren: children,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out _,
+            out _);
+
+        Assert.Equal(-127, delta);
+        var byNodeId = adjustments.ToDictionary(a => children[a.Index].NodeId);
+        Assert.Equal((ushort)153, byNodeId[102].AdjustedHeight);
+        Assert.Equal((ushort)153, byNodeId[104].AdjustedHeight);
+        Assert.Equal(122f, byNodeId[50].AdjustedY);
+        Assert.Equal(146f, byNodeId[97].AdjustedY);
+        Assert.False(byNodeId.ContainsKey(5));
+        Assert.False(byNodeId.ContainsKey(7));
+        Assert.False(byNodeId.ContainsKey(17));
+        Assert.False(byNodeId.ContainsKey(60));
+        Assert.False(byNodeId.ContainsKey(103));
+    }
+
+    [Fact]
+    public void ComputeVerticalReflow_ResizesMixedLiveAndUldDefaultFrameHeights()
+    {
+        // Node 102 holds live height 280 while Node 104 stayed at ULD default 320; both must shrink.
+        var children = new ActionDetailChildLayout[]
+        {
+            new(5, 0f, 61, IsDescriptionContainer: false, IsVisible: true),
+            new(40, 80f, 165, IsDescriptionContainer: true, IsVisible: true),
+            new(50, 249f, 22, IsDescriptionContainer: false, IsVisible: true),
+            new(97, 273f, 20, IsDescriptionContainer: false, IsVisible: true),
+            new(102, 0f, 280, IsDescriptionContainer: false, IsVisible: true),
+            new(103, 0f, 10, IsDescriptionContainer: false, IsVisible: true),
+            new(104, 0f, 320, IsDescriptionContainer: false, IsVisible: true),
+        };
+        var adjustments = new List<ActionDetailChildAdjustment>();
+
+        var delta = ActionDetailLayoutPolicy.ComputeVerticalReflow(
+            descContainerY: 80f,
+            descContainerHeight: 165,
+            descNodeY: 8f,
+            originalDescHeight: 157,
+            fittedDescHeight: 30,
+            rootHeight: 320,
+            rootChildren: children,
+            addonY: 100,
+            addonScale: 1f,
+            screenHeight: 1080,
+            adjustments,
+            out _,
+            out _);
+
+        Assert.Equal(-127, delta);
+        var byNodeId = adjustments.ToDictionary(a => children[a.Index].NodeId);
+        Assert.Equal((ushort)153, byNodeId[102].AdjustedHeight);
+        Assert.Equal((ushort)193, byNodeId[104].AdjustedHeight);
+        Assert.False(byNodeId.ContainsKey(5));
+        Assert.False(byNodeId.ContainsKey(103));
+    }
 }

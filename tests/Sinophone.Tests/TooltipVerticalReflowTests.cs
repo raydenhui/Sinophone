@@ -515,6 +515,78 @@ public sealed unsafe class TooltipVerticalReflowTests : IDisposable
         Assert.Equal(120f, footer1->Y);
     }
 
+    [Fact]
+    public void ApplyAndRestore_ShrinksItemDetailFramesShorterThanRootUldDefault()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->NodeId = 1;
+        root->Height = 320;
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        var header = AllocResNode(nodeId: 5, y: 0f, height: 61, parent: root);
+        header->NodeFlags = NodeFlags.Visible;
+        var descGroup = AllocResNode(nodeId: 40, y: 80f, height: 165, parent: root);
+        descGroup->NodeFlags = NodeFlags.Visible;
+        var controlHints = AllocResNode(nodeId: 97, y: 273f, height: 20, parent: root);
+        controlHints->NodeFlags = NodeFlags.Visible;
+
+        var frameComp = Alloc<AtkComponentNode>();
+        frameComp->AtkResNode.NodeId = 102;
+        frameComp->AtkResNode.Type = (NodeType)1001;
+        frameComp->AtkResNode.ParentNode = root;
+        frameComp->AtkResNode.Y = 0f;
+        frameComp->AtkResNode.Height = 280;
+        frameComp->AtkResNode.NodeFlags = NodeFlags.Visible;
+
+        var innerNineGrid = AllocResNode(nodeId: 2, y: 0f, height: 280, parent: null);
+        var component = Alloc<AtkComponentBase>();
+        var compNodeList = (AtkResNode**)NativeMemory.AllocZeroed((nuint)sizeof(AtkResNode*));
+        _allocations.Add((nint)compNodeList);
+        compNodeList[0] = innerNineGrid;
+        component->UldManager.NodeList = compNodeList;
+        component->UldManager.NodeListCount = 1;
+        frameComp->Component = component;
+
+        var collision = AllocResNode(nodeId: 104, y: 0f, height: 280, parent: root);
+        collision->NodeFlags = NodeFlags.Visible;
+
+        LinkPrevSiblingsOnly(root, collision, (AtkResNode*)frameComp, controlHints, descGroup, header);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->AtkResNode.NodeId = 42;
+        descText->AtkResNode.ParentNode = descGroup;
+        descText->Y = 8f;
+        descText->Height = 30;
+        LinkPrevSiblingsOnly(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        var delta = reflow.Apply(addon, descText, originalDescHeight: 157, fittedDescHeight: 30, screenHeight: 1080, explicitDescContainer: descGroup);
+
+        Assert.Equal(-127, delta);
+        Assert.Equal((ushort)193, root->Height);
+        Assert.Equal((ushort)61, header->Height);
+        Assert.Equal(146f, controlHints->Y);
+        Assert.Equal((ushort)153, frameComp->AtkResNode.Height);
+        Assert.Equal((ushort)153, innerNineGrid->Height);
+        Assert.Equal((ushort)153, collision->Height);
+        Assert.True((frameComp->AtkResNode.DrawFlags & 1u) != 0);
+        Assert.True((innerNineGrid->DrawFlags & 1u) != 0);
+        Assert.True((collision->DrawFlags & 1u) != 0);
+
+        reflow.Restore(addon, _ => true);
+        Assert.Equal((ushort)320, root->Height);
+        Assert.Equal((ushort)61, header->Height);
+        Assert.Equal(273f, controlHints->Y);
+        Assert.Equal((ushort)280, frameComp->AtkResNode.Height);
+        Assert.Equal((ushort)280, innerNineGrid->Height);
+        Assert.Equal((ushort)280, collision->Height);
+    }
+
     private static void LinkPrevSiblingsOnly(AtkResNode* parent, params AtkResNode*[] childrenFromHead)
     {
         if (childrenFromHead.Length == 0)

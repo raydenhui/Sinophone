@@ -827,9 +827,12 @@ served.
   installed raw archives (with OpenCC conversion and fallback variant support, and zero hardcoded
   item ids). On `ItemDetail`, `ItemNameHandler` targets only the typed
   `AddonItemDetail.DescriptionText` and `AddonItemDetail.DescriptionGroup` pointers—never touching
-  `ShopSellingPriceText` or plugin-appended nodes—and uses `TooltipVerticalReflow` to expand or
-  shrink `DescriptionGroup`, shift lower sibling groups and inner siblings (`CrafterNameText`),
-  adjust full-height background/frame nodes, and clamp `addon->Y` inside the screen.
+  `ShopSellingPriceText` or plugin-appended nodes. `ItemDescriptionSplicer` replaces only the
+  matched game description span inside `DescriptionText`, keeping game-appended lines (such as
+  `Crafting Material`) and third-party plugin suffixes intact. `TooltipVerticalReflow` expands or
+  shrinks `DescriptionGroup`, shifts lower sibling groups and inner siblings (`CrafterNameText`),
+  adjusts full-height background/frame nodes (including live frames shorter than `RootNode->Height`),
+  and clamps `addon->Y` inside the screen.
 - **Glamour Dresser tooltip (`MiragePrismPrismItemDetail`).** Because FFXIVClientStructs has no
   `AddonMiragePrismPrismItemDetail` struct, the handler never casts it to `AddonItemDetail*`; it
   reads `AgentMiragePrismPrismItemDetail.Instance()->ItemId` and dynamically matches visible text
