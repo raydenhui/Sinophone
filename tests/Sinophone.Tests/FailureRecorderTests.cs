@@ -314,15 +314,19 @@ public class FailureRecorderTests
         for (var w = 0; w < workers.Length; w++)
         {
             var workerId = w;
-            workers[w] = Task.Run(() =>
-            {
-                for (var i = 0; i < 20; i++)
+            workers[w] = Task.Factory.StartNew(
+                () =>
                 {
-                    var trace = recorder.Begin("talk", $"worker-{workerId}", $"line-{workerId}-{i}");
-                    trace?.Finish(FailureOutcome.Miss, "concurrent-test");
-                    recorder.Flush();
-                }
-            });
+                    for (var i = 0; i < 20; i++)
+                    {
+                        var trace = recorder.Begin("talk", $"worker-{workerId}", $"line-{workerId}-{i}");
+                        trace?.Finish(FailureOutcome.Miss, "concurrent-test");
+                        recorder.Flush();
+                    }
+                },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
         }
 
         // Wait briefly for concurrent flushes to overlap, then dispose while workers are active.
