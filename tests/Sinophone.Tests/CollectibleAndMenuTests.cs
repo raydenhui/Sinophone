@@ -1165,6 +1165,372 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         Assert.Equal("自動-鎖定目標", SeStringNodeText.DecodeSeStringPlainText(cfgUtf8.AsSpan(0, cfgUtf8.Length - 1)));
     }
 
+    [Fact]
+    public void CollectibleAndMenu_RefreshAddonCore_RestoreEnglishAndMarkDirtyWithoutSynchronousTranslation()
+    {
+        var surfaceLookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+
+        // 1. CollectibleHandler.RefreshAddonCore restores MinionNoteBook and marks dirty without translating.
+        var minionAddon = Alloc<AtkUnitBase>();
+        var minionRoot = Alloc<AtkResNode>();
+        minionRoot->Width = 420;
+        minionAddon->RootNode = minionRoot;
+        minionAddon->IsVisible = true;
+        var minionName = AllocTextNode("Wind-up Bahamut", width: 220, height: 22, parent: minionRoot);
+        minionRoot->ChildNode = (AtkResNode*)minionName;
+
+        Assert.True(CollectibleHandler.TranslateAddonCore(
+            swapper,
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            minionAddon,
+            surfaceLookup.Collectibles));
+        Assert.Equal("迷你巴哈姆特", ReadNodeText(minionName));
+        Assert.False(swapper.IsDirty(CollectibleTextPolicy.MinionNoteBookAddon));
+
+        Assert.False(CollectibleHandler.RefreshAddonCore(
+            swapper,
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            minionAddon,
+            enabled: true));
+        Assert.Equal("Wind-up Bahamut", ReadNodeText(minionName));
+        Assert.True(swapper.IsDirty(CollectibleTextPolicy.MinionNoteBookAddon));
+        Assert.False(swapper.HasEntries(CollectibleTextPolicy.MinionNoteBookAddon));
+
+        // 2. MenuChromeHandler.RefreshAddonCore restores ConfigSystem and marks dirty without translating.
+        var configAddon = Alloc<AtkUnitBase>();
+        var configRoot = Alloc<AtkResNode>();
+        configRoot->Width = 500;
+        configAddon->RootNode = configRoot;
+        configAddon->IsVisible = true;
+        var configLabel = AllocTextNode("Display Settings", width: 220, height: 22, parent: configRoot);
+        configRoot->ChildNode = (AtkResNode*)configLabel;
+        var exclusions = new MenuExclusionContext();
+
+        Assert.True(MenuChromeHandler.TranslateAddonCore(
+            swapper,
+            MenuChromeTextPolicy.ConfigSystemAddon,
+            configAddon,
+            surfaceLookup,
+            translateMenus: true,
+            translateCollectibles: false,
+            in exclusions));
+        Assert.Equal("顯示設定", ReadNodeText(configLabel));
+        Assert.False(swapper.IsDirty(MenuChromeTextPolicy.ConfigSystemAddon));
+
+        Assert.False(MenuChromeHandler.RefreshAddonCore(
+            swapper,
+            MenuChromeTextPolicy.ConfigSystemAddon,
+            configAddon,
+            enabled: true));
+        Assert.Equal("Display Settings", ReadNodeText(configLabel));
+        Assert.True(swapper.IsDirty(MenuChromeTextPolicy.ConfigSystemAddon));
+        Assert.False(swapper.HasEntries(MenuChromeTextPolicy.ConfigSystemAddon));
+    }
+
+    [Fact]
+    public void CollectibleHandler_SkipsEditableTextAndNumericInputSearchBoxes_InTranslateAndFingerprint()
+    {
+        var surfaceLookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 420;
+        addon->RootNode = root;
+        addon->IsVisible = true;
+
+        var displayName = AllocTextNode("Wind-up Bahamut", width: 220, height: 22, parent: root);
+        var searchInputText = AllocTextNode("Wind-up Bahamut", width: 180, height: 22, parent: null);
+        var numericInputText = AllocTextNode("Company Chocobo", width: 180, height: 22, parent: null);
+        var searchComp = AllocComponentNode(ComponentType.TextInput, [searchInputText]);
+        var numericComp = AllocComponentNode(ComponentType.NumericInput, [numericInputText]);
+
+        root->ChildNode = (AtkResNode*)displayName;
+        displayName->AtkResNode.NextSiblingNode = (AtkResNode*)searchComp;
+        searchComp->AtkResNode.NextSiblingNode = (AtkResNode*)numericComp;
+
+        Assert.True(CollectibleHandler.TranslateAddonCore(
+            swapper,
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            addon,
+            surfaceLookup.Collectibles));
+
+        Assert.Equal("迷你巴哈姆特", ReadNodeText(displayName));
+        Assert.Equal("Wind-up Bahamut", ReadNodeText(searchInputText));
+        Assert.Equal("Company Chocobo", ReadNodeText(numericInputText));
+
+        var fpBefore = swapper.ComputeVisibleTextFingerprint(
+            addon,
+            includeListRenderers: true,
+            skipEditableInputs: true);
+        WriteRawNodeText(searchInputText, DrawNodeSwapper.ToNullTerminatedUtf8("Chocobo"));
+        var fpAfter = swapper.ComputeVisibleTextFingerprint(
+            addon,
+            includeListRenderers: true,
+            skipEditableInputs: true);
+        Assert.Equal(fpBefore, fpAfter);
+    }
+
+    [Fact]
+    public void CollectibleAndMenuLookups_MatchIntraWordDashSoftHyphenWrapsAndOffFrameDetailOverrides()
+    {
+        var raw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Companion"] = new()
+            {
+                [10u] = [Encoding.UTF8.GetBytes("迷你巴哈姆特"), []],
+                [11u] = [Encoding.UTF8.GetBytes("發條人偶甲"), []],
+                [12u] = [Encoding.UTF8.GetBytes("發條人偶乙"), []],
+            },
+            ["CompanionTransient"] = new()
+            {
+                [10u] =
+                [
+                    Encoding.UTF8.GetBytes("以發條驅動的小型人偶。"),
+                    Encoding.UTF8.GetBytes("由加雷馬帝國機械化部隊打造。"),
+                    Encoding.UTF8.GetBytes("「完美無瑕。」——席德"),
+                    Encoding.UTF8.GetBytes("全自動突擊"),
+                    Encoding.UTF8.GetBytes("以高速衝向目標。"),
+                ],
+                [11u] = [Encoding.UTF8.GetBytes("甲的專屬說明。"), [], [], [], []],
+                [12u] = [Encoding.UTF8.GetBytes("乙的專屬說明。"), [], [], [], []],
+            },
+            ["Mount"] = new()
+            {
+                [20u] = [Encoding.UTF8.GetBytes("魔導裝甲"), []],
+            },
+            ["MountTransient"] = new()
+            {
+                [20u] =
+                [
+                    Encoding.UTF8.GetBytes("以魔導技術驅動的坐騎。"),
+                    Encoding.UTF8.GetBytes("經過全天候改造的強化機體。"),
+                    Encoding.UTF8.GetBytes("可靠的鋼鐵夥伴！"),
+                ],
+            },
+            ["Ornament"] = new() { [30u] = [Encoding.UTF8.GetBytes("優雅陽傘"), []] },
+            ["OrnamentTransient"] = new() { [30u] = [Encoding.UTF8.GetBytes("撐起一把精緻的手工陽傘。")] },
+            ["ConfigKey"] = new()
+            {
+                [1u] = [Encoding.UTF8.GetBytes("非戰鬥時自動收起武器"), Encoding.UTF8.GetBytes("即時反射品質")],
+            },
+            ["Addon"] = new()
+            {
+                [2u] = [Encoding.UTF8.GetBytes("反鋸齒與螢幕解析度設定")],
+            },
+        };
+
+        var collectibles = CollectibleLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishCompanions:
+            [
+                (10u, "Wind-up Bahamut", ""),
+                (11u, "Duplicate Doll", ""),
+                (12u, "Duplicate Doll", ""),
+            ],
+            englishCompanionTransients:
+            [
+                (
+                    10u,
+                    "A clockwork-driven miniature puppet.",
+                    "Forged by the Garlean mechanization division.",
+                    "Flawless—Cid",
+                    "Auto-Assault",
+                    "Charges the target at high-speed."
+                ),
+                (11u, "Shared description.", "", "", "", ""),
+                (12u, "Shared description.", "", "", "", ""),
+            ],
+            englishMounts: [(20u, "Magitek-Armored Walker", "")],
+            englishMountTransients:
+            [
+                (
+                    20u,
+                    "A magitek-powered steed.",
+                    "Refitted for all-weather mechanization.",
+                    "A trusty steel-clad partner!"
+                ),
+            ],
+            englishOrnaments: [(30u, "Hand-Crafted Parasol", "")],
+            englishOrnamentTransients: [(30u, "Hold an elegant hand-crafted parasol.")]);
+
+        // Intra-word dash wraps preserve '-'/'—' without inserting a space.
+        Assert.True(collectibles.TryResolveCompanionByEnglish("Wind-\rup Bahamut", out var cnMinion));
+        Assert.Equal("迷你巴哈姆特", cnMinion);
+        Assert.True(collectibles.TryResolveMinionTextByEnglish("A clockwork-\rdriven miniature puppet.", out var cnDesc));
+        Assert.Equal("以發條驅動的小型人偶。", cnDesc);
+        Assert.True(collectibles.TryResolveMinionTextByEnglish("Flawless—\rCid", out var cnQuote));
+        Assert.Equal("「完美無瑕。」——席德", cnQuote);
+        Assert.True(collectibles.TryResolveCollectibleTextByEnglish("Refitted for all-\rweather mechanization.", out var cnDashMount));
+        Assert.Equal("經過全天候改造的強化機體。", cnDashMount);
+
+        // Soft-hyphen wraps (-\r / -\n) retry without the soft-hyphen dash.
+        Assert.True(collectibles.TryResolveMinionTextByEnglish("Forged by the Garlean mecha-\rnization division.", out var cnSoftMinion));
+        Assert.Equal("由加雷馬帝國機械化部隊打造。", cnSoftMinion);
+        Assert.True(collectibles.TryResolveCollectibleTextByEnglish("Refitted for all-weather mecha-\rnization.", out var cnSoftMount));
+        Assert.Equal("經過全天候改造的強化機體。", cnSoftMount);
+        Assert.True(collectibles.TryResolveOrnamentByEnglish("Hand-\rCrafted Parasol", out var cnOrn));
+        Assert.Equal("優雅陽傘", cnOrn);
+        Assert.True(collectibles.TryResolveCollectibleTextByEnglish("Hold an ele-\rgant hand-crafted parasol.", out var cnOrnDesc));
+        Assert.Equal("撐起一把精緻的手工陽傘。", cnOrnDesc);
+
+        // Off-frame English transient details populate _selectedOverrides without IDataManager.
+        Assert.True(collectibles.TryResolveCompanionDetailById(10u, out var compDetail));
+        Assert.Equal("A clockwork-driven miniature puppet.", compDetail.EnglishDescription);
+        Assert.Equal("Forged by the Garlean mechanization division.", compDetail.EnglishDescriptionEnhanced);
+        Assert.Equal("Flawless—Cid", compDetail.EnglishTooltip);
+        Assert.Equal("Auto-Assault", compDetail.EnglishSpecialActionName);
+        Assert.Equal("Charges the target at high-speed.", compDetail.EnglishSpecialActionDescription);
+
+        Assert.True(collectibles.TryResolveMountDetailById(20u, out var mountDetail));
+        Assert.Equal("A magitek-powered steed.", mountDetail.EnglishDescription);
+        Assert.Equal("Refitted for all-weather mechanization.", mountDetail.EnglishDescriptionEnhanced);
+        Assert.Equal("A trusty steel-clad partner!", mountDetail.EnglishTooltip);
+
+        // Selected override disambiguates duplicate ID 12 over ID 11 AND resolves soft-hyphen wraps.
+        var minionOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        CollectibleHandler.PopulateSelectedOverridesForSelection(
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            12u,
+            collectibles,
+            minionOverrides);
+        Assert.True(CollectibleTextPolicy.TryTranslatePlainText(
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            "Shared descrip-\rtion.",
+            collectibles,
+            minionOverrides,
+            out var overrideCn,
+            out _));
+        Assert.Equal("乙的專屬說明。", overrideCn);
+
+        var mountOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        CollectibleHandler.PopulateSelectedOverridesForSelection(
+            CollectibleTextPolicy.MountNoteBookAddon,
+            20u,
+            collectibles,
+            mountOverrides);
+        Assert.True(CollectibleTextPolicy.TryTranslatePlainText(
+            CollectibleTextPolicy.MountNoteBookAddon,
+            "Refitted for all-weather mecha-\rnization.",
+            collectibles,
+            mountOverrides,
+            out var mountOverrideCn,
+            out _));
+        Assert.Equal("經過全天候改造的強化機體。", mountOverrideCn);
+
+        // MenuLookup preserves intra-word dashes and retries soft-hyphen wraps.
+        var menus = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishAddons: [(2u, "Anti-aliasing and Screen Resolution Settings", false)],
+            englishConfigKeys: [(1u, "Auto-sheathe weapon when not in battle", "Real-time Reflections")]);
+
+        Assert.True(menus.TryResolveMenuLabel("Auto-\rsheathe weapon when not in battle", out var cfg1));
+        Assert.Equal("非戰鬥時自動收起武器", cfg1);
+        Assert.True(menus.TryResolveMenuLabel("Real-\rtime Reflections", out var cfg2));
+        Assert.Equal("即時反射品質", cfg2);
+        Assert.True(menus.TryResolveMenuLabel("Anti-\raliasing and Screen Resolution Settings", out var addonDash));
+        Assert.Equal("反鋸齒與螢幕解析度設定", addonDash);
+        Assert.True(menus.TryResolveMenuLabel("Anti-aliasing and Screen Reso-\rlution Settings", out var addonSoft));
+        Assert.Equal("反鋸齒與螢幕解析度設定", addonSoft);
+    }
+
+    [Fact]
+    public void TitleLookupAndHandlers_ResolveGenderNeutralEnglishTitlesByPlayerSex()
+    {
+        var raw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Title"] = new()
+            {
+                [51u] = [Encoding.UTF8.GetBytes("拾荒男爵"), Encoding.UTF8.GetBytes("拾荒女爵")],
+                [60u] = [Encoding.UTF8.GetBytes("捕魚之王"), Encoding.UTF8.GetBytes("捕魚女王")],
+            },
+        };
+
+        var collectibles = CollectibleLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishTitles:
+            [
+                (51u, "Lord of the Fetch", "Lady of the Fetch"),
+                (60u, "Master Fisher", "Master Fisher"),
+            ]);
+
+        // Gender-neutral English title resolves masculine vs feminine Chinese based on isFemale.
+        Assert.True(collectibles.TryResolveTitleByEnglish("Master Fisher", out var maleTitle, isFemale: false));
+        Assert.Equal("捕魚之王", maleTitle);
+        Assert.True(collectibles.TryResolveTitleByEnglish("Master Fisher", out var femaleTitle, isFemale: true));
+        Assert.Equal("捕魚女王", femaleTitle);
+
+        // Distinct English masculine/feminine titles still resolve regardless of flag.
+        Assert.True(collectibles.TryResolveTitleByEnglish("Lady of the Fetch", out var distinctFem, isFemale: false));
+        Assert.Equal("拾荒女爵", distinctFem);
+        Assert.True(collectibles.TryResolveTitleByEnglish("Lord of the Fetch", out var distinctMasc, isFemale: true));
+        Assert.Equal("拾荒男爵", distinctMasc);
+
+        // CollectibleHandler on TitleList reflects player sex with brackets preserved.
+        var swapper = CreateSwapper();
+        var titleAddon = Alloc<AtkUnitBase>();
+        var titleRoot = Alloc<AtkResNode>();
+        titleRoot->Width = 360;
+        titleAddon->RootNode = titleRoot;
+        titleAddon->IsVisible = true;
+        var titleNode = AllocTextNode("«Master Fisher»", width: 220, height: 22, parent: titleRoot);
+        titleRoot->ChildNode = (AtkResNode*)titleNode;
+
+        Assert.True(CollectibleHandler.TranslateAddonCore(
+            swapper,
+            CollectibleTextPolicy.TitleListAddon,
+            titleAddon,
+            collectibles,
+            isFemale: false));
+        Assert.Equal("«捕魚之王»", ReadNodeText(titleNode));
+
+        swapper.ClearAddon(CollectibleTextPolicy.TitleListAddon, titleAddon);
+        Assert.True(CollectibleHandler.TranslateAddonCore(
+            swapper,
+            CollectibleTextPolicy.TitleListAddon,
+            titleAddon,
+            collectibles,
+            isFemale: true));
+        Assert.Equal("«捕魚女王»", ReadNodeText(titleNode));
+
+        // MenuChromeHandler on Character reflects player sex for titles too.
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [],
+            [],
+            [],
+            [],
+            [],
+            extras: new NativeSurfaceExtraSheets(CollectibleLookup: collectibles));
+        var charAddon = Alloc<AtkUnitBase>();
+        var charRoot = Alloc<AtkResNode>();
+        charRoot->Width = 420;
+        charAddon->RootNode = charRoot;
+        charAddon->IsVisible = true;
+        var charTitleNode = AllocTextNode("«Master Fisher»", width: 220, height: 22, parent: charRoot);
+        charRoot->ChildNode = (AtkResNode*)charTitleNode;
+        var exclusions = new MenuExclusionContext();
+
+        Assert.True(MenuChromeHandler.TranslateAddonCore(
+            swapper,
+            MenuChromeTextPolicy.CharacterAddon,
+            charAddon,
+            surfaceLookup,
+            translateMenus: false,
+            translateCollectibles: true,
+            in exclusions,
+            isFemale: true));
+        Assert.Equal("«捕魚女王»", ReadNodeText(charTitleNode));
+    }
+
     private static NativeSurfaceLookup CreateSampleSurfaceLookup()
     {
         var raw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)

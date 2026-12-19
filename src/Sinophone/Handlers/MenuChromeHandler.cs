@@ -1,3 +1,4 @@
+using Dalamud.Game.Player;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Sinophone.Display;
 using Sinophone.NativeUi;
@@ -43,6 +44,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
     private readonly Configuration _configuration;
     private readonly Func<NativeSurfaceLookup?> _getLookup;
     private readonly Func<MenuExclusionContext> _getExclusions;
+    private readonly Func<bool> _isLocalPlayerFemale;
     private readonly PluginLog _log;
     private readonly DrawNodeSwapper _swapper = new();
     private readonly List<nint> _walkNodesScratch = [];
@@ -61,13 +63,15 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         Configuration configuration,
         Func<NativeSurfaceLookup?> getLookup,
         Func<MenuExclusionContext> getExclusions,
-        IPluginLog log)
+        IPluginLog log,
+        Func<bool>? isLocalPlayerFemale = null)
     {
         _gameGui = gameGui;
         _addonLifecycle = addonLifecycle;
         _configuration = configuration;
         _getLookup = getLookup;
         _getExclusions = getExclusions;
+        _isLocalPlayerFemale = isLocalPlayerFemale ?? DefaultIsLocalPlayerFemale;
         _log = new PluginLog(log, configuration, LogCategory.Plugin);
         _onAddonEvent = OnAddonEvent;
 
@@ -101,15 +105,31 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             foreach (var addonName in AddonNames)
             {
                 var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
-                _swapper.ClearAddon(addonName, liveAddon);
-                if (liveAddon is not null
-                    && liveAddon->IsVisible
-                    && MenuChromeTextPolicy.IsAddonEnabled(_configuration, addonName))
-                {
-                    TranslateAddon(addonName, liveAddon);
-                }
+                RefreshAddonCore(
+                    _swapper,
+                    addonName,
+                    liveAddon,
+                    MenuChromeTextPolicy.IsAddonEnabled(_configuration, addonName));
             }
         });
+    }
+
+    /// <summary>
+    /// Refreshes a single menu chrome addon without translating synchronously inside
+    /// <c>UiBuilder.Draw</c> / <c>OnTick</c>: clears tracked swaps and marks enabled addons dirty
+    /// so the next <c>PreDraw</c> translates without hitching.
+    /// </summary>
+    internal static bool RefreshAddonCore(
+        DrawNodeSwapper swapper,
+        string addonName,
+        AtkUnitBase* liveAddon,
+        bool enabled)
+    {
+        swapper.ClearAddon(addonName, liveAddon);
+        if (enabled)
+            swapper.MarkDirty(addonName);
+
+        return false;
     }
 
     public void RestoreAll()
@@ -180,7 +200,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
 
         if (string.Equals(addonName, MenuChromeTextPolicy.CharacterAddon, StringComparison.Ordinal))
         {
-            var sig = ComputeCharacterSignature((AddonCharacter*)liveAddon);
+            var sig = ComputeCharacterSignature((AddonCharacter*)liveAddon, _isLocalPlayerFemale());
             if (sig != _characterSignature)
             {
                 _characterSignature = sig;
@@ -227,9 +247,10 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         var translateMenus = MenuChromeTextPolicy.IsMenusInGameText(_configuration);
         var translateCollectibles = MenuChromeTextPolicy.IsCollectibleNamesInGameText(_configuration);
         var exclusions = _getExclusions();
+        var isFemale = _isLocalPlayerFemale();
 
         if (string.Equals(addonName, MenuChromeTextPolicy.CharacterAddon, StringComparison.Ordinal))
-            _characterSignature = ComputeCharacterSignature((AddonCharacter*)addon);
+            _characterSignature = ComputeCharacterSignature((AddonCharacter*)addon, isFemale);
 
         TranslateAddonCore(
             _swapper,
@@ -241,7 +262,8 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             in exclusions,
             _walkNodesScratch,
             _walkLiveScratch,
-            _walkVisitedScratch);
+            _walkVisitedScratch,
+            isFemale);
 
         var idx = IndexOfAddon(addonName);
         if (idx >= 0)
@@ -269,7 +291,8 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         in MenuExclusionContext exclusions,
         List<nint>? nodesScratch = null,
         HashSet<nint>? liveSetScratch = null,
-        HashSet<nint>? visitedResScratch = null)
+        HashSet<nint>? visitedResScratch = null,
+        bool isFemale = false)
     {
         if (addon is null || !MenuChromeTextPolicy.IsAllowedAddon(addonName))
             return false;
@@ -320,7 +343,8 @@ public sealed unsafe class MenuChromeHandler : IDisposable
                     out var translatedBytes,
                     out var isMultiLine,
                     nodeIsMultiLine: nodeHasMultiLine,
-                    fitPlainText: fitPlainText))
+                    fitPlainText: fitPlainText,
+                    isFemale: isFemale))
             {
                 continue;
             }
@@ -504,7 +528,10 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         return type is ComponentType.TextInput or ComponentType.NumericInput;
     }
 
-    private static ulong ComputeCharacterSignature(AddonCharacter* addon)
+    private static bool DefaultIsLocalPlayerFemale()
+        => Plugin.PlayerState is { IsLoaded: true, Sex: Sex.Female };
+
+    private static ulong ComputeCharacterSignature(AddonCharacter* addon, bool isFemale)
     {
         var hash = FnvOffsetBasis;
         if (addon is null)
@@ -513,6 +540,8 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         hash ^= unchecked((uint)addon->TabIndex);
         hash *= FnvPrime;
         hash ^= unchecked((uint)addon->TabCount);
+        hash *= FnvPrime;
+        hash ^= isFemale ? 1u : 0u;
         hash *= FnvPrime;
         return hash;
     }

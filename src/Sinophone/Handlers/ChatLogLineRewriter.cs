@@ -15,11 +15,23 @@ internal static class ChatLogLineRewriter
 {
     internal delegate bool TryTranslateLineDelegate(string englishBody, out string chineseBody);
 
+    private const int MaxWrappedLineSpan = 6;
+
     private readonly record struct LineToken(
         bool IsMacro,
         MacroCode MacroCode,
         int Start,
         int Length);
+
+    private readonly record struct ParsedLine(
+        int LineStart,
+        int LineEnd,
+        int SepStart,
+        int SepLength,
+        int TokenStart,
+        int TokenCount,
+        bool HasLink,
+        bool HasUnsupportedMacro);
 
     /// <summary>
     /// Rewrites matched English lines inside a raw <c>ChatText->NodeText</c> byte buffer.
@@ -41,12 +53,12 @@ internal static class ChatLogLineRewriter
         if (hasMacros && !NativeSeString.TryValidate(span, out _))
             return false;
 
-        var tokens = new List<LineToken>();
-        var output = new List<byte>(span.Length + 64);
-        var anyChanged = false;
+        var allTokens = new List<LineToken>();
+        var lines = new List<ParsedLine>();
 
         var pos = 0;
         var lineStart = 0;
+        var tokenStart = 0;
         var lineHasLink = false;
         var lineHasUnsupportedMacro = false;
 
@@ -63,7 +75,8 @@ internal static class ChatLogLineRewriter
                     var code = payload.MacroCode;
                     if (code == MacroCode.NewLine)
                     {
-                        FlushLine(span, tokens, tryTranslate, output, lineStart, pos, pos, payloadLen, lineHasLink, lineHasUnsupportedMacro, hasMacros, ref anyChanged);
+                        RecordLine(lines, lineStart, pos, pos, payloadLen, tokenStart, allTokens.Count, lineHasLink, lineHasUnsupportedMacro);
+                        tokenStart = allTokens.Count;
                         lineHasLink = false;
                         lineHasUnsupportedMacro = false;
                         pos += payloadLen;
@@ -76,7 +89,7 @@ internal static class ChatLogLineRewriter
                     else if (!IsPreservableDisplayMacro(code))
                         lineHasUnsupportedMacro = true;
 
-                    tokens.Add(new LineToken(true, code, pos, payloadLen));
+                    allTokens.Add(new LineToken(true, code, pos, payloadLen));
                     pos += payloadLen;
                 }
                 else
@@ -85,14 +98,12 @@ internal static class ChatLogLineRewriter
                         span,
                         pos,
                         payloadLen,
-                        tokens,
-                        tryTranslate,
-                        output,
-                        hasMacros,
+                        allTokens,
+                        lines,
                         ref lineStart,
+                        ref tokenStart,
                         ref lineHasLink,
-                        ref lineHasUnsupportedMacro,
-                        ref anyChanged);
+                        ref lineHasUnsupportedMacro);
                     pos += payloadLen;
                 }
             }
@@ -103,19 +114,73 @@ internal static class ChatLogLineRewriter
                 span,
                 0,
                 span.Length,
-                tokens,
-                tryTranslate,
-                output,
-                hasMacros,
+                allTokens,
+                lines,
                 ref lineStart,
+                ref tokenStart,
                 ref lineHasLink,
-                ref lineHasUnsupportedMacro,
-                ref anyChanged);
+                ref lineHasUnsupportedMacro);
             pos = span.Length;
         }
 
-        if (lineStart < pos || tokens.Count > 0)
-            FlushLine(span, tokens, tryTranslate, output, lineStart, pos, pos, 0, lineHasLink, lineHasUnsupportedMacro, hasMacros, ref anyChanged);
+        if (lineStart < pos || allTokens.Count > tokenStart)
+            RecordLine(lines, lineStart, pos, pos, 0, tokenStart, allTokens.Count, lineHasLink, lineHasUnsupportedMacro);
+
+        var output = new List<byte>(span.Length + 64);
+        var anyChanged = false;
+        var i = 0;
+        while (i < lines.Count)
+        {
+            var line = lines[i];
+            if (!line.HasLink
+                && !line.HasUnsupportedMacro
+                && line.TokenCount > 0)
+            {
+                if (TryRewriteLineSpan(span, allTokens, lines, i, 1, tryTranslate, hasMacros, output))
+                {
+                    if (line.SepLength > 0)
+                        AppendSpan(output, span[line.SepStart..(line.SepStart + line.SepLength)]);
+                    anyChanged = true;
+                    i++;
+                    continue;
+                }
+
+                // Try joining consecutive continuation segments for wrapped chat lines (WordWrap
+                // \r breaks) and multi-line Story entries (\n breaks) without crossing Links or
+                // timestamp-prefixed new chat entries.
+                var maxSpan = Math.Min(MaxWrappedLineSpan, lines.Count - i);
+                var matchedSpan = false;
+                for (var spanLen = 2; spanLen <= maxSpan; spanLen++)
+                {
+                    var nextLine = lines[i + spanLen - 1];
+                    if (nextLine.HasLink
+                        || nextLine.HasUnsupportedMacro
+                        || nextLine.TokenCount == 0
+                        || LineStartsWithTimestamp(span, allTokens, nextLine))
+                    {
+                        break;
+                    }
+
+                    if (TryRewriteLineSpan(span, allTokens, lines, i, spanLen, tryTranslate, hasMacros, output))
+                    {
+                        if (nextLine.SepLength > 0)
+                            AppendSpan(output, span[nextLine.SepStart..(nextLine.SepStart + nextLine.SepLength)]);
+                        anyChanged = true;
+                        i += spanLen;
+                        matchedSpan = true;
+                        break;
+                    }
+                }
+
+                if (matchedSpan)
+                    continue;
+            }
+
+            AppendSpan(output, span[line.LineStart..line.LineEnd]);
+            if (line.SepLength > 0)
+                AppendSpan(output, span[line.SepStart..(line.SepStart + line.SepLength)]);
+            i++;
+        }
 
         if (!anyChanged)
             return false;
@@ -125,51 +190,38 @@ internal static class ChatLogLineRewriter
         return true;
     }
 
-    private static void FlushLine(
-        ReadOnlySpan<byte> span,
-        List<LineToken> tokens,
-        TryTranslateLineDelegate tryTranslate,
-        List<byte> output,
+    private static void RecordLine(
+        List<ParsedLine> lines,
         int lineStart,
         int lineEnd,
         int sepStart,
         int sepLength,
-        bool lineHasLink,
-        bool lineHasUnsupportedMacro,
-        bool encodeSeNewLines,
-        ref bool anyChanged)
+        int tokenStart,
+        int tokenEnd,
+        bool hasLink,
+        bool hasUnsupportedMacro)
     {
-        var lineSlice = span[lineStart..lineEnd];
-        if (!lineHasLink
-            && !lineHasUnsupportedMacro
-            && tokens.Count > 0
-            && TryRewriteSingleLine(span, tokens, tryTranslate, encodeSeNewLines, output))
-        {
-            anyChanged = true;
-        }
-        else
-        {
-            AppendSpan(output, lineSlice);
-        }
-
-        if (sepLength > 0)
-            AppendSpan(output, span[sepStart..(sepStart + sepLength)]);
-
-        tokens.Clear();
+        lines.Add(new ParsedLine(
+            lineStart,
+            lineEnd,
+            sepStart,
+            sepLength,
+            tokenStart,
+            tokenEnd - tokenStart,
+            hasLink,
+            hasUnsupportedMacro));
     }
 
     private static void SplitTextSegmentIntoLines(
         ReadOnlySpan<byte> span,
         int segmentStart,
         int segmentLength,
-        List<LineToken> tokens,
-        TryTranslateLineDelegate tryTranslate,
-        List<byte> output,
-        bool encodeSeNewLines,
+        List<LineToken> allTokens,
+        List<ParsedLine> lines,
         ref int lineStart,
+        ref int tokenStart,
         ref bool lineHasLink,
-        ref bool lineHasUnsupportedMacro,
-        ref bool anyChanged)
+        ref bool lineHasUnsupportedMacro)
     {
         var end = segmentStart + segmentLength;
         var chunkStart = segmentStart;
@@ -181,10 +233,11 @@ internal static class ChatLogLineRewriter
                 continue;
 
             if (i > chunkStart)
-                tokens.Add(new LineToken(false, default, chunkStart, i - chunkStart));
+                allTokens.Add(new LineToken(false, default, chunkStart, i - chunkStart));
 
             var sepLen = (b == (byte)'\r' && i + 1 < end && span[i + 1] == (byte)'\n') ? 2 : 1;
-            FlushLine(span, tokens, tryTranslate, output, lineStart, i, i, sepLen, lineHasLink, lineHasUnsupportedMacro, encodeSeNewLines, ref anyChanged);
+            RecordLine(lines, lineStart, i, i, sepLen, tokenStart, allTokens.Count, lineHasLink, lineHasUnsupportedMacro);
+            tokenStart = allTokens.Count;
             lineHasLink = false;
             lineHasUnsupportedMacro = false;
 
@@ -194,41 +247,132 @@ internal static class ChatLogLineRewriter
         }
 
         if (end > chunkStart)
-            tokens.Add(new LineToken(false, default, chunkStart, end - chunkStart));
+            allTokens.Add(new LineToken(false, default, chunkStart, end - chunkStart));
     }
 
-    private static bool TryRewriteSingleLine(
+    private static bool LineStartsWithTimestamp(
         ReadOnlySpan<byte> span,
-        List<LineToken> tokens,
+        List<LineToken> allTokens,
+        ParsedLine line)
+    {
+        var sb = new StringBuilder(20);
+        var tokenEnd = line.TokenStart + line.TokenCount;
+        for (var i = line.TokenStart; i < tokenEnd && sb.Length < 20; i++)
+        {
+            var token = allTokens[i];
+            if (!token.IsMacro)
+            {
+                var str = Encoding.UTF8.GetString(span[token.Start..(token.Start + token.Length)]);
+                sb.Append(str.Contains('\u00A0') ? str.Replace('\u00A0', ' ') : str);
+            }
+            else if (token.MacroCode == MacroCode.Hyphen)
+            {
+                sb.Append('-');
+            }
+            else if (token.MacroCode == MacroCode.NonBreakingSpace)
+            {
+                sb.Append(' ');
+            }
+        }
+
+        return sb.Length > 0
+               && sb[0] == '['
+               && ChatLogTextPolicy.SplitTimestampPrefix(sb.ToString(), out _, out _);
+    }
+
+    private static bool TryRewriteLineSpan(
+        ReadOnlySpan<byte> span,
+        List<LineToken> allTokens,
+        List<ParsedLine> lines,
+        int startLineIndex,
+        int lineCount,
         TryTranslateLineDelegate tryTranslate,
         bool encodeSeNewLines,
         List<byte> output)
     {
+        var totalTokens = 0;
+        for (var s = 0; s < lineCount; s++)
+            totalTokens += lines[startLineIndex + s].TokenCount;
+
+        if (totalTokens == 0)
+            return false;
+
+        var combinedTokens = new List<LineToken>(totalTokens);
         var fullTextBuilder = new StringBuilder();
-        var tokenTextStarts = new int[tokens.Count];
-        var tokenTextEnds = new int[tokens.Count];
-        var tokenStrings = new string?[tokens.Count];
+        StringBuilder? newLineTextBuilder = lineCount > 1 ? new StringBuilder() : null;
+        StringBuilder? softHyphenTextBuilder = lineCount > 1 ? new StringBuilder() : null;
+        var hasSoftHyphenBreak = false;
 
-        for (var i = 0; i < tokens.Count; i++)
+        var tokenTextStarts = new int[totalTokens];
+        var tokenTextEnds = new int[totalTokens];
+        var tokenStrings = new string?[totalTokens];
+        var tokenIdx = 0;
+
+        for (var s = 0; s < lineCount; s++)
         {
-            var token = tokens[i];
-            tokenTextStarts[i] = fullTextBuilder.Length;
-            if (!token.IsMacro)
+            var seg = lines[startLineIndex + s];
+            var segEnd = seg.TokenStart + seg.TokenCount;
+
+            if (s > 0)
             {
-                var str = Encoding.UTF8.GetString(span[token.Start..(token.Start + token.Length)]);
-                tokenStrings[i] = str;
-                fullTextBuilder.Append(str.Contains('\u00A0') ? str.Replace('\u00A0', ' ') : str);
-            }
-            else if (token.MacroCode == MacroCode.Hyphen)
-            {
-                fullTextBuilder.Append('-');
-            }
-            else if (token.MacroCode == MacroCode.NonBreakingSpace)
-            {
-                fullTextBuilder.Append(' ');
+                newLineTextBuilder!.Append('\n');
+
+                var nextStartsWithWs = SegmentStartsWithWhitespace(span, allTokens, seg);
+                if (fullTextBuilder.Length > 0
+                    && !char.IsWhiteSpace(fullTextBuilder[^1])
+                    && !EndsWithIntraWordDash(fullTextBuilder)
+                    && !nextStartsWithWs)
+                {
+                    fullTextBuilder.Append(' ');
+                }
+
+                if (softHyphenTextBuilder!.Length >= 2
+                    && softHyphenTextBuilder[^1] == '-'
+                    && !char.IsWhiteSpace(softHyphenTextBuilder[^2]))
+                {
+                    softHyphenTextBuilder.Length--;
+                    hasSoftHyphenBreak = true;
+                }
+                else if (softHyphenTextBuilder.Length > 0
+                         && !char.IsWhiteSpace(softHyphenTextBuilder[^1])
+                         && !EndsWithIntraWordDash(softHyphenTextBuilder)
+                         && !nextStartsWithWs)
+                {
+                    softHyphenTextBuilder.Append(' ');
+                }
             }
 
-            tokenTextEnds[i] = fullTextBuilder.Length;
+            for (var k = seg.TokenStart; k < segEnd; k++)
+            {
+                var token = allTokens[k];
+                combinedTokens.Add(token);
+                tokenTextStarts[tokenIdx] = fullTextBuilder.Length;
+
+                if (!token.IsMacro)
+                {
+                    var str = Encoding.UTF8.GetString(span[token.Start..(token.Start + token.Length)]);
+                    tokenStrings[tokenIdx] = str;
+                    var clean = str.Contains('\u00A0') ? str.Replace('\u00A0', ' ') : str;
+                    fullTextBuilder.Append(clean);
+                    newLineTextBuilder?.Append(clean);
+                    softHyphenTextBuilder?.Append(clean);
+                }
+                else if (token.MacroCode == MacroCode.Hyphen)
+                {
+                    fullTextBuilder.Append('-');
+                    newLineTextBuilder?.Append('-');
+                    softHyphenTextBuilder?.Append('-');
+                }
+                else if (token.MacroCode == MacroCode.NonBreakingSpace)
+                {
+                    fullTextBuilder.Append(' ');
+                    newLineTextBuilder?.Append(' ');
+                    softHyphenTextBuilder?.Append(' ');
+                }
+
+                tokenTextEnds[tokenIdx] = fullTextBuilder.Length;
+                tokenIdx++;
+            }
         }
 
         if (fullTextBuilder.Length == 0)
@@ -254,9 +398,38 @@ internal static class ChatLogLineRewriter
             return false;
 
         var trimmedBody = bodyAfterTimestamp[leadWs..trailEnd];
-        if (!tryTranslate(trimmedBody, out var chineseBody)
+        var matchedBody = trimmedBody;
+        var translated = tryTranslate(trimmedBody, out var chineseBody);
+
+        if (!translated && lineCount > 1 && hasSoftHyphenBreak)
+        {
+            var softFull = softHyphenTextBuilder!.ToString();
+            var softBody = ExtractTrimmedBody(softFull, timestampPrefix.Length);
+            if (softBody.Length > 0
+                && !string.Equals(softBody, trimmedBody, StringComparison.Ordinal)
+                && tryTranslate(softBody, out chineseBody))
+            {
+                matchedBody = softBody;
+                translated = true;
+            }
+        }
+
+        if (!translated && lineCount > 1)
+        {
+            var nlFull = newLineTextBuilder!.ToString();
+            var nlBody = ExtractTrimmedBody(nlFull, timestampPrefix.Length);
+            if (nlBody.Length > 0
+                && !string.Equals(nlBody, trimmedBody, StringComparison.Ordinal)
+                && tryTranslate(nlBody, out chineseBody))
+            {
+                matchedBody = nlBody;
+                translated = true;
+            }
+        }
+
+        if (!translated
             || string.IsNullOrWhiteSpace(chineseBody)
-            || string.Equals(chineseBody, trimmedBody, StringComparison.Ordinal))
+            || string.Equals(chineseBody, matchedBody, StringComparison.Ordinal))
         {
             return false;
         }
@@ -267,14 +440,14 @@ internal static class ChatLogLineRewriter
         // Safety check: if any formatting macro lies strictly inside the replaced body range,
         // only drop interior macros when their codes appear in balanced pairs; otherwise fail open
         // so outer color/glow state can never become unbalanced.
-        if (!AreInteriorMacrosBalanced(tokens, tokenTextStarts, replaceStart, replaceEnd))
+        if (!AreInteriorMacrosBalanced(combinedTokens, tokenTextStarts, replaceStart, replaceEnd))
             return false;
 
         var insertedChinese = false;
 
-        for (var i = 0; i < tokens.Count; i++)
+        for (var i = 0; i < combinedTokens.Count; i++)
         {
-            var token = tokens[i];
+            var token = combinedTokens[i];
             var tStart = tokenTextStarts[i];
             var tEnd = tokenTextEnds[i];
 
@@ -331,6 +504,44 @@ internal static class ChatLogLineRewriter
 
         return insertedChinese;
     }
+
+    private static string ExtractTrimmedBody(string fullLine, int timestampPrefixLength)
+        => timestampPrefixLength < fullLine.Length
+            ? fullLine[timestampPrefixLength..].Trim()
+            : string.Empty;
+
+    private static bool SegmentStartsWithWhitespace(
+        ReadOnlySpan<byte> span,
+        List<LineToken> allTokens,
+        ParsedLine line)
+    {
+        var tokenEnd = line.TokenStart + line.TokenCount;
+        for (var i = line.TokenStart; i < tokenEnd; i++)
+        {
+            var token = allTokens[i];
+            if (!token.IsMacro)
+            {
+                var str = Encoding.UTF8.GetString(span[token.Start..(token.Start + token.Length)]);
+                if (str.Length > 0)
+                    return char.IsWhiteSpace(str[0]) || str[0] == '\u00A0';
+            }
+            else if (token.MacroCode == MacroCode.NonBreakingSpace)
+            {
+                return true;
+            }
+            else if (token.MacroCode == MacroCode.Hyphen)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool EndsWithIntraWordDash(StringBuilder sb)
+        => sb.Length >= 2
+           && sb[^1] is '-' or '─' or '—' or '–'
+           && !char.IsWhiteSpace(sb[^2]);
 
     private static bool AreInteriorMacrosBalanced(
         List<LineToken> tokens,

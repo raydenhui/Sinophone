@@ -130,23 +130,38 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
 
         HookGuard.Run(_log, "ChatLog native refresh", () =>
         {
-            RestoreAllLivePanels();
             if (clearCache)
                 _cache.Clear();
 
-            if (!ChatLogTextPolicy.IsChatLogInGameText(_configuration))
-                return;
-
-            var lookup = _getLookup()?.ChatLog;
+            var enabled = ChatLogTextPolicy.IsChatLogInGameText(_configuration);
             foreach (var addonName in ChatLogTextPolicy.PanelAddonNames)
             {
+                if (!enabled && !_panelStates.ContainsKey(addonName))
+                    continue;
+
                 var panel = GetPanel(addonName);
                 var state = GetOrAddState(addonName);
-                state.ResetObservation();
-                if (panel is not null && panel->AtkUnitBase.IsVisible)
-                    ProcessPanelPreDrawCore(panel, state, _configuration, _cache, lookup, DefaultSetText);
+                RefreshPanelCore(panel, state, enabled, DefaultSetText);
             }
         });
+    }
+
+    /// <summary>
+    /// Refreshes a single chat panel without rewriting synchronously inside <c>UiBuilder.Draw</c>
+    /// / <c>OnTick</c>: restores any swapped bytes back to English and resets observation so the
+    /// next <c>PreDraw</c> re-evaluates visible panels cleanly.
+    /// </summary>
+    internal static bool RefreshPanelCore(
+        AddonChatLogPanel* panel,
+        ChatLogPanelBufferState state,
+        bool enabled,
+        SetChatTextDelegate? setText = null)
+    {
+        var restored = RestorePanelCore(panel, state, setText);
+        if (enabled)
+            state.ResetObservation();
+
+        return restored;
     }
 
     public void RestoreAll()
@@ -200,7 +215,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         if (_cache.TryConsumePendingLogMessage(
                 rendered,
                 now,
-                (id, en) => chatLookup.TryResolveLogMessage(id, en, out var cn) ? cn : null,
+                (id, en) => chatLookup.TryResolveByLogMessageId(id, en, out var cn) ? cn : null,
                 out var translated))
         {
             _cache.Record(rendered, translated);
@@ -386,13 +401,17 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         {
             writeText(chatText, rewrittenNullTerminated);
 
-            var writtenSpan = rewrittenNullTerminated.AsSpan(0, rewrittenNullTerminated.Length - 1);
-            var writtenHash = ComputeFnv1a(writtenSpan);
+            // Re-read the live post-SetText buffer because WordWrap on AddonChatLogPanel.ChatText
+            // rewrites \n / MacroCode.NewLine to \r and inserts \r at wrap boundaries in place.
+            var postSpan = chatText->NodeText.StringPtr.HasValue && chatText->NodeText.BufUsed > 1
+                ? chatText->NodeText.AsSpan()
+                : rewrittenNullTerminated.AsSpan(0, rewrittenNullTerminated.Length - 1);
+            var writtenHash = ComputeFnv1a(postSpan);
             state.OriginalEnglishUtf8 = originalNullTerminated;
             state.LastWrittenChineseHash = writtenHash;
-            state.LastWrittenChineseLength = writtenSpan.Length;
+            state.LastWrittenChineseLength = postSpan.Length;
             state.LastObservedHash = writtenHash;
-            state.LastObservedLength = writtenSpan.Length;
+            state.LastObservedLength = postSpan.Length;
             state.HasAppliedSwap = true;
             return true;
         }

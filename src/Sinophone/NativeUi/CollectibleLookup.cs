@@ -8,19 +8,27 @@ using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
 
-/// <summary>Localized detail texts for one minion (<c>CompanionTransient</c>) row.</summary>
+/// <summary>Localized and English detail texts for one minion (<c>CompanionTransient</c>) row.</summary>
 public readonly record struct CompanionDetailEntry(
     string? Description,
     string? DescriptionEnhanced,
     string? Tooltip,
     string? SpecialActionName,
-    string? SpecialActionDescription);
+    string? SpecialActionDescription,
+    string? EnglishDescription = null,
+    string? EnglishDescriptionEnhanced = null,
+    string? EnglishTooltip = null,
+    string? EnglishSpecialActionName = null,
+    string? EnglishSpecialActionDescription = null);
 
-/// <summary>Localized detail texts for one mount (<c>MountTransient</c>) row.</summary>
+/// <summary>Localized and English detail texts for one mount (<c>MountTransient</c>) row.</summary>
 public readonly record struct MountDetailEntry(
     string? Description,
     string? DescriptionEnhanced,
-    string? Tooltip);
+    string? Tooltip,
+    string? EnglishDescription = null,
+    string? EnglishDescriptionEnhanced = null,
+    string? EnglishTooltip = null);
 
 /// <summary>
 /// Dynamic lookup tables for compatible-native (<c>InGameText</c>) rendering of
@@ -78,6 +86,7 @@ public sealed class CollectibleLookup
         EmptyStringMap,
         EmptyStringMap,
         EmptyStringMap,
+        EmptyStringMap,
         EmptyStringMap);
 
     private readonly IReadOnlyDictionary<uint, string> _companionNameById;
@@ -95,7 +104,8 @@ public sealed class CollectibleLookup
     private readonly IReadOnlyDictionary<uint, string> _ornamentDescById;
     private readonly IReadOnlyDictionary<string, string> _ornamentNameByEnglish;
 
-    private readonly IReadOnlyDictionary<string, string> _titleByEnglish;
+    private readonly IReadOnlyDictionary<string, string> _titleMasculineByEnglish;
+    private readonly IReadOnlyDictionary<string, string> _titleFeminineByEnglish;
     private readonly IReadOnlyDictionary<string, string> _characterCollectibleByEnglish;
     private readonly IReadOnlyDictionary<string, string> _collectibleTextByEnglish;
 
@@ -112,7 +122,8 @@ public sealed class CollectibleLookup
         IReadOnlyDictionary<uint, string> ornamentNameById,
         IReadOnlyDictionary<uint, string> ornamentDescById,
         IReadOnlyDictionary<string, string> ornamentNameByEnglish,
-        IReadOnlyDictionary<string, string> titleByEnglish,
+        IReadOnlyDictionary<string, string> titleMasculineByEnglish,
+        IReadOnlyDictionary<string, string> titleFeminineByEnglish,
         IReadOnlyDictionary<string, string> characterCollectibleByEnglish,
         IReadOnlyDictionary<string, string> collectibleTextByEnglish)
     {
@@ -128,7 +139,8 @@ public sealed class CollectibleLookup
         _ornamentNameById = ornamentNameById;
         _ornamentDescById = ornamentDescById;
         _ornamentNameByEnglish = ornamentNameByEnglish;
-        _titleByEnglish = titleByEnglish;
+        _titleMasculineByEnglish = titleMasculineByEnglish;
+        _titleFeminineByEnglish = titleFeminineByEnglish;
         _characterCollectibleByEnglish = characterCollectibleByEnglish;
         _collectibleTextByEnglish = collectibleTextByEnglish;
     }
@@ -138,7 +150,7 @@ public sealed class CollectibleLookup
     public int MountCount => _mountNameById.Count;
     public int MountDetailCount => _mountDetailById.Count;
     public int OrnamentCount => _ornamentNameById.Count;
-    public int TitleCount => _titleByEnglish.Count;
+    public int TitleCount => Math.Max(_titleMasculineByEnglish.Count, _titleFeminineByEnglish.Count);
     public int MinionTextCount => _minionTextByEnglish.Count;
     public int CollectibleTextCount => _collectibleTextByEnglish.Count;
 
@@ -166,39 +178,21 @@ public sealed class CollectibleLookup
     }
 
     internal static string NormalizeKey(string? text)
-        => string.IsNullOrEmpty(text)
-            ? string.Empty
-            : ShopLookup.NormalizeKey(text.Contains('\u00A0') ? text.Replace('\u00A0', ' ') : text);
+        => WrappedTextNormalizer.NormalizeKey(text);
 
     public bool TryResolveCompanionByEnglish(string? englishName, out string chineseName)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _companionNameByEnglish.TryGetValue(key, out var cn))
-        {
-            chineseName = cn;
-            return true;
-        }
-
-        chineseName = string.Empty;
-        return false;
-    }
+        => TryResolveSingleMap(_companionNameByEnglish, englishName, out chineseName);
 
     public bool TryResolveMinionTextByEnglish(string? englishText, out string chineseText)
     {
         var key = NormalizeKey(englishText);
-        if (key.Length > 0)
-        {
-            if (_companionNameByEnglish.TryGetValue(key, out var cnName))
-            {
-                chineseText = cnName;
-                return true;
-            }
+        if (TryResolveMinionKey(key, out chineseText))
+            return true;
 
-            if (_minionTextByEnglish.TryGetValue(key, out var cnText))
-            {
-                chineseText = cnText;
-                return true;
-            }
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var fallbackKey)
+            && TryResolveMinionKey(fallbackKey, out chineseText))
+        {
+            return true;
         }
 
         chineseText = string.Empty;
@@ -229,17 +223,7 @@ public sealed class CollectibleLookup
     }
 
     public bool TryResolveMountByEnglish(string? englishName, out string chineseName)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _mountNameByEnglish.TryGetValue(key, out var cn))
-        {
-            chineseName = cn;
-            return true;
-        }
-
-        chineseName = string.Empty;
-        return false;
-    }
+        => TryResolveSingleMap(_mountNameByEnglish, englishName, out chineseName);
 
     public bool TryResolveOrnamentById(uint rowId, out string chineseName, out string? description)
     {
@@ -256,41 +240,105 @@ public sealed class CollectibleLookup
     }
 
     public bool TryResolveOrnamentByEnglish(string? englishName, out string chineseName)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _ornamentNameByEnglish.TryGetValue(key, out var cn))
-        {
-            chineseName = cn;
-            return true;
-        }
+        => TryResolveSingleMap(_ornamentNameByEnglish, englishName, out chineseName);
 
-        chineseName = string.Empty;
-        return false;
-    }
-
-    public bool TryResolveTitleByEnglish(string? englishTitle, out string chineseTitle)
-    {
-        var key = NormalizeKey(englishTitle);
-        if (key.Length > 0 && _titleByEnglish.TryGetValue(key, out var cn))
-        {
-            chineseTitle = cn;
-            return true;
-        }
-
-        chineseTitle = string.Empty;
-        return false;
-    }
+    public bool TryResolveTitleByEnglish(string? englishTitle, out string chineseTitle, bool isFemale = false)
+        => TryResolveSingleMap(TitleMapFor(isFemale), englishTitle, out chineseTitle);
 
     /// <summary>
     /// Resolves <c>Title</c>, <c>Race</c>, <c>Tribe</c>, <c>GuardianDeity</c>, or
     /// <c>OnlineStatus</c> strings displayed on <c>Character</c> / <c>CharacterStatus</c>.
     /// </summary>
-    public bool TryResolveCharacterCollectibleByEnglish(string? englishText, out string chineseText)
+    public bool TryResolveCharacterCollectibleByEnglish(
+        string? englishText,
+        out string chineseText,
+        bool isFemale = false)
     {
         var key = NormalizeKey(englishText);
+        if (TryResolveCharacterCollectibleKey(key, isFemale, out chineseText))
+            return true;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var fallbackKey)
+            && TryResolveCharacterCollectibleKey(fallbackKey, isFemale, out chineseText))
+        {
+            return true;
+        }
+
+        chineseText = string.Empty;
+        return false;
+    }
+
+    public bool TryResolveCollectibleTextByEnglish(
+        string? englishText,
+        out string chineseText,
+        bool isFemale = false)
+    {
+        var key = NormalizeKey(englishText);
+        if (TryResolveCollectibleKey(key, isFemale, out chineseText))
+            return true;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var fallbackKey)
+            && TryResolveCollectibleKey(fallbackKey, isFemale, out chineseText))
+        {
+            return true;
+        }
+
+        chineseText = string.Empty;
+        return false;
+    }
+
+    private IReadOnlyDictionary<string, string> TitleMapFor(bool isFemale)
+        => isFemale ? _titleFeminineByEnglish : _titleMasculineByEnglish;
+
+    private static bool TryResolveSingleMap(
+        IReadOnlyDictionary<string, string> map,
+        string? englishText,
+        out string chineseText)
+    {
+        var key = NormalizeKey(englishText);
+        if (key.Length > 0 && map.TryGetValue(key, out var cn))
+        {
+            chineseText = cn;
+            return true;
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var fallbackKey)
+            && map.TryGetValue(fallbackKey, out cn))
+        {
+            chineseText = cn;
+            return true;
+        }
+
+        chineseText = string.Empty;
+        return false;
+    }
+
+    private bool TryResolveMinionKey(string key, out string chineseText)
+    {
         if (key.Length > 0)
         {
-            if (_titleByEnglish.TryGetValue(key, out var cnTitle))
+            if (_companionNameByEnglish.TryGetValue(key, out var cnName))
+            {
+                chineseText = cnName;
+                return true;
+            }
+
+            if (_minionTextByEnglish.TryGetValue(key, out var cnText))
+            {
+                chineseText = cnText;
+                return true;
+            }
+        }
+
+        chineseText = string.Empty;
+        return false;
+    }
+
+    private bool TryResolveCharacterCollectibleKey(string key, bool isFemale, out string chineseText)
+    {
+        if (key.Length > 0)
+        {
+            if (TitleMapFor(isFemale).TryGetValue(key, out var cnTitle))
             {
                 chineseText = cnTitle;
                 return true;
@@ -307,9 +355,8 @@ public sealed class CollectibleLookup
         return false;
     }
 
-    public bool TryResolveCollectibleTextByEnglish(string? englishText, out string chineseText)
+    private bool TryResolveCollectibleKey(string key, bool isFemale, out string chineseText)
     {
-        var key = NormalizeKey(englishText);
         if (key.Length > 0)
         {
             if (_mountNameByEnglish.TryGetValue(key, out var cnMount))
@@ -324,7 +371,7 @@ public sealed class CollectibleLookup
                 return true;
             }
 
-            if (_titleByEnglish.TryGetValue(key, out var cnTitle))
+            if (TitleMapFor(isFemale).TryGetValue(key, out var cnTitle))
             {
                 chineseText = cnTitle;
                 return true;
@@ -537,6 +584,15 @@ public sealed class CollectibleLookup
                 if (!companionDetailById.TryGetValue(id, out var detail))
                     continue;
 
+                companionDetailById[id] = detail with
+                {
+                    EnglishDescription = string.IsNullOrWhiteSpace(enDesc) ? null : enDesc,
+                    EnglishDescriptionEnhanced = string.IsNullOrWhiteSpace(enDescEnh) ? null : enDescEnh,
+                    EnglishTooltip = string.IsNullOrWhiteSpace(enTooltip) ? null : enTooltip,
+                    EnglishSpecialActionName = string.IsNullOrWhiteSpace(enSpName) ? null : enSpName,
+                    EnglishSpecialActionDescription = string.IsNullOrWhiteSpace(enSpDesc) ? null : enSpDesc,
+                };
+
                 TryAddText(minionTextByEnglish, enDesc, detail.Description);
                 TryAddText(minionTextByEnglish, enDescEnh, detail.DescriptionEnhanced);
                 TryAddText(minionTextByEnglish, enTooltip, detail.Tooltip);
@@ -620,6 +676,13 @@ public sealed class CollectibleLookup
                 if (!mountDetailById.TryGetValue(id, out var detail))
                     continue;
 
+                mountDetailById[id] = detail with
+                {
+                    EnglishDescription = string.IsNullOrWhiteSpace(enDesc) ? null : enDesc,
+                    EnglishDescriptionEnhanced = string.IsNullOrWhiteSpace(enDescEnh) ? null : enDescEnh,
+                    EnglishTooltip = string.IsNullOrWhiteSpace(enTooltip) ? null : enTooltip,
+                };
+
                 TryAddText(collectibleTextByEnglish, enDesc, detail.Description);
                 TryAddText(collectibleTextByEnglish, enDescEnh, detail.DescriptionEnhanced);
                 TryAddText(collectibleTextByEnglish, enTooltip, detail.Tooltip);
@@ -672,7 +735,10 @@ public sealed class CollectibleLookup
         }
 
         // 6. Title (slot 0 = Masculine, slot 1 = Feminine)
-        var titleByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Keep masculine and feminine maps separate so gender-neutral English titles whose Chinese
+        // translations differ by gender resolve to the local player's gender instead of dropping slot 1.
+        var titleMasculineByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var titleFeminineByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (englishTitles is not null)
         {
             foreach (var (id, enMasc, enFem) in englishTitles)
@@ -684,8 +750,11 @@ public sealed class CollectibleLookup
                 var cnFem = ResolveCellText("Title", id, 1) ?? cnMasc;
                 cnMasc ??= cnFem;
 
-                TryAddText(titleByEnglish, enMasc, cnMasc);
-                TryAddText(titleByEnglish, enFem, cnFem);
+                TryAddText(titleMasculineByEnglish, enMasc, cnMasc);
+                TryAddText(titleMasculineByEnglish, enFem, cnFem);
+
+                TryAddText(titleFeminineByEnglish, enFem, cnFem);
+                TryAddText(titleFeminineByEnglish, enMasc, cnMasc);
             }
         }
 
@@ -747,7 +816,8 @@ public sealed class CollectibleLookup
             ornamentNameById,
             ornamentDescById,
             ornamentNameByEnglish,
-            titleByEnglish,
+            titleMasculineByEnglish,
+            titleFeminineByEnglish,
             characterCollectibleByEnglish,
             collectibleTextByEnglish);
     }

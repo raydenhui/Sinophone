@@ -198,6 +198,7 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
     [InlineData(XivChatType.CrossParty)]
     [InlineData(XivChatType.Alliance)]
     [InlineData(XivChatType.FreeCompany)]
+    [InlineData(XivChatType.FreeCompanyAnnouncement)]
     [InlineData(XivChatType.Ls1)]
     [InlineData(XivChatType.Ls8)]
     [InlineData(XivChatType.CrossLinkShell1)]
@@ -205,6 +206,7 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
     [InlineData(XivChatType.NoviceNetwork)]
     [InlineData(XivChatType.CustomEmote)]
     [InlineData(XivChatType.PvPTeam)]
+    [InlineData(XivChatType.PvpTeamAnnouncement)]
     [InlineData(XivChatType.Echo)]
     [InlineData(XivChatType.Debug)]
     [InlineData(XivChatType.GmSay)]
@@ -809,6 +811,321 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         state.HasAppliedSwap = true;
         Assert.False(ChatLogPanelHandler.RestorePanelCore(panel, state, (_, _) => setTextCalls++));
         Assert.Equal(0, setTextCalls);
+    }
+
+    [Fact]
+    public void ChatLogPanelHandler_WordWrapMutationOnSetText_PreservesFastPathAndRestoresOriginalEnglish()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = false };
+        config.ChatLogSettings.Mode = DisplayMode.InGameText;
+
+        var cache = new ChatLogTranslationCache();
+        cache.Record("You have entered a sanctuary.", "已進入安全區域。\n請好好休息。");
+
+        var panel = Alloc<AddonChatLogPanel>();
+        panel->AtkUnitBase.IsVisible = true;
+        var originalEnglish = "[12:00] You have entered a sanctuary.\r[12:01] Cloud Strife: hi";
+        var chatTextNode = AllocTextNodeRaw(ToNullTerminated(originalEnglish));
+        panel->ChatText = chatTextNode;
+        panel->LogViewer.ChatText = chatTextNode;
+        panel->LogViewer.IsSelectingText = false;
+
+        var state = new ChatLogPanelBufferState();
+        var setTextCalls = 0;
+
+        // Simulate FFXIV AtkTextNode::SetText with WordWrap mutating \n to \r and inserting a wrap \r.
+        void WriteNodeWithWordWrap(AtkTextNode* node, byte[] utf8)
+        {
+            setTextCalls++;
+            var text = Encoding.UTF8.GetString(utf8.AsSpan(0, utf8.Length - 1));
+            if (text.Contains("已進入安全區域。", StringComparison.Ordinal))
+            {
+                text = text.Replace("\n", "\r", StringComparison.Ordinal)
+                           .Replace("安全區域。", "安全\r區域。", StringComparison.Ordinal);
+                WriteRawNodeText(node, ToNullTerminated(text));
+                return;
+            }
+
+            WriteRawNodeText(node, utf8);
+        }
+
+        // Frame 1: rewrites and captures live post-SetText wrapped bytes.
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNodeWithWordWrap));
+        Assert.Equal(1, setTextCalls);
+        Assert.Equal("[12:00] 已進入安全\r區域。\r請好好休息。\r[12:01] Cloud Strife: hi", ReadNodeText(chatTextNode));
+        Assert.True(state.HasAppliedSwap);
+        Assert.NotNull(state.OriginalEnglishUtf8);
+
+        // Frame 2: O(1) steady-state fast path MUST hit even though SetText mutated the bytes.
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNodeWithWordWrap));
+        Assert.Equal(1, setTextCalls);
+        Assert.True(state.HasAppliedSwap);
+        Assert.NotNull(state.OriginalEnglishUtf8);
+
+        // PostShow/PostRefresh resets observation -> self-guard still matches post-SetText hash/length!
+        state.ResetObservation();
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNodeWithWordWrap));
+        Assert.Equal(1, setTextCalls);
+        Assert.True(state.HasAppliedSwap);
+        Assert.NotNull(state.OriginalEnglishUtf8);
+
+        // RestorePanelCore matches post-SetText hash/length and restores exact original English bytes!
+        Assert.True(ChatLogPanelHandler.RestorePanelCore(panel, state, WriteNodeWithWordWrap));
+        Assert.Equal(2, setTextCalls);
+        Assert.Equal(originalEnglish, ReadNodeText(chatTextNode));
+        Assert.False(state.HasAppliedSwap);
+    }
+
+    [Fact]
+    public void ChatLogPanelHandler_RefreshPanelCore_RestoresEnglishWithoutSynchronousRewrite()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = false };
+        config.ChatLogSettings.Mode = DisplayMode.InGameText;
+
+        var cache = new ChatLogTranslationCache();
+        cache.Record("Gear set saved.", "已儲存裝備套組。");
+
+        var panel = Alloc<AddonChatLogPanel>();
+        panel->AtkUnitBase.IsVisible = true;
+        var chatTextNode = AllocTextNodeRaw(ToNullTerminated("[12:00] Gear set saved."));
+        panel->ChatText = chatTextNode;
+        panel->LogViewer.ChatText = chatTextNode;
+
+        var state = new ChatLogPanelBufferState();
+        var setTextCalls = 0;
+        void WriteNode(AtkTextNode* node, byte[] utf8)
+        {
+            setTextCalls++;
+            WriteRawNodeText(node, utf8);
+        }
+
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNode));
+        Assert.Equal("[12:00] 已儲存裝備套組。", ReadNodeText(chatTextNode));
+        Assert.Equal(1, setTextCalls);
+
+        // RefreshPanelCore restores English and resets observation without synchronously rewriting back to Chinese.
+        Assert.True(ChatLogPanelHandler.RefreshPanelCore(panel, state, enabled: true, WriteNode));
+        Assert.Equal(2, setTextCalls);
+        Assert.Equal("[12:00] Gear set saved.", ReadNodeText(chatTextNode));
+        Assert.False(state.HasAppliedSwap);
+        Assert.Equal(0UL, state.LastObservedHash);
+
+        // Next PreDraw translates cleanly.
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNode));
+        Assert.Equal(3, setTextCalls);
+        Assert.Equal("[12:00] 已儲存裝備套組。", ReadNodeText(chatTextNode));
+    }
+
+    [Fact]
+    public void ChatLogLineRewriter_JoinsWrappedAndMultiLineSegmentsWithoutCrossingTimestampsOrLinks()
+    {
+        var translations = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Alphinaud: We must make haste to the clockwork-driven outpost."] =
+                "阿爾菲諾：我們必須儘快前往發條驅動的前哨站。",
+            ["Cid: Garlean mechanization advances swiftly."] =
+                "席德：加雷馬的機械化進展迅速。",
+            ["Y'shtola: First sentence.\nSecond sentence."] =
+                "雅·修特拉：第一句。\n第二句。",
+            ["Gear set saved."] = "已儲存裝備套組。",
+            ["Unmatched line. Continuation with link."] = "不該跨越連結翻譯。",
+        };
+
+        bool TryTranslate(string en, out string cn) => translations.TryGetValue(en, out cn!);
+
+        // Line 1-3: 3-line WordWrap with single outer ColorType + intra-word dash.
+        // Line 4-5: 2-line WordWrap with soft-hyphen (-\r).
+        // Line 6-7: 2-line explicit Story entry with per-line ColorType envelopes.
+        // Line 8-9: unmatched line followed by a Link line (must NOT merge across Link!).
+        // Line 10: new timestamped line (must NOT merge with previous unmatched line!).
+        var builder = new SeStringBuilder();
+        builder
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(61).EndMacro()
+            .Append("[12:34] Alphinaud: We must make haste to the\r")
+            .Append("clockwork-\rdriven outpost.")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro()
+            .Append("\r")
+            .Append("[12:34] Cid: Garlean mecha-\rnization advances swiftly.\r")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(61).EndMacro()
+            .Append("[12:35] Y'shtola: First sentence.")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro()
+            .AppendNewLine()
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(61).EndMacro()
+            .Append("Second sentence.")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro()
+            .Append("\r")
+            .Append("[12:36] Unmatched line.\r")
+            .BeginMacro(MacroCode.Link).AppendUIntExpression(3).AppendUIntExpression(1601).EndMacro()
+            .Append("Continuation with link.")
+            .BeginMacro(MacroCode.Link).AppendUIntExpression(0).EndMacro()
+            .Append("\r")
+            .Append("[12:37] Gear set saved.");
+
+        var inputBytes = builder.ToArray();
+        Assert.True(NativeSeString.TryValidate(inputBytes, out _));
+
+        Assert.True(ChatLogLineRewriter.TryRewrite(inputBytes, TryTranslate, out var rewritten));
+        var rewrittenSpan = rewritten.AsSpan(0, rewritten.Length - 1);
+        Assert.True(NativeSeString.TryValidate(rewrittenSpan, out _));
+
+        var plain = SeStringNodeText.DecodeSeStringPlainText(rewrittenSpan);
+        Assert.Contains("[12:34] 阿爾菲諾：我們必須儘快前往發條驅動的前哨站。\r", plain);
+        Assert.Contains("[12:34] 席德：加雷馬的機械化進展迅速。\r", plain);
+        Assert.Contains("[12:35] 雅·修特拉：第一句。\n第二句。\r", plain);
+        Assert.Contains("[12:36] Unmatched line.\rContinuation with link.\r", plain);
+        Assert.Contains("[12:37] 已儲存裝備套組。", plain);
+
+        // Idempotency: rewriting the already-rewritten buffer returns false.
+        Assert.False(ChatLogLineRewriter.TryRewrite(rewritten, TryTranslate, out _));
+    }
+
+    [Fact]
+    public void ChatLogLookup_BinaryMultiArgValueMacros_KiloDigitFixedFloat_ResolveTemplates()
+    {
+        var opts = default(Lumina.Text.Parse.MacroStringParseOptions);
+
+        var enKilo = new SeStringBuilder().AppendMacroString("You obtain <kilo(lnum1,\\,)> gil.", in opts).ToArray();
+        var cnKilo = new SeStringBuilder().AppendMacroString("獲得了<kilo(lnum1,\\,)>金幣。", in opts).ToArray();
+
+        var enDigit = new SeStringBuilder().AppendMacroString("Time remaining: <digit(lnum1,2)> minutes.", in opts).ToArray();
+        var cnDigit = new SeStringBuilder().AppendMacroString("剩餘時間：<digit(lnum1,2)>分鐘。", in opts).ToArray();
+
+        var enFixed = new SeStringBuilder().AppendMacroString("Record length: <fixed(lnum1,2)> ilms.", in opts).ToArray();
+        var cnFixed = new SeStringBuilder().AppendMacroString("紀錄尺寸：<fixed(lnum1,2)>星寸。", in opts).ToArray();
+
+        var enFloat = new SeStringBuilder().AppendMacroString("Cast duration: <float(lnum1,2,\\.)> seconds.", in opts).ToArray();
+        var cnFloat = new SeStringBuilder().AppendMacroString("詠唱時間：<float(lnum1,2,\\.)>秒。", in opts).ToArray();
+
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["LogMessage"] = new()
+            {
+                [3001u] = [cnKilo],
+                [3002u] = [cnDigit],
+                [3003u] = [cnFixed],
+                [3004u] = [cnFloat],
+            },
+        };
+
+        var lookup = ChatLogLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishLogMessages:
+            [
+                (3001u, enKilo),
+                (3002u, enDigit),
+                (3003u, enFixed),
+                (3004u, enFloat),
+            ]);
+
+        Assert.Equal(4, lookup.TemplateCount);
+
+        Assert.True(lookup.TryResolveByLogMessageId(3001u, "You obtain 12,500 gil.", out var cn1));
+        Assert.Equal("獲得了12,500金幣。", cn1);
+
+        Assert.True(lookup.TryResolveByLogMessageId(3002u, "Time remaining: 05 minutes.", out var cn2));
+        Assert.Equal("剩餘時間：05分鐘。", cn2);
+
+        Assert.True(lookup.TryResolveByLogMessageId(3003u, "Record length: 42.50 ilms.", out var cn3));
+        Assert.Equal("紀錄尺寸：42.50星寸。", cn3);
+
+        Assert.True(lookup.TryResolveByLogMessageId(3004u, "Cast duration: 2.50 seconds.", out var cn4));
+        Assert.Equal("詠唱時間：2.50秒。", cn4);
+    }
+
+    [Fact]
+    public void ChatLogNormalization_NormalizesLoneCarriageReturn_AcrossLookupAndCache()
+    {
+        Assert.Equal("Line one.\nLine two.", ChatLogLookup.NormalizeKey("Line one.\rLine two."));
+        Assert.Equal("Line one.\nLine two.", ChatLogTextPolicy.NormalizeLineKey("Line one.\rLine two."));
+
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["LogMessage"] = new()
+            {
+                [4001u] = [Encoding.UTF8.GetBytes("第一行。\n第二行。")],
+            },
+        };
+        var lookup = ChatLogLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            rawSheets,
+            englishLogMessages: [(4001u, Encoding.UTF8.GetBytes("First line.\nSecond line."))]);
+
+        Assert.True(lookup.TryResolveByLogMessageId(4001u, "First line.\rSecond line.", out var byId));
+        Assert.Equal("第一行。\n第二行。", byId);
+        Assert.True(lookup.TryResolveStaticEnglish("First line.\rSecond line.", out var byText));
+        Assert.Equal("第一行。\n第二行。", byText);
+
+        var cache = new ChatLogTranslationCache();
+        cache.Record("Alphinaud: First line.\rSecond line.", "阿爾菲諾：第一行。\r第二行。");
+        Assert.True(cache.TryGetChinese("Alphinaud: First line.\nSecond line.", out var cachedCn));
+        Assert.Equal("阿爾菲諾：第一行。\n第二行。", cachedCn);
+    }
+
+    [Fact]
+    public void ChatLogLookup_RejectsEmptyEnglishStaticRows_AndStrictIdLookupPreventsWrongPendingConsumption()
+    {
+        var benignOnlyEn = new SeStringBuilder()
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro()
+            .ToArray();
+
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["LogMessage"] = new()
+            {
+                [40u] = [Encoding.UTF8.GetBytes("已進入安全區域。")],
+                [501u] = [Encoding.UTF8.GetBytes("不該污染快取")],
+                [502u] = [Encoding.UTF8.GetBytes("保留列不該索引")],
+            },
+        };
+
+        var lookup = ChatLogLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishLogMessages:
+            [
+                (40u, Encoding.UTF8.GetBytes("You have entered a sanctuary.")),
+                (501u, benignOnlyEn), // cleans to empty -> must NOT enter staticById without validation
+                (502u, Encoding.UTF8.GetBytes("_rsv_502_-1_1_C0_S")), // reserved English -> must NOT enter staticById
+            ]);
+
+        Assert.Equal(1, lookup.StaticByIdCount);
+        Assert.False(lookup.TryResolveByLogMessageId(501u, "Any unrelated message.", out _));
+        Assert.False(lookup.TryResolveByLogMessageId(502u, "Any unrelated message.", out _));
+
+        // Unknown/unindexed non-zero LogMessageId MUST NOT fall back to TryResolveStaticEnglish.
+        Assert.False(lookup.TryResolveByLogMessageId(9001u, "You have entered a sanctuary.", out _));
+        Assert.False(lookup.TryResolveLogMessage(9001u, "You have entered a sanctuary.", out _));
+        Assert.True(lookup.TryResolveLogMessage(0u, "You have entered a sanctuary.", out var zeroIdCn));
+        Assert.Equal("已進入安全區域。", zeroIdCn);
+
+        // Pending queue correlation: unindexed ID 9001 ahead of static ID 40 must NOT be consumed by ID 40's message.
+        var cache = new ChatLogTranslationCache();
+        cache.EnqueuePendingLogMessageId(9001u, nowTickMs: 1000);
+        cache.EnqueuePendingLogMessageId(40u, nowTickMs: 1010);
+
+        Assert.True(cache.TryConsumePendingLogMessage(
+            "You have entered a sanctuary.",
+            nowTickMs: 1050,
+            (id, en) => lookup.TryResolveByLogMessageId(id, en, out var cn) ? cn : null,
+            out var matched));
+        Assert.Equal("已進入安全區域。", matched);
+
+        // ID 40 was consumed, while ID 9001 remained queued (not falsely consumed).
+        var seenIds = new List<uint>();
+        Assert.False(cache.TryConsumePendingLogMessage(
+            "Check remaining queue",
+            nowTickMs: 1060,
+            (id, _) =>
+            {
+                seenIds.Add(id);
+                return null;
+            },
+            out _));
+        Assert.Equal([9001u], seenIds);
     }
 
     // -------------------------------------------------------------------------

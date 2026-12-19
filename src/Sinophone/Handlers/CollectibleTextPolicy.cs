@@ -83,7 +83,8 @@ internal static class CollectibleTextPolicy
     public static bool TryResolveTitleWithBrackets(
         string text,
         CollectibleLookup lookup,
-        out string translated)
+        out string translated,
+        bool isFemale = false)
     {
         translated = string.Empty;
         if (string.IsNullOrWhiteSpace(text))
@@ -93,7 +94,7 @@ internal static class CollectibleTextPolicy
         if (core.Length <= 1)
             return false;
 
-        if (!lookup.TryResolveTitleByEnglish(core, out var chinese) || string.IsNullOrWhiteSpace(chinese))
+        if (!lookup.TryResolveTitleByEnglish(core, out var chinese, isFemale) || string.IsNullOrWhiteSpace(chinese))
             return false;
 
         var built = string.Concat(prefix, chinese, suffix);
@@ -119,7 +120,8 @@ internal static class CollectibleTextPolicy
         out byte[] translatedUtf8,
         out bool isMultiLine,
         bool nodeIsMultiLine = false,
-        Func<string, string>? fitPlainText = null)
+        Func<string, string>? fitPlainText = null,
+        bool isFemale = false)
     {
         displayKey = string.Empty;
         translatedUtf8 = [];
@@ -133,7 +135,7 @@ internal static class CollectibleTextPolicy
             var plain = Encoding.UTF8.GetString(rawBytes);
             if (plain.Contains('\u00A0'))
                 plain = plain.Replace('\u00A0', ' ');
-            if (!TryTranslatePlainText(addonName, plain, lookup, selectedOverrides, out var chinese, out var textMultiLine))
+            if (!TryTranslatePlainText(addonName, plain, lookup, selectedOverrides, out var chinese, out var textMultiLine, isFemale))
                 return false;
 
             isMultiLine = nodeIsMultiLine || textMultiLine;
@@ -232,7 +234,7 @@ internal static class CollectibleTextPolicy
         }
 
         var combinedPlain = textBuilder.ToString();
-        if (!TryTranslatePlainText(addonName, combinedPlain, lookup, selectedOverrides, out var translatedText, out var combinedMultiLine))
+        if (!TryTranslatePlainText(addonName, combinedPlain, lookup, selectedOverrides, out var translatedText, out var combinedMultiLine, isFemale))
             return false;
 
         isMultiLine = nodeIsMultiLine || combinedMultiLine;
@@ -276,7 +278,8 @@ internal static class CollectibleTextPolicy
         CollectibleLookup lookup,
         IReadOnlyDictionary<string, string>? selectedOverrides,
         out string translated,
-        out bool isMultiLine)
+        out bool isMultiLine,
+        bool isFemale = false)
     {
         translated = string.Empty;
         isMultiLine = false;
@@ -293,7 +296,7 @@ internal static class CollectibleTextPolicy
             return false;
 
         string? chinese = null;
-        if (selectedOverrides is not null && selectedOverrides.TryGetValue(normalizedKey, out var selectedCn))
+        if (selectedOverrides is not null && TryGetSelectedOverride(selectedOverrides, trimmed, normalizedKey, out var selectedCn))
         {
             chinese = selectedCn;
         }
@@ -305,7 +308,7 @@ internal static class CollectibleTextPolicy
         else if (string.Equals(addonName, MountNoteBookAddon, StringComparison.Ordinal))
         {
             if (lookup.TryResolveMountByEnglish(trimmed, out var mountCn)
-                || lookup.TryResolveCollectibleTextByEnglish(trimmed, out mountCn))
+                || lookup.TryResolveCollectibleTextByEnglish(trimmed, out mountCn, isFemale))
             {
                 chinese = mountCn;
             }
@@ -313,7 +316,7 @@ internal static class CollectibleTextPolicy
         else if (string.Equals(addonName, OrnamentNoteBookAddon, StringComparison.Ordinal))
         {
             if (lookup.TryResolveOrnamentByEnglish(trimmed, out var ornCn)
-                || lookup.TryResolveCollectibleTextByEnglish(trimmed, out ornCn))
+                || lookup.TryResolveCollectibleTextByEnglish(trimmed, out ornCn, isFemale))
             {
                 chinese = ornCn;
             }
@@ -321,7 +324,7 @@ internal static class CollectibleTextPolicy
         else if (string.Equals(addonName, TitleListAddon, StringComparison.Ordinal)
                  || string.Equals(addonName, CharacterTitleAddon, StringComparison.Ordinal))
         {
-            if (TryResolveTitleWithBrackets(nodeText, lookup, out var titleCn))
+            if (TryResolveTitleWithBrackets(nodeText, lookup, out var titleCn, isFemale))
             {
                 translated = titleCn;
                 isMultiLine = titleCn.IndexOf('\n') >= 0;
@@ -338,6 +341,25 @@ internal static class CollectibleTextPolicy
         isMultiLine = nodeText.IndexOfAny(['\r', '\n']) >= 0
                       || chinese.IndexOf('\n') >= 0;
         return true;
+    }
+
+    private static bool TryGetSelectedOverride(
+        IReadOnlyDictionary<string, string> selectedOverrides,
+        string trimmed,
+        string normalizedKey,
+        out string chinese)
+    {
+        if (selectedOverrides.TryGetValue(normalizedKey, out chinese!))
+            return true;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(trimmed, normalizedKey, out var fallbackKey)
+            && selectedOverrides.TryGetValue(fallbackKey, out chinese!))
+        {
+            return true;
+        }
+
+        chinese = string.Empty;
+        return false;
     }
 
     public static NodeFitMode FitModeFor(bool isMultiLine, bool isAutoAdjustSingleLine = false)

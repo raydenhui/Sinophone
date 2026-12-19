@@ -55,45 +55,53 @@ public sealed class ChatLogLookup
 
     /// <summary>
     /// Resolves a <c>LogMessage</c> line by numeric row ID and rendered English text.
-    /// Static rows resolve directly by ID; parameterized rows match literal segments against
-    /// <paramref name="renderedEnglish"/> and substitute captured runtime values into the Chinese
-    /// template, failing open whenever any segment or placeholder cannot be matched cleanly.
+    /// When <paramref name="logMessageId"/> is non-zero, validates strictly against that row's
+    /// static entry or parameterized template (failing open without falling back to unrelated
+    /// static rows). When <paramref name="logMessageId"/> is zero, resolves by exact static
+    /// English text.
     /// </summary>
     public bool TryResolveLogMessage(uint logMessageId, string? renderedEnglish, out string chinese)
     {
         if (logMessageId != 0)
+            return TryResolveByLogMessageId(logMessageId, renderedEnglish, out chinese);
+
+        return TryResolveStaticEnglish(renderedEnglish, out chinese);
+    }
+
+    /// <summary>
+    /// Strictly resolves a non-zero <c>LogMessageId</c> against its indexed static row or
+    /// parameterized template without falling back to unrelated static English text.
+    /// </summary>
+    public bool TryResolveByLogMessageId(uint logMessageId, string? renderedEnglish, out string chinese)
+    {
+        chinese = string.Empty;
+        if (logMessageId == 0)
+            return false;
+
+        if (_staticById.TryGetValue(logMessageId, out var staticCn))
         {
-            if (_staticById.TryGetValue(logMessageId, out var staticCn))
-            {
-                if (_staticEnglishById.TryGetValue(logMessageId, out var expectedEnglish))
-                {
-                    var normalizedRendered = NormalizeKey(renderedEnglish);
-                    if (!string.Equals(normalizedRendered, expectedEnglish, StringComparison.Ordinal))
-                    {
-                        chinese = string.Empty;
-                        return false;
-                    }
-                }
-
-                chinese = staticCn;
-                return true;
-            }
-
-            if (_templatesById.TryGetValue(logMessageId, out var template))
+            if (_staticEnglishById.TryGetValue(logMessageId, out var expectedEnglish))
             {
                 var normalizedRendered = NormalizeKey(renderedEnglish);
-                if (normalizedRendered.Length > 0
-                    && template.TryResolve(normalizedRendered, out chinese))
-                {
-                    return true;
-                }
+                if (!string.Equals(normalizedRendered, expectedEnglish, StringComparison.Ordinal))
+                    return false;
+            }
 
-                chinese = string.Empty;
-                return false;
+            chinese = staticCn;
+            return true;
+        }
+
+        if (_templatesById.TryGetValue(logMessageId, out var template))
+        {
+            var normalizedRendered = NormalizeKey(renderedEnglish);
+            if (normalizedRendered.Length > 0
+                && template.TryResolve(normalizedRendered, out chinese))
+            {
+                return true;
             }
         }
 
-        return TryResolveStaticEnglish(renderedEnglish, out chinese);
+        return false;
     }
 
     /// <summary>
@@ -191,12 +199,13 @@ public sealed class ChatLogLookup
                         continue;
                     }
 
-                    staticById[rowId] = cleanCn;
-
                     var cleanEn = NormalizeKey(ExtractCleanText(englishRaw));
-                    if (cleanEn.Length > 0)
-                        staticEnglishById[rowId] = cleanEn;
-                    if (cleanEn.Length > 1 && !IsReservedOrEmpty(cleanEn) && !IsPureNumericOrSymbol(cleanEn))
+                    if (cleanEn.Length == 0 || IsReservedOrEmpty(cleanEn))
+                        continue;
+
+                    staticById[rowId] = cleanCn;
+                    staticEnglishById[rowId] = cleanEn;
+                    if (cleanEn.Length > 1 && !IsPureNumericOrSymbol(cleanEn))
                         staticByEnglish.TryAdd(cleanEn, cleanCn);
 
                     continue;
@@ -542,7 +551,8 @@ public sealed class ChatLogLookup
     private static bool TryExtractBinaryParamKey(ReadOnlySePayloadSpan payload, out string paramKey)
     {
         paramKey = string.Empty;
-        if (payload.ExpressionCount != 1)
+        var maxExprs = IsMultiArgValuePlaceholderMacro(payload.MacroCode) ? 3 : 1;
+        if (payload.ExpressionCount < 1 || payload.ExpressionCount > maxExprs)
             return false;
 
         if (!payload.TryGetExpression(out var expr))
@@ -554,6 +564,12 @@ public sealed class ChatLogLookup
 
         return TryNormalizeParamKey(key, out paramKey);
     }
+
+    private static bool IsMultiArgValuePlaceholderMacro(MacroCode code)
+        => code is MacroCode.Kilo
+            or MacroCode.Digit
+            or MacroCode.Fixed
+            or MacroCode.Float;
 
     private static bool TryExtractTextFormParamKey(ReadOnlySpan<char> tag, out string paramKey)
     {
@@ -726,7 +742,9 @@ public sealed class ChatLogLookup
             return string.Empty;
 
         var normalized = text.Contains('\u00A0') ? text.Replace('\u00A0', ' ') : text;
-        return normalized.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        return normalized.Replace("\r\n", "\n", StringComparison.Ordinal)
+                         .Replace('\r', '\n')
+                         .Trim();
     }
 
     private static bool HasLetterOrDigit(string text)

@@ -130,7 +130,8 @@ internal static class MenuChromeTextPolicy
         out byte[] translatedUtf8,
         out bool isMultiLine,
         bool nodeIsMultiLine = false,
-        Func<string, string>? fitPlainText = null)
+        Func<string, string>? fitPlainText = null,
+        bool isFemale = false)
     {
         displayKey = string.Empty;
         translatedUtf8 = [];
@@ -152,7 +153,8 @@ internal static class MenuChromeTextPolicy
                     translateCollectibles,
                     in exclusions,
                     out var chinese,
-                    out var textMultiLine))
+                    out var textMultiLine,
+                    isFemale))
             {
                 return false;
             }
@@ -261,7 +263,8 @@ internal static class MenuChromeTextPolicy
                 translateCollectibles,
                 in exclusions,
                 out var translatedText,
-                out var combinedMultiLine))
+                out var combinedMultiLine,
+                isFemale))
         {
             return false;
         }
@@ -309,7 +312,8 @@ internal static class MenuChromeTextPolicy
         bool translateCollectibles,
         in MenuExclusionContext exclusions,
         out string translated,
-        out bool isMultiLine)
+        out bool isMultiLine,
+        bool isFemale = false)
     {
         translated = string.Empty;
         isMultiLine = false;
@@ -324,14 +328,14 @@ internal static class MenuChromeTextPolicy
         // under CollectibleNames, gated independently from Menus.
         if (IsCharacterProfileAddon(addonName) && translateCollectibles)
         {
-            if (CollectibleTextPolicy.TryResolveTitleWithBrackets(raw, lookup.Collectibles, out var bracketedTitle))
+            if (CollectibleTextPolicy.TryResolveTitleWithBrackets(raw, lookup.Collectibles, out var bracketedTitle, isFemale))
             {
                 translated = bracketedTitle;
                 isMultiLine = bracketedTitle.IndexOf('\n') >= 0;
                 return true;
             }
 
-            if (lookup.Collectibles.TryResolveCharacterCollectibleByEnglish(trimmed, out var charCollectible)
+            if (lookup.Collectibles.TryResolveCharacterCollectibleByEnglish(trimmed, out var charCollectible, isFemale)
                 && !string.Equals(charCollectible, raw, StringComparison.Ordinal))
             {
                 translated = charCollectible;
