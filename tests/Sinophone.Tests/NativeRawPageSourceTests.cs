@@ -329,14 +329,15 @@ public class NativeRawPageSourceTests
 
         // Queue Dispose on the write lock while page 0 holds the read lock so Dispose acquires the
         // write lock as soon as page 0 finishes, strictly before page 100's TryRead can enter.
-        var source = new NativeRawPageSource(
+        NativeRawPageSource? source = null;
+        source = new NativeRawPageSource(
             path =>
             {
                 if (string.Equals(path, "exd/TwoPage_0_tc.exd", StringComparison.OrdinalIgnoreCase))
                 {
                     inPage0.Set();
-                    disposeQueued.Wait(TimeSpan.FromSeconds(5));
-                    Thread.Sleep(25);
+                    Assert.True(disposeQueued.Wait(TimeSpan.FromSeconds(5)));
+                    Assert.True(SpinWait.SpinUntil(() => source!.WaitingWriteCount > 0, TimeSpan.FromSeconds(5)));
                     return page0;
                 }
 

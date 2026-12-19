@@ -37,6 +37,8 @@ public sealed class NativeRawPageSource : IDisposable
         _languageSuffix = languageSuffix;
     }
 
+    internal int WaitingWriteCount => _lock.WaitingWriteCount;
+
     /// <summary>Reads a page by sheet and first row id. Language-agnostic pages are tried too.</summary>
     public bool TryRead(string sheet, uint startId, out byte[] bytes)
     {
