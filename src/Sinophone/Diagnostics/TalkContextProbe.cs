@@ -102,13 +102,15 @@ public sealed class TalkContextProbe : IDisposable
         int* intParams,
         byte intParamCount)
     {
+        var hook = _yieldHook;
         try
         {
             if (!Enabled)
                 return;
 
-            var parameters = intParamCount == 0 ? [] : new int[intParamCount];
-            for (var i = 0; i < intParamCount; i++)
+            var count = intParams is null ? 0 : intParamCount;
+            var parameters = count == 0 ? [] : new int[count];
+            for (var i = 0; i < count; i++)
                 parameters[i] = intParams[i];
 
             _yields.Add(new YieldRecord(eventId.Id, scene, yieldId, parameters, Environment.TickCount64));
@@ -125,7 +127,7 @@ public sealed class TalkContextProbe : IDisposable
         }
         finally
         {
-            _yieldHook?.Original(eventId, scene, yieldId, intParams, intParamCount);
+            hook?.Original(eventId, scene, yieldId, intParams, intParamCount);
         }
     }
 
@@ -359,10 +361,13 @@ public sealed class TalkContextProbe : IDisposable
         if (!Enabled || _disposed)
             return;
 
-        _log.Debug("Talk probe triggered by {Addon} {Event}.", args.AddonName, eventType);
-        LogAtkValues(args);
-        LogAddon(args);
-        LogCurrent();
+        HookGuard.Run(_log, "Talk probe", () =>
+        {
+            _log.Debug("Talk probe triggered by {Addon} {Event}.", args.AddonName, eventType);
+            LogAtkValues(args);
+            LogAddon(args);
+            LogCurrent();
+        });
     }
 
     private unsafe void LogAtkValues(AddonArgs args)

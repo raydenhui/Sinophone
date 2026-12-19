@@ -407,6 +407,8 @@ public sealed partial class ConfigWindow
             Section(text.SectionOverlayPosition);
             Checkbox(text.LockOverlay, _configuration.LockOverlay,
                 value => _configuration.LockOverlay = value);
+            Checkbox(text.Clickthrough, _configuration.Clickthrough,
+                value => _configuration.Clickthrough = value);
             Checkbox(text.AnchorOverlayBottom, _configuration.AnchorOverlayBottom,
                 value => _configuration.AnchorOverlayBottom = value);
             SliderFloat($"{text.OverlayWidth}###talkWidth", _configuration.OverlayWidth, 280f, 1200f, "%.0f",

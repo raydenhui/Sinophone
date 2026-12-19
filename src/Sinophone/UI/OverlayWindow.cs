@@ -30,10 +30,21 @@ public sealed class OverlayWindow : Window
         ShowCloseButton = false;
         AllowPinning = false;
         DisableWindowSounds = true;
-        AllowClickthrough = configuration.Clickthrough;
-        IsClickthrough = configuration.Clickthrough;
+        var clickthrough = ShouldBeClickthrough(
+            configuration.Clickthrough,
+            isSubtitle: false,
+            configuration.LockOverlay);
+        AllowClickthrough = clickthrough;
+        IsClickthrough = clickthrough;
         BgAlpha = configuration.GetTalkOpacity();
     }
+
+    /// <summary>
+    /// Click-through stays active for subtitles and locked overlays, and yields when the user
+    /// unlocks the Talk overlay so it can be dragged to a new spot.
+    /// </summary>
+    internal static bool ShouldBeClickthrough(bool clickthrough, bool isSubtitle, bool lockOverlay)
+        => clickthrough && (isSubtitle || lockOverlay);
 
     public bool IsShowing => _hasContent;
 
@@ -132,12 +143,16 @@ public sealed class OverlayWindow : Window
         if (_isSubtitle || _configuration.LockOverlay)
             flags |= ImGuiWindowFlags.NoMove;
 
-        if (_configuration.Clickthrough)
+        var effectiveClickthrough = ShouldBeClickthrough(
+            _configuration.Clickthrough,
+            _isSubtitle,
+            _configuration.LockOverlay);
+        if (effectiveClickthrough)
             flags |= ImGuiWindowFlags.NoInputs;
 
         Flags = flags;
-        AllowClickthrough = _configuration.Clickthrough;
-        IsClickthrough = _configuration.Clickthrough;
+        AllowClickthrough = effectiveClickthrough;
+        IsClickthrough = effectiveClickthrough;
         BgAlpha = _configuration.GetTalkOpacity();
 
         var scale = ImGuiHelpers.GlobalScale;

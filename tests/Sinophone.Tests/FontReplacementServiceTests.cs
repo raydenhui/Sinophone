@@ -174,6 +174,251 @@ public class FontReplacementServiceTests : IDisposable
         Assert.False(Directory.Exists(folderA));
     }
 
+    [Fact]
+    public void ApplyAndReload_DoesNotCommitAppliedPack_WhenReloadGuardRejects_AndCommitsOnRetry()
+    {
+        var config = new Configuration { Enabled = true };
+        var guardResult = FontReloadGuardResult.UiNotReady;
+        var reloadCalls = 0;
+        var postReloadCalls = 0;
+        using var service = new FontReplacementService(
+            config,
+            _root,
+            new FakePluginLog(),
+            onFontReloaded: () => postReloadCalls++,
+            penumbraSuppliesFonts: () => false,
+            installHooks: () => true,
+            runOnFrameworkThread: action =>
+            {
+                action();
+                return true;
+            },
+            evaluateReloadGuard: () => guardResult,
+            performFontReload: () => reloadCalls++);
+
+        var pack = service.Import(WriteValidPack(Path.Combine(_root, "PackA.ttmp2"), "Pack A")).Pack!;
+        config.ActiveFontPack = pack.Id;
+
+        Assert.True(service.ApplyAndReload(enabled: true));
+        Assert.Equal(0, reloadCalls);
+        Assert.Equal(0, postReloadCalls);
+        Assert.False(service.IsAppliedPack(pack.Id));
+        Assert.True(service.HasPendingSelection);
+        Assert.Equal(0, service.GetSessionStats().ActiveRoutes);
+        Assert.False(service.IsReloading);
+
+        // Retry once UI is ready: routing activates, reload runs, and applied pack commits.
+        guardResult = FontReloadGuardResult.Allowed;
+        Assert.True(service.ApplyAndReload(enabled: true));
+        Assert.Equal(1, reloadCalls);
+        Assert.Equal(1, postReloadCalls);
+        Assert.True(service.IsAppliedPack(pack.Id));
+        Assert.False(service.HasPendingSelection);
+        Assert.True(service.GetSessionStats().ActiveRoutes > 0);
+        Assert.False(service.IsReloading);
+    }
+
+    [Fact]
+    public void ApplyAndReload_DoesNotCommitAppliedPack_WhenReloadThrowsOrSchedulingFails()
+    {
+        var config = new Configuration { Enabled = true };
+        var allowSchedule = false;
+        var postReloadCalls = 0;
+        using var service = new FontReplacementService(
+            config,
+            _root,
+            new FakePluginLog(),
+            onFontReloaded: () => postReloadCalls++,
+            penumbraSuppliesFonts: () => false,
+            installHooks: () => true,
+            runOnFrameworkThread: action =>
+            {
+                if (!allowSchedule)
+                    return false;
+                action();
+                return true;
+            },
+            evaluateReloadGuard: () => FontReloadGuardResult.Allowed,
+            performFontReload: () => throw new InvalidOperationException("boom"));
+
+        var pack = service.Import(WriteValidPack(Path.Combine(_root, "PackA.ttmp2"), "Pack A")).Pack!;
+        config.ActiveFontPack = pack.Id;
+
+        // Failed scheduling leaves applied state, routes, and reload lock untouched.
+        Assert.False(service.ApplyAndReload(enabled: true));
+        Assert.False(service.IsAppliedPack(pack.Id));
+        Assert.True(service.HasPendingSelection);
+        Assert.Equal(0, service.GetSessionStats().ActiveRoutes);
+        Assert.False(service.IsReloading);
+        Assert.Equal(0, postReloadCalls);
+
+        // Exception inside AtkModule reload leaves applied pack uncommitted and releases lock.
+        allowSchedule = true;
+        Assert.True(service.ApplyAndReload(enabled: true));
+        Assert.False(service.IsAppliedPack(pack.Id));
+        Assert.True(service.HasPendingSelection);
+        Assert.False(service.IsReloading);
+        Assert.Equal(0, postReloadCalls);
+        Assert.Contains("Font reload failed", service.Status);
+    }
+
+    [Fact]
+    public void ApplyAndReload_RestoringOriginal_PreservesAppliedStateWhenGuardRejects()
+    {
+        var config = new Configuration { Enabled = true };
+        var guardResult = FontReloadGuardResult.UiNotReady;
+        var postReloadCalls = 0;
+        using var service = new FontReplacementService(
+            config,
+            _root,
+            new FakePluginLog(),
+            onFontReloaded: () => postReloadCalls++,
+            penumbraSuppliesFonts: () => false,
+            installHooks: () => true,
+            runOnFrameworkThread: action =>
+            {
+                action();
+                return true;
+            },
+            evaluateReloadGuard: () => guardResult,
+            performFontReload: () => { });
+
+        var pack = service.Import(WriteValidPack(Path.Combine(_root, "PackA.ttmp2"), "Pack A")).Pack!;
+        var folder = service.Packs.GetFolder(pack.Id)!;
+        service.MarkPackAppliedForTests(pack.Id, FontPackFiles.LocalPathsForFolder(folder));
+
+        config.ActiveFontPack = string.Empty;
+        Assert.True(service.HasPendingSelection);
+
+        // Guard rejection keeps Pack A marked applied and routes intact so user can retry.
+        Assert.True(service.ApplyAndReload(enabled: true));
+        Assert.True(service.IsAppliedPack(pack.Id));
+        Assert.True(service.HasPendingSelection);
+        Assert.True(service.GetSessionStats().ActiveRoutes > 0);
+        Assert.Equal(0, postReloadCalls);
+
+        // Once guard passes, Original is committed and routes are cleared.
+        guardResult = FontReloadGuardResult.Allowed;
+        Assert.True(service.ApplyAndReload(enabled: true));
+        Assert.False(service.IsAppliedPack(pack.Id));
+        Assert.False(service.HasPendingSelection);
+        Assert.Equal(0, service.GetSessionStats().ActiveRoutes);
+        Assert.Equal(1, postReloadCalls);
+    }
+
+    [Fact]
+    public void WatchPenumbra_PersistsConfigOnBothTransitions_AndRefreshesStatusWhenCleared()
+    {
+        var config = new Configuration { Enabled = true, PenumbraSuppliesFonts = false };
+        var penumbraSupplies = true;
+        var saveCount = 0;
+        using var service = new FontReplacementService(
+            config,
+            _root,
+            new FakePluginLog(),
+            saveConfiguration: () => saveCount++,
+            penumbraRegistered: () => true,
+            penumbraSuppliesFonts: () => penumbraSupplies);
+
+        var pack = service.Import(WriteValidPack(Path.Combine(_root, "PackA.ttmp2"), "Pack A")).Pack!;
+        config.ActiveFontPack = pack.Id;
+
+        // Transition false -> true saves config and marks Penumbra as active.
+        service.StartWatchingPenumbraForTests(requested: true);
+        service.WatchPenumbra();
+        Assert.True(config.PenumbraSuppliesFonts);
+        Assert.Equal(1, saveCount);
+        Assert.Contains("Penumbra", service.Status);
+        Assert.False(service.HasPendingSelection);
+
+        // Transition true -> false saves config again and refreshes status away from Penumbra.
+        penumbraSupplies = false;
+        service.StartWatchingPenumbraForTests(requested: true);
+        service.WatchPenumbra();
+        Assert.False(config.PenumbraSuppliesFonts);
+        Assert.Equal(2, saveCount);
+        Assert.Contains("Ready: Pack A", service.Status);
+        Assert.True(service.HasPendingSelection);
+    }
+
+    [Fact]
+    public void ApplyAndReload_PersistsConfig_WhenPenumbraIsDetectedImmediatelyOrInGuard()
+    {
+        var config = new Configuration { Enabled = true, PenumbraSuppliesFonts = false };
+        var penumbraImmediate = true;
+        var saveCount = 0;
+        using var service = new FontReplacementService(
+            config,
+            _root,
+            new FakePluginLog(),
+            saveConfiguration: () => saveCount++,
+            penumbraSuppliesFonts: () => penumbraImmediate,
+            installHooks: () => true,
+            runOnFrameworkThread: action =>
+            {
+                action();
+                return true;
+            },
+            evaluateReloadGuard: () => FontReloadGuardResult.PenumbraActive,
+            performFontReload: () => { });
+
+        var pack = service.Import(WriteValidPack(Path.Combine(_root, "PackA.ttmp2"), "Pack A")).Pack!;
+        config.ActiveFontPack = pack.Id;
+
+        Assert.False(service.ApplyAndReload(enabled: true));
+        Assert.True(config.PenumbraSuppliesFonts);
+        Assert.Equal(1, saveCount);
+
+        // Reset flag and verify the framework-thread guard also persists PenumbraActive.
+        config.PenumbraSuppliesFonts = false;
+        penumbraImmediate = false;
+        Assert.True(service.ApplyAndReload(enabled: true));
+        Assert.True(config.PenumbraSuppliesFonts);
+        Assert.Equal(2, saveCount);
+        Assert.False(service.IsAppliedPack(pack.Id));
+    }
+
+    [Fact]
+    public void PackListVersion_IncrementsOnMutations_AndInvalidatesHasPendingSelectionCache()
+    {
+        var config = new Configuration { Enabled = true };
+        using var service = new FontReplacementService(config, _root, new FakePluginLog());
+
+        var v0 = service.PackListVersion;
+        var packA = service.Import(WriteValidPack(Path.Combine(_root, "PackA.ttmp2"), "Pack A")).Pack!;
+        var v1 = service.PackListVersion;
+        Assert.True(v1 > v0);
+
+        config.ActiveFontPack = packA.Id;
+        Assert.True(service.HasPendingSelection);
+
+        // Adopting a staged folder also bumps PackListVersion.
+        var staging = Path.Combine(_root, "adopt-me");
+        Directory.CreateDirectory(staging);
+        foreach (var path in FontPackFiles.Required)
+            File.WriteAllBytes(Path.Combine(staging, FontPackFiles.NameOf(path)), Encoding.UTF8.GetBytes("data"));
+        var adopted = service.Packs.Adopt(staging, "Adopted Pack");
+        Assert.True(adopted.Success);
+        var v2 = service.PackListVersion;
+        Assert.True(v2 > v1);
+
+        // Immediate removal bumps PackListVersion and clears pending status for the removed pack.
+        service.Remove(adopted.Pack!.Id);
+        var v3 = service.PackListVersion;
+        Assert.True(v3 > v2);
+
+        // Deferred removal of a served pack also bumps PackListVersion and updates HasPendingSelection.
+        var folderA = service.Packs.GetFolder(packA.Id)!;
+        service.MarkPackAppliedForTests(packA.Id, FontPackFiles.LocalPathsForFolder(folderA));
+        Assert.False(service.HasPendingSelection);
+
+        service.Remove(packA.Id);
+        var v4 = service.PackListVersion;
+        Assert.True(v4 > v3);
+        Assert.Equal(string.Empty, config.ActiveFontPack);
+        Assert.True(service.HasPendingSelection); // Original selected while Pack A is still loaded.
+    }
+
     private static string WriteValidPack(string path, string name)
     {
         using var data = new MemoryStream();

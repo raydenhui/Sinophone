@@ -9,9 +9,33 @@ namespace Sinophone.UI;
 /// instant language selection and a live native FFXIV window font check.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-public sealed class FirstRunWindow : Window
+public sealed class FirstRunWindow : Window, IDisposable
 {
     private const float FooterHeight = 42f;
+    private const float FooterBackButtonWidth = 110f;
+    private const float FooterActionButtonWidth = 148f;
+    private const float FooterButtonGap = 12f;
+
+    internal readonly record struct FooterLayout(
+        float ActionX,
+        bool ActionOnSameLine,
+        bool ShowBlockedHintRow);
+
+    /// <summary>
+    /// Computes footer action-button placement from actual widget bounds so the Next button
+    /// neither calls <c>SameLine</c> on an empty row nor overlaps the blocked-hint text.
+    /// </summary>
+    internal static FooterLayout ComputeFooterLayout(
+        float contentMinX,
+        float contentMaxX,
+        float backButtonRightX,
+        bool hasBackButton,
+        bool showBlockedHint)
+    {
+        var actionX = MathF.Max(contentMinX, contentMaxX - FooterActionButtonWidth);
+        var actionOnSameLine = hasBackButton && actionX > backButtonRightX + FooterButtonGap;
+        return new FooterLayout(actionX, actionOnSameLine, showBlockedHint);
+    }
 
     private static readonly (InterfaceLanguage Language, string NativeLabel)[] LanguageChoices =
     [
@@ -41,13 +65,16 @@ public sealed class FirstRunWindow : Window
     private readonly Action _onFinishSetup;
     private readonly FileDialogManager _fileDialog = new();
     private readonly SetupWizardState _state = new();
+    private readonly CancellationTokenSource _disposeCts = new();
 
     private SetupStep _lastRenderedStep = SetupStep.Language;
     private List<FontPackInfo>? _fontPacks;
+    private int _fontPacksVersion = -1;
     private Task<FontPackImport>? _fontDownloadTask;
     private Task<FontPackImport>? _fontImportTask;
     private float _fontDownloadProgress;
     private string? _fontActionError;
+    private bool _disposed;
 
     public FirstRunWindow(
         Configuration configuration,
@@ -99,6 +126,16 @@ public sealed class FirstRunWindow : Window
         base.OnClose();
     }
 
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        _disposeCts.Cancel();
+        _disposeCts.Dispose();
+    }
+
     public override void Draw()
     {
         _fontManager.EnsureUiFont();
@@ -113,13 +150,15 @@ public sealed class FirstRunWindow : Window
         if (_state.CurrentStep == SetupStep.FontCheck)
             _nativeFontPreview.Tick();
 
+        var activePack = FindActiveFontPack();
+
         ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4f);
         ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 5f);
         try
         {
-            DrawSidebar();
+            DrawSidebar(activePack is not null);
             ImGui.SameLine();
-            DrawMainPane();
+            DrawMainPane(activePack);
         }
         finally
         {
@@ -143,7 +182,7 @@ public sealed class FirstRunWindow : Window
         _lastRenderedStep = current;
     }
 
-    private void DrawSidebar()
+    private void DrawSidebar(bool hasActivePack)
     {
         var text = _text.Strings;
         if (!ImGui.BeginChild("###sinophoneSetupSidebar", new Vector2(UiTheme.SidebarWidth, 0f), true))
@@ -158,7 +197,6 @@ public sealed class FirstRunWindow : Window
         ImGui.Separator();
         ImGui.Spacing();
 
-        var hasActivePack = HasActiveFontPack();
         DrawStepNavItem(SetupStep.Language, FontAwesomeIcon.Globe, text.SetupStepLanguage, hasActivePack);
         DrawStepNavItem(SetupStep.FontCheck, FontAwesomeIcon.Font, text.SetupStepFont, hasActivePack);
         DrawStepNavItem(SetupStep.Variant, FontAwesomeIcon.Language, text.SetupStepSource, hasActivePack);
@@ -199,7 +237,7 @@ public sealed class FirstRunWindow : Window
         ImGui.EndDisabled();
     }
 
-    private void DrawMainPane()
+    private void DrawMainPane(FontPackInfo? activePack)
     {
         if (!ImGui.BeginChild("###sinophoneSetupMain", Vector2.Zero, false))
         {
@@ -207,7 +245,13 @@ public sealed class FirstRunWindow : Window
             return;
         }
 
-        var contentHeight = Math.Max(120f, ImGui.GetContentRegionAvail().Y - FooterHeight);
+        var hasActivePack = activePack is not null;
+        var showBlockedHint = _state.CurrentStep == SetupStep.FontCheck && !_state.CanGoNext(hasActivePack);
+        var footerHeight = showBlockedHint
+            ? FooterHeight + ImGui.GetTextLineHeightWithSpacing() * 2f
+            : FooterHeight;
+
+        var contentHeight = Math.Max(120f, ImGui.GetContentRegionAvail().Y - footerHeight);
         if (ImGui.BeginChild("###sinophoneSetupBody", new Vector2(0f, contentHeight), false))
         {
             switch (_state.CurrentStep)
@@ -216,7 +260,7 @@ public sealed class FirstRunWindow : Window
                     DrawLanguageStep();
                     break;
                 case SetupStep.FontCheck:
-                    DrawFontCheckStep();
+                    DrawFontCheckStep(activePack);
                     break;
                 case SetupStep.Variant:
                     DrawVariantStep();
@@ -225,7 +269,7 @@ public sealed class FirstRunWindow : Window
                     DrawPresetStep();
                     break;
                 case SetupStep.Summary:
-                    DrawSummaryStep();
+                    DrawSummaryStep(activePack);
                     break;
             }
         }
@@ -234,40 +278,50 @@ public sealed class FirstRunWindow : Window
 
         ImGui.Separator();
         ImGui.Spacing();
-        DrawFooter();
+        DrawFooter(hasActivePack, showBlockedHint);
 
         ImGui.EndChild();
     }
 
-    private void DrawFooter()
+    private void DrawFooter(bool hasActivePack, bool showBlockedHint)
     {
         var text = _text.Strings;
-        var hasActivePack = HasActiveFontPack();
+
+        if (showBlockedHint)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Text, UiTheme.MutedTextColor);
+            ImGui.TextWrapped(text.SetupFontNextBlockedHint);
+            ImGui.PopStyleColor();
+            ImGui.Spacing();
+        }
+
+        var contentMinX = ImGui.GetWindowContentRegionMin().X;
+        var contentMaxX = ImGui.GetWindowContentRegionMax().X;
+        var backButtonRightX = contentMinX;
 
         if (_state.CanGoBack)
         {
-            if (ImGui.Button($"{text.SetupBack}###setupBack", new Vector2(110f, 0f)))
+            if (ImGui.Button($"{text.SetupBack}###setupBack", new Vector2(FooterBackButtonWidth, 0f)))
                 _state.GoBack();
+
+            backButtonRightX = ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X;
         }
 
-        if (_state.CurrentStep == SetupStep.FontCheck && !_state.CanGoNext(hasActivePack))
-        {
-            if (_state.CanGoBack)
-                ImGui.SameLine();
+        var layout = ComputeFooterLayout(
+            contentMinX,
+            contentMaxX,
+            backButtonRightX,
+            _state.CanGoBack,
+            showBlockedHint);
 
-            ImGui.TextDisabled(text.SetupFontNextBlockedHint);
-        }
-
-        var buttonWidth = 148f;
-        var targetX = ImGui.GetWindowContentRegionMax().X - buttonWidth;
-        if (targetX > ImGui.GetCursorPosX() + 12f)
-        {
-            ImGui.SameLine(targetX);
-        }
+        if (layout.ActionOnSameLine)
+            ImGui.SameLine(layout.ActionX);
+        else
+            ImGui.SetCursorPosX(layout.ActionX);
 
         if (_state.CurrentStep == SetupStep.Summary)
         {
-            if (UiTheme.DrawAccentButton($"{text.SetupFinish}###setupFinish", new Vector2(buttonWidth, 0f)))
+            if (UiTheme.DrawAccentButton($"{text.SetupFinish}###setupFinish", new Vector2(FooterActionButtonWidth, 0f)))
             {
                 _nativeFontPreview.Hide();
                 _state.ApplyTo(_configuration);
@@ -286,7 +340,7 @@ public sealed class FirstRunWindow : Window
 
         var canAdvance = _state.CanGoNext(hasActivePack);
         ImGui.BeginDisabled(!canAdvance);
-        if (UiTheme.DrawAccentButton($"{text.SetupNext}###setupNext", new Vector2(buttonWidth, 0f)))
+        if (UiTheme.DrawAccentButton($"{text.SetupNext}###setupNext", new Vector2(FooterActionButtonWidth, 0f)))
             _state.GoNext(hasActivePack);
         ImGui.EndDisabled();
     }
@@ -332,7 +386,7 @@ public sealed class FirstRunWindow : Window
         }, FontAwesomeIcon.Globe);
     }
 
-    private void DrawFontCheckStep()
+    private void DrawFontCheckStep(FontPackInfo? activePack)
     {
         var text = _text.Strings;
 
@@ -380,7 +434,7 @@ public sealed class FirstRunWindow : Window
         if (_state.FontChoice == FontCheckChoice.InstallBuiltInFont)
         {
             ImGui.Spacing();
-            DrawInlineFontInstaller();
+            DrawInlineFontInstaller(activePack);
         }
     }
 
@@ -394,7 +448,7 @@ public sealed class FirstRunWindow : Window
         ImGui.Unindent();
     }
 
-    private void DrawInlineFontInstaller()
+    private void DrawInlineFontInstaller(FontPackInfo? activePack)
     {
         var text = _text.Strings;
         EnsureFontPacksLoaded();
@@ -453,26 +507,22 @@ public sealed class FirstRunWindow : Window
                     }
                 }
 
-                if (!string.IsNullOrEmpty(activeId))
+                if (activePack is not null)
                 {
-                    var activeName = _fontReplacement.Packs.GetName(activeId);
-                    if (!string.IsNullOrEmpty(activeName))
+                    ImGui.Spacing();
+                    if (_fontReplacement.IsAppliedPack(activePack.Id))
                     {
+                        UiTheme.DrawStatusPill(UiTheme.ActiveGreenColor, _fontReplacement.Status);
+                    }
+                    else
+                    {
+                        UiTheme.DrawStatusPill(UiTheme.ActiveGreenColor,
+                            string.Format(text.SetupFontReadyPending, activePack.Name));
                         ImGui.Spacing();
-                        if (_fontReplacement.IsAppliedPack(activeId))
-                        {
-                            UiTheme.DrawStatusPill(UiTheme.ActiveGreenColor, _fontReplacement.Status);
-                        }
-                        else
-                        {
-                            UiTheme.DrawStatusPill(UiTheme.ActiveGreenColor,
-                                string.Format(text.SetupFontReadyPending, activeName));
-                            ImGui.Spacing();
-                            ImGui.BeginDisabled(_fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts);
-                            if (UiTheme.DrawAccentButton($"{text.FontApplyReload}###setupApplyReloadFont"))
-                                _fontReplacement.ApplyAndReload(true);
-                            ImGui.EndDisabled();
-                        }
+                        ImGui.BeginDisabled(_fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts);
+                        if (UiTheme.DrawAccentButton($"{text.FontApplyReload}###setupApplyReloadFont"))
+                            _fontReplacement.ApplyAndReload(true);
+                        ImGui.EndDisabled();
                     }
                 }
             }
@@ -595,7 +645,7 @@ public sealed class FirstRunWindow : Window
         }, FontAwesomeIcon.ThLarge);
     }
 
-    private void DrawSummaryStep()
+    private void DrawSummaryStep(FontPackInfo? activePack)
     {
         var text = _text.Strings;
 
@@ -608,7 +658,7 @@ public sealed class FirstRunWindow : Window
                 ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch);
 
                 SummaryRow(text.SetupSummaryLanguage, LanguageDisplay(_state.InterfaceLanguage));
-                SummaryRow(text.SetupSummaryFont, FontSummaryText());
+                SummaryRow(text.SetupSummaryFont, FontSummaryText(activePack));
                 SummaryRow(text.SetupSummarySource,
                     _state.Variant == ChineseVariant.Traditional ? text.VariantTraditional : text.VariantSimplified);
                 SummaryRow(text.SetupSummaryMode, DescribePreset(_state.SelectedPreset).Title);
@@ -642,7 +692,7 @@ public sealed class FirstRunWindow : Window
         ImGui.TextWrapped(value);
     }
 
-    private string FontSummaryText()
+    private string FontSummaryText(FontPackInfo? activePack)
     {
         var text = _text.Strings;
         if (_state.FontChoice == FontCheckChoice.OverlayOnly)
@@ -650,8 +700,8 @@ public sealed class FirstRunWindow : Window
 
         if (_state.FontChoice == FontCheckChoice.InstallBuiltInFont)
         {
-            var packId = _fontReplacement.ActivePackId;
-            var packName = _fontReplacement.Packs.GetName(packId) ?? packId;
+            var packId = activePack?.Id ?? _fontReplacement.ActivePackId;
+            var packName = activePack?.Name ?? packId;
             return _fontReplacement.IsAppliedPack(packId)
                 ? $"{packName} ({text.StatusActive})"
                 : string.Format(text.SetupFontReadyPending, packName);
@@ -697,29 +747,50 @@ public sealed class FirstRunWindow : Window
     }
 
     private void EnsureFontPacksLoaded()
-        => _fontPacks ??= _fontReplacement.ListVisiblePacks().ToList();
+    {
+        var version = _fontReplacement.PackListVersion;
+        if (_fontPacks is not null && _fontPacksVersion == version)
+            return;
 
-    private bool HasActiveFontPack()
-        => !string.IsNullOrEmpty(_fontReplacement.ActivePackId)
-           && _fontReplacement.Packs.GetName(_fontReplacement.ActivePackId) is not null;
+        _fontPacks = _fontReplacement.ListVisiblePacks().ToList();
+        _fontPacksVersion = version;
+    }
+
+    private FontPackInfo? FindActiveFontPack()
+    {
+        var activeId = _fontReplacement.ActivePackId;
+        if (string.IsNullOrEmpty(activeId))
+            return null;
+
+        EnsureFontPacksLoaded();
+        foreach (var pack in _fontPacks!)
+        {
+            if (string.Equals(pack.Id, activeId, StringComparison.Ordinal))
+                return pack;
+        }
+
+        return null;
+    }
 
     private void StartFontDownload()
     {
-        if (_fontDownloadTask is not null)
+        if (_disposed || _fontDownloadTask is not null)
             return;
 
         _fontActionError = null;
         _fontDownloadProgress = 0f;
+        var token = _disposeCts.Token;
         _fontDownloadTask = Task.Run(() => FontPackDownload.DownloadAndImportAsync(
             _fontReplacement.Packs,
-            progress => _fontDownloadProgress = progress));
+            progress => _fontDownloadProgress = progress,
+            token), token);
     }
 
     private void ChooseFontPack()
     {
         _fileDialog.OpenFileDialog(_text.Strings.AddFontPack, ".ttmp2", (ok, path) =>
         {
-            if (!ok || string.IsNullOrWhiteSpace(path) || _fontImportTask is not null)
+            if (_disposed || !ok || string.IsNullOrWhiteSpace(path) || _fontImportTask is not null)
                 return;
 
             _fontActionError = null;
@@ -729,9 +800,21 @@ public sealed class FirstRunWindow : Window
 
     private void ConsumeFontTasks()
     {
+        if (_disposed)
+            return;
+
         if (_fontDownloadTask is { IsCompleted: true } download)
         {
             _fontDownloadTask = null;
+            if (download.IsCanceled)
+                return;
+
+            if (download.IsFaulted)
+            {
+                _fontActionError = download.Exception?.GetBaseException().Message ?? "Font pack download failed.";
+                return;
+            }
+
             var result = download.Result;
             _fontPacks = null;
             EnsureFontPacksLoaded();
@@ -750,6 +833,15 @@ public sealed class FirstRunWindow : Window
         if (_fontImportTask is { IsCompleted: true } import)
         {
             _fontImportTask = null;
+            if (import.IsCanceled)
+                return;
+
+            if (import.IsFaulted)
+            {
+                _fontActionError = import.Exception?.GetBaseException().Message ?? "Font pack import failed.";
+                return;
+            }
+
             var result = import.Result;
             _fontPacks = null;
             EnsureFontPacksLoaded();

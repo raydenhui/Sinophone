@@ -207,7 +207,7 @@ public sealed unsafe class NativeTextProbe : IDisposable
             return false;
         }
 
-        var addon = GetAddon();
+        var addon = GetAddon(_savedAddon);
         if (addon is null)
         {
             LastResult = $"{_savedAddon} is not open. Open it to restore the text.";
@@ -252,8 +252,11 @@ public sealed unsafe class NativeTextProbe : IDisposable
         if (!Sticky)
             return;
 
-        _log.Debug("Native probe: sticky rewrite of {Addon} on {Event}.", AddonName, eventType);
-        Write();
+        HookGuard.Run(_log, "Native probe", () =>
+        {
+            _log.Debug("Native probe: sticky rewrite of {Addon} on {Event}.", AddonName, eventType);
+            Write();
+        });
     }
 
     private void RegisterSticky()
@@ -292,8 +295,14 @@ public sealed unsafe class NativeTextProbe : IDisposable
     }
 
     private AtkUnitBase* GetAddon()
+        => GetAddon(AddonName);
+
+    private AtkUnitBase* GetAddon(string addonName)
     {
-        var addon = _gameGui.GetAddonByName<AtkUnitBase>(AddonName, 1);
+        if (string.IsNullOrEmpty(addonName))
+            return null;
+
+        var addon = _gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
         return addon is null ? null : addon;
     }
 

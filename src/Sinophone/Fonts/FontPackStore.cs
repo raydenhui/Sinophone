@@ -36,12 +36,16 @@ public sealed class FontPackStore
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     private readonly string _root;
+    private int _version;
 
     public FontPackStore(string pluginConfigDirectory)
         => _root = Path.Combine(pluginConfigDirectory, PacksDirectoryName);
 
     /// <summary>Where the packs live.</summary>
     public string Root => _root;
+
+    /// <summary>Monotonically incremented whenever a pack is added, adopted, or removed.</summary>
+    public int Version => Volatile.Read(ref _version);
 
     /// <summary>
     /// Every added pack, sorted by name. A folder without its info file is still listed under its
@@ -117,6 +121,7 @@ public sealed class FontPackStore
             var coverage = FontPackCoverage.AnalyzePaths(extracted.LocalPaths);
             WriteName(staging, name);
             Directory.Move(staging, target);
+            Interlocked.Increment(ref _version);
             return FontPackImport.Ok(
                 new FontPackInfo(id, name, extracted.LocalPaths.Count, coverage.SmallInGameFamilies),
                 $"Added {name}: {extracted.LocalPaths.Count} files.");
@@ -154,6 +159,7 @@ public sealed class FontPackStore
             Directory.CreateDirectory(_root);
             Directory.Move(folder, target);
             WriteName(target, name);
+            Interlocked.Increment(ref _version);
             return FontPackImport.Ok(
                 new FontPackInfo(id, name, files.Count, coverage.SmallInGameFamilies),
                 $"Added {name}: {files.Count} files.");
@@ -172,6 +178,7 @@ public sealed class FontPackStore
             return false;
 
         TryDelete(folder);
+        Interlocked.Increment(ref _version);
         return true;
     }
 
