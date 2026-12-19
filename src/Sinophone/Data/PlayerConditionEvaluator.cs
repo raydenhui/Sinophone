@@ -26,7 +26,17 @@ public static partial class PlayerConditionEvaluator
         var compact = Whitespace().Replace(condition.Trim(), string.Empty);
 
         if (compact.Contains("PlayerParameter(4)", StringComparison.OrdinalIgnoreCase))
+        {
+            if (compact.Equals("Equal(PlayerParameter(4),0)", StringComparison.OrdinalIgnoreCase)
+                || compact.Equals("Equal(0,PlayerParameter(4))", StringComparison.OrdinalIgnoreCase)
+                || compact.Equals("NotEqual(PlayerParameter(4),1)", StringComparison.OrdinalIgnoreCase)
+                || compact.Equals("NotEqual(1,PlayerParameter(4))", StringComparison.OrdinalIgnoreCase))
+            {
+                return !isFemale;
+            }
+
             return isFemale;
+        }
 
         foreach (var (parameter, expectedRow) in new[]
                  {

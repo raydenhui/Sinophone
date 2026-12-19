@@ -23,7 +23,7 @@ public sealed partial class TranslationStore
     /// threw the cache away after every plugin update and every dev reload, and a full reindex
     /// costs about 20 seconds.
     /// </remarks>
-    public const int IndexFormatVersion = 19;
+    public const int IndexFormatVersion = 20;
 
     /// <summary>
     /// Name sheets indexed specifically for selection options and Addon <c>&lt;Sheet(...)&gt;</c>
@@ -410,7 +410,15 @@ public sealed partial class TranslationStore
     }
 
     private bool TryLookupScriptTemplate(string key, out string chineseText)
-        => _scripts.TryGetTemplate(key, out chineseText);
+    {
+        if (!_scripts.TryGetTemplate(key, out var stored))
+        {
+            chineseText = string.Empty;
+            return false;
+        }
+
+        return TryResolveDisplay(stored, out chineseText);
+    }
 
     private bool TryLookupWithGenderFallback(
         string key,
@@ -1126,6 +1134,7 @@ public sealed partial class TranslationStore
                 "EObj" => "EObjName",
                 "ENpc" => "ENpcResident",
                 "BNpc" => "BNpcName",
+                "Town" or "WeatherPlaceName" => "PlaceName",
                 _ => sheet,
             };
 

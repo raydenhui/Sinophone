@@ -209,4 +209,26 @@ public class NativeProtectionTests
         Assert.NotNull(performAllowed);
         Assert.Empty(performAllowed);
     }
+
+    [Theory]
+    [InlineData("TextCommandAlias")]
+    [InlineData("textcommandextra")]
+    [InlineData("TextCommandParam")]
+    public void DefaultBlocksUnlistedTextCommandSheetsWhileKeepingAuditedTextCommandOpen(string sheet)
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(8, [0], [(0, 1)], 1));
+
+        Assert.True(NativeProtection.Default.BlocksSheet(sheet));
+        Assert.True(NativeProtection.Default.IsBlockedSheet(sheet));
+        Assert.True(NativeProtection.Default.HasProtectedColumns(sheet));
+        Assert.True(NativeProtection.Default.IsProtected(sheet, 0));
+
+        var allowed = NativeProtection.Default.AllowedStringSlotsFor(sheet, schema);
+        Assert.NotNull(allowed);
+        Assert.Empty(allowed);
+
+        // Audited TextCommand itself stays open on its description column.
+        Assert.False(NativeProtection.Default.BlocksSheet("TextCommand"));
+        Assert.False(NativeProtection.Default.IsProtected("TextCommand", 7));
+    }
 }

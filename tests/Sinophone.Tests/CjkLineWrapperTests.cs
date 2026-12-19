@@ -107,4 +107,19 @@ public class CjkLineWrapperTests
         foreach (var part in wrapped.Split('\n'))
             Assert.DoesNotContain(part[0].ToString(), "。，、；：？！");
     }
+
+    [Theory]
+    [InlineData("一二三四「五六七八九十", 5)]
+    [InlineData("一二三「五。七八九", 5)]
+    [InlineData("一二三四「「六七八九十", 5)]
+    public void Wrap_DoesNotOverflowMaxWidthWhenMovingOpeningMarkOffLineEnd(string text, int maxWidth)
+    {
+        var wrapped = CjkLineWrapper.Wrap(text, maxWidth, Characters);
+        var lines = wrapped.Split('\n');
+
+        Assert.Equal(text, string.Concat(lines));
+        Assert.All(lines, line => Assert.True(line.Length <= maxWidth, $"line '{line}' exceeded width {maxWidth}"));
+        Assert.All(lines[..^1], line => Assert.DoesNotContain(line[^1].ToString(), "（「『【〈《“‘"));
+        Assert.All(lines[1..], line => Assert.DoesNotContain(line[0].ToString(), "。，、；：？！）」』】〉》”’…—"));
+    }
 }

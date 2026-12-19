@@ -84,7 +84,10 @@ public sealed class NativeProtection
 
     /// <summary>True when the whole sheet is protected, so the builder can skip the file.</summary>
     public bool BlocksSheet(string sheet)
-        => !string.IsNullOrEmpty(sheet) && _sheets.Contains(sheet);
+        => !string.IsNullOrEmpty(sheet)
+           && (_sheets.Contains(sheet)
+               || (sheet.StartsWith("TextCommand", StringComparison.OrdinalIgnoreCase)
+                   && !string.Equals(sheet, "TextCommand", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>True when the whole sheet is blocked from native-page replacement.</summary>
     public bool IsBlockedSheet(string sheetName) => BlocksSheet(sheetName);
@@ -92,7 +95,7 @@ public sealed class NativeProtection
     /// <summary>True when the sheet is blocked or defines any protected column indices.</summary>
     public bool HasProtectedColumns(string sheetName)
         => !string.IsNullOrEmpty(sheetName)
-           && (_sheets.Contains(sheetName) || _columns.ContainsKey(sheetName));
+           && (BlocksSheet(sheetName) || _columns.ContainsKey(sheetName));
 
     /// <summary>
     /// Returns the string-column slot indices (<c>0..StringColumns.Length - 1</c>) allowed for

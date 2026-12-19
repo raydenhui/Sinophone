@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 19;
+    private const int FormatVersion = 20;
 
     internal readonly record struct EarlyInstallState(
         bool KeyDirty,
@@ -475,6 +475,10 @@ public sealed class NativePageService : IDisposable
         if (_prepareTask is not null)
             return;
 
+        var configSnapshot = SnapshotPrepareConfiguration(_configuration);
+        var rawSource = _rawStore.Source;
+        var fallbackRawSource = configSnapshot.UseFallbackVariant ? _rawStore.FallbackSource : null;
+
         var cancellation = new CancellationTokenSource();
         _prepareCancellation = cancellation;
         // Keep the persistent DoFileJob hook and current routes active while preparing a new config.
@@ -497,7 +501,7 @@ public sealed class NativePageService : IDisposable
         {
             try
             {
-                return Prepare(envKey, key, rules, cancellation.Token);
+                return Prepare(envKey, key, rules, configSnapshot, rawSource, fallbackRawSource, cancellation.Token);
             }
             catch (Exception ex)
             {
@@ -506,10 +510,38 @@ public sealed class NativePageService : IDisposable
         }, cancellation.Token);
     }
 
+    internal static Configuration SnapshotPrepareConfiguration(Configuration source)
+    {
+        var copy = new Configuration
+        {
+            Enabled = source.Enabled,
+            Variant = source.Variant,
+            Conversion = source.Conversion,
+            UseFallbackVariant = source.UseFallbackVariant,
+            StoryPages = source.StoryPages,
+            PageSensitiveSheets = source.PageSensitiveSheets,
+            PageAllSheets = source.PageAllSheets,
+            NativeUiEnabled = source.NativeUiEnabled,
+        };
+
+        foreach (var surface in Enum.GetValues<TranslationSurface>())
+        {
+            var srcPref = source.SurfaceSettingsFor(surface);
+            var dstPref = copy.SurfaceSettingsFor(surface);
+            dstPref.Mode = srcPref.Mode;
+            dstPref.ShowEnglish = srcPref.ShowEnglish;
+        }
+
+        return copy;
+    }
+
     private PrepareResult Prepare(
         string envKey,
         string key,
         IReadOnlyList<NativeSheetRule> baseRules,
+        Configuration config,
+        NativeRawPageSource? rawSource,
+        NativeRawPageSource? fallbackRawSource,
         CancellationToken token)
     {
         var pool = new NativePagePool(EnvironmentDirectory(envKey));
@@ -533,8 +565,6 @@ public sealed class NativePageService : IDisposable
                 existingRoutes);
         }
 
-        var rawSource = _rawStore.Source;
-        var fallbackRawSource = _configuration.UseFallbackVariant ? _rawStore.FallbackSource : null;
         if (rawSource is null && fallbackRawSource is null)
             return new PrepareResult(envKey, key, 0, 0, "The ixion data source is not loaded.", [], []);
 
@@ -551,20 +581,21 @@ public sealed class NativePageService : IDisposable
                 availableSheets.Add(name);
         }
 
-        var rules = NativeUiPolicy.ExpandDynamicSheets(_configuration, baseRules, availableSheets);
+        var rules = NativeUiPolicy.ExpandDynamicSheets(config, baseRules, availableSheets);
 
         var poolIndex = pool.LoadIndex(FormatVersion);
         var indexDirty = false;
 
         var language = LanguageSuffix(_dataManager.Language);
-        var fallbackVariant = _configuration.Variant == ChineseVariant.Traditional
+        var fallbackVariant = config.Variant == ChineseVariant.Traditional
             ? ChineseVariant.Simplified
             : ChineseVariant.Traditional;
         var fallbackConversion = fallbackVariant == ChineseVariant.Simplified
             ? ChineseConversion.SimplifiedToTraditional
             : ChineseConversion.TraditionalToSimplified;
         string ConvertFallback(string text) => ChineseConverter.Convert(text, fallbackConversion);
-        string ConvertOutputText(string text) => ChineseConverter.Convert(text, _configuration.Conversion);
+        var outputConversion = config.Conversion;
+        string ConvertOutputText(string text) => ChineseConverter.Convert(text, outputConversion);
 
         var written = new Dictionary<string, (string Sheet, string Bucket)>(StringComparer.OrdinalIgnoreCase);
         var skipped = new List<string>();
@@ -574,7 +605,7 @@ public sealed class NativePageService : IDisposable
         var changedSheets = new HashSet<string>(StringComparer.Ordinal);
         var rulePages = new List<(NativeSheetRule Rule, string Bucket, List<string> Paths)>();
         var otherSheetsWritten = 0;
-        Func<string, string>? convertOutput = _configuration.Conversion != ChineseConversion.None
+        Func<string, string>? convertOutput = outputConversion != ChineseConversion.None
             ? ConvertOutputText
             : null;
 
@@ -591,13 +622,13 @@ public sealed class NativePageService : IDisposable
                     continue;
                 }
 
-                var mode = _configuration.PageAllSheets ? NativePageTextMode.Chinese : rule.Mode(_configuration);
-                var rowFilter = _configuration.PageAllSheets ? ScriptRowFilter.All : rule.RowFilter;
-                var filterMode = _configuration.PageAllSheets || rowFilter == ScriptRowFilter.All
+                var mode = config.PageAllSheets ? NativePageTextMode.Chinese : rule.Mode(config);
+                var rowFilter = config.PageAllSheets ? ScriptRowFilter.All : rule.RowFilter;
+                var filterMode = config.PageAllSheets || rowFilter == ScriptRowFilter.All
                     ? RowFilterMode.None
                     : (rule.FilterMode == RowFilterMode.None ? RowFilterMode.ScriptKey : rule.FilterMode);
-                var ruleAllowedSlots = _configuration.PageAllSheets ? null : rule.AllowedSlotSet();
-                var bucket = ResolveRuleBucket(rule, _configuration);
+                var ruleAllowedSlots = config.PageAllSheets ? null : rule.AllowedSlotSet();
+                var bucket = ResolveRuleBucket(rule, config);
                 var entryKey = NativePagePool.EntryKey(bucket, rule.Sheet);
 
                 if (poolIndex.Sheets.TryGetValue(entryKey, out var cached))
@@ -703,17 +734,21 @@ public sealed class NativePageService : IDisposable
                 var fallbackRawCompatible = fallbackRawSource is not null
                                             && fallbackRawSource.TryGetSchema(rule.Sheet, out var fallbackSchema)
                                             && NativeRawPageSource.CompatibleLayout(schema, fallbackSchema);
-                // When the primary archive has a script sheet whose row count differs from live
-                // (for example TC trailing Global on an edited quest), patch row-by-row via
-                // script keys so primary translations are kept and fallback fills only missing rows.
-                var preferCrossPatchForPrimaryScript = !primaryRawCompatible
-                                                       && primaryHasSchema
-                                                       && NativeSheetCatalog.IsScriptSheet(rule.Sheet);
+                // When the primary archive holds a sheet whose row count or fixed size differs from
+                // live (for example TC trailing Global while CN matches), patch row-by-row when
+                // primary is a script sheet or shares string column indices so primary translations
+                // are preserved and fallback fills only missing/untranslated cells.
+                var preferCrossPatchForPrimary = ShouldPreferCrossPatchForPrimary(
+                    rule.Sheet,
+                    schema,
+                    primaryHasSchema ? sourceSchema : null,
+                    primaryRawCompatible,
+                    fallbackRawCompatible);
 
                 int builtPages;
                 bool anyChanged;
                 bool noMatchingRows;
-                if ((primaryRawCompatible || fallbackRawCompatible) && !preferCrossPatchForPrimaryScript)
+                if ((primaryRawCompatible || fallbackRawCompatible) && !preferCrossPatchForPrimary)
                 {
                     (builtPages, anyChanged, noMatchingRows) = PrepareRawRule(
                         rule,
@@ -793,7 +828,7 @@ public sealed class NativePageService : IDisposable
 
             // Also cover any localized script sheets or unassigned sheets from the raw source so turning
             // on all components matches PageAllSheets without relying on the test switch.
-            if (_configuration.PageAllSheets && (rawSource is not null || fallbackRawSource is not null))
+            if (config.PageAllSheets && (rawSource is not null || fallbackRawSource is not null))
             {
                 var all = PrepareEverySheet(
                     pool,
@@ -819,6 +854,7 @@ public sealed class NativePageService : IDisposable
             else if (rawSource is not null || fallbackRawSource is not null)
             {
                 var extra = PrepareExtraRawSheets(
+                    config,
                     pool,
                     poolIndex,
                     language,
@@ -851,10 +887,12 @@ public sealed class NativePageService : IDisposable
                 pool.SaveIndex(poolIndex);
         }
 
+        token.ThrowIfCancellationRequested();
+
         var served = Enum.GetValues<NativeComponent>()
             .Where(component => IsComponentServed(
                 component,
-                _configuration,
+                config,
                 servedSheets,
                 completeSheets,
                 changedSheets,
@@ -864,7 +902,7 @@ public sealed class NativePageService : IDisposable
 
         // Keep every built file in the shared pool, and include only served components in this
         // configuration's active route manifest so disabling one component takes zero rebuild time.
-        if (!_configuration.PageAllSheets)
+        if (!config.PageAllSheets)
         {
             var servedSet = new HashSet<NativeComponent>(served);
             var activePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -902,10 +940,19 @@ public sealed class NativePageService : IDisposable
             Routes = routes,
         };
 
-        pool.SaveManifest(key, manifest);
-        var savedRoutes = pool.TryLoadManifest(key, FormatVersion, out _, out var resolvedRoutes, verifyFiles: false)
-            ? resolvedRoutes
-            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        token.ThrowIfCancellationRequested();
+
+        if (!TrySaveAndVerifyManifest(pool, key, FormatVersion, manifest, out var savedRoutes))
+        {
+            return new PrepareResult(
+                envKey,
+                key,
+                0,
+                0,
+                "Could not save or verify the active native page manifest.",
+                skipped,
+                []);
+        }
 
         var realError = FormatRealErrors(skipped);
 
@@ -919,6 +966,49 @@ public sealed class NativePageService : IDisposable
             served,
             manifest,
             savedRoutes);
+    }
+
+    internal static bool HasMatchingStringColumnIndices(ExhSchema target, ExhSchema source)
+    {
+        if (target.StringColumns.Length == 0 || target.StringColumns.Length != source.StringColumns.Length)
+            return false;
+
+        for (var i = 0; i < target.StringColumns.Length; i++)
+        {
+            if (target.StringColumns[i].Index != source.StringColumns[i].Index)
+                return false;
+        }
+
+        return true;
+    }
+
+    internal static bool ShouldPreferCrossPatchForPrimary(
+        string sheetName,
+        ExhSchema targetSchema,
+        ExhSchema? primarySchema,
+        bool primaryRawCompatible,
+        bool fallbackRawCompatible)
+    {
+        if (primaryRawCompatible || primarySchema is null)
+            return false;
+
+        if (NativeSheetCatalog.IsScriptSheet(sheetName))
+            return true;
+
+        return fallbackRawCompatible && HasMatchingStringColumnIndices(targetSchema, primarySchema);
+    }
+
+    internal static bool TrySaveAndVerifyManifest(
+        NativePagePool pool,
+        string key,
+        int formatVersion,
+        ActivePageManifest manifest,
+        out Dictionary<string, string> resolvedRoutes)
+    {
+        resolvedRoutes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        return pool.SaveManifest(key, manifest)
+               && pool.TryLoadManifest(key, formatVersion, out _, out resolvedRoutes, verifyFiles: false)
+               && resolvedRoutes.Count > 0;
     }
 
     internal static string? FormatRealErrors(IEnumerable<string>? skipped)
@@ -1204,6 +1294,7 @@ public sealed class NativePageService : IDisposable
     /// not assigned to a dedicated component when <see cref="NativeComponent.Others"/> is enabled.
     /// </summary>
     private (int ScriptSheets, int OtherSheets, bool IndexDirty) PrepareExtraRawSheets(
+        Configuration config,
         NativePagePool pool,
         PoolIndex poolIndex,
         string language,
@@ -1220,7 +1311,7 @@ public sealed class NativePageService : IDisposable
         HashSet<string> changedSheets,
         List<(NativeSheetRule Rule, string Bucket, List<string> Paths)> rulePages)
     {
-        var othersEnabled = NativeUiPolicy.IsComponentEnabled(_configuration, NativeComponent.Others);
+        var othersEnabled = NativeUiPolicy.IsComponentEnabled(config, NativeComponent.Others);
         var scriptSheets = 0;
         var otherSheets = 0;
         var indexDirty = false;
@@ -1245,12 +1336,12 @@ public sealed class NativePageService : IDisposable
             if (isScript)
             {
                 owners = NativeUiPolicy.ScriptOwnersFor(name)
-                    .Where(component => NativeUiPolicy.IsComponentEnabled(_configuration, component))
+                    .Where(component => NativeUiPolicy.IsComponentEnabled(config, component))
                     .ToArray();
                 if (owners.Length == 0)
                     continue;
 
-                rowFilter = NativeUiPolicy.ScriptRowFilterFor(_configuration, name);
+                rowFilter = NativeUiPolicy.ScriptRowFilterFor(config, name);
                 if (rowFilter == ScriptRowFilter.None)
                     continue;
             }
@@ -2039,7 +2130,7 @@ public sealed class NativePageService : IDisposable
         if (result.Skipped.Count > 0)
             _log.Info("Native pages: skipped {Count}: {Skipped}", result.Skipped.Count, string.Join("; ", result.Skipped.Take(12)));
 
-        if (result.Pages == 0 || result.Manifest is null || result.Routes is null)
+        if (result.Pages == 0 || result.Manifest is null || result.Routes is null || result.Routes.Count == 0)
         {
             _log.Warning("Native pages: {Error}", result.Error);
             _attemptedKey = string.Empty;
@@ -2289,11 +2380,15 @@ public sealed class NativePageService : IDisposable
             return;
         }
 
-        var rawVersion = _rawStore.Version;
-        if (rawVersion.Length == 0 && !(_configuration.UseFallbackVariant && _rawStore.FallbackVersion.Length > 0))
+        var (rawVersion, fallbackVersion) = ResolveActiveRawVersions(
+            _rawStore.Source is not null,
+            _rawStore.Version,
+            _rawStore.IsFallbackReady(),
+            _rawStore.FallbackVersion);
+        if (rawVersion.Length == 0 && fallbackVersion.Length == 0)
             return;
 
-        _applyState.SetDesiredKey(BuildKey(rules, BuildEnvironmentKey(rawVersion)));
+        _applyState.SetDesiredKey(BuildKey(rules, BuildEnvironmentKey(rawVersion, fallbackVersion)));
     }
 
     private void DisposeHook()
@@ -2307,13 +2402,28 @@ public sealed class NativePageService : IDisposable
         => _pluginInterface.InstalledPlugins.Any(plugin =>
             plugin.IsLoaded && string.Equals(plugin.InternalName, "Gubal", StringComparison.OrdinalIgnoreCase));
 
+    internal static (string PrimaryVersion, string FallbackVersion) ResolveActiveRawVersions(
+        bool hasPrimarySource,
+        string primaryVersion,
+        bool isFallbackReady,
+        string fallbackVersion)
+        => (hasPrimarySource ? primaryVersion : string.Empty,
+            isFallbackReady ? fallbackVersion : string.Empty);
+
     private string BuildEnvironmentKey(string? rawVersion = null, string? fallbackRawVersion = null)
-        => BuildEnvironmentKey(
+    {
+        var (activePrimary, activeFallback) = ResolveActiveRawVersions(
+            _rawStore.Source is not null,
+            _rawStore.Version,
+            _rawStore.IsFallbackReady(),
+            _rawStore.FallbackVersion);
+        return BuildEnvironmentKey(
             GameVersion(),
             _configuration,
-            rawVersion ?? _rawStore.Version,
-            fallbackRawVersion ?? (_configuration.UseFallbackVariant ? _rawStore.FallbackVersion : string.Empty),
+            rawVersion ?? activePrimary,
+            fallbackRawVersion ?? activeFallback,
             _dataManager.Language);
+    }
 
     internal static string BuildEnvironmentKey(
         string gameVersion,

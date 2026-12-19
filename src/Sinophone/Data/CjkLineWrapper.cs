@@ -117,15 +117,13 @@ internal static class CjkLineWrapper
     /// </summary>
     private static int KeepMarksWithTheirCharacter(string text, int fit)
     {
-        if (fit < text.Length && NoLineStart.Contains(text[fit]))
+        // Pull the break backward so no line starts with a closing mark and no line ends with an
+        // opening mark (keeping opening marks on the next line without exceeding maxWidth).
+        while (fit > 1
+               && ((fit < text.Length && NoLineStart.Contains(text[fit]))
+                   || NoLineEnd.Contains(text[fit - 1])))
         {
-            while (fit > 1 && fit < text.Length && NoLineStart.Contains(text[fit]))
-                fit--;
-        }
-        else if (NoLineEnd.Contains(text[fit - 1]) && fit < text.Length)
-        {
-            while (fit < text.Length && NoLineEnd.Contains(text[fit - 1]))
-                fit++;
+            fit--;
         }
 
         return Math.Clamp(fit, 1, text.Length);

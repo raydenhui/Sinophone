@@ -1202,4 +1202,12 @@ public class NativeUiPolicyRuntimeTests
             NativeUiRuntime.SetServed(null);
         }
     }
+
+    [Theory]
+    [InlineData("HousingSpecialShop")]
+    [InlineData("MJISpecialShop")]
+    [InlineData("HousingShopItemCategory")]
+    [InlineData("MJIShopItemGroup")]
+    public void ClassifyDynamicSheet_RoutesHousingAndMjiShopSheetsToShopsBeforeHousing(string sheetName)
+        => Assert.Equal(NativeComponent.Shops, NativeUiPolicy.ClassifyDynamicSheet(sheetName));
 }

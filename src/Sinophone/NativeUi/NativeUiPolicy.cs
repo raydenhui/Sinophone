@@ -834,6 +834,9 @@ public static class NativeUiPolicy
             return NativeComponent.Shops;
         }
 
+        if (EndsWithAny(sheetName, "Shop", "ShopCategory", "ShopItemCategory", "ShopItemGroup"))
+            return NativeComponent.Shops;
+
         // Tier-3 safe prefixes: guides, achievements, voyages, housing, portraits, minigames, social.
         if (StartsWithAny(
                 sheetName,
@@ -857,9 +860,6 @@ public static class NativeUiPolicy
 
         if (StartsWithAny(sheetName, "Housing", "MJI", "MateAuthority"))
             return NativeComponent.Housing;
-
-        if (EndsWithAny(sheetName, "Shop", "ShopCategory", "ShopItemCategory", "ShopItemGroup"))
-            return NativeComponent.Shops;
 
         if (StartsWithAny(sheetName, "Banner", "CharaCard", "GroupPose", "Tofu"))
             return NativeComponent.Portraits;

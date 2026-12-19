@@ -50,6 +50,27 @@ public static class SeStringVariants
                     continue;
                 }
             }
+            else if (payload.MacroCode == MacroCode.IfPcGender)
+            {
+                if (payload.TryGetExpression(out var onFemale, out var onMale)
+                    && onFemale.TryGetString(out var femaleText)
+                    && onMale.TryGetString(out var maleText))
+                {
+                    var branches = new List<string>(ExtractBranches(femaleText));
+                    branches.AddRange(ExtractBranches(maleText));
+                    variants = Combine(variants, branches);
+                    continue;
+                }
+            }
+            else if (payload.MacroCode == MacroCode.Ruby)
+            {
+                if (payload.TryGetExpression(out var baseText, out _)
+                    && baseText.TryGetString(out var baseSpan))
+                {
+                    variants = Combine(variants, ExtractBranches(baseSpan));
+                    continue;
+                }
+            }
             else if (payload.MacroCode == MacroCode.Switch)
             {
                 // Switch has a condition followed by one string per case. Lumina's

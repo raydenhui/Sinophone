@@ -261,6 +261,16 @@ public static class RawExdTranslationLoader
                 continue;
 
             var isQuestSheet = IsQuestSheet(sheet);
+            var localizedKeys = new HashSet<string>(localizedRows.Count, StringComparer.Ordinal);
+            foreach (var localizedCells in localizedRows.Values)
+            {
+                if (localizedCells.Length < 2 || localizedCells[0].Length == 0)
+                    continue;
+
+                var candidateKey = Encoding.UTF8.GetString(localizedCells[0]);
+                if (!string.IsNullOrWhiteSpace(candidateKey))
+                    localizedKeys.Add(candidateKey);
+            }
 
             foreach (var (rowId, cells) in localizedRows)
             {
@@ -278,9 +288,10 @@ public static class RawExdTranslationLoader
                 if (string.IsNullOrWhiteSpace(localizedText))
                     continue;
 
-                if (!TryFindClientBytes(clientRows, scriptKey, rowId, out var clientBytes))
+                if (!TryFindClientRow(clientRows, localizedKeys, scriptKey, rowId, out var clientRow))
                     continue;
 
+                var clientBytes = clientRow.Bytes;
                 var clientSeString = new ReadOnlySeString(clientBytes);
                 var variants = SeStringVariants.Extract(clientSeString);
                 if (variants.Count == 0 || string.IsNullOrWhiteSpace(variants[0]))
@@ -295,7 +306,7 @@ public static class RawExdTranslationLoader
                 var entry = new ScriptEntry
                 {
                     Sheet = sheet,
-                    RowId = rowId,
+                    RowId = clientRow.RowId,
                     English = variants[0],
                     EnglishVariants = variants.Count > 1 ? [.. variants] : null,
                     Template = storedTemplate,
@@ -313,17 +324,19 @@ public static class RawExdTranslationLoader
             artifact.Language);
     }
 
+    private readonly record struct ClientScriptRow(uint RowId, string ScriptKey, byte[] Bytes);
+
     private readonly record struct ClientScriptRows(
-        Dictionary<string, byte[]> ByKey,
-        Dictionary<uint, byte[]> ByRowId);
+        Dictionary<string, ClientScriptRow> ByKey,
+        Dictionary<uint, ClientScriptRow> ByRowId);
 
     private static ClientScriptRows ReadClientScriptSheet(
         string sheet,
         Func<string, byte[]?> readClientFile,
         string clientLanguageSuffix)
     {
-        var byKey = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        var byRowId = new Dictionary<uint, byte[]>();
+        var byKey = new Dictionary<string, ClientScriptRow>(StringComparer.Ordinal);
+        var byRowId = new Dictionary<uint, ClientScriptRow>();
 
         var exhBytes = readClientFile($"exd/{sheet}.exh");
         if (exhBytes is null)
@@ -372,22 +385,39 @@ public static class RawExdTranslationLoader
                 if (textBytes.Length == 0)
                     continue;
 
-                byRowId[row.Key] = textBytes;
-                if (keyBytes.Length > 0)
-                    byKey.TryAdd(Encoding.UTF8.GetString(keyBytes), textBytes);
+                var clientKey = keyBytes.Length > 0 ? Encoding.UTF8.GetString(keyBytes) : string.Empty;
+                var clientRow = new ClientScriptRow(row.Key, clientKey, textBytes);
+                byRowId[row.Key] = clientRow;
+                if (clientKey.Length > 0)
+                    byKey.TryAdd(clientKey, clientRow);
             }
         }
 
         return new ClientScriptRows(byKey, byRowId);
     }
 
-    private static bool TryFindClientBytes(
+    private static bool TryFindClientRow(
         ClientScriptRows clientRows,
+        HashSet<string> localizedKeys,
         string scriptKey,
-        uint rowId,
-        out byte[] clientBytes)
-        => clientRows.ByKey.TryGetValue(scriptKey, out clientBytes!)
-           || clientRows.ByRowId.TryGetValue(rowId, out clientBytes!);
+        uint localizedRowId,
+        out ClientScriptRow clientRow)
+    {
+        if (clientRows.ByKey.TryGetValue(scriptKey, out clientRow))
+            return true;
+
+        // Allow row-id fallback only when the live row's key does not belong to another row in
+        // this localized sheet, preventing deleted cross-patch keys from hijacking shifted rows.
+        if (clientRows.ByRowId.TryGetValue(localizedRowId, out var byId)
+            && (byId.ScriptKey.Length == 0 || !localizedKeys.Contains(byId.ScriptKey)))
+        {
+            clientRow = byId;
+            return true;
+        }
+
+        clientRow = default;
+        return false;
+    }
 
     private static byte[] ReadStringPoolCell(byte[] payload, int fixedSize, int cellOffset)
     {

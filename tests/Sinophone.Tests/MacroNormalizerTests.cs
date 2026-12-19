@@ -397,4 +397,11 @@ public class MacroNormalizerTests
 
         Assert.Equal("He said (-Pattin-) is here.", actual);
     }
+
+    [Theory]
+    [InlineData("(-Radio-)Hello", "Radio")]
+    [InlineData("  (-Radio-)Hello", "Radio")]
+    [InlineData("\r\n(-Pattin-)Hi", "Pattin")]
+    public void ExtractSpeakerPrefix_TrimsLeadingWhitespaceBeforeSlicing(string input, string expected)
+        => Assert.Equal(expected, MacroNormalizer.ExtractSpeakerPrefix(input));
 }

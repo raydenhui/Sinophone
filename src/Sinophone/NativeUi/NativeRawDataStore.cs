@@ -27,6 +27,7 @@ public sealed class NativeRawDataStore : IDisposable
     private readonly PluginLog _log;
     private readonly HttpClient _http;
     private readonly object _gate = new();
+    private readonly object _swapGate = new();
 
     private Task<RawLoad>? _download;
     private Task<RawLoad>? _fallbackDownload;
@@ -51,7 +52,7 @@ public sealed class NativeRawDataStore : IDisposable
     private string _fallbackAutoCheckedTarget = string.Empty;
     private bool _autoSuppressed;
     private ChineseVariant _variant;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public NativeRawDataStore(Configuration configuration, string pluginConfigDirectory, IPluginLog log)
         : this(configuration, pluginConfigDirectory, log, httpHandler: null)
@@ -249,7 +250,7 @@ public sealed class NativeRawDataStore : IDisposable
                 _progress = 0f;
                 _status = "Downloading ixion translation data...";
                 var installed = Version;
-                _download = Task.Run(() => Download(effectiveTarget, latest: true, primaryVariant, installed, token), token);
+                _download = Task.Run(() => Download(effectiveTarget, latest: true, auto: false, primaryVariant, installed, token), token);
             }
 
             if (wantFallback && _fallbackDownload is null)
@@ -262,7 +263,7 @@ public sealed class NativeRawDataStore : IDisposable
                 }
 
                 var fallbackInstalled = FallbackVersion;
-                _fallbackDownload = Task.Run(() => Download(effectiveTarget, latest: true, fallbackVariant, fallbackInstalled, token), token);
+                _fallbackDownload = Task.Run(() => Download(effectiveTarget, latest: true, auto: false, fallbackVariant, fallbackInstalled, token), token);
             }
         }
     }
@@ -378,7 +379,7 @@ public sealed class NativeRawDataStore : IDisposable
                 targetVersion);
 
             var token = EnsureCts().Token;
-            var task = Task.Run(() => Download(targetVersion, latest: true, variant, installed, token), token);
+            var task = Task.Run(() => Download(targetVersion, latest: true, auto: true, variant, installed, token), token);
             if (isFallback)
                 _fallbackDownload = task;
             else
@@ -419,6 +420,8 @@ public sealed class NativeRawDataStore : IDisposable
         if (!_configuration.UseFallbackVariant && FallbackSource is not null)
         {
             DisposeFallbackSource();
+            Volatile.Write(ref _fallbackVersion, string.Empty);
+            _nextFallbackLocalCheck = DateTime.MinValue;
             RefreshReadyStatus(targetVersion);
         }
 
@@ -663,6 +666,12 @@ public sealed class NativeRawDataStore : IDisposable
             var source = new NativeRawPageSource(
                 Path.Combine(root, "sqpack"),
                 LanguageSuffix(variant));
+            if (_disposed)
+            {
+                source.Dispose();
+                return new RawLoad(null, string.Empty, "Store disposed.") { Variant = variant, LocalOnly = true };
+            }
+
             return new RawLoad(source, installedVersion, string.Empty)
             {
                 Variant = variant,
@@ -682,19 +691,21 @@ public sealed class NativeRawDataStore : IDisposable
     private RawLoad Download(
         string targetVersion,
         bool latest,
+        bool auto,
         ChineseVariant variant,
         string installedVersion,
         CancellationToken cancellationToken)
     {
-        var temporaryZip = Path.Combine(_directory, $"{variant}.zip");
-        var temporaryRoot = Path.Combine(_directory, $"{variant}.tmp");
+        var tokenId = Guid.NewGuid().ToString("N");
+        var temporaryZip = Path.Combine(_directory, $"{variant}.{tokenId}.zip");
+        var temporaryRoot = Path.Combine(_directory, $"{variant}.{tokenId}.tmp");
 
         try
         {
             Directory.CreateDirectory(_directory);
             var asset = FindAssetAsync(targetVersion, latest, variant, cancellationToken).GetAwaiter().GetResult();
             if (asset is null)
-                return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.") { Auto = latest, Variant = variant };
+                return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.") { Auto = auto, Variant = variant };
 
             if (latest
                 && installedVersion.Length > 0
@@ -727,44 +738,91 @@ public sealed class NativeRawDataStore : IDisposable
                 }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_disposed)
+                return new RawLoad(null, string.Empty, "Download cancelled.") { Auto = auto, Variant = variant };
+
             Volatile.Write(ref _status, "Extracting raw EXD files...");
             var sourceVersion = Extract(temporaryZip, temporaryRoot);
 
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_disposed)
+                return new RawLoad(null, string.Empty, "Download cancelled.") { Auto = auto, Variant = variant };
+
             var root = VariantRoot(variant);
-            var backup = root + ".old";
-            TryDeleteDirectory(backup);
+            var backup = $"{root}.{tokenId}.old";
 
-            // Swap the new archive in only after it is complete. If the move fails, put the
-            // old source back instead of leaving a loaded source with its files gone.
-            if (Directory.Exists(root))
-                Directory.Move(root, backup);
+            lock (_swapGate)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_disposed)
+                    return new RawLoad(null, string.Empty, "Download cancelled.") { Auto = auto, Variant = variant };
 
-            try
-            {
-                Directory.Move(temporaryRoot, root);
-                File.WriteAllText(Path.Combine(root, "version.txt"), sourceVersion);
-
-                var source = new NativeRawPageSource(
-                    Path.Combine(root, "sqpack"),
-                    LanguageSuffix(variant));
-                return new RawLoad(source, sourceVersion, string.Empty) { Variant = variant };
-            }
-            catch
-            {
-                if (Directory.Exists(root))
-                    TryDeleteDirectory(root);
-                if (Directory.Exists(backup))
-                    Directory.Move(backup, root);
-                throw;
-            }
-            finally
-            {
                 TryDeleteDirectory(backup);
+
+                // Release any live NativeRawPageSource for this variant before moving root so
+                // Lumina's SqPackStreamPool closes open FileStreams (preventing Windows IOException).
+                var releasedRole = ReleaseLiveSourceFor(variant);
+
+                var movedExisting = false;
+                if (Directory.Exists(root))
+                {
+                    Directory.Move(root, backup);
+                    movedExisting = true;
+                }
+
+                try
+                {
+                    Directory.Move(temporaryRoot, root);
+                    File.WriteAllText(Path.Combine(root, "version.txt"), sourceVersion);
+
+                    var source = new NativeRawPageSource(
+                        Path.Combine(root, "sqpack"),
+                        LanguageSuffix(variant));
+
+                    if (source.ListSheets().Count == 0)
+                    {
+                        source.Dispose();
+                        throw new InvalidDataException("ixion archive has no readable exd/root.exl.");
+                    }
+
+                    if (cancellationToken.IsCancellationRequested || _disposed)
+                    {
+                        source.Dispose();
+                        return new RawLoad(null, string.Empty, "Download cancelled.") { Auto = auto, Variant = variant };
+                    }
+
+                    return new RawLoad(source, sourceVersion, string.Empty) { Variant = variant };
+                }
+                catch
+                {
+                    if (Directory.Exists(root))
+                        TryDeleteDirectory(root);
+                    if (movedExisting && Directory.Exists(backup))
+                    {
+                        try
+                        {
+                            Directory.Move(backup, root);
+                        }
+                        catch (IOException)
+                        {
+                        }
+                    }
+
+                    if (releasedRole != ReleasedSourceRole.None && !_disposed)
+                        TryReopenReleasedSource(variant, releasedRole);
+
+                    throw;
+                }
+                finally
+                {
+                    TryDeleteDirectory(backup);
+                }
             }
         }
         catch (Exception ex)
         {
-            return new RawLoad(null, string.Empty, ex.Message) { Auto = latest, Variant = variant };
+            return new RawLoad(null, string.Empty, ex.Message) { Auto = auto, Variant = variant };
         }
         finally
         {
@@ -992,6 +1050,78 @@ public sealed class NativeRawDataStore : IDisposable
         source?.Dispose();
     }
 
+    private ReleasedSourceRole ReleaseLiveSourceFor(ChineseVariant variant)
+    {
+        if (variant == _variant)
+        {
+            var previous = Interlocked.Exchange(ref _source, null);
+            if (previous is null)
+                return ReleasedSourceRole.None;
+
+            previous.Dispose();
+            return ReleasedSourceRole.Primary;
+        }
+
+        if (variant == OppositeVariant(_variant))
+        {
+            var previous = Interlocked.Exchange(ref _fallbackSource, null);
+            if (previous is null)
+                return ReleasedSourceRole.None;
+
+            previous.Dispose();
+            return ReleasedSourceRole.Fallback;
+        }
+
+        return ReleasedSourceRole.None;
+    }
+
+    private void TryReopenReleasedSource(ChineseVariant variant, ReleasedSourceRole role)
+    {
+        try
+        {
+            var sqpack = Path.Combine(VariantRoot(variant), "sqpack");
+            if (!Directory.Exists(sqpack))
+                return;
+
+            var reopened = new NativeRawPageSource(sqpack, LanguageSuffix(variant));
+            if (_disposed)
+            {
+                reopened.Dispose();
+                return;
+            }
+
+            if (role == ReleasedSourceRole.Primary)
+            {
+                if (variant != _variant || Interlocked.CompareExchange(ref _source, reopened, null) is not null)
+                    reopened.Dispose();
+                else if (_disposed)
+                    DisposeSource();
+            }
+            else if (role == ReleasedSourceRole.Fallback)
+            {
+                if (variant != OppositeVariant(_variant) || Interlocked.CompareExchange(ref _fallbackSource, reopened, null) is not null)
+                    reopened.Dispose();
+                else if (_disposed)
+                    DisposeFallbackSource();
+            }
+            else
+            {
+                reopened.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Raw EXD: could not reopen {Variant} archive after a failed swap.", variant);
+        }
+    }
+
+    private enum ReleasedSourceRole
+    {
+        None,
+        Primary,
+        Fallback,
+    }
+
     private static void TryDelete(string path)
     {
         try
@@ -1024,8 +1154,12 @@ public sealed class NativeRawDataStore : IDisposable
         _disposed = true;
         lock (_gate)
         {
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = null;
             _download = null;
             _fallbackDownload = null;
+            _checkTask = null;
         }
 
         DisposeSource();

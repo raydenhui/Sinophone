@@ -122,4 +122,41 @@ public class NativeSeStringTests
         // Negative int overflow (bit 31 set via 0xFE with top byte 0x80) must be rejected.
         Assert.False(NativeSeString.TryReadPackedUInt([0xFE, 0x80, 0x00, 0x00, 0x01], 0, out _, out _));
     }
+
+    [Fact]
+    public void TryValidate_RejectsMaxIntLengthWithoutSignedOverflow()
+    {
+        // bodyStart = 7, length = int.MaxValue -> unchecked bodyStart + length would overflow negative.
+        byte[] data = [0x02, 0x00, 0xFE, 0x7F, 0xFF, 0xFF, 0xFF, 0x03];
+
+        Assert.False(NativeSeString.TryValidate(data, out _));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(206)]
+    [InlineData(207)]
+    [InlineData(255)]
+    [InlineData(256)]
+    [InlineData(65535)]
+    [InlineData(65536)]
+    [InlineData(0x01020304)]
+    public void TryWritePackedUInt_RoundTripsAcrossEncodingBoundaries(int value)
+    {
+        var buffer = new List<byte>();
+        Assert.True(NativeSeString.TryWritePackedUInt(buffer, value));
+        Assert.DoesNotContain((byte)0, buffer);
+        Assert.True(NativeSeString.TryReadPackedUInt(buffer.ToArray(), 0, out var decoded, out var next));
+        Assert.Equal(value, decoded);
+        Assert.Equal(buffer.Count, next);
+    }
+
+    [Fact]
+    public void TryWritePackedUInt_RejectsNegativeValues()
+    {
+        var buffer = new List<byte>();
+        Assert.False(NativeSeString.TryWritePackedUInt(buffer, -1));
+        Assert.Empty(buffer);
+    }
 }

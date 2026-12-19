@@ -248,6 +248,188 @@ public class NativeRawDataStoreTests : IDisposable
         Assert.Equal(string.Empty, store.Version);
     }
 
+    [Fact]
+    public async Task UpdateWhileSourceLoaded_SwapsToNewArchiveAndRecoversOnFailure()
+    {
+        Directory.CreateDirectory(_root);
+        SeedInstalledSqPack(Path.Combine(_root, "native", "raw", "tc"), "2026.11.05.0000.0000", "EXLT,2\nItem,0\n");
+
+        var validUpdateZip = Path.Combine(_root, "tc-v2.zip");
+        CreateValidSqPackZip(validUpdateZip, "2026.11.25.0000.0000", "EXLT,2\nAddon,0\n");
+        var validUpdateBytes = File.ReadAllBytes(validUpdateZip);
+
+        var corruptUpdateZip = Path.Combine(_root, "tc-corrupt.zip");
+        CreateIxionZip(corruptUpdateZip, "2026.12.01.0000.0000", includeAllThree: true);
+        var corruptUpdateBytes = File.ReadAllBytes(corruptUpdateZip);
+
+        var serveCorrupt = false;
+        var handler = new FakeHttpHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+            {
+                var manifest = serveCorrupt
+                    ? """{ "tcVersion": "2026.12.01.0000.0000", "tcUrl": "https://example.com/userjoy-2026.12.01.0000.0000.zip" }"""
+                    : """{ "tcVersion": "2026.11.25.0000.0000", "tcUrl": "https://example.com/userjoy-2026.11.25.0000.0000.zip" }""";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(manifest, Encoding.UTF8, "application/json"),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(serveCorrupt ? corruptUpdateBytes : validUpdateBytes),
+            });
+        });
+
+        var config = new Configuration
+        {
+            Variant = ChineseVariant.Traditional,
+            UseFallbackVariant = false,
+            DownloadBothVariants = false,
+        };
+
+        using var store = new NativeRawDataStore(config, _root, new FakePluginLog(), handler);
+        store.OpenInstalledSync("2026.11.05.0000.0000");
+        Assert.True(store.IsReady);
+        Assert.Equal(["Item"], store.Source!.ListSheets());
+
+        // 1. Update while live SqPack source has open stream handles -> cleanly releases, swaps, and opens v2.
+        store.StartDownload("2026.11.25.0000.0000");
+        await PollUntilIdleAsync(store, "2026.11.25.0000.0000");
+
+        Assert.True(store.IsReady);
+        Assert.Null(store.Error);
+        Assert.Equal("2026.11.25.0000.0000", store.Version);
+        Assert.Equal(["Addon"], store.Source!.ListSheets());
+
+        // 2. Corrupt update fails validation -> rolls back backup directory and reopens v2 source.
+        serveCorrupt = true;
+        store.StartDownload("2026.12.01.0000.0000");
+        await PollUntilIdleAsync(store, "2026.12.01.0000.0000");
+
+        Assert.NotNull(store.Error);
+        Assert.True(store.IsReady);
+        Assert.Equal("2026.11.25.0000.0000", store.Version);
+        Assert.Equal(["Addon"], store.Source!.ListSheets());
+    }
+
+    [Fact]
+    public async Task Dispose_CancelsInFlightDownloadCleanly()
+    {
+        var downloadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observedCancel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var handler = new FakeHttpHandler(async (req, ct) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+            {
+                const string manifest = """
+                    {
+                      "tcVersion": "2026.11.05.0000.0000",
+                      "tcUrl": "https://example.com/userjoy-2026.11.05.0000.0000.zip"
+                    }
+                    """;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(manifest, Encoding.UTF8, "application/json"),
+                };
+            }
+
+            downloadStarted.TrySetResult();
+            using var reg = ct.Register(() => observedCancel.TrySetResult());
+            await Task.Delay(Timeout.Infinite, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        var config = new Configuration
+        {
+            Variant = ChineseVariant.Traditional,
+            UseFallbackVariant = false,
+            DownloadBothVariants = false,
+        };
+
+        var store = new NativeRawDataStore(config, _root, new FakePluginLog(), handler);
+        store.StartDownload("2026.11.05.0000.0000");
+        await downloadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        store.Dispose();
+        await observedCancel.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(store.IsBusy);
+        Assert.Null(store.Source);
+    }
+
+    [Fact]
+    public async Task Poll_DisablingAndReenablingFallback_ReloadsFallbackImmediately()
+    {
+        SeedInstalledSqPack(Path.Combine(_root, "native", "raw", "tc"), "2026.11.05.0000.0000");
+        SeedInstalledSqPack(Path.Combine(_root, "native", "raw", "cn"), "2026.11.25.0000.0000");
+
+        var config = new Configuration
+        {
+            Variant = ChineseVariant.Traditional,
+            UseFallbackVariant = true,
+        };
+
+        using var store = new NativeRawDataStore(config, _root, new FakePluginLog());
+        store.OpenInstalledSync("2026.11.05.0000.0000");
+        Assert.True(store.IsFallbackReady());
+
+        // Disable fallback and poll -> disposes fallback and resets the local check cooldown.
+        config.UseFallbackVariant = false;
+        store.Poll("2026.11.05.0000.0000");
+        Assert.False(store.IsFallbackReady());
+        Assert.Equal(string.Empty, store.FallbackVersion);
+
+        // Immediately re-enable fallback -> Poll triggers local reload right away instead of waiting 5 seconds.
+        config.UseFallbackVariant = true;
+        store.Poll("2026.11.05.0000.0000");
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        while (!store.IsFallbackReady() && DateTime.UtcNow < deadline)
+        {
+            store.Poll("2026.11.05.0000.0000");
+            await Task.Delay(10);
+        }
+
+        Assert.True(store.IsFallbackReady());
+        Assert.Equal("2026.11.25.0000.0000", store.FallbackVersion);
+    }
+
+    private static async Task PollUntilIdleAsync(NativeRawDataStore store, string targetVersion)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (store.IsBusy && DateTime.UtcNow < deadline)
+        {
+            store.Poll(targetVersion);
+            await Task.Delay(10);
+        }
+
+        store.Poll(targetVersion);
+    }
+
+    private void CreateValidSqPackZip(string zipPath, string version, string rootExlContent)
+    {
+        var staging = Path.Combine(_root, $"zip-seed-{Guid.NewGuid():N}");
+        SeedInstalledSqPack(staging, version, rootExlContent);
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            var verEntry = archive.CreateEntry("ffxivgame.ver");
+            using (var writer = new StreamWriter(verEntry.Open(), new UTF8Encoding(false)))
+                writer.Write(version);
+
+            foreach (var name in new[] { "0a0000.win32.dat0", "0a0000.win32.index", "0a0000.win32.index2" })
+            {
+                var sourceFile = Path.Combine(staging, "sqpack", "ffxiv", name);
+                archive.CreateEntryFromFile(sourceFile, $"sqpack/ffxiv/{name}");
+            }
+        }
+
+        Directory.Delete(staging, recursive: true);
+    }
+
     private static void CreateIxionZip(string zipPath, string? version, bool includeAllThree)
     {
         using var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create);
@@ -274,14 +456,14 @@ public class NativeRawDataStoreTests : IDisposable
         es.Write([0x41]);
     }
 
-    private static void SeedInstalledSqPack(string variantRoot, string version)
+    private static void SeedInstalledSqPack(string variantRoot, string version, string rootExlContent = "EXLT,2\nItem,0\n")
     {
         var ffxiv = Path.Combine(variantRoot, "sqpack", "ffxiv");
         Directory.CreateDirectory(ffxiv);
         File.WriteAllText(Path.Combine(variantRoot, "version.txt"), version);
 
         // Build minimal valid 0a0000 SqPack files containing exd/root.exl so Lumina.GameData opens them.
-        var exl = Encoding.UTF8.GetBytes("EXLT,2\nItem,0\n");
+        var exl = Encoding.UTF8.GetBytes(rootExlContent);
         var dat = new MemoryStream();
         using (var bw = new BinaryWriter(dat, Encoding.UTF8, leaveOpen: true))
         {

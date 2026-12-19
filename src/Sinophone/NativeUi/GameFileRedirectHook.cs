@@ -154,6 +154,8 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             out var originalInterface,
             originalPath);
 
+        byte result = 0;
+        Exception? failure = null;
         try
         {
             FontReplacementService.WriteUnpackedPath(
@@ -166,19 +168,16 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             // of which page the file thread was given.
             _log.Debug("Native pages: serving {Path} from {LocalPath}.", gamePath, localPath);
 
-            var result = hook.Original(fileHandler, descriptor, priority, isSync);
+            result = hook.Original(fileHandler, descriptor, priority, isSync);
             _log.Debug(
                 "Native pages: served {Path} (result {Result}, size {Size}).",
                 gamePath,
                 result,
                 descriptor->ResourceHandle is null ? 0u : descriptor->ResourceHandle->FileSize);
-            return result;
         }
         catch (Exception ex)
         {
-            // Never throw through the file thread: a managed exception here crashes the game.
-            _log.Warning(ex, "Native pages: could not read {Path} from disk; using the game's file.", gamePath);
-            return hook.Original(fileHandler, descriptor, priority, isSync);
+            failure = ex;
         }
         finally
         {
@@ -186,6 +185,15 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             // starts from the game's own mode and path and not from this page's loose-file state.
             FontReplacementService.RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
         }
+
+        if (failure is not null)
+        {
+            // Never throw through the file thread: a managed exception here crashes the game.
+            _log.Warning(failure, "Native pages: could not read {Path} from disk; using the game's file.", gamePath);
+            return hook.Original(fileHandler, descriptor, priority, isSync);
+        }
+
+        return result;
     }
 
     /// <summary>

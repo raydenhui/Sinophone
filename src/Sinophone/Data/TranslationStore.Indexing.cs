@@ -2,17 +2,41 @@ namespace Sinophone.Data;
 
 public sealed partial class TranslationStore
 {
-    private void Index(
+    private void IndexNameSheets(
         TranslationArtifact artifact,
         IReadOnlyList<ISheetDescriptor> descriptors,
         SheetExtraction extraction,
         PluginLog log)
+        => IndexSheets(artifact, descriptors, extraction, log, nameSheetsOnly: true);
+
+    private void IndexDialogueAndScripts(
+        TranslationArtifact artifact,
+        IReadOnlyList<ISheetDescriptor> descriptors,
+        SheetExtraction extraction,
+        PluginLog log)
+    {
+        var (indexedRows, indexedSlots) = IndexSheets(artifact, descriptors, extraction, log, nameSheetsOnly: false);
+        var indexedScripts = IndexScripts(artifact, log);
+
+        log.Debug("Indexed {Rows:N0} rows, {Slots:N0} text slots and {Scripts:N0} script lines from the {Language} artifact.",
+            indexedRows, indexedSlots, indexedScripts, artifact.Language);
+    }
+
+    private (int Rows, int Slots) IndexSheets(
+        TranslationArtifact artifact,
+        IReadOnlyList<ISheetDescriptor> descriptors,
+        SheetExtraction extraction,
+        PluginLog log,
+        bool nameSheetsOnly)
     {
         var indexedRows = 0;
         var indexedSlots = 0;
 
         foreach (var descriptor in descriptors)
         {
+            if (descriptor.IsNameSheet != nameSheetsOnly)
+                continue;
+
             if (!artifact.Sheets.TryGetValue(descriptor.Name, out var rows))
             {
                 log.Debug("Artifact has no rows for sheet {Sheet}.", descriptor.Name);
@@ -155,10 +179,7 @@ public sealed partial class TranslationStore
             }
         }
 
-        var indexedScripts = IndexScripts(artifact, log);
-
-        log.Debug("Indexed {Rows:N0} rows, {Slots:N0} text slots and {Scripts:N0} script lines from the {Language} artifact.",
-            indexedRows, indexedSlots, indexedScripts, artifact.Language);
+        return (indexedRows, indexedSlots);
     }
 
     /// <summary>
@@ -191,7 +212,7 @@ public sealed partial class TranslationStore
                 && !string.Equals(englishAlias, MacroNormalizer.PlayerNamePlaceholder, StringComparison.OrdinalIgnoreCase))
             {
                 var aliasKey = MacroNormalizer.NormalizeKey(englishAlias);
-                var aliasText = MacroNormalizer.CleanForDisplay(chineseAlias);
+                var aliasText = _indexResolver(chineseAlias);
                 if (aliasKey.Length > 0 && aliasText.Length > 0)
                     _names.AddIfMissing(aliasKey, aliasText);
             }
@@ -212,7 +233,7 @@ public sealed partial class TranslationStore
 
             if (englishAlias.Length > 0 && chineseAlias.Length > 0)
             {
-                var aliasText = MacroNormalizer.CleanForDisplay(chineseAlias);
+                var aliasText = _indexResolver(chineseAlias);
                 if (aliasText.Length > 0)
                     _dialogue.AddAlias(key, englishAlias.Trim(), aliasText);
             }
@@ -250,13 +271,12 @@ public sealed partial class TranslationStore
                     if (branchKey.Length == 0 || string.Equals(branchKey, key, StringComparison.Ordinal))
                         continue;
 
+                    ScriptIndex.NoteScene(scenesInThisArtifact, sceneConflicts, branchKey, scriptKey);
                     IndexScriptKey(
                         branchKey,
                         scriptKey,
                         display,
                         indexedInThisArtifact,
-                        scenesInThisArtifact,
-                        sceneConflicts,
                         ref added);
                 }
             }
@@ -271,8 +291,6 @@ public sealed partial class TranslationStore
                 scriptKey,
                 display,
                 indexedInThisArtifact,
-                scenesInThisArtifact,
-                sceneConflicts,
                 ref added);
         }
 
@@ -305,8 +323,6 @@ public sealed partial class TranslationStore
         string scriptKey,
         string display,
         Dictionary<string, ScriptIndex.ScriptCandidate> indexedInThisArtifact,
-        Dictionary<string, uint> scenesInThisArtifact,
-        HashSet<string> sceneConflicts,
         ref int added)
     {
         if (_scripts.HasAmbiguous(key))
@@ -318,7 +334,11 @@ public sealed partial class TranslationStore
         if (indexedInThisArtifact.TryGetValue(key, out var first))
         {
             if (string.Equals(first.Display, display, StringComparison.Ordinal))
+            {
+                if (!string.IsNullOrEmpty(scriptKey))
+                    indexedInThisArtifact[key] = first.WithKey(scriptKey, ScriptIndex.KeySpeakerTokens(scriptKey));
                 return;
+            }
 
             // Two script lines share this English key with different Chinese. The
             // key cannot tell them apart, so it must not answer either one. Keep
@@ -352,7 +372,6 @@ public sealed partial class TranslationStore
         // branch words collapsed for the others. A line that already matches
         // exactly keeps priority, because the exact lookup runs first.
         _dialogue.AddBranchNeutral(key, display);
-        ScriptIndex.NoteScene(scenesInThisArtifact, sceneConflicts, key, scriptKey);
     }
 
     /// <summary>The converted macro string the artifact stored for one Addon row.</summary>

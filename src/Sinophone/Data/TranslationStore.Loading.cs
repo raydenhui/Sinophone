@@ -189,15 +189,30 @@ public sealed partial class TranslationStore
             playerName,
             dialogueLog);
 
+        // Pass 1: index all name sheets (primary then fallback) before dialogue/Addon/script rows
+        // so ResolveSheetMacros can resolve <Sheet(...)/> embeds during PrepareDisplay.
         if (primary is not null)
-            store.Index(primary, descriptors, extraction, dataLog);
+            store.IndexNameSheets(primary, descriptors, extraction, dataLog);
+
+        var primarySheetNameCount = store.NameEntryCount;
+
+        if (fallback is not null)
+            store.IndexNameSheets(fallback, descriptors, extraction, dataLog);
+
+        var addedFallbackNames = store.NameEntryCount - primarySheetNameCount;
+
+        // Pass 2: index dialogue, Addon, and script sheets (primary then fallback).
+        if (primary is not null)
+            store.IndexDialogueAndScripts(primary, descriptors, extraction, dataLog);
 
         var primaryTextCount = store.TextEntryCount;
-        var primaryNameCount = store.NameEntryCount;
+        var namesBeforeFallbackScripts = store.NameEntryCount;
         var primaryScriptCount = store.ScriptEntryCount;
 
         if (fallback is not null)
-            store.Index(fallback, descriptors, extraction, dataLog);
+            store.IndexDialogueAndScripts(fallback, descriptors, extraction, dataLog);
+
+        addedFallbackNames += store.NameEntryCount - namesBeforeFallbackScripts;
 
         // Several rows can match one prompt. A row that draws a word with a
         // conditional macro matches almost any text in its place, so its template
@@ -217,7 +232,7 @@ public sealed partial class TranslationStore
             store.ScriptEntryCount,
             stopwatch.ElapsedMilliseconds,
             store.TextEntryCount - primaryTextCount,
-            store.NameEntryCount - primaryNameCount,
+            addedFallbackNames,
             store.ScriptEntryCount - primaryScriptCount);
 
         return store;

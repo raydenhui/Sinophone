@@ -802,4 +802,186 @@ public class NativePageServiceHelpersTests
         Assert.True(NativePageService.IsComponentServed(
             NativeComponent.StatusDescriptions, pageAll, ["Status"], ["Status"], ["Status"], 0, pageAllRules));
     }
+
+    [Fact]
+    public void ResolveActiveRawVersions_ExcludesUnloadedPrimaryAndUnavailableFallback()
+    {
+        var neither = NativePageService.ResolveActiveRawVersions(
+            hasPrimarySource: false,
+            primaryVersion: "2026.11.05",
+            isFallbackReady: false,
+            fallbackVersion: "2026.11.25");
+        Assert.Equal(string.Empty, neither.PrimaryVersion);
+        Assert.Equal(string.Empty, neither.FallbackVersion);
+
+        var primaryOnly = NativePageService.ResolveActiveRawVersions(
+            hasPrimarySource: true,
+            primaryVersion: "2026.11.05",
+            isFallbackReady: false,
+            fallbackVersion: "2026.11.25");
+        Assert.Equal("2026.11.05", primaryOnly.PrimaryVersion);
+        Assert.Equal(string.Empty, primaryOnly.FallbackVersion);
+
+        var both = NativePageService.ResolveActiveRawVersions(
+            hasPrimarySource: true,
+            primaryVersion: "2026.11.05",
+            isFallbackReady: true,
+            fallbackVersion: "2026.11.25");
+        Assert.Equal("2026.11.05", both.PrimaryVersion);
+        Assert.Equal("2026.11.25", both.FallbackVersion);
+
+        // Cache key changes once fallback actually becomes ready instead of colliding with fallback-less pages.
+        var cfg = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            Variant = ChineseVariant.Traditional,
+            UseFallbackVariant = true,
+        };
+        var envWithoutFallback = NativePageService.BuildEnvironmentKey(
+            "7.4", cfg, primaryOnly.PrimaryVersion, primaryOnly.FallbackVersion, ClientLanguage.English);
+        var envWithFallback = NativePageService.BuildEnvironmentKey(
+            "7.4", cfg, both.PrimaryVersion, both.FallbackVersion, ClientLanguage.English);
+        Assert.NotEqual(envWithoutFallback, envWithFallback);
+    }
+
+    [Fact]
+    public void SnapshotPrepareConfiguration_IsolatesBackgroundPrepareFromLiveConfigMutations()
+    {
+        var live = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = true,
+            Variant = ChineseVariant.Traditional,
+            Conversion = ChineseConversion.None,
+            UseFallbackVariant = true,
+            StoryPages = StoryPagePolicy.All,
+            PageSensitiveSheets = true,
+            PageAllSheets = false,
+        };
+        live.ItemNameSettings.Mode = DisplayMode.NativePage;
+        live.ItemNameSettings.ShowEnglish = true;
+        live.TalkSettings.Mode = DisplayMode.NativePage;
+
+        var snapshot = NativePageService.SnapshotPrepareConfiguration(live);
+
+        // Mutate every relevant live field after snapshotting.
+        live.Enabled = false;
+        live.NativeUiEnabled = false;
+        live.Variant = ChineseVariant.Simplified;
+        live.Conversion = ChineseConversion.TraditionalToSimplified;
+        live.UseFallbackVariant = false;
+        live.StoryPages = StoryPagePolicy.None;
+        live.PageSensitiveSheets = false;
+        live.PageAllSheets = true;
+        live.ItemNameSettings.Mode = DisplayMode.Off;
+        live.ItemNameSettings.ShowEnglish = false;
+        live.TalkSettings.Mode = DisplayMode.Overlay;
+
+        Assert.True(snapshot.Enabled);
+        Assert.True(snapshot.NativeUiEnabled);
+        Assert.Equal(ChineseVariant.Traditional, snapshot.Variant);
+        Assert.Equal(ChineseConversion.None, snapshot.Conversion);
+        Assert.True(snapshot.UseFallbackVariant);
+        Assert.Equal(StoryPagePolicy.All, snapshot.StoryPages);
+        Assert.True(snapshot.PageSensitiveSheets);
+        Assert.False(snapshot.PageAllSheets);
+        Assert.Equal(DisplayMode.NativePage, snapshot.ItemNameSettings.Mode);
+        Assert.True(snapshot.ItemNameSettings.ShowEnglish);
+        Assert.Equal(DisplayMode.NativePage, snapshot.TalkSettings.Mode);
+    }
+
+    [Fact]
+    public void TrySaveAndVerifyManifest_RejectsEmptyRoutesAndSaveFailures()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"sinophone-manifest-{Guid.NewGuid():N}");
+        try
+        {
+            var pool = new NativePagePool(tempRoot);
+            Assert.True(pool.ChineseCache.Write("exd/Item_0_en.exd", [1, 2, 3, 4]));
+            Assert.True(pool.ChineseCache.TryGetPath("exd/Item_0_en.exd", out var pageFile));
+
+            // 1. Valid manifest with a real route succeeds and resolves the route path.
+            var validManifest = new ActivePageManifest
+            {
+                Key = "full-key",
+                FormatVersion = 1,
+                Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["exd/Item_0_en.exd"] = NativePagePool.RelativePoolPath(NativePagePool.BucketChinese, "exd/Item_0_en.exd"),
+                },
+            };
+            Assert.True(NativePageService.TrySaveAndVerifyManifest(
+                pool, "full-key", 1, validManifest, out var resolved));
+            Assert.Single(resolved);
+            Assert.Equal(pageFile, resolved["exd/Item_0_en.exd"]);
+
+            // 2. Manifest with zero routes fails verification.
+            var emptyManifest = new ActivePageManifest
+            {
+                Key = "empty-key",
+                FormatVersion = 1,
+                Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            };
+            Assert.False(NativePageService.TrySaveAndVerifyManifest(
+                pool, "empty-key", 1, emptyManifest, out var emptyResolved));
+            Assert.Empty(emptyResolved);
+
+            // 3. Save failure (blocking file at configs directory path) returns false.
+            var blockedRoot = Path.Combine(tempRoot, "blocked");
+            Directory.CreateDirectory(blockedRoot);
+            File.WriteAllText(Path.Combine(blockedRoot, "configs"), "blocker");
+            var blockedPool = new NativePagePool(blockedRoot);
+            Assert.False(NativePageService.TrySaveAndVerifyManifest(
+                blockedPool, "full-key", 1, validManifest, out var blockedResolved));
+            Assert.Empty(blockedResolved);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ShouldPreferCrossPatchForPrimary_CoversNonScriptSheetsWithMatchingStringColumns()
+    {
+        // Global Item schema has 200 rows; trailing TC Item schema has 180 rows but identical string column indices.
+        var targetItem = ExhSchema.Parse(NativeTestData.BuildExhWithColumns(
+            fixedSize: 16,
+            columns: [(0, 0), (3, 12), (0, 4), (0, 8)],
+            pages: [(0, 200)],
+            1));
+        var trailingTcItem = ExhSchema.Parse(NativeTestData.BuildExhWithColumns(
+            fixedSize: 16,
+            columns: [(0, 0), (3, 12), (0, 4), (0, 8)],
+            pages: [(0, 180)],
+            1));
+        var shiftedTcItem = ExhSchema.Parse(NativeTestData.BuildExhWithColumns(
+            fixedSize: 16,
+            columns: [(3, 12), (0, 0), (0, 4), (0, 8)],
+            pages: [(0, 180)],
+            1));
+
+        Assert.True(NativePageService.HasMatchingStringColumnIndices(targetItem, trailingTcItem));
+        Assert.False(NativePageService.HasMatchingStringColumnIndices(targetItem, shiftedTcItem));
+
+        // Non-script sheet: prefers cross-patch when primary raw is incompatible, string column indices match, and fallback is compatible.
+        Assert.True(NativePageService.ShouldPreferCrossPatchForPrimary(
+            "Item", targetItem, trailingTcItem, primaryRawCompatible: false, fallbackRawCompatible: true));
+
+        // Does NOT prefer cross-patch when primary string columns shifted, fallback is incompatible, or primary is already compatible.
+        Assert.False(NativePageService.ShouldPreferCrossPatchForPrimary(
+            "Item", targetItem, shiftedTcItem, primaryRawCompatible: false, fallbackRawCompatible: true));
+        Assert.False(NativePageService.ShouldPreferCrossPatchForPrimary(
+            "Item", targetItem, trailingTcItem, primaryRawCompatible: false, fallbackRawCompatible: false));
+        Assert.False(NativePageService.ShouldPreferCrossPatchForPrimary(
+            "Item", targetItem, trailingTcItem, primaryRawCompatible: true, fallbackRawCompatible: true));
+        Assert.False(NativePageService.ShouldPreferCrossPatchForPrimary(
+            "Item", targetItem, primarySchema: null, primaryRawCompatible: false, fallbackRawCompatible: true));
+
+        // Script sheet still prefers cross-patch whenever primary is incompatible and has a schema (even without fallback).
+        Assert.True(NativePageService.ShouldPreferCrossPatchForPrimary(
+            "quest/000/Example_00001", targetItem, trailingTcItem, primaryRawCompatible: false, fallbackRawCompatible: false));
+    }
 }

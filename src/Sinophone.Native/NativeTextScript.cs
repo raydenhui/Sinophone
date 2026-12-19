@@ -8,6 +8,14 @@ namespace Sinophone.Native;
 /// </summary>
 public static class NativeTextScript
 {
+    private const int MaxRecursionDepth = 16;
+    private const byte MacroIf = 0x08;
+    private const byte MacroSwitch = 0x09;
+    private const byte MacroIfPcGender = 0x0B;
+    private const byte MacroIfPcName = 0x0C;
+    private const byte MacroIfSelf = 0x0F;
+    private const byte MacroRuby = 0x4A;
+
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>
@@ -36,8 +44,9 @@ public static class NativeTextScript
     }
 
     /// <summary>
-    /// Converts every literal UTF-8 text span in a raw SeString using <paramref name="convert"/>
-    /// while preserving all binary macro chunks (<c>0x02..0x03</c>) byte for byte. Fails open by
+    /// Converts every literal UTF-8 text span in a raw SeString using <paramref name="convert"/>,
+    /// including embedded <c>0xFF</c> branch strings inside text-bearing conditional/switch/ruby
+    /// macros, while preserving all other binary macro chunks byte for byte. Fails open by
     /// returning the original bytes when the input is not a valid SeString or contains invalid UTF-8.
     /// </summary>
     public static byte[] ConvertLiterals(ReadOnlySpan<byte> data, Func<string, string> convert)
@@ -45,43 +54,142 @@ public static class NativeTextScript
         if (data.IsEmpty || !NativeSeString.TryValidate(data, out _))
             return data.ToArray();
 
-        var output = new List<byte>(data.Length);
-        var changed = false;
+        if (!TryConvertSeStringCore(data, convert, out var output, out var changed, depth: 0) || !changed)
+            return data.ToArray();
+
+        var result = output.ToArray();
+        return Array.IndexOf(result, (byte)0) < 0 && NativeSeString.TryValidate(result, out _)
+            ? result
+            : data.ToArray();
+    }
+
+    private static bool TryConvertSeStringCore(
+        ReadOnlySpan<byte> data,
+        Func<string, string> convert,
+        out List<byte> output,
+        out bool changed,
+        int depth)
+    {
+        output = new List<byte>(data.Length);
+        changed = false;
+        if (depth > MaxRecursionDepth)
+            return false;
+
         var position = 0;
 
         while (position < data.Length)
         {
             var marker = data[position..].IndexOf((byte)0x02);
             if (marker < 0)
-            {
-                if (!AppendConvertedLiteral(output, data[position..], convert, ref changed))
-                    return data.ToArray();
-
-                break;
-            }
+                return AppendConvertedLiteral(output, data[position..], convert, ref changed);
 
             if (!AppendConvertedLiteral(output, data[position..(position + marker)], convert, ref changed))
-                return data.ToArray();
+                return false;
 
             position += marker;
+            if (position + 1 >= data.Length)
+                return false;
+
+            var macroCode = data[position + 1];
             if (!NativeSeString.TryReadPackedUInt(data, position + 2, out var length, out var bodyStart))
-                return data.ToArray();
+                return false;
+
+            if (length > data.Length - 1 - bodyStart)
+                return false;
 
             var end = bodyStart + length;
-            if (end >= data.Length || data[end] != 0x03)
-                return data.ToArray();
+            if (data[end] != 0x03)
+                return false;
 
-            for (var i = position; i <= end; i++)
-                output.Add(data[i]);
+            var body = data.Slice(bodyStart, length);
+            if (!IsTextBearingMacro(macroCode)
+                || !TryConvertMacroPayload(macroCode, body, convert, output, ref changed, depth + 1))
+            {
+                for (var i = position; i <= end; i++)
+                    output.Add(data[i]);
+            }
 
             position = end + 1;
         }
 
-        if (!changed)
-            return data.ToArray();
+        return true;
+    }
 
-        var result = output.ToArray();
-        return NativeSeString.TryValidate(result, out _) ? result : data.ToArray();
+    private static bool TryConvertMacroPayload(
+        byte macroCode,
+        ReadOnlySpan<byte> body,
+        Func<string, string> convert,
+        List<byte> output,
+        ref bool changed,
+        int depth)
+    {
+        if (body.IsEmpty || depth > MaxRecursionDepth)
+            return false;
+
+        var convertedBody = new List<byte>(body.Length);
+        var bodyChanged = false;
+        var firstTextIndex = FirstTextExpressionIndex(macroCode);
+        var pos = 0;
+        var exprIndex = 0;
+
+        while (pos < body.Length)
+        {
+            var exprStart = pos;
+            if (body[pos] == 0xFF && exprIndex >= firstTextIndex)
+            {
+                if (!NativeSeString.TryReadPackedUInt(body, pos + 1, out var strLen, out var strStart)
+                    || strLen > body.Length - strStart)
+                {
+                    return false;
+                }
+
+                var embedded = body.Slice(strStart, strLen);
+                pos = strStart + strLen;
+
+                if (embedded.Length > 0
+                    && NativeSeString.TryValidate(embedded, out _)
+                    && TryConvertSeStringCore(embedded, convert, out var convertedEmbedded, out var embeddedChanged, depth + 1)
+                    && embeddedChanged)
+                {
+                    convertedBody.Add(0xFF);
+                    if (!NativeSeString.TryWritePackedUInt(convertedBody, convertedEmbedded.Count))
+                        return false;
+
+                    convertedBody.AddRange(convertedEmbedded);
+                    bodyChanged = true;
+                }
+                else
+                {
+                    AppendSpan(convertedBody, body[exprStart..pos]);
+                }
+            }
+            else
+            {
+                if (!TrySkipExpression(body, ref pos, depth + 1))
+                    return false;
+
+                AppendSpan(convertedBody, body[exprStart..pos]);
+            }
+
+            exprIndex++;
+        }
+
+        if (!bodyChanged)
+            return false;
+
+        var startCount = output.Count;
+        output.Add(0x02);
+        output.Add(macroCode);
+        if (!NativeSeString.TryWritePackedUInt(output, convertedBody.Count))
+        {
+            output.RemoveRange(startCount, output.Count - startCount);
+            return false;
+        }
+
+        output.AddRange(convertedBody);
+        output.Add(0x03);
+        changed = true;
+        return true;
     }
 
     private static bool AppendConvertedLiteral(
@@ -109,8 +217,7 @@ public static class NativeTextScript
 
         if (string.Equals(converted, decoded, StringComparison.Ordinal))
         {
-            for (var i = 0; i < bytes.Length; i++)
-                output.Add(bytes[i]);
+            AppendSpan(output, bytes);
             return true;
         }
 
@@ -127,34 +234,155 @@ public static class NativeTextScript
             return false;
 
         var builder = new StringBuilder(data.Length);
+        if (!TryReadLiteralsCore(data, builder, depth: 0))
+            return false;
+
+        text = builder.ToString();
+        return true;
+    }
+
+    private static bool TryReadLiteralsCore(ReadOnlySpan<byte> data, StringBuilder builder, int depth)
+    {
+        if (depth > MaxRecursionDepth)
+            return true;
+
         var position = 0;
         while (position < data.Length)
         {
             var marker = data[position..].IndexOf((byte)0x02);
             if (marker < 0)
-            {
-                if (!AppendLiteral(builder, data[position..]))
-                    return false;
-
-                break;
-            }
+                return AppendLiteral(builder, data[position..]);
 
             if (!AppendLiteral(builder, data[position..(position + marker)]))
                 return false;
 
             position += marker;
+            if (position + 1 >= data.Length)
+                return false;
+
+            var macroCode = data[position + 1];
             if (!NativeSeString.TryReadPackedUInt(data, position + 2, out var length, out var bodyStart))
                 return false;
 
-            var end = bodyStart + length;
-            if (end >= data.Length || data[end] != 0x03)
+            if (length > data.Length - 1 - bodyStart)
                 return false;
+
+            var end = bodyStart + length;
+            if (data[end] != 0x03)
+                return false;
+
+            if (IsTextBearingMacro(macroCode) && length > 0)
+            {
+                if (!TryReadMacroEmbeddedLiterals(macroCode, data.Slice(bodyStart, length), builder, depth + 1))
+                    return false;
+            }
 
             position = end + 1;
         }
 
-        text = builder.ToString();
         return true;
+    }
+
+    private static bool TryReadMacroEmbeddedLiterals(
+        byte macroCode,
+        ReadOnlySpan<byte> body,
+        StringBuilder builder,
+        int depth)
+    {
+        if (depth > MaxRecursionDepth)
+            return true;
+
+        var firstTextIndex = FirstTextExpressionIndex(macroCode);
+        var temp = new StringBuilder(body.Length);
+        var pos = 0;
+        var exprIndex = 0;
+
+        while (pos < body.Length)
+        {
+            if (body[pos] == 0xFF && exprIndex >= firstTextIndex)
+            {
+                if (!NativeSeString.TryReadPackedUInt(body, pos + 1, out var strLen, out var strStart)
+                    || strLen > body.Length - strStart)
+                {
+                    return true;
+                }
+
+                var embedded = body.Slice(strStart, strLen);
+                pos = strStart + strLen;
+
+                if (embedded.Length > 0 && NativeSeString.TryValidate(embedded, out _))
+                {
+                    if (!TryReadLiteralsCore(embedded, temp, depth + 1))
+                        return false;
+                }
+            }
+            else if (!TrySkipExpression(body, ref pos, depth + 1))
+            {
+                return true;
+            }
+
+            exprIndex++;
+        }
+
+        if (temp.Length > 0)
+            builder.Append(temp);
+
+        return true;
+    }
+
+    private static bool TrySkipExpression(ReadOnlySpan<byte> data, ref int pos, int depth)
+    {
+        if (depth > MaxRecursionDepth || pos < 0 || pos >= data.Length)
+            return false;
+
+        var marker = data[pos];
+        if (marker is >= 0x01 and <= 0xCF or >= 0xD0 and <= 0xDF or 0xEC)
+        {
+            pos++;
+            return true;
+        }
+
+        if (marker is >= 0xF0 and <= 0xFE)
+            return NativeSeString.TryReadPackedUInt(data, pos, out _, out pos);
+
+        if (marker is >= 0xE8 and <= 0xEB)
+        {
+            pos++;
+            return TrySkipExpression(data, ref pos, depth + 1);
+        }
+
+        if (marker is >= 0xE0 and <= 0xE5)
+        {
+            pos++;
+            return TrySkipExpression(data, ref pos, depth + 1)
+                   && TrySkipExpression(data, ref pos, depth + 1);
+        }
+
+        if (marker == 0xFF)
+        {
+            if (!NativeSeString.TryReadPackedUInt(data, pos + 1, out var strLen, out var strStart)
+                || strLen > data.Length - strStart)
+            {
+                return false;
+            }
+
+            pos = strStart + strLen;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsTextBearingMacro(byte macroCode)
+        => macroCode is MacroIf or MacroSwitch or MacroIfPcGender or MacroIfPcName or MacroIfSelf or MacroRuby;
+
+    private static int FirstTextExpressionIndex(byte macroCode)
+        => macroCode is MacroIf or MacroSwitch ? 1 : 0;
+
+    private static void AppendSpan(List<byte> output, ReadOnlySpan<byte> bytes)
+    {
+        for (var i = 0; i < bytes.Length; i++)
+            output.Add(bytes[i]);
     }
 
     private static bool AppendLiteral(StringBuilder builder, ReadOnlySpan<byte> bytes)

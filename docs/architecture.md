@@ -962,7 +962,7 @@ sheets: `FilterScriptRows` (using the 6-flag `ScriptRowClassifier`), `FilterChoi
 `FilterFateEventCells` (`FateEvent` via `EventParameters[0..7].WidgetType`). It also merges
 selected string slots (`MergeSelectedSlots`), builds bilingual pages (`BuildBilingualFromRaw`),
 and ports strings across patch layouts (`PatchFromRawStrings`). `NativeProtection.Default` skips
-blocked sheets (`WebURL`, `TextCommandParam`, `World`) and preserves live client bytes for protected
+blocked sheets (`WebURL`, `World`, and unlisted `TextCommand*` sheets such as `TextCommandParam`) and preserves live client bytes for protected
 internal columns across `BuildRawPage`, `PatchFromRawStrings`, and `PrepareRawSheetFromSource`.
 `NativePagePool` stores prepared pages in collision-free buckets (`NativePagePool.BucketFor`: `z`,
 `b`, `f_<hex>`, and composite `m_<z|b>_...`) so row-filtered, slot-filtered, and bilingual builds
