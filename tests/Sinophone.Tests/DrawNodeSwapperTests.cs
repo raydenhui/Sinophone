@@ -680,6 +680,226 @@ public sealed unsafe class DrawNodeSwapperTests : IDisposable
         Assert.Equal(resizeBeforeOverwriteRestore, _resizeCalls);
     }
 
+    [Fact]
+    public void CollectTextNodesAndFingerprint_SkipEditableInputs_SkipsTextAndNumericInputSubtrees()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        var titleNode = AllocTextNode("Glamour Dresser", width: 180, height: 20);
+        titleNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        titleNode->AtkResNode.ParentNode = root;
+
+        var textInputComp = AllocComponentNode(ComponentType.TextInput, out var textInputChild, "search query");
+        textInputComp->AtkResNode.ParentNode = root;
+
+        var numericInputComp = AllocComponentNode(ComponentType.NumericInput, out var numericInputChild, "999");
+        numericInputComp->AtkResNode.ParentNode = root;
+
+        var buttonComp = AllocComponentNode(ComponentType.Button, out var buttonChild, "Search");
+        buttonComp->AtkResNode.ParentNode = root;
+
+        // Link as PrevSiblingNode chain (matching live FFXIV ULD layout).
+        root->ChildNode = (AtkResNode*)buttonComp;
+        buttonComp->AtkResNode.PrevSiblingNode = (AtkResNode*)numericInputComp;
+        numericInputComp->AtkResNode.PrevSiblingNode = (AtkResNode*)textInputComp;
+        textInputComp->AtkResNode.PrevSiblingNode = (AtkResNode*)titleNode;
+
+        var swapper = CreateSwapper();
+
+        // Default (skipEditableInputs: false) collects all 4 text nodes.
+        var allNodes = swapper.CollectTextNodes(addon).ToList();
+        Assert.Contains((nint)titleNode, allNodes);
+        Assert.Contains((nint)textInputChild, allNodes);
+        Assert.Contains((nint)numericInputChild, allNodes);
+        Assert.Contains((nint)buttonChild, allNodes);
+        Assert.Equal(4, allNodes.Count);
+
+        // skipEditableInputs: true skips TextInput and NumericInput subtrees while keeping Button and normal nodes.
+        var filteredNodes = swapper.CollectTextNodes(addon, skipEditableInputs: true).ToList();
+        Assert.Contains((nint)titleNode, filteredNodes);
+        Assert.Contains((nint)buttonChild, filteredNodes);
+        Assert.DoesNotContain((nint)textInputChild, filteredNodes);
+        Assert.DoesNotContain((nint)numericInputChild, filteredNodes);
+        Assert.Equal(2, filteredNodes.Count);
+
+        // ComputeVisibleTextFingerprint ignores live typing inside TextInput / NumericInput when skipEditableInputs: true.
+        var fpSkipBefore = swapper.ComputeVisibleTextFingerprint(addon, skipEditableInputs: true);
+        var fpIncludeBefore = swapper.ComputeVisibleTextFingerprint(addon, skipEditableInputs: false);
+
+        WriteRawNodeText(textInputChild, DrawNodeSwapper.ToNullTerminatedUtf8("another search"));
+        WriteRawNodeText(numericInputChild, DrawNodeSwapper.ToNullTerminatedUtf8("1234"));
+
+        var fpSkipAfterInput = swapper.ComputeVisibleTextFingerprint(addon, skipEditableInputs: true);
+        var fpIncludeAfterInput = swapper.ComputeVisibleTextFingerprint(addon, skipEditableInputs: false);
+        Assert.Equal(fpSkipBefore, fpSkipAfterInput);
+        Assert.NotEqual(fpIncludeBefore, fpIncludeAfterInput);
+
+        // Changing a normal non-input text node still updates the fingerprint.
+        WriteRawNodeText(titleNode, DrawNodeSwapper.ToNullTerminatedUtf8("Armoire"));
+        var fpSkipAfterTitle = swapper.ComputeVisibleTextFingerprint(addon, skipEditableInputs: true);
+        Assert.NotEqual(fpSkipBefore, fpSkipAfterTitle);
+    }
+
+    [Fact]
+    public void FitColumnEllipsis_SetsWidthBeforeEllipsisSetText_ForExplicitAndAutoAdjustBranches()
+    {
+        var addon = Alloc<AtkUnitBase>();
+
+        // Simulate FFXIV AtkTextNode::SetText with Ellipsis: if TextFlags.Ellipsis is set,
+        // truncate text whenever it exceeds node->Width (at 10 px per rune).
+        var observedSetTextWidths = new List<(ushort Width, TextFlags Flags)>();
+        var ops = new DrawNodeOperations(
+            (n, utf8) =>
+            {
+                _setTextCalls++;
+                observedSetTextWidths.Add((n->Width, n->TextFlags));
+                var text = Encoding.UTF8.GetString(utf8, 0, Math.Max(0, utf8.Length - 1));
+                if ((n->TextFlags & TextFlags.Ellipsis) != 0 && text.Length * 10 > n->Width)
+                {
+                    var maxChars = Math.Max(1, n->Width / 10 - 1);
+                    text = text[..Math.Min(text.Length, maxChars)] + "…";
+                    WriteRawNodeText(n, DrawNodeSwapper.ToNullTerminatedUtf8(text));
+                    return;
+                }
+
+                WriteRawNodeText(n, utf8);
+            },
+            ResizeNode,
+            (AtkTextNode* n, out ushort w, out ushort h) =>
+            {
+                _measureCalls++;
+                var text = ReadNodeText(n);
+                w = (ushort)(text.Length * 10);
+                h = 20;
+            },
+            static (_, text) => ((ushort)(text.Length * 10), 20));
+        var swapper = new DrawNodeSwapper(ops);
+        swapper.BindAddon("Shop", addon);
+
+        // 1. Explicit fit width wider than originalWidth: Width must be widened BEFORE Ellipsis + SetText.
+        var explicitNode = AllocTextNode("Short", width: 60, height: 20, flags: TextFlags.WordWrap | TextFlags.Ellipsis);
+        swapper.SwapUtf8(
+            "Shop",
+            explicitNode,
+            "十個字元的中文品名啊",
+            DrawNodeSwapper.ToNullTerminatedUtf8("十個字元的中文品名啊"),
+            NodeFitMode.FitColumnEllipsis,
+            explicitFitWidth: 160);
+
+        Assert.Equal((ushort)160, explicitNode->Width);
+        Assert.Equal("十個字元的中文品名啊", ReadNodeText(explicitNode));
+        Assert.Equal((ushort)160, observedSetTextWidths[0].Width);
+        Assert.True((observedSetTextWidths[0].Flags & TextFlags.Ellipsis) != 0);
+
+        // 2. AutoAdjustNodeSize branch: must clear Ellipsis/WordWrap before measurement SetText,
+        //    grow Width up to parent budget (200 - 8 = 192px), and never falsely truncate text that fits.
+        observedSetTextWidths.Clear();
+        var container = Alloc<AtkResNode>();
+        container->Width = 200;
+        var autoNode = AllocTextNode("Hi", width: 40, height: 20, flags: TextFlags.AutoAdjustNodeSize | TextFlags.WordWrap | TextFlags.Ellipsis);
+        autoNode->AtkResNode.ParentNode = container;
+        swapper.SwapUtf8(
+            "Shop",
+            autoNode,
+            "八個字元的中文名",
+            DrawNodeSwapper.ToNullTerminatedUtf8("八個字元的中文名"),
+            NodeFitMode.FitColumnEllipsis);
+
+        // First SetText (for measure) must have Ellipsis and WordWrap cleared.
+        Assert.Equal(TextFlags.None, observedSetTextWidths[0].Flags & (TextFlags.Ellipsis | TextFlags.WordWrap | TextFlags.OverflowHidden | TextFlags.MultiLine));
+        Assert.Equal("八個字元的中文名", ReadNodeText(autoNode));
+        Assert.Equal((ushort)80, autoNode->Width);
+
+        // 3. AutoAdjustNodeSize branch when text exceeds parent budget (192px):
+        //    re-applies Ellipsis AFTER widening Width to fittedWidth so truncation uses fittedWidth, not 40.
+        observedSetTextWidths.Clear();
+        var autoOverflowNode = AllocTextNode("Hi", width: 40, height: 20, flags: TextFlags.AutoAdjustNodeSize | TextFlags.Ellipsis);
+        autoOverflowNode->AtkResNode.ParentNode = container;
+        var longText = "這是一段非常長超過一百八十像素寬度的中文道具名稱文字內容";
+        swapper.SwapUtf8(
+            "Shop",
+            autoOverflowNode,
+            longText,
+            DrawNodeSwapper.ToNullTerminatedUtf8(longText),
+            NodeFitMode.FitColumnEllipsis);
+
+        Assert.Equal(2, observedSetTextWidths.Count);
+        Assert.Equal(TextFlags.None, observedSetTextWidths[0].Flags & TextFlags.Ellipsis);
+        Assert.Equal((ushort)192, observedSetTextWidths[1].Width);
+        Assert.True((observedSetTextWidths[1].Flags & TextFlags.Ellipsis) != 0);
+        Assert.EndsWith("…", ReadNodeText(autoOverflowNode));
+        Assert.True(ReadNodeText(autoOverflowNode).Length >= 18);
+    }
+
+    [Fact]
+    public void NullAddonAndNonTextNodeGuards_NeverDereferenceStaleOrRecycledPointers()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var node = AllocTextNode("Original", width: 120, height: 20);
+        var swapper = CreateSwapper();
+        swapper.BindAddon("Shop", addon);
+
+        swapper.SwapText("Shop", node, "中文", NodeFitMode.GrowSingleLine);
+        var setCallsAfterSwap = _setTextCalls;
+
+        // Passing null addon to SyncForDraw / RestoreAfterDraw must fail safe without dereferencing.
+        Assert.False(swapper.SyncForDraw("Shop", null));
+        swapper.RestoreAfterDraw("Shop", null);
+        Assert.Equal(setCallsAfterSwap, _setTextCalls);
+        Assert.Equal("中文", ReadNodeText(node));
+
+        // Passing null addon to ClearAddon drops entries and marks dirty without touching the node.
+        swapper.ClearAddon("Shop", null);
+        Assert.Equal(setCallsAfterSwap, _setTextCalls);
+        Assert.False(swapper.HasEntries("Shop"));
+        Assert.True(swapper.IsDirty("Shop"));
+        Assert.Equal("中文", ReadNodeText(node));
+
+        // Re-swap, then mutate the node's Type away from NodeType.Text (simulating a recycled node).
+        WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8("Original"));
+        swapper.BindAddon("Shop", addon);
+        swapper.SwapText("Shop", node, "中文", NodeFitMode.GrowSingleLine);
+        setCallsAfterSwap = _setTextCalls;
+
+        node->AtkResNode.Type = NodeType.Image;
+        Assert.False(swapper.HasIntactSwap("Shop", node));
+        Assert.True(swapper.SyncForDraw("Shop", addon));
+        swapper.RestoreAfterDraw("Shop", addon);
+        Assert.Equal(setCallsAfterSwap, _setTextCalls);
+    }
+
+    private AtkComponentNode* AllocComponentNode(ComponentType componentType, out AtkTextNode* childTextNode, string childText)
+    {
+        var compNode = Alloc<AtkComponentNode>();
+        compNode->AtkResNode.Type = (NodeType)1001;
+        compNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+
+        var component = Alloc<AtkComponentBase>();
+        var uldData = Alloc<AtkUldComponentDataBase>();
+        var compInfo = Alloc<AtkUldComponentInfo>();
+        compInfo->ComponentType = componentType;
+        component->UldManager.Objects = (AtkUldObjectInfo*)compInfo;
+        component->UldManager.ObjectCount = 1;
+        component->UldManager.ComponentData = uldData;
+
+        var child = AllocTextNode(childText, width: 120, height: 20);
+        child->AtkResNode.NodeFlags = NodeFlags.Visible;
+        component->UldManager.RootNode = (AtkResNode*)child;
+
+        var nodeList = (AtkResNode**)NativeMemory.AllocZeroed((nuint)sizeof(AtkResNode*));
+        _allocations.Add((nint)nodeList);
+        nodeList[0] = (AtkResNode*)child;
+        component->UldManager.NodeList = nodeList;
+        component->UldManager.NodeListCount = 1;
+
+        compNode->Component = component;
+        childTextNode = child;
+        return compNode;
+    }
+
     private DrawNodeSwapper CreateSwapper()
         => new(new DrawNodeOperations(
             SetNodeText,

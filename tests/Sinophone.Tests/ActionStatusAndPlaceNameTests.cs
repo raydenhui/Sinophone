@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Dalamud.Game.Gui;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Text.Payloads;
 using Lumina.Text.ReadOnly;
 using Sinophone.Data;
 using Sinophone.Handlers;
@@ -872,6 +873,257 @@ public class ActionStatusAndPlaceNameTests
         Assert.True(lookup.TryResolveHoveredAction(DetailKind.Action, 9999, 0, "Blue Spell", false, out var byText));
         Assert.Equal("青魔法", byText.FormattedName);
         Assert.False(lookup.TryResolveHoveredAction(DetailKind.MainCommand, 9999, 0, "Blue Spell", false, out _));
+    }
+
+    [Fact]
+    public void TryResolveStatusTooltip_DisambiguatesDuplicatesUpgradesEmptyDescriptionsAndRejectsUnrelatedTooltips()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Status"] = new()
+            {
+                // Lower-ID row with empty description must be upgraded by row 210 in statusByName.
+                [10] = [Utf8("宣告死亡"), []],
+                [210] = [Utf8("宣告死亡"), Utf8("倒計時結束時陷入無法戰鬥狀態。")],
+                [910] = [Utf8("宣告死亡"), Utf8("倒計時結束時陷入無法戰鬥狀態。體力完全恢復時可解除。")],
+                [500] = [Utf8("再生"), Utf8("持續恢復體力。")],
+                [600] = [Utf8("雙手強化"), Utf8("雙手武器傷害提高。")],
+            },
+        };
+
+        // 1. Even without StatusDetails, lower-ID empty description is upgraded by later row.
+        var noDetailsLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [],
+            [(10, "Doom"), (210, "Doom")],
+            [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+        Assert.Equal("倒計時結束時陷入無法戰鬥狀態。", noDetailsLookup.StatusByName["Doom"].CleanDescription);
+
+        // 2. With StatusDetails, duplicate-name statuses pick the exact matching row by description.
+        var detailsLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [],
+            [(10, "Doom"), (210, "Doom"), (910, "Doom"), (500, "Regen"), (600, "Two-Handed Focus")],
+            [], [],
+            extras: new NativeSurfaceExtraSheets(
+                PrimaryRawSheets: rawSheets,
+                StatusDetails:
+                [
+                    (10, "Doom", ""),
+                    (210, "Doom", "Certain death when counter reaches zero."),
+                    (910, "Doom", "Certain death when counter reaches zero. Can be removed by fully restoring HP."),
+                    (500, "Regen", "Restores HP over time."),
+                    (600, "Two-Handed Focus", "Increases two-handed weapon damage that accommodates parrying."),
+                ]));
+
+        Assert.True(detailsLookup.TryResolveStatusTooltip(
+            "Doom\nCertain death when counter reaches zero.",
+            showEnglish: false,
+            out var doom1));
+        Assert.Equal("宣告死亡\n倒計時結束時陷入無法戰鬥狀態。", doom1);
+
+        Assert.True(detailsLookup.TryResolveStatusTooltip(
+            "Doom\nCertain death when counter reaches zero. Can be removed by fully restoring HP.",
+            showEnglish: false,
+            out var doom2));
+        Assert.Equal("宣告死亡\n倒計時結束時陷入無法戰鬥狀態。體力完全恢復時可解除。", doom2);
+
+        // Wrapped English description with intra-word dash ("two-\rhanded") matches cleanly.
+        Assert.True(detailsLookup.TryResolveStatusTooltip(
+            "Two-Handed Focus\rIncreases two-\rhanded weapon damage that accommodates parrying.",
+            showEnglish: false,
+            out var dashWrapped));
+        Assert.Equal("雙手強化\n雙手武器傷害提高。", dashWrapped);
+
+        // Wrapped English description with soft-hyphen ("accom-\rmodates") matches cleanly.
+        Assert.True(detailsLookup.TryResolveStatusTooltip(
+            "Two-Handed Focus\nIncreases two-handed weapon damage that accom-\rmodates parrying.",
+            showEnglish: false,
+            out var softHyphenWrapped));
+        Assert.Equal("雙手強化\n雙手武器傷害提高。", softHyphenWrapped);
+
+        // Unrelated multi-line tooltip whose first line matches a status name is REJECTED.
+        Assert.False(detailsLookup.TryResolveStatusTooltip(
+            "Doom\nClick to open party finder.",
+            showEnglish: true,
+            out _));
+
+        // Mixed mode: StatusNames = InGameText, StatusDescriptions = NativePage (body already Chinese).
+        Assert.True(detailsLookup.TryResolveStatusTooltip(
+            "Regen\n持續恢復體力。",
+            translateName: true,
+            translateDescription: false,
+            showEnglish: true,
+            out var mixedBodyChinese));
+        Assert.Equal("再生 (Regen)\n持續恢復體力。", mixedBodyChinese);
+
+        // Mixed mode: StatusNames = NativePage bilingual, StatusDescriptions = InGameText (body English) picks right Doom!
+        Assert.True(detailsLookup.TryResolveStatusTooltip(
+            "宣告死亡 (Doom)\nCertain death when counter reaches zero. Can be removed by fully restoring HP.",
+            translateName: false,
+            translateDescription: true,
+            showEnglish: false,
+            out var mixedBilingualDoom2));
+        Assert.Equal("宣告死亡 (Doom)\n倒計時結束時陷入無法戰鬥狀態。體力完全恢復時可解除。", mixedBilingualDoom2);
+    }
+
+    [Fact]
+    public void ActionDescriptionEvaluator_DispatchesXmlIf_HandlesLuminaEscapes_AndRejectsRemainingDynamicMacros()
+    {
+        var drg80 = new PlayerParameterContext(ClassJobId: 22, ActualLevel: 80, EffectiveLevel: 80);
+        var pld50 = new PlayerParameterContext(ClassJobId: 19, ActualLevel: 50, EffectiveLevel: 50);
+
+        // 1. XML <If(...)>...<Else/>...</If> is reachable end-to-end through NativeSurfaceLookup.
+        var emptyUint = new Dictionary<uint, string>();
+        var emptyText = new Dictionary<string, string>(StringComparer.Ordinal);
+        var xmlLookup = new NativeSurfaceLookup(
+            actionById: new Dictionary<uint, string> { [75] = "精準刺" },
+            actionDescById: new Dictionary<uint, string>
+            {
+                [75] = "<If(Equal(PlayerParameter(68),22))>龍騎士強化威力<Else/>一般威力</If>",
+            },
+            traitById: emptyUint,
+            mainCommandById: emptyUint,
+            mainCommandDescById: emptyUint,
+            actionNameByText: emptyText,
+            statusByName: new Dictionary<string, StatusLookupEntry>(StringComparer.OrdinalIgnoreCase),
+            placeNameByText: emptyText);
+
+        Assert.True(xmlLookup.TryResolveHoveredAction(DetailKind.Action, 75, 0, "True Thrust", false, out var xmlDrg, drg80));
+        Assert.NotNull(xmlDrg.EncodedDescriptionUtf8);
+        Assert.Equal("龍騎士強化威力", Encoding.UTF8.GetString(xmlDrg.EncodedDescriptionUtf8!, 0, xmlDrg.EncodedDescriptionUtf8!.Length - 1));
+
+        Assert.True(xmlLookup.TryResolveHoveredAction(DetailKind.Action, 75, 0, "True Thrust", false, out var xmlPld, pld50));
+        Assert.NotNull(xmlPld.EncodedDescriptionUtf8);
+        Assert.Equal("一般威力", Encoding.UTF8.GetString(xmlPld.EncodedDescriptionUtf8!, 0, xmlPld.EncodedDescriptionUtf8!.Length - 1));
+
+        // 2. Lumina <if([gnum...],...,...)> with escaped comma/parens/backslash inside branches.
+        const string escapedLumina = @"<if([gnum69>=70],威力200\, 效果 \(強化\) \\測試,威力100)>";
+        Assert.Equal(@"威力200\, 效果 \(強化\) \\測試", ActionDescriptionEvaluator.TryEvaluateLumina(escapedLumina, drg80));
+        Assert.Equal("威力100", ActionDescriptionEvaluator.TryEvaluateLumina(escapedLumina, pld50));
+
+        // Round-trip through real Lumina SeString -> ToMacroString -> NativeSurfaceLookup evaluation.
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Action"] = new()
+            {
+                [100] = [Utf8("測試技")],
+                [101] = [Utf8("動態技")],
+            },
+            ["ActionTransient"] = new()
+            {
+                [100] = [MacroBytes("對目標發動攻擊。" + escapedLumina)],
+                // Selected branch at lv80 contains another dynamic macro (<ifpcgender>), while lv50 branch is static.
+                [101] = [MacroBytes("對目標發動攻擊。<if([gnum69>=70],<ifpcgender(男,女)>威力200,純靜態威力100)>")],
+            },
+        };
+        var luminaLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [(100, "Test Skill"), (101, "Dynamic Skill")],
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        Assert.True(luminaLookup.TryResolveHoveredAction(DetailKind.Action, 100, 0, "Test Skill", false, out var escapedRes, drg80));
+        Assert.NotNull(escapedRes.EncodedDescriptionUtf8);
+        var escapedPlain = new ReadOnlySeStringSpan(escapedRes.EncodedDescriptionUtf8.AsSpan(0, escapedRes.EncodedDescriptionUtf8.Length - 1)).ExtractText();
+        Assert.Equal(@"對目標發動攻擊。威力200, 效果 (強化) \測試", escapedPlain);
+
+        // Selected branch with residual <ifpcgender> macro MUST be rejected by TryEncodeLuminaMacro.
+        Assert.True(luminaLookup.TryResolveHoveredAction(DetailKind.Action, 101, 0, "Dynamic Skill", false, out var dynamicRejected, drg80));
+        Assert.Null(dynamicRejected.EncodedDescriptionUtf8);
+
+        // Unselected branch had <ifpcgender>, but selected lv50 branch is purely static -> succeeds!
+        Assert.True(luminaLookup.TryResolveHoveredAction(DetailKind.Action, 101, 0, "Dynamic Skill", false, out var staticBranch, pld50));
+        Assert.NotNull(staticBranch.EncodedDescriptionUtf8);
+        Assert.Equal("對目標發動攻擊。純靜態威力100", Encoding.UTF8.GetString(staticBranch.EncodedDescriptionUtf8!, 0, staticBranch.EncodedDescriptionUtf8!.Length - 1));
+    }
+
+    [Fact]
+    public void TryResolvePlaceNameSeString_OnlySetsHasDecorIconForIconMacrosAndPuaGlyphs()
+    {
+        var emptyUint = new Dictionary<uint, string>();
+        var emptyText = new Dictionary<string, string>(StringComparer.Ordinal);
+        var lookup = new NativeSurfaceLookup(
+            emptyUint, emptyUint, emptyUint, emptyUint, emptyUint,
+            emptyText,
+            new Dictionary<string, StatusLookupEntry>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Limsa Lominsa"] = "利姆薩・羅敏薩" });
+
+        // Color-only macro (MacroCode.ColorType = 0x48): hasDecorIcon MUST be false.
+        byte[] colorWrapped =
+        [
+            0x02, 0x48, 0x02, 0x01, 0x03,
+            .. Utf8("Limsa Lominsa"),
+            0x02, 0x48, 0x01, 0x03,
+        ];
+        var seenColorDecor = true;
+        Assert.True(lookup.TryResolvePlaceNameSeString(
+            colorWrapped,
+            showEnglish: false,
+            (text, hasDecor) =>
+            {
+                seenColorDecor = hasDecor;
+                return text;
+            },
+            out _,
+            out _));
+        Assert.False(seenColorDecor);
+
+        // MacroCode.Icon: hasDecorIcon MUST be true.
+        byte[] iconWrapped =
+        [
+            0x02, (byte)MacroCode.Icon, 0x02, 0x39, 0x03,
+            .. Utf8("Limsa Lominsa"),
+        ];
+        var seenIconDecor = false;
+        Assert.True(lookup.TryResolvePlaceNameSeString(
+            iconWrapped,
+            showEnglish: false,
+            (text, hasDecor) =>
+            {
+                seenIconDecor = hasDecor;
+                return text;
+            },
+            out _,
+            out _));
+        Assert.True(seenIconDecor);
+
+        // MacroCode.Icon2: hasDecorIcon MUST be true.
+        byte[] icon2Wrapped =
+        [
+            0x02, (byte)MacroCode.Icon2, 0x02, 0x39, 0x03,
+            .. Utf8("Limsa Lominsa"),
+        ];
+        var seenIcon2Decor = false;
+        Assert.True(lookup.TryResolvePlaceNameSeString(
+            icon2Wrapped,
+            showEnglish: false,
+            (text, hasDecor) =>
+            {
+                seenIcon2Decor = hasDecor;
+                return text;
+            },
+            out _,
+            out _));
+        Assert.True(seenIcon2Decor);
+
+        // PUA glyph prefix (\uE03D): hasDecorIcon MUST be true.
+        var seenPuaDecor = false;
+        Assert.True(lookup.TryResolvePlaceNameSeString(
+            Utf8("\uE03D Limsa Lominsa"),
+            showEnglish: false,
+            (text, hasDecor) =>
+            {
+                seenPuaDecor = hasDecor;
+                return text;
+            },
+            out _,
+            out _));
+        Assert.True(seenPuaDecor);
     }
 }
 

@@ -70,7 +70,7 @@ internal sealed unsafe class DrawNodeSwapper
         _ops = ops;
     }
 
-    public List<nint> CollectTextNodes(AtkUnitBase* addon)
+    public List<nint> CollectTextNodes(AtkUnitBase* addon, bool skipEditableInputs = false)
     {
         _scratchNodes.Clear();
         _visitedTextNodes.Clear();
@@ -79,12 +79,12 @@ internal sealed unsafe class DrawNodeSwapper
             return _scratchNodes;
 
         if (addon->RootNode is not null)
-            WalkTree(addon->RootNode, 0);
+            WalkTree(addon->RootNode, 0, skipEditableInputs);
 
         if (addon->UldManager.NodeList is not null)
         {
             for (var i = 0; i < addon->UldManager.NodeListCount; i++)
-                VisitNodeAndChildren(addon->UldManager.NodeList[i], 0);
+                VisitNodeAndChildren(addon->UldManager.NodeList[i], 0, skipEditableInputs);
         }
 
         return _scratchNodes;
@@ -93,13 +93,13 @@ internal sealed unsafe class DrawNodeSwapper
     /// <summary>
     /// Collects text nodes under a single container subtree without walking sibling trees.
     /// </summary>
-    public List<nint> CollectTextNodesFrom(AtkResNode* rootNode)
+    public List<nint> CollectTextNodesFrom(AtkResNode* rootNode, bool skipEditableInputs = false)
     {
         _scratchNodes.Clear();
         _visitedTextNodes.Clear();
         _visitedResNodes.Clear();
         if (rootNode is not null)
-            VisitNodeAndChildren(rootNode, 0);
+            VisitNodeAndChildren(rootNode, 0, skipEditableInputs);
 
         return _scratchNodes;
     }
@@ -181,6 +181,7 @@ internal sealed unsafe class DrawNodeSwapper
 
     public bool HasIntactSwap(string addonName, AtkTextNode* node)
         => node is not null
+           && node->AtkResNode.Type == NodeType.Text
            && _addons.TryGetValue(addonName, out var state)
            && state.Swaps.TryGetValue((nint)node, out var swap)
            && node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes);
@@ -307,6 +308,10 @@ internal sealed unsafe class DrawNodeSwapper
         return true;
     }
 
+    public static bool IsEditableInputComponent(AtkComponentBase* component)
+        => TryGetComponentType(component, out var componentType)
+           && componentType is ComponentType.TextInput or ComponentType.NumericInput;
+
     /// <summary>
     /// Zero-allocation FNV-1a fingerprint over visible collected text nodes (address, ancestor
     /// visibility bits, and raw text bytes) for periodic late-population and tab-switch detection.
@@ -314,12 +319,13 @@ internal sealed unsafe class DrawNodeSwapper
     public ulong ComputeVisibleTextFingerprint(
         AtkUnitBase* addon,
         bool includeListRenderers = true,
-        IReadOnlySet<nint>? excludedNodes = null)
+        IReadOnlySet<nint>? excludedNodes = null,
+        bool skipEditableInputs = false)
     {
         if (addon is null)
             return 14695981039346656037UL;
 
-        var nodes = CollectTextNodes(addon);
+        var nodes = CollectTextNodes(addon, skipEditableInputs);
         if (includeListRenderers)
             CollectComponentListRendererNodes(addon, nodes);
 
@@ -528,25 +534,56 @@ internal sealed unsafe class DrawNodeSwapper
                           | TextFlags.Ellipsis
                           | TextFlags.OverflowHidden;
 
-            // Clear WordWrap before SetText so FFXIV does not insert wrap \r bytes that would
-            // diverge from ApplySwap (which applies FittedFlags before SetText).
-            node->TextFlags = fittedFlags;
-            _ops.SetText(node, chosenUtf8);
-            node->TextFlags = fittedFlags;
-
             if (explicitFitWidth > 0)
             {
+                // Apply target width and flags before SetText so FFXIV does not truncate NodeText
+                // against a narrower originalWidth when Ellipsis is active.
                 fittedWidth = explicitFitWidth;
+                node->Width = fittedWidth;
+                node->Height = originalHeight;
+                node->TextFlags = fittedFlags;
+                _ops.SetText(node, chosenUtf8);
+                node->TextFlags = fittedFlags;
+                node->Width = fittedWidth;
+                node->Height = originalHeight;
             }
             else if ((originalFlags & TextFlags.AutoAdjustNodeSize) != 0)
             {
+                // Clear WordWrap and Ellipsis before SetText + MeasureNode so FFXIV measures the
+                // untruncated text width before clamping to the column budget.
+                var measureFlags = originalFlags & ~(TextFlags.AutoAdjustNodeSize
+                                                     | TextFlags.WordWrap
+                                                     | TextFlags.MultiLine
+                                                     | TextFlags.Ellipsis
+                                                     | TextFlags.OverflowHidden);
+                node->TextFlags = measureFlags;
+                _ops.SetText(node, chosenUtf8);
                 var maxWidth = ComputeColumnMaxWidth(node, originalWidth, originalFlags);
                 _ops.MeasureNode(node, out var w, out _);
                 fittedWidth = (ushort)Math.Clamp(w, originalWidth, maxWidth);
+                node->Width = fittedWidth;
+                node->Height = originalHeight;
+                node->TextFlags = fittedFlags;
+                if (w > fittedWidth)
+                {
+                    _ops.SetText(node, chosenUtf8);
+                    node->TextFlags = fittedFlags;
+                    node->Width = fittedWidth;
+                    node->Height = originalHeight;
+                }
             }
-
-            node->Width = fittedWidth;
-            node->Height = originalHeight;
+            else
+            {
+                // Clear WordWrap before SetText so FFXIV does not insert wrap \r bytes that would
+                // diverge from ApplySwap (which applies FittedFlags before SetText).
+                node->Width = fittedWidth;
+                node->Height = originalHeight;
+                node->TextFlags = fittedFlags;
+                _ops.SetText(node, chosenUtf8);
+                node->TextFlags = fittedFlags;
+                node->Width = fittedWidth;
+                node->Height = originalHeight;
+            }
         }
         else if (fitMode == NodeFitMode.PreserveLayout)
         {
@@ -722,7 +759,10 @@ internal sealed unsafe class DrawNodeSwapper
     /// </summary>
     public bool SyncForDraw(string addonName, AtkUnitBase* addon)
     {
-        if (addon is not null && BindAddon(addonName, addon))
+        if (addon is null)
+            return false;
+
+        if (BindAddon(addonName, addon))
             return true;
 
         return SyncForDraw(addonName);
@@ -737,8 +777,11 @@ internal sealed unsafe class DrawNodeSwapper
         foreach (var (address, swap) in state.Swaps)
         {
             var node = (AtkTextNode*)address;
-            if (node is null)
+            if (node is null || node->AtkResNode.Type != NodeType.Text)
+            {
+                changedByGame = true;
                 continue;
+            }
 
             var current = node->NodeText.AsSpan();
             if (current.SequenceEqual(swap.AppliedBytes))
@@ -764,7 +807,7 @@ internal sealed unsafe class DrawNodeSwapper
 
     public void RestoreAfterDraw(string addonName, AtkUnitBase* addon)
     {
-        if (addon is not null && BindAddon(addonName, addon))
+        if (addon is null || BindAddon(addonName, addon))
             return;
 
         RestoreAfterDraw(addonName);
@@ -778,14 +821,28 @@ internal sealed unsafe class DrawNodeSwapper
         foreach (var (address, swap) in state.Swaps)
         {
             var node = (AtkTextNode*)address;
-            if (node is not null)
+            if (node is not null && node->AtkResNode.Type == NodeType.Text)
                 RestoreSwap(node, swap);
         }
     }
 
     public void ClearAddon(string addonName, AtkUnitBase* addon)
     {
-        if (addon is not null && BindAddon(addonName, addon))
+        if (addon is null)
+        {
+            // Never dereference cached node pointers when the addon is no longer loaded.
+            if (_addons.TryGetValue(addonName, out var state))
+            {
+                state.Swaps.Clear();
+                state.Defaults.Clear();
+                state.Dirty = true;
+                state.AddonAddress = 0;
+            }
+
+            return;
+        }
+
+        if (BindAddon(addonName, addon))
             return;
 
         ClearAddon(addonName);
@@ -876,21 +933,21 @@ internal sealed unsafe class DrawNodeSwapper
         return sibTop < nodeBottom && nodeTop < sibBottom;
     }
 
-    private void WalkTree(AtkResNode* node, int depth)
+    private void WalkTree(AtkResNode* node, int depth, bool skipEditableInputs)
     {
         if (node is null || depth > 24)
             return;
 
         // Live FFXIV ULD widgets point Parent->ChildNode to the highest-id child and link
         // siblings backwards via PrevSiblingNode (while tests often link via NextSiblingNode).
-        VisitNodeAndChildren(node, depth);
+        VisitNodeAndChildren(node, depth, skipEditableInputs);
 
         var steps = 0;
         for (var current = node->PrevSiblingNode;
              current is not null && current != node && steps < 4096;
              current = current->PrevSiblingNode, steps++)
         {
-            VisitNodeAndChildren(current, depth);
+            VisitNodeAndChildren(current, depth, skipEditableInputs);
         }
 
         steps = 0;
@@ -898,11 +955,11 @@ internal sealed unsafe class DrawNodeSwapper
              current is not null && current != node && steps < 4096;
              current = current->NextSiblingNode, steps++)
         {
-            VisitNodeAndChildren(current, depth);
+            VisitNodeAndChildren(current, depth, skipEditableInputs);
         }
     }
 
-    private void VisitNodeAndChildren(AtkResNode* node, int depth)
+    private void VisitNodeAndChildren(AtkResNode* node, int depth, bool skipEditableInputs)
     {
         if (node is null || depth > 24 || !_visitedResNodes.Add((nint)node))
             return;
@@ -913,21 +970,24 @@ internal sealed unsafe class DrawNodeSwapper
         if ((ushort)node->Type >= 1000)
         {
             var component = ((AtkComponentNode*)node)->Component;
+            if (skipEditableInputs && IsEditableInputComponent(component))
+                return;
+
             if (component is not null)
             {
                 if (component->UldManager.RootNode is not null)
-                    WalkTree(component->UldManager.RootNode, depth + 1);
+                    WalkTree(component->UldManager.RootNode, depth + 1, skipEditableInputs);
 
                 if (component->UldManager.NodeList is not null)
                 {
                     for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                        VisitNodeAndChildren(component->UldManager.NodeList[i], depth + 1);
+                        VisitNodeAndChildren(component->UldManager.NodeList[i], depth + 1, skipEditableInputs);
                 }
             }
         }
 
         if (node->ChildNode is not null)
-            WalkTree(node->ChildNode, depth + 1);
+            WalkTree(node->ChildNode, depth + 1, skipEditableInputs);
     }
 
     private void ApplySwap(AtkTextNode* node, NodeSwap swap)

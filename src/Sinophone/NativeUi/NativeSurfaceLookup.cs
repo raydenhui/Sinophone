@@ -29,6 +29,19 @@ public readonly record struct PlayerParameterContext(
 /// </summary>
 public static class ActionDescriptionEvaluator
 {
+    public static string? TryEvaluateAuto(string rawDescription, PlayerParameterContext context)
+    {
+        if (string.IsNullOrEmpty(rawDescription))
+            return rawDescription;
+
+        var isLuminaIf = rawDescription.Contains("<if([", StringComparison.OrdinalIgnoreCase)
+                         || (rawDescription.Contains("<if(", StringComparison.Ordinal)
+                             && !rawDescription.Contains("</If>", StringComparison.OrdinalIgnoreCase));
+        return isLuminaIf
+            ? TryEvaluateLumina(rawDescription, context)
+            : TryEvaluate(rawDescription, context);
+    }
+
     public static string? TryEvaluate(string rawDescription, PlayerParameterContext context)
     {
         if (string.IsNullOrEmpty(rawDescription)
@@ -214,11 +227,13 @@ public static class ActionDescriptionEvaluator
             return leftVal == rightVal;
         if (op.Equals("NotEqual", StringComparison.OrdinalIgnoreCase))
             return leftVal != rightVal;
-        if (op.Equals("GreaterThanOrEqualTo", StringComparison.OrdinalIgnoreCase))
+        if (op.Equals("GreaterThanOrEqualTo", StringComparison.OrdinalIgnoreCase)
+            || op.Equals("GreaterThanOrEqual", StringComparison.OrdinalIgnoreCase))
             return leftVal >= rightVal;
         if (op.Equals("GreaterThan", StringComparison.OrdinalIgnoreCase))
             return leftVal > rightVal;
-        if (op.Equals("LessThanOrEqualTo", StringComparison.OrdinalIgnoreCase))
+        if (op.Equals("LessThanOrEqualTo", StringComparison.OrdinalIgnoreCase)
+            || op.Equals("LessThanOrEqual", StringComparison.OrdinalIgnoreCase))
             return leftVal <= rightVal;
         if (op.Equals("LessThan", StringComparison.OrdinalIgnoreCase))
             return leftVal < rightVal;
@@ -285,6 +300,12 @@ public static class ActionDescriptionEvaluator
         var depth = 1;
         for (var i = start; i < input.Length; i++)
         {
+            if (input[i] == '\\')
+            {
+                i++;
+                continue;
+            }
+
             if (input[i] == '(')
                 depth++;
             else if (input[i] == ')')
@@ -320,6 +341,12 @@ public static class ActionDescriptionEvaluator
 
         for (var i = 0; i < args.Length; i++)
         {
+            if (args[i] == '\\')
+            {
+                i++;
+                continue;
+            }
+
             switch (args[i])
             {
                 case '(':
@@ -599,7 +626,8 @@ public sealed record NativeSurfaceExtraSheets(
     ShopLookup? ShopLookup = null,
     CollectibleLookup? CollectibleLookup = null,
     MenuLookup? MenuLookup = null,
-    ChatLogLookup? ChatLogLookup = null);
+    ChatLogLookup? ChatLogLookup = null,
+    IReadOnlyList<(uint Id, string Name, string Description)>? StatusDetails = null);
 
 /// <summary>
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
@@ -611,13 +639,24 @@ public sealed class NativeSurfaceLookup
 
     private static readonly IReadOnlyDictionary<uint, DescSource> EmptyDescMap = new Dictionary<uint, DescSource>();
 
+    private static readonly IReadOnlyDictionary<string, StatusCandidate[]> EmptyStatusCandidateMap =
+        new Dictionary<string, StatusCandidate[]>(StringComparer.Ordinal);
+
     internal readonly record struct DescSource(
         string? LuminaTemplate,
         byte[]? PreEncodedNullTerminatedUtf8);
 
+    internal readonly record struct StatusCandidate(
+        string ChineseName,
+        string CleanDescription,
+        string NormalizedEnglishDescription,
+        string NormalizedChineseDescription);
+
     private readonly IReadOnlyDictionary<DetailKind, Dictionary<uint, string>> _extraNamesByKind;
     private readonly IReadOnlyDictionary<DetailKind, Dictionary<uint, DescSource>> _descSourcesByKind;
     private readonly IReadOnlyDictionary<string, StatusLookupEntry> _statusByChineseName;
+    private readonly IReadOnlyDictionary<string, StatusCandidate[]> _statusCandidatesByEnglish;
+    private readonly IReadOnlyDictionary<string, StatusCandidate[]> _statusCandidatesByChinese;
     private readonly IReadOnlyDictionary<uint, DescSource> _itemDescById;
     private readonly IReadOnlyDictionary<uint, DescSource> _eventItemDescById;
 
@@ -677,7 +716,9 @@ public sealed class NativeSurfaceLookup
         ShopLookup? shops = null,
         CollectibleLookup? collectibles = null,
         MenuLookup? menus = null,
-        ChatLogLookup? chatLog = null)
+        ChatLogLookup? chatLog = null,
+        IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByEnglish = null,
+        IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByChinese = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -700,6 +741,8 @@ public sealed class NativeSurfaceLookup
             [DetailKind.PetOrder] = SeedMacroDescs(PetActionDescById),
         };
         _statusByChineseName = statusByChineseName ?? BuildStatusByChineseName(statusByName);
+        _statusCandidatesByEnglish = statusCandidatesByEnglish ?? EmptyStatusCandidateMap;
+        _statusCandidatesByChinese = statusCandidatesByChinese ?? EmptyStatusCandidateMap;
         _itemDescById = itemDescById ?? EmptyDescMap;
         _eventItemDescById = eventItemDescById ?? EmptyDescMap;
         Quests = quests ?? QuestLookup.Empty;
@@ -829,9 +872,7 @@ public sealed class NativeSurfaceLookup
 
         if (descSource.LuminaTemplate is { } lumina)
         {
-            var evaluated = lumina.Contains("<if(", StringComparison.OrdinalIgnoreCase)
-                ? ActionDescriptionEvaluator.TryEvaluateLumina(lumina, playerContext)
-                : ActionDescriptionEvaluator.TryEvaluate(lumina, playerContext);
+            var evaluated = ActionDescriptionEvaluator.TryEvaluateAuto(lumina, playerContext);
             if (!string.IsNullOrWhiteSpace(evaluated) && TryEncodeLuminaMacro(evaluated, out var bytes))
             {
                 encoded = bytes;
@@ -931,9 +972,7 @@ public sealed class NativeSurfaceLookup
         }
         else if (descSource.LuminaTemplate is { } lumina)
         {
-            var evaluated = lumina.Contains("<if(", StringComparison.OrdinalIgnoreCase)
-                ? ActionDescriptionEvaluator.TryEvaluateLumina(lumina, playerContext)
-                : ActionDescriptionEvaluator.TryEvaluate(lumina, playerContext);
+            var evaluated = ActionDescriptionEvaluator.TryEvaluateAuto(lumina, playerContext);
             if (!string.IsNullOrWhiteSpace(evaluated) && TryEncodeLuminaMacro(evaluated, out var bytes))
                 encodedDesc = bytes;
         }
@@ -981,7 +1020,7 @@ public sealed class NativeSurfaceLookup
             return false;
 
         var title = englishText[..newlineIndex].Trim();
-        if (title.Length == 0 || !TryLookupStatusTitle(title, out var entry, out var englishTitle))
+        if (title.Length == 0 || !TryLookupStatusTitle(title, rest, out var entry, out var englishTitle))
             return false;
 
         var titleText = translateName
@@ -1000,21 +1039,44 @@ public sealed class NativeSurfaceLookup
 
     private bool TryLookupStatusTitle(
         string title,
+        string rest,
         out StatusLookupEntry entry,
         out string? englishTitle)
     {
-        if (StatusByName.TryGetValue(title, out entry))
+        var hasCandidates = _statusCandidatesByEnglish.Count > 0 || _statusCandidatesByChinese.Count > 0;
+        if (hasCandidates)
         {
-            englishTitle = string.Equals(title, entry.ChineseName, StringComparison.Ordinal)
-                ? null
-                : title;
-            return true;
-        }
+            if (_statusCandidatesByEnglish.TryGetValue(title, out var enCandidates)
+                && TrySelectStatusCandidate(enCandidates, rest, requiredChineseName: null, out entry))
+            {
+                englishTitle = string.Equals(title, entry.ChineseName, StringComparison.Ordinal)
+                    ? null
+                    : title;
+                return true;
+            }
 
-        if (_statusByChineseName.TryGetValue(title, out entry))
+            if (_statusCandidatesByChinese.TryGetValue(title, out var cnCandidates)
+                && TrySelectStatusCandidate(cnCandidates, rest, requiredChineseName: null, out entry))
+            {
+                englishTitle = null;
+                return true;
+            }
+        }
+        else
         {
-            englishTitle = null;
-            return true;
+            if (StatusByName.TryGetValue(title, out entry))
+            {
+                englishTitle = string.Equals(title, entry.ChineseName, StringComparison.Ordinal)
+                    ? null
+                    : title;
+                return true;
+            }
+
+            if (_statusByChineseName.TryGetValue(title, out entry))
+            {
+                englishTitle = null;
+                return true;
+            }
         }
 
         // Mixed mode (StatusNames = NativePage bilingual + StatusDescriptions = InGameText):
@@ -1036,22 +1098,44 @@ public sealed class NativeSurfaceLookup
                 var suffix = title[(openIdx + 2)..^1].Trim();
                 if (prefix.Length > 0 && suffix.Length > 0)
                 {
-                    if (StatusByName.TryGetValue(suffix, out var byEnglish)
-                        && string.Equals(prefix, byEnglish.ChineseName, StringComparison.Ordinal))
+                    if (hasCandidates)
                     {
-                        entry = byEnglish;
-                        englishTitle = suffix;
-                        return true;
-                    }
+                        if (_statusCandidatesByEnglish.TryGetValue(suffix, out var byEnglishCandidates)
+                            && TrySelectStatusCandidate(byEnglishCandidates, rest, requiredChineseName: prefix, out var byEnglish))
+                        {
+                            entry = byEnglish;
+                            englishTitle = suffix;
+                            return true;
+                        }
 
-                    // Keep scanning so a later split can match an exact (Chinese, English) pair;
-                    // overwriting retains the longest Chinese prefix if we fall back after the loop.
-                    if (_statusByChineseName.TryGetValue(prefix, out var byChinese)
-                        && ContainsCjk(prefix))
+                        if (_statusCandidatesByChinese.TryGetValue(prefix, out var byChineseCandidates)
+                            && ContainsCjk(prefix)
+                            && TrySelectStatusCandidate(byChineseCandidates, rest, requiredChineseName: null, out var byChinese))
+                        {
+                            hasChineseFallback = true;
+                            fallbackEntry = byChinese;
+                            fallbackEnglish = suffix;
+                        }
+                    }
+                    else
                     {
-                        hasChineseFallback = true;
-                        fallbackEntry = byChinese;
-                        fallbackEnglish = suffix;
+                        if (StatusByName.TryGetValue(suffix, out var byEnglish)
+                            && string.Equals(prefix, byEnglish.ChineseName, StringComparison.Ordinal))
+                        {
+                            entry = byEnglish;
+                            englishTitle = suffix;
+                            return true;
+                        }
+
+                        // Keep scanning so a later split can match an exact (Chinese, English) pair;
+                        // overwriting retains the longest Chinese prefix if we fall back after the loop.
+                        if (_statusByChineseName.TryGetValue(prefix, out var byChinese)
+                            && ContainsCjk(prefix))
+                        {
+                            hasChineseFallback = true;
+                            fallbackEntry = byChinese;
+                            fallbackEnglish = suffix;
+                        }
                     }
                 }
 
@@ -1068,6 +1152,153 @@ public sealed class NativeSurfaceLookup
 
         entry = default;
         englishTitle = null;
+        return false;
+    }
+
+    private static bool TrySelectStatusCandidate(
+        StatusCandidate[] candidates,
+        string rest,
+        string? requiredChineseName,
+        out StatusLookupEntry entry)
+    {
+        entry = default;
+        var normRest = NormalizeStatusDescription(rest);
+        if (normRest.Length == 0)
+            return false;
+
+        var hasSoftHyphenRest = TryNormalizeStatusWithoutSoftHyphenWraps(rest, normRest, out var softHyphenRest);
+        var hasMatch = false;
+        StatusLookupEntry bestMatch = default;
+
+        foreach (var candidate in candidates)
+        {
+            if (requiredChineseName is not null
+                && !string.Equals(candidate.ChineseName, requiredChineseName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var matchesEnglish = candidate.NormalizedEnglishDescription.Length > 0
+                && (string.Equals(candidate.NormalizedEnglishDescription, normRest, StringComparison.Ordinal)
+                    || (hasSoftHyphenRest
+                        && string.Equals(candidate.NormalizedEnglishDescription, softHyphenRest, StringComparison.Ordinal)));
+            var matchesChinese = !matchesEnglish
+                && candidate.NormalizedChineseDescription.Length > 0
+                && (string.Equals(candidate.NormalizedChineseDescription, normRest, StringComparison.Ordinal)
+                    || (hasSoftHyphenRest
+                        && string.Equals(candidate.NormalizedChineseDescription, softHyphenRest, StringComparison.Ordinal)));
+
+            if (!matchesEnglish && !matchesChinese)
+                continue;
+
+            var matched = new StatusLookupEntry(candidate.ChineseName, candidate.CleanDescription);
+            if (!hasMatch || (string.IsNullOrEmpty(bestMatch.CleanDescription) && !string.IsNullOrEmpty(matched.CleanDescription)))
+            {
+                bestMatch = matched;
+                hasMatch = true;
+                if (!string.IsNullOrEmpty(bestMatch.CleanDescription))
+                    break;
+            }
+        }
+
+        if (!hasMatch)
+            return false;
+
+        entry = bestMatch;
+        return true;
+    }
+
+    internal static string NormalizeStatusDescription(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+
+        var trimmed = text.Trim();
+        var sb = new StringBuilder(trimmed.Length);
+        var lastWasSpace = false;
+        for (var i = 0; i < trimmed.Length; i++)
+        {
+            var c = trimmed[i];
+            if (c is '\r' or '\n')
+            {
+                if (c == '\r' && i + 1 < trimmed.Length && trimmed[i + 1] == '\n')
+                    i++;
+
+                if (!lastWasSpace && sb.Length > 0 && !EndsWithIntraWordDash(sb))
+                {
+                    sb.Append(' ');
+                    lastWasSpace = true;
+                }
+
+                continue;
+            }
+
+            if (c == '\u00A0' || char.IsWhiteSpace(c))
+            {
+                if (!lastWasSpace && sb.Length > 0)
+                {
+                    sb.Append(' ');
+                    lastWasSpace = true;
+                }
+
+                continue;
+            }
+
+            sb.Append(c);
+            lastWasSpace = false;
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    private static bool EndsWithIntraWordDash(StringBuilder sb)
+        => sb.Length >= 2
+           && sb[^1] is '-' or '─' or '—' or '–'
+           && sb[^2] != ' ';
+
+    private static bool TryNormalizeStatusWithoutSoftHyphenWraps(
+        string rawText,
+        string primaryNormalized,
+        out string fallbackNormalized)
+    {
+        fallbackNormalized = string.Empty;
+        if (string.IsNullOrEmpty(rawText) || !ContainsSoftHyphenBreak(rawText))
+            return false;
+
+        var sb = new StringBuilder(rawText.Length);
+        for (var i = 0; i < rawText.Length; i++)
+        {
+            if (rawText[i] == '-'
+                && i > 0
+                && !char.IsWhiteSpace(rawText[i - 1])
+                && i + 1 < rawText.Length
+                && rawText[i + 1] is '\r' or '\n')
+            {
+                i++;
+                if (rawText[i] == '\r' && i + 1 < rawText.Length && rawText[i + 1] == '\n')
+                    i++;
+                continue;
+            }
+
+            sb.Append(rawText[i]);
+        }
+
+        var normalized = NormalizeStatusDescription(sb.ToString());
+        if (normalized.Length == 0 || string.Equals(normalized, primaryNormalized, StringComparison.Ordinal))
+            return false;
+
+        fallbackNormalized = normalized;
+        return true;
+    }
+
+    private static bool ContainsSoftHyphenBreak(string text)
+    {
+        for (var i = 1; i + 1 < text.Length; i++)
+        {
+            if (text[i] == '-' && !char.IsWhiteSpace(text[i - 1]) && text[i + 1] is '\r' or '\n')
+                return true;
+        }
+
         return false;
     }
 
@@ -1129,7 +1360,8 @@ public sealed class NativeSurfaceLookup
             var currentIndex = totalPayloadCount++;
             if (payload.Type == ReadOnlySePayloadType.Macro)
             {
-                hasDecorIcon = true;
+                if (payload.MacroCode is MacroCode.Icon or MacroCode.Icon2)
+                    hasDecorIcon = true;
                 continue;
             }
 
@@ -1335,7 +1567,21 @@ public sealed class NativeSurfaceLookup
             }
         }
 
-        var englishStatuses = ReadSheetList<Status>(dataManager, static r => r.Name.ExtractText());
+        var statusSheet = dataManager.GetExcelSheet<Status>();
+        var englishStatuses = new List<(uint Id, string Name)>(statusSheet?.Count ?? 0);
+        var englishStatusDetails = new List<(uint Id, string Name, string Description)>(statusSheet?.Count ?? 0);
+        if (statusSheet is not null)
+        {
+            foreach (var row in statusSheet)
+            {
+                var name = row.Name.ExtractText();
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    englishStatuses.Add((row.RowId, name));
+                    englishStatusDetails.Add((row.RowId, name, row.Description.ExtractText()));
+                }
+            }
+        }
 
         var places = dataManager.GetExcelSheet<PlaceName>();
         var aetherytes = dataManager.GetExcelSheet<Aetheryte>();
@@ -1434,7 +1680,8 @@ public sealed class NativeSurfaceLookup
             ShopLookup: shopLookup,
             CollectibleLookup: collectibleLookup,
             MenuLookup: menuLookup,
-            ChatLogLookup: chatLogLookup);
+            ChatLogLookup: chatLogLookup,
+            StatusDetails: englishStatusDetails);
 
         return Build(
             primaryVariant,
@@ -1755,11 +2002,50 @@ public sealed class NativeSurfaceLookup
 
         var statusByName = new Dictionary<string, StatusLookupEntry>(StringComparer.OrdinalIgnoreCase);
         var statusByChineseName = new Dictionary<string, StatusLookupEntry>(StringComparer.Ordinal);
-        foreach (var (id, en) in englishStatuses)
+        Dictionary<string, List<StatusCandidate>>? statusCandidateListsByEnglish = null;
+        Dictionary<string, List<StatusCandidate>>? statusCandidateListsByChinese = null;
+        Dictionary<uint, string>? englishStatusDescById = null;
+
+        if (extras?.StatusDetails is { Count: > 0 } statusDetails)
+        {
+            statusCandidateListsByEnglish = new Dictionary<string, List<StatusCandidate>>(StringComparer.OrdinalIgnoreCase);
+            statusCandidateListsByChinese = new Dictionary<string, List<StatusCandidate>>(StringComparer.Ordinal);
+            englishStatusDescById = new Dictionary<uint, string>(statusDetails.Count);
+            foreach (var (id, _, desc) in statusDetails)
+                englishStatusDescById[id] = desc;
+        }
+
+        static void AddOrUpgradeStatusCandidate(
+            Dictionary<string, List<StatusCandidate>> map,
+            string key,
+            StatusCandidate candidate)
+        {
+            if (!map.TryGetValue(key, out var list))
+            {
+                map[key] = [candidate];
+                return;
+            }
+
+            for (var i = 0; i < list.Count; i++)
+            {
+                var existing = list[i];
+                if (string.Equals(existing.ChineseName, candidate.ChineseName, StringComparison.Ordinal)
+                    && string.Equals(existing.NormalizedEnglishDescription, candidate.NormalizedEnglishDescription, StringComparison.Ordinal))
+                {
+                    if (string.IsNullOrEmpty(existing.CleanDescription) && !string.IsNullOrEmpty(candidate.CleanDescription))
+                        list[i] = candidate;
+                    return;
+                }
+            }
+
+            list.Add(candidate);
+        }
+
+        void IndexStatusRow(uint id, string en, string enDesc)
         {
             var cnName = ResolveRawName("Status", id, 0);
             if (cnName is null)
-                continue;
+                return;
 
             var cleanDesc = string.Empty;
             if (TryReadRawCellBytes(primaryRaw, fallbackRaw, "Status", id, 1, fallbackConversion, conversion, out var descBytes)
@@ -1768,12 +2054,46 @@ public sealed class NativeSurfaceLookup
                 cleanDesc = ExtractPlainText(descBytes).Trim();
             }
 
+            var enTrimmed = en.Trim();
             var entry = new StatusLookupEntry(cnName, cleanDesc);
-            statusByName.TryAdd(en.Trim(), entry);
+            if (!statusByName.TryGetValue(enTrimmed, out var existingEn)
+                || (string.IsNullOrEmpty(existingEn.CleanDescription) && !string.IsNullOrEmpty(cleanDesc)))
+            {
+                statusByName[enTrimmed] = entry;
+            }
+
             if (!statusByChineseName.TryGetValue(cnName, out var existingCn)
                 || (string.IsNullOrEmpty(existingCn.CleanDescription) && !string.IsNullOrEmpty(cleanDesc)))
             {
                 statusByChineseName[cnName] = entry;
+            }
+
+            if (statusCandidateListsByEnglish is not null && statusCandidateListsByChinese is not null)
+            {
+                var candidate = new StatusCandidate(
+                    cnName,
+                    cleanDesc,
+                    NormalizeStatusDescription(enDesc),
+                    NormalizeStatusDescription(cleanDesc));
+                AddOrUpgradeStatusCandidate(statusCandidateListsByEnglish, enTrimmed, candidate);
+                AddOrUpgradeStatusCandidate(statusCandidateListsByChinese, cnName, candidate);
+            }
+        }
+
+        if (extras?.StatusDetails is { Count: > 0 } providedStatusDetails && englishStatuses.Count == 0)
+        {
+            foreach (var (id, en, enDesc) in providedStatusDetails)
+                IndexStatusRow(id, en, enDesc);
+        }
+        else
+        {
+            foreach (var (id, en) in englishStatuses)
+            {
+                var enDesc = englishStatusDescById is not null
+                    && englishStatusDescById.TryGetValue(id, out var foundDesc)
+                    ? foundDesc
+                    : string.Empty;
+                IndexStatusRow(id, en, enDesc);
             }
         }
 
@@ -1781,6 +2101,21 @@ public sealed class NativeSurfaceLookup
         // (StatusNames = NativePage, StatusDescriptions = InGameText) resolve cleanly.
         foreach (var (cnName, entry) in statusByChineseName)
             statusByName.TryAdd(cnName, entry);
+
+        IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByEnglish = null;
+        IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByChinese = null;
+        if (statusCandidateListsByEnglish is not null && statusCandidateListsByChinese is not null)
+        {
+            var byEn = new Dictionary<string, StatusCandidate[]>(statusCandidateListsByEnglish.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var (k, v) in statusCandidateListsByEnglish)
+                byEn[k] = v.ToArray();
+            statusCandidatesByEnglish = byEn;
+
+            var byCn = new Dictionary<string, StatusCandidate[]>(statusCandidateListsByChinese.Count, StringComparer.Ordinal);
+            foreach (var (k, v) in statusCandidateListsByChinese)
+                byCn[k] = v.ToArray();
+            statusCandidatesByChinese = byCn;
+        }
 
         var placeNameByText = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (id, sheet, en) in englishPlaces)
@@ -1901,7 +2236,9 @@ public sealed class NativeSurfaceLookup
             shopLookup,
             collectibleLookup,
             menuLookup,
-            chatLogLookup);
+            chatLogLookup,
+            statusCandidatesByEnglish,
+            statusCandidatesByChinese);
     }
 
     private bool TryGetFirstDesc(
@@ -1931,8 +2268,13 @@ public sealed class NativeSurfaceLookup
             var builder = new SeStringBuilder();
             builder.AppendMacroString(macroString, default(MacroStringParseOptions));
             var data = builder.ToArray();
-            if (data.Length == 0 || Array.IndexOf(data, (byte)0) >= 0 || !NativeSeString.TryValidate(data, out _))
+            if (data.Length == 0
+                || Array.IndexOf(data, (byte)0) >= 0
+                || !NativeSeString.TryValidate(data, out _)
+                || SeStringCompact.HasDynamicMacro(data))
+            {
                 return false;
+            }
 
             nullTerminated = new byte[data.Length + 1];
             Buffer.BlockCopy(data, 0, nullTerminated, 0, data.Length);

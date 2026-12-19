@@ -78,28 +78,32 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (_disposed)
             return;
 
-        if (!IsEnabled())
+        HookGuard.Run(_log, "Action/Status refresh", () =>
         {
-            RestoreAll();
-            return;
-        }
+            if (!IsEnabled())
+            {
+                RestoreAll();
+                return;
+            }
 
-        _lastTranslatedHoverKey = default;
-        ResetActionMenuTracking();
-        var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
-        var tooltipAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(TooltipAddon, 1);
-        var actionMenuAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionMenuAddon, 1);
+            _lastTranslatedHoverKey = default;
+            ResetActionMenuTracking();
+            var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
+            var tooltipAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(TooltipAddon, 1);
+            var actionMenuAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionMenuAddon, 1);
 
-        RestoreActionDetailLayout(actionDetailAddon);
-        _swapper.ClearAddon(ActionDetailAddon, actionDetailAddon);
-        _swapper.ClearAddon(TooltipAddon, tooltipAddon);
-        _swapper.ClearAddon(ActionMenuAddon, actionMenuAddon);
-        if (IsActionEnabled())
-            TranslateAddon(ActionDetailAddon, actionDetailAddon);
-        if (IsStatusEnabled())
-            TranslateAddon(TooltipAddon, tooltipAddon);
-        if (IsActionNameEnabled())
-            TranslateAddon(ActionMenuAddon, actionMenuAddon);
+            RestoreActionDetailLayout(actionDetailAddon);
+            _swapper.ClearAddon(ActionDetailAddon, actionDetailAddon);
+            _swapper.ClearAddon(TooltipAddon, tooltipAddon);
+            _swapper.ClearAddon(ActionMenuAddon, actionMenuAddon);
+
+            if (IsActionEnabled())
+                _swapper.MarkDirty(ActionDetailAddon);
+            if (IsStatusEnabled())
+                _swapper.MarkDirty(TooltipAddon);
+            if (IsActionNameEnabled())
+                _swapper.MarkDirty(ActionMenuAddon);
+        });
     }
 
     public void RestoreAll()
@@ -109,8 +113,11 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         _lastTranslatedHoverKey = default;
         ResetActionMenuTracking();
-        RestoreActionDetailLayout();
-        _swapper.RestoreAll();
+        var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
+        RestoreActionDetailLayout(actionDetailAddon);
+        _swapper.ClearAddon(ActionDetailAddon, actionDetailAddon);
+        _swapper.ClearAddon(TooltipAddon, (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(TooltipAddon, 1));
+        _swapper.ClearAddon(ActionMenuAddon, (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionMenuAddon, 1));
     }
 
     private bool IsActionNameEnabled()
@@ -149,8 +156,9 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         {
             if (!IsActionEnabled())
             {
-                RestoreActionDetailLayout();
-                _swapper.ClearAddon(ActionDetailAddon);
+                var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
+                RestoreActionDetailLayout(liveAddon);
+                _swapper.ClearAddon(ActionDetailAddon, liveAddon);
                 return;
             }
 
@@ -857,8 +865,11 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
         }
 
-        RestoreActionDetailLayout();
-        _swapper.RestoreAll();
+        var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
+        RestoreActionDetailLayout(actionDetailAddon);
+        _swapper.ClearAddon(ActionDetailAddon, actionDetailAddon);
+        _swapper.ClearAddon(TooltipAddon, (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(TooltipAddon, 1));
+        _swapper.ClearAddon(ActionMenuAddon, (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionMenuAddon, 1));
     }
 
     private void RestoreActionDetailLayout(AtkUnitBase* liveAddon = null)

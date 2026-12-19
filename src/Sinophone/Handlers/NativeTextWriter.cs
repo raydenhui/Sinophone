@@ -37,9 +37,17 @@ public sealed unsafe class NativeTextWriter
     /// </summary>
     internal const byte MinimumFitFontSize = 10;
 
-    private readonly IGameGui _gameGui;
-    private readonly IDataManager _dataManager;
+    internal unsafe delegate void SetStringNodeTextDelegate(AtkTextNode* node, string text);
+    internal unsafe delegate AtkTextNode* ResolveNodeDelegate(string addonName, uint nodeId);
+    internal delegate ushort ResolvePanelHeightDelegate(string addonName);
+
+    private readonly IGameGui? _gameGui;
+    private readonly IDataManager? _dataManager;
     private readonly PluginLog _log;
+    private readonly SetStringNodeTextDelegate _setText;
+    private readonly ResizeNodeDelegate _resizeNode;
+    private readonly ResolveNodeDelegate _resolveNode;
+    private readonly ResolvePanelHeightDelegate _resolvePanelHeight;
     private readonly Dictionary<(string Addon, uint NodeId), SavedText> _saved = [];
     private readonly Dictionary<(string Addon, nint Address), SavedText> _savedAt = [];
 
@@ -55,6 +63,25 @@ public sealed unsafe class NativeTextWriter
         _gameGui = gameGui;
         _dataManager = dataManager;
         _log = new PluginLog(log, configuration, LogCategory.NativeText);
+        _setText = static (node, text) => node->SetText(text);
+        _resizeNode = static node => node->ResizeNodeForCurrentText();
+        _resolveNode = ResolveLiveNode;
+        _resolvePanelHeight = ResolveLivePanelHeight;
+    }
+
+    internal NativeTextWriter(
+        Configuration configuration,
+        IPluginLog log,
+        SetStringNodeTextDelegate setText,
+        ResizeNodeDelegate resizeNode,
+        ResolveNodeDelegate resolveNode,
+        ResolvePanelHeightDelegate? resolvePanelHeight = null)
+    {
+        _log = new PluginLog(log, configuration, LogCategory.NativeText);
+        _setText = setText;
+        _resizeNode = resizeNode;
+        _resolveNode = resolveNode;
+        _resolvePanelHeight = resolvePanelHeight ?? (static _ => (ushort)0);
     }
 
     /// <summary>Number of nodes currently holding text this writer put there.</summary>
@@ -66,8 +93,11 @@ public sealed unsafe class NativeTextWriter
     /// true when the node already reads that text: the line is on screen either way.
     /// </summary>
     public bool Write(string addonName, uint nodeId, string? text, UiTextStyle style = default)
+        => WriteCore(addonName, nodeId, text, style, allowEmpty: false);
+
+    private bool WriteCore(string addonName, uint nodeId, string? text, UiTextStyle style, bool allowEmpty)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        if (text is null || (!allowEmpty && string.IsNullOrWhiteSpace(text)))
             return false;
 
         var node = GetNode(addonName, nodeId);
@@ -77,15 +107,21 @@ public sealed unsafe class NativeTextWriter
             return false;
         }
 
-        var current = node->NodeText.ToString();
-        if (string.Equals(current, text, StringComparison.Ordinal))
+        var key = (addonName, nodeId);
+        var currentSpan = node->NodeText.AsSpan();
+        var hasSaved = _saved.TryGetValue(key, out var saved);
+        var isOurText = hasSaved && currentSpan.SequenceEqual(saved.AppliedUtf8);
+        if (isOurText && string.Equals(saved.Written, text, StringComparison.Ordinal))
+            return true;
+
+        var current = Encoding.UTF8.GetString(currentSpan);
+        if (!hasSaved && !allowEmpty && string.Equals(current, text, StringComparison.Ordinal))
             return true;
 
         var writtenUtf8 = Encoding.UTF8.GetBytes(text);
 
         // Save the game's layout only when the node does not already hold our own text.
         // Otherwise a second write would save Chinese as the original.
-        var key = (addonName, nodeId);
         if (!_gameDefaults.TryGetValue(key, out var defaults))
         {
             defaults = new GameNodeDefaults(
@@ -100,27 +136,42 @@ public sealed unsafe class NativeTextWriter
 
         var originalWidth = Math.Max(node->Width, defaults.Width);
         var originalHeight = Math.Max(node->Height, defaults.Height);
+        var originalTextColor = node->TextColor;
+        var originalEdgeColor = node->EdgeColor;
 
-        _saved[key] = _saved.TryGetValue(key, out var saved)
-                      && string.Equals(current, saved.Written, StringComparison.Ordinal)
-            ? saved with
-            {
-                Written = text, WrittenUtf8 = writtenUtf8, Style = style, Reapplied = false,
-                FitFontSize = null, FitLineSpacing = null, FitWidth = null,
-            }
-            : new SavedText(current, text, writtenUtf8, style,
-                node->TextColor, node->EdgeColor, defaults.Flags, originalWidth, originalHeight,
-                defaults.FontSize, defaults.LineSpacing);
-
-        node->SetText(text);
+        _setText(node, text);
         ApplyStyle(node, style);
-        node->ResizeNodeForCurrentText();
+        _resizeNode(node);
         if (nodeId == TalkTextNodeId && originalWidth >= 120 && node->Width < originalWidth)
             node->Width = originalWidth;
+
+        // Capture post-SetText bytes because WordWrap and FFXIV SetText rewrite \n to \r and
+        // insert \r at wrap boundaries.
+        var appliedUtf8 = node->NodeText.AsSpan().ToArray();
+
+        _saved[key] = isOurText
+            ? saved with
+            {
+                Written = text, WrittenUtf8 = writtenUtf8, AppliedUtf8 = appliedUtf8, Style = style,
+                Reapplied = false, FitFontSize = null, FitLineSpacing = null, FitWidth = null,
+            }
+            : new SavedText(current, text, writtenUtf8, appliedUtf8, style,
+                originalTextColor, originalEdgeColor, defaults.Flags, originalWidth, originalHeight,
+                defaults.FontSize, defaults.LineSpacing);
 
         _log.Debug("Native text: wrote {Length} chars into {Addon} node {NodeId}.",
             text.Length, addonName, nodeId);
         return true;
+    }
+
+    /// <summary>Drops all saved node entries for an addon without writing to freed nodes.</summary>
+    public void ForgetAddon(string addonName)
+    {
+        foreach (var key in _saved.Keys.Where(k => string.Equals(k.Addon, addonName, StringComparison.Ordinal)).ToArray())
+            _saved.Remove(key);
+
+        foreach (var key in _savedAt.Keys.Where(k => string.Equals(k.Addon, addonName, StringComparison.Ordinal)).ToArray())
+            _savedAt.Remove(key);
     }
 
     /// <summary>Drops template defaults captured for an addon when it finalizes.</summary>
@@ -184,7 +235,7 @@ public sealed unsafe class NativeTextWriter
         // Measure from the size the game gave the node, not from a size a previous
         // fitted line left behind.
         node->FontSize = saved.OriginalFontSize;
-        node->ResizeNodeForCurrentText();
+        _resizeNode(node);
 
         var address = (nint)node;
         var fitted = ChooseFittingFontSize(node->FontSize, MinimumFitFontSize, maxHeight, size =>
@@ -193,7 +244,7 @@ public sealed unsafe class NativeTextWriter
             if (boxWidth > 0)
                 current->Width = boxWidth;
             current->FontSize = size;
-            current->ResizeNodeForCurrentText();
+            _resizeNode(current);
             return current->Height;
         });
 
@@ -209,12 +260,13 @@ public sealed unsafe class NativeTextWriter
         if (boxWidth > 0)
             node->Width = boxWidth;
         node->FontSize = fontSize;
-        node->ResizeNodeForCurrentText();
+        _resizeNode(node);
         if (boxWidth > 0 && node->Width < boxWidth)
             node->Width = boxWidth;
 
         _saved[key] = saved with
         {
+            AppliedUtf8 = node->NodeText.AsSpan().ToArray(),
             FitFontSize = fontSize,
             FitLineSpacing = node->LineSpacing,
             FitWidth = boxWidth > 0 ? boxWidth : null,
@@ -235,7 +287,13 @@ public sealed unsafe class NativeTextWriter
     /// shrunk. Zero when the addon is not up.
     /// </summary>
     private ushort PanelHeight(string addonName)
+        => _resolvePanelHeight(addonName);
+
+    private ushort ResolveLivePanelHeight(string addonName)
     {
+        if (_gameGui is null)
+            return 0;
+
         var addon = _gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
         if (addon is null)
             return 0;
@@ -285,33 +343,43 @@ public sealed unsafe class NativeTextWriter
         if (node is null)
             return false;
 
-        var current = node->NodeText.ToString();
-        var writtenUtf8 = Encoding.UTF8.GetBytes(text);
         var key = (addonName, address);
+        var currentSpan = node->NodeText.AsSpan();
+        var hasSaved = _savedAt.TryGetValue(key, out var saved);
+        var isOurText = hasSaved && currentSpan.SequenceEqual(saved.AppliedUtf8);
+        if (isOurText && string.Equals(saved.Written, text, StringComparison.Ordinal))
+            return true;
 
-        if (string.Equals(current, text, StringComparison.Ordinal))
+        var current = Encoding.UTF8.GetString(currentSpan);
+        var writtenUtf8 = Encoding.UTF8.GetBytes(text);
+
+        if (!hasSaved && string.Equals(current, text, StringComparison.Ordinal))
         {
             // The text is already right, but a caller can still change the node's flags or
             // size afterwards. Keep an original so RestoreAt can put those back.
-            if (!_savedAt.ContainsKey(key))
-            {
-                _savedAt[key] = new SavedText(current, text, writtenUtf8, default,
-                    node->TextColor, node->EdgeColor, node->TextFlags, node->Width, node->Height,
-                    node->FontSize, node->LineSpacing);
-            }
-
+            _savedAt[key] = new SavedText(current, text, writtenUtf8, currentSpan.ToArray(), default,
+                node->TextColor, node->EdgeColor, node->TextFlags, node->Width, node->Height,
+                node->FontSize, node->LineSpacing);
             return true;
         }
 
-        _savedAt[key] = _savedAt.TryGetValue(key, out var saved)
-                        && string.Equals(current, saved.Written, StringComparison.Ordinal)
-            ? saved with { Written = text, WrittenUtf8 = writtenUtf8, Reapplied = false }
-            : new SavedText(current, text, writtenUtf8, default,
-                node->TextColor, node->EdgeColor, node->TextFlags, node->Width, node->Height,
-                node->FontSize, node->LineSpacing);
+        var originalTextColor = node->TextColor;
+        var originalEdgeColor = node->EdgeColor;
+        var originalFlags = node->TextFlags;
+        var originalWidth = node->Width;
+        var originalHeight = node->Height;
+        var originalFontSize = node->FontSize;
+        var originalLineSpacing = node->LineSpacing;
 
-        node->SetText(text);
-        node->ResizeNodeForCurrentText();
+        _setText(node, text);
+        _resizeNode(node);
+        var appliedUtf8 = node->NodeText.AsSpan().ToArray();
+
+        _savedAt[key] = isOurText
+            ? saved with { Written = text, WrittenUtf8 = writtenUtf8, AppliedUtf8 = appliedUtf8, Reapplied = false }
+            : new SavedText(current, text, writtenUtf8, appliedUtf8, default,
+                originalTextColor, originalEdgeColor, originalFlags, originalWidth, originalHeight,
+                originalFontSize, originalLineSpacing);
 
         _log.Debug("Native text: wrote {Length} chars into {Addon} node {NodeId} at {Address:X}.",
             text.Length, addonName, node->NodeId, address);
@@ -323,10 +391,7 @@ public sealed unsafe class NativeTextWriter
     /// the speaker name is hidden rather than untranslated.
     /// </summary>
     public bool Blank(string addonName, uint nodeId)
-    {
-        var node = GetNode(addonName, nodeId);
-        return node is not null && WriteAt(addonName, (nint)node, string.Empty, allowEmpty: true);
-    }
+        => WriteCore(addonName, nodeId, string.Empty, default, allowEmpty: true);
 
     /// <summary>Drops the saved text for an exact node without writing it back.</summary>
     public void ForgetAt(string addonName, nint address)
@@ -357,7 +422,7 @@ public sealed unsafe class NativeTextWriter
             return false;
 
         var node = (AtkTextNode*)address;
-        return node is not null && node->NodeText.AsSpan().SequenceEqual(saved.WrittenUtf8);
+        return node is not null && node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8);
     }
 
     /// <summary>Clears an exact node if it still holds our text.</summary>
@@ -371,11 +436,11 @@ public sealed unsafe class NativeTextWriter
         if (node is null)
             return false;
 
-        if (!node->NodeText.AsSpan().SequenceEqual(saved.WrittenUtf8))
+        if (!node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8))
             return true;
 
-        node->SetText(string.Empty);
-        node->ResizeNodeForCurrentText();
+        _setText(node, string.Empty);
+        _resizeNode(node);
         _log.Debug("Native text: cleared stale text in {Addon} node {NodeId} at {Address:X}.",
             addonName, node->NodeId, address);
         return true;
@@ -392,22 +457,32 @@ public sealed unsafe class NativeTextWriter
         if (node is null)
             return false;
 
-        if (node->NodeText.AsSpan().SequenceEqual(saved.WrittenUtf8))
+        if (node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8))
         {
             ApplyStyle(node, saved.Style);
             ApplyFit(node, saved);
             return false;
         }
 
-        node->SetText(saved.Written);
+        ApplyStyle(node, saved.Style);
         ApplyFit(node, saved);
-        node->ResizeNodeForCurrentText();
+        _setText(node, saved.Written);
+        _resizeNode(node);
 
-        if (!saved.Reapplied)
+        var postSpan = node->NodeText.AsSpan();
+        var updated = !postSpan.SequenceEqual(saved.AppliedUtf8)
+            ? saved with { AppliedUtf8 = postSpan.ToArray() }
+            : saved;
+
+        if (!updated.Reapplied)
         {
-            _savedAt[key] = saved with { Reapplied = true };
+            _savedAt[key] = updated with { Reapplied = true };
             _log.Debug("Native text: the game replaced {Addon} node {NodeId} at {Address:X}; keeping the Chinese for this line.",
                 addonName, node->NodeId, address);
+        }
+        else if (!ReferenceEquals(updated.AppliedUtf8, saved.AppliedUtf8))
+        {
+            _savedAt[key] = updated;
         }
 
         return true;
@@ -431,27 +506,36 @@ public sealed unsafe class NativeTextWriter
 
         // Utf8String.AsSpan() is a view over the node's buffer, so this compare does
         // not allocate. ToString() here would allocate on every frame.
-        if (node->NodeText.AsSpan().SequenceEqual(saved.WrittenUtf8))
+        if (node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8))
             return false;
 
-        node->SetText(saved.Written);
         ApplyStyle(node, saved.Style);
         ApplyFit(node, saved);
         if (saved.FitFontSize.HasValue && saved.FitWidth is > 0)
             node->TextFlags |= TextFlags.WordWrap;
-        node->ResizeNodeForCurrentText();
+        _setText(node, saved.Written);
+        _resizeNode(node);
         if (saved.FitWidth is ushort fitWidth && fitWidth > 0 && node->Width < fitWidth)
             node->Width = fitWidth;
         else if (nodeId == TalkTextNodeId && saved.OriginalWidth >= 120 && node->Width < saved.OriginalWidth)
             node->Width = saved.OriginalWidth;
 
-        if (!saved.Reapplied)
+        var postSpan = node->NodeText.AsSpan();
+        var updated = !postSpan.SequenceEqual(saved.AppliedUtf8)
+            ? saved with { AppliedUtf8 = postSpan.ToArray() }
+            : saved;
+
+        if (!updated.Reapplied)
         {
             // Log once per line: the game replaces the node on each frame of the text
             // stream, and a log per frame would bury everything else.
-            _saved[key] = saved with { Reapplied = true };
+            _saved[key] = updated with { Reapplied = true };
             _log.Debug("Native text: the game replaced {Addon} node {NodeId}; keeping the Chinese for this line.",
                 addonName, nodeId);
+        }
+        else if (!ReferenceEquals(updated.AppliedUtf8, saved.AppliedUtf8))
+        {
+            _saved[key] = updated;
         }
 
         return true;
@@ -476,7 +560,7 @@ public sealed unsafe class NativeTextWriter
             return false;
 
         var node = GetNode(addonName, nodeId);
-        return node is not null && node->NodeText.AsSpan().SequenceEqual(saved.WrittenUtf8);
+        return node is not null && node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8);
     }
 
     /// <summary>
@@ -494,10 +578,9 @@ public sealed unsafe class NativeTextWriter
         if (node is null)
             return false;
 
-        if (!node->NodeText.AsSpan().SequenceEqual(saved.WrittenUtf8))
+        if (!node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8))
             return true;
 
-        node->SetText(string.Empty);
         node->TextColor = saved.OriginalTextColor;
         node->EdgeColor = saved.OriginalEdgeColor;
         node->TextFlags = saved.OriginalFlags;
@@ -505,6 +588,7 @@ public sealed unsafe class NativeTextWriter
         node->LineSpacing = saved.OriginalLineSpacing;
         node->Width = saved.OriginalWidth;
         node->Height = saved.OriginalHeight;
+        _setText(node, string.Empty);
         _log.Debug("Native text: cleared stale text in {Addon} node {NodeId}.",
             addonName, nodeId);
         return true;
@@ -525,13 +609,15 @@ public sealed unsafe class NativeTextWriter
             return;
         }
 
-        node->SetText(saved.Original);
         node->TextColor = saved.OriginalTextColor;
         node->EdgeColor = saved.OriginalEdgeColor;
         node->TextFlags = saved.OriginalFlags;
         node->FontSize = saved.OriginalFontSize;
         node->LineSpacing = saved.OriginalLineSpacing;
-        node->ResizeNodeForCurrentText();
+        node->Width = saved.OriginalWidth;
+        node->Height = saved.OriginalHeight;
+        _setText(node, saved.Original);
+        _resizeNode(node);
 
         // The resize measures the text. Put the size the game had back, because a
         // handler may have changed it for the translation, such as the item tooltip's
@@ -574,13 +660,15 @@ public sealed unsafe class NativeTextWriter
         if (node is null)
             return;
 
-        node->SetText(saved.Original);
         node->TextColor = saved.OriginalTextColor;
         node->EdgeColor = saved.OriginalEdgeColor;
         node->TextFlags = saved.OriginalFlags;
         node->FontSize = saved.OriginalFontSize;
         node->LineSpacing = saved.OriginalLineSpacing;
-        node->ResizeNodeForCurrentText();
+        node->Width = saved.OriginalWidth;
+        node->Height = saved.OriginalHeight;
+        _setText(node, saved.Original);
+        _resizeNode(node);
         node->Width = saved.OriginalWidth;
         node->Height = saved.OriginalHeight;
         _log.Debug("Native text: restored {Length} chars in {Addon} node {NodeId} at {Address:X}.",
@@ -588,7 +676,13 @@ public sealed unsafe class NativeTextWriter
     }
 
     private AtkTextNode* GetNode(string addonName, uint nodeId)
+        => _resolveNode(addonName, nodeId);
+
+    private AtkTextNode* ResolveLiveNode(string addonName, uint nodeId)
     {
+        if (_gameGui is null)
+            return null;
+
         var addon = _gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
         return addon is null ? null : addon->GetTextNodeById(nodeId);
     }
@@ -613,6 +707,9 @@ public sealed unsafe class NativeTextWriter
         {
             return;
         }
+
+        if (_dataManager is null)
+            return;
 
         var sheet = _dataManager.GetExcelSheet<UIColor>();
         if (sheet is null)
@@ -652,6 +749,7 @@ public sealed unsafe class NativeTextWriter
         string Original,
         string Written,
         byte[] WrittenUtf8,
+        byte[] AppliedUtf8,
         UiTextStyle Style,
         ByteColor OriginalTextColor,
         ByteColor OriginalEdgeColor,
