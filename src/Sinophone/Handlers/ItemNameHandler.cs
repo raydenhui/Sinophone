@@ -793,9 +793,20 @@ public sealed unsafe class ItemNameHandler : IDisposable
         }
 
         var originalDescHeight = _swapper.MeasureCurrentWrappedHeight(descNode);
-        var payloadBytes = SeStringNodeText.HasSeStringMacros(descNode->NodeText.AsSpan())
-            ? SeStringNodeText.EnsureSeStringNewLines(descBytes)
-            : descBytes;
+        var englishDesc = GetEnglishDescription(parsed.Value.Sheet, parsed.Value.RowId);
+        var spliceResult = ItemDescriptionSplicer.Splice(
+            descNode->NodeText.AsSpan(),
+            englishDesc,
+            descBytes,
+            out var payloadBytes,
+            out var compactFallbackBytes);
+        if (spliceResult == ItemDescriptionSpliceResult.AlreadyTranslated)
+        {
+            _lastItemDetailDescKey = parsed.Value;
+            _swapper.MarkScanned(ItemDetailAddon, clearDirty: true);
+            return;
+        }
+
         var key = $"{parsed.Value.Sheet}:{parsed.Value.RowId}";
         if (_swapper.SwapUtf8(
                 ItemDetailAddon,
@@ -804,16 +815,18 @@ public sealed unsafe class ItemNameHandler : IDisposable
                 payloadBytes,
                 NodeFitMode.WrapMultiLine,
                 maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
-                compactFallbackUtf8: SeStringCompact.CollapseNewLines(payloadBytes),
+                compactFallbackUtf8: compactFallbackBytes,
                 allowShrinkHeight: true))
         {
-            _itemDetailReflow.Apply(addon, descNode, originalDescHeight, descNode->Height, descGroup);
+            var reflowDelta = _itemDetailReflow.Apply(addon, descNode, originalDescHeight, descNode->Height, descGroup);
             _log.Debug(
-                "Native item description: {Sheet} {RowId} (height {Before}->{After}).",
+                "Native item description: {Sheet} {RowId} ({Splice}, height {Before}->{After}, delta {Delta}).",
                 parsed.Value.Sheet,
                 parsed.Value.RowId,
+                spliceResult,
                 originalDescHeight,
-                descNode->Height);
+                descNode->Height,
+                reflowDelta);
         }
 
         _lastItemDetailDescKey = parsed.Value;
@@ -958,25 +971,35 @@ public sealed unsafe class ItemNameHandler : IDisposable
         {
             var descNode = (AtkTextNode*)nodeAddresses[descIndex];
             var originalDescHeight = swapper.MeasureCurrentWrappedHeight(descNode);
-            var payloadBytes = SeStringNodeText.HasSeStringMacros(descNode->NodeText.AsSpan())
-                ? SeStringNodeText.EnsureSeStringNewLines(descBytes)
-                : descBytes;
-            var key = $"Mirage:{sheet}:{rowId}";
-            if (swapper.SwapUtf8(
-                    MiragePrismItemDetailAddon,
-                    descNode,
-                    key,
-                    payloadBytes,
-                    NodeFitMode.WrapMultiLine,
-                    maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
-                    compactFallbackUtf8: SeStringCompact.CollapseNewLines(payloadBytes),
-                    allowShrinkHeight: true))
+            var spliceResult = ItemDescriptionSplicer.Splice(
+                descNode->NodeText.AsSpan(),
+                englishDesc,
+                descBytes,
+                out var payloadBytes,
+                out var compactFallbackBytes);
+            if (spliceResult == ItemDescriptionSpliceResult.AlreadyTranslated)
             {
-                if (screenHeight.HasValue)
-                    reflow.Apply(addon, descNode, originalDescHeight, descNode->Height, screenHeight.Value);
-                else
-                    reflow.Apply(addon, descNode, originalDescHeight, descNode->Height);
                 matchedAny = true;
+            }
+            else
+            {
+                var key = $"Mirage:{sheet}:{rowId}";
+                if (swapper.SwapUtf8(
+                        MiragePrismItemDetailAddon,
+                        descNode,
+                        key,
+                        payloadBytes,
+                        NodeFitMode.WrapMultiLine,
+                        maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
+                        compactFallbackUtf8: compactFallbackBytes,
+                        allowShrinkHeight: true))
+                {
+                    if (screenHeight.HasValue)
+                        reflow.Apply(addon, descNode, originalDescHeight, descNode->Height, screenHeight.Value);
+                    else
+                        reflow.Apply(addon, descNode, originalDescHeight, descNode->Height);
+                    matchedAny = true;
+                }
             }
         }
 
@@ -1044,9 +1067,9 @@ public sealed unsafe class ItemNameHandler : IDisposable
             if (descriptionIndex < 0 && hasDesc && normalizedDesc.Length > 0)
             {
                 var normalizedNodeText = NormalizeComparableText(node.TrimmedText);
-                if (string.Equals(normalizedNodeText, normalizedDesc, StringComparison.Ordinal)
+                if (MatchesDescriptionOrPrefix(normalizedNodeText, normalizedDesc)
                     || (TryNormalizeWithoutSoftHyphenWraps(node.TrimmedText, normalizedNodeText, out var softHyphenNormalized)
-                        && string.Equals(softHyphenNormalized, normalizedDesc, StringComparison.Ordinal)))
+                        && MatchesDescriptionOrPrefix(softHyphenNormalized, normalizedDesc)))
                 {
                     descriptionIndex = i;
                 }
@@ -1088,6 +1111,12 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         return text.Trim();
     }
+
+    private static bool MatchesDescriptionOrPrefix(string normalizedNodeText, string normalizedDesc)
+        => string.Equals(normalizedNodeText, normalizedDesc, StringComparison.Ordinal)
+           || (normalizedNodeText.Length > normalizedDesc.Length
+               && normalizedNodeText.StartsWith(normalizedDesc, StringComparison.Ordinal)
+               && normalizedNodeText[normalizedDesc.Length] == ' ');
 
     private static string NormalizeComparableText(string text)
     {

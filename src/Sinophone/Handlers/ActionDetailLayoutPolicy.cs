@@ -85,19 +85,27 @@ internal static class ActionDetailLayoutPolicy
         var englishDescBottomInRoot = descTopInRoot + originalDescHeight;
         var footerThresholdY = MathF.Min(englishDescBottomInRoot - 12f, firstVisibleFooterY);
 
-        var frameHeight = (int)rootHeight;
+        var contentBottom = englishDescBottomInRoot;
         for (var i = 0; i < rootChildren.Length; i++)
         {
             ref readonly var child = ref rootChildren[i];
-            if (!child.IsDescriptionContainer
-                && MathF.Abs(child.Y) <= 1f
-                && child.Height > frameHeight
-                && child.Height >= descContainerY)
+            if (child.IsVisible
+                && !child.IsDescriptionContainer
+                && child.Y > descContainerY
+                && child.Y >= footerThresholdY)
             {
-                frameHeight = child.Height;
+                contentBottom = MathF.Max(contentBottom, child.Y);
             }
         }
 
+        // Frame nodes can be shorter than RootNode.Height when the addon keeps its ULD default height
+        // (e.g. ItemDetail leaves RootNode at 320 for shorter tooltips). Match visible full-height
+        // backdrops that span down past the description/content while skipping short top header groups.
+        var minFrameHeight = Math.Max(
+            (int)MathF.Ceiling(descContainerY) + MinDescriptionHeight,
+            (int)MathF.Floor(MathF.Min(contentBottom, rootHeight)) - 8);
+
+        var maxAdjustedFrameHeight = 0;
         for (var i = 0; i < rootChildren.Length; i++)
         {
             ref readonly var child = ref rootChildren[i];
@@ -112,9 +120,11 @@ internal static class ActionDetailLayoutPolicy
             }
             else if (MathF.Abs(child.Y) <= 1f
                      && (Math.Abs((int)child.Height - rootHeight) <= 4
-                         || (frameHeight > rootHeight && Math.Abs((int)child.Height - frameHeight) <= 4)))
+                         || (child.IsVisible && child.Height >= minFrameHeight)))
             {
                 var newH = (ushort)Math.Clamp(child.Height + actualDelta, MinTooltipHeight, ushort.MaxValue);
+                if (newH > maxAdjustedFrameHeight)
+                    maxAdjustedFrameHeight = newH;
                 if (newH != child.Height)
                     adjustments.Add(new ActionDetailChildAdjustment(i, child.Y, child.Y, child.Height, newH));
             }
@@ -129,7 +139,9 @@ internal static class ActionDetailLayoutPolicy
         if (actualDelta > 0 && screenHeight > 0)
         {
             var scale = addonScale > 0f ? addonScale : 1f;
-            var effectiveNewHeight = Math.Max((int)newRootHeight, frameHeight + actualDelta);
+            var effectiveNewHeight = maxAdjustedFrameHeight > 0
+                ? maxAdjustedFrameHeight
+                : (int)newRootHeight;
             var newBottom = addonY + (int)MathF.Ceiling(effectiveNewHeight * scale);
             if (newBottom > screenHeight)
                 newAddonY = (short)Math.Max(0, addonY - (newBottom - screenHeight));

@@ -602,6 +602,86 @@ public sealed unsafe class ItemNameHandlerCoreTests : IDisposable
         Assert.Equal(ItemNameHandler.MirageDetailScanOutcome.StaleOrPending, stale);
     }
 
+    [Fact]
+    public void TranslateMirageItemDetailCore_MatchesAndSplicesDescriptionWithTrailingSuffix()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Item"] = new()
+            {
+                [12545] =
+                [
+                    Encoding.UTF8.GetBytes("星藍石"),
+                    Encoding.UTF8.GetBytes("unused"),
+                    Encoding.UTF8.GetBytes("藍色的寶石。"),
+                ],
+            },
+        };
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        var addon = Alloc<AtkUnitBase>();
+        addon->Scale = 1f;
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        var descGroup = Alloc<AtkResNode>();
+        descGroup->Y = 60f;
+        descGroup->Height = 60;
+        descGroup->ParentNode = root;
+        descGroup->NodeFlags = NodeFlags.Visible;
+
+        byte[] suffix =
+        [
+            (byte)'\r',
+            0x02, 0x13, 0x03, 0x02, 0x22, 0x03,
+            .. Encoding.UTF8.GetBytes("Owned: 48"),
+            0x02, 0x13, 0x02, 0x01, 0x03,
+        ];
+        byte[] seDescBytes =
+        [
+            .. Encoding.UTF8.GetBytes("A blue jewel."),
+            .. suffix,
+            0x00,
+        ];
+        var descNode = AllocTextNode(seDescBytes, width: 240, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        descNode->AtkResNode.ParentNode = descGroup;
+        descNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        descGroup->ChildNode = (AtkResNode*)descNode;
+        root->ChildNode = descGroup;
+
+        var swapper = CreateSwapper();
+        var reflow = new TooltipVerticalReflow();
+        var infos = new List<MirageItemDetailNodeInfo>();
+        var addrs = new List<nint>();
+
+        var outcome = ItemNameHandler.TranslateMirageItemDetailCore(
+            swapper,
+            reflow,
+            infos,
+            addrs,
+            addon,
+            "Item",
+            12545,
+            englishName: "Star Sapphire",
+            englishDesc: "A blue jewel.",
+            store: null,
+            lookup: lookup,
+            translateName: false,
+            translateDesc: true,
+            showEnglish: false,
+            screenHeight: 1080);
+
+        Assert.Equal(ItemNameHandler.MirageDetailScanOutcome.Matched, outcome);
+        byte[] expected = [.. Encoding.UTF8.GetBytes("藍色的寶石。"), .. suffix];
+        Assert.Equal(expected, descNode->NodeText.AsSpan().ToArray());
+    }
+
     private DrawNodeSwapper CreateSwapper()
         => new(new DrawNodeOperations(
             WriteRawNodeText,

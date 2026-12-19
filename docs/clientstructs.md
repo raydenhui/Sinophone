@@ -172,8 +172,11 @@ mean its fields are named or stable; check the assembly before relying on a fiel
   - Vertical reflow uses shared `TooltipVerticalReflow` (backed by `ActionDetailLayoutPolicy`) to
     grow/shrink `DescriptionGroup`, shift inner siblings (such as `CrafterNameText`) and lower root
     groups (`ShopSellingPriceGroup`, `EffectsGroup`, `BonusesGroup`, `CraftingAndRepairsGroup`,
-    `MateriaGroup`, `ControlHints`), resize full-height frames, and clamp `addon->Y` inside screen
-    bounds.
+    `MateriaGroup`, `ControlHints`), resize full-height frames (`Node 102` `Comp 1001` NineGrid and
+    `Node 104`), and clamp `addon->Y` inside screen bounds. `ItemDetail` keeps `RootNode->Height`
+    at its ULD default (`320`) even when live `Node 102` / `Node 104` frames are shorter, so
+    `ActionDetailLayoutPolicy` matches visible `Y <= 1` frame nodes that span down past the
+    description/content rather than requiring `Height >= RootNode->Height`.
 - Glamour Dresser tooltip: addon name `MiragePrismPrismItemDetail`. There is **no**
   `AddonMiragePrismPrismItemDetail` struct in FFXIVClientStructs 7.58.1.9524; never cast it to
   `AddonItemDetail*`. Read the item id from `AgentMiragePrismPrismItemDetail.Instance()->ItemId`
