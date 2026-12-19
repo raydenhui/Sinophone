@@ -3,6 +3,7 @@ using System.Text;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Serilog.Events;
 using Sinophone.Display;
 using Sinophone.Handlers;
 using Sinophone.Native;
@@ -650,6 +651,301 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         WriteRawNodeText(dutyTitle, DrawNodeSwapper.ToNullTerminatedUtf8("The Bowl of Embers (Hard)"));
         var detailSig2 = DutyHandler.ComputeLfgDetailSignature(listingId: 99, dutyId: 292, detail);
         Assert.NotEqual(detailSig1, detailSig2);
+    }
+
+    [Fact]
+    public void RefreshCore_ClearsAndMarksDirtyWithoutSynchronousTranslation()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+        var addon = Alloc<AtkUnitBase>();
+        addon->VisibilityFlags = 1;
+        var root = Alloc<AtkResNode>();
+        var titleNode = AllocTextNode("Sastasha", width: 200, height: 22);
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)titleNode;
+
+        Assert.True(DutyHandler.TranslateContentsFinderCore(
+            swapper,
+            addon,
+            selectedDuty: default,
+            selectedEnglishDescription: null,
+            contentListIdsByEnglish: null,
+            dutyLookup,
+            translateNames: true,
+            translateDescriptions: false,
+            showEnglish: false));
+        swapper.MarkScanned(DutyTextPolicy.ContentsFinderAddon, clearDirty: true);
+        Assert.Equal("天然要害沙斯塔夏溶洞", ReadNodeText(titleNode));
+        Assert.False(swapper.IsDirty(DutyTextPolicy.ContentsFinderAddon));
+
+        var config = new Configuration { Enabled = true };
+        config.DutySettings.Mode = DisplayMode.InGameText;
+        config.DutyDescriptionSettings.Mode = DisplayMode.InGameText;
+
+        var setTextBeforeRefresh = _setTextCalls;
+        DutyHandler.RefreshCore(
+            swapper,
+            config,
+            name => string.Equals(name, DutyTextPolicy.ContentsFinderAddon, StringComparison.Ordinal) ? (nint)addon : 0);
+
+        // RefreshCore restores the existing swap to English (1 SetText) and marks enabled addons
+        // dirty for the next PreDraw — NEVER synchronously re-translating to Chinese!
+        Assert.Equal("Sastasha", ReadNodeText(titleNode));
+        Assert.Equal(setTextBeforeRefresh + 1, _setTextCalls);
+        Assert.True(swapper.IsDirty(DutyTextPolicy.ContentsFinderAddon));
+        Assert.True(swapper.IsDirty(DutyTextPolicy.LookingForGroupAddon));
+        Assert.False(swapper.HasEntries(DutyTextPolicy.ContentsFinderAddon));
+    }
+
+    [Fact]
+    public void ContentsFinder_MissingRouletteId_NeverCrossResolvesToDutyConditionId()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        // Roulette row ID 4 does NOT exist in ContentRoulette, while ContentFinderCondition row 4
+        // IS Sastasha ("天然要害沙斯塔夏溶洞"). Must NEVER cross-resolve to Sastasha!
+        var newRouletteNode = AllocTextNode("Duty Roulette: Future Patch", width: 260, height: 22);
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)newRouletteNode;
+
+        var listIds = new Dictionary<string, ContentsId>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Duty Roulette: Future Patch"] = new ContentsId { ContentType = ContentsType.Roulette, Id = 4u },
+        };
+
+        Assert.False(DutyHandler.TranslateContentsFinderCore(
+            swapper,
+            addon,
+            selectedDuty: default,
+            selectedEnglishDescription: null,
+            contentListIdsByEnglish: listIds,
+            dutyLookup,
+            translateNames: true,
+            translateDescriptions: false,
+            showEnglish: false));
+        Assert.Equal("Duty Roulette: Future Patch", ReadNodeText(newRouletteNode));
+    }
+
+    [Fact]
+    public void MatchesSelectedDescription_AndContentsFinder_MatchSoftHyphenWrappedDescriptions()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+
+        Assert.True(DutyTextPolicy.MatchesSelectedDescription(
+            "A sea cave off the coast of Wes-\rtern La Noscea.",
+            "A sea cave off the coast of Western La Noscea."));
+
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        var descNode = AllocTextNode(
+            "A sea cave off the coast of Wes-\rtern La Noscea.",
+            width: 300,
+            height: 60,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)descNode;
+
+        Assert.True(DutyHandler.TranslateContentsFinderCore(
+            swapper,
+            addon,
+            selectedDuty: new ContentsId { ContentType = ContentsType.Regular, Id = 4u },
+            selectedEnglishDescription: "A sea cave off the coast of Western La Noscea.",
+            contentListIdsByEnglish: null,
+            dutyLookup,
+            translateNames: false,
+            translateDescriptions: true,
+            showEnglish: false));
+        Assert.Equal("位於西拉諾西亞海岸的海蝕洞穴。", ReadNodeText(descNode));
+    }
+
+    [Fact]
+    public void WrappedDutyTitles_MatchIdFirstAndNeverLeakCarriageReturnIntoBilingualSuffix()
+    {
+        var (surfaceLookup, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+
+        // 1. ContentsFinderConfirm multi-line wrapped title with ID-first match + ShowEnglish.
+        var confirmAddon = Alloc<AtkUnitBase>();
+        var confirmRoot = Alloc<AtkResNode>();
+        var confirmTitle = AllocTextNode(
+            "The Bowl of\rEm-\rbers (Hard)",
+            width: 240,
+            height: 44,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        confirmAddon->RootNode = confirmRoot;
+        confirmRoot->ChildNode = (AtkResNode*)confirmTitle;
+
+        Assert.True(DutyHandler.TranslateContentsFinderConfirmCore(
+            swapper,
+            confirmAddon,
+            poppedDuty: new ContentsId { ContentType = ContentsType.Regular, Id = 292u },
+            queuedRouletteId: 0,
+            dutyLookup,
+            translateNames: true,
+            showEnglish: true));
+        Assert.Equal("伊弗利特殲滅戰 (The Bowl of Embers (Hard))", ReadNodeText(confirmTitle));
+        Assert.DoesNotContain('\r', ReadNodeText(confirmTitle));
+
+        // 2. LookingForGroupDetail wrapped title with ID-first match + ShowEnglish.
+        var detailAddon = Alloc<AddonLookingForGroupDetail>();
+        var detailRoot = Alloc<AtkResNode>();
+        var detailTitle = AllocTextNode("The Bowl of\rEmbers (Hard)", width: 320, height: 22);
+        detailAddon->AtkUnitBase.RootNode = detailRoot;
+        detailRoot->ChildNode = (AtkResNode*)detailTitle;
+        detailAddon->DutyNameTextNode = detailTitle;
+
+        Assert.True(DutyHandler.TranslateLookingForGroupDetailCore(
+            swapper,
+            detailAddon,
+            lastViewedDutyId: 292u,
+            dutyLookup,
+            surfaceLookup,
+            translateNames: true,
+            showEnglish: true,
+            translateLocationPlace: false,
+            mapShowEnglish: false));
+        Assert.Equal("伊弗利特殲滅戰 (The Bowl of Embers (Hard))", ReadNodeText(detailTitle));
+        Assert.DoesNotContain('\r', ReadNodeText(detailTitle));
+    }
+
+    [Fact]
+    public void LookingForGroup_SkipsMultiLineCommentNodesAndAffixWrappedCommentsMatchingDutyNames()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+        var liveNodes = new HashSet<nint>();
+
+        var addon = Alloc<AtkUnitBase>();
+        var listCompNode = Alloc<AtkComponentNode>();
+        listCompNode->AtkResNode.Type = (NodeType)1001;
+        var list = Alloc<AtkComponentList>();
+        var listInfo = Alloc<AtkUldComponentInfo>();
+        listInfo->ComponentType = ComponentType.List;
+        list->AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)listInfo;
+        list->AtkComponentBase.UldManager.ObjectCount = 1;
+
+        var dutyTitleNode = AllocTextNode("Sastasha", width: 200, height: 20);
+        // Single-line text inside a MultiLine PF comment node matching an exact duty name MUST stay untouched!
+        var multiLineCommentNode = AllocTextNode("Sastasha", width: 240, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        // Affix-decorated player comment matching a duty name after stripping bullets/counters MUST stay untouched!
+        var decoratedCommentNode = AllocTextNode("• Sastasha 0/4", width: 240, height: 20);
+
+        var renderer = Alloc<AtkComponentListItemRenderer>();
+        renderer->ButtonTextNode = dutyTitleNode;
+        var rendererNodes = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(sizeof(AtkResNode*) * 2));
+        _allocations.Add((nint)rendererNodes);
+        rendererNodes[0] = (AtkResNode*)multiLineCommentNode;
+        rendererNodes[1] = (AtkResNode*)decoratedCommentNode;
+        renderer->AtkComponentButton.AtkComponentBase.UldManager.NodeList = rendererNodes;
+        renderer->AtkComponentButton.AtkComponentBase.UldManager.NodeListCount = 2;
+
+        var rendererList = (AtkComponentList.ListItem*)NativeMemory.AllocZeroed((nuint)sizeof(AtkComponentList.ListItem));
+        _allocations.Add((nint)rendererList);
+        rendererList[0].AtkComponentListItemRenderer = renderer;
+        list->ItemRendererList = rendererList;
+        list->ListLength = 1;
+        list->AllocatedItemRendererListLength = 1;
+        listCompNode->Component = &list->AtkComponentBase;
+
+        var uldNodes = (AtkResNode**)NativeMemory.AllocZeroed((nuint)sizeof(AtkResNode*));
+        _allocations.Add((nint)uldNodes);
+        uldNodes[0] = (AtkResNode*)listCompNode;
+        addon->UldManager.NodeList = uldNodes;
+        addon->UldManager.NodeListCount = 1;
+
+        Assert.True(DutyHandler.TranslateLookingForGroupCore(
+            swapper,
+            addon,
+            liveNodes,
+            dutyLookup,
+            translateNames: true,
+            showEnglish: false));
+
+        Assert.Equal("天然要害沙斯塔夏溶洞", ReadNodeText(dutyTitleNode));
+        Assert.Equal("Sastasha", ReadNodeText(multiLineCommentNode));
+        Assert.Equal("• Sastasha 0/4", ReadNodeText(decoratedCommentNode));
+    }
+
+    [Fact]
+    public void ContentsFinderAndContentsInfo_ReturnFalseAndLogOnceWhenDescriptionWrapOverflows()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+        var overflowingSwapper = new DrawNodeSwapper(new DrawNodeOperations(
+            (node, utf8) => WriteRawNodeText(node, utf8),
+            node =>
+            {
+                // Always overflow maxWrapExtraHeight = 0 during WrapMultiLine fit attempts.
+                node->Height = 500;
+            },
+            (AtkTextNode* node, out ushort w, out ushort h) =>
+            {
+                w = node->Width;
+                h = 20;
+            },
+            static (_, text) => ((ushort)Math.Min(400, Math.Max(16, text.Length * 8)), 20)));
+
+        var fakeLog = new FakePluginLog();
+        var config = new Configuration { LogPlugin = true };
+        var pluginLog = new PluginLog(fakeLog, config, LogCategory.Plugin);
+
+        var cfAddon = Alloc<AtkUnitBase>();
+        var cfRoot = Alloc<AtkResNode>();
+        var desc1 = AllocTextNode(
+            "A sea cave off the coast of Western La Noscea.",
+            width: 240,
+            height: 20,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var desc2 = AllocTextNode(
+            "A sea cave off the coast of Western La Noscea.",
+            width: 240,
+            height: 20,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        cfAddon->RootNode = cfRoot;
+        cfRoot->ChildNode = (AtkResNode*)desc1;
+        desc1->AtkResNode.NextSiblingNode = (AtkResNode*)desc2;
+
+        // Both description swaps overflow -> TranslateContentsFinderCore MUST return false and log once.
+        Assert.False(DutyHandler.TranslateContentsFinderCore(
+            overflowingSwapper,
+            cfAddon,
+            selectedDuty: new ContentsId { ContentType = ContentsType.Regular, Id = 4u },
+            selectedEnglishDescription: "A sea cave off the coast of Western La Noscea.",
+            contentListIdsByEnglish: null,
+            dutyLookup,
+            translateNames: false,
+            translateDescriptions: true,
+            showEnglish: false,
+            pluginLog));
+
+        Assert.Equal("A sea cave off the coast of Western La Noscea.", ReadNodeText(desc1));
+        Assert.Equal(1, fakeLog.Entries.Count(e => e.Level == LogEventLevel.Debug && e.Message.Contains("Duty description swap did not fit", StringComparison.Ordinal)));
+
+        // ContentsInfo also returns false and logs once when description overflows.
+        var infoAddon = Alloc<AtkUnitBase>();
+        var infoRoot = Alloc<AtkResNode>();
+        var infoDesc = AllocTextNode(
+            "Complete 3 dungeons.",
+            width: 200,
+            height: 20,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        infoAddon->RootNode = infoRoot;
+        infoRoot->ChildNode = (AtkResNode*)infoDesc;
+
+        Assert.False(DutyHandler.TranslateContentsInfoCore(
+            overflowingSwapper,
+            infoAddon,
+            dutyLookup,
+            translateNames: false,
+            translateDescriptions: true,
+            showEnglish: false,
+            pluginLog));
+
+        Assert.Equal("Complete 3 dungeons.", ReadNodeText(infoDesc));
+        Assert.Equal(2, fakeLog.Entries.Count(e => e.Level == LogEventLevel.Debug && e.Message.Contains("Duty description swap did not fit", StringComparison.Ordinal)));
     }
 
     private static byte[] BuildSingleColRawPayload(byte[] col0)

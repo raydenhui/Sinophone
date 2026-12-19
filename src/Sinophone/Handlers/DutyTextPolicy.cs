@@ -105,9 +105,14 @@ internal static class DutyTextPolicy
     {
         var normalizedNode = DutyLookup.NormalizeKey(nodeText);
         var normalizedAgent = DutyLookup.NormalizeKey(agentDescription);
-        return normalizedNode.Length > 0
-               && normalizedAgent.Length > 0
-               && string.Equals(normalizedNode, normalizedAgent, StringComparison.OrdinalIgnoreCase);
+        if (normalizedNode.Length == 0 || normalizedAgent.Length == 0)
+            return false;
+
+        if (string.Equals(normalizedNode, normalizedAgent, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(nodeText, normalizedNode, out var softHyphenNode)
+               && string.Equals(softHyphenNode, normalizedAgent, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

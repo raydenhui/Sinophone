@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Lumina.Text.Payloads;
 using Sinophone.Data;
 using Sinophone.Native;
 using Sinophone.NativeUi;
@@ -681,11 +682,13 @@ public class QuestLookupTests
         Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Deliver the parcel.", null, out var cn));
         Assert.Equal("送達包裹。", cn);
 
-        // Background exception caches empty table, cleans up _inFlightScripts, and increments ScriptLoadVersion.
+        // Background exception does NOT permanently cache empty, cleans up _inFlightScripts,
+        // enters cooldown, and increments ScriptLoadVersion.
         var versionBefore = lookup.ScriptLoadVersion;
         Assert.False(lookup.TryResolveQuestDetailLine(65_538u, "Any line.", null, out _));
         await lookup.WaitForPendingScriptsAsync();
         Assert.Equal(0, lookup.InFlightScriptCount);
+        Assert.Equal(1, lookup.CachedScriptCount); // only 65_537u cached, NOT the faulted 65_538u
         Assert.Equal(versionBefore + 1, lookup.ScriptLoadVersion);
         Assert.False(lookup.TryResolveQuestDetailLine(65_538u, "Any line.", null, out _));
     }
@@ -740,5 +743,548 @@ public class QuestLookupTests
         Assert.Equal(1, uniqueCount);
         Assert.Equal(67_784u, buffer[0]);
         Assert.Equal(0, lookup.GetQuestIdsByEnglishName("No Such Quest", buffer));
+    }
+
+    [Fact]
+    public void LookupsAndDialogueFallback_RetryWithoutSoftHyphenWraps_AcrossLevesTitlesAndFallbackStore()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 1_000)], 1);
+        var leveExh = NativeTestData.BuildExh(8, [0, 4], [(0, 1_000)], 1);
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 1_000)], 1);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (65_537u, NativeTestData.BuildPayload(8, [0, 4], "非凡的冒險", "Extra_00001"), 0),
+            ]),
+            ["exd/Leve.exh"] = leveExh,
+            ["exd/Leve_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (101u, NativeTestData.BuildPayload(8, [0, 4], "討伐魔物委託", "前往黑衣森林消滅異常威脅。"), 0),
+            ]),
+            ["exd/JournalGenre.exh"] = singleColExh,
+            ["exd/JournalGenre_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, NativeTestData.BuildPayload(4, [0], "非凡編年史"), 0),
+            ]),
+        };
+
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65_537u, "Extraordinary Endeavor", "Extra_00001")],
+            englishLeves: [(101u, "Extraordinary Expedition", "Venture into the Black Shroud and defeat extraordinary threats.")],
+            englishJournalGenres: [(2u, "Extraordinary Chronicles")],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source));
+
+        Assert.True(lookup.TryResolveLeveDescriptionByEnglish(
+            "Venture into the Black Shroud and defeat extraor-\rdinary threats.",
+            out var leveDesc));
+        Assert.Equal("前往黑衣森林消滅異常威脅。", leveDesc);
+
+        Assert.True(lookup.TryResolveLeveNameByEnglish("Extraor-\ndinary Expedition", out var leveName));
+        Assert.Equal("討伐魔物委託", leveName);
+
+        Assert.True(lookup.TryResolveQuestNameByEnglish("Extraor-\rdinary Endeavor", out var questName, out var questId));
+        Assert.Equal("非凡的冒險", questName);
+        Assert.Equal(65_537u, questId);
+
+        Assert.True(lookup.TryGetQuestIdByEnglishName("Extraor-\rdinary Endeavor", out var idOnly));
+        Assert.Equal(65_537u, idOnly);
+
+        Span<uint> ids = stackalloc uint[4];
+        Assert.Equal(1, lookup.GetQuestIdsByEnglishName("Extraor-\rdinary Endeavor", ids));
+        Assert.Equal(65_537u, ids[0]);
+
+        Assert.True(lookup.TryResolveJournalLabel("Extraor-\rdinary Chronicles", out var genreCn));
+        Assert.Equal("非凡編年史", genreCn);
+
+        // Dialogue fallback store matches both intra-word dash ("re-\renter") and soft-hyphen ("extraor-\rdinary").
+        var artifact = new TranslationArtifact
+        {
+            Language = "tc",
+            Scripts = new Dictionary<string, ScriptEntry>(StringComparer.Ordinal)
+            {
+                ["TEXT_WRAP_01"] = new()
+                {
+                    English = "Prepare to re-enter the extraordinary sanctum.",
+                    Text = "準備重新進入非凡聖殿。",
+                },
+            },
+        };
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, artifact, null),
+            [],
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+        Assert.NotNull(store);
+
+        Assert.True(lookup.TryResolveQuestDetailLineForAny(
+            [],
+            "Prepare to re-\renter the extraordinary sanctum.",
+            store,
+            out var intraDashCn));
+        Assert.Equal("準備重新進入非凡聖殿。", intraDashCn);
+
+        Assert.True(lookup.TryResolveQuestDetailLineForAny(
+            [],
+            "Prepare to re-enter the extraor-\rdinary sanctum.",
+            store,
+            out var softHyphenCn));
+        Assert.Equal("準備重新進入非凡聖殿。", softHyphenCn);
+    }
+
+    [Fact]
+    public async Task TransientFailureAndMidDispose_DoNotPermanentlyCacheEmpty_AndRecoverAfterCooldown()
+    {
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Transient_00001.exh"] = scriptExh,
+            ["exd/quest/000/Transient_00001_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_TRANS_00001_TODO_00", "Speak with the guildmaster."), 0),
+            ]),
+            ["exd/quest/000/Disposed_00002.exh"] = scriptExh,
+            ["exd/quest/000/Disposed_00002_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_DISP_00002_TODO_00", "Check the ledger."), 0),
+            ]),
+            ["exd/quest/000/GenuineMissing_00003.exh"] = scriptExh,
+            ["exd/quest/000/GenuineMissing_00003_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MISS_00003_TODO_00", "Unlocalized row."), 0),
+            ]),
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Transient_00001.exh"] = scriptExh,
+            ["exd/quest/000/Transient_00001_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_TRANS_00001_TODO_00", "與公會會長對話。"), 0),
+            ]),
+            ["exd/quest/000/Disposed_00002.exh"] = scriptExh,
+            ["exd/quest/000/Disposed_00002_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_DISP_00002_TODO_00", "查看帳簿。"), 0),
+            ]),
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var shouldThrowTransient = true;
+        var simulatedDisposed = true;
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_537u, "Transient Quest", "Transient_00001"),
+                (65_538u, "Disposed Source Quest", "Disposed_00002"),
+                (65_539u, "Genuine Missing Quest", "GenuineMissing_00003"),
+            ],
+            readPrimarySheet: sheet =>
+            {
+                if (sheet.Contains("Transient_00001", StringComparison.Ordinal) && shouldThrowTransient)
+                    throw new IOException("Transient SqPack read error");
+                if (sheet.Contains("Disposed_00002", StringComparison.Ordinal) && simulatedDisposed)
+                    return null;
+                return primarySource.ReadSheetStrings(sheet);
+            },
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en",
+            isPrimaryDisposed: () => simulatedDisposed);
+
+        // Allow immediate retry in unit test once the transient fault clears.
+        lookup.FailedScriptRetryCooldownMs = 0;
+
+        // 1. Transient exception must NOT cache Empty.
+        Assert.False(lookup.TryResolveQuestDetailLine(65_537u, "Speak with the guildmaster.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+        Assert.Equal(0, lookup.CachedScriptCount);
+
+        // Once transient fault clears, next lookup retries and succeeds!
+        shouldThrowTransient = false;
+        simulatedDisposed = false;
+        Assert.False(lookup.TryResolveQuestDetailLine(65_537u, "Speak with the guildmaster.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+        Assert.Equal(1, lookup.CachedScriptCount);
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Speak with the guildmaster.", null, out var recovered1));
+        Assert.Equal("與公會會長對話。", recovered1);
+
+        // 2. Mid-dispose null read from NativeRawPageSource must NOT cache Empty.
+        simulatedDisposed = true;
+        Assert.False(lookup.TryResolveQuestDetailLine(65_538u, "Check the ledger.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+        Assert.Equal(1, lookup.CachedScriptCount);
+
+        simulatedDisposed = false;
+        Assert.False(lookup.TryResolveQuestDetailLine(65_538u, "Check the ledger.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+        Assert.Equal(2, lookup.CachedScriptCount);
+        Assert.True(lookup.TryResolveQuestDetailLine(65_538u, "Check the ledger.", null, out var recovered2));
+        Assert.Equal("查看帳簿。", recovered2);
+
+        // 3. Genuinely missing sheet with healthy source IS cached as Empty (no endless disk re-reads).
+        Assert.False(lookup.TryResolveQuestDetailLine(65_539u, "Unlocalized row.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+        Assert.Equal(3, lookup.CachedScriptCount);
+    }
+
+    [Fact]
+    public void GetQuestIdsByTitle_ResolvesEnglishChineseAndMixedModeBilingualTitles()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 3_000)], 1);
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_621u, NativeTestData.BuildPayload(8, [0, 4], "森之都的冒險者", "ManFst002_00085"), 0),
+            (65_644u, NativeTestData.BuildPayload(8, [0, 4], "海之都的冒險者", "ManSea002_00108"), 0),
+            (66_104u, NativeTestData.BuildPayload(8, [0, 4], "沙之都的冒險者", "ManWil002_00568"), 0),
+            (66_200u, NativeTestData.BuildPayload(8, [0, 4], "重複中文標題", "DupCn1_00664"), 0),
+            (66_201u, NativeTestData.BuildPayload(8, [0, 4], "重複中文標題", "DupCn2_00665"), 0),
+            (67_000u, NativeTestData.BuildPayload(8, [0, 4], "巢狀括號任務", "Paren_01464"), 0),
+        ]);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+        };
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_621u, "Close to Home", "ManFst002_00085"),
+                (65_644u, "Close to Home", "ManSea002_00108"),
+                (66_104u, "Close to Home", "ManWil002_00568"),
+                (66_200u, "First Duplicate", "DupCn1_00664"),
+                (66_201u, "Second Duplicate", "DupCn2_00665"),
+                (67_000u, "Quest (Part 1)", "Paren_01464"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source));
+
+        Span<uint> buffer = stackalloc uint[8];
+
+        // Pure Chinese title (Quests = NativePage, ShowEnglish = false), including duplicate Chinese titles.
+        Assert.Equal(1, lookup.GetQuestIdsByTitle("海之都的冒險者", buffer));
+        Assert.Equal(65_644u, buffer[0]);
+        Assert.Equal(2, lookup.GetQuestIdsByTitle("重複中文標題", buffer));
+        Assert.Equal([66_200u, 66_201u], buffer[..2].ToArray());
+
+        // Bilingual "中文 (English)" (Quests = NativePage, ShowEnglish = true) narrows duplicate English
+        // titles to the exact row whose Chinese AND English titles both match!
+        Assert.Equal(1, lookup.GetQuestIdsByTitle("海之都的冒險者 (Close to Home)", buffer));
+        Assert.Equal(65_644u, buffer[0]);
+
+        // Bilingual title with balanced nested parentheses inside the English title.
+        Assert.Equal(1, lookup.GetQuestIdsByTitle("巢狀括號任務 (Quest (Part 1))", buffer));
+        Assert.Equal(67_000u, buffer[0]);
+
+        // Wrapped bilingual title with soft-hyphen in the English part.
+        Assert.Equal(1, lookup.GetQuestIdsByTitle("海之都的冒險者\r(Clo-\rse to Home)", buffer));
+        Assert.Equal(65_644u, buffer[0]);
+    }
+
+    [Fact]
+    public async Task CrossPatchScriptLookup_NeverPairsMismatchedColumnZeroKeyByRowId_AndFallsBack()
+    {
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+
+        // Client row 0 is _SEQ_05 (new patch row); primary row 0 carries a DIFFERENT non-empty key
+        // (NPC dialogue), while fallback has the matching _SEQ_05 key at row 3!
+        // Client row 1 is _TODO_01; primary row 1 is keyless (cols[0] == "") so row-ID fallback stays allowed.
+        var clientScript = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_CROSS_00001_SEQ_05", "Report your findings to Alphinaud."), 0),
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_CROSS_00001_TODO_01", "Deliver the keyless parcel."), 0),
+        ]);
+        var primaryScript = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_CROSS_00001_00000_NPC", "錯誤的無關NPC台詞！"), 0),
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "", "送達無鍵值的包裹。"), 0),
+        ]);
+        var fallbackScript = NativeTestData.BuildExd(
+        [
+            (3u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_CROSS_00001_SEQ_05", "向阿尔菲诺汇报调查结果。"), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Cross_00001.exh"] = scriptExh,
+            ["exd/quest/000/Cross_00001_0_en.exd"] = clientScript,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Cross_00001.exh"] = scriptExh,
+            ["exd/quest/000/Cross_00001_0_tc.exd"] = primaryScript,
+        };
+        var fallbackFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Cross_00001.exh"] = scriptExh,
+            ["exd/quest/000/Cross_00001_0_chs.exd"] = fallbackScript,
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        using var fallbackSource = new NativeRawPageSource(p => fallbackFiles.GetValueOrDefault(p), "chs");
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65_537u, "Cross Patch Quest", "Cross_00001")],
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readFallbackSheet: fallbackSource.ReadSheetStrings,
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        Assert.False(lookup.TryResolveQuestDetailLine(65_537u, "Report your findings to Alphinaud.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+
+        // Must resolve from fallback via matching TEXT_* key — NEVER the mismatched NPC row at row 0!
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Report your findings to Alphinaud.", null, out var seqCn));
+        Assert.Equal(ChineseConverter.Convert("向阿尔菲诺汇报调查结果。", ChineseConversion.SimplifiedToTraditional), seqCn);
+
+        // Keyless row 1 still resolves cleanly by row ID.
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Deliver the keyless parcel.", null, out var todoCn));
+        Assert.Equal("送達無鍵值的包裹。", todoCn);
+    }
+
+    [Fact]
+    public async Task LoadQuestScript_ExpandsConditionalIfIfPcGenderAndSwitchBranches()
+    {
+        static void AppendStringExpr(List<byte> target, string text)
+        {
+            var utf8 = Encoding.UTF8.GetBytes(text);
+            target.Add(0xFF);
+            target.Add((byte)(utf8.Length + 1));
+            target.AddRange(utf8);
+        }
+
+        static byte[] BuildRawRow(string key, byte[] textBytes)
+        {
+            var keyBytes = Encoding.UTF8.GetBytes(key);
+            var payload = new byte[8 + keyBytes.Length + 1 + textBytes.Length + 1];
+            BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0, 4), 0u);
+            BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4, 4), (uint)(keyBytes.Length + 1));
+            Buffer.BlockCopy(keyBytes, 0, payload, 8, keyBytes.Length);
+            Buffer.BlockCopy(textBytes, 0, payload, 8 + keyBytes.Length + 1, textBytes.Length);
+            return payload;
+        }
+
+        static byte[] BuildIfPcGender(string prefix, string female, string male, string suffix)
+        {
+            var body = new List<byte>();
+            AppendStringExpr(body, female);
+            AppendStringExpr(body, male);
+            var bytes = new List<byte>(Encoding.UTF8.GetBytes(prefix));
+            bytes.Add(0x02);
+            bytes.Add((byte)MacroCode.IfPcGender);
+            bytes.Add((byte)(body.Count + 1));
+            bytes.AddRange(body);
+            bytes.Add(0x03);
+            bytes.AddRange(Encoding.UTF8.GetBytes(suffix));
+            return bytes.ToArray();
+        }
+
+        static byte[] BuildSwitch(string prefix, string[] cases, string suffix)
+        {
+            var body = new List<byte> { 0x01 };
+            foreach (var c in cases)
+                AppendStringExpr(body, c);
+            var bytes = new List<byte>(Encoding.UTF8.GetBytes(prefix));
+            bytes.Add(0x02);
+            bytes.Add((byte)MacroCode.Switch);
+            bytes.Add((byte)(body.Count + 1));
+            bytes.AddRange(body);
+            bytes.Add(0x03);
+            bytes.AddRange(Encoding.UTF8.GetBytes(suffix));
+            return bytes.ToArray();
+        }
+
+        static byte[] BuildIfWithPlayerName(string female, string male, string suffix)
+        {
+            var body = new List<byte> { 0x01 };
+            AppendStringExpr(body, female);
+            AppendStringExpr(body, male);
+            var bytes = new List<byte> { 0x02, (byte)MacroCode.If, (byte)(body.Count + 1) };
+            bytes.AddRange(body);
+            bytes.Add(0x03);
+            bytes.AddRange(Encoding.UTF8.GetBytes(" "));
+            bytes.AddRange([0x02, (byte)MacroCode.PcName, 0x01, 0x03]);
+            bytes.AddRange(Encoding.UTF8.GetBytes(suffix));
+            return bytes.ToArray();
+        }
+
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var clientScript = NativeTestData.BuildExd(
+        [
+            (0u, BuildRawRow("TEXT_COND_00001_SEQ_00", BuildIfPcGender("Baderon regards ", "her", "him", " with pride.")), 0),
+            (1u, BuildRawRow("TEXT_COND_00001_SEQ_01", BuildSwitch("Report to ", ["Limsa Lominsa", "Gridania", "Ul'dah"], ".")), 0),
+            (2u, BuildRawRow("TEXT_COND_00001_TODO_00", BuildIfWithPlayerName("Lady", "Lord", " must return.")), 0),
+        ]);
+        var primaryScript = NativeTestData.BuildExd(
+        [
+            (0u, BuildRawRow("TEXT_COND_00001_SEQ_00", BuildIfPcGender("巴德龍自豪地看著", "她", "他", "。")), 0),
+            (1u, BuildRawRow("TEXT_COND_00001_SEQ_01", BuildSwitch("向", ["利姆薩·羅敏薩", "格里達尼亞", "烏爾達哈"], "報告。")), 0),
+            (2u, BuildRawRow("TEXT_COND_00001_TODO_00", BuildIfWithPlayerName("女士", "先生", "必須返回。")), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Cond_00001.exh"] = scriptExh,
+            ["exd/quest/000/Cond_00001_0_en.exd"] = clientScript,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Cond_00001.exh"] = scriptExh,
+            ["exd/quest/000/Cond_00001_0_tc.exd"] = primaryScript,
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65_537u, "Conditional Quest", "Cond_00001")],
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        Assert.False(lookup.TryResolveQuestDetailLine(65_537u, "seed", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+
+        // Both female (branch 1) and male (branch 2) IfPcGender branches resolve with matching CN branch!
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Baderon regards her with pride.", null, out var femaleCn));
+        Assert.Equal("巴德龍自豪地看著她。", femaleCn);
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Baderon regards him with pride.", null, out var maleCn));
+        Assert.Equal("巴德龍自豪地看著他。", maleCn);
+
+        // All Switch cases (Case 1, Case 2, Case 3) resolve!
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Report to Limsa Lominsa.", null, out var city1));
+        Assert.Equal("向利姆薩·羅敏薩報告。", city1);
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Report to Gridania.", null, out var city2));
+        Assert.Equal("向格里達尼亞報告。", city2);
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Report to Ul'dah.", null, out var city3));
+        Assert.Equal("向烏爾達哈報告。", city3);
+
+        // Player-name conditional row matches BOTH true and false branches with live player name!
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Lady Cid Garlond must return.", null, out var pcFemale, playerName: "Cid Garlond"));
+        Assert.Equal("女士 Cid Garlond必須返回。", pcFemale);
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Lord Cid Garlond must return.", null, out var pcMale, playerName: "Cid Garlond"));
+        Assert.Equal("先生 Cid Garlond必須返回。", pcMale);
+    }
+
+    [Fact]
+    public async Task BatchScriptQueue_CapsWorkerConcurrencyCoalescesVersionAndGatesLeveFallbackWhilePending()
+    {
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var leveExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Leve.exh"] = leveExh,
+            ["exd/Leve_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (10u, NativeTestData.BuildPayload(8, [0, 4], "委託名", "不應提前使用的理符後備。"), 0),
+            ]),
+        };
+
+        var quests = new List<(uint Id, string Name, string ScriptId)>();
+        var candidateIds = new uint[8];
+        for (var i = 0; i < 8; i++)
+        {
+            var id = 65_600u + (uint)i;
+            var scriptId = $"Dup_{i:D5}";
+            var sheetPath = $"quest/000/{scriptId}";
+            quests.Add((id, "Close to Home", scriptId));
+            candidateIds[i] = id;
+
+            clientFiles[$"exd/{sheetPath}.exh"] = scriptExh;
+            clientFiles[$"exd/{sheetPath}_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], $"TEXT_DUP_{i:D5}_SEQ_00", i == 7 ? "Shared colliding line." : $"Unique line {i}."), 0),
+            ]);
+            primaryFiles[$"exd/{sheetPath}.exh"] = scriptExh;
+            primaryFiles[$"exd/{sheetPath}_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], $"TEXT_DUP_{i:D5}_SEQ_00", i == 7 ? "來自第8個任務腳本的正確翻譯。" : $"第{i}個任務內容。"), 0),
+            ]);
+        }
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        using var gate = new ManualResetEventSlim(false);
+        using var workersEntered = new CountdownEvent(QuestLookup.MaxConcurrentScriptLoads);
+        var activeLoads = 0;
+        var maxObservedConcurrency = 0;
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: quests,
+            englishLeves: [(10u, "Colliding Leve", "Shared colliding line.")],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource),
+            readPrimarySheet: sheet =>
+            {
+                var current = Interlocked.Increment(ref activeLoads);
+                int prevMax;
+                while (current > (prevMax = Volatile.Read(ref maxObservedConcurrency)))
+                {
+                    if (Interlocked.CompareExchange(ref maxObservedConcurrency, current, prevMax) == prevMax)
+                        break;
+                }
+
+                if (workersEntered.CurrentCount > 0)
+                    workersEntered.Signal();
+
+                gate.Wait(TimeSpan.FromSeconds(5));
+                try
+                {
+                    return primarySource.ReadSheetStrings(sheet);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref activeLoads);
+                }
+            },
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        try
+        {
+            // Queue all 8 duplicate-title quests at once; while pending, anyPending is true AND
+            // leve fallback MUST be suppressed!
+            Assert.False(lookup.TryResolveQuestDetailLineForAny(
+                candidateIds,
+                "Shared colliding line.",
+                null,
+                out _,
+                out var anyPending));
+            Assert.True(anyPending);
+            Assert.True(workersEntered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.Equal(QuestLookup.MaxConcurrentScriptLoads, Volatile.Read(ref maxObservedConcurrency));
+        }
+        finally
+        {
+            gate.Set();
+        }
+
+        await lookup.WaitForPendingScriptsAsync();
+
+        // Concurrency stayed capped at MaxConcurrentScriptLoads, all 8 scripts cached, and
+        // ScriptLoadVersion coalesced into ONE bump for the entire 8-script batch!
+        Assert.True(Volatile.Read(ref maxObservedConcurrency) <= QuestLookup.MaxConcurrentScriptLoads);
+        Assert.Equal(8, lookup.CachedScriptCount);
+        Assert.Equal(1, lookup.ScriptLoadVersion);
+
+        Assert.True(lookup.TryResolveQuestDetailLineForAny(
+            candidateIds,
+            "Shared colliding line.",
+            null,
+            out var resolved,
+            out var pendingAfter));
+        Assert.False(pendingAfter);
+        Assert.Equal("來自第8個任務腳本的正確翻譯。", resolved);
     }
 }

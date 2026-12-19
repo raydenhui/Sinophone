@@ -24,6 +24,8 @@ public sealed class QuestLookup
 {
     public const uint QuestRowIdOffset = 65_536;
     internal const int DefaultMaxCachedQuestScripts = 64;
+    internal const int MaxConcurrentScriptLoads = 2;
+    internal const long DefaultFailedScriptRetryCooldownMs = 5_000;
 
     private static readonly IReadOnlyDictionary<uint, string> EmptyUintMap = new Dictionary<uint, string>();
     private static readonly IReadOnlyDictionary<string, string> EmptyStringMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -37,6 +39,8 @@ public sealed class QuestLookup
         EmptyStringMap,
         EmptyStringUintMap,
         EmptyStringUintArrayMap,
+        EmptyStringUintMap,
+        EmptyStringUintArrayMap,
         EmptyUintMap,
         EmptyStringMap,
         EmptyUintMap,
@@ -45,6 +49,8 @@ public sealed class QuestLookup
         readPrimarySheet: null,
         readFallbackSheet: null,
         readClientFile: null,
+        isPrimaryDisposed: null,
+        isFallbackDisposed: null,
         clientLanguageSuffix: "en",
         fallbackConversion: ChineseConversion.None,
         outputConversion: ChineseConversion.None,
@@ -56,6 +62,8 @@ public sealed class QuestLookup
     private readonly IReadOnlyDictionary<string, string> _questNameByEnglish;
     private readonly IReadOnlyDictionary<string, uint> _questIdByEnglish;
     private readonly IReadOnlyDictionary<string, uint[]> _duplicateQuestIdsByEnglish;
+    private readonly IReadOnlyDictionary<string, uint> _questIdByChinese;
+    private readonly IReadOnlyDictionary<string, uint[]> _duplicateQuestIdsByChinese;
     private readonly IReadOnlyDictionary<uint, string> _leveNameById;
     private readonly IReadOnlyDictionary<string, string> _leveNameByEnglish;
     private readonly IReadOnlyDictionary<uint, string> _leveDescById;
@@ -65,6 +73,8 @@ public sealed class QuestLookup
     private readonly Func<string, Dictionary<uint, byte[][]>?>? _readPrimarySheet;
     private readonly Func<string, Dictionary<uint, byte[][]>?>? _readFallbackSheet;
     private readonly Func<string, byte[]?>? _readClientFile;
+    private readonly Func<bool>? _isPrimaryDisposed;
+    private readonly Func<bool>? _isFallbackDisposed;
     private readonly string _clientLanguageSuffix;
     private readonly ChineseConversion _fallbackConversion;
     private readonly ChineseConversion _outputConversion;
@@ -74,7 +84,11 @@ public sealed class QuestLookup
     private readonly Dictionary<uint, LinkedListNode<CachedQuestScript>> _scriptCache = [];
     private readonly LinkedList<CachedQuestScript> _scriptLru = [];
     private readonly HashSet<uint> _inFlightScripts = [];
-    private readonly Dictionary<uint, Task> _inFlightTasks = [];
+    private readonly Queue<uint> _pendingQueue = new();
+    private readonly List<Task> _workerTasks = [];
+    private readonly Dictionary<uint, long> _failedScriptRetryUntilMs = [];
+    private int _activeWorkers;
+    private bool _batchCompletedAny;
     private long _scriptLoadVersion;
 
     private QuestLookup(
@@ -84,6 +98,8 @@ public sealed class QuestLookup
         IReadOnlyDictionary<string, string> questNameByEnglish,
         IReadOnlyDictionary<string, uint> questIdByEnglish,
         IReadOnlyDictionary<string, uint[]> duplicateQuestIdsByEnglish,
+        IReadOnlyDictionary<string, uint> questIdByChinese,
+        IReadOnlyDictionary<string, uint[]> duplicateQuestIdsByChinese,
         IReadOnlyDictionary<uint, string> leveNameById,
         IReadOnlyDictionary<string, string> leveNameByEnglish,
         IReadOnlyDictionary<uint, string> leveDescById,
@@ -92,6 +108,8 @@ public sealed class QuestLookup
         Func<string, Dictionary<uint, byte[][]>?>? readPrimarySheet,
         Func<string, Dictionary<uint, byte[][]>?>? readFallbackSheet,
         Func<string, byte[]?>? readClientFile,
+        Func<bool>? isPrimaryDisposed,
+        Func<bool>? isFallbackDisposed,
         string clientLanguageSuffix,
         ChineseConversion fallbackConversion,
         ChineseConversion outputConversion,
@@ -103,6 +121,8 @@ public sealed class QuestLookup
         _questNameByEnglish = questNameByEnglish;
         _questIdByEnglish = questIdByEnglish;
         _duplicateQuestIdsByEnglish = duplicateQuestIdsByEnglish;
+        _questIdByChinese = questIdByChinese;
+        _duplicateQuestIdsByChinese = duplicateQuestIdsByChinese;
         _leveNameById = leveNameById;
         _leveNameByEnglish = leveNameByEnglish;
         _leveDescById = leveDescById;
@@ -111,6 +131,8 @@ public sealed class QuestLookup
         _readPrimarySheet = readPrimarySheet;
         _readFallbackSheet = readFallbackSheet;
         _readClientFile = readClientFile;
+        _isPrimaryDisposed = isPrimaryDisposed;
+        _isFallbackDisposed = isFallbackDisposed;
         _clientLanguageSuffix = string.IsNullOrWhiteSpace(clientLanguageSuffix) ? "en" : clientLanguageSuffix;
         _fallbackConversion = fallbackConversion;
         _outputConversion = outputConversion;
@@ -122,7 +144,7 @@ public sealed class QuestLookup
     public int JournalLabelCount => _journalLabelByEnglish.Count;
 
     /// <summary>
-    /// Monotonically incremented each time an asynchronous quest script load finishes so
+    /// Monotonically incremented when a batch of asynchronous quest script loads finishes so
     /// <c>QuestHandler</c> can mark affected addons dirty on the next <c>PreDraw</c>.
     /// </summary>
     public long ScriptLoadVersion => Volatile.Read(ref _scriptLoadVersion);
@@ -131,6 +153,11 @@ public sealed class QuestLookup
     /// Internal test seam only; production always loads quest scripts asynchronously off the game thread.
     /// </summary>
     internal bool LoadScriptsSynchronously { get; set; }
+
+    /// <summary>
+    /// Internal test seam for controlling retry backoff after a transient/disposed script read failure.
+    /// </summary>
+    internal long FailedScriptRetryCooldownMs { get; set; } = DefaultFailedScriptRetryCooldownMs;
 
     internal int CachedScriptCount
     {
@@ -157,13 +184,16 @@ public sealed class QuestLookup
             Task[] snapshot;
             lock (_cacheGate)
             {
-                if (_inFlightTasks.Count == 0)
+                if (_workerTasks.Count == 0 && _inFlightScripts.Count == 0)
                     return;
 
-                snapshot = [.. _inFlightTasks.Values];
+                snapshot = [.. _workerTasks];
             }
 
-            await Task.WhenAll(snapshot).ConfigureAwait(false);
+            if (snapshot.Length > 0)
+                await Task.WhenAll(snapshot).ConfigureAwait(false);
+            else
+                await Task.Yield();
         }
     }
 
@@ -244,14 +274,7 @@ public sealed class QuestLookup
     }
 
     public bool TryGetQuestIdByEnglishName(string? englishName, out uint questRowId)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _questIdByEnglish.TryGetValue(key, out questRowId))
-            return true;
-
-        questRowId = 0;
-        return false;
-    }
+        => TryGetByNormalizedKey(_questIdByEnglish, englishName, out questRowId, out _);
 
     /// <summary>
     /// Writes all canonical <c>Quest</c> row IDs matching <paramref name="englishName"/> into
@@ -259,25 +282,65 @@ public sealed class QuestLookup
     /// <c>Close to Home</c> quests) and returns the number of IDs written.
     /// </summary>
     public int GetQuestIdsByEnglishName(string? englishName, Span<uint> destination)
+        => GetQuestIdsFromIndex(englishName, _questIdByEnglish, _duplicateQuestIdsByEnglish, destination);
+
+    /// <summary>
+    /// Writes all canonical <c>Quest</c> row IDs matching a localized Chinese quest title into
+    /// <paramref name="destination"/> and returns the number of IDs written.
+    /// </summary>
+    public int GetQuestIdsByChineseName(string? chineseName, Span<uint> destination)
+        => GetQuestIdsFromIndex(chineseName, _questIdByChinese, _duplicateQuestIdsByChinese, destination);
+
+    /// <summary>
+    /// Writes all canonical <c>Quest</c> row IDs matching an English, Chinese, or mixed-mode
+    /// bilingual (<c>中文 (English)</c>) quest title into <paramref name="destination"/>.
+    /// </summary>
+    public int GetQuestIdsByTitle(string? title, Span<uint> destination)
     {
         if (destination.IsEmpty)
             return 0;
 
-        var key = NormalizeKey(englishName);
-        if (key.Length == 0)
-            return 0;
-
-        if (_duplicateQuestIdsByEnglish.TryGetValue(key, out var multi))
-        {
-            var count = Math.Min(multi.Length, destination.Length);
-            multi.AsSpan(0, count).CopyTo(destination);
+        var count = GetQuestIdsByEnglishName(title, destination);
+        if (count > 0)
             return count;
-        }
 
-        if (_questIdByEnglish.TryGetValue(key, out var single))
+        count = GetQuestIdsByChineseName(title, destination);
+        if (count > 0)
+            return count;
+
+        if (TrySplitBilingualTitle(title, out var chinesePart, out var englishPart))
         {
-            destination[0] = single;
-            return 1;
+            var scratchLen = Math.Min(destination.Length, 32);
+            Span<uint> enIds = stackalloc uint[scratchLen];
+            var enCount = GetQuestIdsByEnglishName(englishPart, enIds);
+            Span<uint> cnIds = stackalloc uint[scratchLen];
+            var cnCount = GetQuestIdsByChineseName(chinesePart, cnIds);
+
+            if (enCount > 0 && cnCount > 0)
+            {
+                var matched = 0;
+                var cnSlice = cnIds[..cnCount];
+                for (var i = 0; i < enCount && matched < destination.Length; i++)
+                {
+                    if (cnSlice.Contains(enIds[i]))
+                        destination[matched++] = enIds[i];
+                }
+
+                if (matched > 0)
+                    return matched;
+            }
+
+            if (enCount > 0)
+            {
+                enIds[..enCount].CopyTo(destination);
+                return enCount;
+            }
+
+            if (cnCount > 0)
+            {
+                cnIds[..cnCount].CopyTo(destination);
+                return cnCount;
+            }
         }
 
         return 0;
@@ -285,11 +348,9 @@ public sealed class QuestLookup
 
     public bool TryResolveQuestNameByEnglish(string? englishName, out string chineseName, out uint questRowId)
     {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _questNameByEnglish.TryGetValue(key, out var name))
+        if (TryGetByNormalizedKey(_questNameByEnglish, englishName, out chineseName, out var matchedKey))
         {
-            chineseName = name;
-            _questIdByEnglish.TryGetValue(key, out questRowId);
+            _questIdByEnglish.TryGetValue(matchedKey, out questRowId);
             return true;
         }
 
@@ -311,17 +372,7 @@ public sealed class QuestLookup
     }
 
     public bool TryResolveLeveNameByEnglish(string? englishName, out string chineseName)
-    {
-        var key = NormalizeKey(englishName);
-        if (key.Length > 0 && _leveNameByEnglish.TryGetValue(key, out var name))
-        {
-            chineseName = name;
-            return true;
-        }
-
-        chineseName = string.Empty;
-        return false;
-    }
+        => TryGetByNormalizedKey(_leveNameByEnglish, englishName, out chineseName, out _);
 
     public bool TryResolveLeveDescriptionById(uint leveId, out string chineseDesc)
     {
@@ -336,30 +387,10 @@ public sealed class QuestLookup
     }
 
     public bool TryResolveLeveDescriptionByEnglish(string? englishDesc, out string chineseDesc)
-    {
-        var key = NormalizeKey(englishDesc);
-        if (key.Length > 0 && _leveDescByEnglish.TryGetValue(key, out var desc))
-        {
-            chineseDesc = desc;
-            return true;
-        }
-
-        chineseDesc = string.Empty;
-        return false;
-    }
+        => TryGetByNormalizedKey(_leveDescByEnglish, englishDesc, out chineseDesc, out _);
 
     public bool TryResolveJournalLabel(string? englishLabel, out string chineseLabel)
-    {
-        var key = NormalizeKey(englishLabel);
-        if (key.Length > 0 && _journalLabelByEnglish.TryGetValue(key, out var label))
-        {
-            chineseLabel = label;
-            return true;
-        }
-
-        chineseLabel = string.Empty;
-        return false;
-    }
+        => TryGetByNormalizedKey(_journalLabelByEnglish, englishLabel, out chineseLabel, out _);
 
     /// <summary>
     /// Resolves a quest objective (<c>_TODO_</c>) or journal summary (<c>_SEQ_</c>) line for
@@ -390,16 +421,13 @@ public sealed class QuestLookup
             }
         }
 
-        if (!isPending && TryResolveLeveDescriptionByEnglish(englishLine, out var leveDesc))
+        if (!isPending && TryResolveLeveDescriptionByNormalizedKey(key, englishLine, out var leveDesc))
         {
             chineseLine = leveDesc;
             return true;
         }
 
-        if (!isPending
-            && fallbackStore is not null
-            && IsEligibleForDialogueFallback(key)
-            && fallbackStore.TryGetDialogue(englishLine!, out var storeLine))
+        if (!isPending && TryResolveDialogueFallback(fallbackStore, key, englishLine, out var storeLine))
         {
             chineseLine = storeLine;
             return true;
@@ -418,13 +446,33 @@ public sealed class QuestLookup
         TranslationStore? fallbackStore,
         out string chineseLine,
         string? playerName = null)
+        => TryResolveQuestDetailLineForAny(
+            candidateQuestRowIds,
+            englishLine,
+            fallbackStore,
+            out chineseLine,
+            out _,
+            playerName);
+
+    /// <summary>
+    /// Resolves a quest detail line across <paramref name="candidateQuestRowIds"/> and reports
+    /// via <paramref name="anyPending"/> whether any candidate script load is still in flight so
+    /// callers can abort multi-paragraph/line fan-out while scripts load asynchronously.
+    /// </summary>
+    public bool TryResolveQuestDetailLineForAny(
+        ReadOnlySpan<uint> candidateQuestRowIds,
+        string? englishLine,
+        TranslationStore? fallbackStore,
+        out string chineseLine,
+        out bool anyPending,
+        string? playerName = null)
     {
         chineseLine = string.Empty;
+        anyPending = false;
         var key = NormalizeKey(englishLine);
         if (key.Length == 0)
             return false;
 
-        var anyPending = false;
         for (var i = 0; i < candidateQuestRowIds.Length; i++)
         {
             var rowId = NormalizeQuestRowId(candidateQuestRowIds[i]);
@@ -445,22 +493,186 @@ public sealed class QuestLookup
             }
         }
 
-        if (TryResolveLeveDescriptionByEnglish(englishLine, out var leveDesc))
+        if (!anyPending && TryResolveLeveDescriptionByNormalizedKey(key, englishLine, out var leveDesc))
         {
             chineseLine = leveDesc;
             return true;
         }
 
-        if (!anyPending
-            && fallbackStore is not null
-            && IsEligibleForDialogueFallback(key)
-            && fallbackStore.TryGetDialogue(englishLine!, out var storeLine))
+        if (!anyPending && TryResolveDialogueFallback(fallbackStore, key, englishLine, out var storeLine))
         {
             chineseLine = storeLine;
             return true;
         }
 
         return false;
+    }
+
+    private bool TryResolveLeveDescriptionByNormalizedKey(string normalizedKey, string? rawEnglish, out string chineseDesc)
+    {
+        if (_leveDescByEnglish.TryGetValue(normalizedKey, out var desc))
+        {
+            chineseDesc = desc;
+            return true;
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawEnglish, normalizedKey, out var softKey)
+            && _leveDescByEnglish.TryGetValue(softKey, out desc))
+        {
+            chineseDesc = desc;
+            return true;
+        }
+
+        chineseDesc = string.Empty;
+        return false;
+    }
+
+    private static bool TryResolveDialogueFallback(
+        TranslationStore? fallbackStore,
+        string normalizedKey,
+        string? rawEnglishLine,
+        out string chineseLine)
+    {
+        chineseLine = string.Empty;
+        if (fallbackStore is null)
+            return false;
+
+        if (IsEligibleForDialogueFallback(normalizedKey)
+            && fallbackStore.TryGetDialogue(normalizedKey, out chineseLine))
+        {
+            return true;
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawEnglishLine, normalizedKey, out var softKey)
+            && IsEligibleForDialogueFallback(softKey)
+            && fallbackStore.TryGetDialogue(softKey, out chineseLine))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryGetByNormalizedKey<TValue>(
+        IReadOnlyDictionary<string, TValue> map,
+        string? rawText,
+        out TValue value,
+        out string matchedKey)
+    {
+        matchedKey = NormalizeKey(rawText);
+        if (matchedKey.Length == 0)
+        {
+            value = default!;
+            return false;
+        }
+
+        if (map.TryGetValue(matchedKey, out value!))
+            return true;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawText, matchedKey, out var softKey)
+            && map.TryGetValue(softKey, out value!))
+        {
+            matchedKey = softKey;
+            return true;
+        }
+
+        value = default!;
+        return false;
+    }
+
+    private static int GetQuestIdsFromIndex(
+        string? rawTitle,
+        IReadOnlyDictionary<string, uint> singleMap,
+        IReadOnlyDictionary<string, uint[]> duplicateMap,
+        Span<uint> destination)
+    {
+        if (destination.IsEmpty)
+            return 0;
+
+        var key = NormalizeKey(rawTitle);
+        if (key.Length == 0)
+            return 0;
+
+        var count = CopyQuestIdsForKey(key, singleMap, duplicateMap, destination);
+        if (count > 0)
+            return count;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawTitle, key, out var softKey))
+            return CopyQuestIdsForKey(softKey, singleMap, duplicateMap, destination);
+
+        return 0;
+    }
+
+    private static int CopyQuestIdsForKey(
+        string key,
+        IReadOnlyDictionary<string, uint> singleMap,
+        IReadOnlyDictionary<string, uint[]> duplicateMap,
+        Span<uint> destination)
+    {
+        if (duplicateMap.TryGetValue(key, out var multi))
+        {
+            var count = Math.Min(multi.Length, destination.Length);
+            multi.AsSpan(0, count).CopyTo(destination);
+            return count;
+        }
+
+        if (singleMap.TryGetValue(key, out var single))
+        {
+            destination[0] = single;
+            return 1;
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// Splits a bilingual <c>NativePage</c> title formatted as <c>中文 (English)</c> into its
+    /// Chinese and English parts while handling balanced nested parentheses inside the English title
+    /// (for example <c>任務 (Quest (Part 1))</c>).
+    /// </summary>
+    internal static bool TrySplitBilingualTitle(string? title, out string chinesePart, out string englishPart)
+    {
+        chinesePart = string.Empty;
+        englishPart = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(title))
+            return false;
+
+        var trimmed = title.Trim();
+        if (trimmed.Length < 5 || trimmed[^1] != ')')
+            return false;
+
+        var depth = 0;
+        var openParen = -1;
+        for (var i = trimmed.Length - 1; i >= 0; i--)
+        {
+            var c = trimmed[i];
+            if (c == ')')
+            {
+                depth++;
+            }
+            else if (c == '(')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    openParen = i;
+                    break;
+                }
+            }
+        }
+
+        if (openParen <= 1 || !char.IsWhiteSpace(trimmed[openParen - 1]))
+            return false;
+
+        var cn = trimmed[..(openParen - 1)].Trim();
+        var en = trimmed[(openParen + 1)..^1].Trim();
+        if (cn.Length == 0 || en.Length == 0)
+            return false;
+
+        chinesePart = cn;
+        englishPart = en;
+        return true;
     }
 
     public static QuestLookup BuildFromDataManager(
@@ -503,17 +715,23 @@ public sealed class QuestLookup
         var journalSections = ReadNameList<JournalSection>(dataManager, static r => r.Name.ExtractText());
 
         var clientLang = ClientLanguageSuffix(dataManager.Language);
-        byte[]? ReadClientFile(string path)
-        {
-            try
-            {
-                return dataManager.GameData.GetFile(path)?.Data;
-            }
-            catch
-            {
-                return null;
-            }
-        }
+        byte[]? ReadClientFile(string path) => dataManager.GameData.GetFile(path)?.Data;
+
+        var primaryHadSheetList = primaryRaw is not null && primaryRaw.ListSheets().Count > 0;
+        var primaryProbeSheet = primaryRawSheets is { Count: > 0 } ? primaryRawSheets.Keys.First() : null;
+        Func<bool>? isPrimaryDisposed = primaryRaw is null
+            ? null
+            : () => primaryHadSheetList
+                ? primaryRaw.ListSheets().Count == 0
+                : primaryProbeSheet is not null && !primaryRaw.TryGetSchema(primaryProbeSheet, out _);
+
+        var fallbackHadSheetList = fallbackRaw is not null && fallbackRaw.ListSheets().Count > 0;
+        var fallbackProbeSheet = fallbackRawSheets is { Count: > 0 } ? fallbackRawSheets.Keys.First() : null;
+        Func<bool>? isFallbackDisposed = fallbackRaw is null
+            ? null
+            : () => fallbackHadSheetList
+                ? fallbackRaw.ListSheets().Count == 0
+                : fallbackProbeSheet is not null && !fallbackRaw.TryGetSchema(fallbackProbeSheet, out _);
 
         return Build(
             primaryVariant,
@@ -528,7 +746,10 @@ public sealed class QuestLookup
             primaryRaw is not null ? primaryRaw.ReadSheetStrings : null,
             fallbackRaw is not null ? fallbackRaw.ReadSheetStrings : null,
             ReadClientFile,
-            clientLang);
+            clientLang,
+            DefaultMaxCachedQuestScripts,
+            isPrimaryDisposed,
+            isFallbackDisposed);
     }
 
     public static QuestLookup Build(
@@ -545,7 +766,9 @@ public sealed class QuestLookup
         Func<string, Dictionary<uint, byte[][]>?>? readFallbackSheet = null,
         Func<string, byte[]?>? readClientFile = null,
         string clientLanguageSuffix = "en",
-        int maxCachedScripts = DefaultMaxCachedQuestScripts)
+        int maxCachedScripts = DefaultMaxCachedQuestScripts,
+        Func<bool>? isPrimaryDisposed = null,
+        Func<bool>? isFallbackDisposed = null)
     {
         var fallbackConversion = primaryVariant == ChineseVariant.Traditional
             ? ChineseConversion.SimplifiedToTraditional
@@ -579,6 +802,34 @@ public sealed class QuestLookup
         var questNameByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var questIdByEnglish = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         var duplicateQuestIdsBuilder = new Dictionary<string, List<uint>>(StringComparer.OrdinalIgnoreCase);
+        var questIdByChinese = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+        var duplicateQuestIdsByChineseBuilder = new Dictionary<string, List<uint>>(StringComparer.OrdinalIgnoreCase);
+
+        static void IndexQuestTitleId(
+            Dictionary<string, uint> singleMap,
+            Dictionary<string, List<uint>> duplicateMap,
+            string normalizedTitle,
+            uint rowId)
+        {
+            if (normalizedTitle.Length == 0)
+                return;
+
+            if (!singleMap.TryAdd(normalizedTitle, rowId))
+            {
+                var firstId = singleMap[normalizedTitle];
+                if (firstId != rowId)
+                {
+                    if (!duplicateMap.TryGetValue(normalizedTitle, out var ids))
+                    {
+                        ids = [firstId];
+                        duplicateMap[normalizedTitle] = ids;
+                    }
+
+                    if (!ids.Contains(rowId))
+                        ids.Add(rowId);
+                }
+            }
+        }
 
         // Index all Quest rows present in raw primary/fallback archives first so row-ID lookups
         // work even without live English sheet inputs (including future-patch rows).
@@ -634,24 +885,18 @@ public sealed class QuestLookup
                 {
                     var normEn = NormalizeKey(enTrimmed);
                     questNameByEnglish.TryAdd(normEn, cn);
-                    if (!questIdByEnglish.TryAdd(normEn, rowId))
-                    {
-                        var firstId = questIdByEnglish[normEn];
-                        if (firstId != rowId)
-                        {
-                            if (!duplicateQuestIdsBuilder.TryGetValue(normEn, out var ids))
-                            {
-                                ids = [firstId];
-                                duplicateQuestIdsBuilder[normEn] = ids;
-                            }
-
-                            if (!ids.Contains(rowId))
-                                ids.Add(rowId);
-                        }
-                    }
+                    IndexQuestTitleId(questIdByEnglish, duplicateQuestIdsBuilder, normEn, rowId);
                 }
+
+                if (cn is not null)
+                    IndexQuestTitleId(questIdByChinese, duplicateQuestIdsByChineseBuilder, NormalizeKey(cn), rowId);
             }
         }
+
+        // Index any raw-only Quest rows (not present in englishQuests) in ascending row-ID order
+        // so Chinese-title lookups work even for future-patch or synthetic raw-only rows.
+        foreach (var (rowId, cn) in questNameById.OrderBy(static kv => kv.Key))
+            IndexQuestTitleId(questIdByChinese, duplicateQuestIdsByChineseBuilder, NormalizeKey(cn), rowId);
 
         var leveNameById = new Dictionary<uint, string>();
         var leveNameByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -727,6 +972,13 @@ public sealed class QuestLookup
                 static kv => kv.Value.ToArray(),
                 StringComparer.OrdinalIgnoreCase);
 
+        var duplicateQuestIdsByChinese = duplicateQuestIdsByChineseBuilder.Count == 0
+            ? EmptyStringUintArrayMap
+            : duplicateQuestIdsByChineseBuilder.ToDictionary(
+                static kv => kv.Key,
+                static kv => kv.Value.ToArray(),
+                StringComparer.OrdinalIgnoreCase);
+
         return new QuestLookup(
             questNameById,
             questEnglishNameById,
@@ -734,6 +986,8 @@ public sealed class QuestLookup
             questNameByEnglish,
             questIdByEnglish,
             duplicateQuestIdsByEnglish,
+            questIdByChinese,
+            duplicateQuestIdsByChinese,
             leveNameById,
             leveNameByEnglish,
             leveDescById,
@@ -742,6 +996,8 @@ public sealed class QuestLookup
             readPrimarySheet,
             readFallbackSheet,
             readClientFile,
+            isPrimaryDisposed,
+            isFallbackDisposed,
             clientLanguageSuffix,
             fallbackConversion,
             conversion,
@@ -770,51 +1026,150 @@ public sealed class QuestLookup
             if (!CanLoadQuestScript(normalizedQuestRowId))
                 return QuestScriptTable.Empty;
 
+            if (_failedScriptRetryUntilMs.TryGetValue(normalizedQuestRowId, out var retryUntil))
+            {
+                if (Environment.TickCount64 < retryUntil)
+                    return QuestScriptTable.Empty;
+
+                _failedScriptRetryUntilMs.Remove(normalizedQuestRowId);
+            }
+
             if (!LoadScriptsSynchronously)
             {
                 isPending = true;
                 if (_inFlightScripts.Add(normalizedQuestRowId))
                 {
-                    _inFlightTasks[normalizedQuestRowId] = Task.Run(() => LoadQuestScriptBackground(normalizedQuestRowId));
+                    _pendingQueue.Enqueue(normalizedQuestRowId);
+                    EnsureWorkerStartedLocked();
                 }
 
                 return null;
             }
         }
 
-        var loaded = LoadQuestScript(normalizedQuestRowId);
-
-        lock (_cacheGate)
-        {
-            StoreCachedScriptLocked(normalizedQuestRowId, loaded);
-            Interlocked.Increment(ref _scriptLoadVersion);
-        }
-
-        return loaded;
-    }
-
-    private void LoadQuestScriptBackground(uint normalizedQuestRowId)
-    {
-        var loaded = QuestScriptTable.Empty;
+        LoadScriptResult result;
         try
         {
-            loaded = LoadQuestScript(normalizedQuestRowId);
+            result = LoadQuestScript(normalizedQuestRowId);
         }
         catch
         {
-            // Disposed raw sources or unreadable files must never crash a background worker or leak _inFlightScripts.
-            loaded = QuestScriptTable.Empty;
+            result = new LoadScriptResult(QuestScriptTable.Empty, Cacheable: false);
         }
-        finally
+
+        lock (_cacheGate)
         {
+            if (result.Cacheable)
+            {
+                StoreCachedScriptLocked(normalizedQuestRowId, result.Table);
+                _failedScriptRetryUntilMs.Remove(normalizedQuestRowId);
+            }
+            else if (FailedScriptRetryCooldownMs > 0)
+            {
+                RecordFailedCooldownLocked(normalizedQuestRowId);
+            }
+
+            Interlocked.Increment(ref _scriptLoadVersion);
+        }
+
+        return result.Table;
+    }
+
+    private void EnsureWorkerStartedLocked()
+    {
+        if (_activeWorkers >= MaxConcurrentScriptLoads)
+            return;
+
+        _activeWorkers++;
+        Task? workerTask = null;
+        workerTask = Task.Run(() =>
+        {
+            try
+            {
+                DrainScriptQueueWorker();
+            }
+            finally
+            {
+                lock (_cacheGate)
+                    _workerTasks.Remove(workerTask!);
+            }
+        });
+        _workerTasks.Add(workerTask);
+    }
+
+    private void DrainScriptQueueWorker()
+    {
+        while (true)
+        {
+            uint nextQuestRowId;
             lock (_cacheGate)
             {
-                StoreCachedScriptLocked(normalizedQuestRowId, loaded);
-                _inFlightScripts.Remove(normalizedQuestRowId);
-                _inFlightTasks.Remove(normalizedQuestRowId);
-                Interlocked.Increment(ref _scriptLoadVersion);
+                if (_pendingQueue.Count == 0)
+                {
+                    _activeWorkers--;
+                    if (_activeWorkers == 0 && _batchCompletedAny)
+                    {
+                        _batchCompletedAny = false;
+                        Interlocked.Increment(ref _scriptLoadVersion);
+                    }
+
+                    return;
+                }
+
+                nextQuestRowId = _pendingQueue.Dequeue();
+            }
+
+            LoadScriptResult result;
+            try
+            {
+                result = LoadQuestScript(nextQuestRowId);
+            }
+            catch
+            {
+                // Disposed raw sources or unreadable files must never crash a background worker or leak _inFlightScripts.
+                result = new LoadScriptResult(QuestScriptTable.Empty, Cacheable: false);
+            }
+
+            lock (_cacheGate)
+            {
+                if (result.Cacheable)
+                {
+                    StoreCachedScriptLocked(nextQuestRowId, result.Table);
+                    _failedScriptRetryUntilMs.Remove(nextQuestRowId);
+                }
+                else if (FailedScriptRetryCooldownMs > 0)
+                {
+                    RecordFailedCooldownLocked(nextQuestRowId);
+                }
+
+                _inFlightScripts.Remove(nextQuestRowId);
+                _batchCompletedAny = true;
+
+                // Coalesce ScriptLoadVersion bumps across queued batches (e.g. duplicate-title
+                // candidate sets) so JournalDetail does not flash and rescan once per script.
+                if (_inFlightScripts.Count == 0 && _batchCompletedAny)
+                {
+                    _batchCompletedAny = false;
+                    Interlocked.Increment(ref _scriptLoadVersion);
+                }
             }
         }
+    }
+
+    private void RecordFailedCooldownLocked(uint normalizedQuestRowId)
+    {
+        var now = Environment.TickCount64;
+        if (_failedScriptRetryUntilMs.Count >= 256)
+        {
+            var expired = _failedScriptRetryUntilMs
+                .Where(kv => now >= kv.Value)
+                .Select(static kv => kv.Key)
+                .ToList();
+            foreach (var key in expired)
+                _failedScriptRetryUntilMs.Remove(key);
+        }
+
+        _failedScriptRetryUntilMs[normalizedQuestRowId] = now + FailedScriptRetryCooldownMs;
     }
 
     private void StoreCachedScriptLocked(uint normalizedQuestRowId, QuestScriptTable table)
@@ -838,35 +1193,44 @@ public sealed class QuestLookup
         }
     }
 
-    private QuestScriptTable LoadQuestScript(uint normalizedQuestRowId)
+    private LoadScriptResult LoadQuestScript(uint normalizedQuestRowId)
     {
         if (_readClientFile is null || (_readPrimarySheet is null && _readFallbackSheet is null))
-            return QuestScriptTable.Empty;
+            return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: true);
 
         if (!_questScriptIdById.TryGetValue(normalizedQuestRowId, out var scriptId))
-            return QuestScriptTable.Empty;
+            return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: true);
 
         var sheetPath = BuildQuestScriptSheetPath(normalizedQuestRowId, scriptId);
         if (sheetPath is null)
-            return QuestScriptTable.Empty;
+            return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: true);
 
-        var clientRows = ReadClientQuestScriptRows(sheetPath);
+        var clientRows = ReadClientQuestScriptRows(sheetPath, out var clientFaulted);
+        if (clientFaulted)
+            return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: false);
         if (clientRows.Count == 0)
-            return QuestScriptTable.Empty;
+            return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: true);
 
-        var primaryRows = SafeReadSheet(_readPrimarySheet, sheetPath);
+        var primaryRows = TryReadSheet(_readPrimarySheet, sheetPath, out var primaryFaulted);
+        var primaryDisposed = primaryRows is null && (_isPrimaryDisposed?.Invoke() ?? false);
         var primaryByKey = BuildScriptKeyIndex(primaryRows);
 
         Dictionary<uint, byte[][]>? fallbackRows = null;
         Dictionary<string, byte[]>? fallbackByKey = null;
         var fallbackLoaded = false;
+        var fallbackFaulted = false;
+        var fallbackDisposed = false;
 
         if (primaryRows is null)
         {
-            fallbackRows = SafeReadSheet(_readFallbackSheet, sheetPath);
+            fallbackRows = TryReadSheet(_readFallbackSheet, sheetPath, out fallbackFaulted);
+            fallbackDisposed = fallbackRows is null && (_isFallbackDisposed?.Invoke() ?? false);
             fallbackLoaded = true;
             if (fallbackRows is null)
-                return QuestScriptTable.Empty;
+            {
+                var transient = primaryFaulted || primaryDisposed || fallbackFaulted || fallbackDisposed;
+                return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: !transient);
+            }
 
             fallbackByKey = BuildScriptKeyIndex(fallbackRows);
         }
@@ -881,7 +1245,8 @@ public sealed class QuestLookup
                 if (!fallbackLoaded)
                 {
                     fallbackLoaded = true;
-                    fallbackRows = SafeReadSheet(_readFallbackSheet, sheetPath);
+                    fallbackRows = TryReadSheet(_readFallbackSheet, sheetPath, out fallbackFaulted);
+                    fallbackDisposed = fallbackRows is null && (_isFallbackDisposed?.Invoke() ?? false);
                     fallbackByKey = BuildScriptKeyIndex(fallbackRows);
                 }
 
@@ -894,25 +1259,111 @@ public sealed class QuestLookup
             if (string.IsNullOrWhiteSpace(rawEn) || string.IsNullOrWhiteSpace(rawCn))
                 continue;
 
-            var cleanEn = MacroNormalizer.CleanForDisplay(rawEn);
             var cleanCn = NormalizeDisplayText(MacroNormalizer.CleanForDisplay(rawCn));
-            if (!string.IsNullOrWhiteSpace(cleanEn)
-                && !IsReservedOrEmpty(cleanCn)
+            if (!IsReservedOrEmpty(cleanCn)
                 && !NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(cleanCn)))
             {
-                byEnglish.TryAdd(NormalizeKey(cleanEn), cleanCn);
+                var enVariants = SeStringVariants.Extract(new ReadOnlySeString(clientBytes));
+                IReadOnlyList<string>? cnVariants = null;
+                if (enVariants.Count > 1 && !rawCn.Contains("ObjectParameter(", StringComparison.OrdinalIgnoreCase))
+                {
+                    var extractedCn = SeStringVariants.Extract(new ReadOnlySeString(cnBytes));
+                    if (extractedCn.Count == enVariants.Count)
+                        cnVariants = extractedCn;
+                }
+
+                var indexedVariant = false;
+                for (var i = 0; i < enVariants.Count; i++)
+                {
+                    var normVariant = NormalizeKey(MacroNormalizer.CleanForDisplay(enVariants[i]));
+                    if (normVariant.Length == 0)
+                        continue;
+
+                    var displayCn = cleanCn;
+                    if (cnVariants is not null)
+                    {
+                        var candidateCn = NormalizeDisplayText(MacroNormalizer.CleanForDisplay(cnVariants[i]));
+                        if (!IsReservedOrEmpty(candidateCn)
+                            && !NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(candidateCn)))
+                        {
+                            displayCn = candidateCn;
+                        }
+                    }
+
+                    byEnglish.TryAdd(normVariant, displayCn);
+                    indexedVariant = true;
+                }
+
+                // Also keep the plain stripped key (handles ObjectParameter(1) when playerName is null
+                // or any client SeString whose variant extraction produced an empty span).
+                if (!indexedVariant || rawEn.Contains("ObjectParameter(", StringComparison.OrdinalIgnoreCase))
+                {
+                    var cleanEn = MacroNormalizer.CleanForDisplay(rawEn);
+                    var normEn = NormalizeKey(cleanEn);
+                    if (normEn.Length > 0)
+                        byEnglish.TryAdd(normEn, cleanCn);
+                }
             }
 
             if (rawEn.Contains("ObjectParameter(1)", StringComparison.OrdinalIgnoreCase)
                 || rawCn.Contains("ObjectParameter(1)", StringComparison.OrdinalIgnoreCase))
             {
-                rawPairs.Add((rawEn, rawCn));
+                AddPlayerNamePairs(rawPairs, rawEn, rawCn);
             }
         }
 
-        return byEnglish.Count == 0 && rawPairs.Count == 0
+        var cacheable = !(primaryFaulted || primaryDisposed || fallbackFaulted || fallbackDisposed);
+        var table = byEnglish.Count == 0 && rawPairs.Count == 0
             ? QuestScriptTable.Empty
             : new QuestScriptTable(byEnglish, rawPairs);
+        return new LoadScriptResult(table, cacheable);
+    }
+
+    private static void AddPlayerNamePairs(
+        List<(string RawEnglish, string RawChinese)> rawPairs,
+        string rawEn,
+        string rawCn)
+    {
+        if (!ConditionalText.HasConditional(rawEn))
+        {
+            rawPairs.Add((rawEn, rawCn));
+            return;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var trueEn = ConditionalText.Resolve(rawEn, static _ => true);
+        if (seen.Add(trueEn))
+        {
+            var trueCn = ConditionalText.HasConditional(rawCn)
+                ? ConditionalText.Resolve(rawCn, static _ => true)
+                : rawCn;
+            rawPairs.Add((trueEn, trueCn));
+        }
+
+        var falseEn = ConditionalText.Resolve(rawEn, static _ => false);
+        if (seen.Add(falseEn))
+        {
+            var falseCn = ConditionalText.HasConditional(rawCn)
+                ? ConditionalText.Resolve(rawCn, static _ => false)
+                : rawCn;
+            rawPairs.Add((falseEn, falseCn));
+        }
+
+        if (rawEn.Contains("<Switch(", StringComparison.OrdinalIgnoreCase))
+        {
+            for (var caseIdx = 1; caseIdx <= 8; caseIdx++)
+            {
+                var idx = caseIdx;
+                var caseEn = ConditionalText.Resolve(rawEn, evaluate: null, evaluateSwitch: _ => idx);
+                if (seen.Add(caseEn))
+                {
+                    var caseCn = ConditionalText.HasConditional(rawCn)
+                        ? ConditionalText.Resolve(rawCn, evaluate: null, evaluateSwitch: _ => idx)
+                        : rawCn;
+                    rawPairs.Add((caseEn, caseCn));
+                }
+            }
+        }
     }
 
     private bool TryResolveScriptCellFromSource(
@@ -958,9 +1409,12 @@ public sealed class QuestLookup
             return true;
         }
 
+        // Only fall back to row ID when the source row carries no column-0 key; never pair an
+        // English TEXT_* key with a different non-empty TEXT_* key sitting at the same row index.
         if (byRowId is not null
             && byRowId.TryGetValue(rowId, out var cols)
             && cols.Length >= 2
+            && cols[0].Length == 0
             && cols[1].Length > 0)
         {
             textBytes = cols[1];
@@ -989,13 +1443,26 @@ public sealed class QuestLookup
         return byKey;
     }
 
-    private List<(uint RowId, string Key, byte[] TextBytes)> ReadClientQuestScriptRows(string sheetPath)
+    private List<(uint RowId, string Key, byte[] TextBytes)> ReadClientQuestScriptRows(
+        string sheetPath,
+        out bool faulted)
     {
+        faulted = false;
         var result = new List<(uint RowId, string Key, byte[] TextBytes)>();
         if (_readClientFile is null)
             return result;
 
-        var exhBytes = _readClientFile($"exd/{sheetPath}.exh");
+        byte[]? exhBytes;
+        try
+        {
+            exhBytes = _readClientFile($"exd/{sheetPath}.exh");
+        }
+        catch
+        {
+            faulted = true;
+            return result;
+        }
+
         if (exhBytes is null || exhBytes.Length == 0)
             return result;
 
@@ -1017,8 +1484,18 @@ public sealed class QuestLookup
 
         foreach (var page in schema.Pages)
         {
-            var pageBytes = _readClientFile($"exd/{sheetPath}_{page.StartId}_{_clientLanguageSuffix}.exd")
+            byte[]? pageBytes;
+            try
+            {
+                pageBytes = _readClientFile($"exd/{sheetPath}_{page.StartId}_{_clientLanguageSuffix}.exd")
                             ?? _readClientFile($"exd/{sheetPath}_{page.StartId}.exd");
+            }
+            catch
+            {
+                faulted = true;
+                return [];
+            }
+
             if (pageBytes is null || pageBytes.Length == 0)
                 continue;
 
@@ -1056,10 +1533,12 @@ public sealed class QuestLookup
         return result;
     }
 
-    private static Dictionary<uint, byte[][]>? SafeReadSheet(
+    private static Dictionary<uint, byte[][]>? TryReadSheet(
         Func<string, Dictionary<uint, byte[][]>?>? reader,
-        string sheetPath)
+        string sheetPath,
+        out bool faulted)
     {
+        faulted = false;
         if (reader is null)
             return null;
 
@@ -1069,6 +1548,7 @@ public sealed class QuestLookup
         }
         catch
         {
+            faulted = true;
             return null;
         }
     }
@@ -1176,100 +1656,7 @@ public sealed class QuestLookup
     }
 
     internal static string NormalizeKey(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return string.Empty;
-
-        var trimmed = text.Trim();
-        var sb = new StringBuilder(trimmed.Length);
-        var lastWasSpace = false;
-        for (var i = 0; i < trimmed.Length; i++)
-        {
-            var c = trimmed[i];
-            if (c is '\r' or '\n')
-            {
-                if (c == '\r' && i + 1 < trimmed.Length && trimmed[i + 1] == '\n')
-                    i++;
-
-                // Collapse FFXIV WordWrap-inserted \r/\n breaks to a single space so wrapped nodes
-                // match unwrapped EXD rows, omitting the space after an intra-word '-' or '─'.
-                if (!lastWasSpace && sb.Length > 0 && !EndsWithIntraWordDash(sb))
-                {
-                    sb.Append(' ');
-                    lastWasSpace = true;
-                }
-
-                continue;
-            }
-
-            if (c == '\u00A0' || char.IsWhiteSpace(c))
-            {
-                if (!lastWasSpace && sb.Length > 0)
-                {
-                    sb.Append(' ');
-                    lastWasSpace = true;
-                }
-
-                continue;
-            }
-
-            sb.Append(c);
-            lastWasSpace = false;
-        }
-
-        return sb.ToString().Trim();
-    }
-
-    private static bool EndsWithIntraWordDash(StringBuilder sb)
-        => sb.Length >= 2
-           && sb[^1] is '-' or '─' or '—' or '–'
-           && sb[^2] != ' ';
-
-    private static bool TryNormalizeWithoutSoftHyphenWraps(
-        string? rawText,
-        string primaryNormalizedKey,
-        out string fallbackKey)
-    {
-        fallbackKey = string.Empty;
-        if (string.IsNullOrEmpty(rawText) || !ContainsSoftHyphenBreak(rawText))
-            return false;
-
-        var sb = new StringBuilder(rawText.Length);
-        for (var i = 0; i < rawText.Length; i++)
-        {
-            if (rawText[i] == '-'
-                && i > 0
-                && !char.IsWhiteSpace(rawText[i - 1])
-                && i + 1 < rawText.Length
-                && rawText[i + 1] is '\r' or '\n')
-            {
-                i++;
-                if (rawText[i] == '\r' && i + 1 < rawText.Length && rawText[i + 1] == '\n')
-                    i++;
-                continue;
-            }
-
-            sb.Append(rawText[i]);
-        }
-
-        var normalized = NormalizeKey(sb.ToString());
-        if (normalized.Length == 0 || string.Equals(normalized, primaryNormalizedKey, StringComparison.Ordinal))
-            return false;
-
-        fallbackKey = normalized;
-        return true;
-    }
-
-    private static bool ContainsSoftHyphenBreak(string text)
-    {
-        for (var i = 1; i + 1 < text.Length; i++)
-        {
-            if (text[i] == '-' && !char.IsWhiteSpace(text[i - 1]) && text[i + 1] is '\r' or '\n')
-                return true;
-        }
-
-        return false;
-    }
+        => WrappedTextNormalizer.NormalizeKey(text);
 
     private static bool IsReservedOrEmpty(string value)
         => string.IsNullOrWhiteSpace(value)
@@ -1299,6 +1686,7 @@ public sealed class QuestLookup
         };
 
     private readonly record struct CachedQuestScript(uint QuestRowId, QuestScriptTable Table);
+    private readonly record struct LoadScriptResult(QuestScriptTable Table, bool Cacheable);
 
     private sealed class QuestScriptTable(
         Dictionary<string, string> byEnglish,
@@ -1317,7 +1705,7 @@ public sealed class QuestLookup
             if (TryResolveNormalized(normalizedEnglish, playerName, out chinese))
                 return true;
 
-            if (TryNormalizeWithoutSoftHyphenWraps(rawEnglish, normalizedEnglish, out var softHyphenKey)
+            if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawEnglish, normalizedEnglish, out var softHyphenKey)
                 && TryResolveNormalized(softHyphenKey, playerName, out chinese))
             {
                 return true;

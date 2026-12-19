@@ -1746,4 +1746,347 @@ public sealed class QuestHandlerAsyncTests
             Assert.Equal((ushort)22, descNode->Height);
         }
     }
+
+    [Fact]
+    public async Task MixedModeNativePageTitles_ValidateBilingualAuthoritativeIdAndFallbackToChineseAndBilingualLookup()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 3_000)], 1);
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+
+        var questPage = NativeTestData.BuildExd(
+        [
+            (65_621u, NativeTestData.BuildPayload(8, [0, 4], "森之都的冒險者", "ManFst002_00085"), 0),
+            (65_644u, NativeTestData.BuildPayload(8, [0, 4], "海之都的冒險者", "ManSea002_00108"), 0),
+        ]);
+        var gridaniaClient = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_FST_00085_SEQ_00", "Miounne welcomes you to Gridania."), 0),
+        ]);
+        var gridaniaTc = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_FST_00085_SEQ_00", "繆恩歡迎你來到格里達尼亞。"), 0),
+        ]);
+        var limsaClient = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_SEA_00108_SEQ_00", "Baderon welcomes you to Limsa Lominsa."), 0),
+        ]);
+        var limsaTc = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_SEA_00108_SEQ_00", "巴德龍歡迎你來到利姆薩·羅敏薩。"), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/ManFst002_00085.exh"] = scriptExh,
+            ["exd/quest/000/ManFst002_00085_0_en.exd"] = gridaniaClient,
+            ["exd/quest/001/ManSea002_00108.exh"] = scriptExh,
+            ["exd/quest/001/ManSea002_00108_0_en.exd"] = limsaClient,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = questPage,
+            ["exd/quest/000/ManFst002_00085.exh"] = scriptExh,
+            ["exd/quest/000/ManFst002_00085_0_tc.exd"] = gridaniaTc,
+            ["exd/quest/001/ManSea002_00108.exh"] = scriptExh,
+            ["exd/quest/001/ManSea002_00108_0_tc.exd"] = limsaTc,
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var readSheets = new List<string>();
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_621u, "Close to Home", "ManFst002_00085"),
+                (65_644u, "Close to Home", "ManSea002_00108"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(primarySource),
+            readPrimarySheet: sheet =>
+            {
+                lock (readSheets)
+                    readSheets.Add(sheet);
+                return primarySource.ReadSheetStrings(sheet);
+            },
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        using var harness = new QuestHandlerTests();
+
+        // 1. JournalDetail in mixed mode (Quests = NativePage + ShowEnglish = true, QuestDetails = InGameText):
+        // bilingual title "海之都的冒險者 (Close to Home)" validates primary selectedQuestId 65_644 directly
+        // without queuing secondarySelectedQuestId 65_621!
+        nint detailAddonPtr = 0;
+        nint detailBodyPtr = 0;
+        var swapper1 = harness.CreateSwapper();
+        unsafe
+        {
+            var addon = harness.Alloc<AddonJournalDetail>();
+            var root = harness.Alloc<AtkResNode>();
+            var title = harness.AllocTextNode("海之都的冒險者 (Close to Home)", width: 320, height: 22);
+            var body = harness.AllocTextNode("Baderon welcomes you to Limsa Lominsa.", width: 360, height: 60, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+            addon->AtkUnitBase.RootNode = root;
+            root->ChildNode = (AtkResNode*)title;
+            title->AtkResNode.NextSiblingNode = (AtkResNode*)body;
+            addon->DutyNameTextNode = title;
+            detailAddonPtr = (nint)addon;
+            detailBodyPtr = (nint)body;
+
+            Assert.False(QuestHandler.TranslateJournalDetailCore(
+                swapper1,
+                addon,
+                selectedQuestId: 65_644u,
+                lookup,
+                store: null,
+                translateTitles: false,
+                translateDetails: true,
+                showEnglish: true,
+                playerName: null,
+                out var pending,
+                secondarySelectedQuestId: 65_621u));
+            Assert.True(pending);
+        }
+
+        await lookup.WaitForPendingScriptsAsync();
+        lock (readSheets)
+            Assert.Equal(["quest/001/ManSea002_00108"], readSheets);
+
+        unsafe
+        {
+            var addon = (AddonJournalDetail*)detailAddonPtr;
+            var body = (AtkTextNode*)detailBodyPtr;
+            Assert.True(QuestHandler.TranslateJournalDetailCore(
+                swapper1,
+                addon,
+                selectedQuestId: 65_644u,
+                lookup,
+                store: null,
+                translateTitles: false,
+                translateDetails: true,
+                showEnglish: true,
+                playerName: null,
+                out var pendingAfter,
+                secondarySelectedQuestId: 65_621u));
+            Assert.False(pendingAfter);
+            Assert.Equal("巴德龍歡迎你來到利姆薩·羅敏薩。", QuestHandlerTests.ReadNodeText(body));
+        }
+
+        // 2. JournalResult in mixed mode with ShowEnglish = false ("森之都的冒險者") and activeQuestId = 0:
+        // resolves quest ID 65_621 from the Chinese title and translates the summary!
+        nint resultAddonPtr = 0;
+        nint resultBodyPtr = 0;
+        var swapper2 = harness.CreateSwapper();
+        unsafe
+        {
+            var addon = harness.Alloc<AddonJournalResult>();
+            var root = harness.Alloc<AtkResNode>();
+            var title = harness.AllocTextNode("森之都的冒險者", width: 260, height: 22);
+            var summary = harness.AllocTextNode("Miounne welcomes you to Gridania.", width: 320, height: 60, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+            addon->AtkUnitBase.RootNode = root;
+            root->ChildNode = (AtkResNode*)title;
+            title->AtkResNode.NextSiblingNode = (AtkResNode*)summary;
+            addon->AtkTextNode250 = title;
+            resultAddonPtr = (nint)addon;
+            resultBodyPtr = (nint)summary;
+
+            Assert.False(QuestHandler.TranslateJournalResultCore(
+                swapper2,
+                addon,
+                activeQuestId: 0u,
+                lookup,
+                store: null,
+                translateTitles: false,
+                translateDetails: true,
+                showEnglish: false,
+                playerName: null,
+                out var pendingResult));
+            Assert.True(pendingResult);
+        }
+
+        await lookup.WaitForPendingScriptsAsync();
+
+        unsafe
+        {
+            var addon = (AddonJournalResult*)resultAddonPtr;
+            var summary = (AtkTextNode*)resultBodyPtr;
+            Assert.True(QuestHandler.TranslateJournalResultCore(
+                swapper2,
+                addon,
+                activeQuestId: 0u,
+                lookup,
+                store: null,
+                translateTitles: false,
+                translateDetails: true,
+                showEnglish: false,
+                playerName: null,
+                out var pendingResultAfter));
+            Assert.False(pendingResultAfter);
+            Assert.Equal("繆恩歡迎你來到格里達尼亞。", QuestHandlerTests.ReadNodeText(summary));
+        }
+
+        // 3. JournalAccept in mixed mode with ShowEnglish = true ("森之都的冒險者 (Close to Home)") and activeQuestId = 0:
+        // resolves quest ID 65_621 directly from the already-cached bilingual match!
+        var swapper3 = harness.CreateSwapper();
+        unsafe
+        {
+            var addon = harness.Alloc<AddonJournalAccept>();
+            var root = harness.Alloc<AtkResNode>();
+            var title = harness.AllocTextNode("森之都的冒險者 (Close to Home)", width: 280, height: 22);
+            var canvas = harness.AllocTextNode("Miounne welcomes you to Gridania.", width: 320, height: 60, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+            addon->AtkUnitBase.RootNode = root;
+            root->ChildNode = (AtkResNode*)title;
+            title->AtkResNode.NextSiblingNode = (AtkResNode*)canvas;
+            addon->QuestTitleText = title;
+            addon->JournalCanvasText = canvas;
+
+            Assert.True(QuestHandler.TranslateJournalAcceptCore(
+                swapper3,
+                addon,
+                activeQuestId: 0u,
+                lookup,
+                store: null,
+                translateTitles: false,
+                translateDetails: true,
+                showEnglish: true,
+                playerName: null,
+                out var pendingAccept));
+            Assert.False(pendingAccept);
+            Assert.Equal("繆恩歡迎你來到格里達尼亞。", QuestHandlerTests.ReadNodeText(canvas));
+        }
+    }
+
+    [Fact]
+    public async Task PendingScripts_AbortParagraphFanOutAndDoNotTriggerToDoListRescans()
+    {
+        // 1. QuestTextPolicy.TryTranslateMultiLine aborts immediately when shouldAbort flips true,
+        // avoiding paragraph, span (2..6), and per-line fan-out on multi-paragraph wrapped blocks.
+        var multiParagraphBlock =
+            "Paragraph one line one\rline two.\r\r"
+            + "Paragraph two line one\rline two.\r\r"
+            + "Paragraph three line one\rline two.\r\r"
+            + "Paragraph four line one\rline two.";
+        var lookupCalls = 0;
+        var pendingFlag = false;
+        Assert.False(QuestTextPolicy.TryTranslateMultiLine(
+            multiParagraphBlock,
+            _ =>
+            {
+                lookupCalls++;
+                pendingFlag = true;
+                return null;
+            },
+            out _,
+            shouldAbort: () => pendingFlag));
+        Assert.Equal(1, lookupCalls);
+
+        // 2. Per-addon AddonScriptVersionState.RecordScan isolates _ToDoList from JournalDetail loads.
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Detail_00001.exh"] = scriptExh,
+            ["exd/quest/000/Detail_00001_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_DETAIL_00001_SEQ_00", "Detail paragraph."), 0),
+            ]),
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Detail_00001.exh"] = scriptExh,
+            ["exd/quest/000/Detail_00001_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_DETAIL_00001_SEQ_00", "詳細段落。"), 0),
+            ]),
+        };
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65_537u, "Detail Quest", "Detail_00001")],
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        var toDoState = default(QuestHandler.AddonScriptVersionState);
+        var detailState = default(QuestHandler.AddonScriptVersionState);
+
+        // _ToDoList scanned with zero pending scripts; JournalDetail scanned with pending scripts.
+        var versionBefore = lookup.ScriptLoadVersion;
+        toDoState.RecordScan(lookup, versionBefore, hasPendingScripts: false);
+        Assert.False(lookup.TryResolveQuestDetailLineForAny([65_537u], "Detail paragraph.", null, out _, out var detailPending));
+        Assert.True(detailPending);
+        detailState.RecordScan(lookup, versionBefore, hasPendingScripts: true);
+
+        await lookup.WaitForPendingScriptsAsync();
+        Assert.Equal(versionBefore + 1, lookup.ScriptLoadVersion);
+
+        // _ToDoList MUST NOT trigger a rescan when JournalDetail's script finishes;
+        // JournalDetail MUST detect the version bump once, then stay quiet!
+        Assert.False(toDoState.SyncAndDetectChange(lookup));
+        Assert.True(detailState.SyncAndDetectChange(lookup));
+        Assert.False(detailState.SyncAndDetectChange(lookup));
+    }
+
+    [Fact]
+    public void WrappedQuestTitles_NormalizeBilingualShowEnglishWithoutLeakingCarriageReturns()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 100)], 1);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (65_537u, NativeTestData.BuildPayload(8, [0, 4], "非凡的冒險", "Extra_00001"), 0),
+            ]),
+        };
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65_537u, "Extraordinary Endeavor", "Extra_00001")],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source));
+
+        using var harness = new QuestHandlerTests();
+        var swapper = harness.CreateSwapper();
+
+        unsafe
+        {
+            // 1. Journal list row with wrapped soft-hyphen title + ShowEnglish.
+            var journal = harness.Alloc<AtkUnitBase>();
+            var jRoot = harness.Alloc<AtkResNode>();
+            var jTitle = harness.AllocTextNode("Extraor-\rdinary\rEndeavor", width: 320, height: 22);
+            journal->RootNode = jRoot;
+            jRoot->ChildNode = (AtkResNode*)jTitle;
+
+            Assert.True(QuestHandler.TranslateJournalCore(swapper, journal, lookup, translateTitles: true, showEnglish: true));
+            Assert.Equal("非凡的冒險 (Extraordinary Endeavor)", QuestHandlerTests.ReadNodeText(jTitle));
+            Assert.DoesNotContain('\r', QuestHandlerTests.ReadNodeText(jTitle));
+
+            // 2. _ToDoList tracked quest title with wrapped soft-hyphen title + ShowEnglish.
+            var todo = harness.Alloc<AddonToDoList>();
+            var tRoot = harness.Alloc<AtkResNode>();
+            var tTitle = harness.AllocTextNode("Extraor-\rdinary\rEndeavor", width: 320, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+            todo->AtkUnitBase.RootNode = tRoot;
+            tRoot->ChildNode = (AtkResNode*)tTitle;
+            var trackedMap = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Extraordinary Endeavor"] = 65_537u,
+            };
+
+            Assert.True(QuestHandler.TranslateToDoListCore(
+                swapper,
+                todo,
+                trackedQuestIds: [65_537u],
+                trackedLeveIds: [],
+                trackedQuestIdByName: trackedMap,
+                lookup,
+                store: null,
+                translateTitles: true,
+                translateDetails: false,
+                showEnglish: true,
+                playerName: null));
+            Assert.Equal("非凡的冒險 (Extraordinary Endeavor)", QuestHandlerTests.ReadNodeText(tTitle));
+            Assert.DoesNotContain('\r', QuestHandlerTests.ReadNodeText(tTitle));
+        }
+    }
 }
