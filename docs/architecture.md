@@ -132,6 +132,7 @@ src/Sinophone/
     CollectibleLookup.cs  Dynamic Companion / Mount / Ornament (plus Transient), Pet, MinionRace, MinionSkillType, Title, Race, Tribe, GuardianDeity, and OnlineStatus index.
     MenuLookup.cs         Dynamic static-only Addon, MainCommand, MainCommandCategory, ConfigKey, ClassJob, BaseParam, and BeastTribe index (filtering out parameterized macro rows).
     ChatLogLookup.cs      Dynamic LogMessage (column 0) static ID/English index and strict literal-segment parameterized template resolver.
+    WrappedTextNormalizer.cs Shared WordWrap line-break, intra-word dash, and soft-hyphen normalizer for EXD lookup keys.
     NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits.
     GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
     GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
@@ -318,7 +319,8 @@ the measurement into findings. A new surface is one driver class.
 
 - `AllowClickthrough` only controls whether the title bar's "Make clickthrough" option exists.
   `IsClickthrough` is the real state. Dalamud applies `NoInputs` only when `IsClickthrough` is true,
-  so set both.
+  so set both. While `LockOverlay` is off on a non-subtitle Talk overlay, `ShouldBeClickthrough`
+  yields click-through so the user can drag the window.
 - Dalamud re-applies a non-null `Window.Position` every frame. Setting it once keeps forcing it
   unless the plugin sets `Position = null`. The overlay snaps only on first show or while
   `LockOverlay` is on, and clears `Position` otherwise so a drag sticks.
@@ -943,7 +945,7 @@ The plugin uses `thewakingsands/ixion` raw EXD archives (`0a0000` SqPack files) 
 
 `.github/workflows/data.yml` runs daily at 00:00 UTC+8, checks the latest `sdo-*.zip` (CN) and `userjoy-*.zip` (TC) assets in `thewakingsands/ixion`, and updates `manifest.json` on Sinophone's `data` release whenever a version or asset URL changes.
 
-A fresh install downloads the needed ixion archive in the background when **Download data updates on load** is enabled (or when triggered manually from the **Data** tab). Downloads go to a `.zip` and `.tmp` folder first and swap atomically after extraction and `ffxivgame.ver` validation so partial downloads never replace working data. `NativeRawDataStore` exposes `ConsumeReloadRequest()` for `Plugin.OnTick`, which reloads `TranslationStore`, `NativeSurfaceLookup`, and `NativePageService` cleanly on the game thread while existing data keeps serving until the swap is ready.
+A fresh install downloads the needed ixion archive in the background when **Download data updates on load** is enabled (or when triggered manually from the **Data** tab). Downloads stage in unique per-run `.zip` and `.tmp` paths, release any live `NativeRawPageSource` for that variant before directory swap so open SqPack handles never block Windows moves, roll back and reopen on failure, and swap atomically after extraction and `ffxivgame.ver` validation. `NativeRawDataStore` exposes `ConsumeReloadRequest()` for `Plugin.OnTick`, which reloads `TranslationStore`, `NativeSurfaceLookup`, and `NativePageService` cleanly on the game thread while existing data keeps serving until the swap is ready.
 
 - Both variants can be kept updated via **Download both language variants**. Loading the opposite variant into memory for fallback is opt-in via **Use fallback variant** (`UseFallbackVariant`).
 - On a cold start or after a data update, `StartStoreLoad` runs `RawExdTranslationLoader.LoadFromDirectories` on a worker task (pairing the 33 sheet slots in `RawExdTranslationLoader.SheetSpecs` and script sheets `NativeSheetCatalog.IsScriptSheet` with the live client's `GameData.GetFile`), `SheetExtraction` slices live Lumina sheet reads across frames (~4 ms/frame budget on `Plugin.OnTick`), and `TranslationStore.Build` indexes the store off the main thread.
@@ -962,7 +964,7 @@ sheets: `FilterScriptRows` (using the 6-flag `ScriptRowClassifier`), `FilterChoi
 `FilterFateEventCells` (`FateEvent` via `EventParameters[0..7].WidgetType`). It also merges
 selected string slots (`MergeSelectedSlots`), builds bilingual pages (`BuildBilingualFromRaw`),
 and ports strings across patch layouts (`PatchFromRawStrings`). `NativeProtection.Default` skips
-blocked sheets (`WebURL`, `TextCommandParam`, `World`) and preserves live client bytes for protected
+blocked sheets (`WebURL`, `World`, and unlisted `TextCommand*` sheets such as `TextCommandParam`) and preserves live client bytes for protected
 internal columns across `BuildRawPage`, `PatchFromRawStrings`, and `PrepareRawSheetFromSource`.
 `NativePagePool` stores prepared pages in collision-free buckets (`NativePagePool.BucketFor`: `z`,
 `b`, `f_<hex>`, and composite `m_<z|b>_...`) so row-filtered, slot-filtered, and bilingual builds
@@ -986,7 +988,11 @@ be flushed at runtime, and raises `RoutesApplied` to refresh plugin-managed hand
 (`ExdModule::ChangeLanguage` crashes mid-world; see [docs/clientstructs.md](clientstructs.md)).
 When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated
 (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with
-OpenCC (`NativeTextScript.ConvertLiterals`) while leaving SeString macros untouched. See
+OpenCC (`NativeTextScript.ConvertLiterals`, including embedded `0xFF` branch strings inside
+text-bearing conditional, switch, and ruby macros while leaving all other binary macros untouched).
+When the primary archive trails live on a non-script sheet whose string column indices still match
+while the fallback archive is layout-compatible, `NativePageService` prefers cross-patch row
+patching so official primary translations are kept and fallback fills only missing cells. See
 [docs/native-ui-alpha.md](native-ui-alpha.md) for details.
 
 `src/Sinophone/Display` is the surface model. `SurfaceRegistry` declares all 33 leaf surfaces across

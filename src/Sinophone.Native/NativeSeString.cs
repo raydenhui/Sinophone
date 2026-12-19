@@ -29,8 +29,11 @@ public static class NativeSeString
             if (!TryReadPackedUInt(data, position + 2, out var length, out var bodyStart))
                 return false;
 
+            if (length > data.Length - 1 - bodyStart)
+                return false;
+
             var end = bodyStart + length;
-            if (end >= data.Length || data[end] != 0x03)
+            if (data[end] != 0x03)
                 return false;
 
             payloadCount++;
@@ -80,5 +83,42 @@ public static class NativeSeString
 
         next = position;
         return value >= 0;
+    }
+
+    /// <summary>
+    /// Encodes a non-negative integer into FFXIV's NUL-free packed uint representation used for
+    /// SeString payload lengths and embedded <c>0xFF</c> string lengths.
+    /// </summary>
+    public static bool TryWritePackedUInt(List<byte> output, int value)
+    {
+        if (value < 0)
+            return false;
+
+        if (value <= 0xCE)
+        {
+            output.Add((byte)(value + 1));
+            return true;
+        }
+
+        var b3 = (byte)(value >> 24);
+        var b2 = (byte)(value >> 16);
+        var b1 = (byte)(value >> 8);
+        var b0 = (byte)value;
+        var mask = (b3 != 0 ? 8 : 0)
+                   | (b2 != 0 ? 4 : 0)
+                   | (b1 != 0 ? 2 : 0)
+                   | (b0 != 0 ? 1 : 0);
+
+        output.Add((byte)(0xEF + mask));
+        if (b3 != 0)
+            output.Add(b3);
+        if (b2 != 0)
+            output.Add(b2);
+        if (b1 != 0)
+            output.Add(b1);
+        if (b0 != 0)
+            output.Add(b0);
+
+        return true;
     }
 }

@@ -267,7 +267,7 @@ public static partial class MacroNormalizer
             return string.Empty;
 
         var match = SpeakerPrefixPattern().Match(text);
-        return match.Success ? match.Value[2..^2] : string.Empty;
+        return match.Success ? match.Value.Trim()[2..^2] : string.Empty;
     }
 
     /// <summary>

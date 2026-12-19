@@ -73,6 +73,7 @@ public static class ExdPageBuilder
             var rows = new List<ExdRow>(game.Rows.Count);
             var filled = 0;
             var added = 0;
+            var replaced = 0;
 
             foreach (var gameRow in game.Rows)
             {
@@ -85,7 +86,15 @@ public static class ExdPageBuilder
 
                 if (rawRow.SubRowCount != 1 || gameRow.SubRowCount != 1)
                 {
-                    rows.Add(rawRow.SubRowCount == gameRow.SubRowCount ? rawRow : gameRow);
+                    if (rawRow.SubRowCount == gameRow.SubRowCount)
+                    {
+                        rows.Add(rawRow);
+                    }
+                    else
+                    {
+                        rows.Add(gameRow);
+                        replaced++;
+                    }
                     continue;
                 }
 
@@ -93,7 +102,7 @@ public static class ExdPageBuilder
             }
 
             var dropped = raw.Rows.Count > game.Rows.Count - added;
-            if (filled == 0 && added == 0 && !dropped)
+            if (filled == 0 && added == 0 && replaced == 0 && !dropped)
                 return new NativePageBuildResult { Data = original, KeptCells = raw.Rows.Count };
 
             if (expectedPage is { } expected && !CarriesExpectedPage(rows, expected, game.Rows))

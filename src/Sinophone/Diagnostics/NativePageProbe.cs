@@ -258,13 +258,49 @@ public sealed unsafe class NativePageProbe : IDisposable
             if (_logReads && _logged.TryAdd(gamePath, 0))
                 _log.Info("Native probe: the game read {Path}.", gamePath);
 
-            if (_serve
-                && _cache.TryGetPath(gamePath, out var localPath)
-                && localPath.Length < FilePathLength)
+            string? localPath = null;
+            try
+            {
+                if (_serve
+                    && _cache.TryGetPath(gamePath, out var candidate)
+                    && candidate.Length < FilePathLength)
+                {
+                    localPath = candidate;
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Debug(ex, "Native probe: could not resolve cached path for {Path}.", gamePath);
+            }
+
+            if (localPath is not null && descriptor is not null)
             {
                 var interfaceCharLength = (FileInterfacePathOffset + 1) / 2 + FilePathLength + 1;
                 var interfaceChars = stackalloc char[interfaceCharLength];
-                WriteUnpackedPath(descriptor, localPath, interfaceChars, interfaceCharLength);
+                Span<char> originalPath = stackalloc char[FilePathLength];
+                CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
+
+                byte result = 0;
+                Exception? failure = null;
+                try
+                {
+                    WriteUnpackedPath(descriptor, localPath, interfaceChars, interfaceCharLength);
+                    result = hook.Original(fileHandler, descriptor, priority, isSync);
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+                finally
+                {
+                    // Never leave FileInterface pointing into this popped stack frame.
+                    RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
+                }
+
+                if (failure is null)
+                    return result;
+
+                _log.Warning(failure, "Native probe: redirected read failed for {Path}; falling back.", gamePath);
                 return hook.Original(fileHandler, descriptor, priority, isSync);
             }
         }
@@ -305,6 +341,28 @@ public sealed unsafe class NativePageProbe : IDisposable
         var target = interfaceSpan[at..];
         path[..Math.Min(path.Length, target.Length - 1)].CopyTo(target);
         descriptor->FileInterface = (byte*)interfaceChars + 1;
+    }
+
+    internal static void CaptureDescriptor(
+        SeFileDescriptor* descriptor,
+        out FileMode fileMode,
+        out void* fileInterface,
+        Span<char> path)
+    {
+        fileMode = descriptor->FileMode;
+        fileInterface = descriptor->FileInterface;
+        new ReadOnlySpan<char>(descriptor->FilePath, FilePathLength).CopyTo(path);
+    }
+
+    internal static void RestoreDescriptor(
+        SeFileDescriptor* descriptor,
+        FileMode fileMode,
+        void* fileInterface,
+        ReadOnlySpan<char> path)
+    {
+        descriptor->FileMode = fileMode;
+        descriptor->FileInterface = fileInterface;
+        path[..FilePathLength].CopyTo(new Span<char>(descriptor->FilePath, FilePathLength));
     }
 
     private static string LanguageSuffix(ClientLanguage language)
@@ -351,6 +409,10 @@ public sealed unsafe class NativePageProbe : IDisposable
 
     private byte OnArchiveRead(nint thread, SeFileDescriptor* descriptor, int priority, bool isSync)
     {
+        var hook = _archiveReadHook;
+        if (hook is null)
+            return 0;
+
         try
         {
             if (descriptor is not null && descriptor->ResourceHandle is not null)
@@ -369,7 +431,7 @@ public sealed unsafe class NativePageProbe : IDisposable
             _log.Debug(ex, "Native probe: archive read path failed.");
         }
 
-        return _archiveReadHook!.Original(thread, descriptor, priority, isSync);
+        return hook.Original(thread, descriptor, priority, isSync);
     }
 
     public void Dispose()
@@ -396,7 +458,7 @@ public sealed unsafe class NativePageProbe : IDisposable
         bool isSync);
 
     [StructLayout(LayoutKind.Explicit, Size = 0x278)]
-    private struct SeFileDescriptor
+    internal struct SeFileDescriptor
     {
         [FieldOffset(0x00)] public FileMode FileMode;
 

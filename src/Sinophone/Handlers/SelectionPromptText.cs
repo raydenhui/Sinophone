@@ -380,10 +380,18 @@ internal static class SelectionPromptText
     private static int CountLines(string text)
     {
         var lines = 1;
-        foreach (var ch in text)
+        for (var i = 0; i < text.Length; i++)
         {
-            if (ch == '\n')
+            if (text[i] == '\r')
+            {
                 lines++;
+                if (i + 1 < text.Length && text[i + 1] == '\n')
+                    i++;
+            }
+            else if (text[i] == '\n')
+            {
+                lines++;
+            }
         }
 
         return lines;
@@ -393,7 +401,7 @@ internal static class SelectionPromptText
     private static string JoinLines(string text)
     {
         var builder = new StringBuilder(text.Length);
-        foreach (var line in text.Split('\n'))
+        foreach (var line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             builder.Append(line.Trim());
 
         return builder.ToString();

@@ -85,6 +85,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
     /// <summary>Lines the current tooltip name uses. Two when both languages do not fit on one.</summary>
     private int _tooltipLines = 1;
 
+    private bool _tooltipDirty;
     private (string Sheet, uint RowId) _lastItemDetailDescKey;
     private uint _lastMirageItemId;
 
@@ -136,20 +137,38 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         HookGuard.Run(_log, "Item tooltip refresh", () =>
         {
-            var hoveredItem = _gameGui.HoveredItem;
-            Show(hoveredItem);
+            var itemDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
+            var mirageAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);
 
-            RestoreItemDetailDescriptionLayout();
-            _swapper.ClearAddon(ItemDetailAddon);
+            RestoreTooltip();
+            var nameMode = ResolveItemNameMode(_configuration);
+            if (nameMode == DisplayMode.InGameText)
+            {
+                _window.Hide();
+                _tooltipDirty = true;
+            }
+            else if (nameMode == DisplayMode.Overlay)
+            {
+                _tooltipDirty = false;
+                Show(_gameGui.HoveredItem);
+            }
+            else
+            {
+                _tooltipDirty = false;
+                _window.Hide();
+            }
+
+            RestoreItemDetailDescriptionLayout(itemDetailAddon);
+            _swapper.ClearAddon(ItemDetailAddon, itemDetailAddon);
             _lastItemDetailDescKey = default;
             if (IsItemDescriptionInGameText(_configuration))
-                TranslateItemDetailDescription(hoveredItem);
+                _swapper.MarkDirty(ItemDetailAddon);
 
-            RestoreMirageDetailLayout();
-            _swapper.ClearAddon(MiragePrismItemDetailAddon);
+            RestoreMirageDetailLayout(mirageAddon);
+            _swapper.ClearAddon(MiragePrismItemDetailAddon, mirageAddon);
             _lastMirageItemId = 0;
             if (IsMirageDetailEnabled())
-                TranslateMirageItemDetail();
+                _swapper.MarkDirty(MiragePrismItemDetailAddon);
         });
     }
 
@@ -202,6 +221,8 @@ public sealed unsafe class ItemNameHandler : IDisposable
     {
         var addonName = args.AddonName;
         var liveAddon = args.GetAddonPointer<AtkUnitBase>();
+        if (eventType == AddonEvent.PreDraw && liveAddon is null)
+            liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
 
         if (string.Equals(addonName, MiragePrismItemDetailAddon, StringComparison.Ordinal))
         {
@@ -240,9 +261,23 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private void HandleItemDetailPreDraw(AtkUnitBase* liveAddon)
     {
         if (ResolveItemNameMode(_configuration) == DisplayMode.InGameText)
-            ReapplyTooltip(liveAddon);
-        else if (_tooltipNode != 0)
-            RestoreTooltip();
+        {
+            if (_tooltipDirty)
+            {
+                _tooltipDirty = false;
+                Show(_gameGui.HoveredItem);
+            }
+            else
+            {
+                ReapplyTooltip(liveAddon);
+            }
+        }
+        else
+        {
+            _tooltipDirty = false;
+            if (_tooltipNode != 0)
+                RestoreTooltip();
+        }
 
         if (!IsItemDescriptionInGameText(_configuration))
         {
@@ -363,7 +398,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         }
 
         var node = (AtkTextNode*)_tooltipNode;
-        if (node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
+        if (node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes))
             return;
 
         ApplySwap(node, swap);
@@ -399,6 +434,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     private void Show(ulong hoveredItem)
     {
+        _tooltipDirty = false;
         var mode = ResolveItemNameMode(_configuration);
         if (mode is DisplayMode.Off or DisplayMode.NativePage)
         {
@@ -490,42 +526,30 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (_tooltipNode == node && _tooltipSwap is { } existing)
         {
             if (string.Equals(existing.ChineseText, text, StringComparison.Ordinal)
-                && nameNode->NodeText.AsSpan().SequenceEqual(existing.ChineseBytes))
+                && nameNode->NodeText.AsSpan().SequenceEqual(existing.AppliedBytes))
             {
                 ApplySwap(nameNode, existing);
                 return true;
             }
 
-            if (nameNode->NodeText.AsSpan().SequenceEqual(existing.ChineseBytes))
+            if (nameNode->NodeText.AsSpan().SequenceEqual(existing.AppliedBytes))
                 RestoreSwap(nameNode, existing);
         }
 
-        var originalUtf8 = CopyNullTerminated(nameNode->NodeText.AsSpan());
-        var originalFlags = nameNode->TextFlags;
-        var originalWidth = nameNode->Width;
-        var originalHeight = nameNode->Height;
-        var chineseUtf8 = ToNullTerminatedUtf8(text);
-
-        nameNode->SetText(chineseUtf8);
-        nameNode->ResizeNodeForCurrentText();
-        nameNode->TextFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
-
-        ushort measuredWidth = 0;
-        ushort measuredHeight = 0;
-        nameNode->GetTextDrawSize(&measuredWidth, &measuredHeight);
-        var fittedWidth = measuredWidth > originalWidth ? measuredWidth : originalWidth;
-        nameNode->Width = fittedWidth;
-        nameNode->Height = originalHeight;
-
         _tooltipNode = node;
-        _tooltipSwap = new TooltipSwap(
+        _tooltipSwap = WriteTooltipSwapCore(
+            nameNode,
             text,
-            originalUtf8,
-            chineseUtf8,
-            originalFlags,
-            originalWidth,
-            originalHeight,
-            fittedWidth);
+            static (n, utf8) => n->SetText(utf8),
+            static n => n->ResizeNodeForCurrentText(),
+            static (AtkTextNode* n, out ushort w, out ushort h) =>
+            {
+                ushort mw = 0;
+                ushort mh = 0;
+                n->GetTextDrawSize(&mw, &mh);
+                w = mw;
+                h = mh;
+            });
 
         _log.Debug(
             "Native item name: {English} -> {Text} (node at {X},{Y} {Width}x{Height}, flags {Flags}, {Lines} line(s), {Available} px).",
@@ -534,32 +558,88 @@ public sealed unsafe class ItemNameHandler : IDisposable
         return true;
     }
 
-    private static void ApplySwap(AtkTextNode* node, TooltipSwap swap)
+    internal delegate void SetTooltipTextDelegate(AtkTextNode* node, byte[] utf8);
+    internal delegate void ResizeTooltipNodeDelegate(AtkTextNode* node);
+    internal delegate void MeasureTooltipTextDelegate(AtkTextNode* node, out ushort width, out ushort height);
+
+    internal static TooltipSwap WriteTooltipSwapCore(
+        AtkTextNode* nameNode,
+        string text,
+        SetTooltipTextDelegate setText,
+        ResizeTooltipNodeDelegate resizeNode,
+        MeasureTooltipTextDelegate measureNode)
+    {
+        var originalUtf8 = CopyNullTerminated(nameNode->NodeText.AsSpan());
+        var originalFlags = nameNode->TextFlags;
+        var originalWidth = nameNode->Width;
+        var originalHeight = nameNode->Height;
+        var chineseUtf8 = ToNullTerminatedUtf8(text);
+
+        // Clear WordWrap and Ellipsis before SetText so FFXIV does not wrap or truncate
+        // the Chinese item name against the narrow English width during SetText or measure.
+        nameNode->TextFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
+        setText(nameNode, chineseUtf8);
+        resizeNode(nameNode);
+
+        measureNode(nameNode, out var measuredWidth, out _);
+        var fittedWidth = measuredWidth > originalWidth ? measuredWidth : originalWidth;
+        nameNode->Width = fittedWidth;
+        nameNode->Height = originalHeight;
+
+        var appliedUtf8 = CopyNullTerminated(nameNode->NodeText.AsSpan());
+        return new TooltipSwap(
+            text,
+            originalUtf8,
+            chineseUtf8,
+            appliedUtf8,
+            originalFlags,
+            originalWidth,
+            originalHeight,
+            fittedWidth);
+    }
+
+    internal static void ApplyTooltipSwapCore(
+        AtkTextNode* node,
+        TooltipSwap swap,
+        SetTooltipTextDelegate setText)
     {
         if (node is null)
             return;
 
-        if (!node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
-        {
-            node->SetText(swap.ChineseUtf8);
-            node->ResizeNodeForCurrentText();
-        }
-
+        // Apply flags and fitted size before SetText and never call ResizeNodeForCurrentText
+        // on steady-state PreDraw re-applies.
         node->TextFlags = swap.OriginalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
         node->Width = swap.FittedWidth;
         node->Height = swap.OriginalHeight;
+
+        if (!node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes))
+        {
+            setText(node, swap.ChineseUtf8);
+            var postSpan = node->NodeText.AsSpan();
+            if (!postSpan.SequenceEqual(swap.AppliedBytes))
+                swap.AppliedUtf8 = CopyNullTerminated(postSpan);
+        }
     }
 
-    private static void RestoreSwap(AtkTextNode* node, TooltipSwap swap)
+    internal static void RestoreTooltipSwapCore(
+        AtkTextNode* node,
+        TooltipSwap swap,
+        SetTooltipTextDelegate setText)
     {
-        if (node is null || !node->NodeText.AsSpan().SequenceEqual(swap.ChineseBytes))
+        if (node is null || !node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes))
             return;
 
         node->TextFlags = swap.OriginalFlags;
         node->Width = swap.OriginalWidth;
         node->Height = swap.OriginalHeight;
-        node->SetText(swap.OriginalUtf8);
+        setText(node, swap.OriginalUtf8);
     }
+
+    private static void ApplySwap(AtkTextNode* node, TooltipSwap swap)
+        => ApplyTooltipSwapCore(node, swap, static (n, utf8) => n->SetText(utf8));
+
+    private static void RestoreSwap(AtkTextNode* node, TooltipSwap swap)
+        => RestoreTooltipSwapCore(node, swap, static (n, utf8) => n->SetText(utf8));
 
     private static byte[] ToNullTerminatedUtf8(string text)
     {
@@ -576,16 +656,29 @@ public sealed unsafe class ItemNameHandler : IDisposable
         return bytes;
     }
 
-    private sealed record TooltipSwap(
-        string ChineseText,
-        byte[] OriginalUtf8,
-        byte[] ChineseUtf8,
-        TextFlags OriginalFlags,
-        ushort OriginalWidth,
-        ushort OriginalHeight,
-        ushort FittedWidth)
+    internal sealed class TooltipSwap(
+        string chineseText,
+        byte[] originalUtf8,
+        byte[] chineseUtf8,
+        byte[] appliedUtf8,
+        TextFlags originalFlags,
+        ushort originalWidth,
+        ushort originalHeight,
+        ushort fittedWidth)
     {
-        public ReadOnlySpan<byte> ChineseBytes => ChineseUtf8.AsSpan(0, ChineseUtf8.Length - 1);
+        public string ChineseText { get; } = chineseText;
+        public byte[] OriginalUtf8 { get; } = originalUtf8;
+        public byte[] ChineseUtf8 { get; } = chineseUtf8;
+        public byte[] AppliedUtf8 { get; set; } = appliedUtf8;
+        public TextFlags OriginalFlags { get; } = originalFlags;
+        public ushort OriginalWidth { get; } = originalWidth;
+        public ushort OriginalHeight { get; } = originalHeight;
+        public ushort FittedWidth { get; } = fittedWidth;
+
+        public ReadOnlySpan<byte> AppliedBytes
+            => AppliedUtf8.Length > 0 && AppliedUtf8[^1] == 0
+                ? AppliedUtf8.AsSpan(0, AppliedUtf8.Length - 1)
+                : AppliedUtf8;
     }
 
     /// <summary>
@@ -620,6 +713,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
     /// <summary>Drops the saved name without writing it back, for a tooltip that closed.</summary>
     private void ForgetTooltip()
     {
+        _tooltipDirty = false;
         _tooltipNode = 0;
         _tooltipSwap = null;
     }
@@ -756,7 +850,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         var store = _getStore();
         var lookup = _getLookup();
 
-        var matchedAny = TranslateMirageItemDetailCore(
+        var outcome = TranslateMirageItemDetailCore(
             _swapper,
             _mirageDetailReflow,
             _mirageNodeInfos,
@@ -775,7 +869,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         var descUnavailable = !translateDesc || string.IsNullOrWhiteSpace(englishDesc) || lookup is null;
         var titleUnavailable = !translateName || string.IsNullOrWhiteSpace(englishName) || store is null;
-        if (matchedAny || (descUnavailable && titleUnavailable))
+        if (outcome != MirageDetailScanOutcome.StaleOrPending || (descUnavailable && titleUnavailable))
         {
             _lastMirageItemId = rawItemId;
             _swapper.MarkScanned(MiragePrismItemDetailAddon, clearDirty: true);
@@ -786,7 +880,14 @@ public sealed unsafe class ItemNameHandler : IDisposable
         }
     }
 
-    internal static bool TranslateMirageItemDetailCore(
+    internal enum MirageDetailScanOutcome
+    {
+        StaleOrPending,
+        NoTranslation,
+        Matched,
+    }
+
+    internal static MirageDetailScanOutcome TranslateMirageItemDetailCore(
         DrawNodeSwapper swapper,
         TooltipVerticalReflow reflow,
         List<MirageItemDetailNodeInfo> nodeInfos,
@@ -805,7 +906,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         int? screenHeight = null)
     {
         if (addon is null)
-            return false;
+            return MirageDetailScanOutcome.StaleOrPending;
 
         swapper.BindAddon(MiragePrismItemDetailAddon, addon);
         var nodes = swapper.CollectTextNodes(addon);
@@ -879,7 +980,13 @@ public sealed unsafe class ItemNameHandler : IDisposable
             }
         }
 
-        return matchedAny;
+        if (matchedAny)
+            return MirageDetailScanOutcome.Matched;
+
+        var foundTargetNode = (translateName && titleIndex >= 0) || (translateDesc && descIndex >= 0);
+        return foundTargetNode
+            ? MirageDetailScanOutcome.NoTranslation
+            : MirageDetailScanOutcome.StaleOrPending;
     }
 
     private static bool IsNodeVisibleInTree(AtkResNode* node)
@@ -936,8 +1043,13 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
             if (descriptionIndex < 0 && hasDesc && normalizedDesc.Length > 0)
             {
-                if (string.Equals(NormalizeComparableText(node.TrimmedText), normalizedDesc, StringComparison.Ordinal))
+                var normalizedNodeText = NormalizeComparableText(node.TrimmedText);
+                if (string.Equals(normalizedNodeText, normalizedDesc, StringComparison.Ordinal)
+                    || (TryNormalizeWithoutSoftHyphenWraps(node.TrimmedText, normalizedNodeText, out var softHyphenNormalized)
+                        && string.Equals(softHyphenNormalized, normalizedDesc, StringComparison.Ordinal)))
+                {
                     descriptionIndex = i;
+                }
             }
         }
     }
@@ -979,27 +1091,98 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     private static string NormalizeComparableText(string text)
     {
-        var sb = new StringBuilder(text.Length);
-        var pendingSpace = false;
-        foreach (var ch in text)
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+
+        var trimmed = text.Trim();
+        var sb = new StringBuilder(trimmed.Length);
+        var lastWasSpace = false;
+        for (var i = 0; i < trimmed.Length; i++)
         {
-            if (char.IsWhiteSpace(ch))
+            var ch = trimmed[i];
+            if (ch is '\r' or '\n')
             {
-                if (sb.Length > 0)
-                    pendingSpace = true;
+                if (ch == '\r' && i + 1 < trimmed.Length && trimmed[i + 1] == '\n')
+                    i++;
+
+                // Collapse FFXIV WordWrap-inserted \r/\n breaks to a single space,
+                // omitting the space immediately after an intra-word dash.
+                if (!lastWasSpace && sb.Length > 0 && !EndsWithIntraWordDash(sb))
+                {
+                    sb.Append(' ');
+                    lastWasSpace = true;
+                }
+
                 continue;
             }
 
-            if (pendingSpace)
+            if (ch == '\u00A0' || char.IsWhiteSpace(ch))
             {
-                sb.Append(' ');
-                pendingSpace = false;
+                if (!lastWasSpace && sb.Length > 0)
+                {
+                    sb.Append(' ');
+                    lastWasSpace = true;
+                }
+
+                continue;
             }
 
             sb.Append(ch);
+            lastWasSpace = false;
         }
 
-        return sb.ToString();
+        return sb.ToString().Trim();
+    }
+
+    private static bool EndsWithIntraWordDash(StringBuilder sb)
+        => sb.Length >= 2
+           && sb[^1] is '-' or '─' or '—' or '–'
+           && sb[^2] != ' ';
+
+    private static bool TryNormalizeWithoutSoftHyphenWraps(
+        string rawText,
+        string primaryNormalized,
+        out string fallbackNormalized)
+    {
+        fallbackNormalized = string.Empty;
+        if (string.IsNullOrEmpty(rawText) || !ContainsSoftHyphenBreak(rawText))
+            return false;
+
+        var sb = new StringBuilder(rawText.Length);
+        for (var i = 0; i < rawText.Length; i++)
+        {
+            if (rawText[i] == '-'
+                && i > 0
+                && !char.IsWhiteSpace(rawText[i - 1])
+                && i + 1 < rawText.Length
+                && rawText[i + 1] is '\r' or '\n')
+            {
+                i++;
+                if (rawText[i] == '\r' && i + 1 < rawText.Length && rawText[i + 1] == '\n')
+                    i++;
+                continue;
+            }
+
+            sb.Append(rawText[i]);
+        }
+
+        var normalized = NormalizeComparableText(sb.ToString());
+        if (normalized.Length == 0 || string.Equals(normalized, primaryNormalized, StringComparison.Ordinal))
+            return false;
+
+        fallbackNormalized = normalized;
+        return true;
+    }
+
+    private static bool ContainsSoftHyphenBreak(string text)
+    {
+        for (var i = 1; i + 1 < text.Length; i++)
+        {
+            if (text[i] == '-' && !char.IsWhiteSpace(text[i - 1]) && text[i + 1] is '\r' or '\n')
+                return true;
+        }
+
+        return false;
     }
 
     private static uint ReadMirageHoveredItemId()
@@ -1195,10 +1378,14 @@ public sealed unsafe class ItemNameHandler : IDisposable
             _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
         }
 
+        _tooltipDirty = false;
         RestoreTooltip();
-        RestoreItemDetailDescriptionLayout();
-        RestoreMirageDetailLayout();
-        _swapper.RestoreAll();
+        var itemDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
+        var mirageAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);
+        RestoreItemDetailDescriptionLayout(itemDetailAddon);
+        RestoreMirageDetailLayout(mirageAddon);
+        _swapper.ClearAddon(ItemDetailAddon, itemDetailAddon);
+        _swapper.ClearAddon(MiragePrismItemDetailAddon, mirageAddon);
         _window.Hide();
     }
 }

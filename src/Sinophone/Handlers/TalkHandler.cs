@@ -799,6 +799,7 @@ public sealed class TalkHandler : IDisposable
                 finalizedHooks.Dispose();
 
             _valueHookUnavailable.Remove(addonName);
+            _nativeWriter.ForgetAddon(addonName);
             _nativeWriter.ForgetDefaults(addonName);
         }
 

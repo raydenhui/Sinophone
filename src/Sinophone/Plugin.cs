@@ -75,9 +75,13 @@ public sealed class Plugin : IDalamudPlugin
     private readonly HarnessHost? _harnessHost;
 #endif
 
+    private static readonly TimeSpan SurfaceLookupRetryDelay = TimeSpan.FromSeconds(10);
+
     private TranslationStore? _store;
     private NativeSurfaceLookup? _surfaceLookup;
     private Task<SurfaceLookupBuild>? _pendingSurfaceLookup;
+    private long _surfaceLookupGeneration;
+    private DateTime _nextSurfaceLookupRetryUtc;
     private bool _surfaceLookupBuilt;
     private string _surfaceLookupRawVersion = string.Empty;
     private string _surfaceLookupFallbackRawVersion = string.Empty;
@@ -86,6 +90,7 @@ public sealed class Plugin : IDalamudPlugin
     private ChineseConversion _surfaceLookupConversion;
 
     private readonly record struct SurfaceLookupBuild(
+        long Generation,
         string RawVersion,
         string FallbackRawVersion,
         ChineseVariant Variant,
@@ -127,6 +132,9 @@ public sealed class Plugin : IDalamudPlugin
     private bool _updateWasBusy;
     private bool _nativeWasServing;
     private string _devLogPath = string.Empty;
+    private bool _dataSourceCacheValid;
+    private (ChineseVariant Variant, bool DownloadBoth, InterfaceLanguage Language, string PrimaryVersion, string FallbackVersion, bool IsBusy, string RawStatus) _dataSourceCacheKey;
+    private string _cachedDataSourceText = string.Empty;
 
     public Plugin()
     {
@@ -642,35 +650,58 @@ public sealed class Plugin : IDalamudPlugin
 
     private string BuildDataSourceText()
     {
+        var key = (
+            _configuration.Variant,
+            _configuration.DownloadBothVariants,
+            _interfaceText.Language,
+            _nativeRawStore.Version,
+            _nativeRawStore.FallbackVersion,
+            _nativeRawStore.IsBusy,
+            _nativeRawStore.Status);
+        if (_dataSourceCacheValid && key == _dataSourceCacheKey)
+            return _cachedDataSourceText;
+
         var text = _interfaceText.Strings;
 
         var hasCn = _nativeRawStore.HasVariant(ChineseVariant.Simplified);
         var hasTc = _nativeRawStore.HasVariant(ChineseVariant.Traditional);
 
+        string result;
         if (!hasCn && !hasTc)
-            return text.DataSourceBuiltIn;
-
-        var installedVersion = _nativeRawStore.VersionFor(_configuration.Variant);
-        if (installedVersion.Length == 0)
         {
-            installedVersion = _nativeRawStore.VersionFor(
-                _configuration.Variant == ChineseVariant.Traditional
-                    ? ChineseVariant.Simplified
-                    : ChineseVariant.Traditional);
+            result = text.DataSourceBuiltIn;
+        }
+        else
+        {
+            var installedVersion = _nativeRawStore.VersionFor(_configuration.Variant);
+            if (installedVersion.Length == 0)
+            {
+                installedVersion = _nativeRawStore.VersionFor(
+                    _configuration.Variant == ChineseVariant.Traditional
+                        ? ChineseVariant.Simplified
+                        : ChineseVariant.Traditional);
+            }
+
+            var version = string.IsNullOrEmpty(installedVersion)
+                ? text.DataSourceUnknownVersion
+                : string.Format(text.DataSourceVersion, installedVersion);
+
+            if (!hasCn || !hasTc)
+            {
+                result = _configuration.DownloadBothVariants
+                    ? text.DataSourceMissingVariant
+                    : string.Format(text.DataSourceSelectedOnly, version);
+            }
+            else
+            {
+                result = string.Format(text.DataSourceBoth, version);
+            }
         }
 
-        var version = string.IsNullOrEmpty(installedVersion)
-            ? text.DataSourceUnknownVersion
-            : string.Format(text.DataSourceVersion, installedVersion);
-
-        if (!hasCn || !hasTc)
-        {
-            return _configuration.DownloadBothVariants
-                ? text.DataSourceMissingVariant
-                : string.Format(text.DataSourceSelectedOnly, version);
-        }
-
-        return string.Format(text.DataSourceBoth, version);
+        _dataSourceCacheKey = key;
+        _cachedDataSourceText = result;
+        _dataSourceCacheValid = true;
+        return result;
     }
 
     /// <summary>
@@ -723,18 +754,7 @@ public sealed class Plugin : IDalamudPlugin
         if (nativeServing != _nativeWasServing)
         {
             _nativeWasServing = nativeServing;
-            _overlay.Hide();
-            _itemNameHandler.Refresh();
-            _actionStatusHandler.Refresh();
-            _placeNameHandler.Refresh();
-            _questHandler.Refresh();
-            _dutyHandler.Refresh();
-            _targetHudHandler.Refresh();
-            _shopHandler.Refresh();
-            _collectibleHandler.Refresh();
-            _menuChromeHandler.Refresh();
-            _chatLogPanelHandler.Refresh(clearCache: false);
-            RefreshNamePlates();
+            RefreshAllHandlersForServingTransition();
         }
 
 #if SINOPHONE_TESTING
@@ -744,8 +764,7 @@ public sealed class Plugin : IDalamudPlugin
 
         // The plugin can load before the UI module exists, and nothing else retries. A battle talk
         // line that arrives first would stay English for the whole session otherwise.
-        if (_configuration.Enabled
-            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText
+        if (NeedsBattleTalkHooks(_configuration)
             && DateTime.UtcNow - _lastBattleTalkHookAttempt > TimeSpan.FromSeconds(5))
         {
             _lastBattleTalkHookAttempt = DateTime.UtcNow;
@@ -756,9 +775,47 @@ public sealed class Plugin : IDalamudPlugin
             return;
 
         SaveConfiguration();
-        _surfaceLookupBuilt = false;
+        _dataSourceCacheValid = false;
+        InvalidateSurfaceLookup();
         StartStoreLoad();
         _nativePageService.RequestPreparation();
+    }
+
+    internal static bool NeedsBattleTalkHooks(Configuration configuration)
+    {
+        if (!configuration.Enabled)
+            return false;
+
+        var mode = NativeUiPolicy.ModeFor(configuration, TranslationSurface.BattleTalk);
+        return mode == DisplayMode.InGameText
+               || (mode == DisplayMode.NativePage && !configuration.PageAllSheets);
+    }
+
+    internal static bool ShouldAcceptSurfaceLookupResult(
+        long resultGeneration,
+        long currentGeneration,
+        bool succeeded)
+        => succeeded && resultGeneration == currentGeneration;
+
+    internal static bool ShouldStartSurfaceLookup(
+        bool needsLookup,
+        bool hasPrimarySource,
+        bool hasPending,
+        DateTime utcNow,
+        DateTime retryAfterUtc,
+        bool isUpToDate)
+        => needsLookup
+           && hasPrimarySource
+           && !hasPending
+           && utcNow >= retryAfterUtc
+           && !isUpToDate;
+
+    private void InvalidateSurfaceLookup()
+    {
+        _surfaceLookupGeneration++;
+        _surfaceLookupBuilt = false;
+        _nextSurfaceLookupRetryUtc = DateTime.MinValue;
+        _pendingSurfaceLookup = null;
     }
 
     internal static bool NeedsSurfaceLookup(Configuration configuration)
@@ -785,7 +842,16 @@ public sealed class Plugin : IDalamudPlugin
         if (_pendingSurfaceLookup is { IsCompleted: true } pending)
         {
             _pendingSurfaceLookup = null;
-            if (pending.IsCompletedSuccessfully)
+            if (pending.IsFaulted)
+            {
+                _log.Warning(
+                    pending.Exception?.GetBaseException(),
+                    "Failed to build the native surface lookup; retrying in {Seconds}s.",
+                    (int)SurfaceLookupRetryDelay.TotalSeconds);
+                _nextSurfaceLookupRetryUtc = DateTime.UtcNow + SurfaceLookupRetryDelay;
+            }
+            else if (pending.IsCompletedSuccessfully
+                     && ShouldAcceptSurfaceLookupResult(pending.Result.Generation, _surfaceLookupGeneration, true))
             {
                 var built = pending.Result;
                 Volatile.Write(ref _surfaceLookup, built.Lookup);
@@ -795,6 +861,7 @@ public sealed class Plugin : IDalamudPlugin
                 _surfaceLookupUseFallback = built.UseFallback;
                 _surfaceLookupConversion = built.Conversion;
                 _surfaceLookupBuilt = true;
+                _nextSurfaceLookupRetryUtc = DateTime.MinValue;
                 _itemNameHandler.Refresh();
                 _actionStatusHandler.Refresh();
                 _placeNameHandler.Refresh();
@@ -809,40 +876,43 @@ public sealed class Plugin : IDalamudPlugin
             }
         }
 
-        if (!NeedsSurfaceLookup(_configuration))
-            return;
-
-        if (_nativeRawStore.Source is not { } primaryRaw)
-            return;
-
+        var primaryRaw = _nativeRawStore.Source;
         var useFallback = _configuration.UseFallbackVariant;
         var fallbackRaw = useFallback ? _nativeRawStore.FallbackSource : null;
-        var rawVersion = _nativeRawStore.Version;
+        var rawVersion = primaryRaw is not null ? _nativeRawStore.Version : string.Empty;
         var fallbackRawVersion = fallbackRaw is not null ? _nativeRawStore.FallbackVersion : string.Empty;
         var variant = _configuration.Variant;
         var conversion = _configuration.Conversion;
 
-        if (_pendingSurfaceLookup is not null
-            || (_surfaceLookupBuilt
-                && string.Equals(_surfaceLookupRawVersion, rawVersion, StringComparison.Ordinal)
-                && string.Equals(_surfaceLookupFallbackRawVersion, fallbackRawVersion, StringComparison.Ordinal)
-                && _surfaceLookupVariant == variant
-                && _surfaceLookupUseFallback == useFallback
-                && _surfaceLookupConversion == conversion))
+        var isUpToDate = _surfaceLookupBuilt
+            && string.Equals(_surfaceLookupRawVersion, rawVersion, StringComparison.Ordinal)
+            && string.Equals(_surfaceLookupFallbackRawVersion, fallbackRawVersion, StringComparison.Ordinal)
+            && _surfaceLookupVariant == variant
+            && _surfaceLookupUseFallback == useFallback
+            && _surfaceLookupConversion == conversion;
+
+        if (!ShouldStartSurfaceLookup(
+                NeedsSurfaceLookup(_configuration),
+                primaryRaw is not null,
+                _pendingSurfaceLookup is not null,
+                DateTime.UtcNow,
+                _nextSurfaceLookupRetryUtc,
+                isUpToDate))
         {
             return;
         }
 
         var dataManager = DataManager;
+        var generation = _surfaceLookupGeneration;
         _pendingSurfaceLookup = Task.Run(() =>
         {
             var lookup = NativeSurfaceLookup.BuildFromDataManager(
                 dataManager,
-                primaryRaw,
+                primaryRaw!,
                 fallbackRaw,
                 variant,
                 conversion);
-            return new SurfaceLookupBuild(rawVersion, fallbackRawVersion, variant, useFallback, conversion, lookup);
+            return new SurfaceLookupBuild(generation, rawVersion, fallbackRawVersion, variant, useFallback, conversion, lookup);
         });
     }
 
@@ -1263,7 +1333,13 @@ public sealed class Plugin : IDalamudPlugin
     private void OnFontReloaded()
     {
         RefreshNamePlates(namesChanged: true);
+        _itemNameHandler.Refresh();
+        _actionStatusHandler.Refresh();
+        _placeNameHandler.Refresh();
+        _questHandler.Refresh();
+        _dutyHandler.Refresh();
         _targetHudHandler.Refresh();
+        _shopHandler.Refresh();
         _collectibleHandler.Refresh();
         _menuChromeHandler.Refresh();
         _chatLogPanelHandler.Refresh(clearCache: false);
@@ -1271,35 +1347,8 @@ public sealed class Plugin : IDalamudPlugin
             _nativeFontPreview.Show();
     }
 
-    private void OnNativePagesRoutesApplied()
+    private void RefreshAllHandlersForServingTransition()
     {
-        if (_disposed)
-            return;
-
-        _ = Framework.RunOnFrameworkThread(() =>
-        {
-            if (_disposed)
-                return;
-
-            RefreshNamePlates(namesChanged: true);
-            _itemNameHandler.Refresh();
-            _actionStatusHandler.Refresh();
-            _placeNameHandler.Refresh();
-            _questHandler.Refresh();
-            _dutyHandler.Refresh();
-            _targetHudHandler.Refresh();
-            _shopHandler.Refresh();
-            _collectibleHandler.Refresh();
-            _menuChromeHandler.Refresh();
-            _chatLogPanelHandler.Refresh(clearCache: false);
-            _talkHandler.RestoreNativeText();
-            _overlay.Hide();
-        });
-    }
-
-    private void ApplyGamePages()
-    {
-        _nativePageService.ApplyPendingChanges();
         RefreshNamePlates(namesChanged: true);
         _itemNameHandler.Refresh();
         _actionStatusHandler.Refresh();
@@ -1312,6 +1361,31 @@ public sealed class Plugin : IDalamudPlugin
         _menuChromeHandler.Refresh();
         _chatLogPanelHandler.Refresh(clearCache: false);
         _talkHandler.RestoreNativeText();
+        _selectionDialogHandler.RestoreAll();
+        _chatBubbleHandler.RestoreAll();
+        _overlay.Hide();
+    }
+
+    private void OnNativePagesRoutesApplied()
+    {
+        if (_disposed)
+            return;
+
+        // Sync _nativeWasServing now so the same OnTick pass does not run a duplicate cascade on UiBuilder.Draw.
+        _nativeWasServing = NativeUiRuntime.Serving;
+        _ = Framework.RunOnFrameworkThread(() =>
+        {
+            if (_disposed)
+                return;
+
+            RefreshAllHandlersForServingTransition();
+        });
+    }
+
+    private void ApplyGamePages()
+    {
+        // Route swaps and handler refreshes run once preparation finishes via OnNativePagesRoutesApplied.
+        _nativePageService.ApplyPendingChanges();
         _overlay.Hide();
     }
 
@@ -1383,8 +1457,7 @@ public sealed class Plugin : IDalamudPlugin
             _log.Debug("Chat bubble settings changed; restored the game's text.");
         }
 
-        if (!changes.PluginDisabled
-            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.BattleTalk) == DisplayMode.InGameText)
+        if (!changes.PluginDisabled && NeedsBattleTalkHooks(_configuration))
         {
             // The plugin can load before the UI module is up, so a load that found none retries
             // here rather than staying English until the next reload.
@@ -1407,10 +1480,13 @@ public sealed class Plugin : IDalamudPlugin
 
         if (changes.StoreReload)
         {
-            // Variant or fallback settings changed. Switch raw source right away and start reloading.
+            // Variant, conversion, or fallback changed. Invalidate any in-flight surface lookup
+            // before Poll disposes the old raw sources, and let Poll's background worker open
+            // the newly selected local SqPack off the UiBuilder.Draw thread.
+            _dataSourceCacheValid = false;
+            InvalidateSurfaceLookup();
             var targetVersion = GetGameDataVersion();
             _nativeRawStore.Poll(targetVersion);
-            _nativeRawStore.OpenInstalledSync(targetVersion);
             StartStoreLoad();
 
             // The user now needs a variant that is not on disk.
@@ -1419,8 +1495,12 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         // Turning DownloadBothVariants on needs the opposite variant's archive if it isn't on disk yet.
-        if (changes.DownloadCheck && _nativeRawStore.IsMissingRequiredFile())
-            _nativeRawStore.EnsureAutomaticUpdate(GetGameDataVersion());
+        if (changes.DownloadCheck)
+        {
+            _dataSourceCacheValid = false;
+            if (_nativeRawStore.IsMissingRequiredFile())
+                _nativeRawStore.EnsureAutomaticUpdate(GetGameDataVersion());
+        }
 
         if (changes.FontRebuild)
             _fontManager.Rebuild();
@@ -1510,6 +1590,8 @@ public sealed class Plugin : IDalamudPlugin
         _failures?.Dispose();
         _fontReplacement.Dispose();
         _nativeFontPreview.Dispose();
+        _configWindow.Dispose();
+        _firstRunWindow.Dispose();
         _windowSystem.RemoveAllWindows();
         _fontManager.Dispose();
         _log.Info("Sinophone dev session ending.");

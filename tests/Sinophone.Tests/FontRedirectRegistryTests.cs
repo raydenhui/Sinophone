@@ -165,30 +165,39 @@ public class FontRedirectRegistryTests
         var crcA = FontReplacementService.ComputeFileCrc64("C:/packs/a/font1.tex");
         var crcB = FontReplacementService.ComputeFileCrc64("C:/packs/b/font1.tex");
 
-        var writer = Task.Run(() =>
-        {
-            for (var i = 0; i < 400; i++)
+        var writer = Task.Factory.StartNew(
+            () =>
             {
-                if (i % 3 == 0)
-                    registry.ClearActiveRoutes();
-                else if (i % 2 == 0)
-                    registry.Activate("pack-a", packA);
-                else
-                    registry.Activate("pack-b", packB);
-            }
-        });
+                for (var i = 0; i < 400; i++)
+                {
+                    if (i % 3 == 0)
+                        registry.ClearActiveRoutes();
+                    else if (i % 2 == 0)
+                        registry.Activate("pack-a", packA);
+                    else
+                        registry.Activate("pack-b", packB);
+                }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
-        var reader = Task.Run(() =>
-        {
-            while (!writer.IsCompleted)
+        var reader = Task.Factory.StartNew(
+            () =>
             {
-                AssertPackRedirect(registry);
+                while (!writer.IsCompleted)
+                {
+                    AssertPackRedirect(registry);
 
-                // Pack A's CRC stays in session tables through every swap.
-                Assert.True(registry.ContainsTexture(crcA));
-                _ = registry.ContainsTexture(crcB);
-            }
-        });
+                    // Pack A's CRC stays in session tables through every swap.
+                    Assert.True(registry.ContainsTexture(crcA));
+                    _ = registry.ContainsTexture(crcB);
+                    Thread.Yield();
+                }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
         await Task.WhenAll(writer, reader);
 

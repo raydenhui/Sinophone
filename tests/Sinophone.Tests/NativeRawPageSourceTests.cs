@@ -189,15 +189,23 @@ public class NativeRawPageSourceTests
             "tc");
 
         byte[]? readBytes = null;
-        var readTask = Task.Run(() => source.TryRead("Quest", 0, out readBytes));
+        var readTask = Task.Factory.StartNew(
+            () => source.TryRead("Quest", 0, out readBytes),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
         Assert.True(enteredRead.Wait(TimeSpan.FromSeconds(5)));
 
-        var disposeTask = Task.Run(() =>
-        {
-            source.Dispose();
-            Volatile.Write(ref disposeCompleted, 1);
-        });
+        var disposeTask = Task.Factory.StartNew(
+            () =>
+            {
+                source.Dispose();
+                Volatile.Write(ref disposeCompleted, 1);
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
         // Dispose must wait for the in-flight reader to exit the read lock.
         Assert.NotSame(disposeTask, await Task.WhenAny(disposeTask, Task.Delay(50)));
@@ -252,31 +260,44 @@ public class NativeRawPageSourceTests
         using var stopCts = new CancellationTokenSource();
         var exceptions = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
 
-        var readers = Enumerable.Range(0, 6).Select(worker => Task.Run(() =>
-        {
-            startGate.Wait();
-            try
+        var readers = Enumerable.Range(0, 6).Select(worker => Task.Factory.StartNew(
+            () =>
             {
-                while (!stopCts.IsCancellationRequested)
+                startGate.Wait();
+                try
                 {
-                    _ = source.ListSheets();
-                    _ = source.TryGetSchema("Quest", out _);
-                    _ = source.TryRead("Quest", 0, out _);
-                    _ = source.ReadSheetStrings("Quest");
+                    while (!stopCts.IsCancellationRequested)
+                    {
+                        _ = source.ListSheets();
+                        _ = source.TryGetSchema("Quest", out _);
+                        _ = source.TryRead("Quest", 0, out _);
+                        _ = source.ReadSheetStrings("Quest");
+                        Thread.Yield();
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                exceptions.Enqueue(ex);
-            }
-        })).ToArray();
+                catch (Exception ex)
+                {
+                    exceptions.Enqueue(ex);
+                }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default)).ToArray();
 
         startGate.Set();
         await Task.Delay(25);
 
         // Concurrent double-dispose while readers are active.
-        var dispose1 = Task.Run(() => source.Dispose());
-        var dispose2 = Task.Run(() => source.Dispose());
+        var dispose1 = Task.Factory.StartNew(
+            () => source.Dispose(),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+        var dispose2 = Task.Factory.StartNew(
+            () => source.Dispose(),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
         await Task.WhenAll(dispose1, dispose2);
         Volatile.Write(ref disposeFinished, 1);
 
@@ -308,14 +329,15 @@ public class NativeRawPageSourceTests
 
         // Queue Dispose on the write lock while page 0 holds the read lock so Dispose acquires the
         // write lock as soon as page 0 finishes, strictly before page 100's TryRead can enter.
-        var source = new NativeRawPageSource(
+        NativeRawPageSource? source = null;
+        source = new NativeRawPageSource(
             path =>
             {
                 if (string.Equals(path, "exd/TwoPage_0_tc.exd", StringComparison.OrdinalIgnoreCase))
                 {
                     inPage0.Set();
-                    disposeQueued.Wait(TimeSpan.FromSeconds(5));
-                    Thread.Sleep(25);
+                    Assert.True(disposeQueued.Wait(TimeSpan.FromSeconds(5)));
+                    Assert.True(SpinWait.SpinUntil(() => source!.WaitingWriteCount > 0, TimeSpan.FromSeconds(5)));
                     return page0;
                 }
 
@@ -326,12 +348,16 @@ public class NativeRawPageSourceTests
             },
             "tc");
 
-        var disposeTask = Task.Run(() =>
-        {
-            inPage0.Wait(TimeSpan.FromSeconds(5));
-            disposeQueued.Set();
-            source.Dispose();
-        });
+        var disposeTask = Task.Factory.StartNew(
+            () =>
+            {
+                inPage0.Wait(TimeSpan.FromSeconds(5));
+                disposeQueued.Set();
+                source.Dispose();
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
         var result = source.ReadSheetStrings("TwoPage");
         await disposeTask.WaitAsync(TimeSpan.FromSeconds(5));

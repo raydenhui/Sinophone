@@ -36,32 +36,42 @@ public class GameFileRedirectResolverTests
         var setB = new Dictionary<string, string> { ["exd/Addon_0_en.exd"] = @"C:\envB\Addon_0_en.exd" };
         resolver.Update(setA);
 
-        var writer = Task.Run(() =>
-        {
-            for (var i = 0; i < 500; i++)
+        var writer = Task.Factory.StartNew(
+            () =>
             {
-                if (i % 5 == 0)
-                    resolver.Clear();
-                else if (i % 2 == 0)
-                    resolver.Update(setA);
-                else
-                    resolver.Update(setB);
-            }
-        });
+                for (var i = 0; i < 500; i++)
+                {
+                    if (i % 5 == 0)
+                        resolver.Clear();
+                    else if (i % 2 == 0)
+                        resolver.Update(setA);
+                    else
+                        resolver.Update(setB);
+                }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
-        var reader = Task.Run(() =>
-        {
-            while (!writer.IsCompleted)
+        var reader = Task.Factory.StartNew(
+            () =>
             {
-                var item = resolver.Resolve("exd/item_0_en.exd");
-                if (item is not null)
-                    Assert.Equal(@"C:\envA\Item_0_en.exd", item);
+                while (!writer.IsCompleted)
+                {
+                    var item = resolver.Resolve("exd/item_0_en.exd");
+                    if (item is not null)
+                        Assert.Equal(@"C:\envA\Item_0_en.exd", item);
 
-                var addon = resolver.Resolve("exd/addon_0_en.exd");
-                if (addon is not null)
-                    Assert.Equal(@"C:\envB\Addon_0_en.exd", addon);
-            }
-        });
+                    var addon = resolver.Resolve("exd/addon_0_en.exd");
+                    if (addon is not null)
+                        Assert.Equal(@"C:\envB\Addon_0_en.exd", addon);
+
+                    Thread.Yield();
+                }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
         await Task.WhenAll(writer, reader);
     }

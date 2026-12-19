@@ -12,13 +12,20 @@ public sealed partial class ConfigWindow
 
         DrawCard("gamePagesCard", text.NativeMaster, () =>
         {
-            Checkbox(text.NativeMaster, _configuration.NativeUiEnabled, value =>
+            var nativeUiEnabled = _configuration.NativeUiEnabled;
+            if (ImGui.Checkbox(text.NativeMaster, ref nativeUiEnabled))
             {
-                _configuration.NativeUiEnabled = value;
-                NativeUiRuntime.Serving = false;
-                if (value)
+                _configuration.NativeUiEnabled = nativeUiEnabled;
+                if (!nativeUiEnabled)
+                    NativeUiRuntime.Serving = false;
+
+                _applySettings();
+
+                // Run ResumeAutoPrepare after _applySettings so ApplySettings(pageSettingsChanged: true)
+                // does not immediately put the re-enabled master switch back behind AwaitingManualApply.
+                if (nativeUiEnabled)
                     _nativePageService.ResumeAutoPrepare();
-            });
+            }
             HelpMarker(text.ModeLegend);
 
             ImGui.SameLine(0f, 16f);

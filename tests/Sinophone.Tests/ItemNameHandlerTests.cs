@@ -415,7 +415,7 @@ public sealed unsafe class ItemNameHandlerCoreTests : IDisposable
         var infos = new List<MirageItemDetailNodeInfo>();
         var addrs = new List<nint>();
 
-        var matched = ItemNameHandler.TranslateMirageItemDetailCore(
+        var outcome = ItemNameHandler.TranslateMirageItemDetailCore(
             swapper,
             reflow,
             infos,
@@ -432,10 +432,174 @@ public sealed unsafe class ItemNameHandlerCoreTests : IDisposable
             showEnglish: false,
             screenHeight: 1080);
 
-        Assert.True(matched);
+        Assert.Equal(ItemNameHandler.MirageDetailScanOutcome.Matched, outcome);
         Assert.Equal("薩維奈舞裙 \uE03C", SeStringNodeText.ReadNodePlainText(titleNode));
         Assert.True(SeStringNodeText.HasSeStringMacros(descNode->NodeText.AsSpan()));
         Assert.Equal("來自拉札罕的精緻舞衣。\n質地輕盈。", SeStringNodeText.ReadNodePlainText(descNode));
+    }
+
+    [Fact]
+    public void TooltipSwapCore_ClearsFlagsBeforeSetText_CapturesPostSetTextBytes_AndSkipsResizeInApply()
+    {
+        var nameNode = AllocTextNode(
+            DrawNodeSwapper.ToNullTerminatedUtf8("Thavnairian Bustier"),
+            width: 80,
+            height: 20,
+            flags: TextFlags.WordWrap | TextFlags.Ellipsis);
+
+        var setTextCalls = 0;
+        var resizeCalls = 0;
+        var flagsSeenDuringSetText = new List<TextFlags>();
+        var widthsSeenDuringSetText = new List<ushort>();
+
+        void SetTextWithMutation(AtkTextNode* node, byte[] utf8)
+        {
+            setTextCalls++;
+            flagsSeenDuringSetText.Add(node->TextFlags);
+            widthsSeenDuringSetText.Add(node->Width);
+
+            // Simulate FFXIV truncating overflowing text when Ellipsis is set AND normalizing \n -> \r.
+            var text = Encoding.UTF8.GetString(utf8, 0, Math.Max(0, utf8.Length - 1));
+            if ((node->TextFlags & TextFlags.Ellipsis) != 0 && text.Length * 4 > node->Width)
+                text = text[..Math.Min(3, text.Length)] + "…";
+            text = text.Replace('\n', '\r');
+            WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(text));
+        }
+
+        void ResizeNodeSpy(AtkTextNode* node)
+        {
+            resizeCalls++;
+            node->Height = 36;
+        }
+
+        static void MeasureNodeStub(AtkTextNode* node, out ushort width, out ushort height)
+        {
+            width = 180;
+            height = 36;
+        }
+
+        var twoLineText = ItemNameHandler.FormatItemName("薩維奈舞裙", "Thavnairian Bustier", showEnglish: true, twoLines: true);
+        var swap = ItemNameHandler.WriteTooltipSwapCore(nameNode, twoLineText, SetTextWithMutation, ResizeNodeSpy, MeasureNodeStub);
+
+        // WordWrap and Ellipsis must have been cleared BEFORE SetText ran (no truncation!).
+        Assert.Equal(TextFlags.None, flagsSeenDuringSetText[0] & (TextFlags.WordWrap | TextFlags.Ellipsis));
+        Assert.Equal("薩維奈舞裙\r(Thavnairian Bustier)", Encoding.UTF8.GetString(nameNode->NodeText.AsSpan()));
+        Assert.True(nameNode->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes));
+        Assert.Equal((ushort)180, nameNode->Width);
+        Assert.Equal((ushort)20, nameNode->Height);
+        Assert.Equal(1, setTextCalls);
+        Assert.Equal(1, resizeCalls);
+
+        // Steady-state ApplyTooltipSwapCore: node already holds AppliedBytes (\r) -> 0 SetText, 0 ResizeNode.
+        ItemNameHandler.ApplyTooltipSwapCore(nameNode, swap, SetTextWithMutation);
+        Assert.Equal(1, setTextCalls);
+        Assert.Equal(1, resizeCalls);
+
+        // Game overwrites node back to English and resets flags/width: ApplyTooltipSwapCore restores
+        // cleared flags and fitted width BEFORE SetText and still does 0 ResizeNode calls.
+        WriteRawNodeText(nameNode, DrawNodeSwapper.ToNullTerminatedUtf8("Thavnairian Bustier"));
+        nameNode->TextFlags = TextFlags.WordWrap | TextFlags.Ellipsis;
+        nameNode->Width = 80;
+        ItemNameHandler.ApplyTooltipSwapCore(nameNode, swap, SetTextWithMutation);
+        Assert.Equal(2, setTextCalls);
+        Assert.Equal(1, resizeCalls);
+        Assert.Equal(TextFlags.None, flagsSeenDuringSetText[1] & (TextFlags.WordWrap | TextFlags.Ellipsis));
+        Assert.Equal((ushort)180, widthsSeenDuringSetText[1]);
+        Assert.True(nameNode->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes));
+
+        // RestoreTooltipSwapCore matches post-SetText AppliedBytes (\r) and restores original English + flags + size.
+        ItemNameHandler.RestoreTooltipSwapCore(nameNode, swap, SetTextWithMutation);
+        Assert.Equal("Thavnairian Bustier", Encoding.UTF8.GetString(nameNode->NodeText.AsSpan()));
+        Assert.Equal(TextFlags.WordWrap | TextFlags.Ellipsis, nameNode->TextFlags);
+        Assert.Equal((ushort)80, nameNode->Width);
+        Assert.Equal((ushort)20, nameNode->Height);
+    }
+
+    [Fact]
+    public void SelectMirageItemDetailNodes_MatchesIntraWordDashAndSoftHyphenWrappedDescriptions()
+    {
+        // Intra-word dash wrap ("two-\rhanded" -> "two-handed").
+        var dashNodes = new MirageItemDetailNodeInfo[]
+        {
+            new(IsVisible: true, IsMultiLine: false, TrimmedText: "Greataxe \uE03C"),
+            new(IsVisible: true, IsMultiLine: true, TrimmedText: "A heavy two-\rhanded weapon."),
+        };
+
+        ItemNameHandler.SelectMirageItemDetailNodes(
+            dashNodes,
+            englishName: "Greataxe",
+            englishDescription: "A heavy two-handed weapon.",
+            out var dashTitleIdx,
+            out var dashDescIdx);
+
+        Assert.Equal(0, dashTitleIdx);
+        Assert.Equal(1, dashDescIdx);
+
+        // Soft-hyphen wrap ("accom-\rmodates" -> "accommodates").
+        var softHyphenNodes = new MirageItemDetailNodeInfo[]
+        {
+            new(IsVisible: true, IsMultiLine: false, TrimmedText: "Bustier"),
+            new(IsVisible: true, IsMultiLine: true, TrimmedText: "A finely tailored garment that accom-\rmodates dancing."),
+        };
+
+        ItemNameHandler.SelectMirageItemDetailNodes(
+            softHyphenNodes,
+            englishName: "Bustier",
+            englishDescription: "A finely tailored garment that accommodates dancing.",
+            out var softTitleIdx,
+            out var softDescIdx);
+
+        Assert.Equal(0, softTitleIdx);
+        Assert.Equal(1, softDescIdx);
+    }
+
+    [Fact]
+    public void TranslateMirageItemDetailCore_DistinguishesNoTranslationFromStaleOrPending()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Scale = 1f;
+        var root = Alloc<AtkResNode>();
+        root->Height = 200;
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        var titleNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Untranslated Item"), width: 200, height: 24);
+        titleNode->AtkResNode.ParentNode = root;
+        titleNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        root->ChildNode = (AtkResNode*)titleNode;
+
+        var emptyLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [], []);
+        var swapper = CreateSwapper();
+        var reflow = new TooltipVerticalReflow();
+        var infos = new List<MirageItemDetailNodeInfo>();
+        var addrs = new List<nint>();
+
+        // Target title node IS populated with this item's English name, but store has no translation -> NoTranslation.
+        var noTranslation = ItemNameHandler.TranslateMirageItemDetailCore(
+            swapper, reflow, infos, addrs, addon, "Item", 99999,
+            englishName: "Untranslated Item",
+            englishDesc: "Some description.",
+            store: null,
+            lookup: emptyLookup,
+            translateName: true,
+            translateDesc: true,
+            showEnglish: false);
+        Assert.Equal(ItemNameHandler.MirageDetailScanOutcome.NoTranslation, noTranslation);
+
+        // Addon still holds a DIFFERENT item's text -> StaleOrPending so PreDraw retries.
+        var stale = ItemNameHandler.TranslateMirageItemDetailCore(
+            swapper, reflow, infos, addrs, addon, "Item", 99998,
+            englishName: "Newly Hovered Item",
+            englishDesc: "Different description.",
+            store: null,
+            lookup: emptyLookup,
+            translateName: true,
+            translateDesc: true,
+            showEnglish: false);
+        Assert.Equal(ItemNameHandler.MirageDetailScanOutcome.StaleOrPending, stale);
     }
 
     private DrawNodeSwapper CreateSwapper()

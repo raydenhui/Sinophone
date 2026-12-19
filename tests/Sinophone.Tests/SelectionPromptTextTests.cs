@@ -522,6 +522,39 @@ public class SelectionPromptTextTests
         Assert.Equal(chinese, fitted);
     }
 
+    [Fact]
+    public void FitPromptLines_CountsCarriageReturnAndCrLfLineBreaksInWrappedSource()
+    {
+        var chinese = "第一行\n第二行";
+
+        // FFXIV WordWrap stores \r (not \n) between wrapped English lines; CountLines must see 2 lines
+        // and preserve the 2-line Chinese layout instead of collapsing it to 1 line.
+        var fromCr = SelectionPromptText.FitPromptLines(
+            "First line\rSecond line",
+            chinese,
+            344,
+            36,
+            _ => ((ushort)200, (ushort)18));
+        Assert.Equal(chinese, fromCr);
+
+        var fromCrLf = SelectionPromptText.FitPromptLines(
+            "First line\r\nSecond line",
+            chinese,
+            344,
+            36,
+            _ => ((ushort)200, (ushort)18));
+        Assert.Equal(chinese, fromCrLf);
+
+        // Single-line English source with \r-only Chinese joins cleanly on ['\r', '\n'].
+        var joinedCrChinese = SelectionPromptText.FitPromptLines(
+            "Single English line",
+            "第一行\r第二行",
+            344,
+            18,
+            _ => ((ushort)200, (ushort)18));
+        Assert.Equal("第一行第二行", joinedCrChinese);
+    }
+
     private const string VenturePrompt =
         "查看雇员探险情况　[～<Time(IntegerParameter(1))/>" +
         "<Value>TopLevelParameter(222)</Value>/<Value>TopLevelParameter(221)</Value>/" +

@@ -287,6 +287,82 @@ public class FailureRecorderTests
         Assert.Null(recorder.Begin("talk", "test", "After failure"));
     }
 
+    [Fact]
+    public async Task ConcurrentFlushAndDispose_SerializesDiskWritesAndStopsCallbacksAfterDispose()
+    {
+        using var folder = new TempFolder();
+        var warnings = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var disposeDone = 0;
+        var postDisposeCallback = 0;
+
+        var recorder = new FailureRecorder(
+            folder.Path,
+            Build(),
+            wroteFile: _ =>
+            {
+                if (Volatile.Read(ref disposeDone) != 0)
+                    Interlocked.Increment(ref postDisposeCallback);
+            },
+            warning: message =>
+            {
+                warnings.Add(message);
+                if (Volatile.Read(ref disposeDone) != 0)
+                    Interlocked.Increment(ref postDisposeCallback);
+            });
+
+        var workers = new Task[4];
+        for (var w = 0; w < workers.Length; w++)
+        {
+            var workerId = w;
+            workers[w] = Task.Factory.StartNew(
+                () =>
+                {
+                    for (var i = 0; i < 20; i++)
+                    {
+                        var trace = recorder.Begin("talk", $"worker-{workerId}", $"line-{workerId}-{i}");
+                        trace?.Finish(FailureOutcome.Miss, "concurrent-test");
+                        recorder.Flush();
+                    }
+                },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+        }
+
+        // Wait briefly for concurrent flushes to overlap, then dispose while workers are active.
+        await Task.Delay(5);
+        recorder.Dispose();
+        Volatile.Write(ref disposeDone, 1);
+
+        // Double dispose must also be a safe no-op.
+        recorder.Dispose();
+
+        await Task.WhenAll(workers);
+
+        Assert.False(recorder.Enabled);
+        Assert.Empty(warnings);
+        Assert.Equal(0, Volatile.Read(ref postDisposeCallback));
+
+        var summaryPath = Path.Combine(recorder.SessionDirectory, "summary.json");
+        var indexPath = Path.Combine(recorder.SessionDirectory, "index.jsonl");
+        if (File.Exists(summaryPath))
+        {
+            using var summary = JsonDocument.Parse(File.ReadAllText(summaryPath));
+            Assert.True(summary.RootElement.GetProperty("cases").GetInt32() >= 1);
+        }
+
+        if (File.Exists(indexPath))
+        {
+            foreach (var line in File.ReadAllLines(indexPath))
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+                using var doc = JsonDocument.Parse(line);
+                Assert.True(doc.RootElement.TryGetProperty("id", out _));
+            }
+        }
+    }
+
     private sealed class TempFolder : IDisposable
     {
         public string Path { get; } =

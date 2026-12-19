@@ -270,25 +270,29 @@ public sealed class IdentityProbe : IDisposable
     private unsafe List<ProbeNode> CollectNodes(AtkUnitBase* addon)
     {
         var nodes = new List<ProbeNode>();
+        var visited = new HashSet<nint>();
         if (addon->RootNode is not null)
-            CollectNodes(addon->RootNode, 0, nodes);
+            CollectNodes(addon->RootNode, 0, nodes, visited);
 
         if (addon->UldManager.NodeList is not null)
         {
             for (var i = 0; i < addon->UldManager.NodeListCount; i++)
-                CollectNodes(addon->UldManager.NodeList[i], 0, nodes);
+                CollectNodes(addon->UldManager.NodeList[i], 0, nodes, visited);
         }
 
         return nodes;
     }
 
-    private unsafe void CollectNodes(AtkResNode* node, int depth, List<ProbeNode> nodes)
+    private unsafe void CollectNodes(AtkResNode* node, int depth, List<ProbeNode> nodes, HashSet<nint> visited)
     {
         if (node is null || depth > MaxTreeDepth)
             return;
 
         for (var current = node; current is not null; current = current->NextSiblingNode)
         {
+            if (!visited.Add((nint)current))
+                continue;
+
             if (current->Type == NodeType.Text)
             {
                 var textNode = current->GetAsAtkTextNode();
@@ -313,12 +317,12 @@ public sealed class IdentityProbe : IDisposable
                 if (component is not null && component->UldManager.NodeList is not null)
                 {
                     for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                        CollectNodes(component->UldManager.NodeList[i], depth + 1, nodes);
+                        CollectNodes(component->UldManager.NodeList[i], depth + 1, nodes, visited);
                 }
             }
 
             if (current->ChildNode is not null)
-                CollectNodes(current->ChildNode, depth + 1, nodes);
+                CollectNodes(current->ChildNode, depth + 1, nodes, visited);
         }
     }
 

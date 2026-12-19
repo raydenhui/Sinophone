@@ -46,17 +46,38 @@ internal static class SinophoneLogFile
                 FullMode = BoundedChannelFullMode.DropWrite,
                 SingleReader = true,
                 SingleWriter = false,
+                AllowSynchronousContinuations = true,
             });
             Volatile.Write(ref _channel, channel);
-            _writerTask = Task.Run(async () =>
-            {
-                writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [SYSTEM] {header}");
-                await foreach (var entry in channel.Reader.ReadAllAsync().ConfigureAwait(false))
-                    writer.WriteLine(entry.Format());
-
-                writer.Flush();
-                writer.Dispose();
-            });
+            // Run the single session writer on a dedicated thread so ThreadPool pressure never
+            // delays flushing or leaves the log file handle open across Stop().
+            _writerTask = Task.Factory.StartNew(
+                () =>
+                {
+                    try
+                    {
+                        writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [SYSTEM] {header}");
+                        while (channel.Reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult())
+                        {
+                            while (channel.Reader.TryRead(out var entry))
+                                writer.WriteLine(entry.Format());
+                        }
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            writer.Flush();
+                        }
+                        finally
+                        {
+                            writer.Dispose();
+                        }
+                    }
+                },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
 
             return _path;
         }
@@ -112,7 +133,7 @@ internal static class SinophoneLogFile
         channel.Writer.TryComplete();
         try
         {
-            task?.Wait(TimeSpan.FromSeconds(2));
+            task?.Wait(TimeSpan.FromSeconds(5));
         }
         catch (AggregateException)
         {

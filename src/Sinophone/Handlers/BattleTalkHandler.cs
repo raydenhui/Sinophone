@@ -352,13 +352,11 @@ public sealed class BattleTalkHandler : IDisposable
             return false;
         }
 
-        var rawText = MemoryHelper.ReadStringNullTerminated((nint)text.Value).Trim();
+        var rawText = ReadCStringPlainText(text);
         if (rawText.Length == 0)
             return false;
 
-        var originalName = name.HasValue
-            ? MemoryHelper.ReadStringNullTerminated((nint)name.Value).Trim()
-            : string.Empty;
+        var originalName = ReadCStringPlainText(name);
         var effectiveName = originalName;
 
         var yell = ReadYell(rawText, out var context, out var parameters);
@@ -524,6 +522,26 @@ public sealed class BattleTalkHandler : IDisposable
     }
 
     /// <summary>
+    /// Decodes a null-terminated native SeString pointer into plain lookup text so binary
+    /// <c>NewLine</c>, <c>Hyphen</c>, <c>NonBreakingSpace</c>, and formatting macros never
+    /// corrupt dialogue matching or <see cref="NativePageFallbackText.NeedsFallback"/>.
+    /// </summary>
+    internal static unsafe string ReadCStringPlainText(CStringPointer pointer)
+    {
+        if (!pointer.HasValue)
+            return string.Empty;
+
+        var start = pointer.Value;
+        var length = 0;
+        while (length < 8192 && start[length] != 0)
+            length++;
+
+        return length == 0
+            ? string.Empty
+            : SeStringNodeText.DecodeSeStringPlainText(new ReadOnlySpan<byte>(start, length)).Trim();
+    }
+
+    /// <summary>
     /// The <c>NpcYell</c> row on screen, when the game's rolling yell list still has it. A row is
     /// used only for a yell that shows battle talk.
     /// </summary>
@@ -539,12 +557,13 @@ public sealed class BattleTalkHandler : IDisposable
         if (yells is null)
             return default;
 
-        foreach (var info in yells->YellInfo)
+        for (var i = 0; i < yells->YellInfo.Length; i++)
         {
+            ref var info = ref yells->YellInfo[i];
             if (info.NpcYellRowId == 0 || !ShowsAsBattleTalk(info.OutputType))
                 continue;
 
-            if (!string.Equals(info.Message.ToString().Trim(), englishText, StringComparison.Ordinal))
+            if (!string.Equals(SeStringNodeText.ReadUtf8PlainText(ref info.Message).Trim(), englishText, StringComparison.Ordinal))
                 continue;
 
             var values = info.MessageParams;
@@ -555,7 +574,7 @@ public sealed class BattleTalkHandler : IDisposable
             context = new DialogueContext(new DialogueRowId("NpcYell", info.NpcYellRowId, "Text"));
 
             return new YellMatch(
-                info.Name.ToString().Trim(),
+                SeStringNodeText.ReadUtf8PlainText(ref info.Name).Trim(),
                 (info.Flags & GameNpcYell.NpcYellFlags.HideSpeakerName) != 0);
         }
 

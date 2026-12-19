@@ -35,6 +35,7 @@ public sealed class FailureRecorder : IDisposable
     };
 
     private readonly object _sync = new();
+    private readonly object _flushGate = new();
     private readonly FailureLevel _level;
     private readonly Action<string>? _wroteFile;
     private readonly Action<string>? _warning;
@@ -46,8 +47,9 @@ public sealed class FailureRecorder : IDisposable
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     private readonly Timer _timer;
 
-    private bool _disabled;
-    private bool _disposed;
+    private volatile bool _disabled;
+    private volatile bool _disposed;
+    private int _disposeStarted;
     private bool _warned;
 
     internal FailureRecorder(
@@ -160,73 +162,91 @@ public sealed class FailureRecorder : IDisposable
 
     /// <summary>Writes every case queued since the last flush. Safe to call on any thread.</summary>
     public void Flush()
+        => FlushCore(allowDuringDispose: false);
+
+    private void FlushCore(bool allowDuringDispose)
     {
-        if (_disposed)
+        if (!allowDuringDispose && _disposed)
             return;
 
-        var newCases = new List<FailureCase>();
-        var rewritten = new List<FailureCase>();
-
-        lock (_sync)
+        // Serialize disk writes so periodic timer ticks and Dispose never race on summary.json or index.jsonl.
+        lock (_flushGate)
         {
-            if (_disabled)
+            if (!allowDuringDispose && _disposed)
                 return;
 
-            newCases.AddRange(_pending);
-            _pending.Clear();
+            var newCases = new List<FailureCase>();
+            var rewritten = new List<FailureCase>();
 
-            foreach (var record in newCases)
+            lock (_sync)
             {
-                if (_repeats.TryGetValue(record.SubjectKey, out var count))
-                    record.Repeat = count;
+                if (_disabled)
+                    return;
+
+                newCases.AddRange(_pending);
+                _pending.Clear();
+
+                foreach (var record in newCases)
+                {
+                    if (_repeats.TryGetValue(record.SubjectKey, out var count))
+                        record.Repeat = count;
+                }
+
+                foreach (var record in _dirty)
+                {
+                    if (newCases.Contains(record))
+                        continue;
+
+                    if (_repeats.TryGetValue(record.SubjectKey, out var count))
+                        record.Repeat = count;
+
+                    rewritten.Add(record);
+                }
+
+                _dirty.Clear();
             }
 
-            foreach (var record in _dirty)
+            if (newCases.Count == 0 && rewritten.Count == 0)
+                return;
+
+            try
             {
-                if (newCases.Contains(record))
-                    continue;
+                Directory.CreateDirectory(Path.Combine(SessionDirectory, "cases"));
 
-                if (_repeats.TryGetValue(record.SubjectKey, out var count))
-                    record.Repeat = count;
+                foreach (var record in newCases)
+                    WriteCase(record, appendIndex: true);
 
-                rewritten.Add(record);
+                foreach (var record in rewritten)
+                    WriteCase(record, appendIndex: false);
+
+                WriteSummary();
             }
-
-            _dirty.Clear();
-        }
-
-        if (newCases.Count == 0 && rewritten.Count == 0)
-            return;
-
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(SessionDirectory, "cases"));
-
-            foreach (var record in newCases)
-                WriteCase(record, appendIndex: true);
-
-            foreach (var record in rewritten)
-                WriteCase(record, appendIndex: false);
-
-            WriteSummary();
-        }
-        catch (Exception ex)
-        {
-            Disable($"a file write failed: {ex.Message}");
+            catch (Exception ex)
+            {
+                Disable($"a file write failed: {ex.Message}");
+            }
         }
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
             return;
 
-        Flush();
+        // Stop the periodic timer and wait for any in-flight callback to finish before the final flush.
+        using (var timerStopped = new ManualResetEvent(false))
+        {
+            if (_timer.Dispose(timerStopped))
+                timerStopped.WaitOne(TimeSpan.FromSeconds(5));
+        }
 
-        lock (_sync)
-            _disposed = true;
+        FlushCore(allowDuringDispose: true);
 
-        _timer.Dispose();
+        lock (_flushGate)
+        {
+            lock (_sync)
+                _disposed = true;
+        }
     }
 
     internal static string MakeId(string subjectKey)
@@ -329,19 +349,22 @@ public sealed class FailureRecorder : IDisposable
 
     private void Disable(string reason)
     {
+        var shouldWarn = false;
         lock (_sync)
         {
             if (_disabled)
                 return;
 
             _disabled = true;
+            if (!_warned && !_disposed)
+            {
+                _warned = true;
+                shouldWarn = true;
+            }
         }
 
-        if (_warned)
-            return;
-
-        _warned = true;
-        _warning?.Invoke($"Failure recording is off: {reason}.");
+        if (shouldWarn)
+            _warning?.Invoke($"Failure recording is off: {reason}.");
     }
 
     private sealed record FailureIndexEntry(

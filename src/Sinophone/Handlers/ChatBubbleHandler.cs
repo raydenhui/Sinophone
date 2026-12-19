@@ -172,9 +172,9 @@ public sealed class ChatBubbleHandler : IDisposable
             return;
         }
 
-        // The balloon start copies the string into the character's own Utf8String, so the
-        // buffer only has to live for the call.
-        var bytes = Encoding.UTF8.GetBytes(chinese);
+        // The balloon start copies the C-string into the character's own Utf8String, so the
+        // buffer must be null-terminated and only needs to stay pinned for the call.
+        var bytes = EncodeOpenBalloonUtf8(chinese);
         fixed (byte* pointer = bytes)
         {
             hook.Original(balloon, new CStringPointer(pointer), playTime, softOpen, openDelay,
@@ -183,6 +183,10 @@ public sealed class ChatBubbleHandler : IDisposable
 
         _log.Debug("Chat bubbles: translated a yell before layout ({Length} chars).", chinese.Length);
     }
+
+    /// <summary>Encodes translated yell text as null-terminated UTF-8 for native <c>OpenBalloon</c>.</summary>
+    internal static byte[] EncodeOpenBalloonUtf8(string text)
+        => DrawNodeSwapper.ToNullTerminatedUtf8(text);
 
     /// <summary>
     /// Looks the yell up by its game row before its text, then by its English text. Returns
@@ -197,7 +201,7 @@ public sealed class ChatBubbleHandler : IDisposable
         if (store is null || !text.HasValue)
             return null;
 
-        var english = MemoryHelper.ReadStringNullTerminated((nint)text.Value).Trim();
+        var english = BattleTalkHandler.ReadCStringPlainText(text);
         if (english.Length == 0)
             return null;
 
@@ -235,12 +239,13 @@ public sealed class ChatBubbleHandler : IDisposable
         if (yells is null)
             return default;
 
-        foreach (var info in yells->YellInfo)
+        for (var i = 0; i < yells->YellInfo.Length; i++)
         {
+            ref var info = ref yells->YellInfo[i];
             if (info.NpcYellRowId == 0 || !ShowsAsBubble(info.OutputType))
                 continue;
 
-            if (!string.Equals(info.Message.ToString().Trim(), englishText, StringComparison.Ordinal))
+            if (!string.Equals(SeStringNodeText.ReadUtf8PlainText(ref info.Message).Trim(), englishText, StringComparison.Ordinal))
                 continue;
 
             var values = info.MessageParams;

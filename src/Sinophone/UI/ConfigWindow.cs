@@ -9,7 +9,7 @@ namespace Sinophone.UI;
 /// Settings window for Sinophone. Every change is applied and persisted immediately.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-public sealed partial class ConfigWindow : Window
+public sealed partial class ConfigWindow : Window, IDisposable
 {
     private static Vector4 SectionColor => UiTheme.SectionColor;
     private static Vector4 ErrorColor => UiTheme.ErrorColor;
@@ -54,7 +54,9 @@ public sealed partial class ConfigWindow : Window
     private readonly FileDialogManager _fileDialog = new();
     private readonly ComponentGroupUiState _groupUiState = new();
     private readonly Func<TranslationSurface, DisplayMode> _effectiveUiMode;
+    private readonly CancellationTokenSource _disposeCts = new();
     private ConfigSection _selectedSection = ConfigSection.General;
+    private bool _disposed;
 
     private InterfaceStrings Text => _text.Strings;
 #if SINOPHONE_TESTING
@@ -151,7 +153,28 @@ public sealed partial class ConfigWindow : Window
     }
 
     internal void OnBulkSettingsChanged()
-        => _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
+    {
+        _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
+        _fontPacks = null;
+        _dataVersionCacheValid = false;
+    }
+
+    public override void OnOpen()
+    {
+        _fontPacks = null;
+        _dataVersionCacheValid = false;
+        base.OnOpen();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        _disposeCts.Cancel();
+        _disposeCts.Dispose();
+    }
 
     public override void Draw()
     {
@@ -487,7 +510,8 @@ public sealed partial class ConfigWindow : Window
                 _nativeFontPreview.Show();
             ImGui.EndDisabled();
 
-            if (_fontReplacement.HasPendingSelection)
+            var hasPendingFont = _fontReplacement.HasPendingSelection;
+            if (hasPendingFont)
             {
                 ImGui.SameLine();
                 var fontReloadBusy = _fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts;
@@ -497,7 +521,7 @@ public sealed partial class ConfigWindow : Window
                 ImGui.EndDisabled();
             }
 
-            if (_fontReplacement.HasPendingSelection)
+            if (hasPendingFont)
             {
                 ImGui.Spacing();
                 DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.FontPendingApplyHint);
@@ -600,29 +624,46 @@ public sealed partial class ConfigWindow : Window
     }
 
     private List<FontPackInfo>? _fontPacks;
+    private int _fontPacksVersion = -1;
     private Task<FontPackImport>? _importTask;
     private Task<FontPackImport>? _downloadTask;
     private float _downloadProgress;
     private string? _downloadError;
 
+    private bool _dataVersionCacheValid;
+    private (ChineseVariant Variant, string PrimaryVersion, string FallbackVersion, bool IsBusy, string Status) _dataVersionCacheKey;
+    private string _cachedCnVersion = string.Empty;
+    private string _cachedTcVersion = string.Empty;
+
     private void StartFontDownload()
     {
-        if (_downloadTask is not null)
+        if (_disposed || _downloadTask is not null)
             return;
 
         _downloadError = null;
         _downloadProgress = 0;
+        var token = _disposeCts.Token;
         _downloadTask = Task.Run(() => FontPackDownload.DownloadAndImportAsync(
             _fontReplacement.Packs,
-            progress => _downloadProgress = progress));
+            progress => _downloadProgress = progress,
+            token), token);
     }
 
     private void ConsumeFontDownload()
     {
-        if (_downloadTask is not { IsCompleted: true } task)
+        if (_disposed || _downloadTask is not { IsCompleted: true } task)
             return;
 
         _downloadTask = null;
+        if (task.IsCanceled)
+            return;
+
+        if (task.IsFaulted)
+        {
+            _downloadError = task.Exception?.GetBaseException().Message ?? "Font pack download failed.";
+            return;
+        }
+
         var result = task.Result;
         _fontPacks = null;
 
@@ -650,13 +691,21 @@ public sealed partial class ConfigWindow : Window
         }
     }
 
-    private void EnsureFontPackList() => _fontPacks ??= _fontReplacement.ListVisiblePacks().ToList();
+    private void EnsureFontPackList()
+    {
+        var version = _fontReplacement.PackListVersion;
+        if (_fontPacks is not null && _fontPacksVersion == version)
+            return;
+
+        _fontPacks = _fontReplacement.ListVisiblePacks().ToList();
+        _fontPacksVersion = version;
+    }
 
     private void ChooseFontPack()
     {
         _fileDialog.OpenFileDialog(Text.AddFontPack, ".ttmp2", (ok, path) =>
         {
-            if (!ok || string.IsNullOrWhiteSpace(path) || _importTask is not null)
+            if (_disposed || !ok || string.IsNullOrWhiteSpace(path) || _importTask is not null)
                 return;
 
             // Unpacking a pack is about half a gigabyte of disk work. Keep it off the draw
@@ -667,10 +716,13 @@ public sealed partial class ConfigWindow : Window
 
     private void ConsumeImport()
     {
-        if (_importTask is not { IsCompleted: true } task)
+        if (_disposed || _importTask is not { IsCompleted: true } task)
             return;
 
         _importTask = null;
+        if (task.IsCanceled || task.IsFaulted)
+            return;
+
         var result = task.Result;
         _fontPacks = null;
         EnsureFontPackList();
@@ -720,8 +772,7 @@ public sealed partial class ConfigWindow : Window
                 v => _configuration.DownloadBothVariants = v);
             HelpMarker(text.DataDownloadBothHint);
 
-            var cnVersion = raw.VersionFor(ChineseVariant.Simplified);
-            var tcVersion = raw.VersionFor(ChineseVariant.Traditional);
+            var (cnVersion, tcVersion) = GetCachedDataVersions(raw);
             if (cnVersion.Length > 0)
                 ImGui.TextDisabled($"CN: {cnVersion}");
             if (tcVersion.Length > 0)
@@ -747,7 +798,10 @@ public sealed partial class ConfigWindow : Window
                 {
                     ImGui.SameLine();
                     if (ImGui.Button(text.NativeRawClear))
+                    {
                         raw.Clear();
+                        _dataVersionCacheValid = false;
+                    }
                 }
             }
 
@@ -763,6 +817,20 @@ public sealed partial class ConfigWindow : Window
 
         ImGui.Spacing();
         DrawGamePagesDataSection();
+    }
+
+    private (string CnVersion, string TcVersion) GetCachedDataVersions(NativeRawDataStore raw)
+    {
+        var key = (_configuration.Variant, raw.Version, raw.FallbackVersion, raw.IsBusy, raw.Status);
+        if (!_dataVersionCacheValid || key != _dataVersionCacheKey)
+        {
+            _cachedCnVersion = raw.VersionFor(ChineseVariant.Simplified);
+            _cachedTcVersion = raw.VersionFor(ChineseVariant.Traditional);
+            _dataVersionCacheKey = key;
+            _dataVersionCacheValid = true;
+        }
+
+        return (_cachedCnVersion, _cachedTcVersion);
     }
 
     /// <summary>

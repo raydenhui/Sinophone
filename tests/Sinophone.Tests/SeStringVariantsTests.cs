@@ -128,4 +128,42 @@ public class SeStringVariantsTests
 
         Assert.Equal(new[] { "One", "Two", "Three" }, variants);
     }
+
+    [Fact]
+    public void Extract_HandlesIfPcGenderBranchesAndRubyBaseText()
+    {
+        var genderBody = new List<byte>();
+        AppendStringExpression(genderBody, "Lady");
+        AppendStringExpression(genderBody, "Lord");
+        var genderBytes = new List<byte>
+        {
+            0x02,
+            (byte)MacroCode.IfPcGender,
+            (byte)(genderBody.Count + 1),
+        };
+        genderBytes.AddRange(genderBody);
+        genderBytes.Add(0x03);
+        genderBytes.AddRange(Encoding.UTF8.GetBytes(", hello."));
+
+        Assert.Equal(
+            new[] { "Lady, hello.", "Lord, hello." },
+            SeStringVariants.Extract(new ReadOnlySeString(genderBytes.ToArray())));
+
+        var rubyBody = new List<byte>();
+        AppendStringExpression(rubyBody, "Hydaelyn");
+        AppendStringExpression(rubyBody, "ハイデリン");
+        var rubyBytes = new List<byte>
+        {
+            0x02,
+            (byte)MacroCode.Ruby,
+            (byte)(rubyBody.Count + 1),
+        };
+        rubyBytes.AddRange(rubyBody);
+        rubyBytes.Add(0x03);
+        rubyBytes.AddRange(Encoding.UTF8.GetBytes(" awaits."));
+
+        Assert.Equal(
+            new[] { "Hydaelyn awaits." },
+            SeStringVariants.Extract(new ReadOnlySeString(rubyBytes.ToArray())));
+    }
 }

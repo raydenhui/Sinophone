@@ -50,4 +50,25 @@ public class PlayerConditionEvaluatorTests
     {
         Assert.Null(PlayerConditionEvaluator.Evaluate("Weather(1)", false, 0, 0));
     }
+
+    [Theory]
+    [InlineData("Equal(PlayerParameter(4),0)", true, false)]
+    [InlineData("Equal(PlayerParameter(4),0)", false, true)]
+    [InlineData("Equal(0,PlayerParameter(4))", true, false)]
+    [InlineData("Equal(0,PlayerParameter(4))", false, true)]
+    [InlineData("NotEqual(PlayerParameter(4),1)", true, false)]
+    [InlineData("NotEqual(PlayerParameter(4),1)", false, true)]
+    [InlineData("NotEqual(1,PlayerParameter(4))", true, false)]
+    [InlineData("NotEqual(1,PlayerParameter(4))", false, true)]
+    [InlineData("Equal(PlayerParameter(4),1)", true, true)]
+    [InlineData("Equal(PlayerParameter(4),1)", false, false)]
+    [InlineData("NotEqual(PlayerParameter(4),0)", true, true)]
+    [InlineData("NotEqual(PlayerParameter(4),0)", false, false)]
+    public void Evaluate_HandlesNegatedAndInvertedPlayerGenderComparisons(
+        string condition,
+        bool isFemale,
+        bool expected)
+    {
+        Assert.Equal(expected, PlayerConditionEvaluator.Evaluate(condition, isFemale, 0, 0));
+    }
 }

@@ -46,11 +46,13 @@ public sealed class FontManager : IDisposable
     private IFontHandle? _handle;
     private string? _activePath;
     private float _activeSize;
-    private bool _buildFailed;
-    private bool _disposed;
+    private volatile bool _buildFailed;
+    private volatile bool _disposed;
 
     private IFontHandle? _uiHandle;
     private IFontHandle? _cjkUiHandle;
+    private string? _uiPath;
+    private string? _cjkUiPath;
     private InterfaceLanguage? _uiLanguage;
     private bool _uiResolved;
     private bool _cjkUiResolved;
@@ -161,6 +163,18 @@ public sealed class FontManager : IDisposable
     }
 
     /// <summary>
+    /// True when a UI font handle needs to be cleared or rebuilt because the resolved path changed.
+    /// Prevents rebuilding CJK UI atlases on overlay font-size drags or invalid custom-path keystrokes.
+    /// </summary>
+    internal static bool ShouldReplaceUiFont(bool hasHandle, string? activePath, string? resolvedPath)
+    {
+        if (string.IsNullOrEmpty(resolvedPath))
+            return hasHandle || !string.IsNullOrEmpty(activePath);
+
+        return !hasHandle || !string.Equals(activePath, resolvedPath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Keeps the settings-window font in step with its language. Call it while drawing the
     /// window: the language can change in Dalamud's settings without any event reaching us.
     /// </summary>
@@ -180,11 +194,17 @@ public sealed class FontManager : IDisposable
             ? ResolveFontPath(_configuration, language == InterfaceLanguage.TraditionalChinese, out _)
             : null;
 
+        if (!ShouldReplaceUiFont(_uiHandle is not null, _uiPath, path))
+            return;
+
         _uiHandle?.Dispose();
         _uiHandle = null;
+        _uiPath = null;
 
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
             return;
+
+        _uiPath = path;
 
         _uiHandle = _atlas.NewDelegateFontHandle(e => e.OnPreBuild(toolkit =>
         {
@@ -215,11 +235,17 @@ public sealed class FontManager : IDisposable
             _configuration.Variant == ChineseVariant.Traditional,
             out _);
 
+        if (!ShouldReplaceUiFont(_cjkUiHandle is not null, _cjkUiPath, path))
+            return;
+
         _cjkUiHandle?.Dispose();
         _cjkUiHandle = null;
+        _cjkUiPath = null;
 
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
             return;
+
+        _cjkUiPath = path;
 
         _cjkUiHandle = _atlas.NewDelegateFontHandle(e => e.OnPreBuild(toolkit =>
         {
@@ -241,9 +267,14 @@ public sealed class FontManager : IDisposable
 
     private async Task BuildAsync(IFontHandle handle)
     {
+        if (_disposed)
+            return;
+
         try
         {
             await _atlas.BuildFontsAsync().ConfigureAwait(false);
+            if (_disposed)
+                return;
 
             if (handle.LoadException is { } loadException)
                 _log.Error(loadException, "Failed to build the CJK font atlas.");
@@ -252,6 +283,9 @@ public sealed class FontManager : IDisposable
         }
         catch (Exception ex)
         {
+            if (_disposed)
+                return;
+
             // Do not hold the store back forever if the build never finishes.
             _buildFailed = true;
             _log.Error(ex, "Failed to build the CJK font atlas.");
@@ -308,8 +342,10 @@ public sealed class FontManager : IDisposable
         _handle = null;
         _uiHandle?.Dispose();
         _uiHandle = null;
+        _uiPath = null;
         _cjkUiHandle?.Dispose();
         _cjkUiHandle = null;
+        _cjkUiPath = null;
         _atlas.Dispose();
     }
 }

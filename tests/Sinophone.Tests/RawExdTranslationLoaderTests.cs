@@ -106,8 +106,49 @@ public class RawExdTranslationLoaderTests
         Assert.Equal("調查了操作台。", sys.Text);
 
         Assert.True(artifact.Scripts.TryGetValue("TEXT_Q_001_NPC_50", out var npc));
+        Assert.Equal(5u, npc.RowId);
         Assert.Equal("Welcome back!", npc.English);
         Assert.Equal("歡迎回來，<Highlight>ObjectParameter(1)</Highlight>！", npc.Text);
+    }
+
+    [Fact]
+    public void BuildArtifact_StoresLiveClientRowIdAndDoesNotMisPairShiftedRowIdFallback()
+    {
+        var exh = NativeTestData.BuildExh(8, [0, 4], [(5, 2)], 1);
+        var exd = NativeTestData.BuildExd(
+        [
+            (5u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_KEPT", "Live kept line"), 0),
+            (6u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_NEW", "Brand new line"), 0),
+        ]);
+
+        // Trailing CN/TC has a deleted key at row 5 and TEXT_Q_KEPT shifted to row 6.
+        var localizedRows = new Dictionary<uint, byte[][]>
+        {
+            [5] = [Utf8("TEXT_Q_DELETED"), Utf8("已刪除的舊台詞")],
+            [6] = [Utf8("TEXT_Q_KEPT"), Utf8("保留的台詞")],
+        };
+
+        var artifact = RawExdTranslationLoader.BuildArtifact(
+            ["quest/000/Shifted_00001"],
+            sheet => sheet == "quest/000/Shifted_00001" ? localizedRows : null,
+            path => path switch
+            {
+                "exd/quest/000/Shifted_00001.exh" => exh,
+                "exd/quest/000/Shifted_00001_5_en.exd" => exd,
+                _ => null,
+            },
+            "en",
+            "TC",
+            "2026.11.05");
+
+        // TEXT_Q_KEPT pairs by key and stores the live client row id (5), not the localized row id (6).
+        Assert.True(artifact.Scripts.TryGetValue("TEXT_Q_KEPT", out var kept));
+        Assert.Equal(5u, kept.RowId);
+        Assert.Equal("Live kept line", kept.English);
+        Assert.Equal("保留的台詞", kept.Text);
+
+        // TEXT_Q_DELETED must NOT fall back to live row 5 because live row 5's key belongs to TEXT_Q_KEPT.
+        Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_DELETED"));
     }
 
     [Fact]

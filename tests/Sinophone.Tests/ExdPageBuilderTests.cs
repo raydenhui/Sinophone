@@ -963,4 +963,76 @@ public class ExdPageBuilderTests
         Assert.Equal((ushort)3, slotRow20.SubRowCount);
         Assert.Equal(subRowPayload, slotRow20.Payload);
     }
+
+    [Fact]
+    public void FillEmptyCells_MarksChangedWhenOnlySubRowCountDiffers()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, Offsets, [(10, 2)], 1));
+        var rawSubRowPayload = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+        var liveSubRowPayload = new byte[] { 0xAA, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 };
+
+        // Same row count, no empty cells, no added/dropped rows — only row 11 has mismatched SubRowCount.
+        var raw = NativeTestData.BuildExd(
+        [
+            (10u, 1, NativeTestData.BuildPayload(12, Offsets, "名稱", "文字"), 0),
+            (11u, 2, rawSubRowPayload, 0),
+        ]);
+        var live = NativeTestData.BuildExd(
+        [
+            (10u, 1, NativeTestData.BuildPayload(12, Offsets, "Name", "Text"), 0),
+            (11u, 3, liveSubRowPayload, 0),
+        ]);
+
+        var result = ExdPageBuilder.FillEmptyCells(raw, live, schema, new ExhPage(10, 2));
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(0, result.PatchedCells);
+        Assert.Equal(0, result.AddedRows);
+        var row11 = ExdFile.Parse(result.Data).Rows.Single(r => r.Key == 11);
+        Assert.Equal((ushort)3, row11.SubRowCount);
+        Assert.Equal(liveSubRowPayload, row11.Payload);
+    }
+
+    [Fact]
+    public void PatchFromRawStrings_KeepsMacroOnlyChineseCellAndConvertsEmbeddedBranches()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(12, Offsets, [(10, 1)], 1));
+        var macroCell = NativeTestData.MacroBytes("<if(gnum4,简体小姐,简体先生)>");
+        var raw = new Dictionary<uint, Dictionary<int, byte[]>>
+        {
+            [10] = new()
+            {
+                [0] = macroCell,
+                [1] = System.Text.Encoding.UTF8.GetBytes("普通文本"),
+            },
+        };
+
+        var result = ExdPageBuilder.PatchFromRawStrings(
+            OriginalPage(),
+            schema,
+            raw,
+            null,
+            convertOutput: static s => s.Replace("简体", "繁體"));
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal(2, result.PatchedCells);
+
+        var patchedCell = ReadCellBytes(result.Data, 10, 12, 0);
+        Assert.True(NativeSeString.TryValidate(patchedCell, out _));
+        var decoded = Sinophone.Data.SeStringTextConverter.ToStoreText(patchedCell);
+        Assert.Contains("繁體小姐", decoded);
+        Assert.Contains("繁體先生", decoded);
+        Assert.DoesNotContain("简体", decoded);
+    }
+
+    private static byte[] ReadCellBytes(byte[] pageBytes, uint key, int fixedSize, int offset)
+    {
+        var row = ExdFile.Parse(pageBytes).Rows.Single(r => r.Key == key);
+        var relative = (int)BinaryPrimitives.ReadUInt32BigEndian(row.Payload.AsSpan(offset, 4));
+        var start = fixedSize + relative;
+        var end = Array.IndexOf(row.Payload, (byte)0, start);
+        return row.Payload[start..end];
+    }
 }

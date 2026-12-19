@@ -1911,6 +1911,143 @@ public class TranslationStoreTests
     }
 
     // =========================================================================
+    // Audit Regression Tests (Fixes #2, #3, #14, #15)
+    // =========================================================================
+
+    [Fact]
+    public void TryGetDialogue_ScriptTemplate_ResolvesConditionalsPlayerNameAndDisplayConverter()
+    {
+        var scripts = new Dictionary<string, ScriptEntry>(StringComparer.Ordinal)
+        {
+            ["TEXT_TMPL_001"] = new()
+            {
+                English = "Greetings, Adventurer of the guild.",
+                Template = $"Greetings, {ScriptTextTemplate.Wildcard} of the guild.",
+                Text = "<If(PlayerParameter(4))>大姐<Else/>小哥</If>，欢迎<Highlight>ObjectParameter(1)</Highlight>！",
+            },
+        };
+
+        var store = BuildStore(
+            [],
+            BuildArtifact("TC", scripts),
+            displayResolver: static s =>
+            {
+                var cleaned = MacroNormalizer.CleanForDisplay(
+                    s,
+                    cond => PlayerConditionEvaluator.Evaluate(cond, isFemale: true, 0, 0),
+                    playerName: "Alice");
+                return cleaned.Replace("欢", "歡");
+            },
+            playerName: static () => "Alice");
+
+        Assert.True(store.TryGetDialogue("Greetings, Alice of the guild.", out var chinese));
+        Assert.Equal("大姐，歡迎Alice！", chinese);
+    }
+
+    [Fact]
+    public void Index_IndexesNameSheetsBeforeDialogue_AndResolvesTownAndWeatherPlaceNameMacros()
+    {
+        // Dialogue descriptor appears BEFORE PlaceName descriptor to ensure two-pass indexing populates names first.
+        var talk = TalkSheet(
+            (1, "Welcome to Limsa."),
+            (2, "Rain in Gridania."));
+        var placeNames = new FakeSheetDescriptor(
+            "PlaceName",
+            "Name",
+            true,
+            new Dictionary<uint, string[]>
+            {
+                [42] = ["Limsa Lominsa"],
+                [99] = ["Gridania"],
+            });
+
+        var primary = BuildArtifact(
+            "TC",
+            (SheetName, FieldName, 1, "歡迎來到<Sheet(Town,42,0)/>。"),
+            (SheetName, FieldName, 2, "<Sheet(WeatherPlaceName,99,0)/>正在下雨。"),
+            ("PlaceName", "Name", 42, "利姆薩"));
+        var fallback = BuildArtifact(
+            "CN",
+            ("PlaceName", "Name", 99, "格里達尼亞"));
+
+        var store = BuildStore([talk, placeNames], primary, fallback);
+
+        Assert.True(store.TryGetDialogue("Welcome to Limsa.", out var townLine));
+        Assert.Equal("歡迎來到利姆薩。", townLine);
+
+        Assert.True(store.TryGetDialogue("Rain in Gridania.", out var weatherLine));
+        Assert.Equal("格里達尼亞正在下雨。", weatherLine);
+    }
+
+    [Fact]
+    public void Index_PreservesSameDisplayDuplicateSpeakerTokens_BeforeAmbiguityPromotion()
+    {
+        var scripts = ScriptsWithKeys(
+            ("TEXT_VOICEMAN_06005_001_THANCRED", "Hold!", "住手！"),
+            ("TEXT_VOICEMAN_06006_001_YSHTOLA", "Hold!", "住手！"),
+            ("TEXT_VOICEMAN_06007_001_URIANGER", "Hold!", "且慢！"));
+
+        var store = BuildStore([], BuildArtifact("TC", scripts));
+
+        Assert.False(store.TryGetDialogue("Hold!", out _));
+        Assert.True(store.TryGetDialogue("Hold!", default, "Y'shtola", out var yshtola));
+        Assert.Equal("住手！", yshtola);
+        Assert.True(store.TryGetDialogue("Hold!", default, "Thancred", out var thancred));
+        Assert.Equal("住手！", thancred);
+        Assert.True(store.TryGetDialogue("Hold!", default, "Urianger", out var urianger));
+        Assert.Equal("且慢！", urianger);
+    }
+
+    [Fact]
+    public void Index_RecordsSceneConflictsForEnglishVariantsBranchKeys()
+    {
+        var scripts = new Dictionary<string, ScriptEntry>(StringComparer.Ordinal)
+        {
+            ["TEXT_VOICEMAN_06005_001"] = new()
+            {
+                English = "Hello, sir.",
+                EnglishVariants = ["Hello, sir.", "Hello, madam."],
+                Text = "你好。",
+            },
+            ["TEXT_VOICEMAN_07012_001"] = new()
+            {
+                English = "Goodbye, sir.",
+                EnglishVariants = ["Goodbye, sir.", "Hello, madam."],
+                Text = "再見。",
+            },
+        };
+
+        var store = BuildStore([], BuildArtifact("TC", scripts));
+
+        Assert.True(store.TryGetCutsceneId("Hello, sir.", out var scene1));
+        Assert.Equal(6005u, scene1);
+        Assert.True(store.TryGetCutsceneId("Goodbye, sir.", out var scene2));
+        Assert.Equal(7012u, scene2);
+        // The shared branch variant appears in two different scenes and must not return a single scene id.
+        Assert.False(store.TryGetCutsceneId("Hello, madam.", out _));
+    }
+
+    [Fact]
+    public void Index_ConvertsScriptSpeakerAliasesThroughIndexResolver()
+    {
+        var scripts = ScriptsWithKeys(
+            ("TEXT_RADIO_001", "(-Radio-)Hello.", "(-广播-)你好。"));
+
+        var store = BuildStore(
+            [],
+            BuildArtifact("CN", scripts),
+            variant: ChineseVariant.Simplified,
+            indexResolver: static s => s.Replace("广", "廣"));
+
+        Assert.True(store.TryGetName("Radio", out var globalAlias));
+        Assert.Equal("廣播", globalAlias);
+
+        Assert.True(store.TryGetLineSpeakerAlias("Hello.", out var englishAlias, out var lineAlias));
+        Assert.Equal("Radio", englishAlias);
+        Assert.Equal("廣播", lineAlias);
+    }
+
+    // =========================================================================
     // Helpers
     // =========================================================================
 
