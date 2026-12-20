@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Sinophone.Display;
 using Sinophone.NativeUi;
@@ -8,13 +10,26 @@ namespace Sinophone.Handlers;
 /// Pure gating, bilingual formatting, affix-preservation, and dynamic description matching rules
 /// for compatible-native <c>Duties</c> and <c>DutyDescriptions</c> rendering.
 /// </summary>
-internal static class DutyTextPolicy
+internal static partial class DutyTextPolicy
 {
     public const string ContentsFinderAddon = "ContentsFinder";
+    public const string RaidFinderAddon = "RaidFinder";
+    public const string JournalDetailAddon = "JournalDetail";
     public const string ContentsFinderConfirmAddon = "ContentsFinderConfirm";
     public const string ContentsInfoAddon = "ContentsInfo";
     public const string LookingForGroupAddon = "LookingForGroup";
     public const string LookingForGroupDetailAddon = "LookingForGroupDetail";
+
+    /// <summary>
+    /// Internal placeholder standing in for CN <c>ContentRoulette</c> <c>&lt;SetResetTime&gt;&lt;If(...)&gt;</c>
+    /// daily reset-hour macros until substituted from the live English reset time.
+    /// </summary>
+    internal const string ResetHourPlaceholder = "{SINOPHONE_RESET_HOUR}";
+
+    [GeneratedRegex(
+        @"resets at\s+(?:(?<h12>1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?<meridiem>[ap])\.m\.|(?<h24>[01]?\d|2[0-3]):[0-5]\d)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ResetTimeRegex();
 
     public static bool IsDutyNameInGameText(Configuration configuration)
         => configuration.Enabled
@@ -43,7 +58,7 @@ internal static class DutyTextPolicy
     public static bool IsAddonEnabled(Configuration configuration, string addonName)
         => addonName switch
         {
-            ContentsFinderAddon or ContentsInfoAddon => IsAnyDutyInGameText(configuration),
+            ContentsFinderAddon or JournalDetailAddon or ContentsInfoAddon => IsAnyDutyInGameText(configuration),
             ContentsFinderConfirmAddon or LookingForGroupAddon or LookingForGroupDetailAddon => IsDutyNameInGameText(configuration),
             _ => false,
         };
@@ -97,9 +112,9 @@ internal static class DutyTextPolicy
     }
 
     /// <summary>
-    /// Checks whether a visible <c>ContentsFinder</c> text node holds the currently selected
-    /// duty's description reported by <c>AgentContentsFinder.InterfaceSub.Description</c>,
-    /// avoiding hardcoded ULD node IDs.
+    /// Checks whether a visible Duty Finder / <c>JournalDetail</c> text node holds the currently
+    /// selected duty's description reported by <c>AgentContentsFinder.InterfaceSub.Description</c>
+    /// or <c>AgentRaidFinder.InterfaceSub.Description</c>, avoiding hardcoded ULD node IDs.
     /// </summary>
     public static bool MatchesSelectedDescription(string? nodeText, string? agentDescription)
     {
@@ -113,6 +128,117 @@ internal static class DutyTextPolicy
 
         return WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(nodeText, normalizedNode, out var softHyphenNode)
                && string.Equals(softHyphenNode, normalizedAgent, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Normalizes a duty or roulette description for EXD lookup matching by collapsing wraps and
+    /// stripping runtime-evaluated daily reset times (<c>resets at 11 p.m.</c> -&gt; <c>resets at</c>)
+    /// so live <c>ContentRoulette</c> nodes match macro-stripped EXD rows.
+    /// </summary>
+    public static string NormalizeDescriptionForMatch(string? text)
+    {
+        var normalized = DutyLookup.NormalizeKey(text);
+        if (normalized.Length == 0)
+            return string.Empty;
+
+        if (normalized.Contains("resets at", StringComparison.OrdinalIgnoreCase))
+            normalized = ResetTimeRegex().Replace(normalized, "resets at");
+
+        return normalized;
+    }
+
+    /// <summary>
+    /// Checks whether a live description node matches an EXD description, tolerating both
+    /// soft-hyphen wraps and runtime-evaluated <c>ContentRoulette</c> daily reset times.
+    /// </summary>
+    public static bool MatchesExpectedDescription(string? nodeText, string? expectedExdDescription)
+    {
+        var normalizedExpected = NormalizeDescriptionForMatch(expectedExdDescription);
+        if (normalizedExpected.Length == 0)
+            return false;
+
+        var normalizedNode = NormalizeDescriptionForMatch(nodeText);
+        if (normalizedNode.Length == 0)
+            return false;
+
+        if (string.Equals(normalizedNode, normalizedExpected, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(nodeText, DutyLookup.NormalizeKey(nodeText), out var softNode))
+        {
+            var normalizedSoft = softNode.Contains("resets at", StringComparison.OrdinalIgnoreCase)
+                ? ResetTimeRegex().Replace(softNode, "resets at")
+                : softNode;
+            return string.Equals(normalizedSoft, normalizedExpected, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Extracts the 24-hour daily reset hour (0..23) from a live English <c>ContentRoulette</c>
+    /// description such as <c>Reward eligibility resets at 11 p.m. (Earth time) each day.</c>.
+    /// </summary>
+    public static bool TryExtractResetHour24(string? englishText, out int hour24)
+    {
+        hour24 = 0;
+        if (string.IsNullOrWhiteSpace(englishText))
+            return false;
+
+        var normalized = DutyLookup.NormalizeKey(englishText);
+        var match = ResetTimeRegex().Match(normalized);
+        if (!match.Success)
+            return false;
+
+        var h12Group = match.Groups["h12"];
+        if (h12Group.Success
+            && int.TryParse(h12Group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var h12))
+        {
+            var isPm = match.Groups["meridiem"].ValueSpan[0] is 'p' or 'P';
+            hour24 = isPm
+                ? (h12 == 12 ? 12 : h12 + 12)
+                : (h12 == 12 ? 0 : h12);
+            return true;
+        }
+
+        var h24Group = match.Groups["h24"];
+        if (h24Group.Success
+            && int.TryParse(h24Group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var h24))
+        {
+            hour24 = h24;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Substitutes <see cref="ResetHourPlaceholder"/> in CN <c>ContentRoulette</c> descriptions
+    /// using the 24-hour reset time read from the live English description (or local equivalent of
+    /// FFXIV's 15:00 UTC daily reset when unavailable) so the placeholder never leaks to the UI.
+    /// </summary>
+    public static string ApplyRouletteResetHour(
+        string chineseDesc,
+        string? liveEnglishDesc,
+        int? fallbackHour24 = null)
+    {
+        if (string.IsNullOrEmpty(chineseDesc)
+            || !chineseDesc.Contains(ResetHourPlaceholder, StringComparison.Ordinal))
+        {
+            return chineseDesc;
+        }
+
+        int hour24;
+        if (!TryExtractResetHour24(liveEnglishDesc, out hour24))
+        {
+            hour24 = fallbackHour24
+                     ?? new DateTimeOffset(DateTime.UtcNow.Date.AddHours(15), TimeSpan.Zero).ToLocalTime().Hour;
+        }
+
+        return chineseDesc.Replace(
+            ResetHourPlaceholder,
+            hour24.ToString(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
     }
 
     /// <summary>

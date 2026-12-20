@@ -1,6 +1,9 @@
 using System.Text;
 using Lumina.Excel.Sheets;
+using Lumina.Text.Payloads;
+using Lumina.Text.ReadOnly;
 using Sinophone.Data;
+using Sinophone.Handlers;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -19,6 +22,7 @@ namespace Sinophone.NativeUi;
 public sealed class DutyLookup
 {
     private static readonly IReadOnlyDictionary<uint, string> EmptyUintMap = new Dictionary<uint, string>();
+    private static readonly IReadOnlyDictionary<uint, string[]> EmptyUintArrayMap = new Dictionary<uint, string[]>();
     private static readonly IReadOnlyDictionary<string, string> EmptyStringMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private static readonly IReadOnlyDictionary<string, uint> EmptyStringUintMap = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
 
@@ -28,7 +32,7 @@ public sealed class DutyLookup
         EmptyStringMap,
         EmptyStringUintMap,
         EmptyUintMap,
-        EmptyUintMap,
+        EmptyUintArrayMap,
         EmptyStringMap,
         EmptyUintMap,
         EmptyUintMap,
@@ -47,7 +51,7 @@ public sealed class DutyLookup
     private readonly IReadOnlyDictionary<string, string> _dutyNameByEnglish;
     private readonly IReadOnlyDictionary<string, uint> _dutyIdByEnglish;
     private readonly IReadOnlyDictionary<uint, string> _dutyDescById;
-    private readonly IReadOnlyDictionary<uint, string> _dutyEnglishDescById;
+    private readonly IReadOnlyDictionary<uint, string[]> _dutyEnglishDescsById;
     private readonly IReadOnlyDictionary<string, string> _dutyDescByEnglish;
 
     private readonly IReadOnlyDictionary<uint, string> _rouletteNameById;
@@ -69,7 +73,7 @@ public sealed class DutyLookup
         IReadOnlyDictionary<string, string> dutyNameByEnglish,
         IReadOnlyDictionary<string, uint> dutyIdByEnglish,
         IReadOnlyDictionary<uint, string> dutyDescById,
-        IReadOnlyDictionary<uint, string> dutyEnglishDescById,
+        IReadOnlyDictionary<uint, string[]> dutyEnglishDescsById,
         IReadOnlyDictionary<string, string> dutyDescByEnglish,
         IReadOnlyDictionary<uint, string> rouletteNameById,
         IReadOnlyDictionary<uint, string> rouletteEnglishNameById,
@@ -88,7 +92,7 @@ public sealed class DutyLookup
         _dutyNameByEnglish = dutyNameByEnglish;
         _dutyIdByEnglish = dutyIdByEnglish;
         _dutyDescById = dutyDescById;
-        _dutyEnglishDescById = dutyEnglishDescById;
+        _dutyEnglishDescsById = dutyEnglishDescsById;
         _dutyDescByEnglish = dutyDescByEnglish;
         _rouletteNameById = rouletteNameById;
         _rouletteEnglishNameById = rouletteEnglishNameById;
@@ -169,13 +173,38 @@ public sealed class DutyLookup
 
     public bool TryGetEnglishDutyDescription(uint conditionId, out string englishDesc)
     {
-        if (conditionId != 0 && _dutyEnglishDescById.TryGetValue(conditionId, out var desc))
+        if (conditionId != 0
+            && _dutyEnglishDescsById.TryGetValue(conditionId, out var variants)
+            && variants.Length > 0)
         {
-            englishDesc = desc;
+            englishDesc = variants[0];
             return true;
         }
 
         englishDesc = string.Empty;
+        return false;
+    }
+
+    /// <summary>
+    /// True when <paramref name="conditionId"/> has no recorded English description or when
+    /// <paramref name="nodeText"/> matches any expanded English branch (e.g. gender <c>&lt;If&gt;</c>
+    /// branches on rows 243 and 658) for <paramref name="conditionId"/>.
+    /// </summary>
+    public bool MatchesEnglishDutyDescriptionOrUnknown(uint conditionId, string? nodeText)
+    {
+        if (conditionId == 0
+            || !_dutyEnglishDescsById.TryGetValue(conditionId, out var variants)
+            || variants.Length == 0)
+        {
+            return true;
+        }
+
+        foreach (var variant in variants)
+        {
+            if (DutyTextPolicy.MatchesSelectedDescription(nodeText, variant))
+                return true;
+        }
+
         return false;
     }
 
@@ -252,7 +281,46 @@ public sealed class DutyLookup
     }
 
     public bool TryResolveRouletteDescriptionByEnglish(string? englishDesc, out string chineseDesc)
-        => TryGetByNormalizedKey(_rouletteDescByEnglish, englishDesc, out chineseDesc, out _);
+    {
+        var normalized = DutyTextPolicy.NormalizeDescriptionForMatch(englishDesc);
+        if (normalized.Length == 0)
+        {
+            chineseDesc = string.Empty;
+            return false;
+        }
+
+        if (_rouletteDescByEnglish.TryGetValue(normalized, out var found))
+        {
+            chineseDesc = DutyTextPolicy.ApplyRouletteResetHour(found, englishDesc);
+            return true;
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishDesc, NormalizeKey(englishDesc), out var softKey))
+        {
+            var normalizedSoft = DutyTextPolicy.NormalizeDescriptionForMatch(softKey);
+            if (_rouletteDescByEnglish.TryGetValue(normalizedSoft, out found))
+            {
+                chineseDesc = DutyTextPolicy.ApplyRouletteResetHour(found, englishDesc);
+                return true;
+            }
+        }
+
+        chineseDesc = string.Empty;
+        return false;
+    }
+
+    /// <summary>
+    /// True when <paramref name="rouletteId"/> has no recorded English description or when
+    /// <paramref name="nodeText"/> matches its normalized EXD description (ignoring runtime-evaluated
+    /// daily reset times).
+    /// </summary>
+    public bool MatchesEnglishRouletteDescriptionOrUnknown(uint rouletteId, string? nodeText)
+    {
+        if (rouletteId == 0 || !_rouletteEnglishDescById.TryGetValue(rouletteId, out var expectedEn))
+            return true;
+
+        return DutyTextPolicy.MatchesExpectedDescription(nodeText, expectedEn);
+    }
 
     public bool TryResolveContentsNoteNameByEnglish(string? englishName, out string chineseName)
         => TryGetByNormalizedKey(_contentsNoteNameByEnglish, englishName, out chineseName, out _);
@@ -383,9 +451,13 @@ public sealed class DutyLookup
         {
             foreach (var row in transientSheet)
             {
-                var desc = row.Description.ExtractText();
-                if (!string.IsNullOrWhiteSpace(desc))
-                    conditionDescs.Add((row.RowId, desc));
+                // Expand <If(gnum4,her,his)> branches (rows 243 & 658) so both live gender forms match.
+                var variants = SeStringVariants.Extract(row.Description);
+                foreach (var variant in variants)
+                {
+                    if (!string.IsNullOrWhiteSpace(variant))
+                        conditionDescs.Add((row.RowId, variant));
+                }
             }
         }
 
@@ -479,6 +551,28 @@ public sealed class DutyLookup
             return clean;
         }
 
+        string? ResolveRouletteDescText(string sheet, uint rowId, int colIndex)
+        {
+            if (!NativeSurfaceLookup.TryReadRawCellBytes(
+                    primaryRawSheets,
+                    fallbackRawSheets,
+                    sheet,
+                    rowId,
+                    colIndex,
+                    fallbackConversion,
+                    conversion,
+                    out var converted))
+            {
+                return null;
+            }
+
+            var clean = ExtractCleanRouletteDescription(converted);
+            if (IsReservedOrEmpty(clean) || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(clean)))
+                return null;
+
+            return clean;
+        }
+
         // ContentFinderCondition: EXH string slots 1 = Name, 2 = NameShort (slot 0 is ShortCode).
         var dutyNameById = new Dictionary<uint, string>();
         var dutyShortNameById = new Dictionary<uint, string>();
@@ -556,7 +650,7 @@ public sealed class DutyLookup
 
         // ContentFinderConditionTransient: EXH string slot 0 = Description.
         var dutyDescById = new Dictionary<uint, string>();
-        var dutyEnglishDescById = new Dictionary<uint, string>();
+        var dutyEnglishDescListsById = new Dictionary<uint, List<string>>();
         var dutyDescByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         void IndexRawConditionDescs(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
@@ -589,11 +683,23 @@ public sealed class DutyLookup
                 if (key.Length == 0)
                     continue;
 
-                dutyEnglishDescById.TryAdd(id, key);
+                if (!dutyEnglishDescListsById.TryGetValue(id, out var variants))
+                {
+                    variants = [];
+                    dutyEnglishDescListsById[id] = variants;
+                }
+
+                if (!variants.Contains(key, StringComparer.OrdinalIgnoreCase))
+                    variants.Add(key);
+
                 if (dutyDescById.TryGetValue(id, out var cnDesc))
                     dutyDescByEnglish.TryAdd(key, cnDesc);
             }
         }
+
+        var dutyEnglishDescsById = new Dictionary<uint, string[]>(dutyEnglishDescListsById.Count);
+        foreach (var (id, list) in dutyEnglishDescListsById)
+            dutyEnglishDescsById[id] = list.ToArray();
 
         // ContentRoulette: EXH string slots 0 = Name, 1 = Category, 2 = Unknown0, 3 = Description, 4 = DutyType.
         var rouletteNameById = new Dictionary<uint, string>();
@@ -624,7 +730,7 @@ public sealed class DutyLookup
 
                 if (!rouletteDescById.ContainsKey(rowId))
                 {
-                    var cnDesc = ResolveCellText("ContentRoulette", rowId, 3);
+                    var cnDesc = ResolveRouletteDescText("ContentRoulette", rowId, 3);
                     if (cnDesc is not null)
                         rouletteDescById[rowId] = cnDesc;
                 }
@@ -671,7 +777,7 @@ public sealed class DutyLookup
 
                 if (!string.IsNullOrWhiteSpace(enDesc))
                 {
-                    var descKey = NormalizeKey(enDesc);
+                    var descKey = DutyTextPolicy.NormalizeDescriptionForMatch(enDesc);
                     if (descKey.Length > 0)
                     {
                         rouletteEnglishDescById.TryAdd(id, descKey);
@@ -749,7 +855,7 @@ public sealed class DutyLookup
             dutyNameByEnglish,
             dutyIdByEnglish,
             dutyDescById,
-            dutyEnglishDescById,
+            dutyEnglishDescsById,
             dutyDescByEnglish,
             rouletteNameById,
             rouletteEnglishNameById,
@@ -786,6 +892,90 @@ public sealed class DutyLookup
     {
         var storeText = SeStringTextConverter.ToStoreText(seStringBytes);
         var clean = MacroNormalizer.CleanForDisplay(storeText).Trim();
+        return clean.Contains('\u00A0') ? clean.Replace('\u00A0', ' ') : clean;
+    }
+
+    /// <summary>
+    /// Converts raw <c>ContentRoulette</c> description bytes to clean text while preserving CN
+    /// <c>&lt;SetResetTime&gt;&lt;If(t_hour,...)&gt;</c> macros as <see cref="DutyTextPolicy.ResetHourPlaceholder"/>
+    /// instead of stripping or hardcoding them to hour 1.
+    /// </summary>
+    internal static string ExtractCleanRouletteDescription(ReadOnlySpan<byte> seStringBytes)
+    {
+        if (!seStringBytes.Contains((byte)0x02))
+            return ExtractCleanText(seStringBytes);
+
+        var span = new ReadOnlySeStringSpan(seStringBytes);
+        var hasSetResetTime = false;
+        foreach (var payload in span)
+        {
+            if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.SetResetTime)
+            {
+                hasSetResetTime = true;
+                break;
+            }
+        }
+
+        if (!hasSetResetTime)
+            return ExtractCleanText(seStringBytes);
+
+        var builder = new StringBuilder(seStringBytes.Length);
+        var pendingResetTime = false;
+        foreach (var payload in span)
+        {
+            if (payload.Type == ReadOnlySePayloadType.Text)
+            {
+                if (pendingResetTime)
+                {
+                    builder.Append(DutyTextPolicy.ResetHourPlaceholder);
+                    pendingResetTime = false;
+                }
+
+                builder.Append(Encoding.UTF8.GetString(payload.Body));
+                continue;
+            }
+
+            if (payload.Type != ReadOnlySePayloadType.Macro)
+                continue;
+
+            if (payload.MacroCode == MacroCode.SetResetTime)
+            {
+                pendingResetTime = true;
+                continue;
+            }
+
+            if (pendingResetTime && payload.MacroCode is MacroCode.If or MacroCode.Switch)
+            {
+                builder.Append(DutyTextPolicy.ResetHourPlaceholder);
+                pendingResetTime = false;
+                continue;
+            }
+
+            switch (payload.MacroCode)
+            {
+                case MacroCode.NewLine:
+                    builder.Append('\n');
+                    break;
+                case MacroCode.Hyphen:
+                    builder.Append('-');
+                    break;
+                case MacroCode.NonBreakingSpace:
+                    builder.Append(' ');
+                    break;
+                case MacroCode.Ruby:
+                    if (payload.TryGetExpression(out var baseText, out _)
+                        && baseText.TryGetString(out var baseSpan))
+                    {
+                        builder.Append(SeStringTextConverter.ToStoreText(baseSpan.Data));
+                    }
+                    break;
+            }
+        }
+
+        if (pendingResetTime)
+            builder.Append(DutyTextPolicy.ResetHourPlaceholder);
+
+        var clean = MacroNormalizer.CleanForDisplay(builder.ToString()).Trim();
         return clean.Contains('\u00A0') ? clean.Replace('\u00A0', ' ') : clean;
     }
 
