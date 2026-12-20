@@ -1,5 +1,8 @@
 using System.Text;
+using Lumina.Text;
+using Lumina.Text.Payloads;
 using Sinophone.Data;
+using Sinophone.Handlers;
 using Sinophone.Native;
 using Sinophone.NativeUi;
 
@@ -383,5 +386,142 @@ public class DutyLookupTests
         Assert.Equal("高難度討伐", catName);
         Assert.True(lookup.TryResolveDeepDungeonNameByEnglish("Heaven-\ron-High", out var ddName));
         Assert.Equal("天之御柱", ddName);
+    }
+
+    [Theory]
+    [InlineData("Reward eligibility resets at 11 p.m. (Earth time) each day.", true, 23)]
+    [InlineData("Reward eligibility resets at 12 a.m. (Earth time) each day.", true, 0)]
+    [InlineData("Reward eligibility resets at 12 p.m. (Earth time) each day.", true, 12)]
+    [InlineData("Reward eligibility resets at 3 a.m. (Earth time) each day.", true, 3)]
+    [InlineData("Reward eligibility resets at 11:00 p.m. (Earth time) each day.", true, 23)]
+    [InlineData("Reward eligibility resets at 15:00 (Earth time) each day.", true, 15)]
+    [InlineData("Reward eligibility resets at  (Earth time) each day.", false, 0)]
+    public void TryExtractResetHour24_ParsesLiveRouletteResetTimes(string text, bool expectedMatch, int expectedHour)
+    {
+        Assert.Equal(expectedMatch, DutyTextPolicy.TryExtractResetHour24(text, out var hour));
+        if (expectedMatch)
+            Assert.Equal(expectedHour, hour);
+    }
+
+    [Fact]
+    public void ContentRoulette_MacroResetTime_MatchesLiveEvaluatedTextAndSubstitutesCnResetHour()
+    {
+        var rouletteExh = NativeTestData.BuildExh(20, [0, 4, 8, 12, 16], [(0, 100)], 1);
+
+        // Build real CN ContentRoulette binary SeString with <SetResetTime(0)><If(...)> + <NewLine>.
+        var cnDescBytes = new SeStringBuilder()
+            .Append("随机参加当前可以参加的迷宫。")
+            .BeginMacro(MacroCode.NewLine).EndMacro()
+            .Append("※奖励获取权会在每日")
+            .BeginMacro(MacroCode.SetResetTime).AppendUIntExpression(0).EndMacro()
+            .BeginMacro(MacroCode.If).AppendUIntExpression(1).AppendStringExpression("1").AppendStringExpression("0").EndMacro()
+            .Append("点刷新。")
+            .GetViewAsSpan()
+            .ToArray();
+
+        // Build row payload manually so binary SeString bytes are preserved verbatim in slot 3.
+        var s0 = Encoding.UTF8.GetBytes("随机任务：练级迷宫");
+        var s1 = Encoding.UTF8.GetBytes("练级迷宫");
+        var s2 = Array.Empty<byte>();
+        var s3 = cnDescBytes;
+        var s4 = Encoding.UTF8.GetBytes("任务类型：迷宫");
+        var offsets = new uint[5];
+        var cursor = 0u;
+        byte[][] cols = [s0, s1, s2, s3, s4];
+        for (var i = 0; i < cols.Length; i++)
+        {
+            offsets[i] = cursor;
+            cursor += (uint)cols[i].Length + 1;
+        }
+        var payload = new byte[20 + (int)cursor];
+        for (var i = 0; i < offsets.Length; i++)
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(i * 4, 4), offsets[i]);
+        var writePos = 20;
+        foreach (var col in cols)
+        {
+            Buffer.BlockCopy(col, 0, payload, writePos, col.Length);
+            writePos += col.Length + 1;
+        }
+
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/ContentRoulette.exh"] = rouletteExh,
+            ["exd/ContentRoulette_0_chs.exd"] = NativeTestData.BuildExd([(1u, payload, 0)]),
+        };
+
+        using var cnSource = new NativeRawPageSource(p => files.GetValueOrDefault(p), "chs");
+        var rawSheets = NativeSurfaceLookup.ReadRawActionSheets(cnSource);
+
+        // English EXD ExtractText() strips <SetResetTime><If> leaving double space after "resets at".
+        const string exdEnglish = "A dungeon will be selected at random.\n※Reward eligibility resets at  (Earth time) each day.";
+        const string liveEnglishUtcPlus8 = "A dungeon will be selected at random.\r\n※Reward eligibility resets at 11 p.m. (Earth time) each day.";
+        const string liveEnglishUtc = "A dungeon will be selected at random.\n※Reward eligibility resets at 3 p.m. (Earth time) each day.";
+
+        var lookup = DutyLookup.Build(
+            ChineseVariant.Simplified,
+            ChineseConversion.None,
+            primaryRawSheets: rawSheets,
+            englishRoulettes: [(1u, "Duty Roulette: Leveling", "Leveling", exdEnglish, "Dungeons")]);
+
+        // Stored ID template preserves placeholder instead of corrupting to "每日1点" or "每日点".
+        Assert.True(lookup.TryResolveRouletteDescriptionById(1u, out var templateDesc));
+        Assert.Contains(DutyTextPolicy.ResetHourPlaceholder, templateDesc, StringComparison.Ordinal);
+        Assert.Equal("随机参加当前可以参加的迷宫。\n※奖励获取权会在每日23点刷新。", DutyTextPolicy.ApplyRouletteResetHour(templateDesc, liveEnglishUtcPlus8));
+        Assert.Equal("随机参加当前可以参加的迷宫。\n※奖励获取权会在每日15点刷新。", DutyTextPolicy.ApplyRouletteResetHour(templateDesc, liveEnglishUtc));
+        Assert.Equal("随机参加当前可以参加的迷宫。\n※奖励获取权会在每日7点刷新。", DutyTextPolicy.ApplyRouletteResetHour(templateDesc, "No time here", fallbackHour24: 7));
+
+        // MatchesEnglishRouletteDescriptionOrUnknown accepts live evaluated reset time and rejects unrelated text.
+        Assert.True(lookup.MatchesEnglishRouletteDescriptionOrUnknown(1u, liveEnglishUtcPlus8));
+        Assert.True(lookup.MatchesEnglishRouletteDescriptionOrUnknown(1u, liveEnglishUtc));
+        Assert.False(lookup.MatchesEnglishRouletteDescriptionOrUnknown(1u, "A completely different duty description."));
+
+        // English text lookup matches live evaluated text and substitutes the reset hour cleanly.
+        Assert.True(lookup.TryResolveRouletteDescriptionByEnglish(liveEnglishUtcPlus8, out var resolvedCn));
+        Assert.Equal("随机参加当前可以参加的迷宫。\n※奖励获取权会在每日23点刷新。", resolvedCn);
+
+        // OpenCC S->T fallback conversion keeps placeholder intact and converts surrounding text cleanly.
+        var tcFallbackLookup = DutyLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: null,
+            fallbackRawSheets: rawSheets,
+            englishRoulettes: [(1u, "Duty Roulette: Leveling", "Leveling", exdEnglish, "Dungeons")]);
+        Assert.True(tcFallbackLookup.TryResolveRouletteDescriptionByEnglish(liveEnglishUtcPlus8, out var resolvedTc));
+        Assert.Contains("每日23點刷新", resolvedTc, StringComparison.Ordinal);
+        Assert.DoesNotContain(DutyTextPolicy.ResetHourPlaceholder, resolvedTc, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ContentFinderConditionTransient_ExpandedGenderBranches_MatchBothHerAndHis()
+    {
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 1000)], 1);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/ContentFinderConditionTransient.exh"] = singleColExh,
+            ["exd/ContentFinderConditionTransient_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (243u, NativeTestData.BuildPayload(4, [0], "沒有任何一位冒險者能夠單憑一己之力擊敗蠻神。"), 0),
+            ]),
+        };
+
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var lookup = DutyLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source),
+            englishConditionDescs:
+            [
+                (243u, "No single warrior could ever hope to slay a primal on her own."),
+                (243u, "No single warrior could ever hope to slay a primal on his own."),
+            ]);
+
+        Assert.True(lookup.MatchesEnglishDutyDescriptionOrUnknown(243u, "No single warrior could ever hope to slay a primal on her own."));
+        Assert.True(lookup.MatchesEnglishDutyDescriptionOrUnknown(243u, "No single warrior could ever hope to slay a primal on his own."));
+        Assert.False(lookup.MatchesEnglishDutyDescriptionOrUnknown(243u, "A completely different duty description."));
+
+        Assert.True(lookup.TryResolveDutyDescriptionByEnglish("No single warrior could ever hope to slay a primal on her own.", out var herCn));
+        Assert.True(lookup.TryResolveDutyDescriptionByEnglish("No single warrior could ever hope to slay a primal on his own.", out var hisCn));
+        Assert.Equal("沒有任何一位冒險者能夠單憑一己之力擊敗蠻神。", herCn);
+        Assert.Equal("沒有任何一位冒險者能夠單憑一己之力擊敗蠻神。", hisCn);
     }
 }

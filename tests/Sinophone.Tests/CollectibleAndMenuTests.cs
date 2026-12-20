@@ -308,7 +308,9 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         primaryFiles["exd/ConfigKey.exh"] = twoColExh;
         primaryFiles["exd/ConfigKey_0_tc.exd"] = NativeTestData.BuildExd(
         [
-            (10u, NativeTestData.BuildPayload(8, [0, 4], "顯示設定", "畫面解析度"), 0),
+            // Real ConfigKey.exh layout: slot 0 = internal ASCII Label, slot 1 = display Text.
+            (10u, NativeTestData.BuildPayload(8, [0, 4], "MOVE_FORE", "顯示設定"), 0),
+            (11u, NativeTestData.BuildPayload(8, [0, 4], "SCREEN_RES", "畫面解析度"), 0),
         ]);
         primaryFiles["exd/ClassJob.exh"] = fourColExh;
         primaryFiles["exd/ClassJob_0_tc.exd"] = NativeTestData.BuildExd(
@@ -355,7 +357,7 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             ],
             englishMainCommands: [(1u, "Character")],
             englishMainCommandCategories: [(1u, "System")],
-            englishConfigKeys: [(10u, "Display Settings", "Screen Resolution")],
+            englishConfigKeys: [(10u, "Display Settings"), (11u, "Screen Resolution")],
             englishClassJobs: [(19u, "paladin", "paladin")],
             englishBaseParams: [(1u, "Strength"), (27u, "Critical Hit")],
             englishBeastTribes: [(1u, "Amalj'aa", "Amalj'aa", "Trusted")]);
@@ -376,7 +378,7 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         Assert.Equal(2, lookup.AddonLabelCount);
 
         // BaseParam, ClassJob (case-insensitive for capitalized UI display, skipping 3-letter Abbreviation),
-        // MainCommand, MainCommandCategory, ConfigKey (Text & Label), BeastTribe.
+        // MainCommand, MainCommandCategory, ConfigKey (slot 1 Text only, never slot 0 ASCII Label), BeastTribe.
         Assert.True(lookup.TryResolveMenuLabel("Strength", out var strCn));
         Assert.Equal("力量", strCn);
         Assert.True(lookup.TryResolveMenuLabel("Critical Hit", out var critCn));
@@ -392,6 +394,8 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         Assert.Equal("顯示設定", dispCn);
         Assert.True(lookup.TryResolveMenuLabel("Screen Resolution", out var resCn));
         Assert.Equal("畫面解析度", resCn);
+        Assert.False(lookup.TryResolveMenuLabel("MOVE_FORE", out _));
+        Assert.False(lookup.TryResolveMenuLabel("SCREEN_RES", out _));
         Assert.True(lookup.TryResolveMenuLabel("Amalj'aa", out var tribeCn));
         Assert.Equal("蜥蜴人族", tribeCn);
         Assert.True(lookup.TryResolveMenuLabel("Trusted", out var relCn));
@@ -403,7 +407,7 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             ChineseConversion.TraditionalToSimplified,
             primaryRaw,
             fallbackRaw,
-            englishConfigKeys: [(10u, "Display Settings", "Screen Resolution")]);
+            englishConfigKeys: [(10u, "Display Settings")]);
         Assert.True(simplified.TryResolveMenuLabel("Display Settings", out var simpDisp));
         Assert.Equal("显示设定", simpDisp);
     }
@@ -822,7 +826,8 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             },
             ["ConfigKey"] = new()
             {
-                [1u] = [Encoding.UTF8.GetBytes("超長系統設定選項標題範例測試文字"), Encoding.UTF8.GetBytes("自動調整寬度標題")],
+                [1u] = [Encoding.UTF8.GetBytes("LONG_CFG_LABEL"), Encoding.UTF8.GetBytes("超長系統設定選項標題範例測試文字")],
+                [2u] = [Encoding.UTF8.GetBytes("AUTO_HEADER"), Encoding.UTF8.GetBytes("自動調整寬度標題")],
             },
         };
         var collectibles = CollectibleLookup.Build(
@@ -846,7 +851,7 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             ChineseVariant.Traditional,
             ChineseConversion.None,
             raw,
-            englishConfigKeys: [(1u, "Long Config Label", "Auto Header")]);
+            englishConfigKeys: [(1u, "Long Config Label"), (2u, "Auto Header")]);
         var surfaceLookup = NativeSurfaceLookup.Build(
             ChineseVariant.Traditional,
             ChineseConversion.None,
@@ -1058,7 +1063,11 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         {
             ["Companion"] = new() { [305u] = [cnMinionHyphen, []] },
             ["CompanionTransient"] = new() { [305u] = [cnDescMultiLine, [], [], [], []] },
-            ["ConfigKey"] = new() { [10u] = [cnConfigHyphen, Encoding.UTF8.GetBytes("畫面解析度")] },
+            ["ConfigKey"] = new()
+            {
+                [10u] = [Encoding.UTF8.GetBytes("AUTO_TARGET_MODE"), cnConfigHyphen],
+                [11u] = [Encoding.UTF8.GetBytes("SCREEN_RES"), Encoding.UTF8.GetBytes("畫面解析度")],
+            },
         };
 
         // English rows simulate Lumina ExtractText() emitting '\u00A0' for NonBreakingSpace.
@@ -1072,7 +1081,7 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             ChineseVariant.Traditional,
             ChineseConversion.None,
             raw,
-            englishConfigKeys: [(10u, "Auto-target\u00A0Mode", "Screen\u00A0Resolution")]);
+            englishConfigKeys: [(10u, "Auto-target\u00A0Mode"), (11u, "Screen\u00A0Resolution")]);
         var surfaceLookup = NativeSurfaceLookup.Build(
             ChineseVariant.Traditional,
             ChineseConversion.None,
@@ -1313,7 +1322,8 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             ["OrnamentTransient"] = new() { [30u] = [Encoding.UTF8.GetBytes("撐起一把精緻的手工陽傘。")] },
             ["ConfigKey"] = new()
             {
-                [1u] = [Encoding.UTF8.GetBytes("非戰鬥時自動收起武器"), Encoding.UTF8.GetBytes("即時反射品質")],
+                [1u] = [Encoding.UTF8.GetBytes("AUTO_SHEATHE"), Encoding.UTF8.GetBytes("非戰鬥時自動收起武器")],
+                [2u] = [Encoding.UTF8.GetBytes("REALTIME_REFL"), Encoding.UTF8.GetBytes("即時反射品質")],
             },
             ["Addon"] = new()
             {
@@ -1427,7 +1437,7 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             ChineseConversion.None,
             raw,
             englishAddons: [(2u, "Anti-aliasing and Screen Resolution Settings", false)],
-            englishConfigKeys: [(1u, "Auto-sheathe weapon when not in battle", "Real-time Reflections")]);
+            englishConfigKeys: [(1u, "Auto-sheathe weapon when not in battle"), (2u, "Real-time Reflections")]);
 
         Assert.True(menus.TryResolveMenuLabel("Auto-\rsheathe weapon when not in battle", out var cfg1));
         Assert.Equal("非戰鬥時自動收起武器", cfg1);
@@ -1558,7 +1568,11 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             ["Race"] = new() { [1u] = [Encoding.UTF8.GetBytes("人族"), Encoding.UTF8.GetBytes("人族")] },
             ["BaseParam"] = new() { [27u] = [Encoding.UTF8.GetBytes("暴擊"), []] },
             ["ClassJob"] = new() { [19u] = [Encoding.UTF8.GetBytes("騎士"), Encoding.UTF8.GetBytes("PLD"), Encoding.UTF8.GetBytes("騎士"), []] },
-            ["ConfigKey"] = new() { [10u] = [Encoding.UTF8.GetBytes("顯示設定"), Encoding.UTF8.GetBytes("畫面解析度")] },
+            ["ConfigKey"] = new()
+            {
+                [10u] = [Encoding.UTF8.GetBytes("MOVE_FORE"), Encoding.UTF8.GetBytes("顯示設定")],
+                [11u] = [Encoding.UTF8.GetBytes("SCREEN_RES"), Encoding.UTF8.GetBytes("畫面解析度")],
+            },
             ["Addon"] = new() { [100u] = [Encoding.UTF8.GetBytes("角色屬性")] },
         };
 
@@ -1579,7 +1593,7 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             ChineseConversion.None,
             raw,
             englishAddons: [(100u, "Attributes", false)],
-            englishConfigKeys: [(10u, "Display Settings", "Screen Resolution")],
+            englishConfigKeys: [(10u, "Display Settings"), (11u, "Screen Resolution")],
             englishClassJobs: [(19u, "paladin", "paladin")],
             englishBaseParams: [(27u, "Critical Hit")]);
 

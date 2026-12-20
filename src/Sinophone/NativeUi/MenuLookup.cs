@@ -206,7 +206,7 @@ public sealed class MenuLookup
 
         var mainCommands = ReadSingleCol<MainCommand>(dataManager, static r => r.Name.ExtractText());
         var mainCommandCategories = ReadSingleCol<MainCommandCategory>(dataManager, static r => r.Name.ExtractText());
-        var configKeys = ReadTwoCol<ConfigKey>(dataManager, static r => (r.Text.ExtractText(), r.Label.ExtractText()));
+        var configKeys = ReadSingleCol<ConfigKey>(dataManager, static r => r.Text.ExtractText());
         var classJobs = ReadTwoCol<ClassJob>(dataManager, static r => (r.Name.ExtractText(), r.NameFemale.ExtractText()));
         var baseParams = ReadSingleCol<BaseParam>(dataManager, static r => r.Name.ExtractText());
         var beastTribes = ReadThreeCol<BeastTribe>(
@@ -235,7 +235,7 @@ public sealed class MenuLookup
         IReadOnlyList<(uint Id, string Text, bool HasRuntimeMacro)>? englishAddons = null,
         IReadOnlyList<(uint Id, string Name)>? englishMainCommands = null,
         IReadOnlyList<(uint Id, string Name)>? englishMainCommandCategories = null,
-        IReadOnlyList<(uint Id, string Text, string Label)>? englishConfigKeys = null,
+        IReadOnlyList<(uint Id, string Text)>? englishConfigKeys = null,
         IReadOnlyList<(uint Id, string Name, string NameFemale)>? englishClassJobs = null,
         IReadOnlyList<(uint Id, string Name)>? englishBaseParams = null,
         IReadOnlyList<(uint Id, string Name, string Plural, string NameRelation)>? englishBeastTribes = null)
@@ -369,18 +369,16 @@ public sealed class MenuLookup
             }
         }
 
-        // 5. ConfigKey (slot 0 = Text, slot 1 = Label)
+        // 5. ConfigKey (slot 0 = internal ASCII Label [protected, skipped], slot 1 = display Text)
         if (englishConfigKeys is not null)
         {
-            foreach (var (id, enText, enLabel) in englishConfigKeys)
+            foreach (var (id, enText) in englishConfigKeys)
             {
                 if (id == 0)
                     continue;
 
-                var cnText = ResolveStaticCellText("ConfigKey", id, 0, rejectRuntimeMacros: true);
-                var cnLabel = ResolveStaticCellText("ConfigKey", id, 1, rejectRuntimeMacros: true);
+                var cnText = ResolveStaticCellText("ConfigKey", id, 1, rejectRuntimeMacros: true);
                 TryAddExact("ConfigKey", enText, cnText);
-                TryAddExact("ConfigKey", enLabel, cnLabel);
             }
         }
 

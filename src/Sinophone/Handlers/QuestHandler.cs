@@ -112,7 +112,9 @@ public sealed unsafe class QuestHandler : IDisposable
 
             foreach (var addonName in AddonNames)
             {
-                var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+                var liveAddon = string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal)
+                    ? JournalDetailHost.FindOwnedJournalDetail(_gameGui, dutyOwned: false)
+                    : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
                 _swapper.ClearAddon(addonName, liveAddon);
 
                 // Never run TranslateAddon synchronously inside UiBuilder.Draw / OnTick; mark
@@ -149,6 +151,7 @@ public sealed unsafe class QuestHandler : IDisposable
     {
         var addonName = args.AddonName;
         var liveAddon = args.GetAddonPointer<AtkUnitBase>();
+        var isJournalDetail = string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal);
 
         if (eventType == AddonEvent.PostDraw)
         {
@@ -164,6 +167,10 @@ public sealed unsafe class QuestHandler : IDisposable
 
         if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
         {
+            // Never clear Quest's JournalDetail swaps when a Duty-hosted JournalDetail hides.
+            if (isJournalDetail && liveAddon is not null && !_swapper.IsBoundTo(addonName, liveAddon))
+                return;
+
             _swapper.ClearAddon(addonName, liveAddon);
             ResetAddonTracking(addonName);
             return;
@@ -171,8 +178,18 @@ public sealed unsafe class QuestHandler : IDisposable
 
         if (eventType == AddonEvent.PreFinalize)
         {
+            if (isJournalDetail && liveAddon is not null && !_swapper.IsBoundTo(addonName, liveAddon))
+                return;
+
             _swapper.DropAddon(addonName);
             ResetAddonTracking(addonName);
+            return;
+        }
+
+        if (isJournalDetail
+            && liveAddon is not null
+            && JournalDetailHost.IsDutyOwned(JournalDetailHost.ResolveOwner(liveAddon, _gameGui)))
+        {
             return;
         }
 
@@ -181,12 +198,32 @@ public sealed unsafe class QuestHandler : IDisposable
 
     private void HandlePreDraw(string addonName, AtkUnitBase* liveAddon)
     {
+        var isJournalDetail = string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal);
         if (liveAddon is null)
-            liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+        {
+            liveAddon = isJournalDetail
+                ? JournalDetailHost.FindOwnedJournalDetail(_gameGui, dutyOwned: false)
+                : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+        }
+
+        // Duty Finder and Raid Finder also embed JournalDetail via AtkAddonControl. Yield
+        // immediately so DutyHandler owns those instances without QuestHandler clobbering them.
+        if (isJournalDetail
+            && liveAddon is not null
+            && JournalDetailHost.IsDutyOwned(JournalDetailHost.ResolveOwner(liveAddon, _gameGui)))
+        {
+            if (_swapper.IsBoundTo(addonName, liveAddon))
+            {
+                _swapper.ClearAddon(addonName, liveAddon);
+                ResetAddonTracking(addonName);
+            }
+
+            return;
+        }
 
         if (!QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
         {
-            if (_swapper.HasEntries(addonName))
+            if (_swapper.HasEntries(addonName) && (!isJournalDetail || liveAddon is null || _swapper.IsBoundTo(addonName, liveAddon)))
                 _swapper.ClearAddon(addonName, liveAddon);
             ResetAddonTracking(addonName);
             return;

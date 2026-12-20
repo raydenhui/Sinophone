@@ -2110,4 +2110,42 @@ public sealed class QuestHandlerAsyncTests
             Assert.DoesNotContain('\r', QuestHandlerTests.ReadNodeText(tTitle));
         }
     }
+
+    [Fact]
+    public void JournalDetailHost_SimultaneousJournalAndContentsFinderWithCollidingTitle_RoutesEachOwnerCleanly()
+    {
+        using var harness = new QuestHandlerTests();
+
+        unsafe
+        {
+            var cf = harness.Alloc<AddonContentsFinder>();
+            cf->AtkUnitBase.Id = 201;
+            cf->AtkUnitBase.IsVisible = true;
+
+            var journal = harness.Alloc<AtkUnitBase>();
+            journal->Id = 202;
+            journal->IsVisible = true;
+
+            // Both JournalDetail instances show the colliding title "Syrcus Tower" (which exists
+            // as both a Quest and a ContentFinderCondition).
+            var jdDuty = harness.Alloc<AddonJournalDetail>();
+            jdDuty->AtkUnitBase.HostId = 201;
+            jdDuty->DutyNameTextNode = harness.AllocTextNode("Syrcus Tower", width: 340, height: 50, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+
+            var jdQuest = harness.Alloc<AddonJournalDetail>();
+            jdQuest->AtkUnitBase.HostId = 202;
+            jdQuest->DutyNameTextNode = harness.AllocTextNode("Syrcus Tower", width: 340, height: 50, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+
+            Assert.True(JournalDetailHost.IsDutyOwned(
+                JournalDetailHost.ResolveOwnerCore(&jdDuty->AtkUnitBase, &cf->AtkUnitBase, null, journal, null)));
+            Assert.False(JournalDetailHost.IsDutyOwned(
+                JournalDetailHost.ResolveOwnerCore(&jdQuest->AtkUnitBase, &cf->AtkUnitBase, null, journal, null)));
+
+            // QuestHandler's swapper bound to jdQuest must not consider itself bound to jdDuty.
+            var questSwapper = harness.CreateSwapper();
+            questSwapper.BindAddon(QuestTextPolicy.JournalDetailAddon, &jdQuest->AtkUnitBase);
+            Assert.True(questSwapper.IsBoundTo(QuestTextPolicy.JournalDetailAddon, &jdQuest->AtkUnitBase));
+            Assert.False(questSwapper.IsBoundTo(QuestTextPolicy.JournalDetailAddon, &jdDuty->AtkUnitBase));
+        }
+    }
 }
