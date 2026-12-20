@@ -26,6 +26,7 @@ public sealed unsafe class DutyHandler : IDisposable
     private static readonly string[] AddonNames =
     [
         DutyTextPolicy.ContentsFinderAddon,
+        DutyTextPolicy.JournalDetailAddon,
         DutyTextPolicy.ContentsFinderConfirmAddon,
         DutyTextPolicy.ContentsInfoAddon,
         DutyTextPolicy.LookingForGroupAddon,
@@ -48,6 +49,9 @@ public sealed unsafe class DutyHandler : IDisposable
     private ulong _lastContentsFinderSignature;
     private ulong _contentsFinderFingerprint;
     private long _lastContentsFinderFingerprintTickMs;
+    private ulong _lastJournalDetailSignature;
+    private ulong _journalDetailFingerprint;
+    private long _lastJournalDetailFingerprintTickMs;
     private ulong _contentsInfoFingerprint;
     private long _lastContentsInfoFingerprintTickMs;
     private ulong _lastLfgSignature;
@@ -92,7 +96,12 @@ public sealed unsafe class DutyHandler : IDisposable
         HookGuard.Run(_log, "Duty native refresh", () =>
         {
             ResetAllTracking();
-            RefreshCore(_swapper, _configuration, name => (nint)_gameGui.GetAddonByName<AtkUnitBase>(name, 1));
+            RefreshCore(
+                _swapper,
+                _configuration,
+                name => string.Equals(name, DutyTextPolicy.JournalDetailAddon, StringComparison.Ordinal)
+                    ? (nint)JournalDetailHost.FindOwnedJournalDetail(_gameGui, dutyOwned: true)
+                    : (nint)_gameGui.GetAddonByName<AtkUnitBase>(name, 1));
         });
     }
 
@@ -146,6 +155,7 @@ public sealed unsafe class DutyHandler : IDisposable
     {
         var addonName = args.AddonName;
         var liveAddon = args.GetAddonPointer<AtkUnitBase>();
+        var isJournalDetail = string.Equals(addonName, DutyTextPolicy.JournalDetailAddon, StringComparison.Ordinal);
 
         if (eventType == AddonEvent.PostDraw)
         {
@@ -161,6 +171,10 @@ public sealed unsafe class DutyHandler : IDisposable
 
         if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
         {
+            // Never clear Duty's JournalDetail swaps when Quest Journal's JournalDetail hides.
+            if (isJournalDetail && liveAddon is not null && !_swapper.IsBoundTo(addonName, liveAddon))
+                return;
+
             _swapper.ClearAddon(addonName, liveAddon);
             ResetAddonTracking(addonName);
             return;
@@ -168,8 +182,18 @@ public sealed unsafe class DutyHandler : IDisposable
 
         if (eventType == AddonEvent.PreFinalize)
         {
+            if (isJournalDetail && liveAddon is not null && !_swapper.IsBoundTo(addonName, liveAddon))
+                return;
+
             _swapper.DropAddon(addonName);
             ResetAddonTracking(addonName);
+            return;
+        }
+
+        if (isJournalDetail
+            && liveAddon is not null
+            && !JournalDetailHost.IsDutyOwned(JournalDetailHost.ResolveOwner(liveAddon, _gameGui)))
+        {
             return;
         }
 
@@ -178,12 +202,33 @@ public sealed unsafe class DutyHandler : IDisposable
 
     private void HandlePreDraw(string addonName, AtkUnitBase* liveAddon)
     {
+        var isJournalDetail = string.Equals(addonName, DutyTextPolicy.JournalDetailAddon, StringComparison.Ordinal);
         if (liveAddon is null)
-            liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+        {
+            liveAddon = isJournalDetail
+                ? JournalDetailHost.FindOwnedJournalDetail(_gameGui, dutyOwned: true)
+                : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+        }
+
+        var journalDetailOwner = JournalDetailOwner.None;
+        if (isJournalDetail)
+        {
+            journalDetailOwner = JournalDetailHost.ResolveOwner(liveAddon, _gameGui);
+            if (!JournalDetailHost.IsDutyOwned(journalDetailOwner))
+            {
+                if (liveAddon is not null && _swapper.IsBoundTo(addonName, liveAddon))
+                {
+                    _swapper.ClearAddon(addonName, liveAddon);
+                    ResetAddonTracking(addonName);
+                }
+
+                return;
+            }
+        }
 
         if (!DutyTextPolicy.IsAddonEnabled(_configuration, addonName))
         {
-            if (_swapper.HasEntries(addonName))
+            if (_swapper.HasEntries(addonName) && (!isJournalDetail || liveAddon is null || _swapper.IsBoundTo(addonName, liveAddon)))
                 _swapper.ClearAddon(addonName, liveAddon);
             ResetAddonTracking(addonName);
             return;
@@ -203,6 +248,19 @@ public sealed unsafe class DutyHandler : IDisposable
             else if (!_swapper.IsDirty(addonName))
             {
                 CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, ref _contentsFinderFingerprint, ref _lastContentsFinderFingerprintTickMs);
+            }
+        }
+        else if (isJournalDetail)
+        {
+            var sig = ComputeDutyJournalDetailSignature((AddonJournalDetail*)liveAddon, journalDetailOwner);
+            if (sig != _lastJournalDetailSignature)
+            {
+                _lastJournalDetailSignature = sig;
+                _swapper.MarkDirty(addonName);
+            }
+            else if (!_swapper.IsDirty(addonName))
+            {
+                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false, ref _journalDetailFingerprint, ref _lastJournalDetailFingerprintTickMs);
             }
         }
         else if (string.Equals(addonName, DutyTextPolicy.ContentsInfoAddon, StringComparison.Ordinal))
@@ -245,7 +303,7 @@ public sealed unsafe class DutyHandler : IDisposable
             || _swapper.ShouldRetryEmptyScan(addonName, 250))
         {
             _swapper.ClearAddon(addonName, liveAddon);
-            TranslateAddon(addonName, liveAddon);
+            TranslateAddon(addonName, liveAddon, journalDetailOwner);
         }
     }
 
@@ -271,6 +329,9 @@ public sealed unsafe class DutyHandler : IDisposable
         _lastContentsFinderSignature = 0;
         _contentsFinderFingerprint = 0;
         _lastContentsFinderFingerprintTickMs = 0;
+        _lastJournalDetailSignature = 0;
+        _journalDetailFingerprint = 0;
+        _lastJournalDetailFingerprintTickMs = 0;
         _contentsInfoFingerprint = 0;
         _lastContentsInfoFingerprintTickMs = 0;
         _lastLfgSignature = 0;
@@ -286,6 +347,12 @@ public sealed unsafe class DutyHandler : IDisposable
             _lastContentsFinderSignature = 0;
             _contentsFinderFingerprint = 0;
             _lastContentsFinderFingerprintTickMs = 0;
+        }
+        else if (string.Equals(addonName, DutyTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
+        {
+            _lastJournalDetailSignature = 0;
+            _journalDetailFingerprint = 0;
+            _lastJournalDetailFingerprintTickMs = 0;
         }
         else if (string.Equals(addonName, DutyTextPolicy.ContentsInfoAddon, StringComparison.Ordinal))
         {
@@ -304,7 +371,7 @@ public sealed unsafe class DutyHandler : IDisposable
         }
     }
 
-    private void TranslateAddon(string addonName, AtkUnitBase* addon)
+    private void TranslateAddon(string addonName, AtkUnitBase* addon, JournalDetailOwner journalDetailOwner)
     {
         if (addon is null || !addon->IsVisible)
             return;
@@ -344,6 +411,37 @@ public sealed unsafe class DutyHandler : IDisposable
             _lastContentsFinderSignature = ComputeContentsFinderSignature(addon);
             _contentsFinderFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
             _lastContentsFinderFingerprintTickMs = Environment.TickCount64;
+        }
+        else if (string.Equals(addonName, DutyTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
+        {
+            var detailAddon = (AddonJournalDetail*)addon;
+            ContentsId selectedDuty;
+            string? selectedEnglishDescription;
+            IReadOnlyDictionary<string, ContentsId>? listIds = null;
+            if (journalDetailOwner == JournalDetailOwner.RaidFinder)
+            {
+                ReadRaidFinderAgentState(out selectedDuty, out selectedEnglishDescription);
+            }
+            else
+            {
+                ReadContentsFinderAgentState(_contentListIds, out selectedDuty, out selectedEnglishDescription);
+                listIds = _contentListIds;
+            }
+
+            TranslateDutyJournalDetailCore(
+                _swapper,
+                detailAddon,
+                selectedDuty,
+                selectedEnglishDescription,
+                listIds,
+                dutyLookup,
+                translateNames,
+                translateDescriptions,
+                showEnglish,
+                _log);
+            _lastJournalDetailSignature = ComputeDutyJournalDetailSignature(detailAddon, journalDetailOwner);
+            _journalDetailFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false);
+            _lastJournalDetailFingerprintTickMs = Environment.TickCount64;
         }
         else if (string.Equals(addonName, DutyTextPolicy.ContentsFinderConfirmAddon, StringComparison.Ordinal))
         {
@@ -479,6 +577,124 @@ public sealed unsafe class DutyHandler : IDisposable
             {
                 if (SwapPreservingRowLayout(swapper, DutyTextPolicy.ContentsFinderAddon, node, nameCn))
                     swappedAny = true;
+            }
+        }
+
+        return swappedAny;
+    }
+
+    /// <summary>
+    /// Translates the <c>JournalDetail</c> child addon hosted inside Duty Finder
+    /// (<c>ContentsFinder</c>) and High-end Duty (<c>RaidFinder</c>) via <c>AtkAddonControl</c>.
+    /// Translates <see cref="AddonJournalDetail.DutyNameTextNode"/> (<c>Duties</c>) and the duty
+    /// or roulette description inside <see cref="AddonJournalDetail.JournalCanvasNode"/>
+    /// (<c>DutyDescriptions</c>), keeping <c>maxWrapExtraHeight = 0</c> so the canvas scroll and
+    /// Information/Requirements/Reward sections below stay aligned.
+    /// </summary>
+    internal static bool TranslateDutyJournalDetailCore(
+        DrawNodeSwapper swapper,
+        AddonJournalDetail* addon,
+        ContentsId selectedDuty,
+        string? selectedEnglishDescription,
+        IReadOnlyDictionary<string, ContentsId>? contentListIdsByEnglish,
+        DutyLookup lookup,
+        bool translateNames,
+        bool translateDescriptions,
+        bool showEnglish,
+        PluginLog? log = null)
+    {
+        if (addon is null)
+            return false;
+
+        var unitBase = &addon->AtkUnitBase;
+        swapper.BindAddon(DutyTextPolicy.JournalDetailAddon, unitBase);
+        var nodes = swapper.CollectTextNodes(unitBase);
+
+        var titleNode = addon->DutyNameTextNode;
+        if (titleNode is not null && titleNode->AtkResNode.Type == NodeType.Text)
+            swapper.AddNode(titleNode);
+        else
+            titleNode = null;
+
+        CollectJournalCanvasTextNodes(swapper, addon->JournalCanvasNode);
+        swapper.PruneToCollectedNodes(DutyTextPolicy.JournalDetailAddon);
+
+        var swappedAny = false;
+        var loggedFitFailure = false;
+
+        if (translateNames && IsNodeVisible(titleNode))
+        {
+            var titleText = SeStringNodeText.ReadNodePlainText(titleNode);
+            if (!string.IsNullOrWhiteSpace(titleText)
+                && TryResolveContentsFinderName(
+                    titleText,
+                    selectedDuty,
+                    contentListIdsByEnglish,
+                    lookup,
+                    showEnglish,
+                    out var translatedTitle))
+            {
+                var titleFitMode = (titleNode->TextFlags & TextFlags.MultiLine) != 0
+                    ? NodeFitMode.PreserveLayout
+                    : NodeFitMode.GrowSingleLine;
+                if (swapper.SwapUtf8(
+                        DutyTextPolicy.JournalDetailAddon,
+                        titleNode,
+                        translatedTitle,
+                        DrawNodeSwapper.ToNullTerminatedUtf8(translatedTitle),
+                        titleFitMode,
+                        maxWrapExtraHeight: 0))
+                {
+                    swappedAny = true;
+                }
+            }
+        }
+
+        if (!translateDescriptions)
+            return swappedAny;
+
+        HashSet<nint>? excludedButtons = null;
+        CollectButtonSubtreeNodes(addon->AcceptMapButton, ref excludedButtons);
+        CollectButtonSubtreeNodes(addon->InitiateButton, ref excludedButtons);
+        CollectButtonSubtreeNodes(addon->AbandonDeclineButton, ref excludedButtons);
+        CollectButtonSubtreeNodes(addon->AtkComponentButton2C8, ref excludedButtons);
+
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if (node == titleNode
+                || !IsNodeVisible(node)
+                || (excludedButtons is not null && excludedButtons.Contains(address)))
+            {
+                continue;
+            }
+
+            var text = SeStringNodeText.ReadNodePlainText(node);
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            if (TryResolveContentsFinderDescription(
+                    text,
+                    selectedDuty,
+                    selectedEnglishDescription,
+                    node,
+                    lookup,
+                    out var descCn))
+            {
+                if (SwapDescriptionText(
+                        swapper,
+                        DutyTextPolicy.JournalDetailAddon,
+                        node,
+                        descCn,
+                        NodeFitMode.WrapMultiLine))
+                {
+                    swappedAny = true;
+                }
+                else if (!loggedFitFailure)
+                {
+                    loggedFitFailure = true;
+                    LogDescriptionFitFailure(log, DutyTextPolicy.JournalDetailAddon, node, NodeFitMode.WrapMultiLine, descCn.Length);
+                }
             }
         }
 
@@ -891,17 +1107,16 @@ public sealed unsafe class DutyHandler : IDisposable
         {
             if (selectedDuty.ContentType == ContentsType.Roulette
                 && selectedDuty.Id != 0
-                && (!lookup.TryGetEnglishRouletteDescription(selectedDuty.Id, out var expectedRouletteEn)
-                    || DutyTextPolicy.MatchesSelectedDescription(nodeText, expectedRouletteEn))
-                && lookup.TryResolveRouletteDescriptionById(selectedDuty.Id, out chineseDesc))
+                && lookup.MatchesEnglishRouletteDescriptionOrUnknown(selectedDuty.Id, nodeText)
+                && lookup.TryResolveRouletteDescriptionById(selectedDuty.Id, out var rawRouletteCn))
             {
+                chineseDesc = DutyTextPolicy.ApplyRouletteResetHour(rawRouletteCn, nodeText);
                 return true;
             }
 
             if (selectedDuty.ContentType != ContentsType.Roulette
                 && selectedDuty.Id != 0
-                && (!lookup.TryGetEnglishDutyDescription(selectedDuty.Id, out var expectedDutyEn)
-                    || DutyTextPolicy.MatchesSelectedDescription(nodeText, expectedDutyEn))
+                && lookup.MatchesEnglishDutyDescriptionOrUnknown(selectedDuty.Id, nodeText)
                 && lookup.TryResolveDutyDescriptionById(selectedDuty.Id, out chineseDesc))
             {
                 return true;
@@ -1172,6 +1387,31 @@ public sealed unsafe class DutyHandler : IDisposable
         }
     }
 
+    private static void ReadRaidFinderAgentState(
+        out ContentsId selectedDuty,
+        out string? selectedEnglishDescription)
+    {
+        selectedDuty = default;
+        selectedEnglishDescription = null;
+
+        var agent = AgentRaidFinder.Instance();
+        if (agent is null)
+            return;
+
+        if (agent->InterfaceSub.SelectedDutyId > 0)
+        {
+            selectedDuty = new ContentsId
+            {
+                ContentType = ContentsType.Regular,
+                Id = (uint)agent->InterfaceSub.SelectedDutyId,
+            };
+        }
+
+        var desc = SeStringNodeText.ReadUtf8PlainText(ref agent->InterfaceSub.Description);
+        if (!string.IsNullOrWhiteSpace(desc))
+            selectedEnglishDescription = desc;
+    }
+
     private static void ReadPoppedQueueEntry(out ContentsId poppedDuty, out byte queuedRouletteId)
     {
         poppedDuty = default;
@@ -1202,7 +1442,65 @@ public sealed unsafe class DutyHandler : IDisposable
             hash = MixUInt(hash, agent->SelectedDuty.Id);
             hash = MixUInt(hash, (uint)agent->InterfaceSub.SelectedDutyId);
             hash = MixUInt(hash, agent->SelectedTab);
-            hash = MixUInt(hash, (uint)agent->InterfaceSub.Description.Length);
+            hash = HashUtf8Span(hash, agent->InterfaceSub.Description.AsSpan());
+        }
+
+        return hash;
+    }
+
+    private static ulong ComputeDutyJournalDetailSignature(AddonJournalDetail* addon, JournalDetailOwner owner)
+    {
+        ContentsId selectedDuty = default;
+        byte selectedTab = 0;
+        ReadOnlySpan<byte> agentDesc = default;
+
+        if (owner == JournalDetailOwner.RaidFinder)
+        {
+            var agent = AgentRaidFinder.Instance();
+            if (agent is not null)
+            {
+                if (agent->InterfaceSub.SelectedDutyId > 0)
+                    selectedDuty = new ContentsId { ContentType = ContentsType.Regular, Id = (uint)agent->InterfaceSub.SelectedDutyId };
+                selectedTab = (byte)agent->SelectedTab;
+                agentDesc = agent->InterfaceSub.Description.AsSpan();
+            }
+        }
+        else
+        {
+            var agent = AgentContentsFinder.Instance();
+            if (agent is not null)
+            {
+                selectedDuty = DutyTextPolicy.ResolveFallbackSelectedDuty(
+                    agent->SelectedDuty,
+                    agent->InterfaceSub.SelectedDutyId,
+                    agent->SelectedTab);
+                selectedTab = agent->SelectedTab;
+                agentDesc = agent->InterfaceSub.Description.AsSpan();
+            }
+        }
+
+        return ComputeDutyJournalDetailSignature(addon, owner, selectedDuty, selectedTab, agentDesc);
+    }
+
+    internal static ulong ComputeDutyJournalDetailSignature(
+        AddonJournalDetail* addon,
+        JournalDetailOwner owner,
+        ContentsId selectedDuty,
+        byte selectedTab,
+        ReadOnlySpan<byte> agentDescriptionBytes)
+    {
+        var hash = 14695981039346656037UL;
+        hash = MixUInt(hash, (uint)owner);
+        hash = MixUInt(hash, (uint)selectedDuty.ContentType);
+        hash = MixUInt(hash, selectedDuty.Id);
+        hash = MixUInt(hash, selectedTab);
+        hash = HashUtf8Span(hash, agentDescriptionBytes);
+
+        if (addon is not null
+            && addon->DutyNameTextNode is not null
+            && addon->DutyNameTextNode->AtkResNode.Type == NodeType.Text)
+        {
+            hash = HashNodeText(hash, addon->DutyNameTextNode);
         }
 
         return hash;
@@ -1397,7 +1695,13 @@ public sealed unsafe class DutyHandler : IDisposable
         if (node is null)
             return hash;
 
-        var span = node->NodeText.AsSpan();
+        return HashUtf8Span(hash, node->NodeText.AsSpan());
+    }
+
+    private static ulong HashUtf8Span(ulong hash, ReadOnlySpan<byte> span)
+    {
+        hash ^= 0xFE;
+        hash *= 1099511628211UL;
         for (var i = 0; i < span.Length; i++)
         {
             hash ^= span[i];
@@ -1442,8 +1746,10 @@ public sealed unsafe class DutyHandler : IDisposable
         string translated,
         NodeFitMode fitMode)
     {
-        var hasSeString = SeStringNodeText.HasSeStringMacros(node->NodeText.AsSpan());
-        if (hasSeString && translated.IndexOfAny(['\r', '\n']) >= 0)
+        // Always encode CR/LF as SeString NewLine (02 10 01 03) because most English duty
+        // descriptions are single-paragraph plain UTF-8 while Chinese translations often contain
+        // multi-paragraph <br> breaks.
+        if (translated.IndexOfAny(['\r', '\n']) >= 0)
         {
             var encodedBytes = SeStringNodeText.EncodeSeStringWithNewLines(translated);
             return swapper.SwapUtf8(addonName, node, translated, encodedBytes, fitMode, maxWrapExtraHeight: 0);
@@ -1453,6 +1759,101 @@ public sealed unsafe class DutyHandler : IDisposable
             return SwapPreservingRowLayout(swapper, addonName, node, translated);
 
         return swapper.SwapText(addonName, node, translated, fitMode, maxWrapExtraHeight: 0);
+    }
+
+    private static void CollectJournalCanvasTextNodes(
+        DrawNodeSwapper swapper,
+        AtkComponentJournalCanvas* canvas)
+    {
+        if (canvas is null)
+            return;
+
+        var uld = &canvas->AtkComponentBase.UldManager;
+        if (uld->RootNode is not null)
+            AddSubtreeTextNodes(swapper, uld->RootNode, 0);
+
+        if (uld->NodeList is not null)
+        {
+            for (var i = 0; i < uld->NodeListCount; i++)
+                AddSingleNodeAndChildren(swapper, uld->NodeList[i], 0);
+        }
+    }
+
+    private static void AddSubtreeTextNodes(DrawNodeSwapper swapper, AtkResNode* node, int depth)
+    {
+        if (node is null || depth > 16)
+            return;
+
+        AddSingleNodeAndChildren(swapper, node, depth);
+        var steps = 0;
+        for (var prev = node->PrevSiblingNode; prev is not null && prev != node && steps < 1024; prev = prev->PrevSiblingNode, steps++)
+            AddSingleNodeAndChildren(swapper, prev, depth);
+
+        steps = 0;
+        for (var next = node->NextSiblingNode; next is not null && next != node && steps < 1024; next = next->NextSiblingNode, steps++)
+            AddSingleNodeAndChildren(swapper, next, depth);
+    }
+
+    private static void AddSingleNodeAndChildren(DrawNodeSwapper swapper, AtkResNode* node, int depth)
+    {
+        if (node is null || depth > 16)
+            return;
+
+        if (node->Type == NodeType.Text)
+            swapper.AddNode((AtkTextNode*)node);
+
+        if (node->ChildNode is not null)
+            AddSubtreeTextNodes(swapper, node->ChildNode, depth + 1);
+    }
+
+    private static void CollectButtonSubtreeNodes(AtkComponentButton* button, ref HashSet<nint>? excluded)
+    {
+        if (button is null)
+            return;
+
+        excluded ??= [];
+        if (button->ButtonTextNode is not null)
+            excluded.Add((nint)button->ButtonTextNode);
+
+        var uld = &button->AtkComponentBase.UldManager;
+        if (uld->RootNode is not null)
+            CollectExcludedSubtree(uld->RootNode, excluded, 0);
+
+        if (uld->NodeList is not null)
+        {
+            for (var i = 0; i < uld->NodeListCount; i++)
+                CollectExcludedNodeAndChildren(uld->NodeList[i], excluded, 0);
+        }
+    }
+
+    private static void CollectExcludedSubtree(AtkResNode* node, HashSet<nint> excluded, int depth)
+    {
+        if (node is null || depth > 12)
+            return;
+
+        CollectExcludedNodeAndChildren(node, excluded, depth);
+        for (var prev = node->PrevSiblingNode; prev is not null; prev = prev->PrevSiblingNode)
+        {
+            if (!CollectExcludedNodeAndChildren(prev, excluded, depth))
+                break;
+        }
+
+        for (var next = node->NextSiblingNode; next is not null; next = next->NextSiblingNode)
+        {
+            if (!CollectExcludedNodeAndChildren(next, excluded, depth))
+                break;
+        }
+    }
+
+    private static bool CollectExcludedNodeAndChildren(AtkResNode* node, HashSet<nint> excluded, int depth)
+    {
+        if (node is null || depth > 12 || !excluded.Add((nint)node))
+            return false;
+
+        if (node->ChildNode is not null)
+            CollectExcludedSubtree(node->ChildNode, excluded, depth + 1);
+
+        return true;
     }
 
     private static void LogDescriptionFitFailure(

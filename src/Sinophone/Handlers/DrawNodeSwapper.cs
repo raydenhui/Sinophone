@@ -114,6 +114,11 @@ internal sealed unsafe class DrawNodeSwapper
             _scratchNodes.Add(address);
     }
 
+    public bool IsBoundTo(string addonName, AtkUnitBase* addon)
+        => addon is not null
+           && _addons.TryGetValue(addonName, out var state)
+           && state.AddonAddress == (nint)addon;
+
     public bool BindAddon(string addonName, AtkUnitBase* addon)
     {
         if (addon is null)

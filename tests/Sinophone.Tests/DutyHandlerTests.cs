@@ -3,6 +3,8 @@ using System.Text;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Text;
+using Lumina.Text.Payloads;
 using Serilog.Events;
 using Sinophone.Display;
 using Sinophone.Handlers;
@@ -990,6 +992,293 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         Assert.Equal(2, fakeLog.Entries.Count(e => e.Level == LogEventLevel.Debug && e.Message.Contains("Duty description swap did not fit", StringComparison.Ordinal)));
     }
 
+    [Fact]
+    public void DutyJournalDetail_AllocatedAtkNodes_TranslatesTitleAndStubHeightCanvasDescriptionIndependently()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+
+        // Simulate live AtkComponentJournalCanvas stub ULD height (372x22) where MeasureNode reports
+        // the real wrapped English height (140px) while Chinese wraps to 60px <= 140px.
+        var canvasSwapper = new DrawNodeSwapper(new DrawNodeOperations(
+            SetNodeText,
+            node =>
+            {
+                _resizeCalls++;
+                node->Height = (node->TextFlags & TextFlags.MultiLine) != 0 ? (ushort)60 : (ushort)22;
+            },
+            (AtkTextNode* node, out ushort w, out ushort h) =>
+            {
+                w = node->Width;
+                h = (node->TextFlags & TextFlags.MultiLine) != 0 ? (ushort)140 : (ushort)22;
+            },
+            static (_, text) => ((ushort)Math.Min(400, text.Length * 8), (ushort)20)));
+
+        var addon = Alloc<AddonJournalDetail>();
+        var root = Alloc<AtkResNode>();
+        var titleNode = AllocTextNode("Sastasha", width: 340, height: 50, fontSize: 18, lineSpacing: 20, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var canvas = Alloc<AtkComponentJournalCanvas>();
+        var canvasRoot = Alloc<AtkResNode>();
+        var descNode = AllocTextNode("A sea cave off the coast of Western La Noscea.", width: 372, height: 22, fontSize: 14, lineSpacing: 20, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var infoNode = AllocTextNode("Time Limit: 90 minutes", width: 368, height: 104, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+
+        var acceptButton = Alloc<AtkComponentButton>();
+        var buttonText = AllocTextNode("Sastasha", width: 100, height: 20);
+        acceptButton->ButtonTextNode = buttonText;
+
+        addon->AtkUnitBase.RootNode = root;
+        root->ChildNode = (AtkResNode*)titleNode;
+        titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)buttonText;
+        addon->DutyNameTextNode = titleNode;
+        addon->AcceptMapButton = acceptButton;
+
+        canvas->AtkComponentBase.UldManager.RootNode = canvasRoot;
+        canvasRoot->ChildNode = (AtkResNode*)descNode;
+        descNode->AtkResNode.NextSiblingNode = (AtkResNode*)infoNode;
+        addon->JournalCanvasNode = canvas;
+
+        var selectedDuty = new ContentsId { ContentType = ContentsType.Regular, Id = 4u };
+
+        // 1. DutyDescriptions ONLY: canvas description translates, title and button stay English,
+        //    and stub height (22px) stays unchanged so sections below never shift or overlap.
+        Assert.True(DutyHandler.TranslateDutyJournalDetailCore(
+            canvasSwapper,
+            addon,
+            selectedDuty,
+            selectedEnglishDescription: "A sea cave off the coast of Western La Noscea.",
+            contentListIdsByEnglish: null,
+            dutyLookup,
+            translateNames: false,
+            translateDescriptions: true,
+            showEnglish: false));
+
+        Assert.Equal("Sastasha", ReadNodeText(titleNode));
+        Assert.Equal("位於西拉諾西亞海岸的海蝕洞穴。", ReadNodeText(descNode));
+        Assert.Equal((ushort)22, descNode->Height);
+        Assert.Equal((ushort)372, descNode->Width);
+        Assert.Equal("Time Limit: 90 minutes", ReadNodeText(infoNode));
+        Assert.Equal("Sastasha", ReadNodeText(buttonText));
+
+        // 2. Clear restores exact original English text and dimensions.
+        canvasSwapper.ClearAddon(DutyTextPolicy.JournalDetailAddon, &addon->AtkUnitBase);
+        Assert.Equal("A sea cave off the coast of Western La Noscea.", ReadNodeText(descNode));
+        Assert.Equal((ushort)22, descNode->Height);
+
+        // 3. Both Duties (bilingual) and DutyDescriptions enabled: DutyNameTextNode keeps MultiLine
+        //    (no Ellipsis forced) and canvas description translates cleanly.
+        Assert.True(DutyHandler.TranslateDutyJournalDetailCore(
+            canvasSwapper,
+            addon,
+            selectedDuty,
+            selectedEnglishDescription: "A sea cave off the coast of Western La Noscea.",
+            contentListIdsByEnglish: null,
+            dutyLookup,
+            translateNames: true,
+            translateDescriptions: true,
+            showEnglish: true));
+
+        Assert.Equal("天然要害沙斯塔夏溶洞 (Sastasha)", ReadNodeText(titleNode));
+        Assert.Equal(0, (int)(titleNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden)));
+        Assert.Equal("位於西拉諾西亞海岸的海蝕洞穴。", ReadNodeText(descNode));
+        Assert.Equal("Sastasha", ReadNodeText(buttonText));
+    }
+
+    [Fact]
+    public void DutyJournalDetail_RouletteResetTime_GenderIfRows_AndPlainUtf8ToSeStringNewLines()
+    {
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 1000)], 1);
+        var rouletteExh = NativeTestData.BuildExh(20, [0, 4, 8, 12, 16], [(0, 100)], 1);
+        byte[] nl = [0x02, 0x10, 0x01, 0x03];
+
+        var cnRouletteDesc = new SeStringBuilder()
+            .Append("随机参加当前可以参加的迷宫。")
+            .BeginMacro(MacroCode.NewLine).EndMacro()
+            .Append("※奖励获取权会在每日")
+            .BeginMacro(MacroCode.SetResetTime).AppendUIntExpression(0).EndMacro()
+            .BeginMacro(MacroCode.If).AppendUIntExpression(1).AppendStringExpression("1").AppendStringExpression("0").EndMacro()
+            .Append("点刷新。")
+            .GetViewAsSpan()
+            .ToArray();
+
+        byte[][] rCols =
+        [
+            Encoding.UTF8.GetBytes("随机任务：练级迷宫"),
+            Encoding.UTF8.GetBytes("练级迷宫"),
+            [],
+            cnRouletteDesc,
+            Encoding.UTF8.GetBytes("任务类型：迷宫"),
+        ];
+        var rOffsets = new uint[5];
+        var rCursor = 0u;
+        for (var i = 0; i < rCols.Length; i++)
+        {
+            rOffsets[i] = rCursor;
+            rCursor += (uint)rCols[i].Length + 1;
+        }
+        var rPayload = new byte[20 + (int)rCursor];
+        for (var i = 0; i < rOffsets.Length; i++)
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rPayload.AsSpan(i * 4, 4), rOffsets[i]);
+        var rWrite = 20;
+        foreach (var col in rCols)
+        {
+            Buffer.BlockCopy(col, 0, rPayload, rWrite, col.Length);
+            rWrite += col.Length + 1;
+        }
+
+        byte[] cnMultiParaDutyDesc =
+        [
+            .. Encoding.UTF8.GetBytes("第一段剧情说明。"),
+            .. nl,
+            .. Encoding.UTF8.GetBytes("第二段补充说明。"),
+        ];
+
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/ContentRoulette.exh"] = rouletteExh,
+            ["exd/ContentRoulette_0_chs.exd"] = NativeTestData.BuildExd([(1u, rPayload, 0)]),
+            ["exd/ContentFinderConditionTransient.exh"] = singleColExh,
+            ["exd/ContentFinderConditionTransient_0_chs.exd"] = NativeTestData.BuildExd([(243u, BuildSingleColRawPayload(cnMultiParaDutyDesc), 0)]),
+        };
+
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "chs");
+        var lookup = DutyLookup.Build(
+            ChineseVariant.Simplified,
+            ChineseConversion.None,
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source),
+            englishRoulettes:
+            [
+                (1u, "Duty Roulette: Leveling", "Leveling", "A dungeon will be selected at random.\n※Reward eligibility resets at  (Earth time) each day.", "Dungeons"),
+            ],
+            englishConditionDescs:
+            [
+                (243u, "No single warrior could slay a primal on her own."),
+                (243u, "No single warrior could slay a primal on his own."),
+            ]);
+
+        var swapper = CreateSwapper();
+        var addon = Alloc<AddonJournalDetail>();
+        var canvas = Alloc<AtkComponentJournalCanvas>();
+        var canvasRoot = Alloc<AtkResNode>();
+        // Plain UTF-8 English node (NO 0x02 SeString macros) for roulette with evaluated "11 p.m."
+        const string liveRouletteEn = "A dungeon will be selected at random.\n※Reward eligibility resets at 11 p.m. (Earth time) each day.";
+        var descNode = AllocTextNode(liveRouletteEn, width: 372, height: 80, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        canvas->AtkComponentBase.UldManager.RootNode = canvasRoot;
+        canvasRoot->ChildNode = (AtkResNode*)descNode;
+        addon->JournalCanvasNode = canvas;
+
+        Assert.True(DutyHandler.TranslateDutyJournalDetailCore(
+            swapper,
+            addon,
+            selectedDuty: new ContentsId { ContentType = ContentsType.Roulette, Id = 1u },
+            selectedEnglishDescription: liveRouletteEn,
+            contentListIdsByEnglish: null,
+            lookup,
+            translateNames: false,
+            translateDescriptions: true,
+            showEnglish: false));
+
+        byte[] expectedRouletteBytes =
+        [
+            .. Encoding.UTF8.GetBytes("随机参加当前可以参加的迷宫。"),
+            .. nl,
+            .. Encoding.UTF8.GetBytes("※奖励获取权会在每日23点刷新。"),
+        ];
+        Assert.True(descNode->NodeText.AsSpan().SequenceEqual(expectedRouletteBytes));
+
+        // Now switch to Row 243 ("on his own") with single-paragraph plain UTF-8 English and
+        // multi-paragraph Chinese -> must STILL encode 02 10 01 03 NewLine macros!
+        swapper.ClearAddon(DutyTextPolicy.JournalDetailAddon, &addon->AtkUnitBase);
+        WriteRawNodeText(descNode, DrawNodeSwapper.ToNullTerminatedUtf8("No single warrior could slay a primal on his own."));
+
+        Assert.True(DutyHandler.TranslateDutyJournalDetailCore(
+            swapper,
+            addon,
+            selectedDuty: new ContentsId { ContentType = ContentsType.Regular, Id = 243u },
+            selectedEnglishDescription: "No single warrior could slay a primal on his own.",
+            contentListIdsByEnglish: null,
+            lookup,
+            translateNames: false,
+            translateDescriptions: true,
+            showEnglish: false));
+
+        Assert.True(descNode->NodeText.AsSpan().SequenceEqual(cnMultiParaDutyDesc));
+
+        // Signature detects duty, owner, description bytes, and DutyNameTextNode changes.
+        var titleNode = AllocTextNode("The Pool of Tribute", width: 340, height: 50, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        addon->DutyNameTextNode = titleNode;
+        var sigCf = DutyHandler.ComputeDutyJournalDetailSignature(
+            addon,
+            JournalDetailOwner.ContentsFinder,
+            new ContentsId { ContentType = ContentsType.Regular, Id = 243u },
+            selectedTab: 4,
+            Encoding.UTF8.GetBytes("Desc A"));
+        var sigRf = DutyHandler.ComputeDutyJournalDetailSignature(
+            addon,
+            JournalDetailOwner.RaidFinder,
+            new ContentsId { ContentType = ContentsType.Regular, Id = 243u },
+            selectedTab: 4,
+            Encoding.UTF8.GetBytes("Desc A"));
+        var sigDescB = DutyHandler.ComputeDutyJournalDetailSignature(
+            addon,
+            JournalDetailOwner.ContentsFinder,
+            new ContentsId { ContentType = ContentsType.Regular, Id = 243u },
+            selectedTab: 4,
+            Encoding.UTF8.GetBytes("Desc B"));
+        Assert.NotEqual(sigCf, sigRf);
+        Assert.NotEqual(sigCf, sigDescB);
+    }
+
+    [Fact]
+    public void JournalDetailHost_ResolvesContentsFinderRaidFinderAndQuestOwners_SafelyWithSimultaneousAddons()
+    {
+        var cf = Alloc<AddonContentsFinder>();
+        cf->AtkUnitBase.Id = 101;
+        cf->AtkUnitBase.IsVisible = true;
+
+        var rf = Alloc<AddonRaidFinder>();
+        rf->AtkUnitBase.Id = 102;
+        rf->AtkUnitBase.IsVisible = false;
+
+        var journal = Alloc<AtkUnitBase>();
+        journal->Id = 103;
+        journal->IsVisible = true;
+
+        var guildLeve = Alloc<AtkUnitBase>();
+        guildLeve->Id = 104;
+        guildLeve->IsVisible = false;
+
+        // Simultaneous JournalDetail instances: one hosted by ContentsFinder, one by Journal.
+        var jdDuty = Alloc<AtkUnitBase>();
+        jdDuty->HostId = 101;
+
+        var jdQuest = Alloc<AtkUnitBase>();
+        jdQuest->HostId = 103;
+
+        var jdRaid = Alloc<AtkUnitBase>();
+        jdRaid->ParentId = 102;
+
+        Assert.Equal(JournalDetailOwner.ContentsFinder, JournalDetailHost.ResolveOwnerCore(jdDuty, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
+        Assert.True(JournalDetailHost.IsDutyOwned(JournalDetailOwner.ContentsFinder));
+
+        Assert.Equal(JournalDetailOwner.QuestOrLeve, JournalDetailHost.ResolveOwnerCore(jdQuest, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
+        Assert.False(JournalDetailHost.IsDutyOwned(JournalDetailOwner.QuestOrLeve));
+
+        Assert.Equal(JournalDetailOwner.RaidFinder, JournalDetailHost.ResolveOwnerCore(jdRaid, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
+        Assert.True(JournalDetailHost.IsDutyOwned(JournalDetailOwner.RaidFinder));
+
+        // When HostId/ParentId are unset and only RaidFinder is visible, fallback resolves RaidFinder.
+        cf->AtkUnitBase.IsVisible = false;
+        journal->IsVisible = false;
+        rf->AtkUnitBase.IsVisible = true;
+        var jdFallback = Alloc<AtkUnitBase>();
+        Assert.Equal(JournalDetailOwner.RaidFinder, JournalDetailHost.ResolveOwnerCore(jdFallback, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
+
+        // DrawNodeSwapper.IsBoundTo distinguishes the two simultaneous JournalDetail pointers.
+        var swapper = CreateSwapper();
+        swapper.BindAddon(DutyTextPolicy.JournalDetailAddon, jdDuty);
+        Assert.True(swapper.IsBoundTo(DutyTextPolicy.JournalDetailAddon, jdDuty));
+        Assert.False(swapper.IsBoundTo(DutyTextPolicy.JournalDetailAddon, jdQuest));
+    }
+
     private static byte[] BuildSingleColRawPayload(byte[] col0)
     {
         var payload = new byte[4 + col0.Length + 1];
@@ -1208,6 +1497,7 @@ public sealed class DutyHandlerGatingTests : IDisposable
         Assert.False(DutyTextPolicy.IsDutyNameInGameText(config));
         Assert.True(DutyTextPolicy.IsDutyDescriptionInGameText(config));
         Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsFinderAddon));
+        Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.JournalDetailAddon));
         Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsInfoAddon));
         Assert.False(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsFinderConfirmAddon));
         Assert.False(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.LookingForGroupAddon));
