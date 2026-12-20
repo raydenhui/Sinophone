@@ -73,10 +73,11 @@ src/Sinophone/
     ActionStatusHandler.cs Translates ActionDetail, ActionMenu, and Tooltip (statuses, including mixed-mode status titles) in compatible native mode.
     PlaceNameHandler.cs   Translates AreaMap, _NaviMap, _LocationTitle*, _DTR, Teleport, TelepotTown, and map-marker Tooltip in compatible native mode (with mandatory PostDraw English restore on TelepotTown and Teleport).
     MapTextPolicy.cs      Pure Map gating, PostDraw policy, coordinate/rank/level/icon affix preservation, and status-tooltip non-collision rules.
-    QuestHandler.cs       Translates _ToDoList, Journal, JournalDetail, JournalAccept, and JournalResult in compatible native mode (with PostDraw English restore on JournalResult and JournalAccept).
+    QuestHandler.cs       Translates _ToDoList, Journal, JournalDetail (when hosted by Journal/GuildLeve), JournalAccept, and JournalResult in compatible native mode (with PostDraw English restore on JournalResult and JournalAccept).
     QuestTextPolicy.cs    Pure gating, bilingual quest title formatting, _ToDoList affix/counter preservation, and right-aligned fitting rules.
-    DutyHandler.cs        Translates ContentsFinder, ContentsFinderConfirm, ContentsInfo, LookingForGroup, and LookingForGroupDetail in compatible native mode (with mandatory PostDraw English restore on LookingForGroup and LookingForGroupDetail).
-    DutyTextPolicy.cs     Pure gating, bilingual duty title formatting, affix/badge preservation, and dynamic selected-description matching rules.
+    JournalDetailHost.cs  Shared JournalDetail host-ownership resolver (AtkAddonControl.ChildAddons, HostId/ParentId, visible host) separating Duty/Raid Finder instances from Quest/Leve instances.
+    DutyHandler.cs        Translates ContentsFinder, Duty/Raid-hosted JournalDetail, ContentsFinderConfirm, ContentsInfo, LookingForGroup, and LookingForGroupDetail in compatible native mode (with mandatory PostDraw English restore on LookingForGroup and LookingForGroupDetail).
+    DutyTextPolicy.cs     Pure gating, bilingual duty title formatting, affix/badge preservation, roulette reset-time normalization/substitution, and dynamic selected-description matching rules.
     CollectibleHandler.cs Translates MinionNoteBook, MountNoteBook, OrnamentNoteBook, TitleList, and CharacterTitle in compatible native mode using AgentMinionNoteBook / AgentMountNoteBook selection ids and dynamic text-node discovery.
     CollectibleTextPolicy.cs Pure MinionsAndPets / CollectibleNames gating, title bracket preservation, and SeString translation rules.
     MenuChromeHandler.cs  Translates static chrome labels on the curated 6-addon allowlist (Character, CharacterStatus, CharacterClass, CharacterRepute, ConfigSystem, ConfigCharacter) while skipping editable inputs and player/stat values.
@@ -882,21 +883,27 @@ bilingual labels) and duty descriptions (`DutyDescriptions`) independently in co
 ownership when served.
 
 - **Dynamic duty data (`DutyLookup`).** Indexes `ContentFinderCondition` (EXH string slots 1 `Name`
-  and 2 `NameShort`, skipping slot 0 `ShortCode`), `ContentFinderConditionTransient` (`Description`),
-  `ContentRoulette` (slots 0/1/4 names & categories, slot 3 description), `ContentType`,
-  `ContentUICategory`, `ContentsNote` (slots 0/1), and `DeepDungeon` directly from installed raw
-  SqPack archives with OpenCC conversion and fallback variant support (zero hardcoded duty ids).
+  and 2 `NameShort`, skipping slot 0 `ShortCode`), `ContentFinderConditionTransient` (`Description`,
+  expanding `<If>` gender branches via `SeStringVariants` for rows 243 and 658), `ContentRoulette`
+  (slots 0/1/4 names & categories; slot 3 description with reset-time normalization for English
+  lookup and `{SINOPHONE_RESET_HOUR}` placeholder preservation for CN `<SetResetTime><If>` rows),
+  `ContentType`, `ContentUICategory`, `ContentsNote` (slots 0/1), and `DeepDungeon` directly from
+  installed raw SqPack archives with OpenCC conversion and fallback variant support (zero hardcoded
+  duty ids).
 - **Surfaces and restore rules.** `ContentsFinder` (`AgentContentsFinder` `ContentList`,
-  `SelectedDuty`, and dynamic `InterfaceSub.Description` matching with zero magic node ids),
-  `ContentsFinderConfirm` (`ContentsFinder.QueueInfo.PoppedQueueEntry` and `QueuedContentRouletteId`),
-  and `ContentsInfo` (dynamic `AtkUnitBase` node walk) use persistent `PreDraw` swaps via
-  `DrawNodeSwapper`. `LookingForGroup` (scoped strictly to `StandardViewList`, `CompactViewList`,
-  and `CategoryButtons` with exact single-line duty/roulette/category matches) and
-  `LookingForGroupDetail` (targeting ONLY typed `DutyNameTextNode` via
-  `AgentLookingForGroup.LastViewedListing.DutyId` and `LocationTextNode`, explicitly never touching
-  `DescriptionTextNode` player comments or `PartyLeaderTextNode` leader names) enforce mandatory
-  `PostDraw` English restoration so plugins such as SimpleTweaks (`EchoPartyFinder`) always read
-  English between frames.
+  `SelectedDuty`, and left-pane duty list/tabs), Duty/Raid-hosted `JournalDetail` (embedded via
+  `AddonContentsFinder.AddonControl` / `AddonRaidFinder.AddonControl`; owned by `DutyHandler` via
+  `JournalDetailHost` while `QuestHandler` yields on Duty-owned instances, translating
+  `DutyNameTextNode` and the `JournalCanvasNode` description with `maxWrapExtraHeight = 0` and
+  SeString `NewLine` encoding), `ContentsFinderConfirm` (`ContentsFinder.QueueInfo.PoppedQueueEntry`
+  and `QueuedContentRouletteId`), and `ContentsInfo` (dynamic `AtkUnitBase` node walk) use
+  persistent `PreDraw` swaps via `DrawNodeSwapper`. `LookingForGroup` (scoped strictly to
+  `StandardViewList`, `CompactViewList`, and `CategoryButtons` with exact single-line
+  duty/roulette/category matches) and `LookingForGroupDetail` (targeting ONLY typed
+  `DutyNameTextNode` via `AgentLookingForGroup.LastViewedListing.DutyId` and `LocationTextNode`,
+  explicitly never touching `DescriptionTextNode` player comments or `PartyLeaderTextNode` leader
+  names) enforce mandatory `PostDraw` English restoration so plugins such as SimpleTweaks
+  (`EchoPartyFinder`) always read English between frames.
 
 ### Map, teleport, and map-marker tooltips
 
