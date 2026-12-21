@@ -2,8 +2,9 @@
 
 Status: merged into `main` and shipped in 0.6.0. The data source is the ixion raw EXD archive
 only; the native pack, DataPrep tool, and embedded JSON artifacts described later in this document
-are historical. The first-run default preset is **Plugin-safe**; **Full Chinese** pages every
-page-capable surface, and **Story only** pages the story surfaces. Users can switch any surface
+are historical. The first-run default preset is **Plugin-safe**; **Story-focused** pages 6 story-critical
+surfaces and uses Compatible native for 14 core world/gameplay surfaces; **Full Chinese** pages every
+page-capable surface. Users can switch any surface
 individually or turn on **Replace every sheet** (`PageAllSheets`) in the **Testing** section.
 
 This feature moves translation from the Sinophone overlay into the game's own UI. The game draws
@@ -23,11 +24,11 @@ stay for the surfaces where the layout must stay under our control, such as Talk
   Page replacement changes the sheet for every reader. A Compatibility profile for script pages is
   planned after full story coverage is verified.
 - Story surfaces come first: static Talk sheets, script pages, battle talk, and chat bubbles. The
-  default first-run preset is Plugin-safe; Full Chinese and Story only use `StoryPages = All`.
+  default first-run preset is Plugin-safe; Full Chinese and Story-focused use `StoryPages = All`.
 - Text-only first. Replacing ULD layouts is a later phase.
 - Both CN and TC raw archives are downloaded. There is no native pack.
 - First run opens a 5-step setup wizard (language, font choice, source, preset, summary) with four
-  presets: Full Chinese, Plugin-safe, Story only, and Overlay only. `/sinophone setup` and the
+  presets: Plugin-safe, Story-focused, Full Chinese, and Overlay only. `/sinophone setup` and the
   General-section button reopen it.
 
 ## Why an internal library, not a second plugin
@@ -294,8 +295,8 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
   Each component can be enabled separately, unlisted future-patch sheets are routed automatically via `ClassifyDynamicSheet`, and dead blocked sheets (`WebURL`, `TextCommandParam`) are omitted from `RuleList`. See [component-coverage.md](component-coverage.md) for the complete user-facing coverage reference.
 - Short names use `NativePageTextMode.Bilingual`, which writes `中文 (English)` with the game's own
   original bytes (matching Compatible native **Show English** parity across `Quest`, `ENpcResident`/`BNpcName`/`SnipeTalkName`, `EObjName`/`Treasure`, `Item`/`EventItem`/`McGuffinUIData`, `Action`/`Trait`/`ClassJob` + sub-action sheets, `Status`, `PlaceName`/`Aetheryte`/`HousingAethernet`/`Town`/`Weather`/`GatheringPointName`, and `ContentFinderCondition`/`ContentRoulette`/`DeepDungeon`). A masked name stays masked.
-- `Addon` belongs to `OtherMenus` only, so the **Story only** preset (`Selection` on, `OtherMenus` off) does
-  not leak the entire game HUD into Chinese. `SelectionDialogHandler`'s native-page fallback covers
+- `Addon` belongs to `OtherMenus` only, so turning `Selection` to Full native with `OtherMenus` off
+  does not leak the entire game HUD into Chinese. `SelectionDialogHandler`'s native-page fallback covers
   `Addon`-backed prompts when `OtherMenus` is off. `CustomTalk` belongs to `Selection` only and protects
   its internal script-ID and opcode columns (`2..32`) while keeping `MainOption` (`64`) and
   `SubOption` (`65`) translatable.
@@ -303,9 +304,9 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
   - Row/cell-filtered shared sheets: `NpcYell` (`BattleTalk`, `ChatBubbles` via `NpcYellOutput`),
     `FateEvent` (`Talk`, `Selection` via `FateEventWidget`), and `GoldSaucerTalk` (`Talk`,
     `Selection` via `ChoiceColumns`).
-  - Reassigned and split sheets: `CompleteJournal`/`CompleteJournalCategory` stay on `Quests` (Tier-1/2 sensitive per `sheet-compatibility.md`); `InstanceContentTextData`/`MassivePcContentTextData`/`PublicContentTextData` stay exclusively on `BattleTalk`; `WKSText` stays exclusively on `Talk`; Tier-3 lore/codex/catalog/attribute/map-extra/field-op sheets live in `CodexAndNotes`, `ItemCategories`, `ActionExtraSystems`, `MapExtras`, and `DutyExtraDetails`; `FishParameter` lives in `CraftingLogs`; `CharaMakeName`/`CharaMakeType` live in `OtherMenus`; `EmjVoiceNpc`/`MinionRules`/`MinionStage`/`XBMPet` live in `GoldSaucer`; `DawnMemberUIParam`/`IKDRoute`/`WKSPlanetSelect` live in `DutyExtraDetails`.
+  - Reassigned and split sheets: `CompleteJournal`/`CompleteJournalCategory` stay on `Quests` (Tier-1/2 sensitive per `sheet-compatibility.md`); `InstanceContentTextData`/`MassivePcContentTextData`/`PublicContentTextData` stay exclusively on `BattleTalk`; `WKSText` stays exclusively on `Talk`; Tier-3 lore/codex/catalog/attribute/map-extra/field-op sheets live in `CodexAndNotes`, `ItemCategories`, `ActionExtraSystems`, `MapExtras`, and `DutyExtraDetails`; `FishParameter` lives in `CraftingLogs` with Dawntrail lure cols `1..3` protected in `NativeProtection`; `CharaMakeName`/`CharaMakeType` live in `OtherMenus`; `EmjVoiceNpc`/`MinionRules`/`MinionStage`/`XBMPet` live in `GoldSaucer`; `DawnMemberUIParam`/`IKDRoute`/`WKSPlanetSelect` live in `DutyExtraDetails`; plugin-matched `GcArmyExpedition`, `GoldSaucerTextData`, and `TripleTriadRule` fall to `Others`.
   - Cross-system guides and tutorials (`Description*`, `HowTo*`, `Guide*`, `MultipleHelp*`,
-    `ContentsTutorial*`, `EventTutorial*`) live in `Guides` (inside `GroupMenus`) so `Story only`
+    `ContentsTutorial*`, `EventTutorial*`) live in `Guides` (inside `GroupMenus`) so `Story-focused`
     does not leak guides and `Plugin-safe` can safely page them while keeping `OtherMenus` (`Addon`,
     `Lobby`, `TextCommand`) English.
   - Promoted from `Others`: `EventPathMove` and `OpenContentCandidateName` (`Selection`), `Snipe`
@@ -324,14 +325,14 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
   technical paths.
 - Textual macros are converted through `NativeMacroText` and Lumina. The checked-in CN samples and
   real `DefaultTalk` macro rows encode and validate.
-- All twelve mixed script roots use row-level filtering (`FilterScriptRows` / `ScriptRowClassifier`
+- Mixed script roots use row-level filtering (`FilterScriptRows` / `ScriptRowClassifier`
   with the 6-flag `ScriptRowFilter`): `quest/`, `story/`, and `opening/` (`Talk`, `QuestDetails`
   for `_SEQ_`/`_TODO_` `ScriptRowFilter.Quest` rows, `Selection`, `BattleTalk`, `ChatBubbles`);
   `cut_scene/` (`Talk`, `Subtitles`, `Selection`);
-  `warp/`, `raid/`, `transport/` (`ChocoboTaxiStand` and `Aetheryte*`), `content/`, `leve/`, and
-  `guild_order/` (`Talk`, `Selection`); `custom/` (`Talk`, `Selection`, `Menus`); and `shop/`
-  (`Selection`, `Shops`). `dungeon/` follows `Talk` and `Subtitles` (not `Duties`). `system/`
-  follows `Selection`. Two couplings are inherent to FFXIV's files: `cut_scene/VoiceMan_*` dialogue
+  `warp/`, `raid/`, `content/`, `leve/`, and `guild_order/` (`Talk`, `Selection`); `custom/`
+  (`Selection`, `OtherMenus` — `Talk` excluded so automation menu rows stay English); and `shop/`
+  (`Selection`, `Shops`). `dungeon/` follows `Talk` and `Subtitles` (not `Duties`). `system/` and
+  `transport/` (`ChocoboTaxiStand` and `Aetheryte*`) follow `Selection`. Two couplings are inherent to FFXIV's files: `cut_scene/VoiceMan_*` dialogue
   rows feed both `Talk` and `TalkSubtitle`, and `quest/` `SYSTEM` YesNo prompts share keys with
   Talk narration. The first string column of script pages is the text key and is always kept from
   the live game; only the remaining text columns are written.
@@ -406,17 +407,22 @@ rebuilds the cache.
 
 ## Display profiles
 
-The **Components** section provides 4 quick presets (**Full Chinese**, **Plugin-safe (Hybrid)**,
-**Story only (Minimal)**, **Overlay only (No font mod)**), a link to
+The **Components** section provides 4 quick presets (**Plugin-safe (Hybrid)**,
+**Story-focused (Plugin-safe)**, **Full Chinese**, **Overlay only (No font mod)**), a link to
 [component-coverage.md](component-coverage.md), and organizes all 41 components into three
 categories (**Story & Dialogue**, **Names & World**, **UI & Systems**) with 10 expandable groups
 (**Quests & Journal**, **Names & Entities**, **Items & Shops**, **Actions**, **Statuses & Buffs**,
 **Map & Voyages**, **Menus & Guides**, **Duties & Contents**, **Chat Log**, and **Social & Lifestyle**) across the
 same 16 top-level rows. **Plugin-safe (Hybrid)** uses `InGameText` for all 23 compatible-native
-surfaces, enables `NativePage` for the 14 Tier-3 plugin-safe page-only components (`CodexAndNotes`,
-`OverworldActivities`, `ItemCategories`, `CraftingLogs`, `ActionExtraSystems`, `MapExtras`, `Voyages`,
-`Guides`, `DutyExtraDetails`, `Achievements`, `Social`, `Housing`, `Portraits`, `GoldSaucer`), and keeps the 4
-Tier-1/2 sensitive page-only components (`OtherItemNames`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`) off.
+surfaces, enables `NativePage` for the 13 Tier-3 plugin-safe page-only components (`CodexAndNotes`,
+`OverworldActivities`, `ItemCategories`, `CraftingLogs`, `ActionExtraSystems`, `MapExtras`,
+`Guides`, `DutyExtraDetails`, `Achievements`, `Social`, `Housing`, `Portraits`, `GoldSaucer`), and keeps the 5
+Tier-1/2 sensitive page-only components (`OtherItemNames`, `Voyages`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`) off.
+**Story-focused (Plugin-safe)** (`StoryOnly`) uses `NativePage` for 6 story-critical components
+(`Talk`, `Subtitle`, `ChatBubbles`, `BattleTalk`, `CodexAndNotes`, `OverworldActivities`) and
+`InGameText` for 14 core world/gameplay surfaces (`Selection`, `Quests`, `QuestDetails`,
+`Nameplates`, `Interactables`, `Items`, `ItemDescriptions`, `Actions`, `ActionDescriptions`,
+`StatusNames`, `StatusDescriptions`, `Map`, `Duties`, `DutyDescriptions`).
 Each category and group has a bulk mode combo, and each leaf row has its own mode selector (`Off`,
 `Full native (replaces data)`, `Compatible native (plugin-safe)`, `Overlay`, or disabled
 `Covered by full native` when superseded by its Full native sibling). **Show English** toggles appear

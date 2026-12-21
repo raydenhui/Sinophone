@@ -68,11 +68,11 @@ public sealed partial class ConfigWindow
 
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
-        PresetButton(text.PresetFullChinese, text.PresetFullChineseHint, ComponentPreset.FullChinese, active);
-        ImGui.TableNextColumn();
         PresetButton(text.PresetPluginSafe, text.PresetPluginSafeHint, ComponentPreset.PluginSafe, active);
         ImGui.TableNextColumn();
         PresetButton(text.PresetStoryOnly, text.PresetStoryOnlyHint, ComponentPreset.StoryOnly, active);
+        ImGui.TableNextColumn();
+        PresetButton(text.PresetFullChinese, text.PresetFullChineseHint, ComponentPreset.FullChinese, active);
         ImGui.TableNextColumn();
         PresetButton(text.PresetOverlayOnly, text.PresetOverlayOnlyHint, ComponentPreset.OverlayOnly, active);
 

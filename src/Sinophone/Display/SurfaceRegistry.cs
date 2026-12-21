@@ -145,7 +145,7 @@ public static class SurfaceRegistry
             SupportsInGameText: true,
             SupportsOverlay: false,
             IsStoryPage: false,
-            IsCompatibilitySensitive: false,
+            IsCompatibilitySensitive: true,
             SupportsShowEnglish: false,
             Group: SurfaceGroup.Names),
         new(
@@ -305,7 +305,7 @@ public static class SurfaceRegistry
             SupportsInGameText: false,
             SupportsOverlay: false,
             IsStoryPage: false,
-            IsCompatibilitySensitive: false,
+            IsCompatibilitySensitive: true,
             SupportsShowEnglish: false,
             Group: SurfaceGroup.Map),
         new(

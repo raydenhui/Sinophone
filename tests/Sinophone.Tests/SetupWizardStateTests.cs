@@ -164,5 +164,20 @@ public class SetupWizardStateTests
             if (descriptor.SupportsShowEnglish)
                 Assert.True(config.SurfaceSettingsFor(descriptor.Surface).ShowEnglish);
         }
+
+        state.SelectedPreset = ComponentPreset.OverlayOnly;
+        state.ShowEnglishShortNames = false;
+        state.ApplyTo(config);
+
+        Assert.Equal(DisplayMode.Overlay, config.TalkSettings.Mode);
+        Assert.Equal(DisplayMode.Overlay, config.ItemNameSettings.Mode);
+        Assert.False(config.TalkSettings.ShowEnglish);
+        Assert.False(config.ItemNameSettings.ShowEnglish);
+
+        state.ShowEnglishShortNames = true;
+        state.ApplyTo(config);
+
+        Assert.True(config.TalkSettings.ShowEnglish);
+        Assert.True(config.ItemNameSettings.ShowEnglish);
     }
 }

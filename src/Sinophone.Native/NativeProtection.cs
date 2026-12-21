@@ -72,6 +72,9 @@ public sealed class NativeProtection
         ["MYCWarResultNotebook"] = [8],
         // Keep English commands and aliases; only col 7 (Description) translates.
         ["TextCommand"] = [5, 6, 8, 9],
+        // Keep Dawntrail Ambitious/Modest Lure chat messages (cols 1..3) English for AutoHook
+        // and GatherBuddyReborn; only col 0 (Fishing Log description Text) translates.
+        ["FishParameter"] = [1, 2, 3],
     };
 
     public static NativeProtection Default { get; } = new(

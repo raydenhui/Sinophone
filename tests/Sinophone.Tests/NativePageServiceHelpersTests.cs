@@ -607,7 +607,7 @@ public class NativePageServiceHelpersTests
             (NativeComponent.CombatAndLinkedChatLog, TranslationSurface.CombatAndLinkedChatLog, "LogMessage", "LogFilter"),
             (NativeComponent.Housing, TranslationSurface.Housing, "HousingAppeal", "MJIText"),
             (NativeComponent.Portraits, TranslationSurface.Portraits, "BannerBg", "CharaCardBase"),
-            (NativeComponent.GoldSaucer, TranslationSurface.GoldSaucer, "GoldSaucerTextData", "TripleTriadRule"),
+            (NativeComponent.GoldSaucer, TranslationSurface.GoldSaucer, "GoldSaucerArcadeMachine", "ChocoboRaceAbility"),
         ];
 
         foreach (var (component, surface, primary, fallback) in splitComponents)

@@ -212,17 +212,32 @@ public class NativeUiPolicyInvariantTests
 
         foreach (var blocked in NativeProtection.DefaultSheets)
             Assert.Null(NativeUiPolicy.ClassifyDynamicSheet(blocked));
+
+        // Plugin-matched sheets intentionally fall to Others instead of Tier-3 prefix rules.
+        Assert.Null(NativeUiPolicy.ClassifyDynamicSheet("GcArmyExpedition"));
+        Assert.Null(NativeUiPolicy.ClassifyDynamicSheet("GoldSaucerTextData"));
+        Assert.Null(NativeUiPolicy.ClassifyDynamicSheet("TripleTriadRule"));
     }
 
     [Fact]
     public void RawExdSheetSpecs_HasNoDuplicatesValidSlotsAndMatchesPolicyRules()
     {
+        HashSet<string> expectedOthersFallbackSpecs = ["GoldSaucerTextData", "GcArmyExpedition"];
         var seen = new HashSet<(string Sheet, string Field)>();
 
         foreach (var spec in RawExdTranslationLoader.SheetSpecs)
         {
             Assert.NotEmpty(spec.Fields);
-            Assert.NotNull(NativeUiPolicy.RuleFor(spec.SheetName));
+            if (expectedOthersFallbackSpecs.Contains(spec.SheetName))
+            {
+                Assert.Null(NativeUiPolicy.RuleFor(spec.SheetName));
+                Assert.Null(NativeUiPolicy.ClassifyDynamicSheet(spec.SheetName));
+                Assert.False(NativeProtection.Default.IsBlockedSheet(spec.SheetName));
+            }
+            else
+            {
+                Assert.NotNull(NativeUiPolicy.RuleFor(spec.SheetName));
+            }
 
             foreach (var field in spec.Fields)
             {

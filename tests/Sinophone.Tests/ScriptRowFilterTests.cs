@@ -1378,29 +1378,31 @@ public class ScriptRowFilterTests : IDisposable
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Duties), "raid/000/Raid_00001"));
         Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), "raid/000/Raid_00001"));
 
-        // transport/ChocoboTaxiStand and transport/Aetheryte share Talk + Selection row filtering.
-        Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "transport/ChocoboTaxiStand"));
-        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "transport/ChocoboTaxiStand"));
+        // transport/ChocoboTaxiStand and transport/Aetheryte belong to Selection only so Talk never
+        // overwrites Aetheryte/Lifestream menu prompts.
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "transport/ChocoboTaxiStand"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "transport/ChocoboTaxiStand"));
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "transport/ChocoboTaxiStand"));
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "transport/ChocoboTaxiStand"));
         Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), "transport/ChocoboTaxiStand"));
 
-        Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "transport/Aetheryte"));
-        Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "transport/Aetheryte"));
+        Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "transport/Aetheryte"));
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Map), "transport/Aetheryte"));
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "transport/Aetheryte"));
         Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), "transport/Aetheryte"));
 
-        // custom/ (Talk + Selection + OtherMenus) and shop/ (Selection + Shops)
-        Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "custom/000/Cmn_00001"));
+        // custom/ (Selection + OtherMenus only; Talk excluded so AutoRetainer/Lifestream/Deliveroo/Saucy stay safe)
+        // and shop/ (Selection + Shops)
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "custom/000/Cmn_00001"));
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "custom/000/Cmn_00001"));
         Assert.Equal(ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.OtherMenus), "custom/000/Cmn_00001"));
         Assert.Equal(
-            ScriptRowFilter.Dialogue | ScriptRowFilter.Ui,
+            ScriptRowFilter.Ui,
             NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.OtherMenus), "custom/000/Cmn_00001"));
         Assert.Equal(
             ScriptRowFilter.All,
-            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection, TranslationSurface.OtherMenus), "custom/000/Cmn_00001"));
+            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection, TranslationSurface.OtherMenus), "custom/000/Cmn_00001"));
 
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "shop/000/Shop_00001"));
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.OtherMenus), "shop/000/Shop_00001"));

@@ -379,8 +379,8 @@ them. **Reset All** clears `ActiveFontPack` but keeps the added packs and the in
 
 ### Native text mode
 
-The Components section provides 4 quick presets (**Full Chinese**, **Plugin-safe (Hybrid)**,
-**Story only (Minimal)**, **Overlay only (No font mod)**), a link to
+The Components section provides 4 quick presets (**Plugin-safe (Hybrid)**,
+**Story-focused (Plugin-safe)**, **Full Chinese**, **Overlay only (No font mod)**), a link to
 [docs/component-coverage.md](component-coverage.md), and organizes all 41 surfaces into one
 aligned 3-column table under three categories (**Story & Dialogue**, **Names & World**,
 **UI & Systems**). Ten expandable `SurfaceGroup` rows (**Quests & Journal**,
@@ -418,11 +418,13 @@ per-environment pool (`NativePagePool`), so toggling component modes reuses prev
 pages instead of rebuilding every sheet from scratch.
 `TranslationSurface.Talk` mode `InGameText` writes into the Talk box; mode `Overlay` keeps the
 plugin window. `TranslationSurface.Subtitle`
-uses `NativePage`/`InGameText`/`Overlay` for `TalkSubtitle`. The first-run **Full Chinese** preset
-selects `NativePage` for every page-capable surface; **Story only** pages the story surfaces;
-**Plugin-safe** uses `InGameText` where a surface supports it, enables `NativePage` for Tier-3
-plugin-safe page-only components, and leaves Tier-1/2 sensitive page-only components `Off`;
-**Overlay only** uses the overlay.
+uses `NativePage`/`InGameText`/`Overlay` for `TalkSubtitle`. The first-run **Plugin-safe** preset
+uses `InGameText` for all 23 compatible-native surfaces, enables `NativePage` for the 13 Tier-3
+plugin-safe page-only components, and leaves the 5 Tier-1/2 sensitive page-only components `Off`;
+**Story-focused** (`StoryOnly`) uses `NativePage` for 6 story-critical components (`Talk`,
+`Subtitle`, `ChatBubbles`, `BattleTalk`, `CodexAndNotes`, `OverworldActivities`) and `InGameText`
+for 14 core world/gameplay surfaces; **Full Chinese** selects `NativePage` for every page-capable
+surface; and **Overlay only** uses the overlay.
 Native modes warn that a CJK game font is required. Subtitles also have their own overlay width and
 position settings, always anchored to the bottom line when text grows.
 
