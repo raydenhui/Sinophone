@@ -422,6 +422,51 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
     }
 
     [Fact]
+    public void MenuLookup_BeastTribe_MatchesCapitalizedUiNamesForLowercaseExdRows()
+    {
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["BeastTribe"] = new()
+            {
+                [2] = [Encoding.UTF8.GetBytes("風精靈族：暫留地風精靈"), [], Encoding.UTF8.GetBytes("風精靈族友好度")],
+                [3] = [Encoding.UTF8.GetBytes("地靈族：第789洞穴團"), [], Encoding.UTF8.GetBytes("地靈族友好度")],
+                [8] = [Encoding.UTF8.GetBytes("莫古利族：莫古利修復團"), [], Encoding.UTF8.GetBytes("莫古利族友好度")],
+                [12] = [Encoding.UTF8.GetBytes("仙子族：夢園仙子"), [], Encoding.UTF8.GetBytes("仙子族友好度")],
+                [14] = [Encoding.UTF8.GetBytes("矮人族：沃茨之錘"), [], Encoding.UTF8.GetBytes("矮人族友好度")],
+            },
+        };
+
+        var lookup = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishBeastTribes:
+            [
+                (2u, "sylphs", "", "Sylphic Relations"),
+                (3u, "kobolds", "", "Kobold Relations"),
+                (8u, "moogles", "", "Moogle Relations"),
+                (12u, "pixies", "", "Pixie Relations"),
+                (14u, "dwarves", "", "Dwarf Relations"),
+            ]);
+
+        Assert.True(lookup.TryResolveMenuLabel("Sylphs", out var sylphs));
+        Assert.Equal("風精靈族：暫留地風精靈", sylphs);
+        Assert.True(lookup.TryResolveMenuLabel("sylphs", out var sylphsLower));
+        Assert.Equal("風精靈族：暫留地風精靈", sylphsLower);
+
+        Assert.True(lookup.TryResolveMenuLabel("Kobolds", out var kobolds));
+        Assert.Equal("地靈族：第789洞穴團", kobolds);
+        Assert.True(lookup.TryResolveMenuLabel("Moogles", out var moogles));
+        Assert.Equal("莫古利族：莫古利修復團", moogles);
+        Assert.True(lookup.TryResolveMenuLabel("Pixies", out var pixies));
+        Assert.Equal("仙子族：夢園仙子", pixies);
+        Assert.True(lookup.TryResolveMenuLabel("Dwarves", out var dwarves));
+        Assert.Equal("矮人族：沃茨之錘", dwarves);
+        Assert.True(lookup.TryResolveMenuLabel("sylphic relations", out var relation));
+        Assert.Equal("風精靈族友好度", relation);
+    }
+
+    [Fact]
     public void GatingAndNeedsSurfaceLookup_RespectIndependentModesAndNativeUiPolicyClaims()
     {
         var config = new Configuration { Enabled = true, NativeUiEnabled = false };
