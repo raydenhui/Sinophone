@@ -1,8 +1,12 @@
 extern alias Coverage;
 
+using System.Text;
 using System.Text.Json;
 using Coverage::Sinophone.Coverage;
 using Sinophone.Data;
+using Sinophone.Display;
+using Sinophone.Native;
+using Sinophone.NativeUi;
 
 namespace Sinophone.Tests;
 
@@ -475,7 +479,10 @@ public sealed class CoveragePipelineTests : IDisposable
     {
         var opts = Coverage::Options.Parse(
         [
+            "--audit-static",
+            "--mode", "PAGE",
             "--data", "/tmp/data",
+            "--fallback-data", "/tmp/fallback",
             "--en", "/tmp/en",
             "--out", "/tmp/out",
             "--variant", "CN",
@@ -483,13 +490,16 @@ public sealed class CoveragePipelineTests : IDisposable
             "--gate", "/tmp/gate.json",
             "--baseline", "/tmp/base.json",
             "--dump", "https://example.invalid/dump",
-            "--list-sheets",
+            "--list-sheets", "in-game",
             "--gaps",
             "--dry-run",
             "-h",
         ]);
 
+        Assert.True(opts.AuditStatic);
+        Assert.Equal("page", opts.Mode);
         Assert.Equal("/tmp/data", opts.DataDirectory);
+        Assert.Equal("/tmp/fallback", opts.FallbackDataDirectory);
         Assert.Equal("/tmp/en", opts.EnDirectory);
         Assert.Equal("/tmp/out", opts.OutputDirectory);
         Assert.Equal("cn", opts.Variant);
@@ -498,6 +508,7 @@ public sealed class CoveragePipelineTests : IDisposable
         Assert.Equal("/tmp/base.json", opts.BaselinePath);
         Assert.Equal("https://example.invalid/dump", opts.DumpBaseUrl);
         Assert.True(opts.ListSheets);
+        Assert.Equal("in-game", opts.ListSheetsScope);
         Assert.True(opts.GapsOnly);
         Assert.True(opts.DryRun);
         Assert.True(opts.ShowHelp);
@@ -505,10 +516,331 @@ public sealed class CoveragePipelineTests : IDisposable
 
     [Theory]
     [InlineData("--language", "zh")]
+    [InlineData("--mode", "invalid")]
+    [InlineData("--list-sheets", "bogus")]
     [InlineData("--data")]
     [InlineData("--unknown-flag")]
     public void Options_Parse_RejectsInvalidLanguageMissingValueOrUnknownFlag(params string[] args)
         => Assert.Throws<ArgumentException>(() => Coverage::Options.Parse(args));
+
+    // --- EnCsvTable, NativePageEvaluator, InGameTextEvaluator, Two-Mode Report & GateV2 ---
+
+    [Fact]
+    public void EnCsvTable_ParsesNamedColumnsAndCandidateFallbacks()
+    {
+        var table = EnCsvTable.Parse("""
+            key,0,1
+            #,Name,Description
+            int32,str,str
+            1,"Potion","Restores HP."
+            2,"","No name."
+            """);
+
+        Assert.Equal(2, table.RowCount);
+        Assert.Equal("Potion", table.GetValue(1, "Name"));
+        Assert.Equal("Restores HP.", table.GetValueOrFirst(1, "Missing", "Description"));
+        Assert.Single(table.ReadColumn("Name"));
+        Assert.Equal(2, table.ReadTwoColumns("Name", "Description").Count);
+    }
+
+    [Fact]
+    public void NativePageEvaluator_ComputesWritableSlotsFallbackProtectionAndSchemaWarnings()
+    {
+        // Build synthetic EXH schemas for Status (2 slots: Name[0], Description[1]),
+        // ConfigKey (2 slots: col 0 protected Label, col 1 Text), and ContentFinderCondition (1 slot -> out-of-range bilingual [1,2]).
+        var statusSchema = ExhSchema.Parse(NativeTestData.BuildExh(8, [0, 4], [(1, 2)], 1));
+        var configKeySchema = ExhSchema.Parse(NativeTestData.BuildExh(8, [0, 4], [(1, 1)], 1));
+        var shortCfcSchema = ExhSchema.Parse(NativeTestData.BuildExh(4, [0], [(1, 1)], 1));
+
+        var primary = new FakeRawSheetReader(
+            schemas: new Dictionary<string, ExhSchema>(StringComparer.Ordinal)
+            {
+                ["Status"] = statusSchema,
+                ["ConfigKey"] = configKeySchema,
+                ["ContentFinderCondition"] = shortCfcSchema,
+                ["CustomUnlistedSheet"] = statusSchema,
+            },
+            rows: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+            {
+                ["Status"] = new()
+                {
+                    [1] = [Encoding.UTF8.GetBytes("強化"), Encoding.UTF8.GetBytes("攻擊力提升。")],
+                    [2] = [Encoding.UTF8.GetBytes(""), Encoding.UTF8.GetBytes("English only fallback test")],
+                },
+                ["ConfigKey"] = new()
+                {
+                    [1] = [Encoding.UTF8.GetBytes("KEY_JUMP"), Encoding.UTF8.GetBytes("跳躍")],
+                },
+                ["ContentFinderCondition"] = new()
+                {
+                    [1] = [Encoding.UTF8.GetBytes("CODE_1")],
+                },
+                ["CustomUnlistedSheet"] = new()
+                {
+                    [1] = [Encoding.UTF8.GetBytes("未分類名稱"), Encoding.UTF8.GetBytes("未分類說明")],
+                },
+            });
+
+        var fallback = new FakeRawSheetReader(
+            schemas: new Dictionary<string, ExhSchema>(StringComparer.Ordinal)
+            {
+                ["Status"] = statusSchema,
+            },
+            rows: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+            {
+                ["Status"] = new()
+                {
+                    [2] = [Encoding.UTF8.GetBytes("简体名称"), Encoding.UTF8.GetBytes("简体说明")],
+                },
+            });
+
+        var result = new NativePageEvaluator(primary, fallback).Run();
+
+        // StatusNames owns slot 0 only (bilingual): row 1 primary Han, row 2 fallback-filled Han.
+        var statusNames = result.BySurface[TranslationSurface.StatusNames];
+        Assert.Equal(2, statusNames.TotalCells);
+        Assert.Equal(2, statusNames.TranslatedCells);
+        Assert.Equal(1, statusNames.FallbackFilledCells);
+        Assert.Equal(2, statusNames.BilingualCells);
+
+        // StatusDescriptions owns slot 1 only (not bilingual): row 1 primary Han, row 2 fallback-filled Han.
+        var statusDesc = result.BySurface[TranslationSurface.StatusDescriptions];
+        Assert.Equal(2, statusDesc.TotalCells);
+        Assert.Equal(2, statusDesc.TranslatedCells);
+        Assert.Equal(1, statusDesc.FallbackFilledCells);
+        Assert.Equal(0, statusDesc.BilingualCells);
+
+        // ConfigKey col 0 is protected -> only slot 1 writable.
+        var otherMenus = result.BySurface[TranslationSurface.OtherMenus];
+        Assert.True(otherMenus.BySheet.TryGetValue("ConfigKey", out var configKeyTally));
+        Assert.Equal(1, configKeyTally.WritableSlots);
+        Assert.Equal(1, configKeyTally.ProtectedSlots);
+        Assert.Equal(1, configKeyTally.TranslatedCells);
+
+        // Short ContentFinderCondition schema triggers BilingualSlotOutOfRange warnings for slots 1 and 2.
+        Assert.Contains(
+            result.AllWarnings,
+            static w => w.Sheet == "ContentFinderCondition" && w.Kind == "BilingualSlotOutOfRange");
+
+        // Unlisted non-blocked sheet lands under Others.
+        var others = result.BySurface[TranslationSurface.Others];
+        Assert.Equal(1, others.DynamicSheets);
+        Assert.Equal(2, others.TranslatedCells);
+    }
+
+    [Fact]
+    public void InGameTextEvaluator_EvaluatesAllDynamicLookupsAndSkipsMacros()
+    {
+        var raw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Item"] = new() { [1] = [U("藥水"), U("藥水"), U("恢復體力。"), U("藥水")] },
+            ["EventItemHelp"] = new() { [1] = [U("活動道具說明。")] },
+            ["Action"] = new() { [1] = [U("先鋒劍")] },
+            ["ActionTransient"] = new() { [1] = [U("發動物理攻擊。")] },
+            ["Trait"] = new() { [1] = [U("力量提升")] },
+            ["TraitTransient"] = new() { [1] = [U("力量增加。")] },
+            ["Status"] = new() { [1] = [U("守護"), U("減輕傷害。")] },
+            ["Quest"] = new() { [65537] = [U("冒險啟程")] },
+            ["Leve"] = new() { [1] = [U("討伐任務"), U("討伐魔物。")] },
+            ["JournalCategory"] = new() { [1] = [U("主線任務")] },
+            ["ContentFinderCondition"] = new() { [1] = [U("CODE"), U("天然要害"), U("天然要害")] },
+            ["ContentFinderConditionTransient"] = new() { [1] = [U("海盜巢穴。")] },
+            ["ContentRoulette"] = new() { [1] = [U("練級隨機"), U("隨機"), U("隨機"), U("隨機副本說明。"), U("隨機")] },
+            ["GilShop"] = new() { [1] = [U("購買道具")] },
+            ["PlaceName"] = new() { [1] = [U("利姆薩·羅敏薩"), U("利姆薩·羅敏薩")] },
+            ["Weather"] = new() { [1] = [U("晴朗"), U("萬里無雲。")] },
+            ["Companion"] = new() { [1] = [U("陸行鳥寶寶"), U("陸行鳥寶寶")] },
+            ["Mount"] = new() { [1] = [U("專屬陸行鳥"), U("專屬陸行鳥")] },
+            ["MainCommand"] = new() { [1] = [U("角色")] },
+            ["ConfigKey"] = new() { [1] = [U("KEY_JUMP"), U("跳躍")] },
+            ["Addon"] = new() { [1] = [U("確定")], [2] = [U("共 <IntegerParameter(1)> 個")] },
+            ["LogMessage"] = new() { [1] = [U("登入成功。")], [2] = [U("獲得了 <StringParameter(1)>。")] },
+        };
+
+        var tables = new Dictionary<string, EnCsvTable>(StringComparer.Ordinal)
+        {
+            ["Item"] = EnCsvTable.Parse("#,Name,Description\n1,\"Potion\",\"Restores HP.\"\n"),
+            ["EventItemHelp"] = EnCsvTable.Parse("#,Description\n1,\"Event help.\"\n"),
+            ["Action"] = EnCsvTable.Parse("#,Name\n1,\"Fast Blade\"\n"),
+            ["ActionTransient"] = EnCsvTable.Parse("#,Description\n1,\"Delivers an attack.\"\n"),
+            ["Trait"] = EnCsvTable.Parse("#,Name\n1,\"Enhanced Strength\"\n"),
+            ["TraitTransient"] = EnCsvTable.Parse("#,Description\n1,\"Increases strength.\"\n"),
+            ["Status"] = EnCsvTable.Parse("#,Name,Description\n1,\"Rampart\",\"Reduces damage taken.\"\n"),
+            ["Quest"] = EnCsvTable.Parse("#,Name,Id\n65537,\"Coming to Gridania\",\"ClsAcn001\"\n"),
+            ["Leve"] = EnCsvTable.Parse("#,Name,Description\n1,\"Slay Beasts\",\"Defeat the beasts.\"\n"),
+            ["JournalCategory"] = EnCsvTable.Parse("#,Name\n1,\"Main Scenario\"\n"),
+            ["ContentFinderCondition"] = EnCsvTable.Parse("#,Name,NameShort\n1,\"Sastasha\",\"Sastasha\"\n"),
+            ["ContentFinderConditionTransient"] = EnCsvTable.Parse("#,Description\n1,\"A pirate cove.\"\n"),
+            ["ContentRoulette"] = EnCsvTable.Parse("#,Name,Category,Description,DutyType\n1,\"Leveling\",\"Roulette\",\"Random dungeon.\",\"Dungeon\"\n"),
+            ["GilShop"] = EnCsvTable.Parse("#,Name\n1,\"Purchase Items\"\n"),
+            ["PlaceName"] = EnCsvTable.Parse("#,Name,NameNoArticle\n1,\"Limsa Lominsa\",\"Limsa Lominsa\"\n"),
+            ["Weather"] = EnCsvTable.Parse("#,Name,Description\n1,\"Clear Skies\",\"Not a cloud.\"\n"),
+            ["Companion"] = EnCsvTable.Parse("#,Singular,Plural\n1,\"Baby Chocobo\",\"Baby Chocobos\"\n"),
+            ["Mount"] = EnCsvTable.Parse("#,Singular,Plural\n1,\"Company Chocobo\",\"Company Chocobos\"\n"),
+            ["MainCommand"] = EnCsvTable.Parse("#,Name\n1,\"Character\"\n"),
+            ["ConfigKey"] = EnCsvTable.Parse("#,Text\n1,\"Jump\"\n"),
+            ["Addon"] = EnCsvTable.Parse("#,Text\n1,\"Confirm\"\n2,\"Total <IntegerParameter(1)>\"\n"),
+            ["LogMessage"] = EnCsvTable.Parse("#,Text\n1,\"Login successful.\"\n2,\"Obtained <StringParameter(1)>.\"\n"),
+        };
+
+        var questLookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65537, "Coming to Gridania", "ClsAcn001")],
+            englishLeves: [(1, "Slay Beasts", "Defeat the beasts.")],
+            englishJournalCategories: [(1, "Main Scenario")],
+            primaryRawSheets: raw);
+        var dutyLookup = DutyLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishConditions: [(1, "Sastasha", "Sastasha")],
+            englishConditionDescs: [(1, "A pirate cove.")],
+            englishRoulettes: [(1, "Leveling", "Roulette", "Random dungeon.", "Dungeon")]);
+        var shopLookup = ShopLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishShopSheets: new Dictionary<string, IReadOnlyList<(uint, string)>>
+            {
+                ["GilShop"] = [(1, "Purchase Items")],
+            });
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishPlaces: [(1, "Limsa Lominsa", "Limsa Lominsa")],
+            englishWeathers: [(1, "Clear Skies", "Not a cloud.")]);
+        var collectibleLookup = CollectibleLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishCompanions: [(1, "Baby Chocobo", "Baby Chocobos")],
+            englishMounts: [(1, "Company Chocobo", "Company Chocobos")]);
+        var menuLookup = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishAddons: [(1, "Confirm", false), (2, "Total <IntegerParameter(1)>", true)],
+            englishMainCommands: [(1, "Character")],
+            englishConfigKeys: [(1, "Jump")]);
+        var chatLogLookup = ChatLogLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            englishLogMessages: [(1, U("Login successful.")), (2, U("Obtained <StringParameter(1)>."))]);
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishActions: [(1, "Fast Blade")],
+            englishTraits: [(1, "Enhanced Strength")],
+            englishCommands: [(1, "Character")],
+            englishStatuses: [(1, "Rampart")],
+            englishPlaces: [(1, "PlaceName", "Limsa Lominsa")],
+            extras: new NativeSurfaceExtraSheets(
+                PrimaryRawSheets: raw,
+                QuestLookup: questLookup,
+                DutyLookup: dutyLookup,
+                MapLookup: mapLookup,
+                ShopLookup: shopLookup,
+                CollectibleLookup: collectibleLookup,
+                MenuLookup: menuLookup,
+                ChatLogLookup: chatLogLookup,
+                StatusDetails: [(1, "Rampart", "Reduces damage taken.")]));
+
+        var bundle = new DynamicLookupBundle(
+            surfaceLookup, questLookup, dutyLookup, shopLookup, mapLookup, collectibleLookup, menuLookup, chatLogLookup);
+
+        var results = InGameTextEvaluator.EvaluateFromBundle(bundle, tables, raw);
+
+        Assert.Equal(2, results[TranslationSurface.ItemDescriptions].Resolved);
+        Assert.Equal(1, results[TranslationSurface.Shops].Resolved);
+        Assert.Equal(2, results[TranslationSurface.Actions].Resolved);
+        Assert.Equal(2, results[TranslationSurface.ActionDescriptions].Resolved);
+        Assert.Equal(1, results[TranslationSurface.StatusNames].Resolved);
+        Assert.Equal(1, results[TranslationSurface.StatusDescriptions].Resolved);
+        Assert.Equal(2, results[TranslationSurface.Quests].Resolved);
+        Assert.Equal(1, results[TranslationSurface.QuestDetails].Resolved);
+        Assert.Equal(2, results[TranslationSurface.Map].Resolved);
+        Assert.Equal(1, results[TranslationSurface.MinionsAndPets].Resolved);
+        Assert.Equal(1, results[TranslationSurface.CollectibleNames].Resolved);
+        Assert.Equal(3, results[TranslationSurface.Menus].Resolved); // MainCommand + ConfigKey slot 1 + static Addon
+        Assert.Equal(1, results[TranslationSurface.Menus].Skipped);  // Macro Addon skipped
+        Assert.Equal(2, results[TranslationSurface.Duties].Resolved);
+        Assert.Equal(2, results[TranslationSurface.DutyDescriptions].Resolved);
+        Assert.Equal(1, results[TranslationSurface.ChatLog].Resolved);
+        Assert.Equal(1, results[TranslationSurface.ChatLog].Skipped); // Macro LogMessage skipped
+    }
+
+    [Fact]
+    public void Report_WriteTwoMode_BaselineV2_And_GateV2_RoundTripAndCatchRegressions()
+    {
+        var audit = StaticAuditor.Run();
+        var nativePage = new NativePageEvaluationResult(
+            new Dictionary<TranslationSurface, NativePageComponentTally>
+            {
+                [TranslationSurface.StatusNames] = new() { StaticSheets = 1, TotalCells = 10, TranslatedCells = 9, NoChineseCells = 1 },
+            },
+            [new SchemaWarning("OtherMenus", "ConfigKey", "SuspiciousAsciiSlot", "slot 0 looks ASCII")]);
+        var inGame = new Dictionary<TranslationSurface, Tally>
+        {
+            [TranslationSurface.Menus] = new() { Total = 10, Resolved = 8, ResolvedById = 8 },
+        };
+
+        var outDir = Path.Combine(_root, "two-mode-report");
+        Report.WriteTwoMode(outDir, "TC", "7.0", "en", "both", audit, nativePage, inGame, null, null);
+
+        var md = File.ReadAllText(Path.Combine(outDir, "coverage.md"));
+        Assert.Contains("# Two-Mode Component Translation Coverage", md);
+        Assert.Contains("## Schema and slot warnings", md);
+        Assert.Contains("SuspiciousAsciiSlot", md);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "coverage.json")));
+        Assert.Equal(2, doc.RootElement.GetProperty("FormatVersion").GetInt32());
+        Assert.Equal(41, doc.RootElement.GetProperty("StaticAudit").GetProperty("TotalSurfaces").GetInt32());
+
+        var baselinePath = Path.Combine(_root, "baseline-v2.json");
+        Report.WriteBaselineV2(baselinePath, "TC", audit, nativePage, inGame, null);
+        Assert.Equal(0, Report.GateV2(baselinePath, audit, nativePage, inGame, null));
+
+        // Regress NativePage count -> fails GateV2.
+        var regressedPage = new NativePageEvaluationResult(
+            new Dictionary<TranslationSurface, NativePageComponentTally>
+            {
+                [TranslationSurface.StatusNames] = new() { StaticSheets = 1, TotalCells = 10, TranslatedCells = 8, NoChineseCells = 2 },
+            },
+            []);
+        Assert.Equal(1, Report.GateV2(baselinePath, audit, regressedPage, inGame, null));
+
+        // Regress InGameText count -> fails GateV2.
+        var regressedInGame = new Dictionary<TranslationSurface, Tally>
+        {
+            [TranslationSurface.Menus] = new() { Total = 10, Resolved = 7, ResolvedById = 7 },
+        };
+        Assert.Equal(1, Report.GateV2(baselinePath, audit, nativePage, regressedInGame, null));
+    }
+
+    private static byte[] U(string text) => Encoding.UTF8.GetBytes(text);
+
+    private sealed class FakeRawSheetReader : INativeRawSheetReader
+    {
+        private readonly Dictionary<string, ExhSchema> _schemas;
+        private readonly Dictionary<string, Dictionary<uint, byte[][]>> _rows;
+
+        public FakeRawSheetReader(
+            Dictionary<string, ExhSchema> schemas,
+            Dictionary<string, Dictionary<uint, byte[][]>> rows)
+        {
+            _schemas = schemas;
+            _rows = rows;
+        }
+
+        public IReadOnlyList<string> ListSheets() => [.. _schemas.Keys];
+
+        public bool TryGetSchema(string sheet, out ExhSchema schema) => _schemas.TryGetValue(sheet, out schema!);
+
+        public Dictionary<uint, byte[][]>? ReadSheetStrings(string sheet) => _rows.GetValueOrDefault(sheet);
+    }
 
     private string WriteCsv(string nameOrPath, string content)
     {

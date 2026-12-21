@@ -166,3 +166,158 @@ internal sealed class EnCsvSheetDescriptor : ISheetDescriptor, IParameterizedTem
         return string.Equals(first, second, StringComparison.Ordinal) ? [first] : [first, second];
     }
 }
+
+/// <summary>
+/// Multi-column named reader over a datamining CSV, used by <see cref="InGameTextEvaluator"/> and
+/// <see cref="NativePageEvaluator"/> to read arbitrary columns without re-parsing the file.
+/// </summary>
+internal sealed class EnCsvTable
+{
+    private readonly Dictionary<string, int> _columns;
+    private readonly Dictionary<uint, string[]> _rows;
+    private readonly List<uint> _rowOrder;
+
+    private EnCsvTable(
+        Dictionary<string, int> columns,
+        Dictionary<uint, string[]> rows,
+        List<uint> rowOrder)
+    {
+        _columns = columns;
+        _rows = rows;
+        _rowOrder = rowOrder;
+    }
+
+    public int RowCount => _rows.Count;
+
+    public IReadOnlyList<uint> RowIds => _rowOrder;
+
+    public static EnCsvTable Load(string path)
+        => Parse(File.ReadAllText(path), Path.GetFileName(path));
+
+    public static EnCsvTable Parse(string content, string sourceName = "<memory>")
+    {
+        var parsed = Csv.Parse(content);
+        var headerIndex = parsed.FindIndex(row => row.Length > 0 && row[0].Trim() == "#");
+        if (headerIndex < 0)
+            throw new InvalidDataException($"{sourceName} has no '#' header row.");
+
+        var header = parsed[headerIndex];
+        var columns = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < header.Length; i++)
+        {
+            var name = header[i].Trim();
+            if (name.Length > 0 && !columns.ContainsKey(name))
+                columns[name] = i;
+        }
+
+        var rows = new Dictionary<uint, string[]>(parsed.Count);
+        var order = new List<uint>(parsed.Count);
+        for (var i = headerIndex + 1; i < parsed.Count; i++)
+        {
+            var row = parsed[i];
+            if (row.Length == 0 || !uint.TryParse(row[0].Trim(), out var rowId))
+                continue;
+
+            if (!rows.ContainsKey(rowId))
+                order.Add(rowId);
+            rows[rowId] = row;
+        }
+
+        return new EnCsvTable(columns, rows, order);
+    }
+
+    public bool TryGetColumnIndex(string columnName, out int index)
+        => _columns.TryGetValue(columnName, out index);
+
+    public string GetValue(uint rowId, string columnName)
+    {
+        if (!_columns.TryGetValue(columnName, out var index) || !_rows.TryGetValue(rowId, out var row))
+            return string.Empty;
+
+        return index < row.Length ? row[index] : string.Empty;
+    }
+
+    public string GetValueOrFirst(uint rowId, params string[] candidateColumns)
+    {
+        foreach (var col in candidateColumns)
+        {
+            if (_columns.TryGetValue(col, out var index) && _rows.TryGetValue(rowId, out var row))
+                return index < row.Length ? row[index] : string.Empty;
+        }
+
+        return string.Empty;
+    }
+
+    public List<(uint Id, string Value)> ReadColumn(params string[] candidateColumns)
+    {
+        var colIndex = -1;
+        foreach (var col in candidateColumns)
+        {
+            if (_columns.TryGetValue(col, out colIndex))
+                break;
+        }
+
+        var list = new List<(uint Id, string Value)>();
+        if (colIndex < 0)
+            return list;
+
+        foreach (var id in _rowOrder)
+        {
+            var row = _rows[id];
+            var value = colIndex < row.Length ? row[colIndex] : string.Empty;
+            if (!string.IsNullOrWhiteSpace(value))
+                list.Add((id, value));
+        }
+
+        return list;
+    }
+
+    public List<(uint Id, string Col1, string Col2)> ReadTwoColumns(string col1, string col2)
+    {
+        var idx1 = _columns.TryGetValue(col1, out var i1) ? i1 : -1;
+        var idx2 = _columns.TryGetValue(col2, out var i2) ? i2 : -1;
+        var list = new List<(uint Id, string Col1, string Col2)>();
+        if (idx1 < 0 && idx2 < 0)
+            return list;
+
+        foreach (var id in _rowOrder)
+        {
+            var row = _rows[id];
+            var v1 = idx1 >= 0 && idx1 < row.Length ? row[idx1] : string.Empty;
+            var v2 = idx2 >= 0 && idx2 < row.Length ? row[idx2] : string.Empty;
+            if (!string.IsNullOrWhiteSpace(v1) || !string.IsNullOrWhiteSpace(v2))
+                list.Add((id, v1, v2));
+        }
+
+        return list;
+    }
+
+    public List<(uint Id, string Col1, string Col2, string Col3)> ReadThreeColumns(
+        string col1,
+        string col2,
+        string col3)
+    {
+        var idx1 = _columns.TryGetValue(col1, out var i1) ? i1 : -1;
+        var idx2 = _columns.TryGetValue(col2, out var i2) ? i2 : -1;
+        var idx3 = _columns.TryGetValue(col3, out var i3) ? i3 : -1;
+        var list = new List<(uint Id, string Col1, string Col2, string Col3)>();
+        if (idx1 < 0 && idx2 < 0 && idx3 < 0)
+            return list;
+
+        foreach (var id in _rowOrder)
+        {
+            var row = _rows[id];
+            var v1 = idx1 >= 0 && idx1 < row.Length ? row[idx1] : string.Empty;
+            var v2 = idx2 >= 0 && idx2 < row.Length ? row[idx2] : string.Empty;
+            var v3 = idx3 >= 0 && idx3 < row.Length ? row[idx3] : string.Empty;
+            if (!string.IsNullOrWhiteSpace(v1)
+                || !string.IsNullOrWhiteSpace(v2)
+                || !string.IsNullOrWhiteSpace(v3))
+            {
+                list.Add((id, v1, v2, v3));
+            }
+        }
+
+        return list;
+    }
+}

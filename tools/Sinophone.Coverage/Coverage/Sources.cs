@@ -144,4 +144,25 @@ internal static class Sources
 
     public static IEnumerable<string> SheetsInUse()
         => All.Select(source => source.Sheet).Distinct(StringComparer.Ordinal).OrderBy(sheet => sheet, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Sheets required by the requested scope: <c>store</c> (53 TranslationStore sheets),
+    /// <c>in-game</c> (store + all 8 dynamic Compatible Native lookup sheets), <c>page</c> (all
+    /// static <see cref="Sinophone.NativeUi.NativeUiPolicy.Rules"/> sheets), or <c>all</c>.
+    /// </summary>
+    public static IEnumerable<string> SheetsForScope(string scope)
+    {
+        IEnumerable<string> set = scope.ToLowerInvariant() switch
+        {
+            "store" => SheetsInUse(),
+            "in-game" => SheetsInUse().Concat(InGameTextEvaluator.DynamicLookupSheets),
+            "page" => Sinophone.NativeUi.NativeUiPolicy.Rules.Select(static r => r.Sheet),
+            "all" => SheetsInUse()
+                .Concat(InGameTextEvaluator.DynamicLookupSheets)
+                .Concat(Sinophone.NativeUi.NativeUiPolicy.Rules.Select(static r => r.Sheet)),
+            _ => throw new ArgumentException($"Unknown --list-sheets scope: '{scope}'. Use all, store, in-game, or page."),
+        };
+
+        return set.Distinct(StringComparer.Ordinal).OrderBy(static sheet => sheet, StringComparer.Ordinal);
+    }
 }

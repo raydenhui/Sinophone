@@ -207,4 +207,76 @@ public class CoverageToolTests
         Assert.True(Dynamic.IsRuntimeLabel("Lv. UNKNOWN"));
         Assert.False(Dynamic.IsRuntimeLabel("Duty 42"));
     }
+
+    [Fact]
+    public void Sources_SheetsForScope_CoversStoreInGamePageAndAll()
+    {
+        var store = Sources.SheetsForScope("store").ToHashSet(StringComparer.Ordinal);
+        var inGame = Sources.SheetsForScope("in-game").ToHashSet(StringComparer.Ordinal);
+        var page = Sources.SheetsForScope("page").ToHashSet(StringComparer.Ordinal);
+        var all = Sources.SheetsForScope("all").ToHashSet(StringComparer.Ordinal);
+
+        Assert.Equal(53, store.Count);
+        Assert.True(inGame.IsSupersetOf(store));
+        Assert.Contains("ConfigKey", inGame);
+        Assert.Contains("LogMessage", inGame);
+        Assert.Contains("ContentFinderConditionTransient", inGame);
+        Assert.True(page.Count >= 400);
+        Assert.True(all.IsSupersetOf(inGame));
+        Assert.True(all.IsSupersetOf(page));
+        Assert.Throws<ArgumentException>(() => Sources.SheetsForScope("bogus").ToList());
+    }
+
+    [Fact]
+    public void NativePageEvaluator_CheckSlotCjkInversion_CatchesConfigKeyAsciiSlotZeroBug()
+    {
+        // Simulate ConfigKey.exh where slot 0 is internal ASCII Label and slot 1 is Chinese Text (PR #390 bug class).
+        var rows = new List<string[]>();
+        for (var i = 0; i < 30; i++)
+            rows.Add([$"SYS_CONFIG_KEY_{i:D3}", $"系統設定項目{i}"]);
+
+        // Claiming slot 0 must trigger SuspiciousAsciiSlot warning pointing at slot 1.
+        var badWarnings = NativePageEvaluator.CheckSlotCjkInversion("OtherMenus", "ConfigKey", [0], rows);
+        var warning = Assert.Single(badWarnings);
+        Assert.Equal("SuspiciousAsciiSlot", warning.Kind);
+        Assert.Equal("ConfigKey", warning.Sheet);
+        Assert.Contains("slot 0", warning.Detail);
+        Assert.Contains("slot 1", warning.Detail);
+
+        // Claiming slot 1 (the localized display column) must emit zero warnings.
+        var goodWarnings = NativePageEvaluator.CheckSlotCjkInversion("OtherMenus", "ConfigKey", [1], rows);
+        Assert.Empty(goodWarnings);
+    }
+
+    [Fact]
+    public void StaticAuditor_WriteReport_ProducesValidMarkdownAndJson()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "sinophone-static-audit-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var report = StaticAuditor.Run();
+            Assert.Empty(report.Errors);
+
+            using var sw = new StringWriter();
+            StaticAuditor.PrintSummary(report, sw);
+            Assert.Contains("Static coverage audit: 41 surfaces", sw.ToString());
+            Assert.Contains("Errors: 0", sw.ToString());
+
+            StaticAuditor.WriteReport(directory, report);
+            var md = File.ReadAllText(Path.Combine(directory, "static-audit.md"));
+            var json = File.ReadAllText(Path.Combine(directory, "static-audit.json"));
+
+            Assert.Contains("# Static Component Coverage Audit", md);
+            Assert.Contains("| `Menus` |", md);
+            Assert.Contains("| `OtherMenus` |", md);
+            Assert.Contains("\"FormatVersion\": 2", json);
+            Assert.Contains("\"TotalSurfaces\": 41", json);
+            Assert.Contains("\"ErrorCount\": 0", json);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
 }
