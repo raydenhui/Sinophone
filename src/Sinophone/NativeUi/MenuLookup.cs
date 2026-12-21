@@ -63,10 +63,11 @@ public sealed class MenuLookup
 
     /// <summary>
     /// Resolves a static English UI chrome label to Chinese. Uses exact case-sensitive matching for
-    /// <c>Addon</c>/<c>ConfigKey</c>/<c>MainCommand</c>/<c>BaseParam</c>/<c>BeastTribe</c>, with a
-    /// case-insensitive fallback for <c>ClassJob</c> (because English <c>ClassJob.Name</c> rows are
-    /// lowercase such as <c>"paladin"</c> while the UI renders <c>"Paladin"</c>), and retries
-    /// soft-hyphen wraps (<c>-\r</c> / <c>-\n</c>) when the primary normalized key misses.
+    /// <c>Addon</c>/<c>ConfigKey</c>/<c>MainCommand</c>/<c>BaseParam</c>, with a
+    /// case-insensitive fallback for <c>ClassJob</c> and <c>BeastTribe</c> (because English EXD
+    /// stores some entries in lowercase such as <c>"paladin"</c>, <c>"sylphs"</c>, <c>"kobolds"</c>,
+    /// <c>"moogles"</c>, <c>"pixies"</c>, and <c>"dwarves"</c> while the UI capitalizes them), and
+    /// retries soft-hyphen wraps (<c>-\r</c> / <c>-\n</c>) when the primary normalized key misses.
     /// </summary>
     public bool TryResolveMenuLabel(string? englishText, out string chineseText)
     {
@@ -231,6 +232,19 @@ public sealed class MenuLookup
                 indexedSheets.Add(sheetName);
         }
 
+        void TryAddCaseInsensitive(string sheetName, string? english, string? chinese)
+        {
+            if (string.IsNullOrWhiteSpace(english) || string.IsNullOrWhiteSpace(chinese))
+                return;
+
+            var key = NormalizeKey(english);
+            if (key.Length <= 1 || RawLookupHelpers.IsPureNumericOrSymbol(key))
+                return;
+
+            if (classJobMap.TryAdd(key, chinese))
+                indexedSheets.Add(sheetName);
+        }
+
         void IndexSingleColumnSheet(string sheetName, IReadOnlyList<(uint Id, string Text)>? rows, int colIndex, bool filterMacros = false)
         {
             if (rows is null)
@@ -258,19 +272,8 @@ public sealed class MenuLookup
 
                 var cnName = ResolveStaticCellText("ClassJob", id, 0);
                 var cnFemale = ResolveStaticCellText("ClassJob", id, 2) ?? cnName;
-                if (cnName is not null)
-                {
-                    var key = NormalizeKey(enName);
-                    if (key.Length > 1 && classJobMap.TryAdd(key, cnName))
-                        indexedSheets.Add("ClassJob");
-                }
-
-                if (cnFemale is not null)
-                {
-                    var femKey = NormalizeKey(enFemale);
-                    if (femKey.Length > 1 && classJobMap.TryAdd(femKey, cnFemale))
-                        indexedSheets.Add("ClassJob");
-                }
+                TryAddCaseInsensitive("ClassJob", enName, cnName);
+                TryAddCaseInsensitive("ClassJob", enFemale, cnFemale);
             }
         }
 
@@ -284,9 +287,9 @@ public sealed class MenuLookup
                 var cnName = ResolveStaticCellText("BeastTribe", id, 0);
                 var cnPlural = ResolveStaticCellText("BeastTribe", id, 1) ?? cnName;
                 var cnRelation = ResolveStaticCellText("BeastTribe", id, 2);
-                TryAddExact("BeastTribe", enName, cnName);
-                TryAddExact("BeastTribe", enPlural, cnPlural);
-                TryAddExact("BeastTribe", enRelation, cnRelation);
+                TryAddCaseInsensitive("BeastTribe", enName, cnName);
+                TryAddCaseInsensitive("BeastTribe", enPlural, cnPlural);
+                TryAddCaseInsensitive("BeastTribe", enRelation, cnRelation);
             }
         }
 
