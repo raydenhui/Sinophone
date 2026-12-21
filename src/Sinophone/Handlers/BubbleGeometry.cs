@@ -9,8 +9,8 @@ namespace Sinophone.Handlers;
 /// is the only padding worth carrying over, and it is a real inset: larger than zero and no wider
 /// than the nine-grid's fixed corners. A background that does not hold such a margin is holding
 /// another line or has not been laid out for this one, so the corners are the only padding that
-/// can be trusted. The corners are a fallback, not a floor on every line: using them as the
-/// padding for a line that already fits is what made a bubble taller than its text.
+/// can be trusted. The corners are a fallback, not a floor on every line, so short lines keep
+/// tight vertical padding.
 /// </remarks>
 internal static class BubbleGeometry
 {

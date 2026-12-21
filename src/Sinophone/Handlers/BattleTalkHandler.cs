@@ -1,7 +1,5 @@
 using Sinophone.Display;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Text;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using InteropGenerator.Runtime;
@@ -25,10 +23,7 @@ namespace Sinophone.Handlers;
 /// be restored: a line with no translation is simply passed through.
 ///
 /// Rows come from <c>NpcYell</c> (a yell whose output type includes the battle talk flag),
-/// <c>InstanceContentTextData</c> (dungeon narration), and <c>ContentTalk</c> (duty NPC lines). All
-/// three are already indexed, so this is a handler only.
-///
-/// Alpha and off by default, because the game can only draw Chinese with a CJK font mod.
+/// <c>InstanceContentTextData</c> (dungeon narration), and <c>ContentTalk</c> (duty NPC lines).
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class BattleTalkHandler : IDisposable
@@ -50,7 +45,7 @@ public sealed class BattleTalkHandler : IDisposable
     private readonly ChatLogRestorer? _chatLogRestorer;
     private readonly FailureRecorder? _failures;
 
-    private readonly List<nint> _buffers = new(BuffersKept + 1);
+    private readonly NativeCStringRing _buffers = new(BuffersKept);
 
     /// <summary>Set by any show hook, so the box can report whether the call was seen.</summary>
     private long _lastShowTimestamp;
@@ -545,41 +540,19 @@ public sealed class BattleTalkHandler : IDisposable
     /// The <c>NpcYell</c> row on screen, when the game's rolling yell list still has it. A row is
     /// used only for a yell that shows battle talk.
     /// </summary>
-    private static unsafe YellMatch ReadYell(
+    private static YellMatch ReadYell(
         string englishText,
         out DialogueContext context,
         out List<int>? parameters)
-    {
-        context = default;
-        parameters = null;
-
-        var yells = GameNpcYell.Instance();
-        if (yells is null)
-            return default;
-
-        for (var i = 0; i < yells->YellInfo.Length; i++)
-        {
-            ref var info = ref yells->YellInfo[i];
-            if (info.NpcYellRowId == 0 || !ShowsAsBattleTalk(info.OutputType))
-                continue;
-
-            if (!string.Equals(SeStringNodeText.ReadUtf8PlainText(ref info.Message).Trim(), englishText, StringComparison.Ordinal))
-                continue;
-
-            var values = info.MessageParams;
-            parameters = new List<int>(values.Length);
-            foreach (var value in values)
-                parameters.Add(unchecked((int)value));
-
-            context = new DialogueContext(new DialogueRowId("NpcYell", info.NpcYellRowId, "Text"));
-
-            return new YellMatch(
-                SeStringNodeText.ReadUtf8PlainText(ref info.Name).Trim(),
-                (info.Flags & GameNpcYell.NpcYellFlags.HideSpeakerName) != 0);
-        }
-
-        return default;
-    }
+        => AtkNodeHelpers.TryReadNpcYell(
+            englishText,
+            GameNpcYell.NpcYellOutputFlags.ShowBattleTalk,
+            out context,
+            out parameters,
+            out var name,
+            out var hideSpeakerName)
+            ? new YellMatch(name, hideSpeakerName)
+            : default;
 
     /// <summary>True when the yell's output type draws battle talk.</summary>
     internal static bool ShowsAsBattleTalk(GameNpcYell.NpcYellOutputFlags outputType)
@@ -754,28 +727,8 @@ public sealed class BattleTalkHandler : IDisposable
     private bool IsEnabled()
         => !_disposed && IsConfigured();
 
-    /// <summary>
-    /// Copies text into unmanaged UTF-8 memory and keeps it for the next few lines. The game copies
-    /// the strings into its own fields, but keeping a few costs nothing and covers a copy that
-    /// happens after the call returns.
-    /// </summary>
-    private unsafe CStringPointer Allocate(string text)
-    {
-        var bytes = Encoding.UTF8.GetBytes(text);
-        var pointer = Marshal.AllocHGlobal(bytes.Length + 1);
-
-        Marshal.Copy(bytes, 0, pointer, bytes.Length);
-        Marshal.WriteByte(pointer, bytes.Length, 0);
-
-        _buffers.Add(pointer);
-        while (_buffers.Count > BuffersKept)
-        {
-            Marshal.FreeHGlobal(_buffers[0]);
-            _buffers.RemoveAt(0);
-        }
-
-        return new CStringPointer((byte*)pointer);
-    }
+    private CStringPointer Allocate(string text)
+        => _buffers.Allocate(text);
 
     private void DisposeHooks()
     {
@@ -799,13 +752,7 @@ public sealed class BattleTalkHandler : IDisposable
         ForgetBuffers();
     }
 
-    private void ForgetBuffers()
-    {
-        foreach (var pointer in _buffers)
-            Marshal.FreeHGlobal(pointer);
-
-        _buffers.Clear();
-    }
+    private void ForgetBuffers() => _buffers.Clear();
 
     /// <summary>What the game's yell list said about the line on screen.</summary>
     private readonly record struct YellMatch(string Name, bool HideSpeakerName);

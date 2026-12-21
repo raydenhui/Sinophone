@@ -64,9 +64,6 @@ internal sealed class ChatLogPanelBufferState
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class ChatLogPanelHandler : IDisposable
 {
-    private const ulong FnvOffsetBasis = 14695981039346656037UL;
-    private const ulong FnvPrime = 1099511628211UL;
-
     internal delegate void SetChatTextDelegate(AtkTextNode* node, byte[] nullTerminatedUtf8);
 
     private static readonly SetChatTextDelegate DefaultSetText = static (node, utf8) => node->SetText(utf8);
@@ -99,7 +96,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         _chatLogRestorer = chatLogRestorer;
         _configuration = configuration;
         _getLookup = getLookup;
-        _log = new PluginLog(log, configuration, LogCategory.Plugin);
+        _log = new PluginLog(log, configuration, LogCategory.NativeText);
         _onAddonEvent = OnAddonEvent;
 
         _chatGui.LogMessage += OnLogMessage;
@@ -107,16 +104,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         _chatLogRestorer.StoryLineRestored += OnStoryLineRestored;
 
         // Deliberately NO AddonEvent.PostDraw listener (keeps link hit-testing & FPS intact).
-        foreach (var addonName in ChatLogTextPolicy.PanelAddonNames)
-        {
-            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.RegisterStandard(_addonLifecycle, ChatLogTextPolicy.PanelAddonNames, _onAddonEvent);
     }
 
     /// <summary>
@@ -239,15 +227,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
     }
 
     internal static string ReadCleanSeString(SeString? seString)
-    {
-        if (seString is null)
-            return string.Empty;
-
-        var encoded = seString.Encode();
-        return encoded.Length > 0
-            ? SeStringNodeText.DecodeSeStringPlainText(encoded)
-            : seString.TextValue;
-    }
+        => SeStringNodeText.ReadCleanSeString(seString);
 
     internal static void RecordStoryLinePair(
         ChatLogTranslationCache cache,
@@ -278,7 +258,6 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         if (_disposed)
             return;
 
-        // Value-tuple + static lambda keeps PreDraw allocation-free.
         HookGuard.Run(
             _log,
             "ChatLog panel native",
@@ -385,7 +364,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         }
 
         // Panel text changed (new message, scroll, or tab update). Capture original bytes before rewrite.
-        var originalNullTerminated = CopyNullTerminated(currentSpan);
+        var originalNullTerminated = SeStringNodeText.CopyNullTerminated(currentSpan);
 
         bool TryTranslateLine(string englishBody, out string chineseBody)
         {
@@ -462,23 +441,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
     }
 
     internal static ulong ComputeFnv1a(ReadOnlySpan<byte> bytes)
-    {
-        var hash = FnvOffsetBasis;
-        for (var i = 0; i < bytes.Length; i++)
-        {
-            hash ^= bytes[i];
-            hash *= FnvPrime;
-        }
-
-        return hash;
-    }
-
-    private static byte[] CopyNullTerminated(ReadOnlySpan<byte> span)
-    {
-        var bytes = new byte[span.Length + 1];
-        span.CopyTo(bytes);
-        return bytes;
-    }
+        => AtkHash.HashBytes(bytes);
 
     private void RestoreAllLivePanels()
     {
@@ -517,16 +480,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         _chatGui.ChatMessage -= OnChatMessage;
         _chatLogRestorer.StoryLineRestored -= OnStoryLineRestored;
 
-        foreach (var addonName in ChatLogTextPolicy.PanelAddonNames)
-        {
-            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.UnregisterStandard(_addonLifecycle, ChatLogTextPolicy.PanelAddonNames, _onAddonEvent);
 
         RestoreAllLivePanels();
         _cache.Clear();

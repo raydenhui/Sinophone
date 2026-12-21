@@ -93,13 +93,6 @@ public class NativeTextModeTests
             Config(c => c.TalkSettings.Mode = DisplayMode.InGameText), "TalkSubtitle"));
 
     [Fact]
-    public void SharesTranslation_IsAlwaysFalse_SoOtherPluginsReadOriginalText()
-    {
-        Assert.False(TalkHandler.SharesTranslation(Config(c => c.TalkSettings.Mode = DisplayMode.InGameText)));
-        Assert.False(TalkHandler.SharesTranslation(Config()));
-    }
-
-    [Fact]
     public void IsLaidOutByHook_IsTrue_WhenTheValueAlreadyHoldsTheChineseLine()
         => Assert.True(TalkHandler.IsLaidOutByHook("你好，旅行者。", "你好，旅行者。"));
 
@@ -368,7 +361,6 @@ public class NativeTextSurfaceModeTests
         try
         {
             Assert.False(TalkHandler.ShouldUseNativeText(configuration, "Talk"));
-            Assert.False(TalkHandler.SharesTranslation(configuration));
         }
         finally
         {

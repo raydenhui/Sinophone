@@ -395,11 +395,11 @@ public sealed class SelectionDialogHandler : IDisposable
                 // Drop a stale translation if this node moved on to an untranslated line.
                 existing.Remove(nodeAddress);
 
-                // A prompt that stays English is either a miss or the wrong timing; the text and
-                // the addon name are what a report needs to tell those apart. One line per node
-                // and text, because a dialog can retry across frames.
-                if (!_reportedMiss.TryGetValue(nodeAddress, out var reported)
-                    || !string.Equals(reported, source, StringComparison.Ordinal))
+                // Log once per node and text when debug logging is enabled; DescribeMiss re-runs
+                // store lookups and template matching, so skip it completely when no sink listens.
+                if (_log.IsEnabled
+                    && (!_reportedMiss.TryGetValue(nodeAddress, out var reported)
+                        || !string.Equals(reported, source, StringComparison.Ordinal)))
                 {
                     _reportedMiss[nodeAddress] = source;
 
@@ -592,13 +592,11 @@ public sealed class SelectionDialogHandler : IDisposable
         => _gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
 
     /// <summary>
-    /// Logs the values the game passed to the dialog, once per dialog. The prompt's
-    /// IntegerParameter and StringParameter values are in here; the exact index
-    /// mapping has to be confirmed in game before it can replace the text parse.
+    /// Diagnostic dump of the addon's <c>AtkValues</c>, once per dialog when debug logging is on.
     /// </summary>
     private unsafe void LogAtkValues(string addonName, AtkUnitBase* addon)
     {
-        if (!_loggedAtkValues.Add(addonName))
+        if (!_log.IsEnabled || !_loggedAtkValues.Add(addonName))
             return;
 
         if (addon->AtkValues is null || addon->AtkValuesCount == 0)
@@ -700,12 +698,6 @@ public sealed class SelectionDialogHandler : IDisposable
     {
         if (button is not null && button->ButtonTextNode is not null)
             AddNode(button->ButtonTextNode, SelectionNodeRole.Button);
-    }
-
-    private unsafe void AddListItemNode(AtkComponentListItemRenderer* renderer)
-    {
-        if (renderer is not null && renderer->ButtonTextNode is not null)
-            AddNode(renderer->ButtonTextNode, SelectionNodeRole.ListItem);
     }
 
     private unsafe void AddListNodes(AtkComponentList* list)
@@ -1119,7 +1111,7 @@ public sealed class SelectionDialogHandler : IDisposable
         node->Width = fittedWidth;
         node->Height = fittedHeight;
         setText(node, chineseUtf8);
-        var appliedUtf8 = CopyNullTerminated(node->NodeText.AsSpan());
+        var appliedUtf8 = SeStringNodeText.CopyNullTerminated(node->NodeText.AsSpan());
 
         node->Width = originalWidth;
         node->Height = originalHeight;
@@ -1172,7 +1164,7 @@ public sealed class SelectionDialogHandler : IDisposable
             setText(node, entry.ChineseUtf8);
             var postSpan = node->NodeText.AsSpan();
             if (!postSpan.SequenceEqual(entry.AppliedBytes))
-                entry.AppliedUtf8 = CopyNullTerminated(postSpan);
+                entry.AppliedUtf8 = SeStringNodeText.CopyNullTerminated(postSpan);
             node->Width = entry.FittedWidth;
             node->Height = entry.FittedHeight;
         }
@@ -1218,13 +1210,6 @@ public sealed class SelectionDialogHandler : IDisposable
         }
 
         return true;
-    }
-
-    private static byte[] CopyNullTerminated(ReadOnlySpan<byte> span)
-    {
-        var bytes = new byte[span.Length + 1];
-        span.CopyTo(bytes);
-        return bytes;
     }
 
     private unsafe void ClearTracked(string addonName)

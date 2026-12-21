@@ -49,9 +49,6 @@ internal readonly record struct CharacterInspectSnapshot(
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class MenuChromeHandler : IDisposable
 {
-    private const ulong FnvOffsetBasis = 14695981039346656037UL;
-    private const ulong FnvPrime = 1099511628211UL;
-
     private static readonly string[] AddonNames =
     [
         MenuChromeTextPolicy.CharacterAddon,
@@ -80,11 +77,6 @@ public sealed unsafe class MenuChromeHandler : IDisposable
     private readonly Func<bool> _isConfigKeybindEditing;
     private readonly PluginLog _log;
     private readonly DrawNodeSwapper _swapper = new();
-    private readonly List<nint> _walkNodesScratch = [];
-    private readonly HashSet<nint> _walkLiveScratch = [];
-    private readonly HashSet<nint> _walkVisitedScratch = [];
-    private readonly ulong[] _fingerprints = new ulong[AddonNames.Length];
-    private readonly long[] _lastFingerprintTickMs = new long[AddonNames.Length];
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
     private ulong _characterSignature;
@@ -97,6 +89,8 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         Configuration configuration,
         Func<NativeSurfaceLookup?> getLookup,
         Func<MenuExclusionContext> getExclusions,
+        IPlayerState? playerState,
+        IObjectTable? objectTable,
         IPluginLog log,
         Func<bool>? isLocalPlayerFemale = null,
         Func<uint, InspectedEntityInfo?>? resolveInspectedEntity = null,
@@ -107,22 +101,15 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         _configuration = configuration;
         _getLookup = getLookup;
         _getExclusions = getExclusions;
-        _isLocalPlayerFemale = isLocalPlayerFemale ?? DefaultIsLocalPlayerFemale;
-        _resolveInspectedEntity = resolveInspectedEntity ?? DefaultResolveInspectedEntity;
+        _isLocalPlayerFemale = isLocalPlayerFemale
+            ?? (() => playerState is { IsLoaded: true, Sex: Sex.Female });
+        _resolveInspectedEntity = resolveInspectedEntity
+            ?? (entityId => ResolveInspectedEntity(objectTable, entityId));
         _isConfigKeybindEditing = isConfigKeybindEditing ?? DefaultIsConfigKeybindEditing;
-        _log = new PluginLog(log, configuration, LogCategory.Plugin);
+        _log = new PluginLog(log, configuration, LogCategory.NativeText);
         _onAddonEvent = OnAddonEvent;
 
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.RegisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
     }
 
     public void Refresh()
@@ -136,7 +123,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
 
             if (!MenuChromeTextPolicy.IsAnyMenuChromeInGameText(_configuration))
             {
-                _swapper.RestoreAll();
+                _swapper.RestoreAllLive(_gameGui, AddonNames);
                 return;
             }
 
@@ -152,11 +139,6 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         });
     }
 
-    /// <summary>
-    /// Refreshes a single menu chrome addon without translating synchronously inside
-    /// <c>UiBuilder.Draw</c> / <c>OnTick</c>: clears tracked swaps and marks enabled addons dirty
-    /// so the next <c>PreDraw</c> translates without hitching.
-    /// </summary>
     internal static bool RefreshAddonCore(
         DrawNodeSwapper swapper,
         string addonName,
@@ -176,7 +158,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             return;
 
         ResetAllTracking();
-        _swapper.RestoreAll();
+        _swapper.RestoreAllLive(_gameGui, AddonNames);
     }
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
@@ -184,7 +166,6 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         if (_disposed)
             return;
 
-        // Value-tuple + static lambda keeps PreDraw allocation-free.
         HookGuard.Run(
             _log,
             "Menu chrome native",
@@ -270,25 +251,12 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             }
         }
 
-        if (!_swapper.IsDirty(addonName))
-        {
-            var idx = IndexOfAddon(addonName);
-            if (idx >= 0)
-            {
-                var now = Environment.TickCount64;
-                if (now - _lastFingerprintTickMs[idx] >= 150)
-                {
-                    _lastFingerprintTickMs[idx] = now;
-                    var fp = ComputeSafeVisibleTextFingerprint(
-                        liveAddon,
-                        _walkNodesScratch,
-                        _walkLiveScratch,
-                        _walkVisitedScratch);
-                    if (fp != _fingerprints[idx])
-                        _swapper.MarkDirty(addonName);
-                }
-            }
-        }
+        _swapper.CheckPeriodicFingerprint(
+            addonName,
+            liveAddon,
+            includeListRenderers: false,
+            skipEditableInputs: true,
+            includeNestedListRenderers: true);
 
         var changedByGame = _swapper.SyncForDraw(addonName, liveAddon);
         if (changedByGame
@@ -343,21 +311,14 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             translateMenus,
             translateCollectibles,
             in exclusions,
-            _walkNodesScratch,
-            _walkLiveScratch,
-            _walkVisitedScratch,
-            isFemale);
+            isFemale: isFemale);
 
-        var idx = IndexOfAddon(addonName);
-        if (idx >= 0)
-        {
-            _fingerprints[idx] = ComputeSafeVisibleTextFingerprint(
-                addon,
-                _walkNodesScratch,
-                _walkLiveScratch,
-                _walkVisitedScratch);
-            _lastFingerprintTickMs[idx] = Environment.TickCount64;
-        }
+        _swapper.RecordVisibleTextFingerprint(
+            addonName,
+            addon,
+            includeListRenderers: false,
+            skipEditableInputs: true,
+            includeNestedListRenderers: true);
     }
 
     /// <summary>
@@ -377,22 +338,21 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         HashSet<nint>? visitedResScratch = null,
         bool isFemale = false)
     {
+        _ = nodesScratch;
+        _ = liveSetScratch;
+        _ = visitedResScratch;
         if (addon is null || !MenuChromeTextPolicy.IsAllowedAddon(addonName))
             return false;
 
         swapper.BindAddon(addonName, addon);
-
-        var nodes = nodesScratch ?? [];
-        var liveSet = liveSetScratch ?? [];
-        var visitedRes = visitedResScratch ?? [];
-        CollectSafeTextNodes(addon, nodes, liveSet, visitedRes);
-        swapper.PruneMissingNodes(addonName, liveSet);
+        var nodes = swapper.CollectTextNodes(addon, skipEditableInputs: true, includeNestedListRenderers: true);
+        swapper.PruneToCollectedNodes(addonName);
 
         var swappedAny = false;
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            if (!IsNodeVisible(node))
+            if (!AtkNodeHelpers.IsNodeVisible(node))
                 continue;
 
             var rawSpan = node->NodeText.AsSpan();
@@ -453,173 +413,26 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         HashSet<nint>? liveSetScratch = null,
         HashSet<nint>? visitedResScratch = null)
     {
+        _ = nodesScratch;
+        _ = liveSetScratch;
+        _ = visitedResScratch;
         if (addon is null)
-            return FnvOffsetBasis;
+            return AtkHash.OffsetBasis;
 
-        var nodes = nodesScratch ?? [];
-        var liveSet = liveSetScratch ?? [];
-        var visitedRes = visitedResScratch ?? [];
-        CollectSafeTextNodes(addon, nodes, liveSet, visitedRes);
-        return DrawNodeSwapper.ComputeVisibleTextFingerprint(nodes);
+        var swapper = new DrawNodeSwapper();
+        return swapper.ComputeVisibleTextFingerprint(
+            addon,
+            includeListRenderers: false,
+            skipEditableInputs: true,
+            includeNestedListRenderers: true);
     }
 
-    private static void CollectSafeTextNodes(
-        AtkUnitBase* addon,
-        List<nint> nodes,
-        HashSet<nint> liveSet,
-        HashSet<nint> visitedRes)
+    private static InspectedEntityInfo? ResolveInspectedEntity(IObjectTable? objectTable, uint entityId)
     {
-        nodes.Clear();
-        liveSet.Clear();
-        visitedRes.Clear();
-
-        if (addon->RootNode is not null)
-            WalkSafeTree(addon->RootNode, 0, nodes, liveSet, visitedRes);
-
-        if (addon->UldManager.NodeList is not null)
-        {
-            for (var i = 0; i < addon->UldManager.NodeListCount; i++)
-                VisitSafeNode(addon->UldManager.NodeList[i], 0, nodes, liveSet, visitedRes);
-        }
-    }
-
-    private static void WalkSafeTree(
-        AtkResNode* node,
-        int depth,
-        List<nint> nodes,
-        HashSet<nint> liveSet,
-        HashSet<nint> visitedRes)
-    {
-        if (node is null || depth > 24)
-            return;
-
-        VisitSafeNode(node, depth, nodes, liveSet, visitedRes);
-
-        var steps = 0;
-        for (var current = node->PrevSiblingNode;
-             current is not null && current != node && steps < 4096;
-             current = current->PrevSiblingNode, steps++)
-        {
-            VisitSafeNode(current, depth, nodes, liveSet, visitedRes);
-        }
-
-        steps = 0;
-        for (var current = node->NextSiblingNode;
-             current is not null && current != node && steps < 4096;
-             current = current->NextSiblingNode, steps++)
-        {
-            VisitSafeNode(current, depth, nodes, liveSet, visitedRes);
-        }
-    }
-
-    private static void VisitSafeNode(
-        AtkResNode* node,
-        int depth,
-        List<nint> nodes,
-        HashSet<nint> liveSet,
-        HashSet<nint> visitedRes)
-    {
-        if (node is null || depth > 24 || !visitedRes.Add((nint)node))
-            return;
-
-        if (node->Type == NodeType.Text)
-        {
-            var addr = (nint)node;
-            if (liveSet.Add(addr))
-                nodes.Add(addr);
-        }
-
-        if ((ushort)node->Type >= 1000)
-        {
-            var component = ((AtkComponentNode*)node)->Component;
-            if (IsEditableInputComponent(component))
-                return;
-
-            if (component is not null)
-            {
-                if (component->UldManager.RootNode is not null)
-                    WalkSafeTree(component->UldManager.RootNode, depth + 1, nodes, liveSet, visitedRes);
-
-                if (component->UldManager.NodeList is not null)
-                {
-                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                        VisitSafeNode(component->UldManager.NodeList[i], depth + 1, nodes, liveSet, visitedRes);
-                }
-
-                CollectSafeComponentListRenderers(component, depth + 1, nodes, liveSet, visitedRes);
-            }
-        }
-
-        if (node->ChildNode is not null)
-            WalkSafeTree(node->ChildNode, depth + 1, nodes, liveSet, visitedRes);
-    }
-
-    private static void CollectSafeComponentListRenderers(
-        AtkComponentBase* component,
-        int depth,
-        List<nint> nodes,
-        HashSet<nint> liveSet,
-        HashSet<nint> visitedRes)
-    {
-        if (depth > 24 || !DrawNodeSwapper.TryGetComponentType(component, out var componentType))
-            return;
-
-        AtkComponentList* list = componentType switch
-        {
-            ComponentType.List => (AtkComponentList*)component,
-            ComponentType.TreeList => &((AtkComponentTreeList*)component)->AtkComponentList,
-            ComponentType.DropDownList => ((AtkComponentDropDownList*)component)->List,
-            _ => null,
-        };
-
-        if (list is null
-            || list->ItemRendererList is null
-            || list->ListLength <= 0
-            || list->AllocatedItemRendererListLength <= 0)
-        {
-            return;
-        }
-
-        var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 256);
-        for (var i = 0; i < count; i++)
-        {
-            var renderer = list->ItemRendererList[i].AtkComponentListItemRenderer;
-            if (renderer is null)
-                continue;
-
-            if (renderer->ButtonTextNode is not null)
-                VisitSafeNode((AtkResNode*)renderer->ButtonTextNode, depth, nodes, liveSet, visitedRes);
-
-            var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
-            if (uld->RootNode is not null)
-                WalkSafeTree(uld->RootNode, depth, nodes, liveSet, visitedRes);
-
-            if (uld->NodeList is not null)
-            {
-                for (var j = 0; j < uld->NodeListCount; j++)
-                    VisitSafeNode(uld->NodeList[j], depth, nodes, liveSet, visitedRes);
-            }
-        }
-    }
-
-    private static bool IsEditableInputComponent(AtkComponentBase* component)
-    {
-        if (component is null || component->UldManager.Objects is null || component->UldManager.ObjectCount == 0)
-            return false;
-
-        var type = ((AtkUldComponentInfo*)component->UldManager.Objects)->ComponentType;
-        return type is ComponentType.TextInput or ComponentType.NumericInput;
-    }
-
-    private static bool DefaultIsLocalPlayerFemale()
-        => Plugin.PlayerState is { IsLoaded: true, Sex: Sex.Female };
-
-    private static InspectedEntityInfo? DefaultResolveInspectedEntity(uint entityId)
-    {
-        if (entityId == 0 || Plugin.ObjectTable is null)
+        if (entityId == 0 || objectTable is null)
             return null;
 
-        var gameObject = Plugin.ObjectTable.SearchByEntityId(entityId);
+        var gameObject = objectTable.SearchByEntityId(entityId);
         if (gameObject is null)
             return null;
 
@@ -682,50 +495,24 @@ public sealed unsafe class MenuChromeHandler : IDisposable
 
     internal static ulong ComputeCharacterInspectSignature(uint currentEntityId, int selectedItemSlot, bool isBuddyInspect)
     {
-        var hash = FnvOffsetBasis;
-        hash ^= currentEntityId;
-        hash *= FnvPrime;
-        hash ^= unchecked((uint)selectedItemSlot);
-        hash *= FnvPrime;
-        hash ^= isBuddyInspect ? 1u : 0u;
-        hash *= FnvPrime;
+        var hash = AtkHash.OffsetBasis;
+        hash = AtkHash.MixUInt(hash, currentEntityId);
+        hash = AtkHash.MixUInt(hash, unchecked((uint)selectedItemSlot));
+        hash = AtkHash.MixUInt(hash, isBuddyInspect ? 1u : 0u);
         return hash;
     }
 
     private static ulong ComputeCharacterSignature(AddonCharacter* addon, bool isFemale)
     {
-        var hash = FnvOffsetBasis;
+        var hash = AtkHash.OffsetBasis;
         if (addon is null)
             return hash;
 
-        hash ^= unchecked((uint)addon->TabIndex);
-        hash *= FnvPrime;
-        hash ^= unchecked((uint)addon->TabCount);
-        hash *= FnvPrime;
-        hash ^= isFemale ? 1u : 0u;
-        hash *= FnvPrime;
+        hash = AtkHash.MixUInt(hash, unchecked((uint)addon->TabIndex));
+        hash = AtkHash.MixUInt(hash, unchecked((uint)addon->TabCount));
+        hash = AtkHash.MixUInt(hash, isFemale ? 1u : 0u);
         return hash;
     }
-
-    private static int IndexOfAddon(string addonName)
-        => addonName switch
-        {
-            MenuChromeTextPolicy.CharacterAddon => 0,
-            MenuChromeTextPolicy.CharacterStatusAddon => 1,
-            MenuChromeTextPolicy.CharacterClassAddon => 2,
-            MenuChromeTextPolicy.CharacterReputeAddon => 3,
-            MenuChromeTextPolicy.CharacterInspectAddon => 4,
-            MenuChromeTextPolicy.ConfigSystemAddon => 5,
-            MenuChromeTextPolicy.ConfigCharacterAddon => 6,
-            MenuChromeTextPolicy.ConfigKeybindAddon => 7,
-            MenuChromeTextPolicy.SystemMenuAddon => 8,
-            MenuChromeTextPolicy.MainCommandAddon => 9,
-            MenuChromeTextPolicy.MainMenuSmallAddon => 10,
-            MenuChromeTextPolicy.HudLayoutScreenAddon => 11,
-            MenuChromeTextPolicy.HudLayoutWindowAddon => 12,
-            MenuChromeTextPolicy.CurrencyAddon => 13,
-            _ => -1,
-        };
 
     private void ResetAddonTracking(string addonName)
     {
@@ -734,24 +521,14 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         else if (string.Equals(addonName, MenuChromeTextPolicy.CharacterInspectAddon, StringComparison.Ordinal))
             _characterInspectSignature = 0;
 
-        var idx = IndexOfAddon(addonName);
-        if (idx >= 0)
-        {
-            _fingerprints[idx] = 0;
-            _lastFingerprintTickMs[idx] = 0;
-        }
+        _swapper.ResetFingerprint(addonName);
     }
 
     private void ResetAllTracking()
     {
         _characterSignature = 0;
         _characterInspectSignature = 0;
-        Array.Clear(_fingerprints);
-        Array.Clear(_lastFingerprintTickMs);
     }
-
-    private static bool IsNodeVisible(AtkTextNode* node)
-        => node is not null && (node->AtkResNode.NodeFlags & NodeFlags.Visible) != 0;
 
     public void Dispose()
     {
@@ -759,18 +536,9 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             return;
 
         _disposed = true;
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.UnregisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
 
         ResetAllTracking();
-        _swapper.RestoreAll();
+        _swapper.RestoreAllLive(_gameGui, AddonNames);
     }
 }

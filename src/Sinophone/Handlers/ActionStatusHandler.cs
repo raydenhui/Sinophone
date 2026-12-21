@@ -43,6 +43,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     private readonly PluginLog _log;
     private readonly DrawNodeSwapper _swapper = new();
     private readonly TooltipVerticalReflow _actionDetailReflow = new();
+    private readonly SwapIntactPredicate _isActionDetailSwapIntact;
     private readonly List<ActionDetailNodeInfo> _detailNodeInfos = [];
     private readonly List<nint> _detailNodeAddresses = [];
     private readonly EventHandler<HoveredAction> _onHoveredActionChanged;
@@ -50,15 +51,9 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
     private HoveredAction? _lastHovered;
     private (DetailKind Kind, uint ActionId, uint BaseActionId) _lastTranslatedHoverKey;
-    private ulong _actionMenuFingerprint;
-    private long _lastActionMenuFingerprintTickMs;
     private ulong _castBarSignature;
     private ulong _aozNotebookSignature;
-    private ulong _aozNotebookFingerprint;
-    private long _lastAozNotebookFingerprintTickMs;
     private ulong _pvpProfileSignature;
-    private ulong _pvpProfileFingerprint;
-    private long _lastPvpProfileFingerprintTickMs;
     private bool _disposed;
 
     public ActionStatusHandler(
@@ -74,21 +69,13 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         _addonLifecycle = addonLifecycle;
         _configuration = configuration;
         _getLookup = getLookup;
-        _log = new PluginLog(log, configuration, LogCategory.Plugin);
+        _log = new PluginLog(log, configuration, LogCategory.NativeText);
+        _isActionDetailSwapIntact = node => _swapper.HasIntactSwap(ActionDetailAddon, node);
         _onHoveredActionChanged = OnHoveredActionChanged;
         _onAddonEvent = OnAddonEvent;
 
         _gameGui.HoveredActionChanged += _onHoveredActionChanged;
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.RegisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
     }
 
     public void Refresh()
@@ -108,14 +95,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             ResetAllTracking();
             var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
             RestoreActionDetailLayout(actionDetailAddon);
-
-            foreach (var addonName in AddonNames)
-            {
-                var liveAddon = string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal)
-                    ? actionDetailAddon
-                    : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
-                _swapper.ClearAddon(addonName, liveAddon);
-            }
+            _swapper.RestoreAllLive(_gameGui, AddonNames);
 
             if (IsActionDetailEnabled())
                 _swapper.MarkDirty(ActionDetailAddon);
@@ -143,40 +123,32 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         ResetAllTracking();
         var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
         RestoreActionDetailLayout(actionDetailAddon);
-        foreach (var addonName in AddonNames)
-        {
-            var liveAddon = string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal)
-                ? actionDetailAddon
-                : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
-            _swapper.ClearAddon(addonName, liveAddon);
-        }
+        _swapper.RestoreAllLive(_gameGui, AddonNames);
     }
 
     private bool IsActionNameEnabled()
         => _configuration.Enabled
-           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.Actions) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Actions);
 
     private bool IsActionDescriptionEnabled()
         => _configuration.Enabled
-           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.ActionDescriptions) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.ActionDescriptions);
 
     private bool IsStatusNameEnabled()
         => _configuration.Enabled
-           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusNames) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.StatusNames);
 
     private bool IsStatusDescriptionEnabled()
         => _configuration.Enabled
-           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusDescriptions) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.StatusDescriptions);
 
     private bool IsMinionsEnabled()
         => _configuration.Enabled
-           && !NativeUiPolicy.Claims(_configuration, NativeComponent.MinionsAndPets)
-           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.MinionsAndPets);
 
     private bool IsCollectibleNamesEnabled()
         => _configuration.Enabled
-           && !NativeUiPolicy.Claims(_configuration, NativeComponent.CollectibleNames)
-           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.CollectibleNames) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.CollectibleNames);
 
     private bool IsActionEnabled()
         => IsActionNameEnabled() || IsActionDescriptionEnabled();
@@ -253,7 +225,6 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (_disposed)
             return;
 
-        // Value-tuple + static lambda keeps PreDraw allocation-free.
         HookGuard.Run(
             _log,
             "Action/Status native",
@@ -340,16 +311,9 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                         _aozNotebookSignature = aozSig;
                         _swapper.MarkDirty(addonName);
                     }
-                    else if (!_swapper.IsDirty(addonName))
+                    else
                     {
-                        var now = Environment.TickCount64;
-                        if (now - _lastAozNotebookFingerprintTickMs >= 150)
-                        {
-                            _lastAozNotebookFingerprintTickMs = now;
-                            var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
-                            if (fp != _aozNotebookFingerprint)
-                                _swapper.MarkDirty(addonName);
-                        }
+                        _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true);
                     }
                 }
                 else if (isPvpProfile)
@@ -360,28 +324,14 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                         _pvpProfileSignature = pvpSig;
                         _swapper.MarkDirty(addonName);
                     }
-                    else if (!_swapper.IsDirty(addonName))
+                    else
                     {
-                        var now = Environment.TickCount64;
-                        if (now - _lastPvpProfileFingerprintTickMs >= 150)
-                        {
-                            _lastPvpProfileFingerprintTickMs = now;
-                            var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
-                            if (fp != _pvpProfileFingerprint)
-                                _swapper.MarkDirty(addonName);
-                        }
+                        _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true);
                     }
                 }
-                else if (!isTooltip && !_swapper.IsDirty(addonName))
+                else if (!isTooltip)
                 {
-                    var now = Environment.TickCount64;
-                    if (now - _lastActionMenuFingerprintTickMs >= 150)
-                    {
-                        _lastActionMenuFingerprintTickMs = now;
-                        var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
-                        if (fp != _actionMenuFingerprint)
-                            _swapper.MarkDirty(addonName);
-                    }
+                    _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true);
                 }
             }
 
@@ -438,40 +388,21 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
     private void ResetAllTracking()
     {
-        _actionMenuFingerprint = 0;
-        _lastActionMenuFingerprintTickMs = 0;
         _castBarSignature = 0;
         _aozNotebookSignature = 0;
-        _aozNotebookFingerprint = 0;
-        _lastAozNotebookFingerprintTickMs = 0;
         _pvpProfileSignature = 0;
-        _pvpProfileFingerprint = 0;
-        _lastPvpProfileFingerprintTickMs = 0;
     }
 
     private void ResetTrackingForAddon(string addonName)
     {
-        if (string.Equals(addonName, ActionMenuAddon, StringComparison.Ordinal))
-        {
-            _actionMenuFingerprint = 0;
-            _lastActionMenuFingerprintTickMs = 0;
-        }
-        else if (string.Equals(addonName, CastBarAddon, StringComparison.Ordinal))
-        {
+        if (string.Equals(addonName, CastBarAddon, StringComparison.Ordinal))
             _castBarSignature = 0;
-        }
         else if (string.Equals(addonName, AozNotebookAddon, StringComparison.Ordinal))
-        {
             _aozNotebookSignature = 0;
-            _aozNotebookFingerprint = 0;
-            _lastAozNotebookFingerprintTickMs = 0;
-        }
         else if (IsPvpProfileAddon(addonName))
-        {
             _pvpProfileSignature = 0;
-            _pvpProfileFingerprint = 0;
-            _lastPvpProfileFingerprintTickMs = 0;
-        }
+
+        _swapper.ResetFingerprint(addonName);
     }
 
     private void TranslateAddon(string addonName, AtkUnitBase* liveAddon = null)
@@ -528,21 +459,18 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             _aozNotebookSignature = ComputeAozNotebookSignature((AddonAOZNotebook*)addon);
             scannedNodes = TranslateAozNotebookCore(
                 _swapper, addon, lookup, translateNames, translateDescriptions, showEnglish);
-            _aozNotebookFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
-            _lastAozNotebookFingerprintTickMs = Environment.TickCount64;
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
         else if (isPvpProfile)
         {
             _pvpProfileSignature = ComputePvpProfileSignature();
             scannedNodes = TranslatePvpProfileCore(_swapper, addonName, addon, lookup, showEnglish);
-            _pvpProfileFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
-            _lastPvpProfileFingerprintTickMs = Environment.TickCount64;
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
         else
         {
             scannedNodes = TranslateActionMenuCore(_swapper, addon, lookup, showEnglish);
-            _actionMenuFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
-            _lastActionMenuFingerprintTickMs = Environment.TickCount64;
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
 
         _swapper.MarkScanned(addonName, clearDirty: isCastBar || scannedNodes > 0);
@@ -628,21 +556,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 continue;
 
             if (lookup.TryResolveActionName(text, showEnglish, out var actionText))
-            {
-                var maxWidth = swapper.GetColumnMaxWidth(ActionMenuAddon, node);
-                var fittedText = maxWidth >= 80
-                    ? TextFitter.TruncateToFit(
-                        actionText,
-                        maxWidth,
-                        candidate => swapper.MeasureText(node, candidate).Width)
-                    : actionText;
-                swapper.SwapUtf8(
-                    ActionMenuAddon,
-                    node,
-                    actionText,
-                    DrawNodeSwapper.ToNullTerminatedUtf8(fittedText),
-                    NodeFitMode.PreserveLayout);
-            }
+                swapper.SwapFittedPreserveLayout(ActionMenuAddon, node, actionText);
         }
 
         return nodes.Count;
@@ -668,7 +582,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            if ((node->AtkResNode.NodeFlags & NodeFlags.Visible) == 0)
+            if (!AtkNodeHelpers.IsNodeVisible(node))
                 continue;
 
             var text = SeStringNodeText.ReadNodePlainText(node);
@@ -678,26 +592,10 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             if (!lookup.TryResolveActionName(text, showEnglish, out var actionText))
                 continue;
 
-            var autoGrow = (node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0;
-            if (autoGrow)
-            {
+            if ((node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0)
                 swapper.SwapText(CastBarAddon, node, actionText, NodeFitMode.GrowSingleLine);
-                continue;
-            }
-
-            var maxWidth = swapper.GetColumnMaxWidth(CastBarAddon, node);
-            var fittedText = maxWidth >= 80
-                ? TextFitter.TruncateToFit(
-                    actionText,
-                    maxWidth,
-                    candidate => swapper.MeasureText(node, candidate).Width)
-                : actionText;
-            swapper.SwapUtf8(
-                CastBarAddon,
-                node,
-                actionText,
-                DrawNodeSwapper.ToNullTerminatedUtf8(fittedText),
-                NodeFitMode.PreserveLayout);
+            else
+                swapper.SwapFittedPreserveLayout(CastBarAddon, node, actionText);
         }
 
         return nodes.Count;
@@ -727,7 +625,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            if ((node->AtkResNode.NodeFlags & NodeFlags.Visible) == 0)
+            if (!AtkNodeHelpers.IsNodeVisible(node))
                 continue;
 
             var rawSpan = node->NodeText.AsSpan();
@@ -740,19 +638,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
             if (translateNames && lookup.TryResolveActionName(text, showEnglish, out var actionText))
             {
-                var maxWidth = swapper.GetColumnMaxWidth(AozNotebookAddon, node);
-                var fittedText = maxWidth >= 80
-                    ? TextFitter.TruncateToFit(
-                        actionText,
-                        maxWidth,
-                        candidate => swapper.MeasureText(node, candidate).Width)
-                    : actionText;
-                swapper.SwapUtf8(
-                    AozNotebookAddon,
-                    node,
-                    actionText,
-                    DrawNodeSwapper.ToNullTerminatedUtf8(fittedText),
-                    NodeFitMode.PreserveLayout);
+                swapper.SwapFittedPreserveLayout(AozNotebookAddon, node, actionText);
                 continue;
             }
 
@@ -805,7 +691,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            if ((node->AtkResNode.NodeFlags & NodeFlags.Visible) == 0)
+            if (!AtkNodeHelpers.IsNodeVisible(node))
                 continue;
 
             var text = SeStringNodeText.ReadNodePlainText(node);
@@ -813,21 +699,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 continue;
 
             if (lookup.TryResolveActionName(text, showEnglish, out var actionText))
-            {
-                var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
-                var fittedText = maxWidth >= 80
-                    ? TextFitter.TruncateToFit(
-                        actionText,
-                        maxWidth,
-                        candidate => swapper.MeasureText(node, candidate).Width)
-                    : actionText;
-                swapper.SwapUtf8(
-                    addonName,
-                    node,
-                    actionText,
-                    DrawNodeSwapper.ToNullTerminatedUtf8(fittedText),
-                    NodeFitMode.PreserveLayout);
-            }
+                swapper.SwapFittedPreserveLayout(addonName, node, actionText);
         }
 
         return nodes.Count;
@@ -848,51 +720,28 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     }
 
     private static ulong ComputeCastBarSignature(AddonCastBar* castBar)
-    {
-        var hash = 14695981039346656037UL;
-        if (castBar is null)
-            return hash;
-
-        var span = castBar->CastName.AsSpan();
-        for (var i = 0; i < span.Length; i++)
-        {
-            hash ^= span[i];
-            hash *= 1099511628211UL;
-        }
-
-        return hash;
-    }
+        => castBar is null ? AtkHash.OffsetBasis : AtkHash.HashBytes(castBar->CastName.AsSpan());
 
     private static ulong ComputeAozNotebookSignature(AddonAOZNotebook* notebook)
     {
-        var hash = 14695981039346656037UL;
+        var hash = AtkHash.OffsetBasis;
         if (notebook is null)
             return hash;
 
-        hash ^= unchecked((uint)notebook->TabIndex);
-        hash *= 1099511628211UL;
-        hash ^= unchecked((uint)notebook->TabCount);
-        hash *= 1099511628211UL;
+        hash = AtkHash.MixUInt(hash, unchecked((uint)notebook->TabIndex));
+        hash = AtkHash.MixUInt(hash, unchecked((uint)notebook->TabCount));
         return hash;
     }
 
     private static ulong ComputePvpProfileSignature()
     {
-        var hash = 14695981039346656037UL;
+        var hash = AtkHash.OffsetBasis;
         var agent = AgentPvpProfile.Instance();
         if (agent is null)
             return hash;
 
-        hash ^= unchecked((uint)agent->SelectedTab);
-        hash *= 1099511628211UL;
-        var span = agent->JobName.AsSpan();
-        for (var i = 0; i < span.Length; i++)
-        {
-            hash ^= span[i];
-            hash *= 1099511628211UL;
-        }
-
-        return hash;
+        hash = AtkHash.MixUInt(hash, unchecked((uint)agent->SelectedTab));
+        return AtkHash.MixBytes(hash, agent->JobName.AsSpan());
     }
 
     private void TranslateActionDetail(HoveredAction? hovered, AtkUnitBase* liveAddon = null)
@@ -934,7 +783,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             return;
         }
 
-        var playerContext = ReadPlayerParameterContext();
+        var playerContext = AtkNodeHelpers.ReadPlayerParameterContext();
 
         var outcome = TranslateActionDetailCore(
             _swapper,
@@ -1023,7 +872,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         var titleById = FindTextNodeById(addon, DrawNodeWrapPolicy.ActionDetailTitleNodeId);
         var titleByIdText = string.Empty;
         var titleByIdHasText = false;
-        if (titleById is not null && IsNodeVisibleInTree(&titleById->AtkResNode))
+        if (titleById is not null && AtkNodeHelpers.IsNodeVisibleInTree(&titleById->AtkResNode))
         {
             var rawTitleText = SeStringNodeText.ReadNodePlainText(titleById);
             if (!string.IsNullOrWhiteSpace(rawTitleText))
@@ -1042,7 +891,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         var descById = FindTextNodeById(addon, DrawNodeWrapPolicy.ActionDetailDescriptionNodeId);
         if (descById is not null
             && descById != titleCandidate
-            && IsNodeVisibleInTree(&descById->AtkResNode)
+            && AtkNodeHelpers.IsNodeVisibleInTree(&descById->AtkResNode)
             && !string.IsNullOrWhiteSpace(SeStringNodeText.ReadNodePlainText(descById)))
         {
             descriptionCandidate = descById;
@@ -1057,7 +906,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             foreach (var address in nodes)
             {
                 var node = (AtkTextNode*)address;
-                var visible = IsNodeVisibleInTree(&node->AtkResNode);
+                var visible = AtkNodeHelpers.IsNodeVisibleInTree(&node->AtkResNode);
                 var text = SeStringNodeText.ReadNodePlainText(node);
                 if (string.IsNullOrWhiteSpace(text))
                     continue;
@@ -1208,36 +1057,6 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         return null;
     }
 
-    private static bool IsNodeVisibleInTree(AtkResNode* node)
-    {
-        if (node is null)
-            return false;
-
-        var current = node;
-        for (var depth = 0; depth < 16 && current is not null; depth++)
-        {
-            if ((current->NodeFlags & NodeFlags.Visible) == 0)
-                return false;
-            current = current->ParentNode;
-        }
-
-        return true;
-    }
-
-    private static PlayerParameterContext ReadPlayerParameterContext()
-    {
-        var uiState = UIState.Instance();
-        if (uiState is null)
-            return default;
-
-        ref readonly var playerState = ref uiState->PlayerState;
-        var actual = playerState.CurrentLevel > 0 ? playerState.CurrentLevel : 1;
-        var effective = playerState.IsLevelSynced && playerState.SyncedLevel > 0
-            ? playerState.SyncedLevel
-            : actual;
-        return new PlayerParameterContext(playerState.CurrentClassJobId, actual, effective);
-    }
-
     private static bool MatchesAnyTitle(string trimmedNodeText, string? primary, string? secondary)
         => DrawNodeWrapPolicy.MatchesActionTitle(trimmedNodeText, primary, secondary);
 
@@ -1328,26 +1147,11 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         _disposed = true;
         _gameGui.HoveredActionChanged -= _onHoveredActionChanged;
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.UnregisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
 
         var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
         RestoreActionDetailLayout(actionDetailAddon);
-        foreach (var addonName in AddonNames)
-        {
-            var liveAddon = string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal)
-                ? actionDetailAddon
-                : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
-            _swapper.ClearAddon(addonName, liveAddon);
-        }
+        _swapper.RestoreAllLive(_gameGui, AddonNames);
     }
 
     private void RestoreActionDetailLayout(AtkUnitBase* liveAddon = null)
@@ -1358,7 +1162,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         var addon = liveAddon is not null
             ? liveAddon
             : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
-        _actionDetailReflow.Restore(addon, node => _swapper.HasIntactSwap(ActionDetailAddon, node));
+        _actionDetailReflow.Restore(addon, _isActionDetailSwapIntact);
     }
 
     private void ReapplyActionDetailLayoutIfReset(AtkUnitBase* liveAddon = null)
@@ -1366,7 +1170,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         var addon = liveAddon is not null
             ? liveAddon
             : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
-        _actionDetailReflow.ReapplyIfReset(addon, node => _swapper.HasIntactSwap(ActionDetailAddon, node));
+        _actionDetailReflow.ReapplyIfReset(addon, _isActionDetailSwapIntact);
     }
 
     private void DropActionDetailLayout()

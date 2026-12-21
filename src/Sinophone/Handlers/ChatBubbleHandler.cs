@@ -22,10 +22,8 @@ namespace Sinophone.Handlers;
 /// starts the bubble through <c>NpcYellBalloon.OpenBalloon</c>, so the hook replaces the text
 /// before the bubble is laid out and the game sizes the bubble for the Chinese.</item>
 /// <item>A default balloon: an <c>ENpcBase.Balloon</c> row, drawn from the character's balloon
-/// state. There is no function to hook, so the bubble's text node is translated in place and the
-/// node sizes are logged for the in-game check.</item>
+/// state. There is no function to hook, so the bubble's text node is translated in place.</item>
 /// </list>
-/// Alpha and off by default, because native output needs the CJK font mod.
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed class ChatBubbleHandler : IDisposable
@@ -231,33 +229,16 @@ public sealed class ChatBubbleHandler : IDisposable
     /// The <c>NpcYell</c> row for the yell on screen, when the game's rolling yell list still
     /// has it. A row is used only for a yell that shows a balloon.
     /// </summary>
-    private static unsafe DialogueContext ReadYellContext(string englishText, out List<int>? parameters)
-    {
-        parameters = null;
-
-        var yells = GameNpcYell.Instance();
-        if (yells is null)
-            return default;
-
-        for (var i = 0; i < yells->YellInfo.Length; i++)
-        {
-            ref var info = ref yells->YellInfo[i];
-            if (info.NpcYellRowId == 0 || !ShowsAsBubble(info.OutputType))
-                continue;
-
-            if (!string.Equals(SeStringNodeText.ReadUtf8PlainText(ref info.Message).Trim(), englishText, StringComparison.Ordinal))
-                continue;
-
-            var values = info.MessageParams;
-            parameters = new List<int>(values.Length);
-            foreach (var value in values)
-                parameters.Add(unchecked((int)value));
-
-            return new DialogueContext(new DialogueRowId("NpcYell", info.NpcYellRowId, "Text"));
-        }
-
-        return default;
-    }
+    private static DialogueContext ReadYellContext(string englishText, out List<int>? parameters)
+        => AtkNodeHelpers.TryReadNpcYell(
+            englishText,
+            GameNpcYell.NpcYellOutputFlags.ShowBalloon,
+            out var context,
+            out parameters,
+            out _,
+            out _)
+            ? context
+            : default;
 
     /// <summary>True when the yell's output type draws a chat bubble.</summary>
     internal static bool ShowsAsBubble(GameNpcYell.NpcYellOutputFlags outputType)
@@ -361,7 +342,7 @@ public sealed class ChatBubbleHandler : IDisposable
 
             var address = (nint)node;
             var text = node->NodeText.AsSpan();
-            var hash = Hash(text);
+            var hash = AtkHash.HashBytes(text);
             var length = text.Length;
 
             if (_nodes.TryGetValue(address, out var state))
@@ -384,10 +365,8 @@ public sealed class ChatBubbleHandler : IDisposable
                         continue;
                     }
 
-                    // A different line landed in this node. Drop the old translation, but keep the
-                    // layout the game gave the new line: restoring the previous line's sizes put
-                    // back a background that does not hold this text, which is where the tall
-                    // empty bubble came from.
+                    // A different line landed in this node. Drop the old translation while keeping
+                    // the game's new layout sizes so the background fits the new text.
                     _nativeWriter.ForgetAt(AddonName, address);
                     _nodes.Remove(address);
                     _log.Debug("Chat bubbles: a new line replaced the translation; keeping the game's background.");
@@ -506,23 +485,6 @@ public sealed class ChatBubbleHandler : IDisposable
         }
 
         _nodes.Clear();
-    }
-
-    /// <summary>
-    /// A cheap hash of the node's UTF-8 text, so a frame can tell whether the game wrote a
-    /// different line without allocating a string.
-    /// </summary>
-    private static ulong Hash(ReadOnlySpan<byte> text)
-    {
-        var hash = 14695981039346656037UL;
-
-        foreach (var value in text)
-        {
-            hash ^= value;
-            hash *= 1099511628211UL;
-        }
-
-        return hash;
     }
 
     public void Dispose()

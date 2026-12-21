@@ -20,13 +20,11 @@ internal static class QuestTextPolicy
 
     public static bool IsQuestTitleInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.Quests)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Quests) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.Quests);
 
     public static bool IsQuestDetailsInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.QuestDetails)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.QuestDetails) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.QuestDetails);
 
     public static bool IsAnyQuestInGameText(Configuration configuration)
         => IsQuestTitleInGameText(configuration) || IsQuestDetailsInGameText(configuration);
@@ -53,20 +51,10 @@ internal static class QuestTextPolicy
            || string.Equals(addonName, JournalAcceptAddon, StringComparison.Ordinal);
 
     /// <summary>
-    /// Formats a quest or leve title with optional bilingual English suffix, matching
-    /// <c>ItemNameHandler</c> and <c>NamePlateNameWriter</c> conventions.
+    /// Formats a quest or leve title with an optional bilingual English suffix.
     /// </summary>
     public static string FormatQuestTitle(string chineseName, string? englishName, bool showEnglish)
-    {
-        if (!showEnglish || string.IsNullOrWhiteSpace(englishName))
-            return chineseName;
-
-        var trimmedEnglish = englishName.Trim();
-        if (string.Equals(chineseName, trimmedEnglish, StringComparison.Ordinal))
-            return chineseName;
-
-        return $"{chineseName} ({trimmedEnglish})";
-    }
+        => NativeSurfaceLookup.FormatBilingual(chineseName, englishName?.Trim(), showEnglish);
 
     /// <summary>
     /// Selects a safe <see cref="NodeFitMode"/> for persistent <c>_ToDoList</c> nodes.

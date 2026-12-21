@@ -295,37 +295,42 @@ public sealed unsafe class ItemNameHandlerCoreTests : IDisposable
     }
 
     [Fact]
-    public void TryReapplyTrackedTooltipNode_ValidatesLiveAddonBeforeDereferencingStalePointer()
+    public void TooltipSwapper_SyncForDraw_ValidatesLiveAddonBeforeDereferencingStalePointer()
     {
         var addon = Alloc<AddonItemDetail>();
         var liveNameNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Fire Crystal"), width: 160, height: 20);
         addon->ItemNameText = liveNameNode;
 
-        // Pass an invalid dangling pointer (0x1234) that does NOT match liveAddon->ItemNameText.
-        // If dereferenced before validation, this would crash; instead it must safely clear trackedNode.
-        nint staleNode = 0x1234;
-        var reapplied = false;
-        var ok = ItemNameHandler.TryReapplyTrackedTooltipNode(
-            (AtkUnitBase*)addon,
-            ref staleNode,
-            Encoding.UTF8.GetBytes("火之碎晶"),
-            _ => reapplied = true);
+        var setTextCalls = 0;
+        var swapper = new DrawNodeSwapper(new DrawNodeOperations(
+            (node, utf8) =>
+            {
+                setTextCalls++;
+                WriteRawNodeText(node, utf8);
+            },
+            ResizeNode,
+            MeasureNode,
+            static (_, text) => ((ushort)(text.Length * 8), 20)));
 
-        Assert.False(ok);
-        Assert.Equal(0, staleNode);
-        Assert.False(reapplied);
+        swapper.BindAddon("ItemDetail#Name", (AtkUnitBase*)addon);
+        Assert.True(swapper.SwapText("ItemDetail#Name", liveNameNode, "火之碎晶", NodeFitMode.GrowSingleLine));
+        Assert.Equal(1, setTextCalls);
 
-        // When trackedNode matches liveAddon->ItemNameText and text was overwritten by the game, reapplies cleanly.
-        nint trackedLive = (nint)liveNameNode;
-        var liveOk = ItemNameHandler.TryReapplyTrackedTooltipNode(
-            (AtkUnitBase*)addon,
-            ref trackedLive,
-            Encoding.UTF8.GetBytes("火之碎晶"),
-            _ => reapplied = true);
+        // Passing a different addon instance invalidates tracked nodes without dereferencing them.
+        var rebuiltAddon = Alloc<AddonItemDetail>();
+        Assert.True(swapper.SyncForDraw("ItemDetail#Name", (AtkUnitBase*)rebuiltAddon));
+        Assert.False(swapper.HasEntries("ItemDetail#Name"));
+        Assert.Equal(1, setTextCalls);
 
-        Assert.True(liveOk);
-        Assert.True(reapplied);
-        Assert.Equal((nint)liveNameNode, trackedLive);
+        // Re-bind to live addon, let game overwrite text, and verify SyncForDraw reapplies cleanly.
+        WriteRawNodeText(liveNameNode, DrawNodeSwapper.ToNullTerminatedUtf8("Fire Crystal"));
+        swapper.BindAddon("ItemDetail#Name", (AtkUnitBase*)addon);
+        Assert.True(swapper.SwapText("ItemDetail#Name", liveNameNode, "火之碎晶", NodeFitMode.GrowSingleLine));
+        WriteRawNodeText(liveNameNode, DrawNodeSwapper.ToNullTerminatedUtf8("Fire Crystal"));
+        var callsBeforeSync = setTextCalls;
+        Assert.False(swapper.SyncForDraw("ItemDetail#Name", (AtkUnitBase*)addon));
+        Assert.Equal(callsBeforeSync + 1, setTextCalls);
+        Assert.Equal("火之碎晶", Encoding.UTF8.GetString(liveNameNode->NodeText.AsSpan()));
     }
 
     [Fact]
@@ -442,8 +447,9 @@ public sealed unsafe class ItemNameHandlerCoreTests : IDisposable
     }
 
     [Fact]
-    public void TooltipSwapCore_ClearsFlagsBeforeSetText_CapturesPostSetTextBytes_AndSkipsResizeInApply()
+    public void GrowSingleLineSwap_ClearsFlagsBeforeSetText_CapturesPostSetTextBytes_AndSkipsResizeInApply()
     {
+        var addon = Alloc<AtkUnitBase>();
         var nameNode = AllocTextNode(
             DrawNodeSwapper.ToNullTerminatedUtf8("Thavnairian Bustier"),
             width: 80,
@@ -481,37 +487,43 @@ public sealed unsafe class ItemNameHandlerCoreTests : IDisposable
             height = 36;
         }
 
+        var swapper = new DrawNodeSwapper(new DrawNodeOperations(
+            SetTextWithMutation,
+            ResizeNodeSpy,
+            MeasureNodeStub,
+            static (_, text) => ((ushort)(text.Length * 8), 20)));
+        swapper.BindAddon("ItemDetail#Name", addon);
+
         var twoLineText = ItemNameHandler.FormatItemName("薩維奈舞裙", "Thavnairian Bustier", showEnglish: true, twoLines: true);
-        var swap = ItemNameHandler.WriteTooltipSwapCore(nameNode, twoLineText, SetTextWithMutation, ResizeNodeSpy, MeasureNodeStub);
+        Assert.True(swapper.SwapText("ItemDetail#Name", nameNode, twoLineText, NodeFitMode.GrowSingleLine));
 
         // WordWrap and Ellipsis must have been cleared BEFORE SetText ran (no truncation!).
         Assert.Equal(TextFlags.None, flagsSeenDuringSetText[0] & (TextFlags.WordWrap | TextFlags.Ellipsis));
         Assert.Equal("薩維奈舞裙\r(Thavnairian Bustier)", Encoding.UTF8.GetString(nameNode->NodeText.AsSpan()));
-        Assert.True(nameNode->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes));
         Assert.Equal((ushort)180, nameNode->Width);
         Assert.Equal((ushort)20, nameNode->Height);
         Assert.Equal(1, setTextCalls);
         Assert.Equal(1, resizeCalls);
 
-        // Steady-state ApplyTooltipSwapCore: node already holds AppliedBytes (\r) -> 0 SetText, 0 ResizeNode.
-        ItemNameHandler.ApplyTooltipSwapCore(nameNode, swap, SetTextWithMutation);
+        // Steady-state SyncForDraw: node already holds post-SetText bytes (\r) -> 0 SetText, 0 ResizeNode.
+        Assert.False(swapper.SyncForDraw("ItemDetail#Name", addon));
         Assert.Equal(1, setTextCalls);
         Assert.Equal(1, resizeCalls);
 
-        // Game overwrites node back to English and resets flags/width: ApplyTooltipSwapCore restores
+        // Game overwrites node back to English and resets flags/width: SyncForDraw restores
         // cleared flags and fitted width BEFORE SetText and still does 0 ResizeNode calls.
         WriteRawNodeText(nameNode, DrawNodeSwapper.ToNullTerminatedUtf8("Thavnairian Bustier"));
         nameNode->TextFlags = TextFlags.WordWrap | TextFlags.Ellipsis;
         nameNode->Width = 80;
-        ItemNameHandler.ApplyTooltipSwapCore(nameNode, swap, SetTextWithMutation);
+        Assert.False(swapper.SyncForDraw("ItemDetail#Name", addon));
         Assert.Equal(2, setTextCalls);
         Assert.Equal(1, resizeCalls);
         Assert.Equal(TextFlags.None, flagsSeenDuringSetText[1] & (TextFlags.WordWrap | TextFlags.Ellipsis));
         Assert.Equal((ushort)180, widthsSeenDuringSetText[1]);
-        Assert.True(nameNode->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes));
+        Assert.Equal("薩維奈舞裙\r(Thavnairian Bustier)", Encoding.UTF8.GetString(nameNode->NodeText.AsSpan()));
 
-        // RestoreTooltipSwapCore matches post-SetText AppliedBytes (\r) and restores original English + flags + size.
-        ItemNameHandler.RestoreTooltipSwapCore(nameNode, swap, SetTextWithMutation);
+        // ClearAddon matches post-SetText bytes (\r) and restores original English + flags + size.
+        swapper.ClearAddon("ItemDetail#Name", addon);
         Assert.Equal("Thavnairian Bustier", Encoding.UTF8.GetString(nameNode->NodeText.AsSpan()));
         Assert.Equal(TextFlags.WordWrap | TextFlags.Ellipsis, nameNode->TextFlags);
         Assert.Equal((ushort)80, nameNode->Width);

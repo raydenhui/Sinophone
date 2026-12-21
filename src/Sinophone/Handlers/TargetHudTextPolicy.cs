@@ -59,18 +59,15 @@ internal static class TargetHudTextPolicy
 
     public static bool IsNameplatesInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.Names)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Nameplates) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.Nameplates);
 
     public static bool IsInteractablesInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.Interactables)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Interactables) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.Interactables);
 
     public static bool IsMinionsAndPetsInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.MinionsAndPets)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.MinionsAndPets);
 
     public static bool IsAnyHudTargetInGameText(Configuration configuration)
         => IsNameplatesInGameText(configuration)
@@ -220,21 +217,11 @@ internal static class TargetHudTextPolicy
     }
 
     /// <summary>
-    /// Formats a HUD target name using the same bilingual pattern as
-    /// <see cref="NamePlateNameWriter.FormatNamePlateText"/>, omitting redundant brackets when
-    /// Chinese and English text are identical.
+    /// Formats a HUD target name using the shared bilingual helper, omitting redundant brackets
+    /// when Chinese and English text are identical.
     /// </summary>
     public static string FormatHudName(string chineseName, string? englishName, bool showEnglish)
-    {
-        if (!showEnglish || string.IsNullOrWhiteSpace(englishName))
-            return chineseName;
-
-        var trimmedEnglish = englishName.Trim();
-        if (string.Equals(chineseName, trimmedEnglish, StringComparison.Ordinal))
-            return chineseName;
-
-        return NamePlateNameWriter.FormatNamePlateText(chineseName, trimmedEnglish, showEnglish: true);
-    }
+        => NativeSurfaceLookup.FormatBilingual(chineseName, englishName?.Trim(), showEnglish);
 
     /// <summary>
     /// Matches a single-line HUD <c>AtkTextNode</c> string against the live entity's English name
@@ -457,7 +444,12 @@ internal static class TargetHudTextPolicy
                         : string.Concat(seHead, seSuffix);
                 if (!string.IsNullOrEmpty(seFinalText))
                 {
-                    var seOutput = BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, seFinalText);
+                    var seOutput = SeStringNodeText.BuildWholeSeStringOutput(
+                        seString,
+                        firstTextIndex,
+                        lastTextIndex,
+                        seFinalText,
+                        encodeNewLinesAsMacro: false);
                     if (!seOutput.AsSpan(0, seOutput.Length - 1).SequenceEqual(rawBytes))
                     {
                         displayKey = seFinalText;
@@ -603,69 +595,6 @@ internal static class TargetHudTextPolicy
         bestFormatted = fallbackFormatted;
         bestSuffix = fallbackSuffix;
         return true;
-    }
-
-    private static byte[] BuildWholeSeStringOutput(
-        ReadOnlySeStringSpan seString,
-        int firstTextIndex,
-        int lastTextIndex,
-        string translated)
-    {
-        var skippedItalicCount = 0;
-        var index = 0;
-        var outputByteCount = Encoding.UTF8.GetByteCount(translated);
-        foreach (var payload in seString)
-        {
-            if (index >= firstTextIndex && index <= lastTextIndex)
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
-                    skippedItalicCount++;
-            }
-            else if (index > lastTextIndex
-                     && skippedItalicCount > 0
-                     && payload.Type == ReadOnlySePayloadType.Macro
-                     && payload.MacroCode == MacroCode.Italic)
-            {
-                skippedItalicCount--;
-            }
-            else
-            {
-                outputByteCount += payload.EnvelopeByteLength;
-            }
-
-            index++;
-        }
-
-        var output = new byte[outputByteCount + 1];
-        var cursor = 0;
-        var remainingSkippedItalics = 0;
-        index = 0;
-        foreach (var payload in seString)
-        {
-            if (index == firstTextIndex)
-                cursor += Encoding.UTF8.GetBytes(translated, output.AsSpan(cursor));
-
-            if (index >= firstTextIndex && index <= lastTextIndex)
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
-                    remainingSkippedItalics++;
-            }
-            else if (index > lastTextIndex
-                     && remainingSkippedItalics > 0
-                     && payload.Type == ReadOnlySePayloadType.Macro
-                     && payload.MacroCode == MacroCode.Italic)
-            {
-                remainingSkippedItalics--;
-            }
-            else
-            {
-                cursor += payload.WriteEnvelopeTo(output.AsSpan(cursor));
-            }
-
-            index++;
-        }
-
-        return output;
     }
 
     private static bool ContainsPrivateUseGlyph(string text)

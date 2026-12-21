@@ -27,9 +27,6 @@ namespace Sinophone.Handlers;
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class CollectibleHandler : IDisposable
 {
-    private const ulong FnvOffsetBasis = 14695981039346656037UL;
-    private const ulong FnvPrime = 1099511628211UL;
-
     private static readonly string[] AddonNames =
     [
         CollectibleTextPolicy.MinionNoteBookAddon,
@@ -54,38 +51,27 @@ public sealed unsafe class CollectibleHandler : IDisposable
     private ulong _ornamentSignature;
     private ulong _titleListSignature;
     private ulong _characterTitleSignature;
-    private readonly ulong[] _fingerprints = new ulong[5];
-    private readonly long[] _lastFingerprintTickMs = new long[5];
     private bool _disposed;
 
     public CollectibleHandler(
         IGameGui gameGui,
-        IDataManager dataManager,
         IAddonLifecycle addonLifecycle,
         Configuration configuration,
         Func<NativeSurfaceLookup?> getLookup,
+        IPlayerState? playerState,
         IPluginLog log,
         Func<bool>? isLocalPlayerFemale = null)
     {
-        _ = dataManager;
         _gameGui = gameGui;
         _addonLifecycle = addonLifecycle;
         _configuration = configuration;
         _getLookup = getLookup;
-        _isLocalPlayerFemale = isLocalPlayerFemale ?? DefaultIsLocalPlayerFemale;
-        _log = new PluginLog(log, configuration, LogCategory.Plugin);
+        _isLocalPlayerFemale = isLocalPlayerFemale
+            ?? (() => playerState is { IsLoaded: true, Sex: Sex.Female });
+        _log = new PluginLog(log, configuration, LogCategory.NativeText);
         _onAddonEvent = OnAddonEvent;
 
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.RegisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
     }
 
     public void Refresh()
@@ -99,7 +85,7 @@ public sealed unsafe class CollectibleHandler : IDisposable
 
             if (!CollectibleTextPolicy.IsAnyCollectibleInGameText(_configuration))
             {
-                _swapper.RestoreAll();
+                _swapper.RestoreAllLive(_gameGui, AddonNames);
                 return;
             }
 
@@ -115,11 +101,6 @@ public sealed unsafe class CollectibleHandler : IDisposable
         });
     }
 
-    /// <summary>
-    /// Refreshes a single collectible addon without translating synchronously inside
-    /// <c>UiBuilder.Draw</c> / <c>OnTick</c>: clears tracked swaps and marks enabled addons dirty
-    /// so the next <c>PreDraw</c> translates without hitching.
-    /// </summary>
     internal static bool RefreshAddonCore(
         DrawNodeSwapper swapper,
         string addonName,
@@ -139,7 +120,7 @@ public sealed unsafe class CollectibleHandler : IDisposable
             return;
 
         ResetAllSignatures();
-        _swapper.RestoreAll();
+        _swapper.RestoreAllLive(_gameGui, AddonNames);
     }
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
@@ -147,7 +128,6 @@ public sealed unsafe class CollectibleHandler : IDisposable
         if (_disposed)
             return;
 
-        // Value-tuple + static lambda keeps PreDraw allocation-free.
         HookGuard.Run(
             _log,
             "Collectibles native",
@@ -206,23 +186,9 @@ public sealed unsafe class CollectibleHandler : IDisposable
             SetSignature(addonName, sig);
             _swapper.MarkDirty(addonName);
         }
-        else if (!_swapper.IsDirty(addonName))
+        else
         {
-            var idx = IndexOfAddon(addonName);
-            if (idx >= 0)
-            {
-                var now = Environment.TickCount64;
-                if (now - _lastFingerprintTickMs[idx] >= 150)
-                {
-                    _lastFingerprintTickMs[idx] = now;
-                    var fp = _swapper.ComputeVisibleTextFingerprint(
-                        liveAddon,
-                        includeListRenderers: true,
-                        skipEditableInputs: true);
-                    if (fp != _fingerprints[idx])
-                        _swapper.MarkDirty(addonName);
-                }
-            }
+            _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, skipEditableInputs: true);
         }
 
         var changedByGame = _swapper.SyncForDraw(addonName, liveAddon);
@@ -256,15 +222,7 @@ public sealed unsafe class CollectibleHandler : IDisposable
             _selectedOverrides.Count > 0 ? _selectedOverrides : null,
             isFemale);
 
-        var idx = IndexOfAddon(addonName);
-        if (idx >= 0)
-        {
-            _fingerprints[idx] = _swapper.ComputeVisibleTextFingerprint(
-                addon,
-                includeListRenderers: true,
-                skipEditableInputs: true);
-            _lastFingerprintTickMs[idx] = Environment.TickCount64;
-        }
+        _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true, skipEditableInputs: true);
     }
 
     /// <summary>
@@ -291,7 +249,7 @@ public sealed unsafe class CollectibleHandler : IDisposable
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            if (!IsNodeVisible(node))
+            if (!AtkNodeHelpers.IsNodeVisible(node))
                 continue;
 
             var rawSpan = node->NodeText.AsSpan();
@@ -419,26 +377,23 @@ public sealed unsafe class CollectibleHandler : IDisposable
             overrides[key] = chinese;
     }
 
-    private static bool DefaultIsLocalPlayerFemale()
-        => Plugin.PlayerState is { IsLoaded: true, Sex: Sex.Female };
-
     private static ulong ComputeLiveSignature(string addonName, AtkUnitBase* addon, bool isFemale)
     {
-        var hash = FnvOffsetBasis;
-        hash = MixUInt(hash, (uint)(addon is not null ? addon->UldManager.NodeListCount : 0));
-        hash = MixUInt(hash, isFemale ? 1u : 0u);
+        var hash = AtkHash.OffsetBasis;
+        hash = AtkHash.MixUInt(hash, (uint)(addon is not null ? addon->UldManager.NodeListCount : 0));
+        hash = AtkHash.MixUInt(hash, isFemale ? 1u : 0u);
 
         if (string.Equals(addonName, CollectibleTextPolicy.MinionNoteBookAddon, StringComparison.Ordinal))
         {
             var agent = AgentMinionNoteBook.Instance();
             if (agent is not null)
             {
-                hash = MixUInt(hash, (uint)agent->ViewType);
+                hash = AtkHash.MixUInt(hash, (uint)agent->ViewType);
                 if (agent->CurrentSelection is not null)
                 {
-                    hash = MixUInt(hash, agent->CurrentSelection->Id);
-                    hash = MixUInt(hash, agent->CurrentSelection->Page);
-                    hash = MixUInt(hash, agent->CurrentSelection->Index);
+                    hash = AtkHash.MixUInt(hash, agent->CurrentSelection->Id);
+                    hash = AtkHash.MixUInt(hash, agent->CurrentSelection->Page);
+                    hash = AtkHash.MixUInt(hash, agent->CurrentSelection->Index);
                 }
             }
         }
@@ -447,23 +402,16 @@ public sealed unsafe class CollectibleHandler : IDisposable
             var agent = AgentMountNoteBook.Instance();
             if (agent is not null)
             {
-                hash = MixUInt(hash, (uint)agent->ViewType);
+                hash = AtkHash.MixUInt(hash, (uint)agent->ViewType);
                 if (agent->CurrentSelection is not null)
                 {
-                    hash = MixUInt(hash, agent->CurrentSelection->Id);
-                    hash = MixUInt(hash, agent->CurrentSelection->Page);
-                    hash = MixUInt(hash, agent->CurrentSelection->Index);
+                    hash = AtkHash.MixUInt(hash, agent->CurrentSelection->Id);
+                    hash = AtkHash.MixUInt(hash, agent->CurrentSelection->Page);
+                    hash = AtkHash.MixUInt(hash, agent->CurrentSelection->Index);
                 }
             }
         }
 
-        return hash;
-    }
-
-    private static ulong MixUInt(ulong hash, uint value)
-    {
-        hash ^= value;
-        hash *= FnvPrime;
         return hash;
     }
 
@@ -492,26 +440,10 @@ public sealed unsafe class CollectibleHandler : IDisposable
             _characterTitleSignature = value;
     }
 
-    private static int IndexOfAddon(string addonName)
-        => addonName switch
-        {
-            CollectibleTextPolicy.MinionNoteBookAddon => 0,
-            CollectibleTextPolicy.MountNoteBookAddon => 1,
-            CollectibleTextPolicy.OrnamentNoteBookAddon => 2,
-            CollectibleTextPolicy.TitleListAddon => 3,
-            CollectibleTextPolicy.CharacterTitleAddon => 4,
-            _ => -1,
-        };
-
     private void ResetSignature(string addonName)
     {
         SetSignature(addonName, 0UL);
-        var idx = IndexOfAddon(addonName);
-        if (idx >= 0)
-        {
-            _fingerprints[idx] = 0;
-            _lastFingerprintTickMs[idx] = 0;
-        }
+        _swapper.ResetFingerprint(addonName);
     }
 
     private void ResetAllSignatures()
@@ -521,12 +453,7 @@ public sealed unsafe class CollectibleHandler : IDisposable
         _ornamentSignature = 0;
         _titleListSignature = 0;
         _characterTitleSignature = 0;
-        Array.Clear(_fingerprints);
-        Array.Clear(_lastFingerprintTickMs);
     }
-
-    private static bool IsNodeVisible(AtkTextNode* node)
-        => node is not null && (node->AtkResNode.NodeFlags & NodeFlags.Visible) != 0;
 
     public void Dispose()
     {
@@ -534,18 +461,9 @@ public sealed unsafe class CollectibleHandler : IDisposable
             return;
 
         _disposed = true;
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.UnregisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
 
         ResetAllSignatures();
-        _swapper.RestoreAll();
+        _swapper.RestoreAllLive(_gameGui, AddonNames);
     }
 }

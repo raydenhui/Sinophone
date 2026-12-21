@@ -1,8 +1,4 @@
-using System.Text;
-using Lumina.Text.Payloads;
-using Lumina.Text.ReadOnly;
 using Sinophone.Display;
-using Sinophone.Native;
 using Sinophone.NativeUi;
 
 namespace Sinophone.Handlers;
@@ -31,13 +27,11 @@ internal static class CollectibleTextPolicy
 
     public static bool IsMinionsAndPetsInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.MinionsAndPets)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.MinionsAndPets);
 
     public static bool IsCollectibleNamesInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.CollectibleNames)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.CollectibleNames) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.CollectibleNames);
 
     public static bool IsAnyCollectibleInGameText(Configuration configuration)
         => IsMinionsAndPetsInGameText(configuration) || IsCollectibleNamesInGameText(configuration);
@@ -105,6 +99,12 @@ internal static class CollectibleTextPolicy
         return true;
     }
 
+    private readonly record struct TranslateSeStringState(
+        string AddonName,
+        CollectibleLookup Lookup,
+        IReadOnlyDictionary<string, string>? SelectedOverrides,
+        bool IsFemale);
+
     /// <summary>
     /// Translates a single visible text node inside a collectible addon while preserving outer
     /// SeString formatting macros (<c>UIForeground</c>, <c>UIGlow</c>, <c>Italic</c>, etc.)
@@ -123,153 +123,17 @@ internal static class CollectibleTextPolicy
         Func<string, string>? fitPlainText = null,
         bool isFemale = false)
     {
-        displayKey = string.Empty;
-        translatedUtf8 = [];
-        isMultiLine = false;
-
-        if (rawBytes.IsEmpty)
-            return false;
-
-        if (!rawBytes.Contains((byte)0x02))
-        {
-            var plain = Encoding.UTF8.GetString(rawBytes);
-            if (plain.Contains('\u00A0'))
-                plain = plain.Replace('\u00A0', ' ');
-            if (!TryTranslatePlainText(addonName, plain, lookup, selectedOverrides, out var chinese, out var textMultiLine, isFemale))
-                return false;
-
-            isMultiLine = nodeIsMultiLine || textMultiLine;
-            var fitted = !isMultiLine && fitPlainText is not null ? fitPlainText(chinese) : chinese;
-            displayKey = chinese;
-            translatedUtf8 = SeStringNodeText.EnsureSeStringNewLines(DrawNodeSwapper.ToNullTerminatedUtf8(fitted));
-            return true;
-        }
-
-        if (!NativeSeString.TryValidate(rawBytes, out _))
-            return false;
-
-        var seString = new ReadOnlySeStringSpan(rawBytes);
-        var firstTextIndex = -1;
-        var lastTextIndex = -1;
-        var payloadIndex = 0;
-        foreach (var payload in seString)
-        {
-            if (IsTextContributingPayload(payload))
-            {
-                if (firstTextIndex < 0)
-                    firstTextIndex = payloadIndex;
-                lastTextIndex = payloadIndex;
-            }
-
-            payloadIndex++;
-        }
-
-        if (firstTextIndex < 0)
-            return false;
-
-        Dictionary<MacroCode, int>? leadingCounts = null;
-        Dictionary<MacroCode, int>? interiorCounts = null;
-        Dictionary<MacroCode, int>? trailingCounts = null;
-        var textBuilder = new StringBuilder(rawBytes.Length);
-        var idx = 0;
-        foreach (var payload in seString)
-        {
-            if (idx < firstTextIndex)
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro && IsBenignFormattingMacro(payload.MacroCode))
-                    IncrementCount(ref leadingCounts, payload.MacroCode);
-            }
-            else if (idx > lastTextIndex)
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro && IsBenignFormattingMacro(payload.MacroCode))
-                    IncrementCount(ref trailingCounts, payload.MacroCode);
-            }
-            else if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-            {
-                var chunk = Encoding.UTF8.GetString(payload.Body);
-                textBuilder.Append(chunk.Contains('\u00A0') ? chunk.Replace('\u00A0', ' ') : chunk);
-            }
-            else if (payload.Type == ReadOnlySePayloadType.Macro)
-            {
-                switch (payload.MacroCode)
-                {
-                    case MacroCode.NewLine:
-                        textBuilder.Append('\n');
-                        break;
-                    case MacroCode.Hyphen:
-                        textBuilder.Append('-');
-                        break;
-                    case MacroCode.NonBreakingSpace:
-                        textBuilder.Append(' ');
-                        break;
-                    case MacroCode.SoftHyphen:
-                        break;
-                    default:
-                        if (!IsBenignFormattingMacro(payload.MacroCode))
-                            return false;
-                        IncrementCount(ref interiorCounts, payload.MacroCode);
-                        break;
-                }
-            }
-
-            idx++;
-        }
-
-        HashSet<MacroCode>? dropOuterFormatting = null;
-        if (interiorCounts is not null)
-        {
-            foreach (var (code, interiorCount) in interiorCounts)
-            {
-                if ((interiorCount & 1) == 0)
-                    continue;
-
-                var leadCount = leadingCounts is not null ? leadingCounts.GetValueOrDefault(code) : 0;
-                var trailCount = trailingCounts is not null ? trailingCounts.GetValueOrDefault(code) : 0;
-                if (((leadCount + interiorCount + trailCount) & 1) != 0)
-                    return false;
-
-                dropOuterFormatting ??= [];
-                dropOuterFormatting.Add(code);
-            }
-        }
-
-        var combinedPlain = textBuilder.ToString();
-        if (!TryTranslatePlainText(addonName, combinedPlain, lookup, selectedOverrides, out var translatedText, out var combinedMultiLine, isFemale))
-            return false;
-
-        isMultiLine = nodeIsMultiLine || combinedMultiLine;
-        var fittedText = !isMultiLine && fitPlainText is not null ? fitPlainText(translatedText) : translatedText;
-
-        var leadingMacros = new List<byte>();
-        var trailingMacros = new List<byte>();
-        Span<byte> envScratch = stackalloc byte[256];
-        idx = 0;
-        foreach (var payload in seString)
-        {
-            if ((idx < firstTextIndex || idx > lastTextIndex)
-                && payload.Type == ReadOnlySePayloadType.Macro
-                && (dropOuterFormatting is null || !dropOuterFormatting.Contains(payload.MacroCode)))
-            {
-                var len = payload.EnvelopeByteLength;
-                var buf = len <= envScratch.Length ? envScratch : new byte[len];
-                var written = payload.WriteEnvelopeTo(buf);
-                var target = idx < firstTextIndex ? leadingMacros : trailingMacros;
-                for (var i = 0; i < written; i++)
-                    target.Add(buf[i]);
-            }
-
-            idx++;
-        }
-
-        var output = new List<byte>(leadingMacros.Count + Encoding.UTF8.GetByteCount(fittedText) + trailingMacros.Count + 1);
-        output.AddRange(leadingMacros);
-        AppendWithSeNewLines(output, fittedText);
-        output.AddRange(trailingMacros);
-        output.Add(0);
-
-        displayKey = translatedText;
-        translatedUtf8 = output.ToArray();
-        return true;
+        var state = new TranslateSeStringState(addonName, lookup, selectedOverrides, isFemale);
+        return SeStringNodeText.TryTranslatePreservingOuterFormatting(
+            rawBytes,
+            in state,
+            static (in TranslateSeStringState s, string plain, out string translated, out bool multiLine)
+                => TryTranslatePlainText(s.AddonName, plain, s.Lookup, s.SelectedOverrides, out translated, out multiLine, s.IsFemale),
+            nodeIsMultiLine,
+            fitPlainText,
+            out displayKey,
+            out translatedUtf8,
+            out isMultiLine);
     }
 
     public static bool TryTranslatePlainText(
@@ -369,28 +233,6 @@ internal static class CollectibleTextPolicy
                 ? NodeFitMode.GrowSingleLine
                 : NodeFitMode.PreserveLayout;
 
-    private static bool IsTextContributingPayload(ReadOnlySePayloadSpan payload)
-        => (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-           || (payload.Type == ReadOnlySePayloadType.Macro
-               && payload.MacroCode is MacroCode.Hyphen or MacroCode.NonBreakingSpace);
-
-    private static bool IsBenignFormattingMacro(MacroCode code)
-        => code is MacroCode.Color
-            or MacroCode.EdgeColor
-            or MacroCode.ShadowColor
-            or MacroCode.ColorType
-            or MacroCode.EdgeColorType
-            or MacroCode.Bold
-            or MacroCode.Italic
-            or MacroCode.Edge
-            or MacroCode.Shadow;
-
-    private static void IncrementCount(ref Dictionary<MacroCode, int>? counts, MacroCode code)
-    {
-        counts ??= [];
-        counts[code] = counts.TryGetValue(code, out var n) ? n + 1 : 1;
-    }
-
     private static bool LooksNumericOrCounter(string text)
     {
         for (var i = 0; i < text.Length; i++)
@@ -401,28 +243,5 @@ internal static class CollectibleTextPolicy
         }
 
         return true;
-    }
-
-    private static void AppendWithSeNewLines(List<byte> output, string text)
-    {
-        var start = 0;
-        for (var i = 0; i < text.Length; i++)
-        {
-            if (text[i] != '\n')
-                continue;
-
-            if (i > start)
-                output.AddRange(Encoding.UTF8.GetBytes(text.AsSpan(start, i - start).ToString()));
-
-            // SeString MacroCode.NewLine envelope: 0x02 0x10 0x01 0x03
-            output.Add(0x02);
-            output.Add(0x10);
-            output.Add(0x01);
-            output.Add(0x03);
-            start = i + 1;
-        }
-
-        if (start < text.Length)
-            output.AddRange(Encoding.UTF8.GetBytes(text[start..]));
     }
 }

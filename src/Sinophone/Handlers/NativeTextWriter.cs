@@ -6,8 +6,7 @@ namespace Sinophone.Handlers;
 
 /// <summary>
 /// Writes translated text into a game addon's own text node, so the game draws it with
-/// its own layout and font. Alpha and opt-in: without a font mod the game font has no
-/// CJK glyphs, so the line shows the missing-glyph character.
+/// its own layout and font. Requires a CJK font pack or mod so the game font can render CJK glyphs.
 /// </summary>
 /// <remarks>
 /// Remembers the game's text for each node it changes, so the plugin can put it back
@@ -50,6 +49,8 @@ public sealed unsafe class NativeTextWriter
     private readonly ResolvePanelHeightDelegate _resolvePanelHeight;
     private readonly Dictionary<(string Addon, uint NodeId), SavedText> _saved = [];
     private readonly Dictionary<(string Addon, nint Address), SavedText> _savedAt = [];
+    private readonly List<(string Addon, uint NodeId)> _idKeyScratch = [];
+    private readonly List<(string Addon, nint Address)> _addrKeyScratch = [];
 
     /// <summary>
     /// The layout defaults the game first gave each node. The game applies them from the
@@ -167,18 +168,39 @@ public sealed unsafe class NativeTextWriter
     /// <summary>Drops all saved node entries for an addon without writing to freed nodes.</summary>
     public void ForgetAddon(string addonName)
     {
-        foreach (var key in _saved.Keys.Where(k => string.Equals(k.Addon, addonName, StringComparison.Ordinal)).ToArray())
-            _saved.Remove(key);
+        _idKeyScratch.Clear();
+        foreach (var key in _saved.Keys)
+        {
+            if (string.Equals(key.Addon, addonName, StringComparison.Ordinal))
+                _idKeyScratch.Add(key);
+        }
 
-        foreach (var key in _savedAt.Keys.Where(k => string.Equals(k.Addon, addonName, StringComparison.Ordinal)).ToArray())
-            _savedAt.Remove(key);
+        for (var i = 0; i < _idKeyScratch.Count; i++)
+            _saved.Remove(_idKeyScratch[i]);
+
+        _addrKeyScratch.Clear();
+        foreach (var key in _savedAt.Keys)
+        {
+            if (string.Equals(key.Addon, addonName, StringComparison.Ordinal))
+                _addrKeyScratch.Add(key);
+        }
+
+        for (var i = 0; i < _addrKeyScratch.Count; i++)
+            _savedAt.Remove(_addrKeyScratch[i]);
     }
 
     /// <summary>Drops template defaults captured for an addon when it finalizes.</summary>
     public void ForgetDefaults(string addonName)
     {
-        foreach (var key in _gameDefaults.Keys.Where(k => string.Equals(k.Addon, addonName, StringComparison.Ordinal)).ToArray())
-            _gameDefaults.Remove(key);
+        _idKeyScratch.Clear();
+        foreach (var key in _gameDefaults.Keys)
+        {
+            if (string.Equals(key.Addon, addonName, StringComparison.Ordinal))
+                _idKeyScratch.Add(key);
+        }
+
+        for (var i = 0; i < _idKeyScratch.Count; i++)
+            _gameDefaults.Remove(_idKeyScratch[i]);
     }
 
     /// <summary>
@@ -397,24 +419,6 @@ public sealed unsafe class NativeTextWriter
     public void ForgetAt(string addonName, nint address)
         => _savedAt.Remove((addonName, address));
 
-    /// <summary>
-    /// Reads the size the game gave an exact node before the first write. A caller that
-    /// fits the node to a translation uses it to keep the line where the game drew it.
-    /// </summary>
-    public bool TryGetOriginalSize(string addonName, nint address, out ushort width, out ushort height)
-    {
-        if (_savedAt.TryGetValue((addonName, address), out var saved))
-        {
-            width = saved.OriginalWidth;
-            height = saved.OriginalHeight;
-            return true;
-        }
-
-        width = 0;
-        height = 0;
-        return false;
-    }
-
     /// <summary>True when the exact node still holds text this writer put there.</summary>
     public bool IsStillOursAt(string addonName, nint address)
     {
@@ -495,12 +499,17 @@ public sealed unsafe class NativeTextWriter
     /// </summary>
     /// <returns>True when the game's text had to be replaced.</returns>
     public bool Reapply(string addonName, uint nodeId)
+        => Reapply(addonName, nodeId, liveAddon: null);
+
+    public bool Reapply(string addonName, uint nodeId, AtkUnitBase* liveAddon)
     {
         var key = (addonName, nodeId);
         if (!_saved.TryGetValue(key, out var saved))
             return false;
 
-        var node = GetNode(addonName, nodeId);
+        var node = liveAddon is not null
+            ? liveAddon->GetTextNodeById(nodeId)
+            : GetNode(addonName, nodeId);
         if (node is null)
             return false;
 
@@ -632,21 +641,43 @@ public sealed unsafe class NativeTextWriter
     /// <summary>Puts the game's own text back into every node of one addon this writer changed.</summary>
     public void RestoreAddon(string addonName)
     {
-        foreach (var key in _saved.Keys.Where(key => string.Equals(key.Addon, addonName, StringComparison.Ordinal)).ToArray())
-            Restore(key.Addon, key.NodeId);
+        _idKeyScratch.Clear();
+        foreach (var key in _saved.Keys)
+        {
+            if (string.Equals(key.Addon, addonName, StringComparison.Ordinal))
+                _idKeyScratch.Add(key);
+        }
 
-        foreach (var key in _savedAt.Keys.Where(key => string.Equals(key.Addon, addonName, StringComparison.Ordinal)).ToArray())
-            RestoreAt(key.Addon, key.Address);
+        for (var i = 0; i < _idKeyScratch.Count; i++)
+            Restore(_idKeyScratch[i].Addon, _idKeyScratch[i].NodeId);
+
+        _addrKeyScratch.Clear();
+        foreach (var key in _savedAt.Keys)
+        {
+            if (string.Equals(key.Addon, addonName, StringComparison.Ordinal))
+                _addrKeyScratch.Add(key);
+        }
+
+        for (var i = 0; i < _addrKeyScratch.Count; i++)
+            RestoreAt(_addrKeyScratch[i].Addon, _addrKeyScratch[i].Address);
     }
 
     /// <summary>Puts the game's own text back into every node this writer changed.</summary>
     public void RestoreAll()
     {
-        foreach (var key in _saved.Keys.ToArray())
-            Restore(key.Addon, key.NodeId);
+        _idKeyScratch.Clear();
+        foreach (var key in _saved.Keys)
+            _idKeyScratch.Add(key);
 
-        foreach (var key in _savedAt.Keys.ToArray())
-            RestoreAt(key.Addon, key.Address);
+        for (var i = 0; i < _idKeyScratch.Count; i++)
+            Restore(_idKeyScratch[i].Addon, _idKeyScratch[i].NodeId);
+
+        _addrKeyScratch.Clear();
+        foreach (var key in _savedAt.Keys)
+            _addrKeyScratch.Add(key);
+
+        for (var i = 0; i < _addrKeyScratch.Count; i++)
+            RestoreAt(_addrKeyScratch[i].Addon, _addrKeyScratch[i].Address);
     }
 
     /// <summary>Puts the game's own text back into one exact node.</summary>

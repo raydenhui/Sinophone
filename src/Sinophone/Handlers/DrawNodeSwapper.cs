@@ -70,7 +70,10 @@ internal sealed unsafe class DrawNodeSwapper
         _ops = ops;
     }
 
-    public List<nint> CollectTextNodes(AtkUnitBase* addon, bool skipEditableInputs = false)
+    public List<nint> CollectTextNodes(
+        AtkUnitBase* addon,
+        bool skipEditableInputs = false,
+        bool includeNestedListRenderers = false)
     {
         _scratchNodes.Clear();
         _visitedTextNodes.Clear();
@@ -79,12 +82,12 @@ internal sealed unsafe class DrawNodeSwapper
             return _scratchNodes;
 
         if (addon->RootNode is not null)
-            WalkTree(addon->RootNode, 0, skipEditableInputs);
+            WalkTree(addon->RootNode, 0, skipEditableInputs, includeNestedListRenderers);
 
         if (addon->UldManager.NodeList is not null)
         {
             for (var i = 0; i < addon->UldManager.NodeListCount; i++)
-                VisitNodeAndChildren(addon->UldManager.NodeList[i], 0, skipEditableInputs);
+                VisitNodeAndChildren(addon->UldManager.NodeList[i], 0, skipEditableInputs, includeNestedListRenderers);
         }
 
         return _scratchNodes;
@@ -93,13 +96,16 @@ internal sealed unsafe class DrawNodeSwapper
     /// <summary>
     /// Collects text nodes under a single container subtree without walking sibling trees.
     /// </summary>
-    public List<nint> CollectTextNodesFrom(AtkResNode* rootNode, bool skipEditableInputs = false)
+    public List<nint> CollectTextNodesFrom(
+        AtkResNode* rootNode,
+        bool skipEditableInputs = false,
+        bool includeNestedListRenderers = false)
     {
         _scratchNodes.Clear();
         _visitedTextNodes.Clear();
         _visitedResNodes.Clear();
         if (rootNode is not null)
-            VisitNodeAndChildren(rootNode, 0, skipEditableInputs);
+            VisitNodeAndChildren(rootNode, 0, skipEditableInputs, includeNestedListRenderers);
 
         return _scratchNodes;
     }
@@ -132,6 +138,7 @@ internal sealed unsafe class DrawNodeSwapper
             state.Swaps.Clear();
             state.Defaults.Clear();
             state.Dirty = true;
+            state.ResetFingerprint();
             state.AddonAddress = address;
             return true;
         }
@@ -208,6 +215,110 @@ internal sealed unsafe class DrawNodeSwapper
         state.LastScanTickMs = Environment.TickCount64;
         if (clearDirty)
             state.Dirty = false;
+    }
+
+    public bool ShouldCheckFingerprint(string addonName, long intervalMs = 150)
+    {
+        var state = GetOrAddState(addonName);
+        var now = Environment.TickCount64;
+        if (now - state.LastFingerprintTickMs < intervalMs)
+            return false;
+
+        state.LastFingerprintTickMs = now;
+        return true;
+    }
+
+    public bool CheckPeriodicFingerprint(
+        string addonName,
+        AtkUnitBase* addon,
+        bool includeListRenderers = true,
+        bool skipEditableInputs = false,
+        bool includeNestedListRenderers = false,
+        long intervalMs = 150)
+    {
+        if (IsDirty(addonName) || !ShouldCheckFingerprint(addonName, intervalMs))
+            return false;
+
+        var fp = ComputeVisibleTextFingerprint(
+            addon,
+            includeListRenderers,
+            excludedNodes: null,
+            skipEditableInputs,
+            includeNestedListRenderers);
+        if (fp != GetOrAddState(addonName).Fingerprint)
+        {
+            MarkDirty(addonName);
+            return true;
+        }
+
+        return false;
+    }
+
+    public bool UpdateFingerprintAndMarkDirtyIfChanged(string addonName, ulong fingerprint)
+    {
+        var state = GetOrAddState(addonName);
+        if (fingerprint != state.Fingerprint)
+        {
+            state.Dirty = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    public void RecordFingerprint(string addonName, ulong fingerprint)
+    {
+        var state = GetOrAddState(addonName);
+        state.Fingerprint = fingerprint;
+        state.LastFingerprintTickMs = Environment.TickCount64;
+    }
+
+    public void RecordVisibleTextFingerprint(
+        string addonName,
+        AtkUnitBase* addon,
+        bool includeListRenderers = true,
+        bool skipEditableInputs = false,
+        bool includeNestedListRenderers = false)
+    {
+        var fp = ComputeVisibleTextFingerprint(
+            addon,
+            includeListRenderers,
+            excludedNodes: null,
+            skipEditableInputs,
+            includeNestedListRenderers);
+        RecordFingerprint(addonName, fp);
+    }
+
+    public void ResetFingerprint(string addonName)
+    {
+        if (_addons.TryGetValue(addonName, out var state))
+            state.ResetFingerprint();
+    }
+
+    public bool SwapFittedPreserveLayout(
+        string addonName,
+        AtkTextNode* node,
+        string text,
+        int minColumnWidth = 80,
+        ushort maxWrapExtraHeight = 0)
+    {
+        if (node is null || string.IsNullOrEmpty(text))
+            return false;
+
+        var maxWidth = GetColumnMaxWidth(addonName, node);
+        var fittedText = maxWidth >= minColumnWidth
+            ? TextFitter.TruncateToFit(
+                text,
+                maxWidth,
+                candidate => _ops.MeasureText(node, candidate).Width)
+            : text;
+        return SwapUtf8(
+            addonName,
+            node,
+            text,
+            ToNullTerminatedUtf8(fittedText),
+            NodeFitMode.PreserveLayout,
+            maxWrapExtraHeight);
     }
 
     public bool SwapText(
@@ -317,6 +428,11 @@ internal sealed unsafe class DrawNodeSwapper
         => TryGetComponentType(component, out var componentType)
            && componentType is ComponentType.TextInput or ComponentType.NumericInput;
 
+    public void AddComponentListRendererNodes(
+        AtkComponentList* list,
+        HashSet<nint>? listNodesOut = null)
+        => AddComponentListRendererNodes(list, _scratchNodes, trackIntoScratch: true, localSeen: null, listNodesOut);
+
     /// <summary>
     /// Zero-allocation FNV-1a fingerprint over visible collected text nodes (address, ancestor
     /// visibility bits, and raw text bytes) for periodic late-population and tab-switch detection.
@@ -325,13 +441,14 @@ internal sealed unsafe class DrawNodeSwapper
         AtkUnitBase* addon,
         bool includeListRenderers = true,
         IReadOnlySet<nint>? excludedNodes = null,
-        bool skipEditableInputs = false)
+        bool skipEditableInputs = false,
+        bool includeNestedListRenderers = false)
     {
         if (addon is null)
-            return 14695981039346656037UL;
+            return AtkHash.OffsetBasis;
 
-        var nodes = CollectTextNodes(addon, skipEditableInputs);
-        if (includeListRenderers)
+        var nodes = CollectTextNodes(addon, skipEditableInputs, includeNestedListRenderers);
+        if (includeListRenderers && !includeNestedListRenderers)
             CollectComponentListRendererNodes(addon, nodes);
 
         return ComputeVisibleTextFingerprint(nodes, excludedNodes);
@@ -341,7 +458,7 @@ internal sealed unsafe class DrawNodeSwapper
         IReadOnlyList<nint> nodes,
         IReadOnlySet<nint>? excludedNodes = null)
     {
-        var hash = 14695981039346656037UL;
+        var hash = AtkHash.OffsetBasis;
         for (var i = 0; i < nodes.Count; i++)
         {
             var address = nodes[i];
@@ -360,10 +477,10 @@ internal sealed unsafe class DrawNodeSwapper
                     parentVisibleBits |= 1u << depth;
             }
 
-            hash = MixUInt(hash, (uint)address);
-            hash = MixUInt(hash, (uint)(address >> 32));
-            hash = MixUInt(hash, parentVisibleBits);
-            hash = HashNodeText(hash, node);
+            hash = AtkHash.MixUInt(hash, (uint)address);
+            hash = AtkHash.MixUInt(hash, (uint)(address >> 32));
+            hash = AtkHash.MixUInt(hash, parentVisibleBits);
+            hash = AtkHash.MixNodeText(hash, node);
         }
 
         return hash;
@@ -424,29 +541,6 @@ internal sealed unsafe class DrawNodeSwapper
         {
             results.Add(address);
         }
-    }
-
-    private static ulong MixUInt(ulong hash, uint value)
-    {
-        hash ^= value;
-        return hash * 1099511628211UL;
-    }
-
-    private static ulong HashNodeText(ulong hash, AtkTextNode* node)
-    {
-        hash ^= 0xFF;
-        hash *= 1099511628211UL;
-        if (node is null)
-            return hash;
-
-        var span = node->NodeText.AsSpan();
-        for (var i = 0; i < span.Length; i++)
-        {
-            hash ^= span[i];
-            hash *= 1099511628211UL;
-        }
-
-        return hash;
     }
 
     public (ushort Width, ushort Height) MeasureText(AtkTextNode* node, string text)
@@ -518,7 +612,7 @@ internal sealed unsafe class DrawNodeSwapper
             state.Defaults[address] = defaults;
         }
 
-        var originalUtf8 = CopyNullTerminated(originalSpan);
+        var originalUtf8 = SeStringNodeText.CopyNullTerminated(originalSpan);
         var originalFlags = defaults.Flags;
         var originalWidth = node->Width;
         var originalHeight = node->Height;
@@ -535,151 +629,57 @@ internal sealed unsafe class DrawNodeSwapper
 
         if (fitMode == NodeFitMode.FitColumnEllipsis)
         {
-            fittedFlags = (originalFlags & ~(TextFlags.AutoAdjustNodeSize | TextFlags.WordWrap | TextFlags.MultiLine))
-                          | TextFlags.Ellipsis
-                          | TextFlags.OverflowHidden;
-
-            if (explicitFitWidth > 0)
-            {
-                // Apply target width and flags before SetText so FFXIV does not truncate NodeText
-                // against a narrower originalWidth when Ellipsis is active.
-                fittedWidth = explicitFitWidth;
-                node->Width = fittedWidth;
-                node->Height = originalHeight;
-                node->TextFlags = fittedFlags;
-                _ops.SetText(node, chosenUtf8);
-                node->TextFlags = fittedFlags;
-                node->Width = fittedWidth;
-                node->Height = originalHeight;
-            }
-            else if ((originalFlags & TextFlags.AutoAdjustNodeSize) != 0)
-            {
-                // Clear WordWrap and Ellipsis before SetText + MeasureNode so FFXIV measures the
-                // untruncated text width before clamping to the column budget.
-                var measureFlags = originalFlags & ~(TextFlags.AutoAdjustNodeSize
-                                                     | TextFlags.WordWrap
-                                                     | TextFlags.MultiLine
-                                                     | TextFlags.Ellipsis
-                                                     | TextFlags.OverflowHidden);
-                node->TextFlags = measureFlags;
-                _ops.SetText(node, chosenUtf8);
-                var maxWidth = ComputeColumnMaxWidth(node, originalWidth, originalFlags);
-                _ops.MeasureNode(node, out var w, out _);
-                fittedWidth = (ushort)Math.Clamp(w, originalWidth, maxWidth);
-                node->Width = fittedWidth;
-                node->Height = originalHeight;
-                node->TextFlags = fittedFlags;
-                if (w > fittedWidth)
-                {
-                    _ops.SetText(node, chosenUtf8);
-                    node->TextFlags = fittedFlags;
-                    node->Width = fittedWidth;
-                    node->Height = originalHeight;
-                }
-            }
-            else
-            {
-                // Clear WordWrap before SetText so FFXIV does not insert wrap \r bytes that would
-                // diverge from ApplySwap (which applies FittedFlags before SetText).
-                node->Width = fittedWidth;
-                node->Height = originalHeight;
-                node->TextFlags = fittedFlags;
-                _ops.SetText(node, chosenUtf8);
-                node->TextFlags = fittedFlags;
-                node->Width = fittedWidth;
-                node->Height = originalHeight;
-            }
+            FitColumnEllipsis(
+                node,
+                chosenUtf8,
+                originalFlags,
+                originalWidth,
+                originalHeight,
+                explicitFitWidth,
+                out fittedFlags,
+                out fittedWidth);
         }
         else if (fitMode == NodeFitMode.PreserveLayout)
         {
-            // Floating map-canvas labels rely on centered/right-aligned overflow without Ellipsis or
-            // OverflowHidden; keep the node's original flags, font size, and dimensions verbatim.
-            node->TextFlags = originalFlags;
-            _ops.SetText(node, chosenUtf8);
-            node->TextFlags = originalFlags;
-            node->Width = originalWidth;
-            node->Height = originalHeight;
+            FitPreserveLayout(node, chosenUtf8, originalFlags, originalWidth, originalHeight);
         }
         else if (fitMode == NodeFitMode.GrowSingleLine)
         {
-            fittedFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
-            node->TextFlags = fittedFlags;
-            _ops.SetText(node, chosenUtf8);
-            _ops.ResizeNode(node);
-            _ops.MeasureNode(node, out var w, out _);
-            fittedWidth = w > originalWidth ? w : originalWidth;
-            node->Width = fittedWidth;
-            node->Height = originalHeight;
-        }
-        else
-        {
-            // Measure live English rendered height before mutating the node. Container-owned panels
-            // like AtkComponentJournalCanvas leave the text node at its stub ULD height (e.g. 22px)
-            // while sizing the parent container to the measured draw height.
-            _ops.MeasureNode(node, out _, out var originalDrawHeight);
-            var wrapWidth = ComputeWrapWidth(node, originalWidth, explicitFitWidth);
-            var heightBaseline = Math.Max(originalHeight, originalDrawHeight);
-            var maxHeight = heightBaseline + maxWrapExtraHeight;
-            var containerOwnsHeight = originalDrawHeight > originalHeight && !allowShrinkHeight;
-            node->TextFlags = fittedFlags;
-            var fitSucceeded = TryFitWrap(
+            FitGrowSingleLine(
                 node,
                 chosenUtf8,
-                wrapWidth,
-                maxHeight,
-                originalFontSize,
-                originalLineSpacing,
-                out fittedFontSize,
-                out fittedLineSpacing,
-                out fittedHeight);
-
-            if (!fitSucceeded && compactFallbackUtf8 is { Length: > 1 })
-            {
-                if (TryFitWrap(
-                        node,
-                        compactFallbackUtf8,
-                        wrapWidth,
-                        maxHeight,
-                        originalFontSize,
-                        originalLineSpacing,
-                        out fittedFontSize,
-                        out fittedLineSpacing,
-                        out fittedHeight))
-                {
-                    chosenUtf8 = compactFallbackUtf8;
-                    fitSucceeded = true;
-                }
-            }
-
-            if (!fitSucceeded)
-            {
-                // Multi-line text would overflow the panel; leave original English intact.
-                node->FontSize = originalFontSize;
-                node->LineSpacing = originalLineSpacing;
-                node->TextFlags = originalFlags;
-                node->Width = originalWidth;
-                node->Height = originalHeight;
-                _ops.SetText(node, originalUtf8);
-                entries.Remove(address);
-                return false;
-            }
-
-            if (containerOwnsHeight)
-                skipResize = true;
-
-            fittedWidth = wrapWidth;
-            fittedHeight = containerOwnsHeight
-                ? originalHeight
-                : allowShrinkHeight || fittedHeight > originalHeight
-                    ? fittedHeight
-                    : originalHeight;
-            node->Width = fittedWidth;
-            node->Height = fittedHeight;
+                originalFlags,
+                originalWidth,
+                originalHeight,
+                out fittedFlags,
+                out fittedWidth);
+        }
+        else if (!FitWrapMultiLine(
+                     node,
+                     ref chosenUtf8,
+                     originalUtf8,
+                     compactFallbackUtf8,
+                     originalFlags,
+                     originalWidth,
+                     originalHeight,
+                     originalFontSize,
+                     originalLineSpacing,
+                     explicitFitWidth,
+                     maxWrapExtraHeight,
+                     allowShrinkHeight,
+                     ref skipResize,
+                     out fittedWidth,
+                     out fittedHeight,
+                     out fittedFontSize,
+                     out fittedLineSpacing))
+        {
+            entries.Remove(address);
+            return false;
         }
 
         // Capture post-SetText bytes because WordWrap rewrites \n / NewLine macros to \r and
         // inserts \r at wrap boundaries.
-        var appliedUtf8 = CopyNullTerminated(node->NodeText.AsSpan());
+        var appliedUtf8 = SeStringNodeText.CopyNullTerminated(node->NodeText.AsSpan());
 
         entries[address] = new NodeSwap(
             displayKey,
@@ -698,6 +698,195 @@ internal sealed unsafe class DrawNodeSwapper
             fittedLineSpacing,
             fitMode,
             skipResize);
+        return true;
+    }
+
+    private void FitColumnEllipsis(
+        AtkTextNode* node,
+        byte[] chosenUtf8,
+        TextFlags originalFlags,
+        ushort originalWidth,
+        ushort originalHeight,
+        ushort explicitFitWidth,
+        out TextFlags fittedFlags,
+        out ushort fittedWidth)
+    {
+        fittedFlags = (originalFlags & ~(TextFlags.AutoAdjustNodeSize | TextFlags.WordWrap | TextFlags.MultiLine))
+                      | TextFlags.Ellipsis
+                      | TextFlags.OverflowHidden;
+        fittedWidth = originalWidth;
+
+        if (explicitFitWidth > 0)
+        {
+            // Apply target width and flags before SetText so FFXIV does not truncate NodeText
+            // against a narrower originalWidth when Ellipsis is active.
+            fittedWidth = explicitFitWidth;
+            node->Width = fittedWidth;
+            node->Height = originalHeight;
+            node->TextFlags = fittedFlags;
+            _ops.SetText(node, chosenUtf8);
+            node->TextFlags = fittedFlags;
+            node->Width = fittedWidth;
+            node->Height = originalHeight;
+            return;
+        }
+
+        if ((originalFlags & TextFlags.AutoAdjustNodeSize) != 0)
+        {
+            // Clear WordWrap and Ellipsis before SetText + MeasureNode so FFXIV measures the
+            // untruncated text width before clamping to the column budget.
+            var measureFlags = originalFlags & ~(TextFlags.AutoAdjustNodeSize
+                                                 | TextFlags.WordWrap
+                                                 | TextFlags.MultiLine
+                                                 | TextFlags.Ellipsis
+                                                 | TextFlags.OverflowHidden);
+            node->TextFlags = measureFlags;
+            _ops.SetText(node, chosenUtf8);
+            var maxWidth = ComputeColumnMaxWidth(node, originalWidth, originalFlags);
+            _ops.MeasureNode(node, out var w, out _);
+            fittedWidth = (ushort)Math.Clamp(w, originalWidth, maxWidth);
+            node->Width = fittedWidth;
+            node->Height = originalHeight;
+            node->TextFlags = fittedFlags;
+            if (w > fittedWidth)
+            {
+                _ops.SetText(node, chosenUtf8);
+                node->TextFlags = fittedFlags;
+                node->Width = fittedWidth;
+                node->Height = originalHeight;
+            }
+
+            return;
+        }
+
+        // Clear WordWrap before SetText so FFXIV does not insert wrap \r bytes that would
+        // diverge from ApplySwap (which applies FittedFlags before SetText).
+        node->Width = fittedWidth;
+        node->Height = originalHeight;
+        node->TextFlags = fittedFlags;
+        _ops.SetText(node, chosenUtf8);
+        node->TextFlags = fittedFlags;
+        node->Width = fittedWidth;
+        node->Height = originalHeight;
+    }
+
+    private void FitPreserveLayout(
+        AtkTextNode* node,
+        byte[] chosenUtf8,
+        TextFlags originalFlags,
+        ushort originalWidth,
+        ushort originalHeight)
+    {
+        // Floating map-canvas labels rely on centered/right-aligned overflow without Ellipsis or
+        // OverflowHidden; keep the node's original flags, font size, and dimensions verbatim.
+        node->TextFlags = originalFlags;
+        _ops.SetText(node, chosenUtf8);
+        node->TextFlags = originalFlags;
+        node->Width = originalWidth;
+        node->Height = originalHeight;
+    }
+
+    private void FitGrowSingleLine(
+        AtkTextNode* node,
+        byte[] chosenUtf8,
+        TextFlags originalFlags,
+        ushort originalWidth,
+        ushort originalHeight,
+        out TextFlags fittedFlags,
+        out ushort fittedWidth)
+    {
+        fittedFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
+        node->TextFlags = fittedFlags;
+        _ops.SetText(node, chosenUtf8);
+        _ops.ResizeNode(node);
+        _ops.MeasureNode(node, out var w, out _);
+        fittedWidth = w > originalWidth ? w : originalWidth;
+        node->Width = fittedWidth;
+        node->Height = originalHeight;
+    }
+
+    private bool FitWrapMultiLine(
+        AtkTextNode* node,
+        ref byte[] chosenUtf8,
+        byte[] originalUtf8,
+        byte[]? compactFallbackUtf8,
+        TextFlags originalFlags,
+        ushort originalWidth,
+        ushort originalHeight,
+        byte originalFontSize,
+        byte originalLineSpacing,
+        ushort explicitFitWidth,
+        ushort maxWrapExtraHeight,
+        bool allowShrinkHeight,
+        ref bool skipResize,
+        out ushort fittedWidth,
+        out ushort fittedHeight,
+        out byte fittedFontSize,
+        out byte fittedLineSpacing)
+    {
+        // Measure live English rendered height before mutating the node. Container-owned panels
+        // like AtkComponentJournalCanvas leave the text node at its stub ULD height (e.g. 22px)
+        // while sizing the parent container to the measured draw height.
+        _ops.MeasureNode(node, out _, out var originalDrawHeight);
+        var wrapWidth = ComputeWrapWidth(node, originalWidth, explicitFitWidth);
+        var heightBaseline = Math.Max(originalHeight, originalDrawHeight);
+        var maxHeight = heightBaseline + maxWrapExtraHeight;
+        var containerOwnsHeight = originalDrawHeight > originalHeight && !allowShrinkHeight;
+        node->TextFlags = originalFlags;
+
+        var fitSucceeded = TryFitWrap(
+            node,
+            chosenUtf8,
+            wrapWidth,
+            maxHeight,
+            originalFontSize,
+            originalLineSpacing,
+            out fittedFontSize,
+            out fittedLineSpacing,
+            out fittedHeight);
+
+        if (!fitSucceeded
+            && compactFallbackUtf8 is { Length: > 1 }
+            && TryFitWrap(
+                node,
+                compactFallbackUtf8,
+                wrapWidth,
+                maxHeight,
+                originalFontSize,
+                originalLineSpacing,
+                out fittedFontSize,
+                out fittedLineSpacing,
+                out fittedHeight))
+        {
+            chosenUtf8 = compactFallbackUtf8;
+            fitSucceeded = true;
+        }
+
+        if (!fitSucceeded)
+        {
+            // Multi-line text would overflow the panel; leave original English intact.
+            node->FontSize = originalFontSize;
+            node->LineSpacing = originalLineSpacing;
+            node->TextFlags = originalFlags;
+            node->Width = originalWidth;
+            node->Height = originalHeight;
+            _ops.SetText(node, originalUtf8);
+            fittedWidth = originalWidth;
+            fittedHeight = originalHeight;
+            return false;
+        }
+
+        if (containerOwnsHeight)
+            skipResize = true;
+
+        fittedWidth = wrapWidth;
+        fittedHeight = containerOwnsHeight
+            ? originalHeight
+            : allowShrinkHeight || fittedHeight > originalHeight
+                ? fittedHeight
+                : originalHeight;
+        node->Width = fittedWidth;
+        node->Height = fittedHeight;
         return true;
     }
 
@@ -841,6 +1030,7 @@ internal sealed unsafe class DrawNodeSwapper
                 state.Swaps.Clear();
                 state.Defaults.Clear();
                 state.Dirty = true;
+                state.ResetFingerprint();
                 state.AddonAddress = 0;
             }
 
@@ -860,11 +1050,48 @@ internal sealed unsafe class DrawNodeSwapper
         {
             state.Swaps.Clear();
             state.Dirty = true;
+            state.ResetFingerprint();
         }
     }
 
     public void DropAddon(string addonName)
         => _addons.Remove(addonName);
+
+    /// <summary>
+    /// Safely restores every tracked addon by first verifying each addon's live pointer via
+    /// <paramref name="gameGui"/> (or <paramref name="resolveAddon"/>), ensuring unloaded addons
+    /// drop stale node pointers instead of dereferencing freed memory.
+    /// </summary>
+    public void RestoreAllLive(
+        IGameGui gameGui,
+        IReadOnlyList<string> addonNames,
+        Func<string, nint>? resolveAddon = null)
+    {
+        for (var i = 0; i < addonNames.Count; i++)
+        {
+            var addonName = addonNames[i];
+            if (!_addons.ContainsKey(addonName))
+                continue;
+
+            var liveAddon = resolveAddon is not null
+                ? (AtkUnitBase*)resolveAddon(addonName)
+                : (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+            ClearAddon(addonName, liveAddon);
+        }
+
+        // Drop any remaining state for addons outside addonNames without dereferencing.
+        foreach (var (_, state) in _addons)
+        {
+            if (state.Swaps.Count > 0)
+            {
+                state.Swaps.Clear();
+                state.Defaults.Clear();
+                state.Dirty = true;
+                state.ResetFingerprint();
+                state.AddonAddress = 0;
+            }
+        }
+    }
 
     public void RestoreAll()
     {
@@ -938,21 +1165,21 @@ internal sealed unsafe class DrawNodeSwapper
         return sibTop < nodeBottom && nodeTop < sibBottom;
     }
 
-    private void WalkTree(AtkResNode* node, int depth, bool skipEditableInputs)
+    private void WalkTree(AtkResNode* node, int depth, bool skipEditableInputs, bool includeNestedListRenderers)
     {
         if (node is null || depth > 24)
             return;
 
         // Live FFXIV ULD widgets point Parent->ChildNode to the highest-id child and link
         // siblings backwards via PrevSiblingNode (while tests often link via NextSiblingNode).
-        VisitNodeAndChildren(node, depth, skipEditableInputs);
+        VisitNodeAndChildren(node, depth, skipEditableInputs, includeNestedListRenderers);
 
         var steps = 0;
         for (var current = node->PrevSiblingNode;
              current is not null && current != node && steps < 4096;
              current = current->PrevSiblingNode, steps++)
         {
-            VisitNodeAndChildren(current, depth, skipEditableInputs);
+            VisitNodeAndChildren(current, depth, skipEditableInputs, includeNestedListRenderers);
         }
 
         steps = 0;
@@ -960,11 +1187,11 @@ internal sealed unsafe class DrawNodeSwapper
              current is not null && current != node && steps < 4096;
              current = current->NextSiblingNode, steps++)
         {
-            VisitNodeAndChildren(current, depth, skipEditableInputs);
+            VisitNodeAndChildren(current, depth, skipEditableInputs, includeNestedListRenderers);
         }
     }
 
-    private void VisitNodeAndChildren(AtkResNode* node, int depth, bool skipEditableInputs)
+    private void VisitNodeAndChildren(AtkResNode* node, int depth, bool skipEditableInputs, bool includeNestedListRenderers)
     {
         if (node is null || depth > 24 || !_visitedResNodes.Add((nint)node))
             return;
@@ -981,18 +1208,64 @@ internal sealed unsafe class DrawNodeSwapper
             if (component is not null)
             {
                 if (component->UldManager.RootNode is not null)
-                    WalkTree(component->UldManager.RootNode, depth + 1, skipEditableInputs);
+                    WalkTree(component->UldManager.RootNode, depth + 1, skipEditableInputs, includeNestedListRenderers);
 
                 if (component->UldManager.NodeList is not null)
                 {
                     for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                        VisitNodeAndChildren(component->UldManager.NodeList[i], depth + 1, skipEditableInputs);
+                        VisitNodeAndChildren(component->UldManager.NodeList[i], depth + 1, skipEditableInputs, includeNestedListRenderers);
                 }
+
+                if (includeNestedListRenderers)
+                    VisitNestedComponentListRenderers(component, depth + 1, skipEditableInputs);
             }
         }
 
         if (node->ChildNode is not null)
-            WalkTree(node->ChildNode, depth + 1, skipEditableInputs);
+            WalkTree(node->ChildNode, depth + 1, skipEditableInputs, includeNestedListRenderers);
+    }
+
+    private void VisitNestedComponentListRenderers(AtkComponentBase* component, int depth, bool skipEditableInputs)
+    {
+        if (depth > 24 || !TryGetComponentType(component, out var componentType))
+            return;
+
+        AtkComponentList* list = componentType switch
+        {
+            ComponentType.List => (AtkComponentList*)component,
+            ComponentType.TreeList => &((AtkComponentTreeList*)component)->AtkComponentList,
+            ComponentType.DropDownList => ((AtkComponentDropDownList*)component)->List,
+            _ => null,
+        };
+
+        if (list is null
+            || list->ItemRendererList is null
+            || list->ListLength <= 0
+            || list->AllocatedItemRendererListLength <= 0)
+        {
+            return;
+        }
+
+        var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 256);
+        for (var i = 0; i < count; i++)
+        {
+            var renderer = list->ItemRendererList[i].AtkComponentListItemRenderer;
+            if (renderer is null)
+                continue;
+
+            if (renderer->ButtonTextNode is not null)
+                VisitNodeAndChildren((AtkResNode*)renderer->ButtonTextNode, depth, skipEditableInputs, includeNestedListRenderers: true);
+
+            var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
+            if (uld->RootNode is not null)
+                WalkTree(uld->RootNode, depth, skipEditableInputs, includeNestedListRenderers: true);
+
+            if (uld->NodeList is not null)
+            {
+                for (var j = 0; j < uld->NodeListCount; j++)
+                    VisitNodeAndChildren(uld->NodeList[j], depth, skipEditableInputs, includeNestedListRenderers: true);
+            }
+        }
     }
 
     private void ApplySwap(AtkTextNode* node, NodeSwap swap)
@@ -1009,7 +1282,7 @@ internal sealed unsafe class DrawNodeSwapper
             _ops.SetText(node, swap.ChineseUtf8);
             var postSpan = node->NodeText.AsSpan();
             if (!postSpan.SequenceEqual(swap.AppliedBytes))
-                swap.AppliedUtf8 = CopyNullTerminated(postSpan);
+                swap.AppliedUtf8 = SeStringNodeText.CopyNullTerminated(postSpan);
         }
 
         node->TextFlags = swap.FittedFlags;
@@ -1065,19 +1338,7 @@ internal sealed unsafe class DrawNodeSwapper
     }
 
     public static byte[] ToNullTerminatedUtf8(string text)
-    {
-        var count = Encoding.UTF8.GetByteCount(text);
-        var bytes = new byte[count + 1];
-        Encoding.UTF8.GetBytes(text, bytes);
-        return bytes;
-    }
-
-    private static byte[] CopyNullTerminated(ReadOnlySpan<byte> span)
-    {
-        var bytes = new byte[span.Length + 1];
-        span.CopyTo(bytes);
-        return bytes;
-    }
+        => SeStringNodeText.ToNullTerminatedUtf8(text);
 
     private sealed class AddonState
     {
@@ -1086,6 +1347,14 @@ internal sealed unsafe class DrawNodeSwapper
         public Dictionary<nint, NodeStyleDefaults> Defaults { get; } = [];
         public bool Dirty { get; set; } = true;
         public long LastScanTickMs { get; set; }
+        public ulong Fingerprint { get; set; }
+        public long LastFingerprintTickMs { get; set; }
+
+        public void ResetFingerprint()
+        {
+            Fingerprint = 0;
+            LastFingerprintTickMs = 0;
+        }
     }
 
     private readonly record struct NodeStyleDefaults(

@@ -222,7 +222,7 @@ public sealed unsafe class ShopHandlerTests : IDisposable
         };
 
         // 1. Capture English signature BEFORE swap (matches live TranslateAddon ordering).
-        var englishSig = ShopHandler.ComputeShopAddonSignature(&addon->AtkUnitBase);
+        var englishSig = ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase);
 
         var swapped = ShopHandler.TranslateAddonCore(
             swapper,
@@ -240,7 +240,7 @@ public sealed unsafe class ShopHandlerTests : IDisposable
         Assert.Equal("收藏用拉札罕礦 \uE03D x5", ReadNodeText(buyItem1));
         Assert.Equal("以太長劍 (3)", ReadNodeText(buybackItem0));
         Assert.Equal("1,250", ReadNodeText(gilPriceNode));
-        Assert.NotEqual(englishSig, ShopHandler.ComputeShopAddonSignature(&addon->AtkUnitBase));
+        Assert.NotEqual(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
 
         var resizeCallsAfterInitial = _resizeCalls;
 
@@ -251,12 +251,12 @@ public sealed unsafe class ShopHandlerTests : IDisposable
         Assert.Equal("Rarefied Ra'Kaznar Ore \uE03D x5", ReadNodeText(buyItem1));
         Assert.Equal("Aetherial Sword (3)", ReadNodeText(buybackItem0));
         Assert.Equal((ushort)220, buyItem0->Width);
-        Assert.Equal(englishSig, ShopHandler.ComputeShopAddonSignature(&addon->AtkUnitBase));
+        Assert.Equal(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
 
         // 3. Steady frames: PreDraw -> PostDraw -> PreDraw stays signature-stable with ZERO rescan & ZERO ResizeNode calls.
         for (var frame = 0; frame < 3; frame++)
         {
-            Assert.Equal(englishSig, ShopHandler.ComputeShopAddonSignature(&addon->AtkUnitBase));
+            Assert.Equal(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
             Assert.False(swapper.IsDirty(ShopTextPolicy.ShopAddon));
             Assert.False(swapper.ApplyForDraw(ShopTextPolicy.ShopAddon, &addon->AtkUnitBase));
             Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(buyItem0));
@@ -271,9 +271,9 @@ public sealed unsafe class ShopHandlerTests : IDisposable
 
         // Scrolling BuyList invalidates the signature so the next PreDraw rescans.
         buyList->ScrollOffset = 3;
-        Assert.NotEqual(englishSig, ShopHandler.ComputeShopAddonSignature(&addon->AtkUnitBase));
+        Assert.NotEqual(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
         buyList->ScrollOffset = 0;
-        Assert.Equal(englishSig, ShopHandler.ComputeShopAddonSignature(&addon->AtkUnitBase));
+        Assert.Equal(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
 
         // 4. Refresh() MUST leave English intact (never translate between frames).
         swapper.ApplyForDraw(ShopTextPolicy.ShopAddon, &addon->AtkUnitBase);
@@ -305,7 +305,7 @@ public sealed unsafe class ShopHandlerTests : IDisposable
         categoryNode->AtkResNode.NextSiblingNode = (AtkResNode*)itemNode;
         itemNode->AtkResNode.NextSiblingNode = (AtkResNode*)currencyNode;
 
-        var englishSig = ShopHandler.ComputeInclusionShopAddonSignature(&addon->AtkUnitBase);
+        var englishSig = ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase);
 
         // Both Items (ShowEnglish=true) and Shops enabled; narrow column keeps \uE03C while dropping English.
         Assert.True(ShopHandler.TranslateAddonCore(
@@ -325,7 +325,7 @@ public sealed unsafe class ShopHandlerTests : IDisposable
         Assert.Equal("Crafters' Scrip Exchange", ReadNodeText(categoryNode));
         Assert.Equal("Hi-Potion \uE03C", ReadNodeText(itemNode));
         Assert.Equal("Allagan Tomestone of Aesthetics", ReadNodeText(currencyNode));
-        Assert.Equal(englishSig, ShopHandler.ComputeInclusionShopAddonSignature(&addon->AtkUnitBase));
+        Assert.Equal(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
 
         Assert.False(swapper.ApplyForDraw(ShopTextPolicy.InclusionShopAddon, &addon->AtkUnitBase));
         Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(itemNode));
@@ -360,7 +360,7 @@ public sealed unsafe class ShopHandlerTests : IDisposable
             rewardNode->AtkResNode.NextSiblingNode = (AtkResNode*)costNode;
             costNode->AtkResNode.NextSiblingNode = (AtkResNode*)priceNode;
 
-            var englishSig = ShopHandler.ComputeGenericAddonSignature(addon);
+            var englishSig = ShopHandler.ComputeAddonSignature(addon);
 
             Assert.True(ShopHandler.TranslateAddonCore(
                 swapper,
@@ -381,7 +381,7 @@ public sealed unsafe class ShopHandlerTests : IDisposable
             Assert.Equal("Allagan Tomestone Exchange", ReadNodeText(headerNode));
             Assert.Equal("Hi-Potion \uE03C x99", ReadNodeText(rewardNode));
             Assert.Equal("Allagan Tomestone of Aesthetics", ReadNodeText(costNode));
-            Assert.Equal(englishSig, ShopHandler.ComputeGenericAddonSignature(addon));
+            Assert.Equal(englishSig, ShopHandler.ComputeAddonSignature(addon));
 
             // Subsequent frame re-applies via ApplyForDraw with zero rescan & zero ResizeNode.
             Assert.False(swapper.IsDirty(addonName));
@@ -430,7 +430,7 @@ public sealed unsafe class ShopHandlerTests : IDisposable
             ["Aetherial Sword"] = "以太長劍",
         };
 
-        var englishSig = ShopHandler.ComputeCrystallizeAddonSignature(&addon->AtkUnitBase);
+        var englishSig = ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase);
 
         Assert.True(ShopHandler.TranslateAddonCore(
             swapper,
@@ -451,7 +451,7 @@ public sealed unsafe class ShopHandlerTests : IDisposable
         swapper.RestoreAfterDraw(ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, &addon->AtkUnitBase);
         Assert.Equal("Hi-Potion \uE03C", ReadNodeText(row0));
         Assert.Equal("Aetherial Sword", ReadNodeText(row1));
-        Assert.Equal(englishSig, ShopHandler.ComputeCrystallizeAddonSignature(&addon->AtkUnitBase));
+        Assert.Equal(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
 
         Assert.False(swapper.ApplyForDraw(ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, &addon->AtkUnitBase));
         Assert.Equal("高級恢復藥 (Hi-Potion) \uE03C", ReadNodeText(row0));
@@ -462,9 +462,9 @@ public sealed unsafe class ShopHandlerTests : IDisposable
 
         // Scroll invalidates signature.
         treeList->AtkComponentList.ScrollOffset = 4;
-        Assert.NotEqual(englishSig, ShopHandler.ComputeCrystallizeAddonSignature(&addon->AtkUnitBase));
+        Assert.NotEqual(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
         treeList->AtkComponentList.ScrollOffset = 0;
-        Assert.Equal(englishSig, ShopHandler.ComputeCrystallizeAddonSignature(&addon->AtkUnitBase));
+        Assert.Equal(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
 
         // Refresh clears and leaves English intact.
         Assert.False(ShopHandler.RefreshAddonCore(swapper, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, &addon->AtkUnitBase));

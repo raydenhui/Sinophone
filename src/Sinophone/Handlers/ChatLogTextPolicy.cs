@@ -24,8 +24,7 @@ internal static class ChatLogTextPolicy
     /// </summary>
     public static bool IsChatLogInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.CombatAndLinkedChatLog)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.ChatLog) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.ChatLog);
 
     /// <summary>
     /// True for any player-authored, GM, or echo/debug chat channel that must NEVER be translated.
