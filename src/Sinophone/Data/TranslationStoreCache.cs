@@ -183,6 +183,7 @@ public sealed partial class TranslationStore
         _scripts.ReadFrom(reader);
 
         var count = reader.ReadInt32();
+        _styleLookup.EnsureCapacity(_styleLookup.Count + count);
         for (var i = 0; i < count; i++)
         {
             var key = reader.ReadString();
@@ -192,6 +193,7 @@ public sealed partial class TranslationStore
         }
 
         count = reader.ReadInt32();
+        _rowLookup.EnsureCapacity(_rowLookup.Count + count);
         for (var i = 0; i < count; i++)
         {
             var sheet = reader.ReadString();

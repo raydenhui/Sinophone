@@ -157,9 +157,7 @@ public sealed class ChatLogLookup
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? fallbackRawSheets = null,
         IReadOnlyList<(uint Id, byte[] RawBytes)>? englishLogMessages = null)
     {
-        var fallbackConversion = primaryVariant == ChineseVariant.Traditional
-            ? ChineseConversion.SimplifiedToTraditional
-            : ChineseConversion.TraditionalToSimplified;
+        var fallbackConversion = TextLanguageHelpers.FallbackConversionFor(primaryVariant);
 
         var staticById = new Dictionary<uint, string>();
         var staticEnglishById = new Dictionary<uint, string>();
@@ -173,7 +171,7 @@ public sealed class ChatLogLookup
                 if (rowId == 0 || englishRaw is null || englishRaw.Length == 0)
                     continue;
 
-                if (!NativeSurfaceLookup.TryReadRawCellBytes(
+                if (!RawLookupHelpers.TryReadRawCellBytes(
                         primaryRawSheets,
                         fallbackRawSheets,
                         "LogMessage",
@@ -191,21 +189,21 @@ public sealed class ChatLogLookup
 
                 if (!enHasMacro && !cnHasMacro)
                 {
-                    var cleanCn = ExtractCleanText(chineseRaw);
+                    var cleanCn = RawLookupHelpers.DecodeCleanText(chineseRaw);
                     if (IsReservedOrEmpty(cleanCn)
                         || ContainsRawMacroSyntax(cleanCn)
-                        || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(cleanCn)))
+                        || NativeTextScript.IsProbablyUntranslated(cleanCn.AsSpan()))
                     {
                         continue;
                     }
 
-                    var cleanEn = NormalizeKey(ExtractCleanText(englishRaw));
+                    var cleanEn = NormalizeKey(RawLookupHelpers.DecodeCleanText(englishRaw));
                     if (cleanEn.Length == 0 || IsReservedOrEmpty(cleanEn))
                         continue;
 
                     staticById[rowId] = cleanCn;
                     staticEnglishById[rowId] = cleanEn;
-                    if (cleanEn.Length > 1 && !IsPureNumericOrSymbol(cleanEn))
+                    if (cleanEn.Length > 1 && !RawLookupHelpers.IsPureNumericOrSymbol(cleanEn))
                         staticByEnglish.TryAdd(cleanEn, cleanCn);
 
                     continue;
@@ -217,31 +215,9 @@ public sealed class ChatLogLookup
         }
         else
         {
-            // When built from raw sheets only (without English rows), still index static rows by ID.
-            IndexStaticIdsFromRaw(primaryRawSheets, fallbackRawSheets, fallbackConversion, conversion, staticById);
-        }
-
-        return new ChatLogLookup(staticById, staticEnglishById, staticByEnglish, templatesById);
-    }
-
-    private static void IndexStaticIdsFromRaw(
-        IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? primaryRawSheets,
-        IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? fallbackRawSheets,
-        ChineseConversion fallbackConversion,
-        ChineseConversion conversion,
-        Dictionary<uint, string> staticById)
-    {
-        void ScanSheet(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? source)
-        {
-            if (source is null || !source.TryGetValue("LogMessage", out var rows))
-                return;
-
-            foreach (var rowId in rows.Keys)
+            foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, "LogMessage"))
             {
-                if (rowId == 0 || staticById.ContainsKey(rowId))
-                    continue;
-
-                if (!NativeSurfaceLookup.TryReadRawCellBytes(
+                if (!RawLookupHelpers.TryReadRawCellBytes(
                         primaryRawSheets,
                         fallbackRawSheets,
                         "LogMessage",
@@ -257,10 +233,10 @@ public sealed class ChatLogLookup
                 if (ContainsRuntimeMacro(chineseRaw))
                     continue;
 
-                var cleanCn = ExtractCleanText(chineseRaw);
+                var cleanCn = RawLookupHelpers.DecodeCleanText(chineseRaw);
                 if (IsReservedOrEmpty(cleanCn)
                     || ContainsRawMacroSyntax(cleanCn)
-                    || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(cleanCn)))
+                    || NativeTextScript.IsProbablyUntranslated(cleanCn.AsSpan()))
                 {
                     continue;
                 }
@@ -269,36 +245,11 @@ public sealed class ChatLogLookup
             }
         }
 
-        ScanSheet(primaryRawSheets);
-        ScanSheet(fallbackRawSheets);
+        return new ChatLogLookup(staticById, staticEnglishById, staticByEnglish, templatesById);
     }
 
     internal static bool ContainsRuntimeMacro(ReadOnlySpan<byte> rawBytes)
-    {
-        if (rawBytes.IsEmpty)
-            return false;
-
-        if (rawBytes.Contains((byte)0x02))
-        {
-            foreach (var payload in new ReadOnlySeStringSpan(rawBytes))
-            {
-                if (payload.Type != ReadOnlySePayloadType.Macro)
-                    continue;
-
-                if (!IsBenignFormattingMacro(payload.MacroCode))
-                    return true;
-            }
-        }
-
-        if (rawBytes.IndexOf((byte)'<') >= 0)
-        {
-            var text = Encoding.UTF8.GetString(rawBytes);
-            if (ContainsRawMacroSyntax(text))
-                return true;
-        }
-
-        return false;
-    }
+        => RawLookupHelpers.ContainsRuntimeMacro(rawBytes, allowNewLine: false);
 
     internal static bool TryBuildTemplate(
         ReadOnlySpan<byte> englishRaw,
@@ -365,14 +316,14 @@ public sealed class ChatLogLookup
             if (IsReservedText(part.Value) || ContainsRawMacroSyntax(part.Value))
                 return false;
 
-            if (!hasChineseHan && !NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(part.Value)))
+            if (!hasChineseHan && !NativeTextScript.IsProbablyUntranslated(part.Value.AsSpan()))
                 hasChineseHan = true;
         }
 
         if (!hasChineseHan)
             return false;
 
-        template = new LogMessageTemplate(englishParts.ToArray(), chineseParts.ToArray());
+        template = LogMessageTemplate.Compile(englishParts, chineseParts);
         return true;
     }
 
@@ -624,7 +575,7 @@ public sealed class ChatLogLookup
              || raw.StartsWith("gstr", StringComparison.OrdinalIgnoreCase)
              || raw.StartsWith("gnum", StringComparison.OrdinalIgnoreCase))
             && raw.Length > 4
-            && IsAllDigits(raw[4..]))
+            && TextLanguageHelpers.IsAsciiDigits(raw[4..]))
         {
             normalized = raw.ToString().ToLowerInvariant();
             return true;
@@ -653,37 +604,15 @@ public sealed class ChatLogLookup
             return false;
 
         var inner = raw[prefix.Length..^1].Trim();
-        if (inner.IsEmpty || !IsAllDigits(inner))
+        if (inner.IsEmpty || !TextLanguageHelpers.IsAsciiDigits(inner))
             return false;
 
         digits = inner.ToString();
         return true;
     }
 
-    private static bool IsAllDigits(ReadOnlySpan<char> span)
-    {
-        for (var i = 0; i < span.Length; i++)
-        {
-            if (span[i] is < '0' or > '9')
-                return false;
-        }
-
-        return !span.IsEmpty;
-    }
-
     private static bool IsBenignFormattingMacro(MacroCode code)
-        => code is MacroCode.SoftHyphen
-            or MacroCode.Hyphen
-            or MacroCode.NonBreakingSpace
-            or MacroCode.Color
-            or MacroCode.EdgeColor
-            or MacroCode.ShadowColor
-            or MacroCode.ColorType
-            or MacroCode.EdgeColorType
-            or MacroCode.Bold
-            or MacroCode.Italic
-            or MacroCode.Edge
-            or MacroCode.Shadow;
+        => RawLookupHelpers.IsBenignFormattingMacro(code, allowNewLine: false);
 
     private static bool IsSupportedValuePlaceholderMacro(MacroCode code)
         => code is MacroCode.String
@@ -707,34 +636,7 @@ public sealed class ChatLogLookup
            || tag.EndsWith("/", StringComparison.Ordinal);
 
     internal static bool ContainsRawMacroSyntax(string? text)
-    {
-        if (string.IsNullOrEmpty(text) || text.IndexOf('<') < 0)
-            return false;
-
-        return MenuLookup.ContainsRuntimeMacroText(text)
-               || text.Contains("<string(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<kilo(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<head(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<caps(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<lower(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<enNoun", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<jaNoun", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<IfPc", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<IfSelf", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<Else", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("</If>", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string ExtractCleanText(ReadOnlySpan<byte> bytes)
-    {
-        if (bytes.IsEmpty)
-            return string.Empty;
-
-        var raw = Sinophone.Handlers.SeStringNodeText.DecodeSeStringPlainText(bytes);
-        return raw.Replace("\r\n", "\n", StringComparison.Ordinal)
-                  .Replace('\r', '\n')
-                  .Trim();
-    }
+        => RawLookupHelpers.ContainsRawMacroSyntax(text);
 
     internal static string NormalizeKey(string? text)
     {
@@ -763,30 +665,65 @@ public sealed class ChatLogLookup
 
     private static bool IsReservedText(string text)
         => text.Contains("_rsv_", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsPureNumericOrSymbol(string text)
-    {
-        foreach (var c in text)
-        {
-            if (char.IsLetter(c))
-                return false;
-        }
-
-        return true;
-    }
 }
 
 internal readonly record struct TemplatePart(bool IsPlaceholder, string Value);
 
+internal readonly record struct CompiledTemplatePart(int SlotIndex, string Literal)
+{
+    public bool IsPlaceholder => SlotIndex >= 0;
+}
+
 internal sealed class LogMessageTemplate
 {
-    private readonly TemplatePart[] _englishParts;
-    private readonly TemplatePart[] _chineseParts;
+    private readonly CompiledTemplatePart[] _englishParts;
+    private readonly CompiledTemplatePart[] _chineseParts;
+    private readonly int _slotCount;
 
-    public LogMessageTemplate(TemplatePart[] englishParts, TemplatePart[] chineseParts)
+    private LogMessageTemplate(
+        CompiledTemplatePart[] englishParts,
+        CompiledTemplatePart[] chineseParts,
+        int slotCount)
     {
         _englishParts = englishParts;
         _chineseParts = chineseParts;
+        _slotCount = slotCount;
+    }
+
+    public static LogMessageTemplate Compile(List<TemplatePart> englishParts, List<TemplatePart> chineseParts)
+    {
+        var slotMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        int SlotFor(string key)
+        {
+            if (!slotMap.TryGetValue(key, out var slot))
+            {
+                slot = slotMap.Count;
+                slotMap[key] = slot;
+            }
+
+            return slot;
+        }
+
+        var compiledEn = new CompiledTemplatePart[englishParts.Count];
+        for (var i = 0; i < englishParts.Count; i++)
+        {
+            var part = englishParts[i];
+            compiledEn[i] = part.IsPlaceholder
+                ? new CompiledTemplatePart(SlotFor(part.Value), string.Empty)
+                : new CompiledTemplatePart(-1, part.Value);
+        }
+
+        var compiledCn = new CompiledTemplatePart[chineseParts.Count];
+        for (var i = 0; i < chineseParts.Count; i++)
+        {
+            var part = chineseParts[i];
+            compiledCn[i] = part.IsPlaceholder
+                ? new CompiledTemplatePart(SlotFor(part.Value), string.Empty)
+                : new CompiledTemplatePart(-1, part.Value);
+        }
+
+        return new LogMessageTemplate(compiledEn, compiledCn, slotMap.Count);
     }
 
     public bool TryResolve(string renderedEnglish, out string chinese)
@@ -795,7 +732,22 @@ internal sealed class LogMessageTemplate
         if (string.IsNullOrEmpty(renderedEnglish))
             return false;
 
-        var captures = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Check anchored leading/trailing literals before allocating capture storage.
+        var first = _englishParts[0];
+        if (!first.IsPlaceholder
+            && !renderedEnglish.StartsWith(first.Literal, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var last = _englishParts[^1];
+        if (!last.IsPlaceholder
+            && !renderedEnglish.EndsWith(last.Literal, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var captures = new string?[_slotCount];
         var pos = 0;
 
         for (var i = 0; i < _englishParts.Length; i++)
@@ -803,18 +755,17 @@ internal sealed class LogMessageTemplate
             var part = _englishParts[i];
             if (!part.IsPlaceholder)
             {
-                if (!renderedEnglish.AsSpan(pos).StartsWith(part.Value.AsSpan(), StringComparison.Ordinal))
+                if (!renderedEnglish.AsSpan(pos).StartsWith(part.Literal.AsSpan(), StringComparison.Ordinal))
                     return false;
 
-                pos += part.Value.Length;
+                pos += part.Literal.Length;
                 continue;
             }
 
-            // Placeholder: ends at the next literal segment, or at end of string if trailing.
             if (i == _englishParts.Length - 1)
             {
                 var captured = renderedEnglish[pos..];
-                if (captured.Length == 0 || !RecordCapture(captures, part.Value, captured))
+                if (captured.Length == 0 || !RecordCapture(captures, part.SlotIndex, captured))
                     return false;
 
                 pos = renderedEnglish.Length;
@@ -825,32 +776,26 @@ internal sealed class LogMessageTemplate
             if (nextLiteral.IsPlaceholder)
                 return false;
 
-            // Search for the next literal strictly after at least 1 captured character.
             var searchStart = pos + 1;
             if (searchStart >= renderedEnglish.Length)
                 return false;
 
-            // If this next literal is the final part of the template, anchor to the end of the string
-            // so a repeated literal inside the captured value (e.g. '.' or ':') matches accurately.
             int nextIndex;
             if (i + 1 == _englishParts.Length - 1)
             {
-                if (!renderedEnglish.EndsWith(nextLiteral.Value, StringComparison.Ordinal))
-                    return false;
-
-                nextIndex = renderedEnglish.Length - nextLiteral.Value.Length;
+                nextIndex = renderedEnglish.Length - nextLiteral.Literal.Length;
                 if (nextIndex < searchStart)
                     return false;
             }
             else
             {
-                nextIndex = renderedEnglish.IndexOf(nextLiteral.Value, searchStart, StringComparison.Ordinal);
+                nextIndex = renderedEnglish.IndexOf(nextLiteral.Literal, searchStart, StringComparison.Ordinal);
                 if (nextIndex < searchStart)
                     return false;
             }
 
             var value = renderedEnglish[pos..nextIndex];
-            if (value.Length == 0 || !RecordCapture(captures, part.Value, value))
+            if (value.Length == 0 || !RecordCapture(captures, part.SlotIndex, value))
                 return false;
 
             pos = nextIndex;
@@ -864,14 +809,15 @@ internal sealed class LogMessageTemplate
         {
             if (part.IsPlaceholder)
             {
-                if (!captures.TryGetValue(part.Value, out var value))
+                var value = captures[part.SlotIndex];
+                if (value is null)
                     return false;
 
                 sb.Append(value);
             }
             else
             {
-                sb.Append(part.Value);
+                sb.Append(part.Literal);
             }
         }
 
@@ -883,12 +829,13 @@ internal sealed class LogMessageTemplate
         return true;
     }
 
-    private static bool RecordCapture(Dictionary<string, string> captures, string key, string value)
+    private static bool RecordCapture(string?[] captures, int slotIndex, string value)
     {
-        if (captures.TryGetValue(key, out var existing))
+        var existing = captures[slotIndex];
+        if (existing is not null)
             return string.Equals(existing, value, StringComparison.Ordinal);
 
-        captures[key] = value;
+        captures[slotIndex] = value;
         return true;
     }
 }

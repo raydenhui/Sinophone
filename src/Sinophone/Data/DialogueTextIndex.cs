@@ -186,9 +186,13 @@ internal sealed class DialogueTextIndex
     public bool TryGetAlias(string key, out SpeakerAlias alias)
         => _aliases.TryGetValue(key, out alias);
 
-    /// <summary>Collapses every word the English dump may have resolved to another branch.</summary>
+    /// <summary>Collapses every word the English dump may have resolved to another branch in one pass.</summary>
     public static string CollapseBranchWords(string key)
-        => TimeOfDayWords.Neutralize(GenderedNouns.Neutralize(GenderedPronouns.Neutralize(key)));
+        => WordNeutralizer.Neutralize(
+            key,
+            static word => GenderedPronouns.IsMatch(word)
+                           || GenderedNouns.IsMatch(word)
+                           || TimeOfDayWords.IsMatch(word));
 
     public void WriteTo(BinaryWriter writer)
     {
@@ -228,11 +232,12 @@ internal sealed class DialogueTextIndex
         IndexCacheFormat.ReadStringSet(reader, _ambiguousBranchKeys);
 
         var chocoboKeys = reader.ReadInt32();
+        _chocoboBranchNeutral.EnsureCapacity(_chocoboBranchNeutral.Count + chocoboKeys);
         for (var i = 0; i < chocoboKeys; i++)
         {
             var neutral = reader.ReadString();
-            var byFamily = new Dictionary<uint, string>();
             var families = reader.ReadInt32();
+            var byFamily = new Dictionary<uint, string>(families);
             for (var j = 0; j < families; j++)
                 byFamily[reader.ReadUInt32()] = reader.ReadString();
 
@@ -240,6 +245,7 @@ internal sealed class DialogueTextIndex
         }
 
         var aliases = reader.ReadInt32();
+        _aliases.EnsureCapacity(_aliases.Count + aliases);
         for (var i = 0; i < aliases; i++)
             _aliases.Add(reader.ReadString(), new SpeakerAlias(reader.ReadString(), reader.ReadString()));
 

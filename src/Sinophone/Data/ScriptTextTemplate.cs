@@ -14,6 +14,8 @@ public static partial class ScriptTextTemplate
     /// <summary>Private-use marker that cannot occur in normal dialogue.</summary>
     internal const char Wildcard = '\uE000';
 
+    internal const string WildcardString = "\uE000";
+
     /// <summary>
     /// The least fixed text a template with a wildcard may keep and still say which line it
     /// belongs to. A value that sits entirely inside one conditional becomes a single wildcard,
@@ -30,6 +32,18 @@ public static partial class ScriptTextTemplate
 
     [GeneratedRegex(@"\bPlayer(?:\s+Player)?\b", RegexOptions.CultureInvariant)]
     private static partial Regex PlayerPlaceholder();
+
+    [GeneratedRegex(@"\bUNKNOWN\b", RegexOptions.CultureInvariant)]
+    private static partial Regex UnknownPlaceholder();
+
+    [GeneratedRegex(@"(\bUNKNOWN\b[”""']?)[?!.]", RegexOptions.CultureInvariant)]
+    private static partial Regex LooseUnknownPlaceholder();
+
+    [GeneratedRegex(@"\s{2,}", RegexOptions.CultureInvariant)]
+    private static partial Regex MultiSpaceRun();
+
+    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex AnySpaceRun();
 
     public static string Build(ReadOnlySeStringSpan span)
     {
@@ -89,7 +103,7 @@ public static partial class ScriptTextTemplate
 
         // The dumps use "Player" or "Player Player" where the game inserts the
         // real character name. Treat the placeholder as one dynamic span.
-        return PlayerPlaceholder().Replace(template, Wildcard.ToString());
+        return PlayerPlaceholder().Replace(template, WildcardString);
     }
 
     /// <summary>
@@ -99,7 +113,7 @@ public static partial class ScriptTextTemplate
     public static string BuildFromPlainText(string text)
     {
         var template = MacroNormalizer.NormalizeKey(text);
-        return Regex.Replace(template, @"\bUNKNOWN\b", Wildcard.ToString());
+        return UnknownPlaceholder().Replace(template, WildcardString);
     }
 
     /// <summary>
@@ -111,8 +125,8 @@ public static partial class ScriptTextTemplate
     public static string BuildLooseFromPlainText(string text)
     {
         var template = MacroNormalizer.NormalizeKey(text);
-        template = Regex.Replace(template, @"(\bUNKNOWN\b[”""']?)[?!.]", "$1");
-        return Regex.Replace(template, @"\bUNKNOWN\b", Wildcard.ToString());
+        template = LooseUnknownPlaceholder().Replace(template, "$1");
+        return UnknownPlaceholder().Replace(template, WildcardString);
     }
 
     /// <summary>
@@ -122,7 +136,7 @@ public static partial class ScriptTextTemplate
     /// </summary>
     public static string BuildBlankGapTemplate(string text)
     {
-        var withWildcards = Regex.Replace(text, @"\s{2,}", Wildcard.ToString());
+        var withWildcards = MultiSpaceRun().Replace(text, WildcardString);
         return MacroNormalizer.NormalizeKey(withWildcards);
     }
 
@@ -131,7 +145,16 @@ public static partial class ScriptTextTemplate
     /// text would match every string, so Addon indexing skips those.
     /// </summary>
     public static int LiteralLength(string template)
-        => template.Replace(Wildcard.ToString(), string.Empty, StringComparison.Ordinal).Length;
+    {
+        var count = 0;
+        for (var i = 0; i < template.Length; i++)
+        {
+            if (template[i] != Wildcard)
+                count++;
+        }
+
+        return count;
+    }
 
     /// <summary>
     /// Counts only non-wildcard alphanumeric characters in <paramref name="template"/> so spaces
@@ -194,7 +217,7 @@ public static partial class ScriptTextTemplate
     /// </summary>
     public static string BuildWordGapTemplate(string text)
     {
-        var withWildcards = Regex.Replace(text, @"\s+", Wildcard.ToString());
+        var withWildcards = AnySpaceRun().Replace(text, WildcardString);
         return MacroNormalizer.NormalizeKey(withWildcards);
     }
 

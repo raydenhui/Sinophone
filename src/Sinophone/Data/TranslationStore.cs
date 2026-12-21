@@ -42,14 +42,14 @@ public sealed partial class TranslationStore
         "GcArmyExpedition",
     ];
 
+    private static readonly HashSet<string> SelectionEntityNameSheetSet =
+        new(SelectionEntityNameSheets, StringComparer.Ordinal);
+
+    [GeneratedRegex(@"<Sheet\(([^,]+),(\d+),\d+\)\s*/>", RegexOptions.CultureInvariant)]
+    private static partial Regex SheetMacroPattern();
+
     private static bool IsSelectionEntityNameSheet(string sheet)
-        => sheet is "PlaceName"
-            or "ClassJob"
-            or "ContentFinderCondition"
-            or "Quest"
-            or "GrandCompany"
-            or "FCAuthority"
-            or "GcArmyExpedition";
+        => SelectionEntityNameSheetSet.Contains(sheet);
 
     private readonly DialogueTextIndex _dialogue = new();
     private readonly NameIndex _names = new();
@@ -265,11 +265,6 @@ public sealed partial class TranslationStore
     /// <summary>Collapses every word the English dump may have resolved to another branch.</summary>
     private static string CollapseBranchWords(string key) => DialogueTextIndex.CollapseBranchWords(key);
 
-    /// <summary>
-    /// Retries a miss with the player's name put back as a dump placeholder. The
-    /// game sometimes uses the full character name and sometimes only the first
-    /// name, while the dump writes only the placeholder.
-    /// </summary>
     /// <summary>The name the store was given, for a log line that has to explain a miss.</summary>
     private string DescribePlayerName()
     {
@@ -803,7 +798,6 @@ public sealed partial class TranslationStore
     }
 
     /// <summary>
-    /// <summary>
     /// Looks up a short Addon-sheet label such as "Yes.", "No.", or "Skip cutscene?".
     /// The separate lookup keeps a same-text NpcYell or script row from winning.
     /// </summary>
@@ -901,6 +895,12 @@ public sealed partial class TranslationStore
             return false;
         }
 
+        return TryGetNameByNormalizedKey(key, out chineseName, trace);
+    }
+
+    private bool TryGetNameByNormalizedKey(string key, out string chineseName, FailureTrace? trace)
+    {
+        chineseName = string.Empty;
         trace?.Input("name", key);
 
         var match = _names.Match(key, out var stored, out var matchedKey);
@@ -1024,7 +1024,7 @@ public sealed partial class TranslationStore
             }
         }
 
-        return TryGetName(englishName, out chineseName, trace);
+        return TryGetNameByNormalizedKey(key, out chineseName, trace);
     }
 
     /// <summary>
@@ -1123,20 +1123,15 @@ public sealed partial class TranslationStore
         if (!text.Contains("<Sheet(", StringComparison.Ordinal))
             return text;
 
-        return Regex.Replace(text, @"<Sheet\(([^,]+),(\d+),\d+\)\s*/>", match =>
+        return SheetMacroPattern().Replace(text, match =>
         {
-            if (!uint.TryParse(match.Groups[2].Value, out var rowId))
+            if (!uint.TryParse(match.Groups[2].ValueSpan, out var rowId))
                 return match.Value;
 
             var sheet = match.Groups[1].Value.Trim();
-            var lookupSheet = sheet switch
-            {
-                "EObj" => "EObjName",
-                "ENpc" => "ENpcResident",
-                "BNpc" => "BNpcName",
-                "Town" or "WeatherPlaceName" => "PlaceName",
-                _ => sheet,
-            };
+            var lookupSheet = ResolveSheetAlias(sheet) ?? sheet;
+            if (string.Equals(sheet, "Item", StringComparison.Ordinal))
+                lookupSheet = "Item";
 
             return _names.TryGetRow(lookupSheet, rowId, out var name)
                 ? name

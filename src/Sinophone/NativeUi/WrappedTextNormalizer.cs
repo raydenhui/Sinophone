@@ -116,6 +116,43 @@ internal static class WrappedTextNormalizer
         return true;
     }
 
+    /// <summary>
+    /// Looks up <paramref name="rawText"/> in <paramref name="map"/> using normalized wrapped-text
+    /// keys and retrying with soft-hyphen line wraps stripped on a miss.
+    /// </summary>
+    internal static bool TryLookup<TValue>(
+        IReadOnlyDictionary<string, TValue> map,
+        string? rawText,
+        out TValue value,
+        out string matchedKey)
+    {
+        matchedKey = NormalizeKey(rawText);
+        if (matchedKey.Length == 0)
+        {
+            value = default!;
+            return false;
+        }
+
+        if (map.TryGetValue(matchedKey, out value!))
+            return true;
+
+        if (TryNormalizeWithoutSoftHyphenWraps(rawText, matchedKey, out var softKey)
+            && map.TryGetValue(softKey, out value!))
+        {
+            matchedKey = softKey;
+            return true;
+        }
+
+        value = default!;
+        return false;
+    }
+
+    internal static bool TryLookup<TValue>(
+        IReadOnlyDictionary<string, TValue> map,
+        string? rawText,
+        out TValue value)
+        => TryLookup(map, rawText, out value, out _);
+
     private static bool EndsWithIntraWordDash(StringBuilder sb)
         => sb.Length >= 2
            && sb[^1] is '-' or '─' or '—' or '–'

@@ -268,6 +268,7 @@ internal sealed class NameIndex
         IndexCacheFormat.ReadStrings(reader, _byText);
 
         var sheetCount = reader.ReadInt32();
+        _bySheetText.EnsureCapacity(_bySheetText.Count + sheetCount);
         for (var i = 0; i < sheetCount; i++)
         {
             var sheet = reader.ReadString();
@@ -277,6 +278,7 @@ internal sealed class NameIndex
         }
 
         var count = reader.ReadInt32();
+        _byRow.EnsureCapacity(_byRow.Count + count);
         for (var i = 0; i < count; i++)
             _byRow.Add((reader.ReadString(), reader.ReadUInt32()), reader.ReadString());
 

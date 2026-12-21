@@ -29,13 +29,19 @@ public readonly struct PluginLog
         _category = LogCategory.Plugin;
     }
 
-    private bool IsEnabled => _configuration is null || _configuration.IsLogEnabled(_category);
+    private bool IsCategoryEnabled => _configuration is null || _configuration.IsLogEnabled(_category);
+
+    /// <summary>
+    /// True when either the category is enabled in Dalamud logs or the dev session log file is
+    /// active, so callers can skip expensive debug formatting when neither sink is listening.
+    /// </summary>
+    public bool IsEnabled => IsCategoryEnabled || SinophoneLogFile.IsEnabled;
 
     /// <summary>Per-event detail. Hidden when the group is off.</summary>
     public void Debug(string messageTemplate, params object[] propertyValues)
     {
         SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, propertyValues);
-        if (IsEnabled)
+        if (IsCategoryEnabled)
             _log.Debug(messageTemplate, propertyValues);
     }
 
@@ -43,7 +49,7 @@ public readonly struct PluginLog
     public void Debug(Exception? exception, string messageTemplate, params object[] propertyValues)
     {
         SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, propertyValues, exception);
-        if (IsEnabled)
+        if (IsCategoryEnabled)
             _log.Debug(exception, messageTemplate, propertyValues);
     }
 
@@ -51,7 +57,7 @@ public readonly struct PluginLog
     public void Info(string messageTemplate, params object[] propertyValues)
     {
         SinophoneLogFile.Write(_category, "INFO", messageTemplate, propertyValues);
-        if (IsEnabled)
+        if (IsCategoryEnabled)
             _log.Info(messageTemplate, propertyValues);
     }
 

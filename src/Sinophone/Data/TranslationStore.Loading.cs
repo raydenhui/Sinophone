@@ -5,10 +5,9 @@ namespace Sinophone.Data;
 public sealed partial class TranslationStore
 {
     /// <summary>
-    /// Builds a store for the configured variant. Returns null when neither the
-    /// primary nor the fallback artifact could be read. The opener decides where
-    /// artifacts come from; the plugin prefers downloaded files and falls back to
-    /// the copies embedded in the assembly.
+    /// Builds a store for the configured variant from gzip-JSON artifact streams (used by tests
+    /// and fixture loaders; production builds artifacts from raw ixion SqPack files via
+    /// <see cref="RawExdTranslationLoader"/>).
     /// </summary>
     public static TranslationStore? Load(
         Configuration configuration,
@@ -239,7 +238,7 @@ public sealed partial class TranslationStore
     }
 
     private static ChineseVariant Other(ChineseVariant variant)
-        => variant == ChineseVariant.Traditional ? ChineseVariant.Simplified : ChineseVariant.Traditional;
+        => TextLanguageHelpers.OppositeVariant(variant);
 
     /// <summary>
     /// Reads and parses the artifacts. Returns null when neither variant is
@@ -282,9 +281,7 @@ public sealed partial class TranslationStore
         if (artifact is not null || fallbackResource is null)
             return artifact;
 
-        // The primary stream exists but could not be read. Keep working with the
-        // copy shipped in the assembly instead of running with no translations.
-        log.Warning("Could not read the {Variant} artifact. Using the embedded copy.", variant);
+        log.Warning("Could not read the {Variant} artifact. Trying fallback stream.", variant);
         return TryLoadArtifact(variant, fallbackResource, log);
     }
 

@@ -14,6 +14,13 @@ public static partial class PlayerConditionEvaluator
     private const int GridaniaParameter = 53;
     private const int UldahParameter = 54;
 
+    private static readonly (string Token, uint ExpectedRow)[] GrandCompanyParameters =
+    [
+        ($"PlayerParameter({LimsaParameter})", 1u),
+        ($"PlayerParameter({GridaniaParameter})", 2u),
+        ($"PlayerParameter({UldahParameter})", 3u),
+    ];
+
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex Whitespace();
 
@@ -38,14 +45,9 @@ public static partial class PlayerConditionEvaluator
             return isFemale;
         }
 
-        foreach (var (parameter, expectedRow) in new[]
-                 {
-                     (LimsaParameter, 1u),
-                     (GridaniaParameter, 2u),
-                     (UldahParameter, 3u),
-                 })
+        foreach (var (token, expectedRow) in GrandCompanyParameters)
         {
-            if (!compact.Contains($"PlayerParameter({parameter})", StringComparison.OrdinalIgnoreCase))
+            if (!compact.Contains(token, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             if (grandCompanyRowId != expectedRow)

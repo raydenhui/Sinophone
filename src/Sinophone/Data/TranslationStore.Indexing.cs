@@ -213,21 +213,20 @@ public sealed partial class TranslationStore
             // translated line so the speaker node can use it.
             var englishAlias = MacroNormalizer.ExtractSpeakerPrefix(entry.English);
             var chineseAlias = MacroNormalizer.ExtractSpeakerPrefix(entry.Text);
-            if (englishAlias.Length > 0
-                && chineseAlias.Length > 0
+            var resolvedAliasText = englishAlias.Length > 0 && chineseAlias.Length > 0
+                ? _indexResolver(chineseAlias)
+                : string.Empty;
+            if (resolvedAliasText.Length > 0
                 && !string.Equals(englishAlias, "Player", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(englishAlias, MacroNormalizer.PlayerNamePlaceholder, StringComparison.OrdinalIgnoreCase))
             {
                 var aliasKey = MacroNormalizer.NormalizeKey(englishAlias);
-                var aliasText = _indexResolver(chineseAlias);
-                if (aliasKey.Length > 0 && aliasText.Length > 0)
-                    _names.AddIfMissing(aliasKey, aliasText);
+                if (aliasKey.Length > 0)
+                    _names.AddIfMissing(aliasKey, resolvedAliasText);
             }
 
-            // The dumps may prefix the English line with a speaker alias such as
-            // "(-Radio-)". The game draws that name in a separate node, so the
-            // dialogue text lookup must not include it.
-            var key = MacroNormalizer.NormalizeKey(MacroNormalizer.StripSpeakerPrefix(entry.English));
+            // NormalizeKey already strips leading speaker aliases such as "(-Radio-)".
+            var key = MacroNormalizer.NormalizeKey(entry.English);
             if (key.Length == 0 || string.Equals(key, "UNKNOWN", StringComparison.OrdinalIgnoreCase))
             {
                 log.Debug("Skipping script entry with placeholder English: {ScriptKey}", scriptKey);
@@ -238,12 +237,8 @@ public sealed partial class TranslationStore
             if (display.Length == 0)
                 continue;
 
-            if (englishAlias.Length > 0 && chineseAlias.Length > 0)
-            {
-                var aliasText = _indexResolver(chineseAlias);
-                if (aliasText.Length > 0)
-                    _dialogue.AddAlias(key, englishAlias.Trim(), aliasText);
-            }
+            if (resolvedAliasText.Length > 0)
+                _dialogue.AddAlias(key, englishAlias.Trim(), resolvedAliasText);
 
             ScriptIndex.NoteScene(scenesInThisArtifact, sceneConflicts, key, scriptKey);
 
@@ -274,7 +269,7 @@ public sealed partial class TranslationStore
             {
                 foreach (var variantEnglish in entry.EnglishVariants)
                 {
-                    var branchKey = MacroNormalizer.NormalizeKey(MacroNormalizer.StripSpeakerPrefix(variantEnglish));
+                    var branchKey = MacroNormalizer.NormalizeKey(variantEnglish);
                     if (branchKey.Length == 0 || string.Equals(branchKey, key, StringComparison.Ordinal))
                         continue;
 

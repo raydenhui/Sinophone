@@ -19,6 +19,7 @@ internal static class IndexCacheFormat
     public static void ReadStrings(BinaryReader reader, Dictionary<string, string> map)
     {
         var count = reader.ReadInt32();
+        map.EnsureCapacity(map.Count + count);
         for (var i = 0; i < count; i++)
             map.Add(reader.ReadString(), reader.ReadString());
     }
@@ -33,6 +34,7 @@ internal static class IndexCacheFormat
     public static void ReadStringSet(BinaryReader reader, HashSet<string> set)
     {
         var count = reader.ReadInt32();
+        set.EnsureCapacity(set.Count + count);
         for (var i = 0; i < count; i++)
             set.Add(reader.ReadString());
     }

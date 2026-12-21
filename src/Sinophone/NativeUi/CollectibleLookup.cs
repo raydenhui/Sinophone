@@ -1,10 +1,5 @@
-using System.Text;
-using Lumina.Excel;
 using Lumina.Excel.Sheets;
-using Lumina.Text.Payloads;
-using Lumina.Text.ReadOnly;
 using Sinophone.Data;
-using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
 
@@ -294,24 +289,7 @@ public sealed class CollectibleLookup
         IReadOnlyDictionary<string, string> map,
         string? englishText,
         out string chineseText)
-    {
-        var key = NormalizeKey(englishText);
-        if (key.Length > 0 && map.TryGetValue(key, out var cn))
-        {
-            chineseText = cn;
-            return true;
-        }
-
-        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var fallbackKey)
-            && map.TryGetValue(fallbackKey, out cn))
-        {
-            chineseText = cn;
-            return true;
-        }
-
-        chineseText = string.Empty;
-        return false;
-    }
+        => WrappedTextNormalizer.TryLookup(map, englishText, out chineseText);
 
     private bool TryResolveMinionKey(string key, out string chineseText)
     {
@@ -396,8 +374,8 @@ public sealed class CollectibleLookup
         ChineseVariant primaryVariant,
         ChineseConversion conversion)
     {
-        var companions = ReadTwoCol<Companion>(dataManager, static r => (r.Singular.ExtractText(), r.Plural.ExtractText()));
-        var companionTransients = ReadFiveCol<CompanionTransient>(
+        var companions = ExcelSheetReader.ReadTwoCol<Companion>(dataManager, static r => (r.Singular.ExtractText(), r.Plural.ExtractText()));
+        var companionTransients = ExcelSheetReader.ReadFiveCol<CompanionTransient>(
             dataManager,
             static r => (
                 r.Description.ExtractText(),
@@ -405,26 +383,26 @@ public sealed class CollectibleLookup
                 r.Tooltip.ExtractText(),
                 r.SpecialActionName.ExtractText(),
                 r.SpecialActionDescription.ExtractText()));
-        var companionMoves = ReadSingleCol<CompanionMove>(dataManager, static r => r.Name.ExtractText());
-        var pets = ReadSingleCol<Pet>(dataManager, static r => r.Name.ExtractText());
-        var minionRaces = ReadSingleCol<MinionRace>(dataManager, static r => r.Name.ExtractText());
-        var minionSkillTypes = ReadSingleCol<MinionSkillType>(dataManager, static r => r.Name.ExtractText());
+        var companionMoves = ExcelSheetReader.ReadSingleCol<CompanionMove>(dataManager, static r => r.Name.ExtractText());
+        var pets = ExcelSheetReader.ReadSingleCol<Pet>(dataManager, static r => r.Name.ExtractText());
+        var minionRaces = ExcelSheetReader.ReadSingleCol<MinionRace>(dataManager, static r => r.Name.ExtractText());
+        var minionSkillTypes = ExcelSheetReader.ReadSingleCol<MinionSkillType>(dataManager, static r => r.Name.ExtractText());
 
-        var mounts = ReadTwoCol<Mount>(dataManager, static r => (r.Singular.ExtractText(), r.Plural.ExtractText()));
-        var mountTransients = ReadThreeCol<MountTransient>(
+        var mounts = ExcelSheetReader.ReadTwoCol<Mount>(dataManager, static r => (r.Singular.ExtractText(), r.Plural.ExtractText()));
+        var mountTransients = ExcelSheetReader.ReadThreeCol<MountTransient>(
             dataManager,
             static r => (
                 r.Description.ExtractText(),
                 r.DescriptionEnhanced.ExtractText(),
                 r.Tooltip.ExtractText()));
-        var ornaments = ReadTwoCol<Ornament>(dataManager, static r => (r.Singular.ExtractText(), r.Plural.ExtractText()));
-        var ornamentTransients = ReadSingleCol<OrnamentTransient>(dataManager, static r => r.Text.ExtractText());
+        var ornaments = ExcelSheetReader.ReadTwoCol<Ornament>(dataManager, static r => (r.Singular.ExtractText(), r.Plural.ExtractText()));
+        var ornamentTransients = ExcelSheetReader.ReadSingleCol<OrnamentTransient>(dataManager, static r => r.Text.ExtractText());
 
-        var titles = ReadTwoCol<Title>(dataManager, static r => (r.Masculine.ExtractText(), r.Feminine.ExtractText()));
-        var races = ReadTwoCol<Race>(dataManager, static r => (r.Masculine.ExtractText(), r.Feminine.ExtractText()));
-        var tribes = ReadTwoCol<Tribe>(dataManager, static r => (r.Masculine.ExtractText(), r.Feminine.ExtractText()));
-        var deities = ReadTwoCol<GuardianDeity>(dataManager, static r => (r.Name.ExtractText(), r.Description.ExtractText()));
-        var onlineStatuses = ReadSingleCol<OnlineStatus>(dataManager, static r => r.Name.ExtractText());
+        var titles = ExcelSheetReader.ReadTwoCol<Title>(dataManager, static r => (r.Masculine.ExtractText(), r.Feminine.ExtractText()));
+        var races = ExcelSheetReader.ReadTwoCol<Race>(dataManager, static r => (r.Masculine.ExtractText(), r.Feminine.ExtractText()));
+        var tribes = ExcelSheetReader.ReadTwoCol<Tribe>(dataManager, static r => (r.Masculine.ExtractText(), r.Feminine.ExtractText()));
+        var deities = ExcelSheetReader.ReadTwoCol<GuardianDeity>(dataManager, static r => (r.Name.ExtractText(), r.Description.ExtractText()));
+        var onlineStatuses = ExcelSheetReader.ReadSingleCol<OnlineStatus>(dataManager, static r => r.Name.ExtractText());
 
         return Build(
             primaryVariant,
@@ -469,53 +447,20 @@ public sealed class CollectibleLookup
         IReadOnlyList<(uint Id, string Name, string Description)>? englishGuardianDeities = null,
         IReadOnlyList<(uint Id, string Name)>? englishOnlineStatuses = null)
     {
-        var fallbackConversion = primaryVariant == ChineseVariant.Traditional
-            ? ChineseConversion.SimplifiedToTraditional
-            : ChineseConversion.TraditionalToSimplified;
+        var fallbackConversion = TextLanguageHelpers.FallbackConversionFor(primaryVariant);
 
         string? ResolveCellText(string sheet, uint rowId, int colIndex)
-        {
-            if (!NativeSurfaceLookup.TryReadRawCellBytes(
-                    primaryRawSheets,
-                    fallbackRawSheets,
-                    sheet,
-                    rowId,
-                    colIndex,
-                    fallbackConversion,
-                    conversion,
-                    out var converted))
-            {
-                return null;
-            }
-
-            var clean = ExtractCleanText(converted);
-            if (IsReservedOrEmpty(clean) || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(clean)))
-                return null;
-
-            return clean;
-        }
+            => RawLookupHelpers.TryResolvePlainCell(
+                primaryRawSheets,
+                fallbackRawSheets,
+                sheet,
+                rowId,
+                colIndex,
+                fallbackConversion,
+                conversion);
 
         IEnumerable<uint> AllRowIds(string sheet)
-        {
-            var seen = new HashSet<uint>();
-            if (primaryRawSheets is not null && primaryRawSheets.TryGetValue(sheet, out var pMap))
-            {
-                foreach (var id in pMap.Keys)
-                {
-                    if (id != 0 && seen.Add(id))
-                        yield return id;
-                }
-            }
-
-            if (fallbackRawSheets is not null && fallbackRawSheets.TryGetValue(sheet, out var fMap))
-            {
-                foreach (var id in fMap.Keys)
-                {
-                    if (id != 0 && seen.Add(id))
-                        yield return id;
-                }
-            }
-        }
+            => RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, sheet);
 
         static void TryAddText(Dictionary<string, string> map, string? english, string? chinese)
         {
@@ -821,109 +766,4 @@ public sealed class CollectibleLookup
             characterCollectibleByEnglish,
             collectibleTextByEnglish);
     }
-
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-    private static List<(uint Id, string Text)> ReadSingleCol<T>(
-        IDataManager dataManager,
-        Func<T, string> selector)
-        where T : struct, IExcelRow<T>
-    {
-        var sheet = dataManager.GetExcelSheet<T>();
-        if (sheet is null)
-            return [];
-
-        var list = new List<(uint, string)>(sheet.Count);
-        foreach (var row in sheet)
-        {
-            var text = selector(row);
-            if (!string.IsNullOrWhiteSpace(text))
-                list.Add((row.RowId, text));
-        }
-
-        return list;
-    }
-
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-    private static List<(uint Id, string Col0, string Col1)> ReadTwoCol<T>(
-        IDataManager dataManager,
-        Func<T, (string Col0, string Col1)> selector)
-        where T : struct, IExcelRow<T>
-    {
-        var sheet = dataManager.GetExcelSheet<T>();
-        if (sheet is null)
-            return [];
-
-        var list = new List<(uint, string, string)>(sheet.Count);
-        foreach (var row in sheet)
-        {
-            var (c0, c1) = selector(row);
-            if (!string.IsNullOrWhiteSpace(c0) || !string.IsNullOrWhiteSpace(c1))
-                list.Add((row.RowId, c0, c1));
-        }
-
-        return list;
-    }
-
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-    private static List<(uint Id, string Col0, string Col1, string Col2)> ReadThreeCol<T>(
-        IDataManager dataManager,
-        Func<T, (string Col0, string Col1, string Col2)> selector)
-        where T : struct, IExcelRow<T>
-    {
-        var sheet = dataManager.GetExcelSheet<T>();
-        if (sheet is null)
-            return [];
-
-        var list = new List<(uint, string, string, string)>(sheet.Count);
-        foreach (var row in sheet)
-        {
-            var (c0, c1, c2) = selector(row);
-            if (!string.IsNullOrWhiteSpace(c0) || !string.IsNullOrWhiteSpace(c1) || !string.IsNullOrWhiteSpace(c2))
-                list.Add((row.RowId, c0, c1, c2));
-        }
-
-        return list;
-    }
-
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-    private static List<(uint Id, string Col0, string Col1, string Col2, string Col3, string Col4)> ReadFiveCol<T>(
-        IDataManager dataManager,
-        Func<T, (string Col0, string Col1, string Col2, string Col3, string Col4)> selector)
-        where T : struct, IExcelRow<T>
-    {
-        var sheet = dataManager.GetExcelSheet<T>();
-        if (sheet is null)
-            return [];
-
-        var list = new List<(uint, string, string, string, string, string)>(sheet.Count);
-        foreach (var row in sheet)
-        {
-            var (c0, c1, c2, c3, c4) = selector(row);
-            if (!string.IsNullOrWhiteSpace(c0)
-                || !string.IsNullOrWhiteSpace(c1)
-                || !string.IsNullOrWhiteSpace(c2)
-                || !string.IsNullOrWhiteSpace(c3)
-                || !string.IsNullOrWhiteSpace(c4))
-            {
-                list.Add((row.RowId, c0, c1, c2, c3, c4));
-            }
-        }
-
-        return list;
-    }
-
-    private static string ExtractCleanText(byte[] convertedBytes)
-    {
-        if (convertedBytes.Length == 0)
-            return string.Empty;
-
-        var plain = Sinophone.Handlers.SeStringNodeText.DecodeSeStringPlainText(convertedBytes);
-        return plain.Replace("\r\n", "\n", StringComparison.Ordinal)
-                    .Replace('\r', '\n')
-                    .Trim();
-    }
-
-    private static bool IsReservedOrEmpty(string value)
-        => string.IsNullOrWhiteSpace(value)
-           || value.StartsWith("_rsv_", StringComparison.OrdinalIgnoreCase);
 }

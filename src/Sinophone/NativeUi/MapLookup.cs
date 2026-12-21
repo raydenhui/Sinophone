@@ -1,9 +1,5 @@
-using System.Text;
 using Lumina.Excel.Sheets;
-using Lumina.Text.Payloads;
-using Lumina.Text.ReadOnly;
 using Sinophone.Data;
-using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
 
@@ -424,30 +420,7 @@ public sealed class MapLookup
         IReadOnlyDictionary<string, string> map,
         string? englishText,
         out string value)
-    {
-        var key = NormalizeKey(englishText);
-        if (key.Length == 0)
-        {
-            value = string.Empty;
-            return false;
-        }
-
-        if (map.TryGetValue(key, out var found))
-        {
-            value = found;
-            return true;
-        }
-
-        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var softHyphenKey)
-            && map.TryGetValue(softHyphenKey, out found))
-        {
-            value = found;
-            return true;
-        }
-
-        value = string.Empty;
-        return false;
-    }
+        => WrappedTextNormalizer.TryLookup(map, englishText, out value);
 
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
     public static MapLookup BuildFromDataManager(
@@ -455,39 +428,42 @@ public sealed class MapLookup
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? primaryRawSheets,
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? fallbackRawSheets,
         ChineseVariant primaryVariant,
-        ChineseConversion conversion)
+        ChineseConversion conversion,
+        IReadOnlyList<(uint Id, string Name, string NameNoArticle)>? preReadPlaces = null,
+        IReadOnlyList<(uint Id, uint PlaceNameId, uint AethernetNameId, string Singular, string Plural)>? preReadAetherytes = null)
     {
-        var places = new List<(uint Id, string Name, string NameNoArticle)>();
-        var placeSheet = dataManager.GetExcelSheet<PlaceName>();
-        if (placeSheet is not null)
-        {
-            foreach (var row in placeSheet)
-            {
-                var name = row.Name.ExtractText();
-                var noArticle = row.NameNoArticle.ExtractText();
-                if (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(noArticle))
-                    places.Add((row.RowId, name, noArticle));
-            }
-        }
+        var places = preReadPlaces ?? ExcelSheetReader.ReadTwoCol<PlaceName>(
+            dataManager,
+            static r => (r.Name.ExtractText(), r.NameNoArticle.ExtractText()));
 
-        var aetherytes = new List<(uint Id, uint PlaceNameId, uint AethernetNameId, string Singular, string Plural)>();
-        var aetheryteSheet = dataManager.GetExcelSheet<Aetheryte>();
-        if (aetheryteSheet is not null)
+        IReadOnlyList<(uint Id, uint PlaceNameId, uint AethernetNameId, string Singular, string Plural)> aetherytes;
+        if (preReadAetherytes is not null)
         {
-            foreach (var row in aetheryteSheet)
+            aetherytes = preReadAetherytes;
+        }
+        else
+        {
+            var aetheryteList = new List<(uint Id, uint PlaceNameId, uint AethernetNameId, string Singular, string Plural)>();
+            var aetheryteSheet = dataManager.GetExcelSheet<Aetheryte>();
+            if (aetheryteSheet is not null)
             {
-                var singular = row.Singular.ExtractText();
-                var plural = row.Plural.ExtractText();
-                var placeId = row.PlaceName.RowId;
-                var aethernetId = row.AethernetName.RowId;
-                if (!string.IsNullOrWhiteSpace(singular)
-                    || !string.IsNullOrWhiteSpace(plural)
-                    || placeId != 0
-                    || aethernetId != 0)
+                foreach (var row in aetheryteSheet)
                 {
-                    aetherytes.Add((row.RowId, placeId, aethernetId, singular, plural));
+                    var singular = row.Singular.ExtractText();
+                    var plural = row.Plural.ExtractText();
+                    var placeId = row.PlaceName.RowId;
+                    var aethernetId = row.AethernetName.RowId;
+                    if (!string.IsNullOrWhiteSpace(singular)
+                        || !string.IsNullOrWhiteSpace(plural)
+                        || placeId != 0
+                        || aethernetId != 0)
+                    {
+                        aetheryteList.Add((row.RowId, placeId, aethernetId, singular, plural));
+                    }
                 }
             }
+
+            aetherytes = aetheryteList;
         }
 
         var housingAethernets = new List<(uint Id, uint PlaceNameId, string Name)>();
@@ -503,18 +479,9 @@ public sealed class MapLookup
             }
         }
 
-        var weathers = new List<(uint Id, string Name, string Description)>();
-        var weatherSheet = dataManager.GetExcelSheet<Weather>();
-        if (weatherSheet is not null)
-        {
-            foreach (var row in weatherSheet)
-            {
-                var name = row.Name.ExtractText();
-                var desc = row.Description.ExtractText();
-                if (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(desc))
-                    weathers.Add((row.RowId, name, desc));
-            }
-        }
+        var weathers = ExcelSheetReader.ReadTwoCol<Weather>(
+            dataManager,
+            static r => (r.Name.ExtractText(), r.Description.ExtractText()));
 
         var fishingSpots = new List<(uint Id, uint PlaceNameId, string Name)>();
         var fishingSheet = dataManager.GetExcelSheet<FishingSpot>();
@@ -538,42 +505,11 @@ public sealed class MapLookup
             }
         }
 
-        var gatheringPoints = new List<(uint Id, string Singular, string Plural)>();
-        var gatheringSheet = dataManager.GetExcelSheet<GatheringPointName>();
-        if (gatheringSheet is not null)
-        {
-            foreach (var row in gatheringSheet)
-            {
-                var singular = row.Singular.ExtractText();
-                var plural = row.Plural.ExtractText();
-                if (!string.IsNullOrWhiteSpace(singular) || !string.IsNullOrWhiteSpace(plural))
-                    gatheringPoints.Add((row.RowId, singular, plural));
-            }
-        }
-
-        var towns = new List<(uint Id, string Name)>();
-        var townSheet = dataManager.GetExcelSheet<Town>();
-        if (townSheet is not null)
-        {
-            foreach (var row in townSheet)
-            {
-                var name = row.Name.ExtractText();
-                if (!string.IsNullOrWhiteSpace(name))
-                    towns.Add((row.RowId, name));
-            }
-        }
-
-        var exVersions = new List<(uint Id, string Name)>();
-        var exVersionSheet = dataManager.GetExcelSheet<ExVersion>();
-        if (exVersionSheet is not null)
-        {
-            foreach (var row in exVersionSheet)
-            {
-                var name = row.Name.ExtractText();
-                if (!string.IsNullOrWhiteSpace(name))
-                    exVersions.Add((row.RowId, name));
-            }
-        }
+        var gatheringPoints = ExcelSheetReader.ReadTwoCol<GatheringPointName>(
+            dataManager,
+            static r => (r.Singular.ExtractText(), r.Plural.ExtractText()));
+        var towns = ExcelSheetReader.ReadSingleCol<Town>(dataManager, static r => r.Name.ExtractText());
+        var exVersions = ExcelSheetReader.ReadSingleCol<ExVersion>(dataManager, static r => r.Name.ExtractText());
 
         return Build(
             primaryVariant,
@@ -604,56 +540,35 @@ public sealed class MapLookup
         IReadOnlyList<(uint Id, string Name)>? englishTowns = null,
         IReadOnlyList<(uint Id, string Name)>? englishExVersions = null)
     {
-        var fallbackConversion = primaryVariant == ChineseVariant.Traditional
-            ? ChineseConversion.SimplifiedToTraditional
-            : ChineseConversion.TraditionalToSimplified;
+        var fallbackConversion = TextLanguageHelpers.FallbackConversionFor(primaryVariant);
 
         string? ResolveCellText(string sheet, uint rowId, int colIndex)
+            => RawLookupHelpers.TryResolvePlainCell(
+                primaryRawSheets,
+                fallbackRawSheets,
+                sheet,
+                rowId,
+                colIndex,
+                fallbackConversion,
+                conversion);
+
+        Dictionary<uint, string> IndexRawSheet(string sheet, int primarySlot, int fallbackSlot = -1, bool skipZero = true)
         {
-            if (!NativeSurfaceLookup.TryReadRawCellBytes(
-                    primaryRawSheets,
-                    fallbackRawSheets,
-                    sheet,
-                    rowId,
-                    colIndex,
-                    fallbackConversion,
-                    conversion,
-                    out var converted))
+            var result = new Dictionary<uint, string>();
+            foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, sheet, skipZero))
             {
-                return null;
+                var cn = ResolveCellText(sheet, rowId, primarySlot)
+                         ?? (fallbackSlot >= 0 ? ResolveCellText(sheet, rowId, fallbackSlot) : null);
+                if (cn is not null)
+                    result[rowId] = cn;
             }
 
-            var clean = ExtractCleanText(converted);
-            if (IsReservedOrEmpty(clean) || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(clean)))
-                return null;
-
-            return clean;
+            return result;
         }
 
-        // 1. PlaceName: EXH string slots 0 = Name, 1 = NameNoArticle.
-        var placeNameById = new Dictionary<uint, string>();
+        var placeNameById = IndexRawSheet("PlaceName", 0, 1);
         var placeNameEnglishById = new Dictionary<uint, string>();
         var placeNameByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        void IndexRawPlaces(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
-        {
-            if (raw is null || !raw.TryGetValue("PlaceName", out var map))
-                return;
-
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0 || placeNameById.ContainsKey(rowId))
-                    continue;
-
-                var cn = ResolveCellText("PlaceName", rowId, 0)
-                         ?? ResolveCellText("PlaceName", rowId, 1);
-                if (cn is not null)
-                    placeNameById[rowId] = cn;
-            }
-        }
-
-        IndexRawPlaces(primaryRawSheets);
-        IndexRawPlaces(fallbackRawSheets);
 
         if (englishPlaces is not null)
         {
@@ -679,29 +594,8 @@ public sealed class MapLookup
             }
         }
 
-        // 2. Aetheryte: EXH string slots 0 = Singular, 1 = Plural, plus PlaceName / AethernetName refs.
-        var aetheryteById = new Dictionary<uint, string>();
+        var aetheryteById = IndexRawSheet("Aetheryte", 0, 1);
         var aetheryteEnglishById = new Dictionary<uint, string>();
-
-        void IndexRawAetherytes(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
-        {
-            if (raw is null || !raw.TryGetValue("Aetheryte", out var map))
-                return;
-
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0 || aetheryteById.ContainsKey(rowId))
-                    continue;
-
-                var cn = ResolveCellText("Aetheryte", rowId, 0)
-                         ?? ResolveCellText("Aetheryte", rowId, 1);
-                if (cn is not null)
-                    aetheryteById[rowId] = cn;
-            }
-        }
-
-        IndexRawAetherytes(primaryRawSheets);
-        IndexRawAetherytes(fallbackRawSheets);
 
         if (englishAetherytes is not null)
         {
@@ -745,27 +639,7 @@ public sealed class MapLookup
             }
         }
 
-        // 3. HousingAethernet: links RowId -> PlaceName (and supports direct raw col 0 if present).
-        var housingAethernetById = new Dictionary<uint, string>();
-
-        void IndexRawHousingAethernet(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
-        {
-            if (raw is null || !raw.TryGetValue("HousingAethernet", out var map))
-                return;
-
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0 || housingAethernetById.ContainsKey(rowId))
-                    continue;
-
-                var cn = ResolveCellText("HousingAethernet", rowId, 0);
-                if (cn is not null)
-                    housingAethernetById[rowId] = cn;
-            }
-        }
-
-        IndexRawHousingAethernet(primaryRawSheets);
-        IndexRawHousingAethernet(fallbackRawSheets);
+        var housingAethernetById = IndexRawSheet("HousingAethernet", 0);
 
         if (englishHousingAethernets is not null)
         {
@@ -790,27 +664,7 @@ public sealed class MapLookup
             }
         }
 
-        // 4. Town: EXH string slot 0 = Name.
-        var townById = new Dictionary<uint, string>();
-
-        void IndexRawTowns(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
-        {
-            if (raw is null || !raw.TryGetValue("Town", out var map))
-                return;
-
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0 || townById.ContainsKey(rowId))
-                    continue;
-
-                var cn = ResolveCellText("Town", rowId, 0);
-                if (cn is not null)
-                    townById[rowId] = cn;
-            }
-        }
-
-        IndexRawTowns(primaryRawSheets);
-        IndexRawTowns(fallbackRawSheets);
+        var townById = IndexRawSheet("Town", 0);
 
         if (englishTowns is not null)
         {
@@ -825,7 +679,6 @@ public sealed class MapLookup
             }
         }
 
-        // 5. FishingSpot: links RowId -> PlaceName (falls back to raw slot 0 only when unlinked).
         var fishingSpotById = new Dictionary<uint, string>();
 
         if (englishFishingSpots is not null)
@@ -851,29 +704,8 @@ public sealed class MapLookup
             }
         }
 
-        // 6. GatheringPointName: EXH string slots 0 = Singular, 1 = Plural.
-        var gatheringPointById = new Dictionary<uint, string>();
+        var gatheringPointById = IndexRawSheet("GatheringPointName", 0, 1);
         var gatheringPointByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        void IndexRawGatheringPoints(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
-        {
-            if (raw is null || !raw.TryGetValue("GatheringPointName", out var map))
-                return;
-
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0 || gatheringPointById.ContainsKey(rowId))
-                    continue;
-
-                var cn = ResolveCellText("GatheringPointName", rowId, 0)
-                         ?? ResolveCellText("GatheringPointName", rowId, 1);
-                if (cn is not null)
-                    gatheringPointById[rowId] = cn;
-            }
-        }
-
-        IndexRawGatheringPoints(primaryRawSheets);
-        IndexRawGatheringPoints(fallbackRawSheets);
 
         if (englishGatheringPoints is not null)
         {
@@ -895,40 +727,21 @@ public sealed class MapLookup
             }
         }
 
-        // 7. Weather: EXH string slots 0 = Name, 1 = Description.
         var weatherById = new Dictionary<uint, string>();
         var weatherDescById = new Dictionary<uint, string>();
         var weatherByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var weatherDescByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        void IndexRawWeathers(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
+        foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, "Weather"))
         {
-            if (raw is null || !raw.TryGetValue("Weather", out var map))
-                return;
+            var cnName = ResolveCellText("Weather", rowId, 0);
+            if (cnName is not null)
+                weatherById[rowId] = cnName;
 
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0)
-                    continue;
-
-                if (!weatherById.ContainsKey(rowId))
-                {
-                    var cnName = ResolveCellText("Weather", rowId, 0);
-                    if (cnName is not null)
-                        weatherById[rowId] = cnName;
-                }
-
-                if (!weatherDescById.ContainsKey(rowId))
-                {
-                    var cnDesc = ResolveCellText("Weather", rowId, 1);
-                    if (cnDesc is not null)
-                        weatherDescById[rowId] = cnDesc;
-                }
-            }
+            var cnDesc = ResolveCellText("Weather", rowId, 1);
+            if (cnDesc is not null)
+                weatherDescById[rowId] = cnDesc;
         }
-
-        IndexRawWeathers(primaryRawSheets);
-        IndexRawWeathers(fallbackRawSheets);
 
         if (englishWeathers is not null)
         {
@@ -953,28 +766,9 @@ public sealed class MapLookup
             }
         }
 
-        // 8. ExVersion: EXH string slot 0 = Name (row 0 is "A Realm Reborn", so keep rowId == 0).
-        var exVersionById = new Dictionary<uint, string>();
+        // Row 0 of ExVersion is "A Realm Reborn", so retain rowId == 0.
+        var exVersionById = IndexRawSheet("ExVersion", 0, skipZero: false);
         var exVersionByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        void IndexRawExVersions(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
-        {
-            if (raw is null || !raw.TryGetValue("ExVersion", out var map))
-                return;
-
-            foreach (var rowId in map.Keys)
-            {
-                if (exVersionById.ContainsKey(rowId))
-                    continue;
-
-                var cn = ResolveCellText("ExVersion", rowId, 0);
-                if (cn is not null)
-                    exVersionById[rowId] = cn;
-            }
-        }
-
-        IndexRawExVersions(primaryRawSheets);
-        IndexRawExVersions(fallbackRawSheets);
 
         if (englishExVersions is not null)
         {
@@ -1010,58 +804,4 @@ public sealed class MapLookup
 
     internal static string NormalizeKey(string? text)
         => WrappedTextNormalizer.NormalizeKey(text);
-
-    private static string ExtractCleanText(byte[] convertedBytes)
-    {
-        if (convertedBytes.Length == 0)
-            return string.Empty;
-
-        string plain;
-        if (Array.IndexOf(convertedBytes, (byte)0x02) < 0)
-        {
-            plain = Encoding.UTF8.GetString(convertedBytes);
-            if (plain.Contains('\u00A0'))
-                plain = plain.Replace('\u00A0', ' ');
-        }
-        else
-        {
-            var sb = new StringBuilder(convertedBytes.Length);
-            foreach (var payload in new ReadOnlySeStringSpan(convertedBytes))
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro)
-                {
-                    switch (payload.MacroCode)
-                    {
-                        case MacroCode.NewLine:
-                            sb.Append('\n');
-                            break;
-                        case MacroCode.Hyphen:
-                            sb.Append('-');
-                            break;
-                        case MacroCode.NonBreakingSpace:
-                            sb.Append(' ');
-                            break;
-                    }
-
-                    continue;
-                }
-
-                if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-                {
-                    var chunk = Encoding.UTF8.GetString(payload.Body);
-                    sb.Append(chunk.Contains('\u00A0') ? chunk.Replace('\u00A0', ' ') : chunk);
-                }
-            }
-
-            plain = sb.ToString();
-        }
-
-        return plain.Replace("\r\n", "\n", StringComparison.Ordinal)
-                    .Replace('\r', '\n')
-                    .Trim();
-    }
-
-    private static bool IsReservedOrEmpty(string value)
-        => string.IsNullOrWhiteSpace(value)
-           || value.StartsWith("_rsv_", StringComparison.OrdinalIgnoreCase);
 }
