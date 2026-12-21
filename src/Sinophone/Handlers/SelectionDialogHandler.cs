@@ -1113,9 +1113,13 @@ public sealed class SelectionDialogHandler : IDisposable
         setText(node, chineseUtf8);
         var appliedUtf8 = SeStringNodeText.CopyNullTerminated(node->NodeText.AsSpan());
 
-        node->Width = originalWidth;
-        node->Height = originalHeight;
-        setText(node, originalUtf8);
+        DrawNodeSwapper.RestoreOriginalTextWithoutRewrap(
+            node,
+            originalUtf8,
+            node->TextFlags,
+            originalWidth,
+            originalHeight,
+            setText);
 
         return new NodeTranslation(originalUtf8, chineseUtf8, appliedUtf8, originalWidth, originalHeight, fittedWidth, fittedHeight);
     }
@@ -1202,11 +1206,15 @@ public sealed class SelectionDialogHandler : IDisposable
                 continue;
             }
 
-            // Restore the original box size before SetText so the game does not re-wrap
-            // the English text against the narrower Chinese node width.
-            node->Width = entry.OriginalWidth;
-            node->Height = entry.OriginalHeight;
-            setText(node, entry.OriginalUtf8);
+            // Restore the original box size and temporarily clear WordWrap/Ellipsis so FFXIV
+            // does not re-wrap already-wrapped English text and insert extra \r breaks.
+            DrawNodeSwapper.RestoreOriginalTextWithoutRewrap(
+                node,
+                entry.OriginalUtf8,
+                node->TextFlags,
+                entry.OriginalWidth,
+                entry.OriginalHeight,
+                setText);
         }
 
         return true;

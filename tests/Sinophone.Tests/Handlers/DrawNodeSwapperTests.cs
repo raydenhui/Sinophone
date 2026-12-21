@@ -868,6 +868,99 @@ public sealed unsafe class DrawNodeSwapperTests : IDisposable
         Assert.Equal(setCallsAfterSwap, _setTextCalls);
     }
 
+    [Fact]
+    public void RestoreSwapAndWrapFallback_ClearsWordWrapAndEllipsisWhenRestoringAlreadyWrappedOriginalText()
+    {
+        const string wrappedOriginal =
+            "Using a glamour prism on the selected item and \rplacing it into the glamour dresser.";
+        const TextFlags initialFlags = TextFlags.MultiLine | TextFlags.WordWrap | TextFlags.Ellipsis;
+
+        var addon = Alloc<AtkUnitBase>();
+        var node = AllocTextNode(wrappedOriginal, width: 460, height: 150, fontSize: 12, lineSpacing: 14, flags: initialFlags);
+
+        var restoreCalls = new List<TextFlags>();
+        var simulateOverflow = false;
+        var ops = new DrawNodeOperations(
+            (n, utf8) =>
+            {
+                _setTextCalls++;
+                var raw = Encoding.UTF8.GetString(utf8, 0, Math.Max(0, utf8.Length - 1));
+                if (string.Equals(raw, wrappedOriginal, StringComparison.Ordinal))
+                    restoreCalls.Add(n->TextFlags);
+
+                var normalized = raw.Replace('\n', '\r');
+                if ((n->TextFlags & TextFlags.WordWrap) != 0)
+                {
+                    var maxPerLine = Math.Max(1, n->Width / 10);
+                    var sb = new StringBuilder(normalized.Length + 4);
+                    var lineLen = 0;
+                    foreach (var ch in normalized)
+                    {
+                        if (lineLen >= maxPerLine)
+                        {
+                            sb.Append('\r');
+                            lineLen = 0;
+                        }
+
+                        sb.Append(ch);
+                        lineLen = ch == '\r' ? 0 : lineLen + 1;
+                    }
+
+                    normalized = sb.ToString();
+                }
+
+                if ((n->TextFlags & TextFlags.Ellipsis) != 0)
+                    normalized += "…";
+
+                WriteRawNodeText(n, DrawNodeSwapper.ToNullTerminatedUtf8(normalized));
+            },
+            n =>
+            {
+                _resizeCalls++;
+                n->Height = simulateOverflow ? (ushort)400 : (ushort)120;
+            },
+            (AtkTextNode* _, out ushort w, out ushort h) =>
+            {
+                _measureCalls++;
+                w = 460;
+                h = 150;
+            },
+            static (_, text) => ((ushort)(text.Length * 8), 20));
+
+        var swapper = new DrawNodeSwapper(ops);
+        swapper.BindAddon("SelectYesno", addon);
+
+        // 1. RestoreAfterDraw path on an already-wrapped WordWrap | Ellipsis node.
+        var chineseUtf8 = DrawNodeSwapper.ToNullTerminatedUtf8("確定要使用幻象稜晶\n將所選道具化為幻影嗎？");
+        Assert.True(swapper.SwapUtf8("SelectYesno", node, "GlamourPrompt", chineseUtf8, NodeFitMode.WrapMultiLine, maxWrapExtraHeight: 0));
+        for (var frame = 0; frame < 3; frame++)
+        {
+            swapper.RestoreAfterDraw("SelectYesno", addon);
+            Assert.Equal(wrappedOriginal, ReadNodeText(node));
+            Assert.DoesNotContain("\r\r", ReadNodeText(node), StringComparison.Ordinal);
+            Assert.DoesNotContain("…", ReadNodeText(node), StringComparison.Ordinal);
+            Assert.Equal(initialFlags, node->TextFlags);
+            Assert.Equal((ushort)460, node->Width);
+            Assert.Equal((ushort)150, node->Height);
+            Assert.Equal(TextFlags.MultiLine, restoreCalls[^1]);
+
+            Assert.False(swapper.ApplyForDraw("SelectYesno", addon));
+        }
+
+        // 2. WrapMultiLine overflow fallback path restores original bytes without re-wrapping or truncating.
+        var fallbackNode = AllocTextNode(wrappedOriginal, width: 460, height: 150, fontSize: 12, lineSpacing: 14, flags: initialFlags);
+        simulateOverflow = true;
+        restoreCalls.Clear();
+        Assert.False(swapper.SwapUtf8("SelectYesno", fallbackNode, "OverflowPrompt", chineseUtf8, NodeFitMode.WrapMultiLine, maxWrapExtraHeight: 0));
+        Assert.Equal(wrappedOriginal, ReadNodeText(fallbackNode));
+        Assert.DoesNotContain("\r\r", ReadNodeText(fallbackNode), StringComparison.Ordinal);
+        Assert.DoesNotContain("…", ReadNodeText(fallbackNode), StringComparison.Ordinal);
+        Assert.Equal(initialFlags, fallbackNode->TextFlags);
+        Assert.Equal((ushort)460, fallbackNode->Width);
+        Assert.Equal((ushort)150, fallbackNode->Height);
+        Assert.Equal(TextFlags.MultiLine, restoreCalls[^1]);
+    }
+
     private AtkComponentNode* AllocComponentNode(ComponentType componentType, out AtkTextNode* childTextNode, string childText)
     {
         var compNode = Alloc<AtkComponentNode>();

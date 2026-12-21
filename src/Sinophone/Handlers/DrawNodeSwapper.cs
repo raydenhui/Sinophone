@@ -867,10 +867,13 @@ internal sealed unsafe class DrawNodeSwapper
             // Multi-line text would overflow the panel; leave original English intact.
             node->FontSize = originalFontSize;
             node->LineSpacing = originalLineSpacing;
-            node->TextFlags = originalFlags;
-            node->Width = originalWidth;
-            node->Height = originalHeight;
-            _ops.SetText(node, originalUtf8);
+            RestoreOriginalTextWithoutRewrap(
+                node,
+                originalUtf8,
+                originalFlags,
+                originalWidth,
+                originalHeight,
+                _ops.SetText);
             fittedWidth = originalWidth;
             fittedHeight = originalHeight;
             return false;
@@ -1290,16 +1293,40 @@ internal sealed unsafe class DrawNodeSwapper
         node->Height = swap.FittedHeight;
     }
 
+    internal static unsafe void RestoreOriginalTextWithoutRewrap(
+        AtkTextNode* node,
+        byte[] originalUtf8,
+        TextFlags restoreFlags,
+        ushort originalWidth,
+        ushort originalHeight,
+        SetNodeTextDelegate setText)
+    {
+        // originalUtf8 already holds the post-WordWrap/Ellipsis bytes FFXIV wrote into NodeText.
+        // Clear WordWrap and Ellipsis during SetText so FFXIV does not re-wrap or re-truncate
+        // already-wrapped lines (which inserts extra \r breaks on every restore), then restore
+        // the original flags and dimensions.
+        node->Width = originalWidth;
+        node->Height = originalHeight;
+        node->TextFlags = restoreFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
+        setText(node, originalUtf8);
+        node->TextFlags = restoreFlags;
+        node->Width = originalWidth;
+        node->Height = originalHeight;
+    }
+
     private void RestoreSwap(AtkTextNode* node, NodeSwap swap)
     {
         if (node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes))
         {
             node->FontSize = swap.OriginalFontSize;
             node->LineSpacing = swap.OriginalLineSpacing;
-            node->TextFlags = swap.OriginalFlags;
-            node->Width = swap.OriginalWidth;
-            node->Height = swap.OriginalHeight;
-            _ops.SetText(node, swap.OriginalUtf8);
+            RestoreOriginalTextWithoutRewrap(
+                node,
+                swap.OriginalUtf8,
+                swap.OriginalFlags,
+                swap.OriginalWidth,
+                swap.OriginalHeight,
+                _ops.SetText);
             return;
         }
 
