@@ -5,11 +5,13 @@
 A [Dalamud](https://github.com/goatcorp/Dalamud) Chinese translation plugin for **Final Fantasy XIV (FFXIV / FF14)** that shows the
 official Simplified (CN) or Traditional (TC) Chinese localization of the game's text on the global client.
 
-Sinophone organizes 16 components into three groups in the **Components** tab:
+Sinophone organizes 41 components into three categories (10 expandable groups and 6 standalone rows) in the **Components** tab:
 
-- **Story & Dialogue**: story dialogue, cutscene subtitles, battle talk, NPC chat bubbles, selection dialogs, and quests & journal.
-- **Names & World**: NPC and object nameplates, item tooltips, action names and descriptions, and map/place names — with an optional **Show English** switch to display bilingual names (`中文 (English)`).
-- **UI & Systems**: menus, duties, system & combat log, social windows, and other game text.
+- **Story & Dialogue**: story dialogue, cutscene subtitles, battle talk, NPC chat bubbles, selection dialogs, and quests, journal, codex & overworld activities.
+- **Names & World**: NPC, enemy, interactable, minion, and collectible names, item tooltips/shops/categories/crafting logs, actions and statuses, and map/place names & voyages — with an optional **Show English** switch to display bilingual names (`中文 (English)`).
+- **UI & Systems**: menus & guides, duties & achievements, chat log, social/housing/portraits/Gold Saucer, and other game text.
+
+See the [Component Coverage Reference](docs/component-coverage.md) for the exact game windows, sheets, and **Show English** behavior of every component in every mode.
 
 Each component can use one of three display modes (or pick from 4 quick presets):
 
@@ -61,7 +63,7 @@ If you prefer a different `.ttmp2` Chinese font pack:
 - **Overlay** and **Compatible native** (**Plugin-safe** preset) leave the game's data unchanged, so other Dalamud plugins still read the game's original text.
 - **Full native** (**Full Chinese** and **Story only** presets) replaces the game's sheet pages directly for full UI and story coverage. Other plugins that read those sheets will see Chinese text.
 
-You can switch presets or set modes per group or per component at any time in `/sinophone` → **Components**. When you change **Full native** page settings, click **Apply game pages** (shown when changes are pending) to apply unloaded and lazy-loaded sheets right away; restart the game to refresh sheets already loaded at startup.
+You can switch presets or set modes per group or per component at any time in `/sinophone` → **Components** (see [Component Coverage Reference](docs/component-coverage.md) for exact per-component coverage and plugin-safety notes). When you change **Full native** page settings, click **Apply game pages** (shown when changes are pending) to apply unloaded and lazy-loaded sheets right away; restart the game to refresh sheets already loaded at startup.
 
 ## Game language support
 

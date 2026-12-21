@@ -279,46 +279,41 @@ are historical; the current pipeline reads the ixion raw EXD archive directly.
 - `NativePageService` prepares the enabled sheets from the installed raw source and the live target
   EXH/EXD, writes a cache keyed by game version, variant, raw source version, conversion, client
   language, and the enabled rules, then serves the pages through the game file reader.
-- `NativeUiPolicy` maps 33 components across 3 categories and 9 expandable groups (16 top-level rows):
-  7 standalone leaves (`Talk`, `Subtitles`, `ChatBubbles`, `BattleTalk`, `Selection`, `ChatLog`,
-  `Others`) plus `Quests` (`Quests`, `QuestDetails`, `OverworldActivities`), `Names` (`Names`,
-  `Interactables`, `MinionsAndPets`, `CollectibleNames`), `Items` (`Items`, `ItemDescriptions`,
-  `Shops`, `CraftingLogs`), `Actions` (`Actions`, `ActionDescriptions`), `Statuses` (`StatusNames`,
-  `StatusDescriptions`), `Map` (`Map`, `Voyages`), `Menus` (`Menus`, `Guides`), `Duties` (`Duties`,
-  `DutyDescriptions`, `Achievements`), and `Social` (`Social`, `Housing`, `Portraits`, `GoldSaucer`).
-  Each component can be enabled separately, and unlisted future-patch sheets are routed automatically
-  via `ClassifyDynamicSheet`.
+- `NativeUiPolicy` maps 38 `NativeComponent` page owners (inside 41 total `TranslationSurface` components across 3 categories and 10 expandable groups; 16 top-level rows):
+  6 standalone leaves (`Talk`, `Subtitles`, `ChatBubbles`, `BattleTalk`, `Selection`, `Others`) plus
+  `Quests` (`Quests`, `QuestDetails`, `CodexAndNotes`, `OverworldActivities`),
+  `Names` (`Names`, `Interactables`, `MinionsAndPets`, `CollectibleNames`),
+  `Items` (`Items` [window-scoped, superseded by `OtherItemNames`], `OtherItemNames`, `ItemDescriptions`, `ItemCategories`, `Shops`, `CraftingLogs`),
+  `Actions` (`Actions`, `ActionDescriptions`, `ActionExtraSystems`),
+  `Statuses` (`StatusNames`, `StatusDescriptions`),
+  `Map` (`Map`, `MapExtras`, `Voyages`),
+  `Menus` (`Menus` [window-scoped, superseded by `OtherMenus`], `OtherMenus`, `Guides`),
+  `Duties` (`Duties`, `DutyDescriptions`, `DutyExtraDetails`, `Achievements`),
+  `ChatLog` (`ChatLog` [window-scoped, superseded by `CombatAndLinkedChatLog`], `CombatAndLinkedChatLog`), and
+  `Social` (`Social`, `Housing`, `Portraits`, `GoldSaucer`).
+  Each component can be enabled separately, unlisted future-patch sheets are routed automatically via `ClassifyDynamicSheet`, and dead blocked sheets (`WebURL`, `TextCommandParam`) are omitted from `RuleList`. See [component-coverage.md](component-coverage.md) for the complete user-facing coverage reference.
 - Short names use `NativePageTextMode.Bilingual`, which writes `中文 (English)` with the game's own
-  original bytes. A masked name stays masked.
-- `Addon` belongs to `Menus` only, so the **Story only** preset (`Selection` on, `Menus` off) does
+  original bytes (matching Compatible native **Show English** parity across `Quest`, `ENpcResident`/`BNpcName`/`SnipeTalkName`, `EObjName`/`Treasure`, `Item`/`EventItem`/`McGuffinUIData`, `Action`/`Trait`/`ClassJob` + sub-action sheets, `Status`, `PlaceName`/`Aetheryte`/`HousingAethernet`/`Town`/`Weather`/`GatheringPointName`, and `ContentFinderCondition`/`ContentRoulette`/`DeepDungeon`). A masked name stays masked.
+- `Addon` belongs to `OtherMenus` only, so the **Story only** preset (`Selection` on, `OtherMenus` off) does
   not leak the entire game HUD into Chinese. `SelectionDialogHandler`'s native-page fallback covers
-  `Addon`-backed prompts when `Menus` is off. `CustomTalk` belongs to `Selection` only and protects
+  `Addon`-backed prompts when `OtherMenus` is off. `CustomTalk` belongs to `Selection` only and protects
   its internal script-ID and opcode columns (`2..32`) while keeping `MainOption` (`64`) and
   `SubOption` (`65`) translatable.
-- Static sheet ownership aligns each sheet with its in-game surface:
+- Static sheet ownership aligns each sheet with its in-game surface and `docs/sheet-compatibility.md`:
   - Row/cell-filtered shared sheets: `NpcYell` (`BattleTalk`, `ChatBubbles` via `NpcYellOutput`),
     `FateEvent` (`Talk`, `Selection` via `FateEventWidget`), and `GoldSaucerTalk` (`Talk`,
     `Selection` via `ChoiceColumns`).
-  - Reassigned duty, dialogue, item, name, menu, and social sheets: `InstanceContentTextData` and
-    `MassivePcContentTextData` (`BattleTalk`, `DutyDescriptions`), `PublicContentTextData`
-    (`DutyDescriptions`, `BattleTalk`), `ContentTalk` (`BattleTalk`, `Talk`), `WKSText` (`Talk`,
-    `DutyDescriptions`), `PartyContentTextData` / `HWDDevLevelWebText` / `WKSMissionText` /
-    `WKSEmergencyInfoText` / `CSBonusTextData` (`DutyDescriptions`), `DeepDungeon` (`Duties`),
-    `GimmickBill` (`Talk`, `QuestDetails`), `Treasure` and `EObjName` (`Interactables`),
-    `QuickChatTransient` (`Menus`), `InclusionShopWelcomText` (`Shops`), `HugeCraftworksNpc`
-    (`CraftingLogs`), `HousingAethernet` and `FishParameter` (`Map`), `XBMPet` (`MinionsAndPets`),
-    and `RideShootingTextData` (`GoldSaucer`).
+  - Reassigned and split sheets: `CompleteJournal`/`CompleteJournalCategory` stay on `Quests` (Tier-1/2 sensitive per `sheet-compatibility.md`); `InstanceContentTextData`/`MassivePcContentTextData`/`PublicContentTextData` stay exclusively on `BattleTalk`; `WKSText` stays exclusively on `Talk`; Tier-3 lore/codex/catalog/attribute/map-extra/field-op sheets live in `CodexAndNotes`, `ItemCategories`, `ActionExtraSystems`, `MapExtras`, and `DutyExtraDetails`; `FishParameter` lives in `CraftingLogs`; `CharaMakeName`/`CharaMakeType` live in `OtherMenus`; `EmjVoiceNpc`/`MinionRules`/`MinionStage`/`XBMPet` live in `GoldSaucer`; `DawnMemberUIParam`/`IKDRoute`/`WKSPlanetSelect` live in `DutyExtraDetails`.
   - Cross-system guides and tutorials (`Description*`, `HowTo*`, `Guide*`, `MultipleHelp*`,
     `ContentsTutorial*`, `EventTutorial*`) live in `Guides` (inside `GroupMenus`) so `Story only`
-    does not leak guides and `Plugin-safe` can safely page them while keeping `Menus` (`Addon`,
+    does not leak guides and `Plugin-safe` can safely page them while keeping `OtherMenus` (`Addon`,
     `Lobby`, `TextCommand`) English.
   - Promoted from `Others`: `EventPathMove` and `OpenContentCandidateName` (`Selection`), `Snipe`
-    (`OverworldActivities`, VFX cols `11..14` protected), `EventSituationIconTooltip` and
+    (`OverworldActivities`, VFX cols `11..14` protected), `EventSituationIconTooltip` (`MapExtras`),
     `HousingAethernet` (`Map`), `AnimaWeapon5Param` and `AnimaWeapon5PatternGroup` (`CraftingLogs`),
     and `KTGTypeWordTextData` (`GoldSaucer`).
-  - Removed internal-ID-only `TerritoryType` and `ScenarioTree` from `NativeUiPolicy.RuleList`
-    (zero Han text; avoids overwriting live global zone and tree flags). `PlaceName` bilingual
-    slots were fixed from `[0, 2]` to `[0]`.
+  - Removed internal-ID-only `TerritoryType` and `ScenarioTree` and `NativeProtection`-blocked
+    `WebURL` and `TextCommandParam` from `NativeUiPolicy.RuleList`. `PlaceName` bilingual slots are `[0]`.
 - Existing handlers check `NativeUiPolicy.Claims`. When a native page is serving, compatible-native
   handlers stop so one line is never written twice (except the explicit `NativePage` fallbacks
   below when `PageAllSheets` is off). A missing raw source or a failed preparation leaves
@@ -412,26 +407,25 @@ rebuilds the cache.
 ## Display profiles
 
 The **Components** section provides 4 quick presets (**Full Chinese**, **Plugin-safe (Hybrid)**,
-**Story only (Minimal)**, **Overlay only (No font mod)**) and organizes all 33 components into three
-categories (**Story & Dialogue**, **Names & World**, **UI & Systems**) with 9 expandable groups
+**Story only (Minimal)**, **Overlay only (No font mod)**), a link to
+[component-coverage.md](component-coverage.md), and organizes all 41 components into three
+categories (**Story & Dialogue**, **Names & World**, **UI & Systems**) with 10 expandable groups
 (**Quests & Journal**, **Names & Entities**, **Items & Shops**, **Actions**, **Statuses & Buffs**,
-**Map & Voyages**, **Menus & Guides**, **Duties & Contents**, and **Social & Lifestyle**) across the
-same 16 top-level rows. **Plugin-safe (Hybrid)** uses `InGameText` for all 13 compatible-native
-surfaces (`Talk`, `Subtitle`, `ChatBubbles`, `BattleTalk`, `Selection`, `Nameplates`,
-`Interactables`, `Items`, `Actions`, `ActionDescriptions`, `StatusNames`, `StatusDescriptions`,
-`Map`), enables `NativePage` for the 13 Tier-3 plugin-safe components (`QuestDetails`,
-`OverworldActivities`, `CollectibleNames`, `ItemDescriptions`, `CraftingLogs`, `Voyages`, `Guides`,
-`DutyDescriptions`, `Achievements`, `Social`, `Housing`, `Portraits`, `GoldSaucer`), and keeps the 7
-Tier-1/2 sensitive page-only components (`Quests`, `MinionsAndPets`, `Shops`, `Menus`, `Duties`,
-`ChatLog`, `Others`) off. Each category and group has a bulk mode combo, and each leaf row has its
-own mode selector (`Off`, `Full native (replaces data)`, `Compatible native (plugin-safe)`,
-`Overlay`). **Show English** toggles appear on Talk speaker names and on the 8 bilingual-page
-surfaces (quest names, NPC/enemy nameplates, interactables, item names, action names, status names,
-place names, and duty names), including collapsed group headers. **Replace every sheet**
-(`PageAllSheets`) is available in the developer **Testing → Native page** sub-tab. Legacy `Auto`,
-`StoryPages`, and `PageSensitiveSheets` fields remain in `Configuration` for version-5 migration
-compatibility, and version 8 migrates saved v7 settings losslessly into the 11 newly split
-sub-components without silently turning `NativeUiEnabled` on.
+**Map & Voyages**, **Menus & Guides**, **Duties & Contents**, **Chat Log**, and **Social & Lifestyle**) across the
+same 16 top-level rows. **Plugin-safe (Hybrid)** uses `InGameText` for all 23 compatible-native
+surfaces, enables `NativePage` for the 14 Tier-3 plugin-safe page-only components (`CodexAndNotes`,
+`OverworldActivities`, `ItemCategories`, `CraftingLogs`, `ActionExtraSystems`, `MapExtras`, `Voyages`,
+`Guides`, `DutyExtraDetails`, `Achievements`, `Social`, `Housing`, `Portraits`, `GoldSaucer`), and keeps the 4
+Tier-1/2 sensitive page-only components (`OtherItemNames`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`) off.
+Each category and group has a bulk mode combo, and each leaf row has its own mode selector (`Off`,
+`Full native (replaces data)`, `Compatible native (plugin-safe)`, `Overlay`, or disabled
+`Covered by full native` when superseded by its Full native sibling). **Show English** toggles appear
+on Talk speaker names, `Items`, and the 8 bilingual-page surfaces (`Quests`, `Nameplates`,
+`Interactables`, `OtherItemNames`, `Actions`, `StatusNames`, `Map`, and `Duties`), including collapsed
+group headers. **Replace every sheet** (`PageAllSheets`) is available in the developer
+**Testing → Native page** sub-tab. Legacy `Auto`, `StoryPages`, and `PageSensitiveSheets` fields remain
+in `Configuration` for version-5 migration compatibility, and version 9 migrates saved v8 settings
+losslessly into the 8 newly split components without silently turning `NativeUiEnabled` on.
 
 `NativeUiPolicy.ModeFor` is the runtime decision, and the page service asks `PageRequested` before
 preparing a rule. When `PageAllSheets` is on, it overrides every per-surface mode. Pending game-page

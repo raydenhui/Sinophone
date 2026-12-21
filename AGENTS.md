@@ -48,23 +48,25 @@ dialogue lookup, overlay behavior, native text mode, and runtime data updates.
 
 The native UI pipeline is part of `main`. Its library is `src/Sinophone.Native`; its product
 layer is `src/Sinophone/NativeUi`; its design and notes are in
-[docs/native-ui-alpha.md](docs/native-ui-alpha.md). The **Components** section owns the presets bar (`ComponentPresets`),
-the game-pages controls, and 3 categories (`Story & Dialogue`, `Names & World`, `UI & Systems`)
-covering 33 components (including `Others`) and 9 expandable groups (`Quests & Journal`,
+[docs/native-ui-alpha.md](docs/native-ui-alpha.md) and its user-facing coverage reference is in
+[docs/component-coverage.md](docs/component-coverage.md). The **Components** section owns the presets bar (`ComponentPresets`),
+the game-pages controls, a link to `docs/component-coverage.md`, and 3 categories (`Story & Dialogue`, `Names & World`, `UI & Systems`)
+covering 41 components (38 `NativeComponent` page owners + 3 window-scoped `SupersededByPageSurface` components: `Items` -> `OtherItemNames`, `Menus` -> `OtherMenus`, `ChatLog` -> `CombatAndLinkedChatLog`) and 10 expandable groups (`Quests & Journal`,
 `Names & Entities`, `Items & Shops`, `Actions`, `Statuses & Buffs`, `Map & Voyages`,
-`Menus & Guides`, `Duties & Contents`, and `Social & Lifestyle`) across 16 top-level rows with
-category- and group-level bulk mode combos. Shared EXD sheets that mix names and descriptions (such
+`Menus & Guides`, `Duties & Contents`, `Chat Log`, and `Social & Lifestyle`) across 16 top-level rows with
+category- and group-level bulk mode combos. `SurfaceCoverageCatalog` holds per-component coverage metadata checked by contract tests and doc-sync tests (`ComponentDocsSyncTests`). Shared EXD sheets that mix names and descriptions (such
 as `Item`, `Status`, and same-sheet action and duty tables) split writable string columns by owner
 through `SheetSlotGroup` rules in `NativeUiPolicy`, and unlisted future-patch sheets are routed
 dynamically via `NativeUiPolicy.ClassifyDynamicSheet` / `ExpandDynamicSheets`. The developer `Replace every sheet` override
 (`PageAllSheets`) lives in the Testing section (`Native page` sub-tab), and the **Data** section
 owns the raw EXD source downloads and technical paths. Each surface has one
-owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off (with `PageAllSheets`
+owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off (with `SupersededByPageSurface`
+yielding window-scoped components when their Full native sibling serves, and `PageAllSheets`
 overriding all component settings), and a handler must check `NativeUiPolicy.Claims` before
 stopping. The first-run window is a 5-step wizard (language, font choice, source, preset, summary)
-and applies one of four `ComponentPresets`: Full Chinese, Plugin-safe (Hybrid: `InGameText` where
-supported + `NativePage` for Tier-3 safe components + `Off` for Tier-1/2 sensitive page-only
-components), Story only, or Overlay only; Plugin-safe is the default. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist), swapping routes via `GameFileRedirectResolver`, flushing unpinned lazy-loaded `RingBuffer` EXD caches (`ExdCacheReloader`), and notifying handlers via `RoutesApplied`; `HashTable` sheets loaded at startup still need a game restart (never call `ExdModule::ChangeLanguage` mid-world). With the General section's fallback variant on, `NativeRawDataStore`
+and applies one of four `ComponentPresets`: Full Chinese, Plugin-safe (Hybrid: `InGameText` for all
+23 supported components + `NativePage` for 14 Tier-3 safe page-only components + `Off` for 4 Tier-1/2
+sensitive page-only components), Story only, or Overlay only; Plugin-safe is the default. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist), swapping routes via `GameFileRedirectResolver`, flushing unpinned lazy-loaded `RingBuffer` EXD caches (`ExdCacheReloader`), and notifying handlers via `RoutesApplied`; `HashTable` sheets loaded at startup still need a game restart (never call `ExdModule::ChangeLanguage` mid-world). With the General section's fallback variant on, `NativeRawDataStore`
 downloads both primary and fallback raw EXD archives, and `NativePageService` fills empty or
 non-Han cells from the fallback raw archive, converting fallback text to the selected script with
 OpenCC while leaving SeString macros untouched.
@@ -118,6 +120,9 @@ pwsh -File scripts/Test.ps1
 
 # Run a subset
 pwsh -File scripts/Test.ps1 -Filter "FullyQualifiedName~MacroNormalizer"
+
+# Offline static audit of component policy, protection, and coverage catalog (zero data needed)
+pwsh -File scripts/Test-Coverage.ps1 -AuditStatic
 
 # Measure how much of each component's text translates (evaluation, not a gate)
 pwsh -File scripts/Test-Coverage.ps1
