@@ -1356,6 +1356,169 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             SeStringNodeText.DecodeSeStringPlainText(softOut.AsSpan(0, softOut.Length - 1)));
     }
 
+    [Fact]
+    public void NaviMapWeatherTooltip_AllowsStrictWeatherOnlyWhenMapWindowsClosedAndRejectsUnrelatedTooltips()
+    {
+        // Gating policy: full tooltip when any map window open; weather-only when only _NaviMap is visible.
+        Assert.True(MapTextPolicy.ShouldTranslateTooltip(anyMapAddonVisible: true, naviMapVisible: true, out var fullMode));
+        Assert.False(fullMode);
+        Assert.True(MapTextPolicy.ShouldTranslateTooltip(anyMapAddonVisible: false, naviMapVisible: true, out var weatherOnly));
+        Assert.True(weatherOnly);
+        Assert.False(MapTextPolicy.ShouldTranslateTooltip(anyMapAddonVisible: false, naviMapVisible: false, out var noneMode));
+        Assert.False(noneMode);
+
+        var lookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+
+        // 1. Single-line weather icon hover on _NaviMap translates cleanly (with and without ShowEnglish).
+        var singleWeather = Encoding.UTF8.GetBytes("Clear Skies");
+        Assert.True(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            singleWeather, lookup, showEnglish: false, out _, out var singleOut, out var singleMulti));
+        Assert.False(singleMulti);
+        Assert.Equal("碧空", SeStringNodeText.DecodeSeStringPlainText(singleOut.AsSpan(0, singleOut.Length - 1)));
+
+        Assert.True(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            singleWeather, lookup, showEnglish: true, out _, out var singleBiOut, out _));
+        Assert.Equal("碧空 (Clear Skies)", SeStringNodeText.DecodeSeStringPlainText(singleBiOut.AsSpan(0, singleBiOut.Length - 1)));
+
+        // 2. Multi-line weather name + description translates both lines (title respects ShowEnglish, desc Chinese-only).
+        var multiWeather = Encoding.UTF8.GetBytes("Clear Skies\rThe sky is clear.");
+        Assert.True(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            multiWeather, lookup, showEnglish: true, out _, out var multiOut, out var isMulti));
+        Assert.True(isMulti);
+        Assert.Equal(
+            "碧空 (Clear Skies)\n萬里無雲的晴朗天空。",
+            SeStringNodeText.DecodeSeStringPlainText(multiOut.AsSpan(0, multiOut.Length - 1)));
+
+        // 3. Weather + coordinates translates weather and preserves coordinates.
+        var weatherWithCoords = Encoding.UTF8.GetBytes("Clear Skies\n( 12.3 , 14.5 )");
+        Assert.True(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            weatherWithCoords, lookup, showEnglish: false, out _, out var coordOut, out var coordMulti));
+        Assert.True(coordMulti);
+        Assert.Equal(
+            "碧空\n( 12.3 , 14.5 )",
+            SeStringNodeText.DecodeSeStringPlainText(coordOut.AsSpan(0, coordOut.Length - 1)));
+
+        // 4. Strictly weather-only rejects PlaceName, GatheringPoint, status tooltips, and unrelated multi-line tooltips!
+        Assert.False(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            Encoding.UTF8.GetBytes("Limsa Lominsa Lower Decks"), lookup, showEnglish: false, out _, out _, out _));
+        Assert.False(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            Encoding.UTF8.GetBytes("Mineral Deposit"), lookup, showEnglish: false, out _, out _, out _));
+        Assert.False(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            Encoding.UTF8.GetBytes("Regen\nRestores HP over time."), lookup, showEnglish: false, out _, out _, out _));
+        Assert.False(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            Encoding.UTF8.GetBytes("Clear Skies\nUnrelated tooltip description."), lookup, showEnglish: false, out _, out _, out _));
+
+        // 5. PlaceNameHandler.TranslateAddonCore with weatherOnlyTooltip=true translates weather node and skips PlaceName node.
+        var tooltipAddon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 260;
+        tooltipAddon->RootNode = root;
+        tooltipAddon->IsVisible = true;
+        var weatherNode = AllocTextNode("Clear Skies", width: 160, height: 20, parent: root);
+        var placeNode = AllocTextNode("Limsa Lominsa Lower Decks", width: 200, height: 20, parent: root);
+        root->ChildNode = (AtkResNode*)weatherNode;
+        weatherNode->AtkResNode.NextSiblingNode = (AtkResNode*)placeNode;
+
+        Assert.True(PlaceNameHandler.TranslateAddonCore(
+            swapper,
+            MapTextPolicy.TooltipAddon,
+            tooltipAddon,
+            lookup,
+            showEnglish: false,
+            weatherOnlyTooltip: true));
+        Assert.Equal("碧空", ReadNodeText(weatherNode));
+        Assert.Equal("Limsa Lominsa Lower Decks", ReadNodeText(placeNode));
+    }
+
+    [Fact]
+    public void ExVersion_IndexesRowZeroAndTranslatesTeleportExpansionHeaders()
+    {
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100)], 1);
+        var primaryExVersionPage = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(4, [0], "重生之境"), 0),
+            (1u, NativeTestData.BuildPayload(4, [0], "蒼穹之禁城"), 0),
+            (5u, NativeTestData.BuildPayload(4, [0], ""), 0),
+        ]);
+        var fallbackExVersionPage = NativeTestData.BuildExd(
+        [
+            (5u, NativeTestData.BuildPayload(4, [0], "金曦之遗辉"), 0),
+        ]);
+
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/ExVersion.exh"] = singleColExh,
+            ["exd/ExVersion_0_tc.exd"] = primaryExVersionPage,
+        };
+        var fallbackFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/ExVersion.exh"] = singleColExh,
+            ["exd/ExVersion_0_chs.exd"] = fallbackExVersionPage,
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        using var fallbackSource = new NativeRawPageSource(p => fallbackFiles.GetValueOrDefault(p), "chs");
+        var primaryRaw = NativeSurfaceLookup.ReadRawActionSheets(primarySource);
+        var fallbackRaw = NativeSurfaceLookup.ReadRawActionSheets(fallbackSource);
+
+        Assert.NotNull(primaryRaw);
+        Assert.Contains("ExVersion", primaryRaw.Keys);
+
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            fallbackRaw,
+            englishExVersions:
+            [
+                (0u, "A Realm Reborn"),
+                (1u, "Heavensward"),
+                (5u, "Dawntrail"),
+            ]);
+
+        Assert.Equal(3, mapLookup.ExVersionCount);
+        Assert.True(mapLookup.TryResolveExVersionById(0u, out var arrCn));
+        Assert.Equal("重生之境", arrCn);
+        Assert.True(mapLookup.TryResolveExVersionByEnglish("Heavensward", out var hwCn));
+        Assert.Equal("蒼穹之禁城", hwCn);
+        Assert.True(mapLookup.TryResolveExVersionByEnglish("Dawntrail", out var dtCn));
+        Assert.Equal("金曦之遺輝", dtCn);
+
+        // Expansion headers resolve in Teleport (includeTooltipCategories: false) and preserve ShowEnglish behavior.
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: primaryRaw, FallbackRawSheets: fallbackRaw, MapLookup: mapLookup));
+
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("A Realm Reborn"),
+            surfaceLookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: false,
+            fitPlainText: null,
+            out _,
+            out var tabBytes,
+            out _));
+        Assert.Equal("重生之境", SeStringNodeText.DecodeSeStringPlainText(tabBytes.AsSpan(0, tabBytes.Length - 1)));
+
+        Assert.True(MapTextPolicy.TryTranslateSeString(
+            Encoding.UTF8.GetBytes("Dawntrail"),
+            surfaceLookup,
+            priorityOverrides: null,
+            includeTooltipCategories: false,
+            excludeStatusTooltips: false,
+            showEnglish: true,
+            fitPlainText: null,
+            out _,
+            out var dtBytes,
+            out _));
+        Assert.Equal("金曦之遺輝 (Dawntrail)", SeStringNodeText.DecodeSeStringPlainText(dtBytes.AsSpan(0, dtBytes.Length - 1)));
+    }
+
     private static NativeSurfaceLookup CreateSampleSurfaceLookup()
     {
         static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);

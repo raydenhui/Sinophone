@@ -14,9 +14,9 @@ namespace Sinophone.NativeUi;
 /// </summary>
 /// <remarks>
 /// Reads <c>PlaceName</c>, <c>Aetheryte</c>, <c>HousingAethernet</c>, <c>Weather</c>,
-/// <c>FishingSpot</c>, <c>GatheringPointName</c>, and <c>Town</c> dynamically from installed raw
-/// SqPack archives with zero hardcoded row IDs, supporting OpenCC conversion and
-/// primary-to-fallback variant filling automatically across future game patches.
+/// <c>FishingSpot</c>, <c>GatheringPointName</c>, <c>Town</c>, and <c>ExVersion</c> dynamically
+/// from installed raw SqPack archives with zero hardcoded row IDs, supporting OpenCC conversion
+/// and primary-to-fallback variant filling automatically across future game patches.
 /// </remarks>
 public sealed class MapLookup
 {
@@ -34,6 +34,8 @@ public sealed class MapLookup
         EmptyUintMap,
         EmptyUintMap,
         EmptyUintMap,
+        EmptyUintMap,
+        EmptyStringMap,
         EmptyStringMap,
         EmptyStringMap,
         EmptyStringMap,
@@ -49,11 +51,13 @@ public sealed class MapLookup
     private readonly IReadOnlyDictionary<uint, string> _fishingSpotById;
     private readonly IReadOnlyDictionary<uint, string> _gatheringPointById;
     private readonly IReadOnlyDictionary<uint, string> _townById;
+    private readonly IReadOnlyDictionary<uint, string> _exVersionById;
 
     private readonly IReadOnlyDictionary<string, string> _placeNameByEnglish;
     private readonly IReadOnlyDictionary<string, string> _weatherByEnglish;
     private readonly IReadOnlyDictionary<string, string> _weatherDescByEnglish;
     private readonly IReadOnlyDictionary<string, string> _gatheringPointByEnglish;
+    private readonly IReadOnlyDictionary<string, string> _exVersionByEnglish;
 
     private MapLookup(
         IReadOnlyDictionary<uint, string> placeNameById,
@@ -66,10 +70,12 @@ public sealed class MapLookup
         IReadOnlyDictionary<uint, string> fishingSpotById,
         IReadOnlyDictionary<uint, string> gatheringPointById,
         IReadOnlyDictionary<uint, string> townById,
+        IReadOnlyDictionary<uint, string> exVersionById,
         IReadOnlyDictionary<string, string> placeNameByEnglish,
         IReadOnlyDictionary<string, string> weatherByEnglish,
         IReadOnlyDictionary<string, string> weatherDescByEnglish,
-        IReadOnlyDictionary<string, string> gatheringPointByEnglish)
+        IReadOnlyDictionary<string, string> gatheringPointByEnglish,
+        IReadOnlyDictionary<string, string> exVersionByEnglish)
     {
         _placeNameById = placeNameById;
         _placeNameEnglishById = placeNameEnglishById;
@@ -81,10 +87,12 @@ public sealed class MapLookup
         _fishingSpotById = fishingSpotById;
         _gatheringPointById = gatheringPointById;
         _townById = townById;
+        _exVersionById = exVersionById;
         _placeNameByEnglish = placeNameByEnglish;
         _weatherByEnglish = weatherByEnglish;
         _weatherDescByEnglish = weatherDescByEnglish;
         _gatheringPointByEnglish = gatheringPointByEnglish;
+        _exVersionByEnglish = exVersionByEnglish;
     }
 
     internal static MapLookup FromPlaceNamesOnly(IReadOnlyDictionary<string, string> placeNameByText)
@@ -101,7 +109,9 @@ public sealed class MapLookup
                 EmptyUintMap,
                 EmptyUintMap,
                 EmptyUintMap,
+                EmptyUintMap,
                 placeNameByText,
+                EmptyStringMap,
                 EmptyStringMap,
                 EmptyStringMap,
                 EmptyStringMap);
@@ -113,6 +123,7 @@ public sealed class MapLookup
     public int FishingSpotCount => _fishingSpotById.Count;
     public int GatheringPointCount => _gatheringPointById.Count;
     public int TownCount => _townById.Count;
+    public int ExVersionCount => _exVersionById.Count;
 
     public IReadOnlyDictionary<string, string> PlaceNameByEnglish => _placeNameByEnglish;
 
@@ -289,6 +300,22 @@ public sealed class MapLookup
         return false;
     }
 
+    public bool TryResolveExVersionById(uint exVersionId, out string chineseName)
+    {
+        // Row 0 is "A Realm Reborn", so unlike PlaceName we never skip rowId == 0.
+        if (_exVersionById.TryGetValue(exVersionId, out var name))
+        {
+            chineseName = name;
+            return true;
+        }
+
+        chineseName = string.Empty;
+        return false;
+    }
+
+    public bool TryResolveExVersionByEnglish(string? englishName, out string chineseName)
+        => TryLookupWithSoftHyphenRetry(_exVersionByEnglish, englishName, out chineseName);
+
     public bool TryResolvePlaceNameByEnglish(string? englishText, out string chineseName)
         => TryLookupWithSoftHyphenRetry(_placeNameByEnglish, englishText, out chineseName);
 
@@ -353,6 +380,13 @@ public sealed class MapLookup
         if (_placeNameByEnglish.TryGetValue(key, out var placeCn))
         {
             chineseText = placeCn;
+            supportsBilingual = true;
+            return true;
+        }
+
+        if (_exVersionByEnglish.TryGetValue(key, out var exVersionCn))
+        {
+            chineseText = exVersionCn;
             supportsBilingual = true;
             return true;
         }
@@ -529,6 +563,18 @@ public sealed class MapLookup
             }
         }
 
+        var exVersions = new List<(uint Id, string Name)>();
+        var exVersionSheet = dataManager.GetExcelSheet<ExVersion>();
+        if (exVersionSheet is not null)
+        {
+            foreach (var row in exVersionSheet)
+            {
+                var name = row.Name.ExtractText();
+                if (!string.IsNullOrWhiteSpace(name))
+                    exVersions.Add((row.RowId, name));
+            }
+        }
+
         return Build(
             primaryVariant,
             conversion,
@@ -540,7 +586,8 @@ public sealed class MapLookup
             weathers,
             fishingSpots,
             gatheringPoints,
-            towns);
+            towns,
+            exVersions);
     }
 
     public static MapLookup Build(
@@ -554,7 +601,8 @@ public sealed class MapLookup
         IReadOnlyList<(uint Id, string Name, string Description)>? englishWeathers = null,
         IReadOnlyList<(uint Id, uint PlaceNameId, string Name)>? englishFishingSpots = null,
         IReadOnlyList<(uint Id, string Singular, string Plural)>? englishGatheringPoints = null,
-        IReadOnlyList<(uint Id, string Name)>? englishTowns = null)
+        IReadOnlyList<(uint Id, string Name)>? englishTowns = null,
+        IReadOnlyList<(uint Id, string Name)>? englishExVersions = null)
     {
         var fallbackConversion = primaryVariant == ChineseVariant.Traditional
             ? ChineseConversion.SimplifiedToTraditional
@@ -905,6 +953,42 @@ public sealed class MapLookup
             }
         }
 
+        // 8. ExVersion: EXH string slot 0 = Name (row 0 is "A Realm Reborn", so keep rowId == 0).
+        var exVersionById = new Dictionary<uint, string>();
+        var exVersionByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        void IndexRawExVersions(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
+        {
+            if (raw is null || !raw.TryGetValue("ExVersion", out var map))
+                return;
+
+            foreach (var rowId in map.Keys)
+            {
+                if (exVersionById.ContainsKey(rowId))
+                    continue;
+
+                var cn = ResolveCellText("ExVersion", rowId, 0);
+                if (cn is not null)
+                    exVersionById[rowId] = cn;
+            }
+        }
+
+        IndexRawExVersions(primaryRawSheets);
+        IndexRawExVersions(fallbackRawSheets);
+
+        if (englishExVersions is not null)
+        {
+            foreach (var (id, enName) in englishExVersions)
+            {
+                if (!exVersionById.TryGetValue(id, out var cn))
+                    continue;
+
+                var key = NormalizeKey(enName);
+                if (key.Length > 0)
+                    exVersionByEnglish.TryAdd(key, cn);
+            }
+        }
+
         return new MapLookup(
             placeNameById,
             placeNameEnglishById,
@@ -916,10 +1000,12 @@ public sealed class MapLookup
             fishingSpotById,
             gatheringPointById,
             townById,
+            exVersionById,
             placeNameByEnglish,
             weatherByEnglish,
             weatherDescByEnglish,
-            gatheringPointByEnglish);
+            gatheringPointByEnglish,
+            exVersionByEnglish);
     }
 
     internal static string NormalizeKey(string? text)

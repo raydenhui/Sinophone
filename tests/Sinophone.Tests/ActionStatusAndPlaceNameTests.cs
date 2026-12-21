@@ -1372,6 +1372,249 @@ public sealed unsafe class ActionStatusHandlerCoreTests : IDisposable
         Assert.Equal("對目標發動連續斬擊。", SeStringNodeText.ReadNodePlainText(descNode));
     }
 
+    [Fact]
+    public void TranslateCastBarCore_TranslatesSpellNameSkipsTimerRespectsShowEnglishAndAvoidsEllipsis()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Action"] = new()
+            {
+                [141] = [Encoding.UTF8.GetBytes("爆炎")],
+            },
+        };
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [(141, "Fire")],
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 260;
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        var spellNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Fire"), width: 160, height: 20, flags: TextFlags.Edge);
+        spellNode->AtkResNode.ParentNode = root;
+        spellNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        var timerNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("1.45"), width: 50, height: 20, flags: TextFlags.Edge);
+        timerNode->AtkResNode.ParentNode = root;
+        timerNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        root->ChildNode = (AtkResNode*)spellNode;
+        spellNode->AtkResNode.NextSiblingNode = (AtkResNode*)timerNode;
+
+        var swapper = CreateSwapper();
+        var count = ActionStatusHandler.TranslateCastBarCore(swapper, addon, lookup, showEnglish: true);
+
+        Assert.Equal(2, count);
+        Assert.Equal("爆炎 (Fire)", SeStringNodeText.ReadNodePlainText(spellNode));
+        Assert.Equal("1.45", SeStringNodeText.ReadNodePlainText(timerNode));
+        Assert.Equal(TextFlags.None, spellNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+
+        // RestoreAll returns original English.
+        swapper.RestoreAll();
+        Assert.Equal("Fire", SeStringNodeText.ReadNodePlainText(spellNode));
+    }
+
+    [Fact]
+    public void TranslateAozNotebookCore_AndPvpProfileCore_TranslateSpellNamesAndDescriptionsRespectingFlags()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Action"] = new()
+            {
+                [11385] = [Encoding.UTF8.GetBytes("水炮")],
+                [29050] = [Encoding.UTF8.GetBytes("標準化連擊")],
+            },
+            ["AozActionTransient"] = new()
+            {
+                [1] = [Encoding.UTF8.GetBytes("水炮"), Encoding.UTF8.GetBytes("對目標發動水屬性魔法攻擊。")],
+            },
+        };
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [(11385, "Water Cannon"), (29050, "Fast Blade")],
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(
+                AozActionToActionId: new Dictionary<uint, uint> { [1] = 11385 },
+                AozActionDescriptions: [(1, "Deals water damage with a potency of 200.")],
+                PrimaryRawSheets: rawSheets));
+
+        Assert.True(lookup.TryResolveActionDescriptionByEnglish(
+            "Deals water damage with a\rpotency of 200.",
+            out var descMatch));
+        Assert.Equal("對目標發動水屬性魔法攻擊。", descMatch);
+
+        // 1. AOZNotebook: translates spell name (respecting ShowEnglish) + description (when ActionDescriptions on).
+        var aozAddon = Alloc<AtkUnitBase>();
+        var aozRoot = Alloc<AtkResNode>();
+        aozRoot->Width = 420;
+        aozRoot->NodeFlags = NodeFlags.Visible;
+        aozAddon->RootNode = aozRoot;
+
+        var spellNameNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Water Cannon"), width: 220, height: 22);
+        spellNameNode->AtkResNode.ParentNode = aozRoot;
+        spellNameNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        var spellDescNode = AllocTextNode(
+            DrawNodeSwapper.ToNullTerminatedUtf8("Deals water damage with a potency of 200."),
+            width: 300,
+            height: 60,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        spellDescNode->AtkResNode.ParentNode = aozRoot;
+        spellDescNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        aozRoot->ChildNode = (AtkResNode*)spellNameNode;
+        spellNameNode->AtkResNode.NextSiblingNode = (AtkResNode*)spellDescNode;
+
+        var swapper = CreateSwapper();
+        ActionStatusHandler.TranslateAozNotebookCore(
+            swapper, aozAddon, lookup, translateNames: true, translateDescriptions: true, showEnglish: true);
+        Assert.Equal("水炮 (Water Cannon)", SeStringNodeText.ReadNodePlainText(spellNameNode));
+        Assert.Equal("對目標發動水屬性魔法攻擊。", SeStringNodeText.ReadNodePlainText(spellDescNode));
+        Assert.Equal(TextFlags.None, spellNameNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+
+        // ActionDescriptions OFF leaves description English while still translating spell name.
+        swapper.ClearAddon(ActionStatusHandler.AozNotebookAddon, aozAddon);
+        ActionStatusHandler.TranslateAozNotebookCore(
+            swapper, aozAddon, lookup, translateNames: true, translateDescriptions: false, showEnglish: false);
+        Assert.Equal("水炮", SeStringNodeText.ReadNodePlainText(spellNameNode));
+        Assert.Equal("Deals water damage with a potency of 200.", SeStringNodeText.ReadNodePlainText(spellDescNode));
+
+        // 2. PvPCharacter / PvpProfile translates PvP action labels and skips numeric nodes.
+        var pvpAddon = Alloc<AtkUnitBase>();
+        var pvpRoot = Alloc<AtkResNode>();
+        pvpRoot->Width = 360;
+        pvpRoot->NodeFlags = NodeFlags.Visible;
+        pvpAddon->RootNode = pvpRoot;
+
+        var pvpActionNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Fast Blade"), width: 180, height: 22);
+        pvpActionNode->AtkResNode.ParentNode = pvpRoot;
+        pvpActionNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        var pvpRankNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("50"), width: 40, height: 22);
+        pvpRankNode->AtkResNode.ParentNode = pvpRoot;
+        pvpRankNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        pvpRoot->ChildNode = (AtkResNode*)pvpActionNode;
+        pvpActionNode->AtkResNode.NextSiblingNode = (AtkResNode*)pvpRankNode;
+
+        ActionStatusHandler.TranslatePvpProfileCore(
+            swapper, ActionStatusHandler.PvpCharacterAddon, pvpAddon, lookup, showEnglish: false);
+        Assert.Equal("標準化連擊", SeStringNodeText.ReadNodePlainText(pvpActionNode));
+        Assert.Equal("50", SeStringNodeText.ReadNodePlainText(pvpRankNode));
+        Assert.Equal(TextFlags.None, pvpActionNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
+    }
+
+    [Fact]
+    public void HotbarCollectibleTooltips_ResolveCompanionMountOrnamentAndGateIndependently()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Companion"] = new()
+            {
+                [305] = [Encoding.UTF8.GetBytes("迷你巴哈姆特"), []],
+            },
+            ["CompanionTransient"] = new()
+            {
+                [305] = [Encoding.UTF8.GetBytes("召喚出寵物迷你巴哈姆特。"), [], Encoding.UTF8.GetBytes("龍王的化身")],
+            },
+            ["Mount"] = new()
+            {
+                [1] = [Encoding.UTF8.GetBytes("專用陸行鳥"), []],
+            },
+            ["MountTransient"] = new()
+            {
+                [1] = [Encoding.UTF8.GetBytes("召喚出坐騎專用陸行鳥。"), [], Encoding.UTF8.GetBytes("忠誠的夥伴")],
+            },
+            ["Ornament"] = new()
+            {
+                [7] = [Encoding.UTF8.GetBytes("紅蓮遮陽傘"), []],
+            },
+            ["OrnamentTransient"] = new()
+            {
+                [7] = [Encoding.UTF8.GetBytes("撐開紅蓮遮陽傘。")],
+            },
+        };
+
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        // Companion hotbar tooltip resolves name + CompanionTransient.Description.
+        Assert.True(lookup.TryResolveHoveredAction(
+            DetailKind.Companion, 305, 0, "Wind-up Bahamut", showEnglish: false, out var comp));
+        Assert.Equal("迷你巴哈姆特", comp.FormattedName);
+        Assert.NotNull(comp.EncodedDescriptionUtf8);
+        Assert.Equal("召喚出寵物迷你巴哈姆特。", SeStringNodeText.DecodeSeStringPlainText(comp.EncodedDescriptionUtf8.AsSpan(0, comp.EncodedDescriptionUtf8.Length - 1)));
+
+        // Mount hotbar tooltip resolves name + MountTransient.Description.
+        Assert.True(lookup.TryResolveHoveredAction(
+            DetailKind.Mount, 1, 0, "Company Chocobo", showEnglish: false, out var mount));
+        Assert.Equal("專用陸行鳥", mount.FormattedName);
+        Assert.NotNull(mount.EncodedDescriptionUtf8);
+        Assert.Equal("召喚出坐騎專用陸行鳥。", SeStringNodeText.DecodeSeStringPlainText(mount.EncodedDescriptionUtf8.AsSpan(0, mount.EncodedDescriptionUtf8.Length - 1)));
+
+        // Ornament hotbar tooltip resolves name + OrnamentTransient.Text.
+        Assert.True(lookup.TryResolveHoveredAction(
+            DetailKind.Ornament, 7, 0, "Crimson Parasol", showEnglish: false, out var ornament));
+        Assert.Equal("紅蓮遮陽傘", ornament.FormattedName);
+        Assert.NotNull(ornament.EncodedDescriptionUtf8);
+        Assert.Equal("撐開紅蓮遮陽傘。", SeStringNodeText.DecodeSeStringPlainText(ornament.EncodedDescriptionUtf8.AsSpan(0, ornament.EncodedDescriptionUtf8.Length - 1)));
+
+        // Gating matrix: Companion -> MinionsAndPets, Mount/Ornament -> CollectibleNames, independent of Actions.
+        Assert.False(ActionStatusHandler.TryGetActionDetailGating(
+            DetailKind.Companion, actionNameEnabled: true, actionDescriptionEnabled: true, actionShowEnglish: true,
+            minionsEnabled: false, collectibleNamesEnabled: true, out _, out _, out _));
+        Assert.True(ActionStatusHandler.TryGetActionDetailGating(
+            DetailKind.Companion, actionNameEnabled: false, actionDescriptionEnabled: false, actionShowEnglish: true,
+            minionsEnabled: true, collectibleNamesEnabled: false, out var cNames, out var cDesc, out var cEn));
+        Assert.True(cNames);
+        Assert.True(cDesc);
+        Assert.False(cEn);
+
+        Assert.False(ActionStatusHandler.TryGetActionDetailGating(
+            DetailKind.Mount, actionNameEnabled: true, actionDescriptionEnabled: true, actionShowEnglish: true,
+            minionsEnabled: true, collectibleNamesEnabled: false, out _, out _, out _));
+        Assert.True(ActionStatusHandler.TryGetActionDetailGating(
+            DetailKind.Ornament, actionNameEnabled: false, actionDescriptionEnabled: false, actionShowEnglish: true,
+            minionsEnabled: false, collectibleNamesEnabled: true, out var oNames, out var oDesc, out var oEn));
+        Assert.True(oNames);
+        Assert.True(oDesc);
+        Assert.False(oEn);
+    }
+
+    [Fact]
+    public void ReadRawActionSheets_PreloadsAllSevenNewStage2Sheets()
+    {
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100)], 1);
+        var page = NativeTestData.BuildExd([(1u, NativeTestData.BuildPayload(4, [0], "測試文字"), 0)]);
+        string[] expectedSheets =
+        [
+            "LogFilter",
+            "LogKind",
+            "InstanceContentTextData",
+            "MassivePcContentTextData",
+            "PublicContentTextData",
+            "WKSMissionText",
+            "ExVersion",
+        ];
+
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sheet in expectedSheets)
+        {
+            files[$"exd/{sheet}.exh"] = singleColExh;
+            files[$"exd/{sheet}_0_tc.exd"] = page;
+        }
+
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var raw = NativeSurfaceLookup.ReadRawActionSheets(source);
+
+        Assert.NotNull(raw);
+        foreach (var sheet in expectedSheets)
+            Assert.Contains(sheet, raw.Keys);
+    }
+
     private DrawNodeSwapper CreateSwapper()
         => new(new DrawNodeOperations(
             WriteRawNodeText,

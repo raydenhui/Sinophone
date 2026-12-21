@@ -627,7 +627,9 @@ public sealed record NativeSurfaceExtraSheets(
     CollectibleLookup? CollectibleLookup = null,
     MenuLookup? MenuLookup = null,
     ChatLogLookup? ChatLogLookup = null,
-    IReadOnlyList<(uint Id, string Name, string Description)>? StatusDetails = null);
+    IReadOnlyList<(uint Id, string Name, string Description)>? StatusDetails = null,
+    IReadOnlyList<(uint Id, string Description)>? AozActionDescriptions = null,
+    IReadOnlyList<(uint Id, string Description)>? ActionDescriptions = null);
 
 /// <summary>
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
@@ -641,6 +643,9 @@ public sealed class NativeSurfaceLookup
 
     private static readonly IReadOnlyDictionary<string, StatusCandidate[]> EmptyStatusCandidateMap =
         new Dictionary<string, StatusCandidate[]>(StringComparer.Ordinal);
+
+    private static readonly IReadOnlyDictionary<string, string> EmptyIgnoreCaseMap =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     internal readonly record struct DescSource(
         string? LuminaTemplate,
@@ -659,6 +664,7 @@ public sealed class NativeSurfaceLookup
     private readonly IReadOnlyDictionary<string, StatusCandidate[]> _statusCandidatesByChinese;
     private readonly IReadOnlyDictionary<uint, DescSource> _itemDescById;
     private readonly IReadOnlyDictionary<uint, DescSource> _eventItemDescById;
+    private readonly IReadOnlyDictionary<string, string> _actionDescByEnglish;
 
     public NativeSurfaceLookup(
         IReadOnlyDictionary<uint, string> actionById,
@@ -718,7 +724,8 @@ public sealed class NativeSurfaceLookup
         MenuLookup? menus = null,
         ChatLogLookup? chatLog = null,
         IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByEnglish = null,
-        IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByChinese = null)
+        IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByChinese = null,
+        IReadOnlyDictionary<string, string>? actionDescByEnglish = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -745,6 +752,7 @@ public sealed class NativeSurfaceLookup
         _statusCandidatesByChinese = statusCandidatesByChinese ?? EmptyStatusCandidateMap;
         _itemDescById = itemDescById ?? EmptyDescMap;
         _eventItemDescById = eventItemDescById ?? EmptyDescMap;
+        _actionDescByEnglish = actionDescByEnglish ?? EmptyIgnoreCaseMap;
         Quests = quests ?? QuestLookup.Empty;
         Duties = duties ?? DutyLookup.Empty;
         Maps = maps ?? MapLookup.FromPlaceNamesOnly(placeNameByText);
@@ -955,6 +963,15 @@ public sealed class NativeSurfaceLookup
                     TryGetFirstDesc(normalizedKind, actionId, baseActionId, out descSource);
                 }
                 break;
+            case DetailKind.Companion:
+                return TryResolveCollectibleHoveredAction(
+                    kind, actionId, baseActionId, englishName, showEnglish, out result);
+            case DetailKind.Mount:
+                return TryResolveCollectibleHoveredAction(
+                    kind, actionId, baseActionId, englishName, showEnglish, out result);
+            case DetailKind.Ornament:
+                return TryResolveCollectibleHoveredAction(
+                    kind, actionId, baseActionId, englishName, showEnglish, out result);
             default:
                 return false;
         }
@@ -981,6 +998,137 @@ public sealed class NativeSurfaceLookup
             FormatBilingual(chineseName, englishName, showEnglish),
             encodedDesc);
         return true;
+    }
+
+    private bool TryResolveCollectibleHoveredAction(
+        DetailKind kind,
+        uint actionId,
+        uint baseActionId,
+        string? englishName,
+        bool showEnglish,
+        out ActionTooltipResult result)
+    {
+        result = default;
+        string? chineseName = null;
+        string? chineseDesc = null;
+        uint matchedId = 0;
+
+        switch (kind)
+        {
+            case DetailKind.Companion:
+                if (actionId != 0 && Collectibles.TryResolveCompanionById(actionId, out var cCn1, out _))
+                {
+                    chineseName = cCn1;
+                    matchedId = actionId;
+                }
+                else if (baseActionId != 0 && baseActionId != actionId
+                         && Collectibles.TryResolveCompanionById(baseActionId, out var cCn2, out _))
+                {
+                    chineseName = cCn2;
+                    matchedId = baseActionId;
+                }
+                else if (!string.IsNullOrWhiteSpace(englishName)
+                         && Collectibles.TryResolveCompanionByEnglish(englishName, out var cCnByEn))
+                {
+                    chineseName = cCnByEn;
+                }
+
+                if (matchedId != 0 && Collectibles.TryResolveCompanionDetailById(matchedId, out var cDetail))
+                {
+                    chineseDesc = !string.IsNullOrWhiteSpace(cDetail.Description)
+                        ? cDetail.Description
+                        : cDetail.Tooltip;
+                }
+
+                break;
+
+            case DetailKind.Mount:
+                if (actionId != 0 && Collectibles.TryResolveMountById(actionId, out var mCn1, out _))
+                {
+                    chineseName = mCn1;
+                    matchedId = actionId;
+                }
+                else if (baseActionId != 0 && baseActionId != actionId
+                         && Collectibles.TryResolveMountById(baseActionId, out var mCn2, out _))
+                {
+                    chineseName = mCn2;
+                    matchedId = baseActionId;
+                }
+                else if (!string.IsNullOrWhiteSpace(englishName)
+                         && Collectibles.TryResolveMountByEnglish(englishName, out var mCnByEn))
+                {
+                    chineseName = mCnByEn;
+                }
+
+                if (matchedId != 0 && Collectibles.TryResolveMountDetailById(matchedId, out var mDetail))
+                {
+                    chineseDesc = !string.IsNullOrWhiteSpace(mDetail.Description)
+                        ? mDetail.Description
+                        : mDetail.Tooltip;
+                }
+
+                break;
+
+            case DetailKind.Ornament:
+                if (actionId != 0 && Collectibles.TryResolveOrnamentById(actionId, out var oCn1, out var oDesc1))
+                {
+                    chineseName = oCn1;
+                    chineseDesc = oDesc1;
+                }
+                else if (baseActionId != 0 && baseActionId != actionId
+                         && Collectibles.TryResolveOrnamentById(baseActionId, out var oCn2, out var oDesc2))
+                {
+                    chineseName = oCn2;
+                    chineseDesc = oDesc2;
+                }
+                else if (!string.IsNullOrWhiteSpace(englishName)
+                         && Collectibles.TryResolveOrnamentByEnglish(englishName, out var oCnByEn))
+                {
+                    chineseName = oCnByEn;
+                }
+
+                break;
+        }
+
+        if (string.IsNullOrEmpty(chineseName))
+            return false;
+
+        byte[]? encodedDesc = null;
+        if (!string.IsNullOrWhiteSpace(chineseDesc))
+        {
+            var trimmedDesc = chineseDesc.Trim();
+            var byteCount = Encoding.UTF8.GetByteCount(trimmedDesc);
+            encodedDesc = new byte[byteCount + 1];
+            Encoding.UTF8.GetBytes(trimmedDesc, encodedDesc);
+        }
+
+        result = new ActionTooltipResult(
+            FormatBilingual(chineseName, englishName, showEnglish),
+            encodedDesc);
+        return true;
+    }
+
+    public bool TryResolveActionDescriptionByEnglish(string? englishDescription, out string chineseDescription)
+    {
+        chineseDescription = string.Empty;
+        if (string.IsNullOrWhiteSpace(englishDescription) || _actionDescByEnglish.Count == 0)
+            return false;
+
+        var key = WrappedTextNormalizer.NormalizeKey(englishDescription);
+        if (key.Length > 0 && _actionDescByEnglish.TryGetValue(key, out var cn))
+        {
+            chineseDescription = cn;
+            return !string.Equals(cn, englishDescription, StringComparison.Ordinal);
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishDescription, key, out var softKey)
+            && _actionDescByEnglish.TryGetValue(softKey, out cn))
+        {
+            chineseDescription = cn;
+            return !string.Equals(cn, englishDescription, StringComparison.Ordinal);
+        }
+
+        return false;
     }
 
     public bool TryResolveActionName(string? englishText, bool showEnglish, out string formatted)
@@ -1567,6 +1715,13 @@ public sealed class NativeSurfaceLookup
             }
         }
 
+        var aozActionDescriptions = ReadSheetList<AozActionTransient>(
+            dataManager,
+            static r => r.Description.ExtractText());
+        var actionDescriptions = ReadSheetList<ActionTransient>(
+            dataManager,
+            static r => r.Description.ExtractText());
+
         var statusSheet = dataManager.GetExcelSheet<Status>();
         var englishStatuses = new List<(uint Id, string Name)>(statusSheet?.Count ?? 0);
         var englishStatusDetails = new List<(uint Id, string Name, string Description)>(statusSheet?.Count ?? 0);
@@ -1681,7 +1836,9 @@ public sealed class NativeSurfaceLookup
             CollectibleLookup: collectibleLookup,
             MenuLookup: menuLookup,
             ChatLogLookup: chatLogLookup,
-            StatusDetails: englishStatusDetails);
+            StatusDetails: englishStatusDetails,
+            AozActionDescriptions: aozActionDescriptions,
+            ActionDescriptions: actionDescriptions);
 
         return Build(
             primaryVariant,
@@ -1820,6 +1977,41 @@ public sealed class NativeSurfaceLookup
                     actionDescSources[actionId] = aozDesc;
             }
         }
+
+        // Index static (non-conditional) action descriptions by normalized English text so fixed
+        // spellbook panels like AOZNotebook can translate selected descriptions on PreDraw.
+        var actionDescByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        void IndexActionDescriptionsByEnglish(
+            IReadOnlyList<(uint Id, string Description)>? rows,
+            string sheetName,
+            int colIndex)
+        {
+            if (rows is null || rows.Count == 0)
+                return;
+
+            foreach (var (id, enDesc) in rows)
+            {
+                var key = WrappedTextNormalizer.NormalizeKey(enDesc);
+                if (key.Length == 0 || actionDescByEnglish.ContainsKey(key))
+                    continue;
+
+                if (!TryReadRawCellBytes(primaryRaw, fallbackRaw, sheetName, id, colIndex, fallbackConversion, conversion, out var converted))
+                    continue;
+
+                if (SeStringCompact.HasDynamicMacro(converted))
+                    continue;
+
+                var plain = ExtractPlainText(converted).Trim();
+                if (IsReservedOrEmpty(plain) || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(plain)))
+                    continue;
+
+                actionDescByEnglish.TryAdd(key, plain);
+            }
+        }
+
+        IndexActionDescriptionsByEnglish(extras?.AozActionDescriptions, "AozActionTransient", 1);
+        IndexActionDescriptionsByEnglish(extras?.ActionDescriptions, "ActionTransient", 0);
 
         var descSourcesByKind = new Dictionary<DetailKind, Dictionary<uint, DescSource>>
         {
@@ -2238,7 +2430,8 @@ public sealed class NativeSurfaceLookup
             menuLookup,
             chatLogLookup,
             statusCandidatesByEnglish,
-            statusCandidatesByChinese);
+            statusCandidatesByChinese,
+            actionDescByEnglish);
     }
 
     private bool TryGetFirstDesc(
@@ -2306,6 +2499,7 @@ public sealed class NativeSurfaceLookup
             "FishingSpot",
             "GatheringPointName",
             "Town",
+            "ExVersion",
             "GeneralAction",
             "BuddyAction",
             "PetAction",
@@ -2354,6 +2548,10 @@ public sealed class NativeSurfaceLookup
             "ContentUICategory",
             "ContentsNote",
             "DeepDungeon",
+            "InstanceContentTextData",
+            "MassivePcContentTextData",
+            "PublicContentTextData",
+            "WKSMissionText",
             "Companion",
             "CompanionTransient",
             "CompanionMove",
@@ -2376,6 +2574,8 @@ public sealed class NativeSurfaceLookup
             "BaseParam",
             "BeastTribe",
             "LogMessage",
+            "LogFilter",
+            "LogKind",
         ];
 
         var map = new Dictionary<string, Dictionary<uint, byte[][]>>(sheetNames.Length, StringComparer.Ordinal);
