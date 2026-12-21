@@ -60,8 +60,8 @@ public class ComponentPresetsTests
                 offCount++;
         }
 
-        Assert.Equal(23, inGameCount);
-        Assert.Equal(13, nativePageCount);
+        Assert.Equal(24, inGameCount);
+        Assert.Equal(12, nativePageCount);
         Assert.Equal(5, offCount);
         Assert.Equal(DisplayMode.InGameText, config.ItemDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.ShopSettings.Mode);
@@ -78,7 +78,7 @@ public class ComponentPresetsTests
         Assert.Equal(DisplayMode.Off, config.OtherMenuSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.CombatAndLinkedChatLogSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.SurfaceSettingsFor(TranslationSurface.Others).Mode);
-        Assert.Equal(DisplayMode.NativePage, config.CodexAndNotesSettings.Mode);
+        Assert.Equal(DisplayMode.InGameText, config.CodexAndNotesSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.ItemCategorySettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.ActionExtraSystemSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.MapExtraSettings.Mode);

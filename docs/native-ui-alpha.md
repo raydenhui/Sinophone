@@ -413,9 +413,9 @@ The **Components** section provides 4 quick presets (**Plugin-safe (Hybrid)**,
 categories (**Story & Dialogue**, **Names & World**, **UI & Systems**) with 10 expandable groups
 (**Quests & Journal**, **Names & Entities**, **Items & Shops**, **Actions**, **Statuses & Buffs**,
 **Map & Voyages**, **Menus & Guides**, **Duties & Contents**, **Chat Log**, and **Social & Lifestyle**) across the
-same 16 top-level rows. **Plugin-safe (Hybrid)** uses `InGameText` for all 23 compatible-native
-surfaces, enables `NativePage` for the 13 Tier-3 plugin-safe page-only components (`CodexAndNotes`,
-`OverworldActivities`, `ItemCategories`, `CraftingLogs`, `ActionExtraSystems`, `MapExtras`,
+same 16 top-level rows. **Plugin-safe (Hybrid)** uses `InGameText` for all 24 compatible-native
+surfaces, enables `NativePage` for the 12 Tier-3 plugin-safe page-only components (`OverworldActivities`,
+`ItemCategories`, `CraftingLogs`, `ActionExtraSystems`, `MapExtras`,
 `Guides`, `DutyExtraDetails`, `Achievements`, `Social`, `Housing`, `Portraits`, `GoldSaucer`), and keeps the 5
 Tier-1/2 sensitive page-only components (`OtherItemNames`, `Voyages`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`) off.
 **Story-focused (Plugin-safe)** (`StoryOnly`) uses `NativePage` for 6 story-critical components

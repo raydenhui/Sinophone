@@ -165,6 +165,18 @@ public class ComponentCoverageContractTests
             StringComparer.Ordinal);
         foreach (var sheet in CollectibleLookup.CollectibleSheetNames)
             Assert.Contains(sheet, collectibleSheets);
+
+        var codexAddons = new HashSet<string>(
+            SurfaceCoverageCatalog.For(TranslationSurface.CodexAndNotes).InGameTextAddons,
+            StringComparer.Ordinal);
+        foreach (var addon in CodexTextPolicy.SupportedAddons)
+            Assert.Contains(addon, codexAddons);
+
+        var codexSheets = new HashSet<string>(
+            SurfaceCoverageCatalog.For(TranslationSurface.CodexAndNotes).InGameTextSheets,
+            StringComparer.Ordinal);
+        foreach (var sheet in CodexLookup.CodexSheetNames)
+            Assert.Contains(sheet, codexSheets);
     }
 
     [Fact]
@@ -227,7 +239,7 @@ public class ComponentCoverageContractTests
         Assert.Empty(report.Errors);
         Assert.Equal(41, report.Surfaces.Count);
         Assert.Equal(38, report.TotalPageComponents);
-        Assert.Equal(23, report.TotalInGameTextSurfaces);
+        Assert.Equal(24, report.TotalInGameTextSurfaces);
         Assert.Equal(3, report.TotalOverlaySurfaces);
         Assert.Equal(3, report.TotalSupersededSurfaces);
     }

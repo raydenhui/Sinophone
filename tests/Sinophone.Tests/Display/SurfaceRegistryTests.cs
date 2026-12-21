@@ -228,7 +228,6 @@ public class SurfaceRegistryTests
         // Every Tier-3 page-only safe surface is marked IsCompatibilitySensitive = false.
         TranslationSurface[] expectedSafePageOnly =
         [
-            TranslationSurface.CodexAndNotes,
             TranslationSurface.OverworldActivities,
             TranslationSurface.ItemCategories,
             TranslationSurface.CraftingLogs,
@@ -260,6 +259,7 @@ public class SurfaceRegistryTests
         Assert.True(SurfaceRegistry.For(TranslationSurface.CollectibleNames).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.Menus).SupportsInGameText);
         Assert.True(SurfaceRegistry.For(TranslationSurface.ChatLog).SupportsInGameText);
+        Assert.True(SurfaceRegistry.For(TranslationSurface.CodexAndNotes).SupportsInGameText);
     }
 
     [Fact]

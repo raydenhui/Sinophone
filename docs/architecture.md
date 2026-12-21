@@ -428,7 +428,7 @@ pages instead of rebuilding every sheet from scratch.
 `TranslationSurface.Talk` mode `InGameText` writes into the Talk box; mode `Overlay` keeps the
 plugin window. `TranslationSurface.Subtitle`
 uses `NativePage`/`InGameText`/`Overlay` for `TalkSubtitle`. The first-run **Plugin-safe** preset
-uses `InGameText` for all 23 compatible-native surfaces, enables `NativePage` for the 13 Tier-3
+uses `InGameText` for all 24 compatible-native surfaces, enables `NativePage` for the 12 Tier-3
 plugin-safe page-only components, and leaves the 5 Tier-1/2 sensitive page-only components `Off`;
 **Story-focused** (`StoryOnly`) uses `NativePage` for 6 story-critical components (`Talk`,
 `Subtitle`, `ChatBubbles`, `BattleTalk`, `CodexAndNotes`, `OverworldActivities`) and `InGameText`

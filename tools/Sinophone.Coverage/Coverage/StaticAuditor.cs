@@ -783,6 +783,24 @@ internal static class StaticAuditor
             if (!collectibleSheets.Contains(sheet))
                 errors.Add($"CollectibleLookup.CollectibleSheetNames contains '{sheet}' missing from MinionsAndPets/CollectibleNames InGameTextSheets.");
         }
+
+        var codexAddons = new HashSet<string>(
+            SurfaceCoverageCatalog.For(TranslationSurface.CodexAndNotes).InGameTextAddons,
+            StringComparer.Ordinal);
+        foreach (var addon in CodexTextPolicy.SupportedAddons)
+        {
+            if (!codexAddons.Contains(addon))
+                errors.Add($"CodexTextPolicy.SupportedAddons contains '{addon}' missing from SurfaceCoverageCatalog(CodexAndNotes).InGameTextAddons.");
+        }
+
+        var codexSheets = new HashSet<string>(
+            SurfaceCoverageCatalog.For(TranslationSurface.CodexAndNotes).InGameTextSheets,
+            StringComparer.Ordinal);
+        foreach (var sheet in CodexLookup.CodexSheetNames)
+        {
+            if (!codexSheets.Contains(sheet))
+                errors.Add($"CodexLookup.CodexSheetNames contains '{sheet}' missing from SurfaceCoverageCatalog(CodexAndNotes).InGameTextSheets.");
+        }
     }
 
     private static void ValidateRawSheetSpecs(List<string> errors)
