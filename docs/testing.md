@@ -24,8 +24,11 @@ Every function that can be tested without the game gets a unit test. Priority or
 2. `TranslationStore` lookup: exact match, missing key, empty key, fallback ordering.
 3. `Configuration` defaults and `ConfigWindow` reset behavior.
 
-Use xUnit. Put tests in `tests/Sinophone.Tests`. Name tests
-`Method_Behaviour_WhenCondition`.
+Use xUnit. Put unit tests in `tests/Sinophone.Tests/` under the matching domain subfolder
+(`Data/`, `Display/`, `Handlers/`, `NativeUi/`, `Native/`, `Fonts/`, `Diagnostics/`, `UI/`,
+`Localization/`, `Logging/`, `Plugin/`, `Coverage/`), with shared test builders and fakes in
+`TestHelpers/`. Keep `namespace Sinophone.Tests;` flat across subfolders so `dotnet test --filter`
+names stay short and stable. Name tests `Method_Behaviour_WhenCondition`.
 
 Test projects use `Dalamud.NET.Sdk` only to resolve `DalamudLibPath`, and
 `tests/Directory.Build.targets` flips the Dalamud references to `Private="true"` so they are
