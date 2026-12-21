@@ -256,6 +256,96 @@ public sealed unsafe class SelectionDialogHandlerTests : IDisposable
         Assert.Contains((nint)compRootText, nodes);
     }
 
+    [Fact]
+    public void CreateApplyAndRestore_ClearsWordWrapWhenRestoringAlreadyWrappedOriginalText()
+    {
+        const string wrappedOriginal =
+            "Using a glamour prism on the selected item and \rplacing it into the glamour dresser.";
+        const TextFlags initialFlags = TextFlags.MultiLine | TextFlags.WordWrap;
+
+        var addon = Alloc<AtkUnitBase>();
+        var promptNode = AllocTextNode(
+            wrappedOriginal,
+            width: 460,
+            height: 150,
+            flags: initialFlags);
+
+        var setTextCalls = new List<(TextFlags Flags, string Text)>();
+        void SetTextRewrappingTightLines(AtkTextNode* node, byte[] utf8)
+        {
+            var raw = Encoding.UTF8.GetString(utf8, 0, Math.Max(0, utf8.Length - 1));
+            setTextCalls.Add((node->TextFlags, raw));
+
+            var normalized = raw.Replace('\n', '\r');
+            if ((node->TextFlags & TextFlags.WordWrap) != 0)
+            {
+                // Reproduce FFXIV inserting an extra \r before an existing \r when a line
+                // exceeds width / 10 (line 1 is 47 chars > 460 / 10 = 46).
+                var maxPerLine = Math.Max(1, node->Width / 10);
+                var sb = new StringBuilder(normalized.Length + 4);
+                var lineLen = 0;
+                foreach (var ch in normalized)
+                {
+                    if (lineLen >= maxPerLine)
+                    {
+                        sb.Append('\r');
+                        lineLen = 0;
+                    }
+
+                    sb.Append(ch);
+                    lineLen = ch == '\r' ? 0 : lineLen + 1;
+                }
+
+                normalized = sb.ToString();
+            }
+
+            WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(normalized));
+        }
+
+        static void ResizeNode(AtkTextNode* node)
+        {
+            node->Width = 420;
+            node->Height = 140;
+        }
+
+        var translation = SelectionDialogHandler.CreateTranslationCore(
+            promptNode,
+            SelectionNodeRole.Prompt,
+            promptNode->NodeText.AsSpan(),
+            "確定要使用幻象稜晶\n將所選道具化為幻影保存進投影臺嗎？",
+            SetTextRewrappingTightLines,
+            ResizeNode);
+
+        Assert.NotNull(translation);
+        Assert.Equal(wrappedOriginal, ReadNodeText(promptNode));
+        Assert.DoesNotContain("\r\r", ReadNodeText(promptNode), StringComparison.Ordinal);
+        Assert.Equal(initialFlags, promptNode->TextFlags);
+        Assert.Equal((ushort)460, promptNode->Width);
+        Assert.Equal((ushort)150, promptNode->Height);
+        Assert.Equal(TextFlags.MultiLine, setTextCalls[^1].Flags);
+
+        var state = new SelectionDialogHandler.DialogState((nint)addon);
+        state.Translations[(nint)promptNode] = translation;
+        state.Observed[(nint)promptNode] = new SelectionDialogHandler.NodeFingerprint(
+            SelectionLayoutPolicy.HashBytes(translation.OriginalBytes),
+            translation.OriginalBytes.Length);
+
+        for (var frame = 0; frame < 5; frame++)
+        {
+            Assert.False(SelectionDialogHandler.HasObservedNodeChanged("SelectYesno", addon, state));
+            Assert.False(SelectionDialogHandler.ApplyStateEntriesCore(state, SetTextRewrappingTightLines));
+            Assert.True(promptNode->NodeText.AsSpan().SequenceEqual(translation.AppliedBytes));
+
+            Assert.True(SelectionDialogHandler.RestoreStateForLiveAddonCore(state, addon, SetTextRewrappingTightLines));
+            Assert.Equal(wrappedOriginal, ReadNodeText(promptNode));
+            Assert.DoesNotContain("\r\r", ReadNodeText(promptNode), StringComparison.Ordinal);
+            Assert.Equal(initialFlags, promptNode->TextFlags);
+            Assert.Equal((ushort)460, promptNode->Width);
+            Assert.Equal((ushort)150, promptNode->Height);
+            Assert.Equal(TextFlags.MultiLine, setTextCalls[^1].Flags);
+        }
+    }
+
     private AtkTextNode* AllocTextNode(
         string initialText,
         ushort width,

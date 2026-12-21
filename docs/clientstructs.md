@@ -233,8 +233,12 @@ Addon names: `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIcon
   button and list-item minimum width/height so centered labels stay aligned.
 - `PreDraw` runs `SyncBeforeDraw` (comparing addon address, store, and per-node FNV-1a byte hashes)
   so late option population and list scrolling re-translate immediately with zero steady-state
-  string allocations, then swaps Chinese in and restores English on `PostDraw`. Clear on
-  `PreFinalize`, not on the earlier hide/close, because nodes are reused.
+  string allocations, then swaps Chinese in and restores English on `PostDraw`. Restoring already-wrapped
+  `OriginalUtf8` into a `WordWrap`/`Ellipsis` `AtkTextNode` must temporarily clear
+  `TextFlags.WordWrap | TextFlags.Ellipsis` during `SetText` and restore the original flags right
+  after (`DrawNodeSwapper.RestoreOriginalTextWithoutRewrap`) so FFXIV does not re-wrap tight lines
+  and insert extra `\r` breaks on each restore. Clear on `PreFinalize`, not on the earlier
+  hide/close, because nodes are reused.
 
 ### 4.6 Quest & Journal family (`QuestHandler`)
 
