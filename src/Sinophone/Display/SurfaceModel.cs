@@ -22,6 +22,7 @@ public enum SurfaceGroup
     Map,
     Menus,
     Duties,
+    ChatLog,
     Social,
 }
 
@@ -61,6 +62,14 @@ public enum TranslationSurface
     Housing,
     Portraits,
     GoldSaucer,
+    CodexAndNotes,
+    OtherItemNames,
+    ItemCategories,
+    ActionExtraSystems,
+    MapExtras,
+    OtherMenus,
+    DutyExtraDetails,
+    CombatAndLinkedChatLog,
 }
 
 /// <summary>How one surface gets its text.</summary>
@@ -114,7 +123,8 @@ public sealed record SurfaceDescriptor(
     bool IsCompatibilitySensitive,
     bool SupportsShowEnglish,
     SurfaceGroup Group = SurfaceGroup.None,
-    bool SupportsBilingualPage = false)
+    bool SupportsBilingualPage = false,
+    TranslationSurface? SupersededByPageSurface = null)
 {
     /// <summary>The display modes the settings window offers for this surface, in canonical order.</summary>
     public IReadOnlyList<DisplayMode> AvailableModes()

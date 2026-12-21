@@ -58,7 +58,7 @@ internal static class MenuChromeTextPolicy
 
     public static bool IsMenusInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.Menus)
+           && !NativeUiPolicy.Claims(configuration, NativeComponent.OtherMenus)
            && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Menus) == DisplayMode.InGameText;
 
     public static bool IsCollectibleNamesInGameText(Configuration configuration)

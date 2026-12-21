@@ -1,3 +1,4 @@
+using Dalamud.Utility;
 using Sinophone.Display;
 
 namespace Sinophone.UI;
@@ -47,6 +48,7 @@ public sealed partial class ConfigWindow
         }
 
         if (itemMode == DisplayMode.Overlay
+            && !ComponentPresets.IsSupersededInUi(_configuration, TranslationSurface.Items)
             && ImGui.CollapsingHeader($"{text.TabItemName}###itemOverlayOptions"))
         {
             DrawItemNameOverlayAppearance();
@@ -111,6 +113,13 @@ public sealed partial class ConfigWindow
         var text = Text;
         const float modeColumnWidth = 250f;
         const float showEnglishColumnWidth = 90f;
+
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled(text.ComponentCoverageGuideHint);
+        ImGui.SameLine();
+        if (ImGui.SmallButton($"{text.OpenComponentCoverageGuide}###componentsCoverageLink"))
+            Util.OpenLink(ComponentCoverageUrl);
+        ImGui.Spacing();
 
         if (!ImGui.BeginTable("###componentsTable", 3,
                 ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
@@ -273,8 +282,10 @@ public sealed partial class ConfigWindow
             ImGui.BeginTooltip();
             foreach (var child in children)
             {
-                var childMode = EffectiveUiMode(child.Surface);
-                ImGui.TextUnformatted($"{SurfaceLabel(child.Surface)}: {ModeLabel(childMode)}");
+                var childLabel = ComponentPresets.IsSupersededInUi(_configuration, child.Surface)
+                    ? Text.ModeCoveredByFullNative
+                    : ModeLabel(EffectiveUiMode(child.Surface));
+                ImGui.TextUnformatted($"{SurfaceLabel(child.Surface)}: {childLabel}");
             }
 
             ImGui.EndTooltip();
@@ -320,6 +331,8 @@ public sealed partial class ConfigWindow
         var surface = descriptor.Surface;
         var preference = _configuration.SurfaceSettingsFor(surface);
         var overriddenByAllSheets = _configuration.PageAllSheets && descriptor.SupportsPage;
+        var supersededByPage = ComponentPresets.IsSupersededInUi(_configuration, surface);
+        var modeDisabled = overriddenByAllSheets || supersededByPage;
 
         ImGui.TableNextRow();
         if (isChild)
@@ -347,8 +360,12 @@ public sealed partial class ConfigWindow
 
         ImGui.TableNextColumn();
         ImGui.SetNextItemWidth(-1f);
-        ImGui.BeginDisabled(overriddenByAllSheets);
-        DrawSurfaceMode(descriptor, group, overriddenByAllSheets ? DisplayMode.NativePage : null);
+        ImGui.BeginDisabled(modeDisabled);
+        DrawSurfaceMode(
+            descriptor,
+            group,
+            overriddenByAllSheets ? DisplayMode.NativePage : null,
+            supersededByPage ? Text.ModeCoveredByFullNative : null);
         ImGui.EndDisabled();
 
         ImGui.TableNextColumn();
@@ -490,7 +507,7 @@ public sealed partial class ConfigWindow
 
         foreach (var child in children)
         {
-            if (!child.SupportsPage)
+            if (!child.SupportsPage && child.SupersededByPageSurface is null)
                 return false;
         }
 
@@ -531,6 +548,7 @@ public sealed partial class ConfigWindow
             SurfaceGroup.Map => Text.GroupMap,
             SurfaceGroup.Menus => Text.GroupMenus,
             SurfaceGroup.Duties => Text.GroupDuties,
+            SurfaceGroup.ChatLog => Text.GroupChatLog,
             SurfaceGroup.Social => Text.GroupSocial,
             _ => group.ToString(),
         };
@@ -545,27 +563,35 @@ public sealed partial class ConfigWindow
             TranslationSurface.Selection => Text.TabSelection,
             TranslationSurface.Quests => Text.SurfaceQuestNames,
             TranslationSurface.QuestDetails => Text.SurfaceQuestDetails,
+            TranslationSurface.CodexAndNotes => Text.SurfaceCodexAndNotes,
             TranslationSurface.OverworldActivities => Text.SurfaceOverworldActivities,
             TranslationSurface.Nameplates => Text.SurfaceNameplates,
             TranslationSurface.Interactables => Text.SurfaceInteractables,
             TranslationSurface.MinionsAndPets => Text.SurfaceMinionsAndPets,
             TranslationSurface.CollectibleNames => Text.SurfaceCollectibleNames,
             TranslationSurface.Items => Text.SurfaceItemNames,
+            TranslationSurface.OtherItemNames => Text.SurfaceOtherItemNames,
             TranslationSurface.ItemDescriptions => Text.SurfaceItemDescriptions,
+            TranslationSurface.ItemCategories => Text.SurfaceItemCategories,
             TranslationSurface.Shops => Text.SurfaceShops,
             TranslationSurface.CraftingLogs => Text.SurfaceCraftingLogs,
             TranslationSurface.Actions => Text.SurfaceActionNames,
             TranslationSurface.ActionDescriptions => Text.SurfaceActionDescriptions,
+            TranslationSurface.ActionExtraSystems => Text.SurfaceActionExtraSystems,
             TranslationSurface.StatusNames => Text.SurfaceStatusNames,
             TranslationSurface.StatusDescriptions => Text.SurfaceStatusDescriptions,
             TranslationSurface.Map => Text.NativeMap,
+            TranslationSurface.MapExtras => Text.SurfaceMapExtras,
             TranslationSurface.Voyages => Text.SurfaceVoyages,
             TranslationSurface.Menus => Text.NativeMenus,
+            TranslationSurface.OtherMenus => Text.SurfaceOtherMenus,
             TranslationSurface.Guides => Text.SurfaceGuides,
             TranslationSurface.Duties => Text.SurfaceDutyNames,
             TranslationSurface.DutyDescriptions => Text.SurfaceDutyDescriptions,
+            TranslationSurface.DutyExtraDetails => Text.SurfaceDutyExtraDetails,
             TranslationSurface.Achievements => Text.SurfaceAchievements,
             TranslationSurface.ChatLog => Text.SurfaceChatLog,
+            TranslationSurface.CombatAndLinkedChatLog => Text.SurfaceCombatAndLinkedChatLog,
             TranslationSurface.Social => Text.SurfaceSocial,
             TranslationSurface.Housing => Text.SurfaceHousing,
             TranslationSurface.Portraits => Text.SurfacePortraits,
@@ -577,13 +603,15 @@ public sealed partial class ConfigWindow
     private void DrawSurfaceMode(
         SurfaceDescriptor descriptor,
         SurfaceGroup group,
-        DisplayMode? forcedDisplay = null)
+        DisplayMode? forcedDisplay = null,
+        string? forcedLabel = null)
     {
         var surface = descriptor.Surface;
         var preference = _configuration.SurfaceSettingsFor(surface);
         var displayed = forcedDisplay ?? EffectiveUiMode(surface);
+        var previewLabel = forcedLabel ?? ModeLabel(displayed);
 
-        if (!ImGui.BeginCombo($"###{surface}Mode", ModeLabel(displayed)))
+        if (!ImGui.BeginCombo($"###{surface}Mode", previewLabel))
             return;
 
         foreach (var mode in descriptor.AvailableModes())

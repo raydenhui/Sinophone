@@ -293,21 +293,21 @@ public class NativePageServiceHelpersTests
         {
             Enabled = true,
             NativeUiEnabled = true,
-            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            OtherItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
             TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
         };
         var pageAllConfig = new Configuration
         {
             Enabled = true,
             PageAllSheets = true,
-            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            OtherItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
         };
 
         var plainTalk = new NativeSheetRule("DefaultTalk", [NativeComponent.Talk], false);
         Assert.Equal("z", NativePageService.ResolveRuleBucket(plainTalk, bilingualConfig));
         Assert.Equal("DefaultTalk:0", NativePageService.BuildRuleKeyPart(plainTalk, bilingualConfig));
 
-        var bilingualItem = new NativeSheetRule("Item", [NativeComponent.Items], true, BilingualStringSlots: [0, 3]);
+        var bilingualItem = new NativeSheetRule("Item", [NativeComponent.OtherItemNames], true, BilingualStringSlots: [0, 3]);
         Assert.Equal("b", NativePageService.ResolveRuleBucket(bilingualItem, bilingualConfig));
         Assert.Equal("Item:1", NativePageService.BuildRuleKeyPart(bilingualItem, bilingualConfig));
 
@@ -323,7 +323,7 @@ public class NativePageServiceHelpersTests
         // Slot-restricted bilingual rule intersects bilingual slots with allowed slots for its bucket.
         var slotItem = new NativeSheetRule(
             "CustomItem",
-            [NativeComponent.Items],
+            [NativeComponent.OtherItemNames],
             true,
             BilingualStringSlots: [0, 3],
             AllowedStringSlots: [3, 1, 3]);
@@ -416,21 +416,21 @@ public class NativePageServiceHelpersTests
         static NativeSheetRule EffectiveRule(Configuration cfg, string sheet)
             => Assert.Single(NativeUiPolicy.EnabledRules(cfg), r => string.Equals(r.Sheet, sheet, StringComparison.Ordinal));
 
-        // 1. Item: Items=Page (bilingual) only -> slots [0,1,3] (mask 0xb), bilingual slots [0,3] (mask 0x9).
-        var itemsOnlyBilingual = Only((TranslationSurface.Items, DisplayMode.NativePage, true));
+        // 1. Item: OtherItemNames=Page (bilingual) only -> slots [0,1,3] (mask 0xb), bilingual slots [0,3] (mask 0x9).
+        var itemsOnlyBilingual = Only((TranslationSurface.OtherItemNames, DisplayMode.NativePage, true));
         var itemRuleNamesOnlyBi = EffectiveRule(itemsOnlyBilingual, "Item");
         Assert.Equal("m_b_r3f_sb_b9", NativePageService.ResolveRuleBucket(itemRuleNamesOnlyBi, itemsOnlyBilingual));
         Assert.Equal("Item:1:sb", NativePageService.BuildRuleKeyPart(itemRuleNamesOnlyBi, itemsOnlyBilingual));
 
-        // 2. Item: Items=Page (Chinese) only -> slots [0,1,3] (mask 0xb), Chinese mode.
-        var itemsOnlyChinese = Only((TranslationSurface.Items, DisplayMode.NativePage, false));
+        // 2. Item: OtherItemNames=Page (Chinese) only -> slots [0,1,3] (mask 0xb), Chinese mode.
+        var itemsOnlyChinese = Only((TranslationSurface.OtherItemNames, DisplayMode.NativePage, false));
         var itemRuleNamesOnlyZh = EffectiveRule(itemsOnlyChinese, "Item");
         Assert.Equal("m_z_r3f_sb", NativePageService.ResolveRuleBucket(itemRuleNamesOnlyZh, itemsOnlyChinese));
         Assert.Equal("Item:0:sb", NativePageService.BuildRuleKeyPart(itemRuleNamesOnlyZh, itemsOnlyChinese));
 
-        // 3. Item: Items=Off (even with ShowEnglish=true) + ItemDescriptions=Page -> slot [2] (mask 0x4), Chinese mode!
+        // 3. Item: OtherItemNames=Off (even with ShowEnglish=true) + ItemDescriptions=Page -> slot [2] (mask 0x4), Chinese mode!
         var itemDescOnly = Only(
-            (TranslationSurface.Items, DisplayMode.Off, true),
+            (TranslationSurface.OtherItemNames, DisplayMode.Off, true),
             (TranslationSurface.ItemDescriptions, DisplayMode.NativePage, false));
         var itemRuleDescOnly = EffectiveRule(itemDescOnly, "Item");
         Assert.Equal(NativePageTextMode.Chinese, itemRuleDescOnly.Mode(itemDescOnly));
@@ -439,14 +439,14 @@ public class NativePageServiceHelpersTests
 
         // 4. Item: both owners enabled -> AllowedStringSlots cleared -> reuses canonical "b" / "z" buckets.
         var itemBothBi = Only(
-            (TranslationSurface.Items, DisplayMode.NativePage, true),
+            (TranslationSurface.OtherItemNames, DisplayMode.NativePage, true),
             (TranslationSurface.ItemDescriptions, DisplayMode.NativePage, false));
         var itemRuleBothBi = EffectiveRule(itemBothBi, "Item");
         Assert.Equal("b", NativePageService.ResolveRuleBucket(itemRuleBothBi, itemBothBi));
         Assert.Equal("Item:1", NativePageService.BuildRuleKeyPart(itemRuleBothBi, itemBothBi));
 
         var itemBothZh = Only(
-            (TranslationSurface.Items, DisplayMode.NativePage, false),
+            (TranslationSurface.OtherItemNames, DisplayMode.NativePage, false),
             (TranslationSurface.ItemDescriptions, DisplayMode.NativePage, false));
         var itemRuleBothZh = EffectiveRule(itemBothZh, "Item");
         Assert.Equal("z", NativePageService.ResolveRuleBucket(itemRuleBothZh, itemBothZh));
@@ -517,10 +517,10 @@ public class NativePageServiceHelpersTests
                 otherSheetsWritten: 0,
                 rules: rules ?? NativeUiPolicy.EnabledRules(cfg));
 
-        // 1. QuestDetails: ContentTodo (primary), ScenarioTreeTips, or complete+changed quest/ script.
+        // 1. QuestDetails: ContentTodo (primary), QuestCustomTodo, or complete+changed quest/ script.
         var questDetailsCfg = Only(TranslationSurface.QuestDetails);
         Assert.True(Served(questDetailsCfg, NativeComponent.QuestDetails, "ContentTodo"));
-        Assert.True(Served(questDetailsCfg, NativeComponent.QuestDetails, "ScenarioTreeTips"));
+        Assert.True(Served(questDetailsCfg, NativeComponent.QuestDetails, "QuestCustomTodo"));
         Assert.True(Served(questDetailsCfg, NativeComponent.QuestDetails, "quest/000/ClsAcn001_00001"));
         Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "ContentTodo", complete: false));
         Assert.False(Served(questDetailsCfg, NativeComponent.QuestDetails, "ContentTodo", changed: false));
@@ -541,13 +541,13 @@ public class NativePageServiceHelpersTests
         Assert.True(Served(itemDescCfg, NativeComponent.ItemDescriptions, "EventItemHelp"));
         Assert.True(Served(itemDescCfg, NativeComponent.ItemDescriptions, "Item"));
 
-        var itemsOnlyCfg = Only(TranslationSurface.Items);
+        var itemsOnlyCfg = Only(TranslationSurface.OtherItemNames);
         var itemsOnlyRules = NativeUiPolicy.EnabledRules(itemsOnlyCfg);
-        Assert.True(Served(itemsOnlyCfg, NativeComponent.Items, "Item", itemsOnlyRules));
+        Assert.True(Served(itemsOnlyCfg, NativeComponent.OtherItemNames, "Item", itemsOnlyRules));
         Assert.False(Served(itemsOnlyCfg, NativeComponent.ItemDescriptions, "Item", itemsOnlyRules));
 
-        // Even if ItemDescriptions is enabled in config, an Item rule restricted to Items slots [0,1,3] does not mark ItemDescriptions served.
-        var bothItemsCfg = Only(TranslationSurface.Items, TranslationSurface.ItemDescriptions);
+        // Even if ItemDescriptions is enabled in config, an Item rule restricted to OtherItemNames slots [0,1,3] does not mark ItemDescriptions served.
+        var bothItemsCfg = Only(TranslationSurface.OtherItemNames, TranslationSurface.ItemDescriptions);
         Assert.False(Served(bothItemsCfg, NativeComponent.ItemDescriptions, "Item", itemsOnlyRules));
         Assert.True(Served(bothItemsCfg, NativeComponent.ItemDescriptions, "Item", NativeUiPolicy.EnabledRules(bothItemsCfg)));
 
@@ -586,23 +586,31 @@ public class NativePageServiceHelpersTests
         Assert.False(Served(bothDutiesCfg, NativeComponent.DutyDescriptions, "ContentsNote", dutiesOnlyRules));
         Assert.True(Served(bothDutiesCfg, NativeComponent.DutyDescriptions, "ContentsNote", NativeUiPolicy.EnabledRules(bothDutiesCfg)));
 
-        // 6. All 11 Milestone-1 split components recognize primary and fallback sheets.
-        (NativeComponent Component, TranslationSurface Surface, string Primary, string? Fallback)[] v8Splits =
+        // 6. All v8 and v9 split components recognize primary and fallback sheets.
+        (NativeComponent Component, TranslationSurface Surface, string Primary, string? Fallback)[] splitComponents =
         [
+            (NativeComponent.CodexAndNotes, TranslationSurface.CodexAndNotes, "AkatsukiNoteString", "ScenarioTreeTips"),
             (NativeComponent.OverworldActivities, TranslationSurface.OverworldActivities, "Fate", "Leve"),
             (NativeComponent.Interactables, TranslationSurface.Interactables, "EObjName", null),
             (NativeComponent.MinionsAndPets, TranslationSurface.MinionsAndPets, "Companion", "Pet"),
+            (NativeComponent.OtherItemNames, TranslationSurface.OtherItemNames, "Item", "EventItem"),
+            (NativeComponent.ItemCategories, TranslationSurface.ItemCategories, "ItemUICategory", "Stain"),
             (NativeComponent.Shops, TranslationSurface.Shops, "GilShop", "SpecialShop"),
             (NativeComponent.CraftingLogs, TranslationSurface.CraftingLogs, "RecipeSubCategory", "NotebookDivision"),
+            (NativeComponent.ActionExtraSystems, TranslationSurface.ActionExtraSystems, "BaseParam", "ClassJobCategory"),
+            (NativeComponent.MapExtras, TranslationSurface.MapExtras, "ChocoboTaxiStand", "FieldMarker"),
             (NativeComponent.Voyages, TranslationSurface.Voyages, "SubmarineMap", "AirshipExplorationPoint"),
+            (NativeComponent.OtherMenus, TranslationSurface.OtherMenus, "Addon", "MainCommand"),
             (NativeComponent.Guides, TranslationSurface.Guides, "HowTo", "Description"),
+            (NativeComponent.DutyExtraDetails, TranslationSurface.DutyExtraDetails, "WKSMissionText", "ContentGauge"),
             (NativeComponent.Achievements, TranslationSurface.Achievements, "Achievement", null),
+            (NativeComponent.CombatAndLinkedChatLog, TranslationSurface.CombatAndLinkedChatLog, "LogMessage", "LogFilter"),
             (NativeComponent.Housing, TranslationSurface.Housing, "HousingAppeal", "MJIText"),
             (NativeComponent.Portraits, TranslationSurface.Portraits, "BannerBg", "CharaCardBase"),
             (NativeComponent.GoldSaucer, TranslationSurface.GoldSaucer, "GoldSaucerTextData", "TripleTriadRule"),
         ];
 
-        foreach (var (component, surface, primary, fallback) in v8Splits)
+        foreach (var (component, surface, primary, fallback) in splitComponents)
         {
             var cfg = Only(surface);
             Assert.True(Served(cfg, component, primary));
@@ -790,8 +798,8 @@ public class NativePageServiceHelpersTests
             (NativeComponent.Actions, TranslationSurface.Actions, "Action"),
             (NativeComponent.ActionDescriptions, TranslationSurface.ActionDescriptions, "ActionTransient"),
             (NativeComponent.Map, TranslationSurface.Map, "PlaceName"),
-            (NativeComponent.Menus, TranslationSurface.Menus, "Addon"),
-            (NativeComponent.ChatLog, TranslationSurface.ChatLog, "LogMessage"),
+            (NativeComponent.OtherMenus, TranslationSurface.OtherMenus, "Addon"),
+            (NativeComponent.CombatAndLinkedChatLog, TranslationSurface.CombatAndLinkedChatLog, "LogMessage"),
             (NativeComponent.Social, TranslationSurface.Social, "Emote"),
         ];
 

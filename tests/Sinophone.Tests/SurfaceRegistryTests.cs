@@ -6,24 +6,70 @@ namespace Sinophone.Tests;
 public class SurfaceRegistryTests
 {
     [Fact]
-    public void All_ContainsEvery33TranslationSurfacesOnce()
+    public void All_ContainsEvery41TranslationSurfacesOnce()
     {
         var allEnumValues = Enum.GetValues<TranslationSurface>();
 
-        Assert.Equal(33, allEnumValues.Length);
-        Assert.Equal(33, SurfaceRegistry.All.Count);
-        Assert.Equal(33, SurfaceRegistry.All.Select(d => d.Surface).Distinct().Count());
+        Assert.Equal(41, allEnumValues.Length);
+        Assert.Equal(41, SurfaceRegistry.All.Count);
+        Assert.Equal(41, SurfaceRegistry.All.Select(d => d.Surface).Distinct().Count());
 
         foreach (var surface in allEnumValues)
         {
             var descriptor = SurfaceRegistry.For(surface);
             Assert.Equal(surface, descriptor.Surface);
-            Assert.NotNull(descriptor.PageComponent);
+            if (descriptor.SupportsPage)
+            {
+                Assert.NotNull(descriptor.PageComponent);
+                Assert.Null(descriptor.SupersededByPageSurface);
+            }
+            else
+            {
+                Assert.Null(descriptor.PageComponent);
+                Assert.NotNull(descriptor.SupersededByPageSurface);
+                var sibling = SurfaceRegistry.For(descriptor.SupersededByPageSurface.Value);
+                Assert.True(sibling.SupportsPage);
+                Assert.Equal(descriptor.Group, sibling.Group);
+            }
         }
     }
 
     [Fact]
-    public void Groups_GroupFor_GroupsInCategory_AndChildrenOf_CoverAll9GroupsInOrder()
+    public void SurfaceCoverageCatalog_CoversEverySurfaceInExactDisplayOrder()
+    {
+        Assert.Equal(
+            SurfaceRegistry.All.Select(static d => d.Surface),
+            SurfaceCoverageCatalog.All.Select(static e => e.Surface));
+
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            Assert.True(SurfaceCoverageCatalog.TryGet(descriptor.Surface, out var entry));
+            Assert.NotNull(entry);
+            Assert.Equal(entry, SurfaceCoverageCatalog.For(descriptor.Surface));
+            Assert.False(string.IsNullOrWhiteSpace(entry!.BriefDescription));
+            Assert.False(string.IsNullOrWhiteSpace(entry.InGameTextSummary));
+            Assert.False(string.IsNullOrWhiteSpace(entry.NativePageSummary));
+            Assert.False(string.IsNullOrWhiteSpace(entry.OverlaySummary));
+            Assert.False(string.IsNullOrWhiteSpace(entry.ShowEnglishOffBehavior));
+            Assert.False(string.IsNullOrWhiteSpace(entry.ShowEnglishOnBehavior));
+
+            if (descriptor.SupportsInGameText)
+            {
+                Assert.NotEmpty(entry.InGameTextHandlers);
+                Assert.NotEmpty(entry.InGameTextAddons);
+                Assert.NotEmpty(entry.InGameTextSheets);
+            }
+            else
+            {
+                Assert.Empty(entry.InGameTextHandlers);
+                Assert.Empty(entry.InGameTextAddons);
+                Assert.Empty(entry.InGameTextSheets);
+            }
+        }
+    }
+
+    [Fact]
+    public void Groups_GroupFor_GroupsInCategory_AndChildrenOf_CoverAll10GroupsInOrder()
     {
         SurfaceGroup[] expectedGroupOrder =
         [
@@ -35,6 +81,7 @@ public class SurfaceRegistryTests
             SurfaceGroup.Map,
             SurfaceGroup.Menus,
             SurfaceGroup.Duties,
+            SurfaceGroup.ChatLog,
             SurfaceGroup.Social,
         ];
 
@@ -48,19 +95,20 @@ public class SurfaceRegistryTests
             [SurfaceGroup.Names, SurfaceGroup.Items, SurfaceGroup.Actions, SurfaceGroup.Statuses, SurfaceGroup.Map],
             SurfaceRegistry.GroupsInCategory(SurfaceCategory.NamesWorld).Select(g => g.Group));
         Assert.Equal(
-            [SurfaceGroup.Menus, SurfaceGroup.Duties, SurfaceGroup.Social],
+            [SurfaceGroup.Menus, SurfaceGroup.Duties, SurfaceGroup.ChatLog, SurfaceGroup.Social],
             SurfaceRegistry.GroupsInCategory(SurfaceCategory.UiSystems).Select(g => g.Group));
 
         var expectedChildren = new Dictionary<SurfaceGroup, (SurfaceCategory Category, TranslationSurface[] Children)>
         {
-            [SurfaceGroup.Quests] = (SurfaceCategory.StoryDialogue, [TranslationSurface.Quests, TranslationSurface.QuestDetails, TranslationSurface.OverworldActivities]),
+            [SurfaceGroup.Quests] = (SurfaceCategory.StoryDialogue, [TranslationSurface.Quests, TranslationSurface.QuestDetails, TranslationSurface.CodexAndNotes, TranslationSurface.OverworldActivities]),
             [SurfaceGroup.Names] = (SurfaceCategory.NamesWorld, [TranslationSurface.Nameplates, TranslationSurface.Interactables, TranslationSurface.MinionsAndPets, TranslationSurface.CollectibleNames]),
-            [SurfaceGroup.Items] = (SurfaceCategory.NamesWorld, [TranslationSurface.Items, TranslationSurface.ItemDescriptions, TranslationSurface.Shops, TranslationSurface.CraftingLogs]),
-            [SurfaceGroup.Actions] = (SurfaceCategory.NamesWorld, [TranslationSurface.Actions, TranslationSurface.ActionDescriptions]),
+            [SurfaceGroup.Items] = (SurfaceCategory.NamesWorld, [TranslationSurface.Items, TranslationSurface.OtherItemNames, TranslationSurface.ItemDescriptions, TranslationSurface.ItemCategories, TranslationSurface.Shops, TranslationSurface.CraftingLogs]),
+            [SurfaceGroup.Actions] = (SurfaceCategory.NamesWorld, [TranslationSurface.Actions, TranslationSurface.ActionDescriptions, TranslationSurface.ActionExtraSystems]),
             [SurfaceGroup.Statuses] = (SurfaceCategory.NamesWorld, [TranslationSurface.StatusNames, TranslationSurface.StatusDescriptions]),
-            [SurfaceGroup.Map] = (SurfaceCategory.NamesWorld, [TranslationSurface.Map, TranslationSurface.Voyages]),
-            [SurfaceGroup.Menus] = (SurfaceCategory.UiSystems, [TranslationSurface.Menus, TranslationSurface.Guides]),
-            [SurfaceGroup.Duties] = (SurfaceCategory.UiSystems, [TranslationSurface.Duties, TranslationSurface.DutyDescriptions, TranslationSurface.Achievements]),
+            [SurfaceGroup.Map] = (SurfaceCategory.NamesWorld, [TranslationSurface.Map, TranslationSurface.MapExtras, TranslationSurface.Voyages]),
+            [SurfaceGroup.Menus] = (SurfaceCategory.UiSystems, [TranslationSurface.Menus, TranslationSurface.OtherMenus, TranslationSurface.Guides]),
+            [SurfaceGroup.Duties] = (SurfaceCategory.UiSystems, [TranslationSurface.Duties, TranslationSurface.DutyDescriptions, TranslationSurface.DutyExtraDetails, TranslationSurface.Achievements]),
+            [SurfaceGroup.ChatLog] = (SurfaceCategory.UiSystems, [TranslationSurface.ChatLog, TranslationSurface.CombatAndLinkedChatLog]),
             [SurfaceGroup.Social] = (SurfaceCategory.UiSystems, [TranslationSurface.Social, TranslationSurface.Housing, TranslationSurface.Portraits, TranslationSurface.GoldSaucer]),
         };
 
@@ -114,7 +162,7 @@ public class SurfaceRegistryTests
             [
                 new CategoryDisplayItem(SurfaceGroup.Menus, null),
                 new CategoryDisplayItem(SurfaceGroup.Duties, null),
-                new CategoryDisplayItem(SurfaceGroup.None, TranslationSurface.ChatLog),
+                new CategoryDisplayItem(SurfaceGroup.ChatLog, null),
                 new CategoryDisplayItem(SurfaceGroup.Social, null),
                 new CategoryDisplayItem(SurfaceGroup.None, TranslationSurface.Others),
             ],
@@ -151,7 +199,7 @@ public class SurfaceRegistryTests
             TranslationSurface.Quests,
             TranslationSurface.Nameplates,
             TranslationSurface.Interactables,
-            TranslationSurface.Items,
+            TranslationSurface.OtherItemNames,
             TranslationSurface.Actions,
             TranslationSurface.StatusNames,
             TranslationSurface.Map,
@@ -185,17 +233,21 @@ public class SurfaceRegistryTests
             TranslationSurface.BattleTalk,
             TranslationSurface.Selection,
             TranslationSurface.Quests,
+            TranslationSurface.QuestDetails,
             TranslationSurface.Nameplates,
             TranslationSurface.Interactables,
             TranslationSurface.MinionsAndPets,
             TranslationSurface.Items,
+            TranslationSurface.OtherItemNames,
             TranslationSurface.Shops,
             TranslationSurface.Actions,
             TranslationSurface.StatusNames,
             TranslationSurface.Map,
             TranslationSurface.Menus,
+            TranslationSurface.OtherMenus,
             TranslationSurface.Duties,
             TranslationSurface.ChatLog,
+            TranslationSurface.CombatAndLinkedChatLog,
             TranslationSurface.Others,
         ];
 
@@ -208,10 +260,15 @@ public class SurfaceRegistryTests
         // Every Tier-3 page-only safe surface is marked IsCompatibilitySensitive = false.
         TranslationSurface[] expectedSafePageOnly =
         [
+            TranslationSurface.CodexAndNotes,
             TranslationSurface.OverworldActivities,
+            TranslationSurface.ItemCategories,
             TranslationSurface.CraftingLogs,
+            TranslationSurface.ActionExtraSystems,
+            TranslationSurface.MapExtras,
             TranslationSurface.Voyages,
             TranslationSurface.Guides,
+            TranslationSurface.DutyExtraDetails,
             TranslationSurface.Achievements,
             TranslationSurface.Social,
             TranslationSurface.Housing,

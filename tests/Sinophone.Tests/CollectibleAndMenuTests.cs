@@ -456,15 +456,16 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         [
             NativeComponent.MinionsAndPets,
             NativeComponent.CollectibleNames,
-            NativeComponent.Menus,
+            NativeComponent.OtherMenus,
         ]);
         config.NativeUiEnabled = true;
         config.MinionAndPetSettings.Mode = DisplayMode.NativePage;
         config.CollectibleNameSettings.Mode = DisplayMode.NativePage;
-        config.MenuSettings.Mode = DisplayMode.NativePage;
+        config.MenuSettings.Mode = DisplayMode.InGameText;
+        config.OtherMenuSettings.Mode = DisplayMode.NativePage;
         Assert.True(NativeUiPolicy.Claims(config, NativeComponent.MinionsAndPets));
         Assert.True(NativeUiPolicy.Claims(config, NativeComponent.CollectibleNames));
-        Assert.True(NativeUiPolicy.Claims(config, NativeComponent.Menus));
+        Assert.True(NativeUiPolicy.Claims(config, NativeComponent.OtherMenus));
         Assert.False(CollectibleTextPolicy.IsMinionsAndPetsInGameText(config));
         Assert.False(CollectibleTextPolicy.IsCollectibleNamesInGameText(config));
         Assert.False(MenuChromeTextPolicy.IsMenusInGameText(config));
@@ -472,6 +473,7 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         config.MinionAndPetSettings.Mode = DisplayMode.InGameText;
         config.CollectibleNameSettings.Mode = DisplayMode.InGameText;
         config.MenuSettings.Mode = DisplayMode.InGameText;
+        config.OtherMenuSettings.Mode = DisplayMode.Off;
         config.PageAllSheets = true;
         Assert.False(CollectibleTextPolicy.IsMinionsAndPetsInGameText(config));
         Assert.False(CollectibleTextPolicy.IsCollectibleNamesInGameText(config));

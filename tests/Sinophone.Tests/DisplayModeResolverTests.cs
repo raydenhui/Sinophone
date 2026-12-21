@@ -63,9 +63,39 @@ public class DisplayModeResolverTests
     [Fact]
     public void PageOnlySurfaceWithoutTextOrOverlayFallsOff()
     {
-        var decision = Resolve(new Configuration(), TranslationSurface.Menus, pageServed: false);
+        var decision = Resolve(new Configuration(), TranslationSurface.OtherMenus, pageServed: false);
 
         Assert.Equal(DisplayMode.Off, decision.Mode);
+    }
+
+    [Fact]
+    public void SupersededByPageReturnsOffEvenWhenInGameTextOrOverlayIsSelected()
+    {
+        var config = new Configuration
+        {
+            MenuSettings = new SurfacePreference { Mode = DisplayMode.InGameText },
+            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.Overlay },
+        };
+
+        var menuDecision = DisplayModeResolver.Resolve(
+            config,
+            TranslationSurface.Menus,
+            pageServed: false,
+            fontAvailable: true,
+            automationPluginInstalled: false,
+            supersededByPage: true);
+        Assert.Equal(DisplayMode.Off, menuDecision.Mode);
+        Assert.Contains("superseded", menuDecision.Reason);
+
+        var itemDecision = DisplayModeResolver.Resolve(
+            config,
+            TranslationSurface.Items,
+            pageServed: false,
+            fontAvailable: true,
+            automationPluginInstalled: false,
+            supersededByPage: true);
+        Assert.Equal(DisplayMode.Off, itemDecision.Mode);
+        Assert.Contains("superseded", itemDecision.Reason);
     }
 
     [Fact]

@@ -50,8 +50,11 @@ public sealed class InterfaceStrings
     public required string ModeOff { get; init; }
     public required string ModeAuto { get; init; }
     public required string ModeNativePage { get; init; }
+    public required string ModeCoveredByFullNative { get; init; }
     public required string ModeMixed { get; init; }
     public required string ModeLegend { get; init; }
+    public required string ComponentCoverageGuideHint { get; init; }
+    public required string OpenComponentCoverageGuide { get; init; }
     public required string SectionPresets { get; init; }
     public required string PresetsHint { get; init; }
     public required string PresetFullChinese { get; init; }
@@ -73,30 +76,39 @@ public sealed class InterfaceStrings
     public required string GroupMap { get; init; }
     public required string GroupMenus { get; init; }
     public required string GroupDuties { get; init; }
+    public required string GroupChatLog { get; init; }
     public required string GroupSocial { get; init; }
     public required string SurfaceQuests { get; init; }
     public required string SurfaceQuestNames { get; init; }
     public required string SurfaceQuestDetails { get; init; }
+    public required string SurfaceCodexAndNotes { get; init; }
     public required string SurfaceOverworldActivities { get; init; }
     public required string SurfaceNameplates { get; init; }
     public required string SurfaceInteractables { get; init; }
     public required string SurfaceMinionsAndPets { get; init; }
     public required string SurfaceCollectibleNames { get; init; }
     public required string SurfaceItemNames { get; init; }
+    public required string SurfaceOtherItemNames { get; init; }
     public required string SurfaceItemDescriptions { get; init; }
+    public required string SurfaceItemCategories { get; init; }
     public required string SurfaceShops { get; init; }
     public required string SurfaceCraftingLogs { get; init; }
     public required string SurfaceActionNames { get; init; }
     public required string SurfaceActionDescriptions { get; init; }
+    public required string SurfaceActionExtraSystems { get; init; }
     public required string SurfaceStatusNames { get; init; }
     public required string SurfaceStatusDescriptions { get; init; }
+    public required string SurfaceMapExtras { get; init; }
     public required string SurfaceVoyages { get; init; }
+    public required string SurfaceOtherMenus { get; init; }
     public required string SurfaceGuides { get; init; }
     public required string SurfaceDuties { get; init; }
     public required string SurfaceDutyNames { get; init; }
     public required string SurfaceDutyDescriptions { get; init; }
+    public required string SurfaceDutyExtraDetails { get; init; }
     public required string SurfaceAchievements { get; init; }
     public required string SurfaceChatLog { get; init; }
+    public required string SurfaceCombatAndLinkedChatLog { get; init; }
     public required string SurfaceSocial { get; init; }
     public required string SurfaceHousing { get; init; }
     public required string SurfacePortraits { get; init; }

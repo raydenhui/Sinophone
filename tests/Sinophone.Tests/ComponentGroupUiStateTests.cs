@@ -20,6 +20,7 @@ public class ComponentGroupUiStateTests
         // Uniform NativePage: Actions
         config.ActionSettings.Mode = DisplayMode.NativePage;
         config.ActionDescriptionSettings.Mode = DisplayMode.NativePage;
+        config.ActionExtraSystemSettings.Mode = DisplayMode.NativePage;
         // Uniform InGameText: Statuses
         config.StatusNameSettings.Mode = DisplayMode.InGameText;
         config.StatusDescriptionSettings.Mode = DisplayMode.InGameText;
@@ -163,10 +164,8 @@ public class ComponentGroupUiStateTests
         Assert.False(state.IsExpanded(SurfaceGroup.Statuses, config));
 
         // Apply Hybrid PluginSafe:
-        // - Quests (Quests/QuestDetails=InGameText, OverworldActivities=NativePage): Mixed -> must expand.
-        // - Items (Items/ItemDescriptions/Shops=InGameText, CraftingLogs=NativePage): Mixed -> must expand.
-        // - Map (Map=InGameText, Voyages=NativePage), Menus (Menus=InGameText, Guides=NativePage), Duties (Duties/DutyDescriptions=InGameText, Achievements=NativePage): Mixed -> must expand.
-        // - Names, Actions, Statuses: uniform InGameText -> must preserve prior state (Actions stays expanded; Names and Statuses stay collapsed).
+        // - Quests, Items, Actions, Map, Menus, Duties, ChatLog: Mixed -> must expand.
+        // - Names, Statuses: uniform InGameText -> stay collapsed.
         // - Social: uniform NativePage -> stays collapsed (was previously collapsed).
         ComponentPresets.Apply(config, ComponentPreset.PluginSafe);
         state.OnBulkChange(config);
@@ -178,6 +177,7 @@ public class ComponentGroupUiStateTests
         Assert.True(state.IsExpanded(SurfaceGroup.Map, config));
         Assert.True(state.IsExpanded(SurfaceGroup.Menus, config));
         Assert.True(state.IsExpanded(SurfaceGroup.Actions, config));
+        Assert.True(state.IsExpanded(SurfaceGroup.ChatLog, config));
         Assert.False(state.IsExpanded(SurfaceGroup.Statuses, config));
         Assert.False(state.IsExpanded(SurfaceGroup.Social, config));
 

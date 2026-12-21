@@ -271,18 +271,23 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         Assert.True(ChatLogTextPolicy.IsChatLogInGameText(config));
         Assert.True(Plugin.NeedsSurfaceLookup(config));
 
-        // When NativePage is serving and claims ChatLog (e.g. PageAllSheets or ChatLog=NativePage),
-        // ChatLogTextPolicy must yield immediately.
+        // When NativePage is serving and claims CombatAndLinkedChatLog (e.g. PageAllSheets or
+        // CombatAndLinkedChatLog=NativePage), ChatLogTextPolicy must yield immediately.
         NativeUiRuntime.Serving = true;
-        NativeUiRuntime.SetServed([NativeComponent.ChatLog]);
+        NativeUiRuntime.SetServed([NativeComponent.CombatAndLinkedChatLog]);
         config.NativeUiEnabled = true;
         config.PageAllSheets = true;
-        Assert.True(NativeUiPolicy.Claims(config, NativeComponent.ChatLog));
+        Assert.True(NativeUiPolicy.Claims(config, NativeComponent.CombatAndLinkedChatLog));
         Assert.False(ChatLogTextPolicy.IsChatLogInGameText(config));
 
         config.PageAllSheets = false;
+        config.CombatAndLinkedChatLogSettings.Mode = DisplayMode.NativePage;
+        Assert.True(NativeUiPolicy.Claims(config, NativeComponent.CombatAndLinkedChatLog));
+        Assert.False(ChatLogTextPolicy.IsChatLogInGameText(config));
+
+        config.CombatAndLinkedChatLogSettings.Mode = DisplayMode.Off;
         NativeUiRuntime.SetServed(null);
-        Assert.False(NativeUiPolicy.Claims(config, NativeComponent.ChatLog));
+        Assert.False(NativeUiPolicy.Claims(config, NativeComponent.CombatAndLinkedChatLog));
         Assert.True(ChatLogTextPolicy.IsChatLogInGameText(config));
     }
 
@@ -525,11 +530,11 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         Assert.Equal(6, setTextCalls);
         Assert.Equal("[12:00] 已進入安全區域。\r[12:02] 獲得了100金幣。", ReadNodeText(chatTextNode));
 
-        // NativePage claim (NativeUiRuntime.Serving = true + ChatLog = NativePage) restores original English bytes!
+        // NativePage claim (NativeUiRuntime.Serving = true + CombatAndLinkedChatLog = NativePage) restores original English bytes!
         NativeUiRuntime.Serving = true;
-        NativeUiRuntime.SetServed([NativeComponent.ChatLog]);
+        NativeUiRuntime.SetServed([NativeComponent.CombatAndLinkedChatLog]);
         config.NativeUiEnabled = true;
-        config.ChatLogSettings.Mode = DisplayMode.NativePage;
+        config.CombatAndLinkedChatLogSettings.Mode = DisplayMode.NativePage;
         Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
         Assert.Equal(7, setTextCalls);
         Assert.Equal(updatedEnglishWithSelection, ReadNodeText(chatTextNode));
@@ -539,6 +544,7 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         NativeUiRuntime.Serving = false;
         NativeUiRuntime.SetServed(null);
         config.NativeUiEnabled = false;
+        config.CombatAndLinkedChatLogSettings.Mode = DisplayMode.Off;
         config.ChatLogSettings.Mode = DisplayMode.InGameText;
         Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, chatLookup, WriteNode));
         Assert.Equal(8, setTextCalls);

@@ -84,8 +84,11 @@ public class ConfigurationTests
         Assert.True(config.NativeUiEnabled);
         Assert.Equal(StoryPagePolicy.All, config.StoryPages);
         Assert.True(config.PageSensitiveSheets);
-        foreach (var surface in Enum.GetValues<TranslationSurface>())
-            Assert.Equal(DisplayMode.NativePage, config.SurfaceSettingsFor(surface).Mode);
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            var expected = descriptor.SupportsPage ? DisplayMode.NativePage : DisplayMode.Off;
+            Assert.Equal(expected, config.SurfaceSettingsFor(descriptor.Surface).Mode);
+        }
     }
 
     [Fact]

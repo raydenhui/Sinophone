@@ -1077,11 +1077,18 @@ public sealed class NativePageService : IDisposable
 
         if (component == NativeComponent.QuestDetails)
         {
-            return IsSheetServedAndChanged("ScenarioTreeTips", servedSheets, completeSheets, changedSheets)
+            return IsSheetServedAndChanged("QuestCustomTodo", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("GimmickBill", servedSheets, completeSheets, changedSheets)
                    || servedSheets.Any(sheet =>
                        completeSheets.Contains(sheet)
                        && changedSheets.Contains(sheet)
                        && sheet.StartsWith("quest/", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (component == NativeComponent.CodexAndNotes)
+        {
+            return IsSheetServedAndChanged("ScenarioTreeTips", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("LoadingTips", servedSheets, completeSheets, changedSheets);
         }
 
         if (component == NativeComponent.OverworldActivities)
@@ -1099,10 +1106,21 @@ public sealed class NativePageService : IDisposable
             return IsSheetServedAndChanged("Title", servedSheets, completeSheets, changedSheets);
         }
 
+        if (component == NativeComponent.OtherItemNames)
+        {
+            return IsSheetServedAndChanged("EventItem", servedSheets, completeSheets, changedSheets);
+        }
+
         if (component == NativeComponent.ItemDescriptions)
         {
             return IsSheetServedAndChanged("Item", servedSheets, completeSheets, changedSheets)
                    && IsSheetRuleActiveForComponent("Item", NativeComponent.ItemDescriptions, configuration, rules);
+        }
+
+        if (component == NativeComponent.ItemCategories)
+        {
+            return IsSheetServedAndChanged("Stain", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("Orchestrion", servedSheets, completeSheets, changedSheets);
         }
 
         if (component == NativeComponent.Shops)
@@ -1117,10 +1135,28 @@ public sealed class NativePageService : IDisposable
                    || IsSheetServedAndChanged("SecretRecipeBook", servedSheets, completeSheets, changedSheets);
         }
 
+        if (component == NativeComponent.ActionExtraSystems)
+        {
+            return IsSheetServedAndChanged("ClassJobCategory", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("ActionCategory", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.MapExtras)
+        {
+            return IsSheetServedAndChanged("FieldMarker", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("Marker", servedSheets, completeSheets, changedSheets);
+        }
+
         if (component == NativeComponent.Voyages)
         {
             return IsSheetServedAndChanged("SubmarineExploration", servedSheets, completeSheets, changedSheets)
                    || IsSheetServedAndChanged("AirshipExplorationPoint", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.OtherMenus)
+        {
+            return IsSheetServedAndChanged("MainCommand", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("Lobby", servedSheets, completeSheets, changedSheets);
         }
 
         if (component == NativeComponent.Guides)
@@ -1133,6 +1169,17 @@ public sealed class NativePageService : IDisposable
         {
             return IsSheetServedAndChanged("ContentsNote", servedSheets, completeSheets, changedSheets)
                    && IsSheetRuleActiveForComponent("ContentsNote", NativeComponent.DutyDescriptions, configuration, rules);
+        }
+
+        if (component == NativeComponent.DutyExtraDetails)
+        {
+            return IsSheetServedAndChanged("ContentGauge", servedSheets, completeSheets, changedSheets)
+                   || IsSheetServedAndChanged("HWDAnnounce", servedSheets, completeSheets, changedSheets);
+        }
+
+        if (component == NativeComponent.CombatAndLinkedChatLog)
+        {
+            return IsSheetServedAndChanged("LogFilter", servedSheets, completeSheets, changedSheets);
         }
 
         if (component == NativeComponent.Housing)

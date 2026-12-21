@@ -29,7 +29,7 @@ internal static class ShopTextPolicy
 
     public static bool IsItemNameInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.Items)
+           && !NativeUiPolicy.Claims(configuration, NativeComponent.OtherItemNames)
            && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Items) == DisplayMode.InGameText;
 
     public static bool IsShopInGameText(Configuration configuration)

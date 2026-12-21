@@ -38,7 +38,7 @@ public class NativeUiPolicyTests
 
         var addonRule = NativeUiPolicy.RuleFor("Addon");
         Assert.NotNull(addonRule);
-        Assert.Equal([NativeComponent.Menus], addonRule.Components);
+        Assert.Equal([NativeComponent.OtherMenus], addonRule.Components);
     }
 
     [Fact]
@@ -65,7 +65,7 @@ public class NativeUiPolicyTests
             NativeComponent.Quests,
             NativeComponent.Names,
             NativeComponent.Interactables,
-            NativeComponent.Items,
+            NativeComponent.OtherItemNames,
             NativeComponent.Actions,
             NativeComponent.StatusNames,
             NativeComponent.Map,
@@ -80,12 +80,12 @@ public class NativeUiPolicyTests
             Enabled = true,
             NativeUiEnabled = true,
             NameplateSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
-            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            OtherItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
             TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
         };
 
         Assert.False(NativeUiPolicy.IsBilingual(configuration, NativeComponent.Talk));
-        Assert.True(NativeUiPolicy.IsBilingual(configuration, NativeComponent.Items));
+        Assert.True(NativeUiPolicy.IsBilingual(configuration, NativeComponent.OtherItemNames));
         Assert.Equal(NativePageTextMode.Bilingual, NativeUiPolicy.RuleFor("ENpcResident")!.Mode(configuration));
         Assert.Equal(NativePageTextMode.Chinese, NativeUiPolicy.RuleFor("DefaultTalk")!.Mode(configuration));
     }
@@ -171,13 +171,14 @@ public class NativeUiPolicyTests
         Assert.DoesNotContain(expanded, r => r.Sheet == "Snipe");
         Assert.DoesNotContain(expanded, r => r.Sheet == "Fate");
 
-        // Quests owns Quest/QuestChapter titles, not quest/ scripts or journal detail sheets.
+        // Quests owns Quest/CompleteJournal titles, not quest/ scripts or codex/journal detail sheets.
         config.QuestDetailSettings.Mode = DisplayMode.Off;
         config.QuestSettings.Mode = DisplayMode.NativePage;
         var questNamesExpanded = NativeUiPolicy.ExpandScripts(config, NativeUiPolicy.EnabledRules(config), sheetNames);
         Assert.DoesNotContain(questNamesExpanded, r => r.Sheet == "quest/000/ClsAcn001_00001");
         Assert.Contains(questNamesExpanded, r => r.Sheet == "Quest");
-        Assert.Contains(questNamesExpanded, r => r.Sheet == "QuestChapter");
+        Assert.Contains(questNamesExpanded, r => r.Sheet == "CompleteJournal");
+        Assert.DoesNotContain(questNamesExpanded, r => r.Sheet == "QuestChapter");
         Assert.DoesNotContain(questNamesExpanded, r => r.Sheet == "ContentTodo");
         Assert.DoesNotContain(questNamesExpanded, r => r.Sheet == "Snipe");
     }
@@ -261,7 +262,7 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void CustomScriptPagesFollowSelectionAndMenusWhenTalkIsOff()
+    public void CustomScriptPagesFollowSelectionAndOtherMenusWhenTalkIsOff()
     {
         var configuration = new Configuration
         {
@@ -269,13 +270,13 @@ public class NativeUiPolicyTests
             NativeUiEnabled = true,
             TalkSettings = new SurfacePreference { Mode = DisplayMode.Off },
             SelectionSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
-            MenuSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            OtherMenuSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
         };
 
         var rule = Assert.Single(NativeUiPolicy.ScriptRules(configuration, ["custom/000/Example_00001"]));
 
         Assert.Contains(NativeComponent.Selection, rule.Components);
-        Assert.Contains(NativeComponent.Menus, rule.Components);
+        Assert.Contains(NativeComponent.OtherMenus, rule.Components);
         Assert.DoesNotContain(NativeComponent.Talk, rule.Components);
     }
 
@@ -450,7 +451,7 @@ public class NativeUiPolicyTests
             ["guild_order"] = [NativeComponent.Talk, NativeComponent.Selection],
             ["content"] = [NativeComponent.Talk, NativeComponent.Selection],
             ["raid"] = [NativeComponent.Talk, NativeComponent.Selection],
-            ["custom"] = [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.Menus],
+            ["custom"] = [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.OtherMenus],
             ["shop"] = [NativeComponent.Selection, NativeComponent.Shops],
             ["transport"] = [NativeComponent.Talk, NativeComponent.Selection],
             ["warp"] = [NativeComponent.Talk, NativeComponent.Selection],
@@ -590,14 +591,10 @@ public class NativeUiPolicyTests
         var nonSlotGroup = multiOwnerRules
             .Where(static rule => rule.SlotGroups is null)
             .ToDictionary(static rule => rule.Sheet, static rule => rule.Components, StringComparer.Ordinal);
-        Assert.Equal(9, nonSlotGroup.Count);
+        Assert.Equal(5, nonSlotGroup.Count);
         Assert.Equal([NativeComponent.Talk, NativeComponent.Selection], nonSlotGroup["GoldSaucerTalk"]);
         Assert.Equal([NativeComponent.Talk, NativeComponent.Selection], nonSlotGroup["FateEvent"]);
         Assert.Equal([NativeComponent.BattleTalk, NativeComponent.ChatBubbles], nonSlotGroup["NpcYell"]);
-        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.DutyDescriptions], nonSlotGroup["InstanceContentTextData"]);
-        Assert.Equal([NativeComponent.BattleTalk, NativeComponent.DutyDescriptions], nonSlotGroup["MassivePcContentTextData"]);
-        Assert.Equal([NativeComponent.DutyDescriptions, NativeComponent.BattleTalk], nonSlotGroup["PublicContentTextData"]);
-        Assert.Equal([NativeComponent.Talk, NativeComponent.DutyDescriptions], nonSlotGroup["WKSText"]);
         Assert.Equal([NativeComponent.BattleTalk, NativeComponent.Talk], nonSlotGroup["ContentTalk"]);
         Assert.Equal([NativeComponent.Talk, NativeComponent.QuestDetails], nonSlotGroup["GimmickBill"]);
 
@@ -637,9 +634,9 @@ public class NativeUiPolicyTests
     [InlineData("Snipe", NativeComponent.OverworldActivities)]
     [InlineData("Fate", NativeComponent.OverworldActivities)]
     [InlineData("Leve", NativeComponent.OverworldActivities)]
-    [InlineData("EventSituationIconTooltip", NativeComponent.Map)]
+    [InlineData("EventSituationIconTooltip", NativeComponent.MapExtras)]
     [InlineData("HousingAethernet", NativeComponent.Map)]
-    [InlineData("FishParameter", NativeComponent.Map)]
+    [InlineData("FishParameter", NativeComponent.CraftingLogs)]
     [InlineData("SubmarineMap", NativeComponent.Voyages)]
     [InlineData("AirshipExplorationPoint", NativeComponent.Voyages)]
     [InlineData("AnimaWeapon5Param", NativeComponent.CraftingLogs)]
@@ -653,6 +650,9 @@ public class NativeUiPolicyTests
     [InlineData("InclusionShopCategory", NativeComponent.Shops)]
     [InlineData("KTGTypeWordTextData", NativeComponent.GoldSaucer)]
     [InlineData("RideShootingTextData", NativeComponent.GoldSaucer)]
+    [InlineData("EmjVoiceNpc", NativeComponent.GoldSaucer)]
+    [InlineData("MinionRules", NativeComponent.GoldSaucer)]
+    [InlineData("MinionStage", NativeComponent.GoldSaucer)]
     [InlineData("HousingAppeal", NativeComponent.Housing)]
     [InlineData("MJIText", NativeComponent.Housing)]
     [InlineData("BannerBg", NativeComponent.Portraits)]
@@ -663,10 +663,11 @@ public class NativeUiPolicyTests
     [InlineData("Companion", NativeComponent.MinionsAndPets)]
     [InlineData("Pet", NativeComponent.MinionsAndPets)]
     [InlineData("PetMirage", NativeComponent.MinionsAndPets)]
-    [InlineData("XBMPet", NativeComponent.MinionsAndPets)]
+    [InlineData("XBMPet", NativeComponent.GoldSaucer)]
     [InlineData("Mount", NativeComponent.CollectibleNames)]
-    [InlineData("Addon", NativeComponent.Menus)]
-    [InlineData("QuickChatTransient", NativeComponent.Menus)]
+    [InlineData("CharaMakeName", NativeComponent.OtherMenus)]
+    [InlineData("Addon", NativeComponent.OtherMenus)]
+    [InlineData("QuickChatTransient", NativeComponent.OtherMenus)]
     [InlineData("Description", NativeComponent.Guides)]
     [InlineData("ContentsTutorial", NativeComponent.Guides)]
     [InlineData("HowTo", NativeComponent.Guides)]
@@ -674,11 +675,22 @@ public class NativeUiPolicyTests
     [InlineData("MultipleHelp", NativeComponent.Guides)]
     [InlineData("Achievement", NativeComponent.Achievements)]
     [InlineData("WKSAchievement", NativeComponent.Achievements)]
-    [InlineData("PartyContentTextData", NativeComponent.DutyDescriptions)]
-    [InlineData("HWDDevLevelWebText", NativeComponent.DutyDescriptions)]
-    [InlineData("WKSMissionText", NativeComponent.DutyDescriptions)]
-    [InlineData("WKSEmergencyInfoText", NativeComponent.DutyDescriptions)]
-    [InlineData("CSBonusTextData", NativeComponent.DutyDescriptions)]
+    [InlineData("PartyContentTextData", NativeComponent.DutyExtraDetails)]
+    [InlineData("HWDDevLevelWebText", NativeComponent.DutyExtraDetails)]
+    [InlineData("WKSMissionText", NativeComponent.DutyExtraDetails)]
+    [InlineData("WKSEmergencyInfoText", NativeComponent.DutyExtraDetails)]
+    [InlineData("CSBonusTextData", NativeComponent.DutyExtraDetails)]
+    [InlineData("DawnMemberUIParam", NativeComponent.DutyExtraDetails)]
+    [InlineData("IKDRoute", NativeComponent.DutyExtraDetails)]
+    [InlineData("WKSPlanetSelect", NativeComponent.DutyExtraDetails)]
+    [InlineData("WKSText", NativeComponent.Talk)]
+    [InlineData("InstanceContentTextData", NativeComponent.BattleTalk)]
+    [InlineData("PublicContentTextData", NativeComponent.BattleTalk)]
+    [InlineData("AkatsukiNoteString", NativeComponent.CodexAndNotes)]
+    [InlineData("CompleteJournal", NativeComponent.Quests)]
+    [InlineData("Stain", NativeComponent.ItemCategories)]
+    [InlineData("BaseParam", NativeComponent.ActionExtraSystems)]
+    [InlineData("LogMessage", NativeComponent.CombatAndLinkedChatLog)]
     [InlineData("DeepDungeon", NativeComponent.Duties)]
     public void PromotedAndReassignedStaticSheetsHaveExpectedSingleOwner(string sheet, NativeComponent expectedOwner)
     {
@@ -761,10 +773,9 @@ public class NativeUiPolicyTests
 
         (string Sheet, TranslationSurface NameSurface, int[] NameSlots, TranslationSurface DescSurface, int[] DescSlots)[] cases =
         [
-            ("Item", TranslationSurface.Items, [0, 1, 3], TranslationSurface.ItemDescriptions, [2]),
+            ("Item", TranslationSurface.OtherItemNames, [0, 1, 3], TranslationSurface.ItemDescriptions, [2]),
             ("Status", TranslationSurface.StatusNames, [0], TranslationSurface.StatusDescriptions, [1]),
             ("CraftAction", TranslationSurface.Actions, [0], TranslationSurface.ActionDescriptions, [1]),
-            ("MKDSupportJob", TranslationSurface.Actions, [0, 1, 2], TranslationSurface.ActionDescriptions, [3]),
             ("ContentRoulette", TranslationSurface.Duties, [0, 1, 2, 4], TranslationSurface.DutyDescriptions, [3]),
             ("ContentsNote", TranslationSurface.Duties, [0], TranslationSurface.DutyDescriptions, [1]),
         ];
@@ -809,8 +820,8 @@ public class NativeUiPolicyTests
             var cfg = new Configuration { Enabled = true, NativeUiEnabled = true };
             foreach (var surface in Enum.GetValues<TranslationSurface>())
                 cfg.SurfaceSettingsFor(surface).Mode = DisplayMode.Off;
-            cfg.ItemNameSettings.Mode = itemsMode;
-            cfg.ItemNameSettings.ShowEnglish = itemsShowEnglish;
+            cfg.OtherItemNameSettings.Mode = itemsMode;
+            cfg.OtherItemNameSettings.ShowEnglish = itemsShowEnglish;
             cfg.ItemDescriptionSettings.Mode = itemDescMode;
             cfg.StatusNameSettings.Mode = statusNamesMode;
             cfg.StatusNameSettings.ShowEnglish = statusNamesShowEnglish;
@@ -818,14 +829,14 @@ public class NativeUiPolicyTests
             return cfg;
         }
 
-        // Items=Off (even with ShowEnglish=true) + ItemDescriptions=Page -> Chinese mode on Item.
+        // OtherItemNames=Off (even with ShowEnglish=true) + ItemDescriptions=Page -> Chinese mode on Item.
         var itemDescOnlyCfg = MakeConfig(DisplayMode.Off, itemsShowEnglish: true, DisplayMode.NativePage);
         var itemDescRule = Assert.Single(NativeUiPolicy.EnabledRules(itemDescOnlyCfg), r => r.Sheet == "Item");
         Assert.NotNull(itemDescRule.AllowedStringSlots);
         Assert.Equal([2], itemDescRule.AllowedStringSlots);
         Assert.Equal(NativePageTextMode.Chinese, itemDescRule.Mode(itemDescOnlyCfg));
 
-        // Items=Page (ShowEnglish=true) + ItemDescriptions=Off -> Bilingual mode on Item.
+        // OtherItemNames=Page (ShowEnglish=true) + ItemDescriptions=Off -> Bilingual mode on Item.
         var itemNamesOnlyCfg = MakeConfig(DisplayMode.NativePage, itemsShowEnglish: true, DisplayMode.Off);
         var itemNamesRule = Assert.Single(NativeUiPolicy.EnabledRules(itemNamesOnlyCfg), r => r.Sheet == "Item");
         Assert.NotNull(itemNamesRule.AllowedStringSlots);
@@ -853,7 +864,7 @@ public class NativeUiPolicyTests
         // Disjoint AllowedStringSlots vs BilingualStringSlots returns Chinese even when bilingual owner is enabled with ShowEnglish=true.
         var disjointRule = new NativeSheetRule(
             "SyntheticDisjoint",
-            [NativeComponent.Items],
+            [NativeComponent.OtherItemNames],
             Bilingual: true,
             BilingualStringSlots: [0, 3],
             AllowedStringSlots: [2]);
@@ -913,12 +924,12 @@ public class NativeUiPolicyTests
         {
             Enabled = true,
             NativeUiEnabled = true,
-            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
+            OtherItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = true },
         };
         var bilingualRule = Assert.Single(
             NativeUiPolicy.EnabledRules(itemsNativeBilingual),
             rule => string.Equals(rule.Sheet, "McGuffinUIData", StringComparison.Ordinal));
-        Assert.Equal([NativeComponent.Items], bilingualRule.Components);
+        Assert.Equal([NativeComponent.OtherItemNames], bilingualRule.Components);
         Assert.Equal(NativePageTextMode.Bilingual, bilingualRule.Mode(itemsNativeBilingual));
         Assert.NotNull(bilingualRule.BilingualStringSlots);
         Assert.Equal([0], bilingualRule.BilingualStringSlots);
@@ -927,7 +938,7 @@ public class NativeUiPolicyTests
         {
             Enabled = true,
             NativeUiEnabled = true,
-            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = false },
+            OtherItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage, ShowEnglish = false },
         };
         var chineseRule = Assert.Single(
             NativeUiPolicy.EnabledRules(itemsNativeChineseOnly),
@@ -936,27 +947,44 @@ public class NativeUiPolicyTests
     }
 
     [Fact]
-    public void All33ComponentsOnEnablesBilingualAndAllowsOthers()
+    public void NoBlockedSheetsExistInStaticRules_AndBilingualParityCoversSplitNameSheets()
+    {
+        Assert.All(NativeUiPolicy.Rules, rule => Assert.False(NativeProtection.Default.IsBlockedSheet(rule.Sheet)));
+        Assert.Null(NativeUiPolicy.RuleFor("WebURL"));
+        Assert.Null(NativeUiPolicy.RuleFor("TextCommandParam"));
+
+        Assert.Equal([0], NativeUiPolicy.RuleFor("Treasure")!.BilingualStringSlots!);
+        Assert.Equal([0], NativeUiPolicy.RuleFor("CraftAction")!.BilingualStringSlots!);
+        Assert.Equal([0], NativeUiPolicy.RuleFor("GeneralAction")!.BilingualStringSlots!);
+        Assert.Equal([0], NativeUiPolicy.RuleFor("Town")!.BilingualStringSlots!);
+        Assert.Equal([0], NativeUiPolicy.RuleFor("Weather")!.BilingualStringSlots!);
+        Assert.Equal([0], NativeUiPolicy.RuleFor("GatheringPointName")!.BilingualStringSlots!);
+        Assert.Equal([0, 1, 4], NativeUiPolicy.RuleFor("ContentRoulette")!.BilingualStringSlots!);
+        Assert.Equal([0], NativeUiPolicy.RuleFor("DeepDungeon")!.BilingualStringSlots!);
+    }
+
+    [Fact]
+    public void All38ComponentsOnEnablesBilingualAndAllowsOthers()
     {
         var configuration = new Configuration { Enabled = true };
         Assert.Equal(StoryPagePolicy.All, configuration.StoryPages);
         configuration.EnableEveryComponent();
 
-        Assert.Equal(33, Enum.GetValues<NativeComponent>().Length);
+        Assert.Equal(38, Enum.GetValues<NativeComponent>().Length);
         foreach (var component in Enum.GetValues<NativeComponent>())
             Assert.True(NativeUiPolicy.PageRequested(configuration, component));
     }
 
     [Theory]
-    [InlineData("WKSNewMission2", NativeComponent.DutyDescriptions)]
+    [InlineData("WKSNewMission2", NativeComponent.DutyExtraDetails)]
     [InlineData("WKSAchievement2", NativeComponent.Achievements)]
     [InlineData("WKSMissionToDo2", NativeComponent.QuestDetails)]
-    [InlineData("MKDZoneText", NativeComponent.DutyDescriptions)]
-    [InlineData("MKDLore2", NativeComponent.QuestDetails)]
-    [InlineData("MKDSupportJob2", NativeComponent.Actions)]
-    [InlineData("VVDNotebook3", NativeComponent.QuestDetails)]
-    [InlineData("HWDSeason2", NativeComponent.DutyDescriptions)]
-    [InlineData("IKDRouteBonus", NativeComponent.DutyDescriptions)]
+    [InlineData("MKDZoneText", NativeComponent.DutyExtraDetails)]
+    [InlineData("MKDLore2", NativeComponent.CodexAndNotes)]
+    [InlineData("MKDSupportJob2", NativeComponent.ActionExtraSystems)]
+    [InlineData("VVDNotebook3", NativeComponent.CodexAndNotes)]
+    [InlineData("HWDSeason2", NativeComponent.DutyExtraDetails)]
+    [InlineData("IKDRouteBonus", NativeComponent.DutyExtraDetails)]
     [InlineData("HousingExterior2", NativeComponent.Housing)]
     [InlineData("HousingAethernet2", NativeComponent.Map)]
     [InlineData("MJINewBuilding", NativeComponent.Housing)]
@@ -973,9 +1001,9 @@ public class NativeUiPolicyTests
     [InlineData("SpecialShop2", NativeComponent.Shops)]
     [InlineData("Patch8TokenShop", NativeComponent.Shops)]
     [InlineData("AchievementNew", NativeComponent.Achievements)]
-    [InlineData("AddonNew", NativeComponent.Menus)]
-    [InlineData("LobbyExtra", NativeComponent.Menus)]
-    [InlineData("LogMessage2", NativeComponent.ChatLog)]
+    [InlineData("AddonNew", NativeComponent.OtherMenus)]
+    [InlineData("LobbyExtra", NativeComponent.OtherMenus)]
+    [InlineData("LogMessage2", NativeComponent.CombatAndLinkedChatLog)]
     [InlineData("EObjName2", NativeComponent.Interactables)]
     [InlineData("CompanionNew", NativeComponent.MinionsAndPets)]
     [InlineData("PetActionExtra", NativeComponent.Actions)]
@@ -983,7 +1011,7 @@ public class NativeUiPolicyTests
     [InlineData("MountExtra", NativeComponent.CollectibleNames)]
     [InlineData("RecipePatch8", NativeComponent.CraftingLogs)]
     [InlineData("TuralCraftWorks", NativeComponent.CraftingLogs)]
-    [InlineData("ItemUICategory2", NativeComponent.ItemDescriptions)]
+    [InlineData("ItemUICategory2", NativeComponent.ItemCategories)]
     [InlineData("ActionTransient2", NativeComponent.ActionDescriptions)]
     [InlineData("ContentFinderCondition2", NativeComponent.Duties)]
     [InlineData("ContentFinderConditionTransient2", NativeComponent.DutyDescriptions)]
@@ -994,6 +1022,7 @@ public class NativeUiPolicyTests
     [InlineData("BalloonExtra", NativeComponent.ChatBubbles)]
     [InlineData("DefaultTalkExtra", NativeComponent.Talk)]
     [InlineData("WeatherExtra", NativeComponent.Map)]
+    [InlineData("FieldMarker2", NativeComponent.MapExtras)]
     public void ClassifyDynamicSheet_RoutesFuturePatchSheetsToExpectedOwner(
         string sheetName,
         NativeComponent expectedOwner)
@@ -1028,19 +1057,19 @@ public class NativeUiPolicyTests
 
         config.HousingSettings.Mode = DisplayMode.NativePage;
         config.GuideSettings.Mode = DisplayMode.NativePage;
-        config.DutyDescriptionSettings.Mode = DisplayMode.NativePage;
+        config.DutyExtraDetailSettings.Mode = DisplayMode.NativePage;
 
         string[] candidateSheets =
         [
             "HousingExterior2",          // dynamic -> Housing (enabled)
             "HowToPatch8",               // dynamic -> Guides (enabled)
-            "WKSNewMission2",            // dynamic -> DutyDescriptions (enabled)
+            "WKSNewMission2",            // dynamic -> DutyExtraDetails (enabled)
             "WKSNewMission2",            // duplicate -> deduplicated
             "SpecialShop2",              // dynamic -> Shops (disabled -> excluded)
             "HousingAethernet2",         // dynamic -> Map (disabled -> excluded, NOT Housing!)
             "HousingAethernet",          // explicit static -> Map (disabled -> excluded)
             "HousingAppeal",             // explicit static -> already in baseRules (not duplicated)
-            "WKSText",                   // explicit static -> [Talk, DutyDescriptions] (not duplicated)
+            "WKSText",                   // explicit static -> [Talk] (not duplicated)
             "WebURL",                    // protected -> excluded
             "World",                     // protected -> excluded
             "TextCommandNew",            // guarded -> excluded
@@ -1054,7 +1083,7 @@ public class NativeUiPolicyTests
             dynamicRules.Select(static r => r.Sheet).ToArray());
         Assert.Equal([NativeComponent.Housing], dynamicRules[0].Components);
         Assert.Equal([NativeComponent.Guides], dynamicRules[1].Components);
-        Assert.Equal([NativeComponent.DutyDescriptions], dynamicRules[2].Components);
+        Assert.Equal([NativeComponent.DutyExtraDetails], dynamicRules[2].Components);
         Assert.All(dynamicRules, static r => Assert.False(r.Bilingual));
 
         // ExpandDynamicSheets combines fixed baseRules + scripts + dynamic without duplicating explicit rules.
@@ -1084,7 +1113,7 @@ public class NativeUiPolicyRuntimeTests
             Enabled = true,
             NativeUiEnabled = true,
             TalkSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
-            ItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
+            OtherItemNameSettings = new SurfacePreference { Mode = DisplayMode.NativePage },
         };
 
         NativeUiRuntime.Serving = false;
@@ -1095,7 +1124,7 @@ public class NativeUiPolicyRuntimeTests
         try
         {
             Assert.True(NativeUiPolicy.Claims(configuration, NativeComponent.Talk));
-            Assert.False(NativeUiPolicy.Claims(configuration, NativeComponent.Items));
+            Assert.False(NativeUiPolicy.Claims(configuration, NativeComponent.OtherItemNames));
         }
         finally
         {

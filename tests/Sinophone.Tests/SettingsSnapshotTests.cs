@@ -616,30 +616,38 @@ public class SettingsSnapshotPageTests
     }
 
     [Fact]
-    public void Capture_StoresAll33SurfacesAndDetectsPageTransitionsOnNewSurfaces()
+    public void Capture_StoresAll41SurfacesAndDetectsPageTransitionsOnNewSurfaces()
     {
         var configuration = new Configuration { NativeUiEnabled = true };
         var captured = SettingsSnapshot.Capture(configuration);
 
-        Assert.Equal(33, captured.Surfaces.Length);
+        Assert.Equal(41, captured.Surfaces.Length);
         Assert.Equal(SurfaceRegistry.All.Count, captured.Surfaces.Length);
 
         foreach (var surface in new[]
         {
             TranslationSurface.QuestDetails,
+            TranslationSurface.CodexAndNotes,
             TranslationSurface.OverworldActivities,
             TranslationSurface.Interactables,
             TranslationSurface.MinionsAndPets,
             TranslationSurface.CollectibleNames,
+            TranslationSurface.OtherItemNames,
             TranslationSurface.ItemDescriptions,
+            TranslationSurface.ItemCategories,
             TranslationSurface.Shops,
             TranslationSurface.CraftingLogs,
+            TranslationSurface.ActionExtraSystems,
             TranslationSurface.StatusNames,
             TranslationSurface.StatusDescriptions,
+            TranslationSurface.MapExtras,
             TranslationSurface.Voyages,
+            TranslationSurface.OtherMenus,
             TranslationSurface.Guides,
             TranslationSurface.DutyDescriptions,
+            TranslationSurface.DutyExtraDetails,
             TranslationSurface.Achievements,
+            TranslationSurface.CombatAndLinkedChatLog,
             TranslationSurface.Housing,
             TranslationSurface.Portraits,
             TranslationSurface.GoldSaucer,
@@ -677,7 +685,7 @@ public class SettingsSnapshotPageTests
     [InlineData(TranslationSurface.Quests)]
     [InlineData(TranslationSurface.Nameplates)]
     [InlineData(TranslationSurface.Interactables)]
-    [InlineData(TranslationSurface.Items)]
+    [InlineData(TranslationSurface.OtherItemNames)]
     [InlineData(TranslationSurface.Actions)]
     [InlineData(TranslationSurface.StatusNames)]
     [InlineData(TranslationSurface.Map)]

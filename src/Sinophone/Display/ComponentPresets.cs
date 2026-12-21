@@ -50,7 +50,7 @@ public static class ComponentPresets
                 foreach (var descriptor in SurfaceRegistry.All)
                 {
                     var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-                    preference.Mode = descriptor.Category == SurfaceCategory.StoryDialogue
+                    preference.Mode = descriptor.Category == SurfaceCategory.StoryDialogue && descriptor.SupportsPage
                         ? DisplayMode.NativePage
                         : DisplayMode.Off;
                 }
@@ -70,6 +70,29 @@ public static class ComponentPresets
 
                 break;
         }
+    }
+
+    /// <summary>
+    /// True when <paramref name="surface"/> is a window-scoped compatible-native / overlay
+    /// sub-component currently covered by its sibling <see cref="DisplayMode.NativePage"/> surface
+    /// (or by <see cref="Configuration.PageAllSheets"/>).
+    /// </summary>
+    public static bool IsSupersededInUi(
+        Configuration configuration,
+        TranslationSurface surface,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+    {
+        var descriptor = SurfaceRegistry.For(surface);
+        if (descriptor.SupersededByPageSurface is not { } pageSurface)
+            return false;
+
+        if (configuration.PageAllSheets)
+            return true;
+
+        var siblingMode = effectiveMode is not null
+            ? effectiveMode(pageSurface)
+            : EffectiveUiMode(configuration, pageSurface);
+        return siblingMode == DisplayMode.NativePage;
     }
 
     public static DisplayMode EffectiveUiMode(Configuration configuration, TranslationSurface surface)
@@ -161,7 +184,9 @@ public static class ComponentPresets
         DisplayMode? shared = null;
         foreach (var descriptor in SurfaceRegistry.InCategory(category))
         {
-            var mode = resolveMode(descriptor.Surface);
+            var mode = IsSupersededInUi(configuration, descriptor.Surface, resolveMode)
+                ? DisplayMode.NativePage
+                : resolveMode(descriptor.Surface);
             if (shared is null)
                 shared = mode;
             else if (shared != mode)
@@ -183,9 +208,11 @@ public static class ComponentPresets
         DisplayMode? shared = null;
         foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
         {
-            var mode = effectiveMode is not null
-                ? effectiveMode(descriptor.Surface)
-                : EffectiveUiMode(configuration, descriptor.Surface);
+            var mode = IsSupersededInUi(configuration, descriptor.Surface, effectiveMode)
+                ? DisplayMode.NativePage
+                : effectiveMode is not null
+                    ? effectiveMode(descriptor.Surface)
+                    : EffectiveUiMode(configuration, descriptor.Surface);
             if (shared is null)
                 shared = mode;
             else if (shared != mode)
@@ -271,6 +298,9 @@ public static class ComponentPresets
         if (!descriptor.SupportsShowEnglish || !configuration.Enabled || configuration.PageAllSheets)
             return false;
 
+        if (IsSupersededInUi(configuration, surface))
+            return false;
+
         if (surface == TranslationSurface.Talk && !configuration.ShowSpeakerName)
             return false;
 
@@ -298,6 +328,9 @@ public static class ComponentPresets
             return CanShowEnglish(configuration, descriptor.Surface);
 
         if (!descriptor.SupportsShowEnglish || !configuration.Enabled || configuration.PageAllSheets)
+            return false;
+
+        if (IsSupersededInUi(configuration, descriptor.Surface, effectiveMode))
             return false;
 
         if (descriptor.Surface == TranslationSurface.Talk && !configuration.ShowSpeakerName)
@@ -345,7 +378,9 @@ public static class ComponentPresets
         foreach (var descriptor in SurfaceRegistry.All)
         {
             var expected = ExpectedModeFor(preset, descriptor);
-            var actual = EffectiveUiMode(configuration, descriptor.Surface);
+            var actual = IsSupersededInUi(configuration, descriptor.Surface)
+                ? DisplayMode.Off
+                : EffectiveUiMode(configuration, descriptor.Surface);
             if (actual != expected)
                 return false;
         }
@@ -362,7 +397,7 @@ public static class ComponentPresets
                 : !descriptor.IsCompatibilitySensitive && descriptor.SupportsPage
                     ? DisplayMode.NativePage
                     : DisplayMode.Off,
-            ComponentPreset.StoryOnly => descriptor.Category == SurfaceCategory.StoryDialogue
+            ComponentPreset.StoryOnly => descriptor.Category == SurfaceCategory.StoryDialogue && descriptor.SupportsPage
                 ? DisplayMode.NativePage
                 : DisplayMode.Off,
             ComponentPreset.OverlayOnly => descriptor.SupportsOverlay ? DisplayMode.Overlay : DisplayMode.Off,

@@ -174,7 +174,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     internal static DisplayMode ResolveItemNameMode(Configuration configuration)
     {
-        if (!configuration.Enabled || NativeUiPolicy.Claims(configuration, NativeComponent.Items))
+        if (!configuration.Enabled || NativeUiPolicy.Claims(configuration, NativeComponent.OtherItemNames))
             return DisplayMode.Off;
 
         return NativeUiPolicy.ModeFor(configuration, TranslationSurface.Items);

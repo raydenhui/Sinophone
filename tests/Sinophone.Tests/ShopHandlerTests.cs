@@ -985,10 +985,10 @@ public sealed class ShopHandlerGatingTests : IDisposable
         Assert.False(ShopTextPolicy.IsShopInGameText(config));
         Assert.True(ShopTextPolicy.IsItemNameInGameText(config));
 
-        // PageAllSheets serving claims both Items and Shops even if modes are InGameText.
+        // PageAllSheets serving claims both OtherItemNames (superseding Items) and Shops even if modes are InGameText.
         config.ShopSettings.Mode = DisplayMode.InGameText;
         config.PageAllSheets = true;
-        NativeUiRuntime.SetServed([NativeComponent.Items, NativeComponent.Shops]);
+        NativeUiRuntime.SetServed([NativeComponent.OtherItemNames, NativeComponent.Shops]);
         Assert.False(ShopTextPolicy.IsItemNameInGameText(config));
         Assert.False(ShopTextPolicy.IsShopInGameText(config));
         Assert.False(ShopTextPolicy.IsAnyShopSurfaceInGameText(config));
@@ -1022,17 +1022,18 @@ public sealed class ShopHandlerGatingTests : IDisposable
         config.ItemNameSettings.Mode = DisplayMode.Overlay;
         Assert.False(Plugin.NeedsSurfaceLookup(config));
 
-        // NativePage-only Shops/Items falls back to InGameText until native pages are serving,
-        // and no longer needs NativeSurfaceLookup once those components are served as pages.
+        // NativePage-only Shops + OtherItemNames superseding Items falls back to InGameText until
+        // native pages are serving, and no longer needs NativeSurfaceLookup once those components are served.
         config.NativeUiEnabled = true;
-        config.ItemNameSettings.Mode = DisplayMode.NativePage;
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        config.OtherItemNameSettings.Mode = DisplayMode.NativePage;
         config.ShopSettings.Mode = DisplayMode.NativePage;
         NativeUiRuntime.Serving = false;
         NativeUiRuntime.SetServed(null);
         Assert.True(Plugin.NeedsSurfaceLookup(config));
 
         NativeUiRuntime.Serving = true;
-        NativeUiRuntime.SetServed([NativeComponent.Items, NativeComponent.Shops]);
+        NativeUiRuntime.SetServed([NativeComponent.OtherItemNames, NativeComponent.Shops]);
         Assert.False(Plugin.NeedsSurfaceLookup(config));
 
         // Global Enabled = false never builds NativeSurfaceLookup.
