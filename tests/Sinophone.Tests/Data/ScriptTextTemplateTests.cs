@@ -160,4 +160,51 @@ public class ScriptTextTemplateTests
         Assert.True(ScriptTextTemplate.TryMatch(template, live, out var captures), template + " | " + live);
         Assert.NotEmpty(captures);
     }
+
+    [Fact]
+    public void Build_TreatsSplitStringAndRuntimeValueMacrosAsWildcards()
+    {
+        const string khloeEn =
+            "Oh, <split(<string(gstr1)>, ,1)>! You're always helping Khloe so much. " +
+            "Khloe just loves you to death! Oh, not really to death, of course! " +
+            "Khloe would never kill one of her bestest storytelling friends!";
+
+        var khloeTemplate = ScriptTextTemplate.Build(
+            new ReadOnlySeString(NativeTestData.MacroBytes(khloeEn)).AsSpan());
+
+        Assert.Contains(ScriptTextTemplate.Wildcard, khloeTemplate);
+        Assert.True(ScriptTextTemplate.CanIdentify(khloeTemplate));
+        Assert.True(ScriptTextTemplate.Matches(
+            khloeTemplate,
+            "Oh, Nedyar! You're always helping Khloe so much. " +
+            "Khloe just loves you to death! Oh, not really to death, of course! " +
+            "Khloe would never kill one of her bestest storytelling friends!"));
+
+        string[] macroSamples =
+        [
+            "Greetings, <split(<string(gstr1)>, ,2)>!",
+            "Welcome, <string(gstr1)>!",
+            "Hire <string(lstr1)>?",
+            "Rate is <num(lnum2)>%.",
+            "Give <kilo(lnum1,\\,)> cowries.",
+            "Behold <ennoun(Item,2,lnum1,1,1)>!",
+            "Released <head(<string(lstr1)>)>.",
+        ];
+
+        foreach (var sample in macroSamples)
+        {
+            var template = ScriptTextTemplate.Build(
+                new ReadOnlySeString(NativeTestData.MacroBytes(sample)).AsSpan());
+            Assert.Contains(ScriptTextTemplate.Wildcard, template);
+        }
+    }
+
+    [Fact]
+    public void Build_DoesNotEmitWildcardForSetTimeRegisterMacro()
+    {
+        var template = ScriptTextTemplate.Build(
+            new ReadOnlySeString(NativeTestData.MacroBytes("Until <settime(lnum3)><num(t_year)>")).AsSpan());
+
+        Assert.Equal($"Until {ScriptTextTemplate.Wildcard}", template);
+    }
 }

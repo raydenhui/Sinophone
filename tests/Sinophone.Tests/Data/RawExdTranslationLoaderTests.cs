@@ -193,6 +193,83 @@ public class RawExdTranslationLoaderTests
     }
 
     [Fact]
+    public void BuildArtifact_LoadsCustomSplitPlayerNameScriptAndResolvesInStore()
+    {
+        const string key = "TEXT_CMNCNTWEEKLYBINGO_00372_KHLOEALIAPOF_000_130";
+        const string enMacro =
+            "Oh, <split(<string(gstr1)>, ,1)>! You're always helping Khloe so much. " +
+            "Khloe just loves you to death! Oh, not really to death, of course! " +
+            "Khloe would never kill one of her bestest storytelling friends!";
+        const string liveLine =
+            "Oh, Nedyar! You're always helping Khloe so much. " +
+            "Khloe just loves you to death! Oh, not really to death, of course! " +
+            "Khloe would never kill one of her bestest storytelling friends!";
+
+        var exh = NativeTestData.BuildExh(8, [0, 4], [(0, 22)], 1);
+        var keyBytes = Utf8(key);
+        var enBytes = MacroBytes(enMacro);
+        var payload = new byte[8 + keyBytes.Length + 1 + enBytes.Length + 1];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0), 0);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4), (uint)(keyBytes.Length + 1));
+        keyBytes.CopyTo(payload, 8);
+        enBytes.CopyTo(payload, 8 + keyBytes.Length + 1);
+
+        var exd = NativeTestData.BuildExd([(21u, payload, 0)]);
+        var rows = new Dictionary<uint, byte[][]>
+        {
+            [21] = [keyBytes, MacroBytes("謝謝你，<string(gstr1)>！")],
+        };
+
+        var artifact = RawExdTranslationLoader.BuildArtifact(
+            ["custom/003/CmnCntWeeklyBingo_00372"],
+            _ => rows,
+            path => path switch
+            {
+                "exd/custom/003/CmnCntWeeklyBingo_00372.exh" => exh,
+                "exd/custom/003/CmnCntWeeklyBingo_00372_0_en.exd" => exd,
+                _ => null,
+            },
+            "en",
+            "TC",
+            "2026.11.25");
+
+        var entry = Assert.Contains(key, artifact.Scripts);
+        Assert.Equal(
+            "Oh, Player! You're always helping Khloe so much. " +
+            "Khloe just loves you to death! Oh, not really to death, of course! " +
+            "Khloe would never kill one of her bestest storytelling friends!",
+            entry.English);
+        Assert.Equal(
+            $"Oh, {ScriptTextTemplate.Wildcard}! You're always helping Khloe so much. " +
+            "Khloe just loves you to death! Oh, not really to death, of course! " +
+            "Khloe would never kill one of her bestest storytelling friends!",
+            entry.Template);
+
+        var parsed = new ParsedArtifacts(ChineseVariant.Traditional, artifact, null);
+        var storeWithPlayer = TranslationStore.Build(
+            parsed,
+            [],
+            ChineseVariant.Traditional,
+            new FakePluginLog(),
+            displayResolver: text => MacroNormalizer.CleanForDisplay(text, playerName: "Nedyar Sol"),
+            playerName: () => "Nedyar Sol");
+        Assert.NotNull(storeWithPlayer);
+        Assert.True(storeWithPlayer!.TryGetDialogue(liveLine, out var translatedWithName));
+        Assert.Equal("謝謝你，Nedyar Sol！", translatedWithName);
+
+        // Even without a live player name, the stored script template still matches.
+        var storeNoPlayer = TranslationStore.Build(
+            parsed,
+            [],
+            ChineseVariant.Traditional,
+            new FakePluginLog(),
+            displayResolver: text => MacroNormalizer.CleanForDisplay(text));
+        Assert.NotNull(storeNoPlayer);
+        Assert.True(storeNoPlayer!.TryGetDialogue(liveLine, out var translatedByTemplate));
+        Assert.Equal("謝謝你，！", translatedByTemplate);
+    }
+
+    [Fact]
     public void BuildArtifact_MapsSelectionAndEntityNameSheetSlots()
     {
         static byte[][] WithSlots(int length, params (int Index, string Text)[] entries)

@@ -23,7 +23,7 @@ public sealed partial class TranslationStore
     /// threw the cache away after every plugin update and every dev reload, and a full reindex
     /// costs about 20 seconds.
     /// </remarks>
-    public const int IndexFormatVersion = 21;
+    public const int IndexFormatVersion = 22;
 
     /// <summary>
     /// Name sheets indexed specifically for selection options and Addon <c>&lt;Sheet(...)&gt;</c>
@@ -287,7 +287,27 @@ public sealed partial class TranslationStore
             return withFullName;
 
         var separator = fullName.IndexOf(' ');
-        return separator > 0 ? RestorePlaceholder(key, fullName[..separator]) : string.Empty;
+        if (separator <= 0)
+            return string.Empty;
+
+        var firstName = fullName[..separator].TrimEnd();
+        var withFirstName = RestorePlaceholder(key, firstName);
+        if (withFirstName.Length > 0)
+            return withFirstName;
+
+        var lastSeparator = fullName.LastIndexOf(' ');
+        if (lastSeparator <= 0)
+            return string.Empty;
+
+        var lastName = fullName[(lastSeparator + 1)..].TrimStart();
+        if (lastName.Length == 0
+            || string.Equals(lastName, firstName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(lastName, fullName, StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+
+        return RestorePlaceholder(key, lastName);
 
         static string RestorePlaceholder(string source, string name)
         {
@@ -307,7 +327,7 @@ public sealed partial class TranslationStore
     /// </summary>
     private List<string> ScriptKeyComparisonForms(string key)
     {
-        var forms = new List<string>(4) { key };
+        var forms = new List<string>(6) { key };
 
         var fullName = _playerName?.Invoke()?.Trim();
         if (string.IsNullOrEmpty(fullName))
@@ -318,14 +338,25 @@ public sealed partial class TranslationStore
         var separator = fullName.IndexOf(' ');
         if (separator > 0)
         {
-            var firstName = fullName[..separator];
+            var firstName = fullName[..separator].TrimEnd();
             AddForms(firstName);
 
-            // A line can hold both forms: the full name in one slot and the given name in
-            // another. Put both back before comparing.
+            var lastSeparator = fullName.LastIndexOf(' ');
+            var lastName = lastSeparator > 0 ? fullName[(lastSeparator + 1)..].TrimStart() : string.Empty;
+            var hasDistinctLastName = lastName.Length > 0
+                                      && !string.Equals(lastName, firstName, StringComparison.OrdinalIgnoreCase)
+                                      && !string.Equals(lastName, fullName, StringComparison.OrdinalIgnoreCase);
+            if (hasDistinctLastName)
+                AddForms(lastName);
+
+            // A line can hold both forms: the full name in one slot and the given or family name
+            // in another. Put them back before comparing.
             var combined = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(
                 MacroNormalizer.RestorePlayerNamePlaceholder(key, fullName),
                 firstName);
+            if (hasDistinctLastName)
+                combined = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(combined, lastName);
+
             if (!ReferenceEquals(combined, key) && !forms.Contains(combined))
                 forms.Add(combined);
         }
@@ -363,20 +394,33 @@ public sealed partial class TranslationStore
         if (separator <= 0)
             return false;
 
-        var firstName = fullName[..separator];
-        if (string.Equals(firstName, fullName, StringComparison.Ordinal))
-            return false;
-
-        if (TryPlayerNameVariant(key, firstName, in context, speakerName, out chineseText))
+        var firstName = fullName[..separator].TrimEnd();
+        if (!string.Equals(firstName, fullName, StringComparison.Ordinal)
+            && TryPlayerNameVariant(key, firstName, in context, speakerName, out chineseText))
+        {
             return true;
+        }
+
+        var lastSeparator = fullName.LastIndexOf(' ');
+        var lastName = lastSeparator > 0 ? fullName[(lastSeparator + 1)..].TrimStart() : string.Empty;
+        var hasDistinctLastName = lastName.Length > 0
+                                  && !string.Equals(lastName, firstName, StringComparison.OrdinalIgnoreCase)
+                                  && !string.Equals(lastName, fullName, StringComparison.OrdinalIgnoreCase);
+        if (hasDistinctLastName
+            && TryPlayerNameVariant(key, lastName, in context, speakerName, out chineseText))
+        {
+            return true;
+        }
 
         // A line can write both forms: the dump puts "Player Player" where the game shows the full
-        // name and "Player" where it shows the given name, as in "Player Player is Player of the
-        // Scions". One name at a time cannot reduce that to the stored key, so put the full name in
-        // the double placeholder first and the given name in what is left.
+        // name and "Player" where it shows the given or family name, as in "Player Player is Player
+        // of the Scions". One name at a time cannot reduce that to the stored key, so put the full
+        // name in the double placeholder first and the given/family name in what is left.
         var combined = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(
             MacroNormalizer.RestorePlayerNamePlaceholder(key, fullName),
             firstName);
+        if (hasDistinctLastName)
+            combined = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(combined, lastName);
 
         return !ReferenceEquals(combined, key)
                && TryLookupWithGenderFallback(combined, in context, speakerName, out chineseText);

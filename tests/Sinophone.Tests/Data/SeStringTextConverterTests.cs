@@ -175,4 +175,14 @@ public class SeStringTextConverterTests
         _ = SeStringTextConverter.ToAddonMacroTemplate([0x02]);
         _ = SeStringTextConverter.ToAddonMacroTemplate([0x02, 0x20, 0xFF, 0x01]);
     }
+
+    [Fact]
+    public void ToStoreText_ConvertsSplitGlobalStringWithoutDoubleWrappingHighlight()
+    {
+        var bytes = BytesFromMacro("<split(<string(gstr1)>, ,1)>，你好！");
+        var storeText = SeStringTextConverter.ToStoreText(bytes);
+
+        Assert.Equal("<Highlight>ObjectParameter(1)</Highlight>，你好！", storeText);
+        Assert.Equal("Nedyar Sol，你好！", MacroNormalizer.CleanForDisplay(storeText, playerName: "Nedyar Sol"));
+    }
 }
