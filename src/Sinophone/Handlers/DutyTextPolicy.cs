@@ -35,21 +35,18 @@ internal static partial class DutyTextPolicy
 
     public static bool IsDutyNameInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.Duties)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Duties) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.Duties);
 
     public static bool IsDutyDescriptionInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.DutyDescriptions)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.DutyDescriptions) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.DutyDescriptions);
 
     public static bool IsAnyDutyInGameText(Configuration configuration)
         => IsDutyNameInGameText(configuration) || IsDutyDescriptionInGameText(configuration);
 
     public static bool IsMapInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.Map)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Map) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.Map);
 
     /// <summary>
     /// True when <paramref name="addonName"/> has at least one active compatible-native surface.
@@ -83,20 +80,10 @@ internal static partial class DutyTextPolicy
            || string.Equals(addonName, LookingForGroupDetailAddon, StringComparison.Ordinal);
 
     /// <summary>
-    /// Formats a duty or roulette title with an optional bilingual English suffix, matching
-    /// <c>QuestTextPolicy</c>, <c>ItemNameHandler</c>, and <c>NamePlateNameWriter</c>.
+    /// Formats a duty or roulette title with an optional bilingual English suffix.
     /// </summary>
     public static string FormatDutyName(string chineseName, string? englishName, bool showEnglish)
-    {
-        if (!showEnglish || string.IsNullOrWhiteSpace(englishName))
-            return chineseName;
-
-        var trimmedEnglish = englishName.Trim();
-        if (string.Equals(chineseName, trimmedEnglish, StringComparison.Ordinal))
-            return chineseName;
-
-        return $"{chineseName} ({trimmedEnglish})";
-    }
+        => NativeSurfaceLookup.FormatBilingual(chineseName, englishName?.Trim(), showEnglish);
 
     /// <summary>
     /// Resolves the active <see cref="ContentsId"/> from <c>AgentContentsFinder</c> without

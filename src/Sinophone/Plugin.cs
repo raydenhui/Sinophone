@@ -132,6 +132,7 @@ public sealed class Plugin : IDalamudPlugin
     private bool _updateWasBusy;
     private bool _nativeWasServing;
     private string _devLogPath = string.Empty;
+    private readonly string _gameDataVersion;
     private bool _dataSourceCacheValid;
     private (ChineseVariant Variant, bool DownloadBoth, InterfaceLanguage Language, string PrimaryVersion, string FallbackVersion, bool IsBusy, string RawStatus) _dataSourceCacheKey;
     private string _cachedDataSourceText = string.Empty;
@@ -182,12 +183,13 @@ public sealed class Plugin : IDalamudPlugin
         // about 15 seconds. The snapshot is captured in one place so a value cannot be compared
         // without also being updated.
         _settings = SettingsSnapshot.Capture(_configuration);
+        _gameDataVersion = ReadGameDataVersion();
 
         _nativeRawStore = new NativeRawDataStore(
             _configuration,
             PluginInterface.GetPluginConfigDirectory(),
             Log);
-        _nativeRawStore.OpenInstalledSync(GetGameDataVersion());
+        _nativeRawStore.OpenInstalledSync(_gameDataVersion);
         _nativePageService = new NativePageService(
             _configuration,
             PluginInterface,
@@ -271,7 +273,8 @@ public sealed class Plugin : IDalamudPlugin
                 TextureReadback,
                 chinese => _chatLogRestorer.TryGetEnglish(chinese, out var english) ? english : null,
                 () => Path.Combine(PluginInterface.GetPluginConfigDirectory(), "harness"),
-                Log)
+                Log,
+                () => _nativeRawStore.Version)
             : null;
 
         _configWindow = new ConfigWindow(
@@ -280,7 +283,6 @@ public sealed class Plugin : IDalamudPlugin
             _fontManager,
             ApplySettings,
             ApplyGamePages,
-            ShowPreview,
             BuildStatusText,
             BuildDataSourceText,
             BuildAboutText,
@@ -301,7 +303,6 @@ public sealed class Plugin : IDalamudPlugin
             _fontManager,
             ApplySettings,
             ApplyGamePages,
-            ShowPreview,
             BuildStatusText,
             BuildDataSourceText,
             BuildAboutText,
@@ -370,7 +371,6 @@ public sealed class Plugin : IDalamudPlugin
             () => _store,
             () => Volatile.Read(ref _surfaceLookup),
             _itemNameWindow,
-            _nativeTextWriter,
             Log,
             _failures);
         _actionStatusHandler = new ActionStatusHandler(
@@ -419,10 +419,10 @@ public sealed class Plugin : IDalamudPlugin
             Log);
         _collectibleHandler = new CollectibleHandler(
             GameGui,
-            DataManager,
             AddonLifecycle,
             _configuration,
             () => Volatile.Read(ref _surfaceLookup),
+            PlayerState,
             Log);
         _menuChromeHandler = new MenuChromeHandler(
             GameGui,
@@ -430,6 +430,8 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             () => Volatile.Read(ref _surfaceLookup),
             CurrentMenuExclusions,
+            PlayerState,
+            ObjectTable,
             Log);
         _chatLogPanelHandler = new ChatLogPanelHandler(
             GameGui,
@@ -456,7 +458,7 @@ public sealed class Plugin : IDalamudPlugin
 
         if (_configuration.CheckForDataUpdates)
         {
-            var targetVersion = GetGameDataVersion();
+            var targetVersion = _gameDataVersion;
             if (_nativeRawStore.IsMissingRequiredFile())
             {
                 _log.Info("No ixion translation data is installed; downloading it.");
@@ -494,7 +496,7 @@ public sealed class Plugin : IDalamudPlugin
             case CommandAction.Update:
                 _announceUpdate = true;
                 _updateWasBusy = true;
-                _nativeRawStore.StartDownload(GetGameDataVersion());
+                _nativeRawStore.StartDownload(_gameDataVersion);
                 ChatGui.Print("[Sinophone] Checking for ixion translation data updates...");
                 break;
 
@@ -592,22 +594,6 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OpenConfigUi()
         => _configWindow.IsOpen = true;
-
-    private void ShowPreview(bool isSubtitle)
-    {
-        _log.Info("Preview requested ({Surface}). Font handle: {HasFont}, font: {Font}, plugin enabled: {Enabled}.",
-            isSubtitle ? "subtitle" : "talk",
-            _fontManager.Handle is not null,
-            _fontManager.ActiveFontPath ?? "(none)",
-            _configuration.Enabled);
-
-        _overlay.ShowPreview(
-            "這是 Sinophone 的預覽文字，用於檢查中文字型是否正常顯示。\n这是 Sinophone 的预览文字，用于检查中文字体是否正常显示。",
-            "This is a preview of the Sinophone overlay.",
-            isSubtitle ? string.Empty : "Sinophone",
-            isSubtitle,
-            TimeSpan.FromSeconds(5));
-    }
 
     private string BuildAboutText()
     {
@@ -739,7 +725,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTick()
     {
-        var targetVersion = GetGameDataVersion();
+        var targetVersion = _gameDataVersion;
         _nativeRawStore.Poll(targetVersion);
         if (_configuration.CheckForDataUpdates)
             _nativeRawStore.EnsureAutomaticUpdate(targetVersion);
@@ -764,7 +750,8 @@ public sealed class Plugin : IDalamudPlugin
 
         // The plugin can load before the UI module exists, and nothing else retries. A battle talk
         // line that arrives first would stay English for the whole session otherwise.
-        if (NeedsBattleTalkHooks(_configuration)
+        if (!_battleTalkHandler.IsHooked
+            && NeedsBattleTalkHooks(_configuration)
             && DateTime.UtcNow - _lastBattleTalkHookAttempt > TimeSpan.FromSeconds(5))
         {
             _lastBattleTalkHookAttempt = DateTime.UtcNow;
@@ -863,17 +850,7 @@ public sealed class Plugin : IDalamudPlugin
                 _surfaceLookupConversion = built.Conversion;
                 _surfaceLookupBuilt = true;
                 _nextSurfaceLookupRetryUtc = DateTime.MinValue;
-                _itemNameHandler.Refresh();
-                _actionStatusHandler.Refresh();
-                _placeNameHandler.Refresh();
-                _questHandler.Refresh();
-                _dutyHandler.Refresh();
-                _shopHandler.Refresh();
-                _collectibleHandler.Refresh();
-                _menuChromeHandler.Refresh();
-                _chatLogPanelHandler.Refresh(clearCache: true);
-                _targetHudHandler.Refresh();
-                RefreshNamePlates(namesChanged: true);
+                RefreshSurfaceHandlers(includeLookupOnlyHandlers: true, clearChatCache: true);
             }
         }
 
@@ -892,13 +869,16 @@ public sealed class Plugin : IDalamudPlugin
             && _surfaceLookupUseFallback == useFallback
             && _surfaceLookupConversion == conversion;
 
+        if (isUpToDate || primaryRaw is null || _pendingSurfaceLookup is not null)
+            return;
+
         if (!ShouldStartSurfaceLookup(
                 NeedsSurfaceLookup(_configuration),
-                primaryRaw is not null,
-                _pendingSurfaceLookup is not null,
+                hasPrimarySource: true,
+                hasPending: false,
                 DateTime.UtcNow,
                 _nextSurfaceLookupRetryUtc,
-                isUpToDate))
+                isUpToDate: false))
         {
             return;
         }
@@ -1001,7 +981,7 @@ public sealed class Plugin : IDalamudPlugin
             _configuration.UseFallbackVariant,
             _configuration.Conversion,
             TranslationStore.IndexFormatVersion,
-            GetGameDataVersion(),
+            _gameDataVersion,
             DataManager.Language,
             _nativeRawStore.SourceIdentity(ChineseVariant.Simplified),
             _nativeRawStore.SourceIdentity(ChineseVariant.Traditional));
@@ -1025,7 +1005,7 @@ public sealed class Plugin : IDalamudPlugin
         var build = new FailureBuildInfo(
             assemblyVersion.ToString(assemblyVersion.Build >= 0 ? 3 : 2),
             _configuration.Variant.ToString(),
-            GetGameDataVersion(),
+            _gameDataVersion,
             DataManager.Language.ToString(),
             TranslationStore.IndexFormatVersion);
 
@@ -1049,7 +1029,7 @@ public sealed class Plugin : IDalamudPlugin
 #endif
     }
 
-    private string GetGameDataVersion()
+    private string ReadGameDataVersion()
     {
         try
         {
@@ -1223,21 +1203,9 @@ public sealed class Plugin : IDalamudPlugin
         _log.Debug("Translation store is ready; swapped it in.");
         _store = store;
         _overlay.Hide();
-        RefreshNamePlates(namesChanged: true);
-        _itemNameHandler.Refresh();
-        _questHandler.Refresh();
-        _dutyHandler.Refresh();
-        _targetHudHandler.Refresh();
-        _shopHandler.Refresh();
-        _collectibleHandler.Refresh();
-        _menuChromeHandler.Refresh();
-        _chatLogPanelHandler.Refresh(clearCache: false);
+        RefreshSurfaceHandlers(includeLookupOnlyHandlers: false, clearChatCache: false);
     }
 
-    /// <summary>
-    /// The display resolver for the index build. The build runs on a worker task,
-    /// so the player state it may need is read once here and captured.
-    /// </summary>
     /// <summary>
     /// The character's name, for the placeholder the dumps write as "Player". PlayerState is the
     /// first source; the object table is the second, because a lookup that runs before the player
@@ -1252,6 +1220,10 @@ public sealed class Plugin : IDalamudPlugin
         return ObjectTable?.LocalPlayer?.Name.TextValue ?? string.Empty;
     }
 
+    /// <summary>
+    /// The display resolver for the index build. The build runs on a worker task,
+    /// so the player state it may need is read once here and captured.
+    /// </summary>
     private Func<string, string> CreateLoadDisplayResolver()
     {
         var loaded = PlayerState.IsLoaded;
@@ -1271,10 +1243,6 @@ public sealed class Plugin : IDalamudPlugin
             conversion);
     }
 
-    /// <summary>
-    /// Turns nameplate translation on or off for the current settings. A new store or a
-    /// changed English-name setting needs a fresh lookup, so every plate is laid out again.
-    /// </summary>
     private static unsafe MenuExclusionContext CurrentMenuExclusions()
     {
         var playerName = CurrentPlayerName();
@@ -1308,6 +1276,10 @@ public sealed class Plugin : IDalamudPlugin
         return new MenuExclusionContext(playerName, fcName, fcTag, worldName, homeWorldName);
     }
 
+    /// <summary>
+    /// Turns nameplate translation on or off for the current settings. A new store or a
+    /// changed English-name setting needs a fresh lookup, so every plate is laid out again.
+    /// </summary>
     private void RefreshNamePlates(bool namesChanged = false)
     {
         var shouldEnable = _configuration.Enabled
@@ -1331,36 +1303,35 @@ public sealed class Plugin : IDalamudPlugin
     private void SaveConfiguration()
         => PluginInterface.SavePluginConfig(_configuration);
 
-    private void OnFontReloaded()
+    private void RefreshSurfaceHandlers(bool includeLookupOnlyHandlers, bool clearChatCache)
     {
         RefreshNamePlates(namesChanged: true);
         _itemNameHandler.Refresh();
-        _actionStatusHandler.Refresh();
-        _placeNameHandler.Refresh();
+        if (includeLookupOnlyHandlers)
+        {
+            _actionStatusHandler.Refresh();
+            _placeNameHandler.Refresh();
+        }
+
         _questHandler.Refresh();
         _dutyHandler.Refresh();
         _targetHudHandler.Refresh();
         _shopHandler.Refresh();
         _collectibleHandler.Refresh();
         _menuChromeHandler.Refresh();
-        _chatLogPanelHandler.Refresh(clearCache: false);
+        _chatLogPanelHandler.Refresh(clearCache: clearChatCache);
+    }
+
+    private void OnFontReloaded()
+    {
+        RefreshSurfaceHandlers(includeLookupOnlyHandlers: true, clearChatCache: false);
         if (_nativeFontPreview.IsActive)
             _nativeFontPreview.Show();
     }
 
     private void RefreshAllHandlersForServingTransition()
     {
-        RefreshNamePlates(namesChanged: true);
-        _itemNameHandler.Refresh();
-        _actionStatusHandler.Refresh();
-        _placeNameHandler.Refresh();
-        _questHandler.Refresh();
-        _dutyHandler.Refresh();
-        _targetHudHandler.Refresh();
-        _shopHandler.Refresh();
-        _collectibleHandler.Refresh();
-        _menuChromeHandler.Refresh();
-        _chatLogPanelHandler.Refresh(clearCache: false);
+        RefreshSurfaceHandlers(includeLookupOnlyHandlers: true, clearChatCache: false);
         _talkHandler.RestoreNativeText();
         _selectionDialogHandler.RestoreAll();
         _chatBubbleHandler.RestoreAll();
@@ -1411,7 +1382,7 @@ public sealed class Plugin : IDalamudPlugin
         SaveConfiguration();
 
         if (_configuration.CheckForDataUpdates || _nativeRawStore.IsMissingRequiredFile())
-            _nativeRawStore.EnsureAutomaticUpdate(GetGameDataVersion());
+            _nativeRawStore.EnsureAutomaticUpdate(_gameDataVersion);
     }
 
     private void ApplySettings()
@@ -1421,7 +1392,7 @@ public sealed class Plugin : IDalamudPlugin
         _settings = current;
 
         if (changes.PageSettingsChanged)
-            _log.Info("Page settings changed; a game restart is needed.");
+            _log.Info("Page settings changed; apply game pages to update active routes.");
 
         if (changes.NativeTextModeChanged
             || changes.ChatBubbleSettingsChanged
@@ -1486,7 +1457,7 @@ public sealed class Plugin : IDalamudPlugin
             // the newly selected local SqPack off the UiBuilder.Draw thread.
             _dataSourceCacheValid = false;
             InvalidateSurfaceLookup();
-            var targetVersion = GetGameDataVersion();
+            var targetVersion = _gameDataVersion;
             _nativeRawStore.Poll(targetVersion);
             StartStoreLoad();
 
@@ -1500,7 +1471,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             _dataSourceCacheValid = false;
             if (_nativeRawStore.IsMissingRequiredFile())
-                _nativeRawStore.EnsureAutomaticUpdate(GetGameDataVersion());
+                _nativeRawStore.EnsureAutomaticUpdate(_gameDataVersion);
         }
 
         if (changes.FontRebuild)
@@ -1578,7 +1549,7 @@ public sealed class Plugin : IDalamudPlugin
         _battleTalkHandler.Dispose();
         _selectionDialogHandler.Dispose();
         _talkHandler.Dispose();
-        _namePlateNameWriter.Disable();
+        _namePlateNameWriter.Dispose();
         _itemNameHandler.Dispose();
         _actionStatusHandler.Dispose();
         _placeNameHandler.Dispose();
@@ -1595,7 +1566,8 @@ public sealed class Plugin : IDalamudPlugin
         _firstRunWindow.Dispose();
         _windowSystem.RemoveAllWindows();
         _fontManager.Dispose();
-        _log.Info("Sinophone dev session ending.");
+        if (_devLogPath.Length > 0)
+            _log.Info("Sinophone dev session ending.");
         SinophoneLogFile.Stop();
     }
 

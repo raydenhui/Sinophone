@@ -7,6 +7,12 @@ namespace Sinophone.UI;
 public sealed partial class ConfigWindow
 {
 #if SINOPHONE_TESTING
+    private static readonly FontType[] AllFontTypes = Enum.GetValues<FontType>();
+    private static readonly HarnessCase BubblePreviewCase = new(
+        "bubble-preview",
+        HarnessSurface.ChatBubble,
+        "Adventurer! Over here! I have something for you.");
+
     /// <summary>
     /// Development-only tab. Everything here drives the live game, so it writes into real
     /// addons. The sub-tabs follow the Components tab: one per surface, plus the run controls
@@ -17,7 +23,8 @@ public sealed partial class ConfigWindow
         DrawAlertBanner(
             WarningColor,
             FontAwesomeIcon.ExclamationTriangle,
-            "Test code. These tabs write into the game's own windows to check the display. Reload the plugin to undo everything.");
+            "Test code. These tabs write into the game's own windows to check the display. Reload the plugin to undo everything.",
+            "testingWarn");
 
         if (_harnessHost is null)
         {
@@ -25,7 +32,8 @@ public sealed partial class ConfigWindow
             DrawAlertBanner(
                 WarningColor,
                 FontAwesomeIcon.InfoCircle,
-                "Runs are off: this build has the testing tab but is not loaded as a dev plugin.");
+                "Runs are off: this build has the testing tab but is not loaded as a dev plugin.",
+                "testingNoHost");
         }
 
         ImGui.Spacing();
@@ -54,7 +62,7 @@ public sealed partial class ConfigWindow
                 {
                     _gameFontCheck = string.Join(
                         "\n",
-                        Enum.GetValues<FontType>().Select(static font => GlyphProbe.Describe(font)));
+                        AllFontTypes.Select(static font => GlyphProbe.Describe(font)));
                 }
 
                 ImGui.Spacing();
@@ -284,14 +292,9 @@ public sealed partial class ConfigWindow
         }
 
         Section("Try one bubble");
-        var previewCase = new HarnessCase(
-            "bubble-preview",
-            HarnessSurface.ChatBubble,
-            "Adventurer! Over here! I have something for you.");
-
         if (ImGui.Button("Show a sample bubble"))
         {
-            if (ChatBubbleHarness.Open(_harness.SelectedTarget, previewCase.English, out var reason))
+            if (ChatBubbleHarness.Open(_harness.SelectedTarget, BubblePreviewCase.English, out var reason))
                 _harness.LastResult = "Bubble started.";
             else
                 _harness.LastResult = reason;
@@ -520,7 +523,7 @@ public sealed partial class ConfigWindow
         var fontType = _nativeProbe.FontType;
         if (ImGui.BeginCombo("##nativeFont", fontType.ToString()))
         {
-            foreach (var value in Enum.GetValues<FontType>())
+            foreach (var value in AllFontTypes)
             {
                 if (ImGui.Selectable(value.ToString(), value == fontType))
                     _nativeProbe.FontType = value;

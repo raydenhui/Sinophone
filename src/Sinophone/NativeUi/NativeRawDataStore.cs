@@ -250,7 +250,7 @@ public sealed class NativeRawDataStore : IDisposable
                 _progress = 0f;
                 _status = "Downloading ixion translation data...";
                 var installed = Version;
-                _download = Task.Run(() => Download(effectiveTarget, latest: true, auto: false, primaryVariant, installed, token), token);
+                _download = Task.Run(() => DownloadAsync(effectiveTarget, latest: true, auto: false, primaryVariant, installed, token), token);
             }
 
             if (wantFallback && _fallbackDownload is null)
@@ -263,7 +263,7 @@ public sealed class NativeRawDataStore : IDisposable
                 }
 
                 var fallbackInstalled = FallbackVersion;
-                _fallbackDownload = Task.Run(() => Download(effectiveTarget, latest: true, auto: false, fallbackVariant, fallbackInstalled, token), token);
+                _fallbackDownload = Task.Run(() => DownloadAsync(effectiveTarget, latest: true, auto: false, fallbackVariant, fallbackInstalled, token), token);
             }
         }
     }
@@ -283,7 +283,7 @@ public sealed class NativeRawDataStore : IDisposable
             var token = EnsureCts().Token;
             _error = null;
             _status = "Checking for ixion data updates...";
-            _checkTask = Task.Run(() => CheckLatest(targetVersion, variant, installed, token), token);
+            _checkTask = Task.Run(() => CheckLatestAsync(targetVersion, variant, installed, token), token);
         }
     }
 
@@ -379,7 +379,7 @@ public sealed class NativeRawDataStore : IDisposable
                 targetVersion);
 
             var token = EnsureCts().Token;
-            var task = Task.Run(() => Download(targetVersion, latest: true, auto: true, variant, installed, token), token);
+            var task = Task.Run(() => DownloadAsync(targetVersion, latest: true, auto: true, variant, installed, token), token);
             if (isFallback)
                 _fallbackDownload = task;
             else
@@ -688,7 +688,7 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    private RawLoad Download(
+    private async Task<RawLoad> DownloadAsync(
         string targetVersion,
         bool latest,
         bool auto,
@@ -703,7 +703,7 @@ public sealed class NativeRawDataStore : IDisposable
         try
         {
             Directory.CreateDirectory(_directory);
-            var asset = FindAssetAsync(targetVersion, latest, variant, cancellationToken).GetAwaiter().GetResult();
+            var asset = await FindAssetAsync(targetVersion, latest, variant, cancellationToken).ConfigureAwait(false);
             if (asset is null)
                 return new RawLoad(null, string.Empty, $"ixion has no raw archive for {targetVersion}.") { Auto = auto, Variant = variant };
 
@@ -716,22 +716,22 @@ public sealed class NativeRawDataStore : IDisposable
             }
 
             Volatile.Write(ref _status, $"Downloading {asset.Name}...");
-            using (var response = _http.GetAsync(
+            using (var response = await _http.GetAsync(
                        asset.Url,
                        HttpCompletionOption.ResponseHeadersRead,
-                       cancellationToken).GetAwaiter().GetResult())
+                       cancellationToken).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
                 var totalBytes = response.Content.Headers.ContentLength ?? -1L;
-                using var input = response.Content.ReadAsStream(cancellationToken);
-                using var output = File.Create(temporaryZip);
+                await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                await using var output = File.Create(temporaryZip);
                 var buffer = new byte[81920];
                 long readTotal = 0;
                 int read;
-                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    output.Write(buffer, 0, read);
+                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                     readTotal += read;
                     if (totalBytes > 0)
                         Volatile.Write(ref _progress, Math.Clamp((float)readTotal / totalBytes, 0f, 0.95f));
@@ -831,7 +831,7 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    private CheckResult CheckLatest(
+    private async Task<CheckResult> CheckLatestAsync(
         string targetVersion,
         ChineseVariant variant,
         string installedVersion,
@@ -839,7 +839,7 @@ public sealed class NativeRawDataStore : IDisposable
     {
         try
         {
-            var asset = FindAssetAsync(targetVersion, latest: true, variant, cancellationToken).GetAwaiter().GetResult();
+            var asset = await FindAssetAsync(targetVersion, latest: true, variant, cancellationToken).ConfigureAwait(false);
             if (asset is null)
                 return new CheckResult(false, string.Empty, "Could not resolve an ixion asset.");
 
@@ -1033,10 +1033,10 @@ public sealed class NativeRawDataStore : IDisposable
         => Path.Combine(_directory, variant == ChineseVariant.Traditional ? "tc" : "cn");
 
     internal static ChineseVariant OppositeVariant(ChineseVariant variant)
-        => variant == ChineseVariant.Traditional ? ChineseVariant.Simplified : ChineseVariant.Traditional;
+        => Data.TextLanguageHelpers.OppositeVariant(variant);
 
     private static string LanguageSuffix(ChineseVariant variant)
-        => variant == ChineseVariant.Traditional ? "tc" : "chs";
+        => Data.TextLanguageHelpers.RawLanguageSuffix(variant);
 
     private void DisposeSource()
     {

@@ -11,6 +11,7 @@ internal sealed partial class AddonIndex
 {
     private const int MinUnanchoredLiteralLength = 10;
     private const int MinAnchoredLiteralLength = 6;
+    private const string DoubleWildcard = "\uE000\uE000";
 
     [GeneratedRegex(@"(?<!\S)\?(?=$|\s)", RegexOptions.CultureInvariant)]
     private static partial Regex SpaceBeforeQuestionPlaceholder();
@@ -280,8 +281,8 @@ internal sealed partial class AddonIndex
 
         if (chinese.Contains("<Time(", StringComparison.OrdinalIgnoreCase))
         {
-            var replaced = SampleDatePattern().Replace(candidate, ScriptTextTemplate.Wildcard.ToString());
-            replaced = SampleClockPattern().Replace(replaced, ScriptTextTemplate.Wildcard.ToString());
+            var replaced = SampleDatePattern().Replace(candidate, ScriptTextTemplate.WildcardString);
+            replaced = SampleClockPattern().Replace(replaced, ScriptTextTemplate.WildcardString);
             if (!string.Equals(replaced, candidate, StringComparison.Ordinal))
             {
                 candidate = replaced;
@@ -292,7 +293,7 @@ internal sealed partial class AddonIndex
         if (chinese.Contains("IntegerParameter(", StringComparison.Ordinal)
             || chinese.Contains("<Format(", StringComparison.Ordinal))
         {
-            var replaced = StandaloneZeroPattern().Replace(candidate, ScriptTextTemplate.Wildcard.ToString());
+            var replaced = StandaloneZeroPattern().Replace(candidate, ScriptTextTemplate.WildcardString);
             if (!string.Equals(replaced, candidate, StringComparison.Ordinal))
             {
                 candidate = replaced;
@@ -332,10 +333,8 @@ internal sealed partial class AddonIndex
 
     private static string CollapseAdjacentWildcards(string template)
     {
-        var wildcard = ScriptTextTemplate.Wildcard;
-        var doubled = new string([wildcard, wildcard]);
-        while (template.Contains(doubled, StringComparison.Ordinal))
-            template = template.Replace(doubled, wildcard.ToString(), StringComparison.Ordinal);
+        while (template.Contains(DoubleWildcard, StringComparison.Ordinal))
+            template = template.Replace(DoubleWildcard, ScriptTextTemplate.WildcardString, StringComparison.Ordinal);
 
         return template;
     }
@@ -502,6 +501,8 @@ internal sealed partial class AddonIndex
         IndexCacheFormat.ReadStrings(reader, _labels);
 
         var count = reader.ReadInt32();
+        _templates.EnsureCapacity(_templates.Count + count);
+        _templateKeys.EnsureCapacity(_templateKeys.Count + count);
         for (var i = 0; i < count; i++)
         {
             var template = ReadTemplate(reader);
@@ -510,6 +511,7 @@ internal sealed partial class AddonIndex
         }
 
         var exactCount = reader.ReadInt32();
+        _parameterizedExact.EnsureCapacity(_parameterizedExact.Count + exactCount);
         for (var i = 0; i < exactCount; i++)
         {
             var key = reader.ReadString();

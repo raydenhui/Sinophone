@@ -47,27 +47,11 @@ public sealed unsafe class DutyHandler : IDisposable
     private readonly HashSet<nint> _lfgLiveNodes = [];
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
-    private const long FingerprintIntervalMs = 150;
-    private const int MinRowTrimWidth = 80;
-
-    private ulong _lastContentsFinderSignature;
-    private ulong _contentsFinderFingerprint;
-    private long _lastContentsFinderFingerprintTickMs;
-    private ulong _lastRaidFinderSignature;
-    private ulong _raidFinderFingerprint;
-    private long _lastRaidFinderFingerprintTickMs;
+    private ulong _lastContentsFinderAgentSignature;
+    private ulong _lastRaidFinderAgentSignature;
     private ulong _lastJournalDetailSignature;
-    private ulong _journalDetailFingerprint;
-    private long _lastJournalDetailFingerprintTickMs;
-    private ulong _contentsFinderStatusFingerprint;
-    private long _lastContentsFinderStatusFingerprintTickMs;
-    private ulong _contentsInfoFingerprint;
-    private long _lastContentsInfoFingerprintTickMs;
-    private ulong _contentsNoteFingerprint;
-    private long _lastContentsNoteFingerprintTickMs;
+    private ulong _lastLfgAgentSignature;
     private ulong _lastLfgSignature;
-    private ulong _lfgFingerprint;
-    private long _lastLfgFingerprintTickMs;
     private ulong _lastLfgDetailSignature;
     private bool _disposed;
 
@@ -82,21 +66,14 @@ public sealed unsafe class DutyHandler : IDisposable
         _addonLifecycle = addonLifecycle;
         _configuration = configuration;
         _getLookup = getLookup;
-        _log = new PluginLog(log, configuration, LogCategory.Plugin);
+        _log = new PluginLog(log, configuration, LogCategory.NativeText);
         _onAddonEvent = OnAddonEvent;
 
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            if (DutyTextPolicy.RequiresPostDrawRestore(addonName))
-                _addonLifecycle.RegisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.RegisterStandard(
+            _addonLifecycle,
+            AddonNames,
+            _onAddonEvent,
+            DutyTextPolicy.RequiresPostDrawRestore);
     }
 
     public void Refresh()
@@ -107,12 +84,7 @@ public sealed unsafe class DutyHandler : IDisposable
         HookGuard.Run(_log, "Duty native refresh", () =>
         {
             ResetAllTracking();
-            RefreshCore(
-                _swapper,
-                _configuration,
-                name => string.Equals(name, DutyTextPolicy.JournalDetailAddon, StringComparison.Ordinal)
-                    ? (nint)JournalDetailHost.FindOwnedJournalDetail(_gameGui, dutyOwned: true)
-                    : (nint)_gameGui.GetAddonByName<AtkUnitBase>(name, 1));
+            RefreshCore(_swapper, _configuration, ResolveLiveAddon);
         });
     }
 
@@ -123,7 +95,8 @@ public sealed unsafe class DutyHandler : IDisposable
     {
         if (!DutyTextPolicy.IsAnyDutyInGameText(configuration))
         {
-            swapper.RestoreAll();
+            foreach (var addonName in AddonNames)
+                swapper.ClearAddon(addonName, (AtkUnitBase*)getLiveAddon(addonName));
             return;
         }
 
@@ -132,9 +105,6 @@ public sealed unsafe class DutyHandler : IDisposable
             var liveAddon = (AtkUnitBase*)getLiveAddon(addonName);
             swapper.ClearAddon(addonName, liveAddon);
 
-            // Never run TranslateAddon synchronously inside UiBuilder.Draw / OnTick; mark
-            // enabled addons dirty so the next PreDraw translates without hitching (and
-            // PostDraw-restored addons never hold Chinese between frames).
             if (DutyTextPolicy.IsAddonEnabled(configuration, addonName))
                 swapper.MarkDirty(addonName);
         }
@@ -146,15 +116,19 @@ public sealed unsafe class DutyHandler : IDisposable
             return;
 
         ResetAllTracking();
-        _swapper.RestoreAll();
+        _swapper.RestoreAllLive(_gameGui, AddonNames, ResolveLiveAddon);
     }
+
+    private nint ResolveLiveAddon(string addonName)
+        => string.Equals(addonName, DutyTextPolicy.JournalDetailAddon, StringComparison.Ordinal)
+            ? (nint)JournalDetailHost.FindOwnedJournalDetail(_gameGui, dutyOwned: true)
+            : (nint)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
     {
         if (_disposed)
             return;
 
-        // Value-tuple + static lambda keeps PreDraw/PostDraw allocation-free.
         HookGuard.Run(
             _log,
             "Duty native",
@@ -250,28 +224,28 @@ public sealed unsafe class DutyHandler : IDisposable
 
         if (string.Equals(addonName, DutyTextPolicy.ContentsFinderAddon, StringComparison.Ordinal))
         {
-            var sig = ComputeContentsFinderSignature(liveAddon);
-            if (sig != _lastContentsFinderSignature)
+            var agentSig = ComputeContentsFinderAgentSignature();
+            if (agentSig != _lastContentsFinderAgentSignature)
             {
-                _lastContentsFinderSignature = sig;
+                _lastContentsFinderAgentSignature = agentSig;
                 _swapper.MarkDirty(addonName);
             }
-            else if (!_swapper.IsDirty(addonName))
+            else
             {
-                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, ref _contentsFinderFingerprint, ref _lastContentsFinderFingerprintTickMs);
+                _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true);
             }
         }
         else if (string.Equals(addonName, DutyTextPolicy.RaidFinderAddon, StringComparison.Ordinal))
         {
-            var sig = ComputeRaidFinderSignature(liveAddon);
-            if (sig != _lastRaidFinderSignature)
+            var agentSig = ComputeRaidFinderAgentSignature();
+            if (agentSig != _lastRaidFinderAgentSignature)
             {
-                _lastRaidFinderSignature = sig;
+                _lastRaidFinderAgentSignature = agentSig;
                 _swapper.MarkDirty(addonName);
             }
-            else if (!_swapper.IsDirty(addonName))
+            else
             {
-                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, ref _raidFinderFingerprint, ref _lastRaidFinderFingerprintTickMs);
+                _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true);
             }
         }
         else if (isJournalDetail)
@@ -282,39 +256,36 @@ public sealed unsafe class DutyHandler : IDisposable
                 _lastJournalDetailSignature = sig;
                 _swapper.MarkDirty(addonName);
             }
-            else if (!_swapper.IsDirty(addonName))
+            else
             {
-                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false, ref _journalDetailFingerprint, ref _lastJournalDetailFingerprintTickMs);
+                _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false);
             }
         }
-        else if (string.Equals(addonName, DutyTextPolicy.ContentsFinderStatusAddon, StringComparison.Ordinal))
+        else if (string.Equals(addonName, DutyTextPolicy.ContentsFinderStatusAddon, StringComparison.Ordinal)
+                 || string.Equals(addonName, DutyTextPolicy.ContentsInfoAddon, StringComparison.Ordinal)
+                 || string.Equals(addonName, DutyTextPolicy.ContentsNoteAddon, StringComparison.Ordinal))
         {
-            if (!_swapper.IsDirty(addonName))
-                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, ref _contentsFinderStatusFingerprint, ref _lastContentsFinderStatusFingerprintTickMs);
-        }
-        else if (string.Equals(addonName, DutyTextPolicy.ContentsInfoAddon, StringComparison.Ordinal))
-        {
-            if (!_swapper.IsDirty(addonName))
-                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, ref _contentsInfoFingerprint, ref _lastContentsInfoFingerprintTickMs);
-        }
-        else if (string.Equals(addonName, DutyTextPolicy.ContentsNoteAddon, StringComparison.Ordinal))
-        {
-            if (!_swapper.IsDirty(addonName))
-                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, ref _contentsNoteFingerprint, ref _lastContentsNoteFingerprintTickMs);
+            _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true);
         }
         else if (string.Equals(addonName, DutyTextPolicy.LookingForGroupAddon, StringComparison.Ordinal))
         {
-            // PostDraw restored English on the previous frame, so pre-swap signatures and
-            // fingerprints are always compared against pre-swap English bytes.
-            var sig = ComputeLfgSignature(liveAddon);
-            if (sig != _lastLfgSignature)
+            // PostDraw restored English on the previous frame; check O(1) agent state every frame
+            // and throttle the full NodeList signature walk to 150ms since ApplyForDraw detects
+            // swapped-row changes immediately on frame 0.
+            var agentSig = ComputeLfgAgentSignature();
+            if (agentSig != _lastLfgAgentSignature)
             {
-                _lastLfgSignature = sig;
+                _lastLfgAgentSignature = agentSig;
                 _swapper.MarkDirty(addonName);
             }
-            else if (!_swapper.IsDirty(addonName))
+            else if (!_swapper.IsDirty(addonName) && _swapper.ShouldCheckFingerprint(addonName))
             {
-                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, ref _lfgFingerprint, ref _lastLfgFingerprintTickMs);
+                var sig = ComputeLfgSignature(liveAddon);
+                if (sig != _lastLfgSignature)
+                {
+                    _lastLfgSignature = sig;
+                    _swapper.MarkDirty(addonName);
+                }
             }
         }
         else if (string.Equals(addonName, DutyTextPolicy.LookingForGroupDetailAddon, StringComparison.Ordinal))
@@ -341,91 +312,33 @@ public sealed unsafe class DutyHandler : IDisposable
         }
     }
 
-    private void CheckPeriodicFingerprint(
-        string addonName,
-        AtkUnitBase* liveAddon,
-        bool includeListRenderers,
-        ref ulong lastFingerprint,
-        ref long lastTickMs)
-    {
-        var now = Environment.TickCount64;
-        if (now - lastTickMs < FingerprintIntervalMs)
-            return;
-
-        lastTickMs = now;
-        var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers);
-        if (fp != lastFingerprint)
-            _swapper.MarkDirty(addonName);
-    }
-
     private void ResetAllTracking()
     {
-        _lastContentsFinderSignature = 0;
-        _contentsFinderFingerprint = 0;
-        _lastContentsFinderFingerprintTickMs = 0;
-        _lastRaidFinderSignature = 0;
-        _raidFinderFingerprint = 0;
-        _lastRaidFinderFingerprintTickMs = 0;
+        _lastContentsFinderAgentSignature = 0;
+        _lastRaidFinderAgentSignature = 0;
         _lastJournalDetailSignature = 0;
-        _journalDetailFingerprint = 0;
-        _lastJournalDetailFingerprintTickMs = 0;
-        _contentsFinderStatusFingerprint = 0;
-        _lastContentsFinderStatusFingerprintTickMs = 0;
-        _contentsInfoFingerprint = 0;
-        _lastContentsInfoFingerprintTickMs = 0;
-        _contentsNoteFingerprint = 0;
-        _lastContentsNoteFingerprintTickMs = 0;
+        _lastLfgAgentSignature = 0;
         _lastLfgSignature = 0;
-        _lfgFingerprint = 0;
-        _lastLfgFingerprintTickMs = 0;
         _lastLfgDetailSignature = 0;
     }
 
     private void ResetAddonTracking(string addonName)
     {
         if (string.Equals(addonName, DutyTextPolicy.ContentsFinderAddon, StringComparison.Ordinal))
-        {
-            _lastContentsFinderSignature = 0;
-            _contentsFinderFingerprint = 0;
-            _lastContentsFinderFingerprintTickMs = 0;
-        }
+            _lastContentsFinderAgentSignature = 0;
         else if (string.Equals(addonName, DutyTextPolicy.RaidFinderAddon, StringComparison.Ordinal))
-        {
-            _lastRaidFinderSignature = 0;
-            _raidFinderFingerprint = 0;
-            _lastRaidFinderFingerprintTickMs = 0;
-        }
+            _lastRaidFinderAgentSignature = 0;
         else if (string.Equals(addonName, DutyTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
-        {
             _lastJournalDetailSignature = 0;
-            _journalDetailFingerprint = 0;
-            _lastJournalDetailFingerprintTickMs = 0;
-        }
-        else if (string.Equals(addonName, DutyTextPolicy.ContentsFinderStatusAddon, StringComparison.Ordinal))
-        {
-            _contentsFinderStatusFingerprint = 0;
-            _lastContentsFinderStatusFingerprintTickMs = 0;
-        }
-        else if (string.Equals(addonName, DutyTextPolicy.ContentsInfoAddon, StringComparison.Ordinal))
-        {
-            _contentsInfoFingerprint = 0;
-            _lastContentsInfoFingerprintTickMs = 0;
-        }
-        else if (string.Equals(addonName, DutyTextPolicy.ContentsNoteAddon, StringComparison.Ordinal))
-        {
-            _contentsNoteFingerprint = 0;
-            _lastContentsNoteFingerprintTickMs = 0;
-        }
         else if (string.Equals(addonName, DutyTextPolicy.LookingForGroupAddon, StringComparison.Ordinal))
         {
+            _lastLfgAgentSignature = 0;
             _lastLfgSignature = 0;
-            _lfgFingerprint = 0;
-            _lastLfgFingerprintTickMs = 0;
         }
         else if (string.Equals(addonName, DutyTextPolicy.LookingForGroupDetailAddon, StringComparison.Ordinal))
-        {
             _lastLfgDetailSignature = 0;
-        }
+
+        _swapper.ResetFingerprint(addonName);
     }
 
     private void TranslateAddon(string addonName, AtkUnitBase* addon, JournalDetailOwner journalDetailOwner)
@@ -465,9 +378,8 @@ public sealed unsafe class DutyHandler : IDisposable
                 translateDescriptions,
                 showEnglish,
                 _log);
-            _lastContentsFinderSignature = ComputeContentsFinderSignature(addon);
-            _contentsFinderFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
-            _lastContentsFinderFingerprintTickMs = Environment.TickCount64;
+            _lastContentsFinderAgentSignature = ComputeContentsFinderAgentSignature();
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
         else if (string.Equals(addonName, DutyTextPolicy.RaidFinderAddon, StringComparison.Ordinal))
         {
@@ -479,9 +391,8 @@ public sealed unsafe class DutyHandler : IDisposable
                 dutyLookup,
                 translateNames,
                 showEnglish);
-            _lastRaidFinderSignature = ComputeRaidFinderSignature(addon);
-            _raidFinderFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
-            _lastRaidFinderFingerprintTickMs = Environment.TickCount64;
+            _lastRaidFinderAgentSignature = ComputeRaidFinderAgentSignature();
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
         else if (string.Equals(addonName, DutyTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
         {
@@ -511,8 +422,7 @@ public sealed unsafe class DutyHandler : IDisposable
                 showEnglish,
                 _log);
             _lastJournalDetailSignature = ComputeDutyJournalDetailSignature(detailAddon, journalDetailOwner);
-            _journalDetailFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false);
-            _lastJournalDetailFingerprintTickMs = Environment.TickCount64;
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: false);
         }
         else if (string.Equals(addonName, DutyTextPolicy.ContentsFinderConfirmAddon, StringComparison.Ordinal))
         {
@@ -537,8 +447,7 @@ public sealed unsafe class DutyHandler : IDisposable
                 dutyLookup,
                 translateNames,
                 showEnglish);
-            _contentsFinderStatusFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
-            _lastContentsFinderStatusFingerprintTickMs = Environment.TickCount64;
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
         else if (string.Equals(addonName, DutyTextPolicy.ContentsInfoAddon, StringComparison.Ordinal))
         {
@@ -550,8 +459,7 @@ public sealed unsafe class DutyHandler : IDisposable
                 translateDescriptions,
                 showEnglish,
                 _log);
-            _contentsInfoFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
-            _lastContentsInfoFingerprintTickMs = Environment.TickCount64;
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
         else if (string.Equals(addonName, DutyTextPolicy.ContentsNoteAddon, StringComparison.Ordinal))
         {
@@ -563,16 +471,14 @@ public sealed unsafe class DutyHandler : IDisposable
                 translateDescriptions,
                 showEnglish,
                 _log);
-            _contentsNoteFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
-            _lastContentsNoteFingerprintTickMs = Environment.TickCount64;
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
         else if (string.Equals(addonName, DutyTextPolicy.LookingForGroupAddon, StringComparison.Ordinal))
         {
-            // Capture pre-swap English signature and fingerprint BEFORE swapping because PostDraw
-            // restores English before the next PreDraw checks them.
+            // Capture pre-swap English signature BEFORE swapping because PostDraw restores English.
+            _lastLfgAgentSignature = ComputeLfgAgentSignature();
             _lastLfgSignature = ComputeLfgSignature(addon);
-            _lfgFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
-            _lastLfgFingerprintTickMs = Environment.TickCount64;
+            _swapper.RecordFingerprint(addonName, _lastLfgSignature);
             TranslateLookingForGroupCore(
                 _swapper,
                 addon,
@@ -600,8 +506,6 @@ public sealed unsafe class DutyHandler : IDisposable
                 mapShowEnglish);
         }
 
-        // Always clear Dirty after a scan so empty/unmatched scans throttle via
-        // ShouldRetryEmptyScan(addonName, 250) instead of scanning on every PreDraw frame.
         _swapper.MarkScanned(addonName, clearDirty: true);
     }
 
@@ -799,10 +703,10 @@ public sealed unsafe class DutyHandler : IDisposable
             return swappedAny;
 
         HashSet<nint>? excludedButtons = null;
-        CollectButtonSubtreeNodes(addon->AcceptMapButton, ref excludedButtons);
-        CollectButtonSubtreeNodes(addon->InitiateButton, ref excludedButtons);
-        CollectButtonSubtreeNodes(addon->AbandonDeclineButton, ref excludedButtons);
-        CollectButtonSubtreeNodes(addon->AtkComponentButton2C8, ref excludedButtons);
+        AtkNodeHelpers.CollectButtonSubtreeNodes(addon->AcceptMapButton, ref excludedButtons);
+        AtkNodeHelpers.CollectButtonSubtreeNodes(addon->InitiateButton, ref excludedButtons);
+        AtkNodeHelpers.CollectButtonSubtreeNodes(addon->AbandonDeclineButton, ref excludedButtons);
+        AtkNodeHelpers.CollectButtonSubtreeNodes(addon->AtkComponentButton2C8, ref excludedButtons);
 
         foreach (var address in nodes)
         {
@@ -944,61 +848,15 @@ public sealed unsafe class DutyHandler : IDisposable
         bool translateDescriptions,
         bool showEnglish,
         PluginLog? log = null)
-    {
-        if (addon is null)
-            return false;
-
-        swapper.BindAddon(DutyTextPolicy.ContentsInfoAddon, addon);
-        var nodes = swapper.CollectTextNodes(addon);
-        swapper.CollectComponentListRendererNodes(addon, nodes);
-        swapper.PruneToCollectedNodes(DutyTextPolicy.ContentsInfoAddon);
-
-        var swappedAny = false;
-        var loggedFitFailure = false;
-        foreach (var address in nodes)
-        {
-            var node = (AtkTextNode*)address;
-            if (!IsNodeVisible(node))
-                continue;
-
-            var text = SeStringNodeText.ReadNodePlainText(node);
-            if (string.IsNullOrWhiteSpace(text))
-                continue;
-
-            if (translateNames
-                && DutyTextPolicy.TryTranslateWithAffixes(
-                    text,
-                    core => ResolveDutyOrCategoryForDisplay(core, includeContentsNote: true, lookup, showEnglish),
-                    out var translatedName))
-            {
-                if (SwapPreservingRowLayout(swapper, DutyTextPolicy.ContentsInfoAddon, node, translatedName))
-                    swappedAny = true;
-                continue;
-            }
-
-            if (translateDescriptions && lookup.TryResolveAnyDescriptionByEnglish(text, out var descCn))
-            {
-                var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0 || (node->TextFlags & TextFlags.MultiLine) != 0;
-                var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.PreserveLayout;
-                if (SwapDescriptionText(
-                        swapper,
-                        DutyTextPolicy.ContentsInfoAddon,
-                        node,
-                        descCn,
-                        fitMode))
-                {
-                    swappedAny = true;
-                }
-                else if (!loggedFitFailure)
-                {
-                    loggedFitFailure = true;
-                    LogDescriptionFitFailure(log, DutyTextPolicy.ContentsInfoAddon, node, fitMode, descCn.Length);
-                }
-            }
-        }
-
-        return swappedAny;
-    }
+        => TranslateDutyListWithDescriptionsCore(
+            swapper,
+            DutyTextPolicy.ContentsInfoAddon,
+            addon,
+            lookup,
+            translateNames,
+            translateDescriptions,
+            showEnglish,
+            log);
 
     /// <summary>
     /// Translates Challenge Log (<c>ContentsNote</c>) challenge titles and categories (<c>Duties</c>)
@@ -1013,21 +871,40 @@ public sealed unsafe class DutyHandler : IDisposable
         bool translateDescriptions,
         bool showEnglish,
         PluginLog? log = null)
+        => TranslateDutyListWithDescriptionsCore(
+            swapper,
+            DutyTextPolicy.ContentsNoteAddon,
+            addon,
+            lookup,
+            translateNames,
+            translateDescriptions,
+            showEnglish,
+            log);
+
+    private static bool TranslateDutyListWithDescriptionsCore(
+        DrawNodeSwapper swapper,
+        string addonName,
+        AtkUnitBase* addon,
+        DutyLookup lookup,
+        bool translateNames,
+        bool translateDescriptions,
+        bool showEnglish,
+        PluginLog? log)
     {
         if (addon is null)
             return false;
 
-        swapper.BindAddon(DutyTextPolicy.ContentsNoteAddon, addon);
+        swapper.BindAddon(addonName, addon);
         var nodes = swapper.CollectTextNodes(addon);
         swapper.CollectComponentListRendererNodes(addon, nodes);
-        swapper.PruneToCollectedNodes(DutyTextPolicy.ContentsNoteAddon);
+        swapper.PruneToCollectedNodes(addonName);
 
         var swappedAny = false;
         var loggedFitFailure = false;
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            if (!IsNodeVisible(node))
+            if (!AtkNodeHelpers.IsNodeVisible(node))
                 continue;
 
             var text = SeStringNodeText.ReadNodePlainText(node);
@@ -1040,7 +917,7 @@ public sealed unsafe class DutyHandler : IDisposable
                     core => ResolveDutyOrCategoryForDisplay(core, includeContentsNote: true, lookup, showEnglish),
                     out var translatedName))
             {
-                if (SwapPreservingRowLayout(swapper, DutyTextPolicy.ContentsNoteAddon, node, translatedName))
+                if (SwapPreservingRowLayout(swapper, addonName, node, translatedName))
                     swappedAny = true;
                 continue;
             }
@@ -1049,19 +926,14 @@ public sealed unsafe class DutyHandler : IDisposable
             {
                 var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0 || (node->TextFlags & TextFlags.MultiLine) != 0;
                 var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.PreserveLayout;
-                if (SwapDescriptionText(
-                        swapper,
-                        DutyTextPolicy.ContentsNoteAddon,
-                        node,
-                        descCn,
-                        fitMode))
+                if (SwapDescriptionText(swapper, addonName, node, descCn, fitMode))
                 {
                     swappedAny = true;
                 }
                 else if (!loggedFitFailure)
                 {
                     loggedFitFailure = true;
-                    LogDescriptionFitFailure(log, DutyTextPolicy.ContentsNoteAddon, node, fitMode, descCn.Length);
+                    LogDescriptionFitFailure(log, addonName, node, fitMode, descCn.Length);
                 }
             }
         }
@@ -1164,33 +1036,7 @@ public sealed unsafe class DutyHandler : IDisposable
         bool showEnglish)
     {
         var nodes = swapper.CollectTextNodesFrom(listNode);
-        if (list is not null
-            && list->ItemRendererList is not null
-            && list->ListLength > 0
-            && list->AllocatedItemRendererListLength > 0)
-        {
-            var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), 256);
-            for (var i = 0; i < count; i++)
-            {
-                var renderer = list->ItemRendererList[i].AtkComponentListItemRenderer;
-                if (renderer is null)
-                    continue;
-
-                if (renderer->ButtonTextNode is not null)
-                    swapper.AddNode(renderer->ButtonTextNode);
-
-                var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
-                if (uld->NodeList is not null)
-                {
-                    for (var j = 0; j < uld->NodeListCount; j++)
-                    {
-                        var child = uld->NodeList[j];
-                        if (child is not null && child->Type == NodeType.Text)
-                            swapper.AddNode((AtkTextNode*)child);
-                    }
-                }
-            }
-        }
+        swapper.AddComponentListRendererNodes(list);
 
         var swappedAny = false;
         foreach (var address in nodes)
@@ -1687,33 +1533,46 @@ public sealed unsafe class DutyHandler : IDisposable
         return agent is null ? 0u : agent->LastViewedListing.DutyId;
     }
 
-    private static ulong ComputeContentsFinderSignature(AtkUnitBase* addon)
+    private static ulong ComputeContentsFinderAgentSignature()
     {
-        var hash = ComputeContentsFinderAddonSignature(addon);
-
+        var hash = AtkHash.OffsetBasis;
         var agent = AgentContentsFinder.Instance();
         if (agent is not null)
         {
-            hash = MixUInt(hash, (uint)agent->SelectedDuty.ContentType);
-            hash = MixUInt(hash, agent->SelectedDuty.Id);
-            hash = MixUInt(hash, (uint)agent->InterfaceSub.SelectedDutyId);
-            hash = MixUInt(hash, agent->SelectedTab);
-            hash = HashUtf8Span(hash, agent->InterfaceSub.Description.AsSpan());
+            hash = AtkHash.MixUInt(hash, (uint)agent->SelectedDuty.ContentType);
+            hash = AtkHash.MixUInt(hash, agent->SelectedDuty.Id);
+            hash = AtkHash.MixUInt(hash, (uint)agent->InterfaceSub.SelectedDutyId);
+            hash = AtkHash.MixUInt(hash, agent->SelectedTab);
+            hash = AtkHash.MixUtf8Span(hash, agent->InterfaceSub.Description.AsSpan());
         }
 
         return hash;
     }
 
-    private static ulong ComputeRaidFinderSignature(AtkUnitBase* addon)
+    private static ulong ComputeRaidFinderAgentSignature()
     {
-        var hash = ComputeContentsFinderAddonSignature(addon);
-
+        var hash = AtkHash.OffsetBasis;
         var agent = AgentRaidFinder.Instance();
         if (agent is not null)
         {
-            hash = MixUInt(hash, agent->SelectedTab);
-            hash = MixUInt(hash, agent->SelectedEntry);
-            hash = MixUInt(hash, (uint)agent->InterfaceSub.SelectedDutyId);
+            hash = AtkHash.MixUInt(hash, agent->SelectedTab);
+            hash = AtkHash.MixUInt(hash, agent->SelectedEntry);
+            hash = AtkHash.MixUInt(hash, (uint)agent->InterfaceSub.SelectedDutyId);
+        }
+
+        return hash;
+    }
+
+    private static ulong ComputeLfgAgentSignature()
+    {
+        var hash = AtkHash.OffsetBasis;
+        var agent = AgentLookingForGroup.Instance();
+        if (agent is not null)
+        {
+            hash = AtkHash.MixUInt(hash, agent->NumberOfListingsDisplayed);
+            hash = AtkHash.MixUInt(hash, agent->CategoryTab);
+            hash = AtkHash.MixUInt(hash, agent->SearchAreaTab);
+            hash = AtkHash.MixUInt(hash, agent->GroupTypeTab);
         }
 
         return hash;
@@ -1760,18 +1619,18 @@ public sealed unsafe class DutyHandler : IDisposable
         byte selectedTab,
         ReadOnlySpan<byte> agentDescriptionBytes)
     {
-        var hash = 14695981039346656037UL;
-        hash = MixUInt(hash, (uint)owner);
-        hash = MixUInt(hash, (uint)selectedDuty.ContentType);
-        hash = MixUInt(hash, selectedDuty.Id);
-        hash = MixUInt(hash, selectedTab);
-        hash = HashUtf8Span(hash, agentDescriptionBytes);
+        var hash = AtkHash.OffsetBasis;
+        hash = AtkHash.MixUInt(hash, (uint)owner);
+        hash = AtkHash.MixUInt(hash, (uint)selectedDuty.ContentType);
+        hash = AtkHash.MixUInt(hash, selectedDuty.Id);
+        hash = AtkHash.MixUInt(hash, selectedTab);
+        hash = AtkHash.MixUtf8Span(hash, agentDescriptionBytes);
 
         if (addon is not null
             && addon->DutyNameTextNode is not null
             && addon->DutyNameTextNode->AtkResNode.Type == NodeType.Text)
         {
-            hash = HashNodeText(hash, addon->DutyNameTextNode);
+            hash = AtkHash.MixNodeText(hash, addon->DutyNameTextNode);
         }
 
         return hash;
@@ -1779,7 +1638,7 @@ public sealed unsafe class DutyHandler : IDisposable
 
     internal static ulong ComputeContentsFinderAddonSignature(AtkUnitBase* addon)
     {
-        var hash = 14695981039346656037UL;
+        var hash = AtkHash.OffsetBasis;
         if (addon is null || addon->UldManager.NodeList is null)
             return hash;
 
@@ -1795,17 +1654,17 @@ public sealed unsafe class DutyHandler : IDisposable
 
             if (componentType == ComponentType.RadioButton)
             {
-                hash = MixUInt(hash, ((AtkComponentRadioButton*)component)->Flags);
+                hash = AtkHash.MixUInt(hash, ((AtkComponentRadioButton*)component)->Flags);
             }
             else if (componentType == ComponentType.TreeList)
             {
                 var treeList = (AtkComponentTreeList*)component;
-                hash = MixUInt(hash, treeList->ItemCount);
-                hash = HashComponentListState(hash, &treeList->AtkComponentList, maxRows: 24);
+                hash = AtkHash.MixUInt(hash, treeList->ItemCount);
+                hash = AtkHash.MixComponentList(hash, &treeList->AtkComponentList, maxRows: 24, includeSelectedIndex: false);
             }
             else if (componentType == ComponentType.List)
             {
-                hash = HashComponentListState(hash, (AtkComponentList*)component, maxRows: 24);
+                hash = AtkHash.MixComponentList(hash, (AtkComponentList*)component, maxRows: 24, includeSelectedIndex: false);
             }
         }
 
@@ -1819,10 +1678,10 @@ public sealed unsafe class DutyHandler : IDisposable
         var agent = AgentLookingForGroup.Instance();
         if (agent is not null)
         {
-            hash = MixUInt(hash, agent->NumberOfListingsDisplayed);
-            hash = MixUInt(hash, agent->CategoryTab);
-            hash = MixUInt(hash, agent->SearchAreaTab);
-            hash = MixUInt(hash, agent->GroupTypeTab);
+            hash = AtkHash.MixUInt(hash, agent->NumberOfListingsDisplayed);
+            hash = AtkHash.MixUInt(hash, agent->CategoryTab);
+            hash = AtkHash.MixUInt(hash, agent->SearchAreaTab);
+            hash = AtkHash.MixUInt(hash, agent->GroupTypeTab);
         }
 
         return hash;
@@ -1830,7 +1689,7 @@ public sealed unsafe class DutyHandler : IDisposable
 
     internal static ulong ComputeLfgAddonSignature(AtkUnitBase* addon)
     {
-        var hash = 14695981039346656037UL;
+        var hash = AtkHash.OffsetBasis;
         if (addon is null || addon->UldManager.NodeList is null)
             return hash;
 
@@ -1844,7 +1703,7 @@ public sealed unsafe class DutyHandler : IDisposable
             {
                 var textNode = (AtkTextNode*)resNode;
                 if (IsNodeVisible(textNode))
-                    hash = HashNodeText(hash, textNode);
+                    hash = AtkHash.MixNodeText(hash, textNode);
                 continue;
             }
 
@@ -1857,17 +1716,17 @@ public sealed unsafe class DutyHandler : IDisposable
 
             if (componentType == ComponentType.RadioButton)
             {
-                hash = MixUInt(hash, ((AtkComponentRadioButton*)component)->Flags);
+                hash = AtkHash.MixUInt(hash, ((AtkComponentRadioButton*)component)->Flags);
             }
             else if (componentType == ComponentType.TreeList)
             {
                 var treeList = (AtkComponentTreeList*)component;
-                hash = MixUInt(hash, treeList->ItemCount);
-                hash = HashComponentListState(hash, &treeList->AtkComponentList, maxRows: 32);
+                hash = AtkHash.MixUInt(hash, treeList->ItemCount);
+                hash = AtkHash.MixComponentList(hash, &treeList->AtkComponentList, maxRows: 32, includeSelectedIndex: false);
             }
             else if (componentType == ComponentType.List)
             {
-                hash = HashComponentListState(hash, (AtkComponentList*)component, maxRows: 32);
+                hash = AtkHash.MixComponentList(hash, (AtkComponentList*)component, maxRows: 32, includeSelectedIndex: false);
             }
         }
 
@@ -1890,10 +1749,10 @@ public sealed unsafe class DutyHandler : IDisposable
 
     internal static ulong ComputeLfgDetailSignature(ulong listingId, uint dutyId, AddonLookingForGroupDetail* addon)
     {
-        var hash = 14695981039346656037UL;
-        hash = MixUInt(hash, (uint)listingId);
-        hash = MixUInt(hash, (uint)(listingId >> 32));
-        hash = MixUInt(hash, dutyId);
+        var hash = AtkHash.OffsetBasis;
+        hash = AtkHash.MixUInt(hash, (uint)listingId);
+        hash = AtkHash.MixUInt(hash, (uint)(listingId >> 32));
+        hash = AtkHash.MixUInt(hash, dutyId);
 
         if (addon is not null)
         {
@@ -1903,7 +1762,7 @@ public sealed unsafe class DutyHandler : IDisposable
                 && dutyNode != addon->DescriptionTextNode
                 && dutyNode != addon->PartyLeaderTextNode)
             {
-                hash = HashNodeText(hash, dutyNode);
+                hash = AtkHash.MixNodeText(hash, dutyNode);
             }
 
             var locationNode = addon->LocationTextNode;
@@ -1912,80 +1771,11 @@ public sealed unsafe class DutyHandler : IDisposable
                 && locationNode != addon->DescriptionTextNode
                 && locationNode != addon->PartyLeaderTextNode)
             {
-                hash = HashNodeText(hash, locationNode);
+                hash = AtkHash.MixNodeText(hash, locationNode);
             }
         }
 
         return hash;
-    }
-
-    private static ulong HashComponentListState(ulong hash, AtkComponentList* list, int maxRows)
-    {
-        if (list is null)
-            return hash;
-
-        hash = MixUInt(hash, (uint)list->FirstVisibleItemIndex);
-        hash = MixUInt(hash, (uint)list->ScrollOffset);
-        hash = MixUInt(hash, (uint)list->ListLength);
-
-        if (list->ItemRendererList is null
-            || list->ListLength <= 0
-            || list->AllocatedItemRendererListLength <= 0)
-        {
-            return hash;
-        }
-
-        var count = Math.Min(Math.Min(list->ListLength, list->AllocatedItemRendererListLength), maxRows);
-        for (var i = 0; i < count; i++)
-        {
-            var renderer = list->ItemRendererList[i].AtkComponentListItemRenderer;
-            if (renderer is null)
-                continue;
-
-            hash = HashNodeText(hash, renderer->ButtonTextNode);
-            var uld = &renderer->AtkComponentButton.AtkComponentBase.UldManager;
-            if (uld->NodeList is not null)
-            {
-                var nodeLimit = Math.Min((int)uld->NodeListCount, 12);
-                for (var j = 0; j < nodeLimit; j++)
-                {
-                    var child = uld->NodeList[j];
-                    if (child is not null && child->Type == NodeType.Text)
-                        hash = HashNodeText(hash, (AtkTextNode*)child);
-                }
-            }
-        }
-
-        return hash;
-    }
-
-    private static ulong HashNodeText(ulong hash, AtkTextNode* node)
-    {
-        hash ^= 0xFF;
-        hash *= 1099511628211UL;
-        if (node is null)
-            return hash;
-
-        return HashUtf8Span(hash, node->NodeText.AsSpan());
-    }
-
-    private static ulong HashUtf8Span(ulong hash, ReadOnlySpan<byte> span)
-    {
-        hash ^= 0xFE;
-        hash *= 1099511628211UL;
-        for (var i = 0; i < span.Length; i++)
-        {
-            hash ^= span[i];
-            hash *= 1099511628211UL;
-        }
-
-        return hash;
-    }
-
-    private static ulong MixUInt(ulong hash, uint value)
-    {
-        hash ^= value;
-        return hash * 1099511628211UL;
     }
 
     private static bool SwapPreservingRowLayout(
@@ -1993,22 +1783,7 @@ public sealed unsafe class DutyHandler : IDisposable
         string addonName,
         AtkTextNode* node,
         string text)
-    {
-        var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
-        var fittedText = maxWidth >= MinRowTrimWidth
-            ? TextFitter.TruncateToFit(
-                text,
-                maxWidth,
-                candidate => swapper.MeasureText(node, candidate).Width)
-            : text;
-        return swapper.SwapUtf8(
-            addonName,
-            node,
-            text,
-            DrawNodeSwapper.ToNullTerminatedUtf8(fittedText),
-            NodeFitMode.PreserveLayout,
-            maxWrapExtraHeight: 0);
-    }
+        => swapper.SwapFittedPreserveLayout(addonName, node, text);
 
     private static bool SwapDescriptionText(
         DrawNodeSwapper swapper,
@@ -2077,56 +1852,6 @@ public sealed unsafe class DutyHandler : IDisposable
             AddSubtreeTextNodes(swapper, node->ChildNode, depth + 1);
     }
 
-    private static void CollectButtonSubtreeNodes(AtkComponentButton* button, ref HashSet<nint>? excluded)
-    {
-        if (button is null)
-            return;
-
-        excluded ??= [];
-        if (button->ButtonTextNode is not null)
-            excluded.Add((nint)button->ButtonTextNode);
-
-        var uld = &button->AtkComponentBase.UldManager;
-        if (uld->RootNode is not null)
-            CollectExcludedSubtree(uld->RootNode, excluded, 0);
-
-        if (uld->NodeList is not null)
-        {
-            for (var i = 0; i < uld->NodeListCount; i++)
-                CollectExcludedNodeAndChildren(uld->NodeList[i], excluded, 0);
-        }
-    }
-
-    private static void CollectExcludedSubtree(AtkResNode* node, HashSet<nint> excluded, int depth)
-    {
-        if (node is null || depth > 12)
-            return;
-
-        CollectExcludedNodeAndChildren(node, excluded, depth);
-        for (var prev = node->PrevSiblingNode; prev is not null; prev = prev->PrevSiblingNode)
-        {
-            if (!CollectExcludedNodeAndChildren(prev, excluded, depth))
-                break;
-        }
-
-        for (var next = node->NextSiblingNode; next is not null; next = next->NextSiblingNode)
-        {
-            if (!CollectExcludedNodeAndChildren(next, excluded, depth))
-                break;
-        }
-    }
-
-    private static bool CollectExcludedNodeAndChildren(AtkResNode* node, HashSet<nint> excluded, int depth)
-    {
-        if (node is null || depth > 12 || !excluded.Add((nint)node))
-            return false;
-
-        if (node->ChildNode is not null)
-            CollectExcludedSubtree(node->ChildNode, excluded, depth + 1);
-
-        return true;
-    }
-
     private static void LogDescriptionFitFailure(
         PluginLog? log,
         string addonName,
@@ -2145,7 +1870,7 @@ public sealed unsafe class DutyHandler : IDisposable
     }
 
     private static bool IsNodeVisible(AtkTextNode* node)
-        => node is not null && (node->AtkResNode.NodeFlags & NodeFlags.Visible) != 0;
+        => AtkNodeHelpers.IsNodeVisible(node);
 
     public void Dispose()
     {
@@ -2153,19 +1878,12 @@ public sealed unsafe class DutyHandler : IDisposable
             return;
 
         _disposed = true;
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            if (DutyTextPolicy.RequiresPostDrawRestore(addonName))
-                _addonLifecycle.UnregisterListener(AddonEvent.PostDraw, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.UnregisterStandard(
+            _addonLifecycle,
+            AddonNames,
+            _onAddonEvent,
+            DutyTextPolicy.RequiresPostDrawRestore);
 
-        _swapper.RestoreAll();
+        _swapper.RestoreAllLive(_gameGui, AddonNames, ResolveLiveAddon);
     }
 }

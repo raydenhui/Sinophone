@@ -18,6 +18,7 @@ public sealed class HarnessHost : IDisposable
     private readonly IGameGui _gameGui;
     private readonly HarnessSession _session;
     private readonly Func<string, string?> _englishForChinese;
+    private readonly Func<string?>? _gameVersion;
 
     public HarnessHost(
         Configuration configuration,
@@ -27,13 +28,15 @@ public sealed class HarnessHost : IDisposable
         ITextureReadbackProvider readback,
         Func<string, string?> englishForChinese,
         Func<string> reportDirectory,
-        IPluginLog log)
+        IPluginLog log,
+        Func<string?>? gameVersion = null)
     {
         _configuration = configuration;
         _log = new PluginLog(log, configuration, LogCategory.Diagnostics);
         _talkSurface = new TalkHarnessSurface(gameGui, _log);
         _gameGui = gameGui;
         _englishForChinese = englishForChinese;
+        _gameVersion = gameVersion;
 
         _session = new HarnessSession(
             getStore,
@@ -111,7 +114,7 @@ public sealed class HarnessHost : IDisposable
         // the same line again.
         var casesToRun = injectLines ? cases : HarnessCatalog.SingleLine(cases);
 
-        return _session.Start(casesToRun, driver, _configuration.Variant.ToString(), _configuration.LastDataVersion);
+        return _session.Start(casesToRun, driver, _configuration.Variant.ToString(), _gameVersion?.Invoke());
     }
 
     /// <summary>Starts a chat bubble run above one character.</summary>
@@ -121,7 +124,7 @@ public sealed class HarnessHost : IDisposable
         {
             Capture = captureFrames ? _capture : null,
         };
-        return _session.Start(cases, driver, _configuration.Variant.ToString(), _configuration.LastDataVersion);
+        return _session.Start(cases, driver, _configuration.Variant.ToString(), _gameVersion?.Invoke());
     }
 
     public void Dispose()

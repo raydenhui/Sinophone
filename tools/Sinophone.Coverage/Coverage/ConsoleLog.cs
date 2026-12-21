@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Dalamud.Plugin.Services;
 using Serilog;
 using Serilog.Events;
@@ -9,8 +10,11 @@ namespace Sinophone.Coverage;
 /// Prints the store's warnings and errors. Debug and info are dropped: the coverage run reads
 /// thousands of lines and the store logs one per sheet.
 /// </summary>
-internal sealed class ConsoleLog : IPluginLog
+internal sealed partial class ConsoleLog : IPluginLog
 {
+    [GeneratedRegex(@"\{[^}]+\}", RegexOptions.CultureInvariant)]
+    private static partial Regex PlaceholderPattern();
+
     public ILogger Logger { get; } = Serilog.Core.Logger.None;
 
     public LogEventLevel MinimumLogLevel { get; set; } = LogEventLevel.Warning;
@@ -32,12 +36,21 @@ internal sealed class ConsoleLog : IPluginLog
     public void Write(LogEventLevel level, Exception? exception, string messageTemplate, params object[] values)
         => Print(level, messageTemplate, values, exception);
 
+    internal static string Format(string template, object[] values)
+    {
+        if (values.Length == 0)
+            return template;
+
+        var index = 0;
+        return PlaceholderPattern().Replace(template, match =>
+            index < values.Length
+                ? Convert.ToString(values[index++], CultureInfo.InvariantCulture) ?? string.Empty
+                : match.Value);
+    }
+
     private static void Print(LogEventLevel level, string template, object[] values, Exception? exception = null)
     {
-        var message = template;
-        for (var i = 0; i < values.Length; i++)
-            message = message.Replace("{" + i + "}", Convert.ToString(values[i], CultureInfo.InvariantCulture) ?? "", StringComparison.Ordinal);
-
+        var message = Format(template, values);
         Console.Error.WriteLine($"{level,-7} {message}{(exception is null ? "" : $" ({exception.Message})")}");
     }
 }

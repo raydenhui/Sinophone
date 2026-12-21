@@ -101,14 +101,14 @@ public sealed class SheetDescriptor<T> : ISheetDescriptor, IParameterizedTemplat
 }
 
 /// <summary>
-/// The v1 sheet set. Every entry must stay in sync with the DataPrep tool, which
-/// writes artifacts keyed by the same sheet and field names.
+/// Live client sheets indexed by <see cref="TranslationStore"/>. Keep every entry in sync with
+/// <see cref="RawExdTranslationLoader.SheetSpecs"/>.
 /// </summary>
 public static class SheetCatalog
 {
     public static IReadOnlyList<ISheetDescriptor> Create(IDataManager dataManager)
     {
-        var descriptors = new List<ISheetDescriptor>(45);
+        var descriptors = new List<ISheetDescriptor>(80);
 
         Add<DefaultTalk>(dataManager, descriptors, "DefaultTalk", "Text", false,
             static row => ExtractCollection(row.Text));
@@ -146,9 +146,8 @@ public static class SheetCatalog
         Add<PartyContentTextData>(dataManager, descriptors, "PartyContentTextData", "Data", false,
             static row => ExtractSingle(row.Data));
 
-        // Dialogue sheets added for issue #19. HWDDevLevelWebText and
-        // InclusionShopWelcomText expose unnamed columns, which Lumina surfaces as
-        // Unknown0 and Unknown1.
+        // HWDDevLevelWebText and InclusionShopWelcomText expose unnamed columns, which Lumina
+        // surfaces as Unknown0 and Unknown1.
         Add<GimmickTalk>(dataManager, descriptors, "GimmickTalk", "Message", false,
             static row => ExtractSingle(row.Message));
         Add<GimmickBill>(dataManager, descriptors, "GimmickBill", "Text", false,

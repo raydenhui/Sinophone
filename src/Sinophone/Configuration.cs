@@ -192,17 +192,20 @@ public sealed class Configuration : IPluginConfiguration
     internal Dictionary<string, Newtonsoft.Json.Linq.JToken>? LegacyProperties { get; set; }
 
     /// <summary>
-    /// Replace the game's own font files with an added font pack, so native mode can draw
-    /// Chinese without Penumbra or TexTools. The replacement is game-wide, so the setting is on
-    /// the General tab. The plugin ships no font data.
+    /// Legacy v1 single-path font setting. Read during deserialization for one-time migration into
+    /// <see cref="ActiveFontPack"/>, never written back to disk.
     /// </summary>
     public bool BuiltInFontEnabled { get; set; }
 
+    public bool ShouldSerializeBuiltInFontEnabled() => false;
+
     /// <summary>
-    /// A <c>.ttmp2</c> font mod or a folder that holds the game's font files. This is the old
-    /// single-path setting: it is imported into <see cref="ActiveFontPack"/> once and then cleared.
+    /// Legacy v1 <c>.ttmp2</c> or folder path. Imported into <see cref="ActiveFontPack"/> once and
+    /// never written back to disk.
     /// </summary>
     public string BuiltInFontPackPath { get; set; } = string.Empty;
+
+    public bool ShouldSerializeBuiltInFontPackPath() => false;
 
     /// <summary>
     /// Folder id of the added font pack the built-in replacement uses. Empty selects the game's
@@ -454,18 +457,6 @@ public sealed class Configuration : IPluginConfiguration
     /// new data is ready.
     /// </summary>
     public bool CheckForDataUpdates { get; set; } = true;
-
-    /// <summary>
-    /// Version of the translation data downloaded into the plugin config directory.
-    /// Empty when the copy embedded in the plugin is in use.
-    /// </summary>
-    public string LastDataVersion { get; set; } = string.Empty;
-
-    /// <summary>True when the downloaded Simplified artifact matches <see cref="LastDataVersion"/>.</summary>
-    public bool HasSimplifiedData { get; set; }
-
-    /// <summary>True when the downloaded Traditional artifact matches <see cref="LastDataVersion"/>.</summary>
-    public bool HasTraditionalData { get; set; }
 
     /// <summary>
     /// True when the settings show this group's detail logs. Warnings and errors are

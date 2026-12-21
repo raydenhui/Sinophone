@@ -109,17 +109,6 @@ public static class FontPackFiles
         => TryParseNumberedTexture(Normalize(gamePath), "common/font/font_lobby");
 
     /// <summary>
-    /// Returns the 1-based atlas index for <c>common/font/font{N}.tex</c> or
-    /// <c>common/font/font_lobby{N}.tex</c>, or null for any other path.
-    /// </summary>
-    public static int? TryGetAtlasIndex(string gamePath)
-    {
-        var normalized = Normalize(gamePath);
-        return TryParseNumberedTexture(normalized, "common/font/font")
-               ?? TryParseNumberedTexture(normalized, "common/font/font_lobby");
-    }
-
-    /// <summary>
     /// True when any path in <paramref name="gamePaths"/> references an atlas texture beyond the
     /// game's limit (7 for <c>font{N}.tex</c>, 6 for <c>font_lobby{N}.tex</c>).
     /// </summary>

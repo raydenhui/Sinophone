@@ -1,7 +1,5 @@
 using Sinophone.Display;
 using System.Runtime.InteropServices;
-using System.Text;
-using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Sinophone.Diagnostics;
@@ -30,6 +28,7 @@ internal readonly record struct MirageItemDetailNodeInfo(
 public sealed unsafe class ItemNameHandler : IDisposable
 {
     private const string ItemDetailAddon = "ItemDetail";
+    private const string ItemDetailNameSwapKey = "ItemDetail#Name";
     private const string MiragePrismItemDetailAddon = "MiragePrismPrismItemDetail";
 
     private static readonly string[] AddonNames =
@@ -68,22 +67,12 @@ public sealed unsafe class ItemNameHandler : IDisposable
     private readonly DrawNodeSwapper _swapper = new();
     private readonly TooltipVerticalReflow _itemDetailReflow = new();
     private readonly TooltipVerticalReflow _mirageDetailReflow = new();
+    private readonly SwapIntactPredicate _isItemDetailSwapIntact;
+    private readonly SwapIntactPredicate _isMirageDetailSwapIntact;
     private readonly List<MirageItemDetailNodeInfo> _mirageNodeInfos = [];
     private readonly List<nint> _mirageNodeAddresses = [];
     private readonly EventHandler<ulong> _onHoveredItemChanged;
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
-
-    /// <summary>The tooltip name node this handler changed, or 0 when it changed none.</summary>
-    private nint _tooltipNode;
-
-    /// <summary>
-    /// Cached byte buffers and node metrics so PreDraw swaps run with zero allocations
-    /// and zero per-frame debug logging.
-    /// </summary>
-    private TooltipSwap? _tooltipSwap;
-
-    /// <summary>Lines the current tooltip name uses. Two when both languages do not fit on one.</summary>
-    private int _tooltipLines = 1;
 
     private bool _tooltipDirty;
     private (string Sheet, uint RowId) _lastItemDetailDescKey;
@@ -99,7 +88,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
         Func<TranslationStore?> getStore,
         Func<NativeSurfaceLookup?> getLookup,
         ItemNameWindow window,
-        NativeTextWriter nativeWriter,
         IPluginLog log,
         FailureRecorder? failures = null)
     {
@@ -110,23 +98,15 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _getStore = getStore;
         _getLookup = getLookup;
         _window = window;
-        _ = nativeWriter;
         _failures = failures;
         _log = new PluginLog(log, configuration, LogCategory.ItemNames);
+        _isItemDetailSwapIntact = node => _swapper.HasIntactSwap(ItemDetailAddon, node);
+        _isMirageDetailSwapIntact = node => _swapper.HasIntactSwap(MiragePrismItemDetailAddon, node);
         _onHoveredItemChanged = OnHoveredItemChanged;
         _onAddonEvent = OnAddonEvent;
 
         _gameGui.HoveredItemChanged += _onHoveredItemChanged;
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.RegisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
     }
 
     /// <summary>Re-reads the hovered item and mirage tooltip. Call after a settings or store change.</summary>
@@ -140,7 +120,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
             var itemDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
             var mirageAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);
 
-            RestoreTooltip();
+            RestoreTooltip(itemDetailAddon);
             var nameMode = ResolveItemNameMode(_configuration);
             if (nameMode == DisplayMode.InGameText)
             {
@@ -174,7 +154,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     internal static DisplayMode ResolveItemNameMode(Configuration configuration)
     {
-        if (!configuration.Enabled || NativeUiPolicy.Claims(configuration, NativeComponent.OtherItemNames))
+        if (!configuration.Enabled)
             return DisplayMode.Off;
 
         return NativeUiPolicy.ModeFor(configuration, TranslationSurface.Items);
@@ -182,8 +162,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     internal static bool IsItemDescriptionInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.ItemDescriptions)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.ItemDescriptions) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.ItemDescriptions);
 
     private bool IsMirageDetailEnabled()
         => ResolveItemNameMode(_configuration) == DisplayMode.InGameText
@@ -275,8 +254,8 @@ public sealed unsafe class ItemNameHandler : IDisposable
         else
         {
             _tooltipDirty = false;
-            if (_tooltipNode != 0)
-                RestoreTooltip();
+            if (_swapper.HasEntries(ItemDetailNameSwapKey))
+                RestoreTooltip(liveAddon);
         }
 
         if (!IsItemDescriptionInGameText(_configuration))
@@ -374,62 +353,28 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
     /// <summary>
     /// Persistent PreDraw check: validates the tracked name node against <paramref name="liveAddon"/>
-    /// BEFORE dereferencing it so a recreated addon or replaced node can never trigger a
-    /// use-after-free. When the live node still holds our Chinese bytes, does nothing (zero
-    /// <c>GetAddonByName</c>, zero <c>SetText</c>, zero <c>ResizeNodeForCurrentText</c>).
-    /// Restored cleanly when hidden, finalized, disabled, or disposed.
+    /// via <see cref="DrawNodeSwapper"/> BEFORE dereferencing so a recreated addon can never
+    /// trigger a use-after-free.
     /// </summary>
     private void ReapplyTooltip(AtkUnitBase* liveAddon)
     {
-        if (_tooltipNode == 0
-            || _tooltipSwap is not { } swap
-            || ResolveItemNameMode(_configuration) != DisplayMode.InGameText)
+        if (ResolveItemNameMode(_configuration) != DisplayMode.InGameText
+            || !_swapper.HasEntries(ItemDetailNameSwapKey))
         {
             return;
         }
 
-        var isCurrent = liveAddon is not null
-            ? IsTooltipNodeCurrent(liveAddon, _tooltipNode)
-            : CurrentNameNode() == _tooltipNode;
-        if (!isCurrent)
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
+        if (addon is null)
         {
             ForgetTooltip();
             return;
         }
 
-        var node = (AtkTextNode*)_tooltipNode;
-        if (node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes))
-            return;
-
-        ApplySwap(node, swap);
-    }
-
-    internal static bool IsTooltipNodeCurrent(AtkUnitBase* liveAddon, nint trackedNode)
-        => trackedNode != 0
-           && liveAddon is not null
-           && (nint)((AddonItemDetail*)liveAddon)->ItemNameText == trackedNode;
-
-    internal static bool TryReapplyTrackedTooltipNode(
-        AtkUnitBase* liveAddon,
-        ref nint trackedNode,
-        ReadOnlySpan<byte> expectedChineseBytes,
-        Action<nint> reapplyAction)
-    {
-        if (trackedNode == 0)
-            return false;
-
-        if (!IsTooltipNodeCurrent(liveAddon, trackedNode))
-        {
-            trackedNode = 0;
-            return false;
-        }
-
-        var node = (AtkTextNode*)trackedNode;
-        if (node->NodeText.AsSpan().SequenceEqual(expectedChineseBytes))
-            return true;
-
-        reapplyAction(trackedNode);
-        return true;
+        if (_swapper.SyncForDraw(ItemDetailNameSwapKey, addon))
+            _tooltipDirty = true;
     }
 
     private void Show(ulong hoveredItem)
@@ -487,207 +432,51 @@ public sealed unsafe class ItemNameHandler : IDisposable
     }
 
     /// <summary>
-    /// Writes the name into the tooltip's own name node. Returns false when the addon
-    /// or the node is missing, so the caller can show the overlay instead.
+    /// Writes the name into the tooltip's own name node via <see cref="DrawNodeSwapper"/>.
+    /// Returns false when the addon or the node is missing, so the caller can show the overlay instead.
     /// </summary>
     private bool TryWriteTooltip(ItemNameContent content)
     {
-        var node = CurrentNameNode();
-        if (node == 0)
+        var addon = (AddonItemDetail*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
+        if (addon is null || addon->ItemNameText is null)
         {
             _log.Debug("Native item name: {Addon} has no name node.", ItemDetailAddon);
             return false;
         }
 
-        if (_tooltipNode != 0 && _tooltipNode != node)
-        {
-            _tooltipNode = 0;
-            _tooltipSwap = null;
-        }
-
-        var nameNode = (AtkTextNode*)node;
-        if (nameNode is null)
-            return false;
-
+        var unitBase = (AtkUnitBase*)addon;
+        var nameNode = addon->ItemNameText;
         var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish;
         var text = FormatItemName(content.ChineseName, content.EnglishName, showEnglish);
         if (string.IsNullOrWhiteSpace(text))
             return false;
 
         var (textWidth, _) = AtkTextMeasure.Measure(nameNode, text);
-        var available = AvailableWidth(nameNode);
+        var available = AvailableWidth(unitBase, nameNode);
 
         // The tooltip is not wide enough for both languages on one line, so the
         // English name goes on a second line instead of running past the window.
-        _tooltipLines = available > 0 && textWidth > available ? 2 : 1;
-        if (_tooltipLines == 2)
+        var tooltipLines = available > 0 && textWidth > available ? 2 : 1;
+        if (tooltipLines == 2)
             text = FormatItemName(content.ChineseName, content.EnglishName, showEnglish, twoLines: true);
 
-        if (_tooltipNode == node && _tooltipSwap is { } existing)
-        {
-            if (string.Equals(existing.ChineseText, text, StringComparison.Ordinal)
-                && nameNode->NodeText.AsSpan().SequenceEqual(existing.AppliedBytes))
-            {
-                ApplySwap(nameNode, existing);
-                return true;
-            }
-
-            if (nameNode->NodeText.AsSpan().SequenceEqual(existing.AppliedBytes))
-                RestoreSwap(nameNode, existing);
-        }
-
-        _tooltipNode = node;
-        _tooltipSwap = WriteTooltipSwapCore(
-            nameNode,
-            text,
-            static (n, utf8) => n->SetText(utf8),
-            static n => n->ResizeNodeForCurrentText(),
-            static (AtkTextNode* n, out ushort w, out ushort h) =>
-            {
-                ushort mw = 0;
-                ushort mh = 0;
-                n->GetTextDrawSize(&mw, &mh);
-                w = mw;
-                h = mh;
-            });
+        _swapper.BindAddon(ItemDetailNameSwapKey, unitBase);
+        if (!_swapper.SwapText(ItemDetailNameSwapKey, nameNode, text, NodeFitMode.GrowSingleLine))
+            return false;
 
         _log.Debug(
             "Native item name: {English} -> {Text} (node at {X},{Y} {Width}x{Height}, flags {Flags}, {Lines} line(s), {Available} px).",
             content.EnglishName, text, nameNode->X, nameNode->Y, nameNode->Width,
-            nameNode->Height, nameNode->TextFlags, _tooltipLines, available);
+            nameNode->Height, nameNode->TextFlags, tooltipLines, available);
         return true;
-    }
-
-    internal delegate void SetTooltipTextDelegate(AtkTextNode* node, byte[] utf8);
-    internal delegate void ResizeTooltipNodeDelegate(AtkTextNode* node);
-    internal delegate void MeasureTooltipTextDelegate(AtkTextNode* node, out ushort width, out ushort height);
-
-    internal static TooltipSwap WriteTooltipSwapCore(
-        AtkTextNode* nameNode,
-        string text,
-        SetTooltipTextDelegate setText,
-        ResizeTooltipNodeDelegate resizeNode,
-        MeasureTooltipTextDelegate measureNode)
-    {
-        var originalUtf8 = CopyNullTerminated(nameNode->NodeText.AsSpan());
-        var originalFlags = nameNode->TextFlags;
-        var originalWidth = nameNode->Width;
-        var originalHeight = nameNode->Height;
-        var chineseUtf8 = ToNullTerminatedUtf8(text);
-
-        // Clear WordWrap and Ellipsis before SetText so FFXIV does not wrap or truncate
-        // the Chinese item name against the narrow English width during SetText or measure.
-        nameNode->TextFlags = originalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
-        setText(nameNode, chineseUtf8);
-        resizeNode(nameNode);
-
-        measureNode(nameNode, out var measuredWidth, out _);
-        var fittedWidth = measuredWidth > originalWidth ? measuredWidth : originalWidth;
-        nameNode->Width = fittedWidth;
-        nameNode->Height = originalHeight;
-
-        var appliedUtf8 = CopyNullTerminated(nameNode->NodeText.AsSpan());
-        return new TooltipSwap(
-            text,
-            originalUtf8,
-            chineseUtf8,
-            appliedUtf8,
-            originalFlags,
-            originalWidth,
-            originalHeight,
-            fittedWidth);
-    }
-
-    internal static void ApplyTooltipSwapCore(
-        AtkTextNode* node,
-        TooltipSwap swap,
-        SetTooltipTextDelegate setText)
-    {
-        if (node is null)
-            return;
-
-        // Apply flags and fitted size before SetText and never call ResizeNodeForCurrentText
-        // on steady-state PreDraw re-applies.
-        node->TextFlags = swap.OriginalFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
-        node->Width = swap.FittedWidth;
-        node->Height = swap.OriginalHeight;
-
-        if (!node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes))
-        {
-            setText(node, swap.ChineseUtf8);
-            var postSpan = node->NodeText.AsSpan();
-            if (!postSpan.SequenceEqual(swap.AppliedBytes))
-                swap.AppliedUtf8 = CopyNullTerminated(postSpan);
-        }
-    }
-
-    internal static void RestoreTooltipSwapCore(
-        AtkTextNode* node,
-        TooltipSwap swap,
-        SetTooltipTextDelegate setText)
-    {
-        if (node is null || !node->NodeText.AsSpan().SequenceEqual(swap.AppliedBytes))
-            return;
-
-        node->TextFlags = swap.OriginalFlags;
-        node->Width = swap.OriginalWidth;
-        node->Height = swap.OriginalHeight;
-        setText(node, swap.OriginalUtf8);
-    }
-
-    private static void ApplySwap(AtkTextNode* node, TooltipSwap swap)
-        => ApplyTooltipSwapCore(node, swap, static (n, utf8) => n->SetText(utf8));
-
-    private static void RestoreSwap(AtkTextNode* node, TooltipSwap swap)
-        => RestoreTooltipSwapCore(node, swap, static (n, utf8) => n->SetText(utf8));
-
-    private static byte[] ToNullTerminatedUtf8(string text)
-    {
-        var count = Encoding.UTF8.GetByteCount(text);
-        var bytes = new byte[count + 1];
-        Encoding.UTF8.GetBytes(text, bytes);
-        return bytes;
-    }
-
-    private static byte[] CopyNullTerminated(ReadOnlySpan<byte> span)
-    {
-        var bytes = new byte[span.Length + 1];
-        span.CopyTo(bytes);
-        return bytes;
-    }
-
-    internal sealed class TooltipSwap(
-        string chineseText,
-        byte[] originalUtf8,
-        byte[] chineseUtf8,
-        byte[] appliedUtf8,
-        TextFlags originalFlags,
-        ushort originalWidth,
-        ushort originalHeight,
-        ushort fittedWidth)
-    {
-        public string ChineseText { get; } = chineseText;
-        public byte[] OriginalUtf8 { get; } = originalUtf8;
-        public byte[] ChineseUtf8 { get; } = chineseUtf8;
-        public byte[] AppliedUtf8 { get; set; } = appliedUtf8;
-        public TextFlags OriginalFlags { get; } = originalFlags;
-        public ushort OriginalWidth { get; } = originalWidth;
-        public ushort OriginalHeight { get; } = originalHeight;
-        public ushort FittedWidth { get; } = fittedWidth;
-
-        public ReadOnlySpan<byte> AppliedBytes
-            => AppliedUtf8.Length > 0 && AppliedUtf8[^1] == 0
-                ? AppliedUtf8.AsSpan(0, AppliedUtf8.Length - 1)
-                : AppliedUtf8;
     }
 
     /// <summary>
     /// Width the tooltip gives the name, or 0 when the addon is not up yet. The name
     /// starts after the icon, so the space is what is left of the window from there.
     /// </summary>
-    private ushort AvailableWidth(AtkTextNode* node)
+    private static ushort AvailableWidth(AtkUnitBase* addon, AtkTextNode* node)
     {
-        var addon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
         if (addon is null || addon->RootNode is null)
             return 0;
 
@@ -696,41 +485,28 @@ public sealed unsafe class ItemNameHandler : IDisposable
     }
 
     /// <summary>Puts the game's own item name back into the tooltip.</summary>
-    private void RestoreTooltip()
+    private void RestoreTooltip(AtkUnitBase* liveAddon = null)
     {
-        if (_tooltipNode == 0)
+        if (!_swapper.HasEntries(ItemDetailNameSwapKey))
             return;
 
-        // The addon may have closed, and the freed node may hold another addon's
-        // text now. Only write when the tooltip still points at the node we changed.
-        if (_tooltipSwap is { } swap && CurrentNameNode() == _tooltipNode)
-            RestoreSwap((AtkTextNode*)_tooltipNode, swap);
-
-        _tooltipNode = 0;
-        _tooltipSwap = null;
+        var addon = liveAddon is not null
+            ? liveAddon
+            : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
+        _swapper.ClearAddon(ItemDetailNameSwapKey, addon);
     }
 
     /// <summary>Drops the saved name without writing it back, for a tooltip that closed.</summary>
     private void ForgetTooltip()
     {
         _tooltipDirty = false;
-        _tooltipNode = 0;
-        _tooltipSwap = null;
-    }
-
-    private nint CurrentNameNode()
-    {
-        var addon = (AddonItemDetail*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
-        if (addon is null || addon->ItemNameText is null)
-            return 0;
-
-        return (nint)addon->ItemNameText;
+        _swapper.DropAddon(ItemDetailNameSwapKey);
     }
 
     /// <summary>
     /// Builds the name to show. The tooltip normally draws one line, so the English name
-    /// follows the Chinese name in brackets, the same shape the nameplates use. When the
-    /// two names do not fit on one line, the English name moves to the second line.
+    /// follows the Chinese name in brackets. When the two names do not fit on one line,
+    /// the English name moves to the second line.
     /// </summary>
     internal static string FormatItemName(
         string chineseName,
@@ -738,12 +514,17 @@ public sealed unsafe class ItemNameHandler : IDisposable
         bool showEnglish,
         bool twoLines = false)
     {
+        if (!twoLines)
+            return NativeSurfaceLookup.FormatBilingual(chineseName, englishName?.Trim(), showEnglish);
+
         if (!showEnglish || string.IsNullOrWhiteSpace(englishName))
             return chineseName;
 
-        return twoLines
-            ? $"{chineseName}\n({englishName})"
-            : $"{chineseName} ({englishName})";
+        var trimmedEnglish = englishName.Trim();
+        if (string.Equals(chineseName, trimmedEnglish, StringComparison.Ordinal))
+            return chineseName;
+
+        return $"{chineseName}\n({trimmedEnglish})";
     }
 
     private void TranslateItemDetailDescription(ulong hoveredItem, AtkUnitBase* liveAddon = null)
@@ -784,7 +565,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
             return;
         }
 
-        var playerContext = ReadPlayerParameterContext();
+        var playerContext = AtkNodeHelpers.ReadPlayerParameterContext();
         if (!lookup.TryResolveItemDescription(parsed.Value.Sheet, parsed.Value.RowId, out var descBytes, playerContext))
         {
             _lastItemDetailDescKey = parsed.Value;
@@ -878,7 +659,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
             translateName,
             translateDesc,
             showEnglish,
-            ReadPlayerParameterContext());
+            AtkNodeHelpers.ReadPlayerParameterContext());
 
         var descUnavailable = !translateDesc || string.IsNullOrWhiteSpace(englishDesc) || lookup is null;
         var titleUnavailable = !translateName || string.IsNullOrWhiteSpace(englishName) || store is null;
@@ -936,7 +717,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
             nodeAddresses.Add(address);
             nodeInfos.Add(new MirageItemDetailNodeInfo(
-                IsNodeVisibleInTree(&node->AtkResNode),
+                AtkNodeHelpers.IsNodeVisibleInTree(&node->AtkResNode),
                 (node->TextFlags & TextFlags.MultiLine) != 0,
                 text.Trim()));
         }
@@ -1012,22 +793,6 @@ public sealed unsafe class ItemNameHandler : IDisposable
             : MirageDetailScanOutcome.StaleOrPending;
     }
 
-    private static bool IsNodeVisibleInTree(AtkResNode* node)
-    {
-        if (node is null)
-            return false;
-
-        var current = node;
-        for (var depth = 0; depth < 16 && current is not null; depth++)
-        {
-            if ((current->NodeFlags & NodeFlags.Visible) == 0)
-                return false;
-            current = current->ParentNode;
-        }
-
-        return true;
-    }
-
     /// <summary>
     /// Dynamically selects the item title and description text nodes inside
     /// <c>MiragePrismPrismItemDetail</c> by matching the authoritative English <c>Item.Name</c>
@@ -1046,7 +811,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         var hasName = !string.IsNullOrWhiteSpace(englishName);
         var hasDesc = !string.IsNullOrWhiteSpace(englishDescription);
-        var normalizedDesc = hasDesc ? NormalizeComparableText(englishDescription!) : string.Empty;
+        var normalizedDesc = hasDesc ? WrappedTextNormalizer.NormalizeKey(englishDescription!) : string.Empty;
 
         for (var i = 0; i < nodes.Length; i++)
         {
@@ -1066,9 +831,9 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
             if (descriptionIndex < 0 && hasDesc && normalizedDesc.Length > 0)
             {
-                var normalizedNodeText = NormalizeComparableText(node.TrimmedText);
+                var normalizedNodeText = WrappedTextNormalizer.NormalizeKey(node.TrimmedText);
                 if (MatchesDescriptionOrPrefix(normalizedNodeText, normalizedDesc)
-                    || (TryNormalizeWithoutSoftHyphenWraps(node.TrimmedText, normalizedNodeText, out var softHyphenNormalized)
+                    || (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(node.TrimmedText, normalizedNodeText, out var softHyphenNormalized)
                         && MatchesDescriptionOrPrefix(softHyphenNormalized, normalizedDesc)))
                 {
                     descriptionIndex = i;
@@ -1118,120 +883,10 @@ public sealed unsafe class ItemNameHandler : IDisposable
                && normalizedNodeText.StartsWith(normalizedDesc, StringComparison.Ordinal)
                && normalizedNodeText[normalizedDesc.Length] == ' ');
 
-    private static string NormalizeComparableText(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return string.Empty;
-
-        var trimmed = text.Trim();
-        var sb = new StringBuilder(trimmed.Length);
-        var lastWasSpace = false;
-        for (var i = 0; i < trimmed.Length; i++)
-        {
-            var ch = trimmed[i];
-            if (ch is '\r' or '\n')
-            {
-                if (ch == '\r' && i + 1 < trimmed.Length && trimmed[i + 1] == '\n')
-                    i++;
-
-                // Collapse FFXIV WordWrap-inserted \r/\n breaks to a single space,
-                // omitting the space immediately after an intra-word dash.
-                if (!lastWasSpace && sb.Length > 0 && !EndsWithIntraWordDash(sb))
-                {
-                    sb.Append(' ');
-                    lastWasSpace = true;
-                }
-
-                continue;
-            }
-
-            if (ch == '\u00A0' || char.IsWhiteSpace(ch))
-            {
-                if (!lastWasSpace && sb.Length > 0)
-                {
-                    sb.Append(' ');
-                    lastWasSpace = true;
-                }
-
-                continue;
-            }
-
-            sb.Append(ch);
-            lastWasSpace = false;
-        }
-
-        return sb.ToString().Trim();
-    }
-
-    private static bool EndsWithIntraWordDash(StringBuilder sb)
-        => sb.Length >= 2
-           && sb[^1] is '-' or '─' or '—' or '–'
-           && sb[^2] != ' ';
-
-    private static bool TryNormalizeWithoutSoftHyphenWraps(
-        string rawText,
-        string primaryNormalized,
-        out string fallbackNormalized)
-    {
-        fallbackNormalized = string.Empty;
-        if (string.IsNullOrEmpty(rawText) || !ContainsSoftHyphenBreak(rawText))
-            return false;
-
-        var sb = new StringBuilder(rawText.Length);
-        for (var i = 0; i < rawText.Length; i++)
-        {
-            if (rawText[i] == '-'
-                && i > 0
-                && !char.IsWhiteSpace(rawText[i - 1])
-                && i + 1 < rawText.Length
-                && rawText[i + 1] is '\r' or '\n')
-            {
-                i++;
-                if (rawText[i] == '\r' && i + 1 < rawText.Length && rawText[i + 1] == '\n')
-                    i++;
-                continue;
-            }
-
-            sb.Append(rawText[i]);
-        }
-
-        var normalized = NormalizeComparableText(sb.ToString());
-        if (normalized.Length == 0 || string.Equals(normalized, primaryNormalized, StringComparison.Ordinal))
-            return false;
-
-        fallbackNormalized = normalized;
-        return true;
-    }
-
-    private static bool ContainsSoftHyphenBreak(string text)
-    {
-        for (var i = 1; i + 1 < text.Length; i++)
-        {
-            if (text[i] == '-' && !char.IsWhiteSpace(text[i - 1]) && text[i + 1] is '\r' or '\n')
-                return true;
-        }
-
-        return false;
-    }
-
     private static uint ReadMirageHoveredItemId()
     {
         var agent = AgentMiragePrismPrismItemDetail.Instance();
         return agent is not null ? agent->ItemId : 0u;
-    }
-
-    private static PlayerParameterContext ReadPlayerParameterContext()
-    {
-        var uiState = UIState.Instance();
-        if (uiState is null)
-            return default;
-
-        ref readonly var playerState = ref uiState->PlayerState;
-        var actual = playerState.CurrentLevel > 0 ? playerState.CurrentLevel : 1;
-        var effective = playerState.IsLevelSynced && playerState.SyncedLevel > 0
-            ? playerState.SyncedLevel
-            : actual;
-        return new PlayerParameterContext(playerState.CurrentClassJobId, actual, effective);
     }
 
     private void RestoreItemDetailDescriptionLayout(AtkUnitBase* liveAddon = null)
@@ -1242,7 +897,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         var addon = liveAddon is not null
             ? liveAddon
             : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
-        _itemDetailReflow.Restore(addon, node => _swapper.HasIntactSwap(ItemDetailAddon, node));
+        _itemDetailReflow.Restore(addon, _isItemDetailSwapIntact);
     }
 
     private void ReapplyItemDetailDescriptionLayoutIfReset(AtkUnitBase* liveAddon = null)
@@ -1250,7 +905,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         var addon = liveAddon is not null
             ? liveAddon
             : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
-        _itemDetailReflow.ReapplyIfReset(addon, node => _swapper.HasIntactSwap(ItemDetailAddon, node));
+        _itemDetailReflow.ReapplyIfReset(addon, _isItemDetailSwapIntact);
     }
 
     private void RestoreMirageDetailLayout(AtkUnitBase* liveAddon = null)
@@ -1261,7 +916,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         var addon = liveAddon is not null
             ? liveAddon
             : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);
-        _mirageDetailReflow.Restore(addon, node => _swapper.HasIntactSwap(MiragePrismItemDetailAddon, node));
+        _mirageDetailReflow.Restore(addon, _isMirageDetailSwapIntact);
     }
 
     private void ReapplyMirageDetailLayoutIfReset(AtkUnitBase* liveAddon = null)
@@ -1269,7 +924,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         var addon = liveAddon is not null
             ? liveAddon
             : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);
-        _mirageDetailReflow.ReapplyIfReset(addon, node => _swapper.HasIntactSwap(MiragePrismItemDetailAddon, node));
+        _mirageDetailReflow.ReapplyIfReset(addon, _isMirageDetailSwapIntact);
     }
 
     private string? GetEnglishName(string sheet, uint rowId)
@@ -1396,21 +1051,12 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _disposed = true;
 
         _gameGui.HoveredItemChanged -= _onHoveredItemChanged;
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.UnregisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
 
         _tooltipDirty = false;
-        RestoreTooltip();
         var itemDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
         var mirageAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(MiragePrismItemDetailAddon, 1);
+        RestoreTooltip(itemDetailAddon);
         RestoreItemDetailDescriptionLayout(itemDetailAddon);
         RestoreMirageDetailLayout(mirageAddon);
         _swapper.ClearAddon(ItemDetailAddon, itemDetailAddon);

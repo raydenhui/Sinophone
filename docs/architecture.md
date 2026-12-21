@@ -14,7 +14,6 @@ src/Sinophone/
     AddonParameterTemplateFactory.cs Builds the wildcard templates an Addon prompt matches.
     ChocoboTaxiService.cs   The four stand scripts and the speaker titles that pick one.
     CjkLineWrapper.cs       Wraps Chinese for the Talk box without a leading closing mark.
-    LuminaMacroEncoder.cs   Encodes a macro string as SeString bytes for a native page.
     PlayerConditionEvaluator.cs Evaluates a condition against player state.
     ScriptTextTemplate.cs   The live Lua value's wildcard template for one script key.
     StoreCacheKey.cs        The inputs an index cache entry depends on.
@@ -39,6 +38,8 @@ src/Sinophone/
     GenderedPronouns.cs     Collapses gendered pronouns so a script line matches either branch.
     GenderedNouns.cs        Collapses nouns of address (lad/lass, sir/madam) for the same reason.
     TimeOfDayWords.cs       Collapses time-of-day words so a line matches the dump's other branch.
+    WordNeutralizer.cs      Shared single-pass word-replacement and contraction-trimming helper.
+    TextLanguageHelpers.cs  Shared client-language suffix, opposite-variant, and ASCII-digit helpers.
     ChineseConverter.cs     Optional simplified/traditional conversion, built from OpenCC.
                             Skips text that is already mostly in the target script.
   Fonts/
@@ -50,8 +51,14 @@ src/Sinophone/
     FontPackDownload.cs   Downloads the Sinophone CJK pack and imports it with its license.
     FontRedirectRegistry.cs Append-only session registry + atomic active routes for FileThread-safe font hot-swapping.
     FontReloadPolicy.cs   Pure guard, pending-change, and deferred-removal rules for font hot-reload.
-    FontReplacementService.cs Points the game's file reader at the selected pack and dispatches AtkModule font reload (slot 43).
+    FontReplacementService.cs Points the game's file reader at the selected pack (.Hooks.cs, .Reload.cs).
   Handlers/
+    AddonLifecycleRegistration.cs Shared standard AddonLifecycle register/unregister helper.
+    AddonTemplateEvaluator.cs Evaluates Addon parameter templates and nested Sheet macros.
+    AddonTimeParser.cs    Parses English/Japanese date and clock strings for <Time> macros.
+    AtkHash.cs            Zero-allocation FNV-1a hashing for ATK text nodes and component lists.
+    AtkNodeHelpers.cs     Shared ATK visibility, player-parameter, button-subtree, and NativeCStringRing helpers.
+    SeStringNodeText.cs   Shared SeString byte encoding, newline conversion, and clean plain-text decoding.
     TalkHandler.cs        Watches the Talk and TalkSubtitle addons. Reads text. Feeds the overlay.
     TalkEventReader.cs    Reads the active event row and Lua text keys for Talk.
     NativeTextWriter.cs   Writes Chinese into a game text node for native text mode.
@@ -120,14 +127,15 @@ src/Sinophone/
     ConfigWindow.Testing.cs     The dev-only testing view and its run controls.
     FontManager.cs        CJK font loading and font atlas rebuilds.
   NativeUi/
-    NativePageService.cs  Prepares and serves page caches; owns the persistent file redirect and staged Apply.
+    NativePageService.cs  Prepares and serves page caches; owns the persistent file redirect and staged Apply (.Preparation.cs, .Serving.cs).
     NativePageApplyState.cs Staged-apply state machine for game-page edits before clicking Apply game pages.
     ExdCacheFlushPolicy.cs Pure rules selecting changed sheets and gating safe RingBuffer EXD flushes.
     ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches on the framework thread when routes change.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
-    NativeSurfaceLookup.cs Background-built lookup maps for compatible native Item descriptions, Action/Status, PlaceName, Quest, Duty, Shop, Collectible, Menu, and ChatLog handlers.
-    QuestLookup.cs        Dynamic Quest/Leve/Journal* index, _ToDoList duty/Cosmic objectives (*ContentTextData, WKSMissionText), and bounded LRU on-demand quest/{dir}/{id} (_TODO_/_SEQ_) script loader.
+    RawLookupHelpers.cs   Shared raw-sheet extraction, OpenCC fallback, clean cell-text decoding, and ExcelSheetReader Lumina helpers.
+    NativeSurfaceLookup.cs Background-built lookup maps for compatible native handlers (.Building.cs, .Status.cs, ActionDescriptionEvaluator.cs, SeStringCompact.cs).
+    QuestLookup.cs        Dynamic Quest/Leve/Journal* index and _ToDoList duty/Cosmic objectives (with QuestScriptCache.cs for bounded LRU on-demand quest/{dir}/{id} script loading).
     DutyLookup.cs         Dynamic ContentFinderCondition / Transient / ContentRoulette / ContentType / ContentUICategory / ContentsNote / DeepDungeon index.
     MapLookup.cs          Dynamic PlaceName / Aetheryte / HousingAethernet / Weather / ExVersion / FishingSpot / GatheringPointName / Town index.
     ShopLookup.cs         Dynamic 17-sheet shop title/category/welcome index plus Item/EventItem id and English lookups.
@@ -135,7 +143,8 @@ src/Sinophone/
     MenuLookup.cs         Dynamic static-only Addon, MainCommand, MainCommandCategory, ConfigKey, LogFilter, LogKind, ClassJob, BaseParam, and BeastTribe index (filtering out parameterized macro rows).
     ChatLogLookup.cs      Dynamic LogMessage (column 0) static ID/English index and strict literal-segment parameterized template resolver.
     WrappedTextNormalizer.cs Shared WordWrap line-break, intra-word dash, and soft-hyphen normalizer for EXD lookup keys.
-    NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits.
+    NativeComponent.cs    NativeComponent enum mapping 38 page-capable surfaces.
+    NativeUiPolicy.cs     Page requests, runtime claims, sheet rules, and SheetSlotGroup column splits (.Rules.cs, .Dynamic.cs).
     GameFileRedirectHook.cs Persistent DoFileJob hook pointing the game's file reader at prepared pages.
     GameFileRedirectResolver.cs Lock-free atomically swapped route table read by GameFileRedirectHook.
 ```

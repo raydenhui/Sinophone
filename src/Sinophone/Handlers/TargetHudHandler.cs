@@ -26,8 +26,6 @@ namespace Sinophone.Handlers;
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class TargetHudHandler : IDisposable
 {
-    private const ulong FnvOffsetBasis = 14695981039346656037UL;
-    private const ulong FnvPrime = 1099511628211UL;
     private const int MinFitColumnWidth = 80;
     private const long FingerprintIntervalMs = 150;
 
@@ -81,16 +79,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
         _log = new PluginLog(log, configuration, LogCategory.NamePlates);
         _onAddonEvent = OnAddonEvent;
 
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.RegisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
     }
 
     public void Refresh()
@@ -104,7 +93,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
 
             if (!TargetHudTextPolicy.IsAnyHudTargetInGameText(_configuration))
             {
-                _swapper.RestoreAll();
+                _swapper.RestoreAllLive(_gameGui, AddonNames);
                 return;
             }
 
@@ -132,7 +121,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
             return;
 
         ResetAllSignatures();
-        _swapper.RestoreAll();
+        _swapper.RestoreAllLive(_gameGui, AddonNames);
     }
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
@@ -140,7 +129,6 @@ public sealed unsafe class TargetHudHandler : IDisposable
         if (_disposed)
             return;
 
-        // Value-tuple + static lambda keeps PreDraw allocation-free.
         HookGuard.Run(
             _log,
             "Target HUD native",
@@ -258,9 +246,6 @@ public sealed unsafe class TargetHudHandler : IDisposable
             CollectionsMarshal.AsSpan(state.Candidates),
             out var matchedSwapCount);
 
-        // Always clear Dirty after a scan so steady frames, player targets, untranslated NPCs,
-        // and ticking HP%/castbar/buff timers do zero rescans; late-populated ToT or EnemyList
-        // rows only poll when unresolved entities or unmatched resolved candidates remain.
         state.LastMatchedSwapCount = matchedSwapCount;
         state.LastLateNodeCheckTickMs = Environment.TickCount64;
         _swapper.MarkScanned(addonName, clearDirty: true);
@@ -279,7 +264,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
         for (var i = 0; i < nodes.Count; i++)
         {
             var node = (AtkTextNode*)nodes[i];
-            if (!IsNodeVisible(node) || swapper.HasIntactSwap(addonName, node))
+            if (!AtkNodeHelpers.IsNodeVisible(node) || swapper.HasIntactSwap(addonName, node))
                 continue;
 
             var rawSpan = node->NodeText.AsSpan();
@@ -321,7 +306,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            if (!IsNodeVisible(node))
+            if (!AtkNodeHelpers.IsNodeVisible(node))
                 continue;
 
             if (swapper.HasIntactSwap(addonName, node))
@@ -520,7 +505,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
 
     private ulong ComputeAddonSignature(string addonName)
     {
-        var hash = FnvOffsetBasis;
+        var hash = AtkHash.OffsetBasis;
 
         if (string.Equals(addonName, TargetHudTextPolicy.TargetInfoAddon, StringComparison.Ordinal))
         {
@@ -550,17 +535,12 @@ public sealed unsafe class TargetHudHandler : IDisposable
                 numberArray->EnemyCount,
                 0,
                 Math.Min(enemies.Length, AddonEnemyList.MaxEnemyCount));
-            hash = MixUInt(hash, (uint)count);
+            hash = AtkHash.MixUInt(hash, (uint)count);
 
             for (var i = 0; i < count; i++)
             {
                 var entityId = unchecked((uint)enemies[i].EntityId);
-                hash = MixUInt(hash, entityId);
-                if (entityId is 0 or TargetHudTextPolicy.InvalidEntityId)
-                    continue;
-
-                var gameObject = _objectTable.SearchByEntityId(entityId);
-                hash = HashGameObjectIdentity(hash, gameObject);
+                hash = AtkHash.MixUInt(hash, entityId);
             }
 
             return hash;
@@ -571,26 +551,19 @@ public sealed unsafe class TargetHudHandler : IDisposable
 
     private static ulong HashGameObjectIdentity(ulong hash, IGameObject? gameObject)
     {
-        hash = MixUInt(hash, 0xA5A5u);
+        hash = AtkHash.MixUInt(hash, 0xA5A5u);
         if (gameObject is null)
             return hash;
 
-        hash = MixUInt(hash, (uint)gameObject.ObjectKind);
-        hash = MixUInt(hash, gameObject.EntityId);
-        hash = MixUInt(hash, gameObject.BaseId);
+        hash = AtkHash.MixUInt(hash, (uint)gameObject.ObjectKind);
+        hash = AtkHash.MixUInt(hash, gameObject.EntityId);
+        hash = AtkHash.MixUInt(hash, gameObject.BaseId);
         if (gameObject is IBattleNpc bnpc)
         {
-            hash = MixUInt(hash, bnpc.NameId);
-            hash = MixUInt(hash, (uint)bnpc.BattleNpcKind);
+            hash = AtkHash.MixUInt(hash, bnpc.NameId);
+            hash = AtkHash.MixUInt(hash, (uint)bnpc.BattleNpcKind);
         }
 
-        return hash;
-    }
-
-    private static ulong MixUInt(ulong hash, uint value)
-    {
-        hash ^= value;
-        hash *= FnvPrime;
         return hash;
     }
 
@@ -645,27 +618,15 @@ public sealed unsafe class TargetHudHandler : IDisposable
         }
     }
 
-    private static bool IsNodeVisible(AtkTextNode* node)
-        => node is not null && (node->AtkResNode.NodeFlags & NodeFlags.Visible) != 0;
-
     public void Dispose()
     {
         if (_disposed)
             return;
 
         _disposed = true;
-        foreach (var addonName in AddonNames)
-        {
-            _addonLifecycle.UnregisterListener(AddonEvent.PostSetup, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostShow, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostHide, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PostClose, addonName, _onAddonEvent);
-            _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, addonName, _onAddonEvent);
-        }
+        AddonLifecycleRegistration.UnregisterStandard(_addonLifecycle, AddonNames, _onAddonEvent);
 
         ResetAllSignatures();
-        _swapper.RestoreAll();
+        _swapper.RestoreAllLive(_gameGui, AddonNames);
     }
 }

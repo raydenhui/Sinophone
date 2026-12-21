@@ -1,10 +1,6 @@
-using System.Text;
 using Lumina.Excel;
 using Lumina.Excel.Sheets;
-using Lumina.Text.Payloads;
-using Lumina.Text.ReadOnly;
 using Sinophone.Data;
-using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
 
@@ -174,7 +170,7 @@ public sealed class ShopLookup
         => TryResolveItemByEnglish(englishName, out chineseName, out _);
 
     internal bool TryResolveItemByEnglish(string? englishName, out string chineseName, out string matchedEnglishKey)
-        => TryLookupWithSoftHyphenRetry(_itemNameByEnglish, englishName, out chineseName, out matchedEnglishKey);
+        => WrappedTextNormalizer.TryLookup(_itemNameByEnglish, englishName, out chineseName, out matchedEnglishKey);
 
     public bool TryResolveShopTextById(string sheetName, uint rowId, out string chineseText)
     {
@@ -192,41 +188,7 @@ public sealed class ShopLookup
     }
 
     public bool TryResolveShopTextByEnglish(string? englishText, out string chineseText)
-        => TryLookupWithSoftHyphenRetry(_shopTextByEnglish, englishText, out chineseText, out _);
-
-    private static bool TryLookupWithSoftHyphenRetry(
-        IReadOnlyDictionary<string, string> map,
-        string? englishText,
-        out string chineseText,
-        out string matchedEnglishKey)
-    {
-        var key = NormalizeKey(englishText);
-        if (key.Length == 0)
-        {
-            chineseText = string.Empty;
-            matchedEnglishKey = string.Empty;
-            return false;
-        }
-
-        if (map.TryGetValue(key, out var cn))
-        {
-            chineseText = cn;
-            matchedEnglishKey = key;
-            return true;
-        }
-
-        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var softHyphenKey)
-            && map.TryGetValue(softHyphenKey, out cn))
-        {
-            chineseText = cn;
-            matchedEnglishKey = softHyphenKey;
-            return true;
-        }
-
-        chineseText = string.Empty;
-        matchedEnglishKey = string.Empty;
-        return false;
-    }
+        => WrappedTextNormalizer.TryLookup(_shopTextByEnglish, englishText, out chineseText);
 
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
     public static ShopLookup BuildFromDataManager(
@@ -301,56 +263,29 @@ public sealed class ShopLookup
         IReadOnlyList<(uint Id, string Name)>? englishEventItems = null,
         IReadOnlyDictionary<string, IReadOnlyList<(uint Id, string Text)>>? englishShopSheets = null)
     {
-        var fallbackConversion = primaryVariant == ChineseVariant.Traditional
-            ? ChineseConversion.SimplifiedToTraditional
-            : ChineseConversion.TraditionalToSimplified;
+        var fallbackConversion = TextLanguageHelpers.FallbackConversionFor(primaryVariant);
 
         string? ResolveCellText(string sheet, uint rowId, int colIndex)
-        {
-            if (!NativeSurfaceLookup.TryReadRawCellBytes(
-                    primaryRawSheets,
-                    fallbackRawSheets,
-                    sheet,
-                    rowId,
-                    colIndex,
-                    fallbackConversion,
-                    conversion,
-                    out var converted))
-            {
-                return null;
-            }
+            => RawLookupHelpers.TryResolvePlainCell(
+                primaryRawSheets,
+                fallbackRawSheets,
+                sheet,
+                rowId,
+                colIndex,
+                fallbackConversion,
+                conversion);
 
-            var clean = ExtractCleanText(converted);
-            if (IsReservedOrEmpty(clean) || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(clean)))
-                return null;
-
-            return clean;
-        }
-
-        // 1. Item: EXH string slots 0 = Singular, 1 = Plural, 2 = Description, 3 = Name.
+        // Item EXH string slots: 0 = Singular, 3 = Name.
         var itemNameById = new Dictionary<uint, string>();
         var itemEnglishById = new Dictionary<uint, string>();
         var itemNameByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        void IndexRawItems(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
+        foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, "Item"))
         {
-            if (raw is null || !raw.TryGetValue("Item", out var map))
-                return;
-
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0 || itemNameById.ContainsKey(rowId))
-                    continue;
-
-                var cn = ResolveCellText("Item", rowId, 3)
-                         ?? ResolveCellText("Item", rowId, 0);
-                if (cn is not null)
-                    itemNameById[rowId] = cn;
-            }
+            var cn = ResolveCellText("Item", rowId, 3) ?? ResolveCellText("Item", rowId, 0);
+            if (cn is not null)
+                itemNameById[rowId] = cn;
         }
-
-        IndexRawItems(primaryRawSheets);
-        IndexRawItems(fallbackRawSheets);
 
         if (englishItems is not null)
         {
@@ -376,29 +311,16 @@ public sealed class ShopLookup
             }
         }
 
-        // 2. EventItem: EXH string slots 0 = Singular, 2 = Name.
+        // EventItem EXH string slots: 0 = Singular, 2 = Name.
         var eventItemNameById = new Dictionary<uint, string>();
         var eventItemEnglishById = new Dictionary<uint, string>();
 
-        void IndexRawEventItems(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
+        foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, "EventItem"))
         {
-            if (raw is null || !raw.TryGetValue("EventItem", out var map))
-                return;
-
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0 || eventItemNameById.ContainsKey(rowId))
-                    continue;
-
-                var cn = ResolveCellText("EventItem", rowId, 2)
-                         ?? ResolveCellText("EventItem", rowId, 0);
-                if (cn is not null)
-                    eventItemNameById[rowId] = cn;
-            }
+            var cn = ResolveCellText("EventItem", rowId, 2) ?? ResolveCellText("EventItem", rowId, 0);
+            if (cn is not null)
+                eventItemNameById[rowId] = cn;
         }
-
-        IndexRawEventItems(primaryRawSheets);
-        IndexRawEventItems(fallbackRawSheets);
 
         if (englishEventItems is not null)
         {
@@ -416,32 +338,18 @@ public sealed class ShopLookup
             }
         }
 
-        // 3. Shop title / category / tab / welcome sheets (all slot 0).
         var shopTextBySheetAndId = new Dictionary<string, IReadOnlyDictionary<uint, string>>(StringComparer.Ordinal);
         var shopTextByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var sheetName in ShopSheetNames)
         {
             var sheetMap = new Dictionary<uint, string>();
-
-            void IndexRawShopSheet(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
+            foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, sheetName))
             {
-                if (raw is null || !raw.TryGetValue(sheetName, out var map))
-                    return;
-
-                foreach (var rowId in map.Keys)
-                {
-                    if (rowId == 0 || sheetMap.ContainsKey(rowId))
-                        continue;
-
-                    var cn = ResolveCellText(sheetName, rowId, 0);
-                    if (cn is not null)
-                        sheetMap[rowId] = cn;
-                }
+                var cn = ResolveCellText(sheetName, rowId, 0);
+                if (cn is not null)
+                    sheetMap[rowId] = cn;
             }
-
-            IndexRawShopSheet(primaryRawSheets);
-            IndexRawShopSheet(fallbackRawSheets);
 
             if (sheetMap.Count > 0)
                 shopTextBySheetAndId[sheetName] = sheetMap;
@@ -479,76 +387,11 @@ public sealed class ShopLookup
         Func<T, string> selector)
         where T : struct, IExcelRow<T>
     {
-        var sheet = dataManager.GetExcelSheet<T>();
-        if (sheet is null)
-            return;
-
-        var rows = new List<(uint Id, string Text)>(sheet.Count);
-        foreach (var row in sheet)
-        {
-            var text = selector(row);
-            if (!string.IsNullOrWhiteSpace(text))
-                rows.Add((row.RowId, text));
-        }
-
+        var rows = ExcelSheetReader.ReadSingleCol(dataManager, selector);
         if (rows.Count > 0)
             target[sheetName] = rows;
     }
 
     internal static string NormalizeKey(string? text)
         => WrappedTextNormalizer.NormalizeKey(text);
-
-    private static string ExtractCleanText(byte[] convertedBytes)
-    {
-        if (convertedBytes.Length == 0)
-            return string.Empty;
-
-        string plain;
-        if (Array.IndexOf(convertedBytes, (byte)0x02) < 0)
-        {
-            plain = Encoding.UTF8.GetString(convertedBytes);
-            if (plain.Contains('\u00A0'))
-                plain = plain.Replace('\u00A0', ' ');
-        }
-        else
-        {
-            var sb = new StringBuilder(convertedBytes.Length);
-            foreach (var payload in new ReadOnlySeStringSpan(convertedBytes))
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro)
-                {
-                    switch (payload.MacroCode)
-                    {
-                        case MacroCode.NewLine:
-                            sb.Append('\n');
-                            break;
-                        case MacroCode.Hyphen:
-                            sb.Append('-');
-                            break;
-                        case MacroCode.NonBreakingSpace:
-                            sb.Append(' ');
-                            break;
-                    }
-
-                    continue;
-                }
-
-                if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-                {
-                    var chunk = Encoding.UTF8.GetString(payload.Body);
-                    sb.Append(chunk.Contains('\u00A0') ? chunk.Replace('\u00A0', ' ') : chunk);
-                }
-            }
-
-            plain = sb.ToString();
-        }
-
-        return plain.Replace("\r\n", "\n", StringComparison.Ordinal)
-                    .Replace('\r', '\n')
-                    .Trim();
-    }
-
-    private static bool IsReservedOrEmpty(string value)
-        => string.IsNullOrWhiteSpace(value)
-           || value.StartsWith("_rsv_", StringComparison.OrdinalIgnoreCase);
 }

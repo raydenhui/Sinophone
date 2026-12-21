@@ -139,10 +139,10 @@ internal sealed class Runner
             for (var slot = 0; slot < slots; slot++)
             {
                 var english = englishSlots[slot];
-                if (!HasWords(english))
+                if (!Dynamic.HasLetter(english))
                     continue;
 
-                foreach (var variant in Variants(english))
+                foreach (var variant in Dynamic.SplitConditionals(english))
                 {
                     if (string.IsNullOrWhiteSpace(variant))
                         continue;
@@ -167,32 +167,6 @@ internal sealed class Runner
                 }
             }
         }
-    }
-
-    /// <summary>
-    /// A label with no letters cannot carry meaning to translate: numbers, punctuation, and empty
-    /// rows are skipped so the percentage stays about text.
-    /// </summary>
-    private static bool HasWords(string text)
-    {
-        foreach (var ch in text)
-        {
-            if (char.IsLetter(ch))
-                return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>One case per conditional branch the game can show.</summary>
-    private static IEnumerable<string> Variants(string english)
-    {
-        if (!ConditionalText.HasConditional(english))
-            return [english];
-
-        var first = ConditionalText.Resolve(english, _ => true);
-        var second = ConditionalText.Resolve(english, _ => false);
-        return string.Equals(first, second, StringComparison.Ordinal) ? [first] : [first, second];
     }
 
     private void Record(
@@ -410,7 +384,7 @@ internal sealed class Runner
             if (string.IsNullOrWhiteSpace(english))
                 continue;
 
-            foreach (var variant in Variants(english))
+            foreach (var variant in Dynamic.SplitConditionals(english))
             {
                 if (string.IsNullOrWhiteSpace(variant) || Dynamic.IsRuntimeLabel(variant))
                 {

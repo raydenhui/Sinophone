@@ -9,45 +9,22 @@ internal static class SimplifiedChineseStrings
         TabData = "数据",
         TabLogs = "日志",
         TabStatus = "状态",
-        TabNativeUi = "原生界面",
-        NativeIntro =
-            "Alpha。插件用原生数据包准备好游戏自己的表格页面，让游戏直接绘制中文，而不是覆盖窗口。" +
-            "需要原生数据包。其他插件读取的仍是英文游戏数据。",
         NativeMaster = "使用原生页面",
-        NativeMasterHint = "关闭时所有组件保持原有路径。开启需要原生数据包，准备页面后重启一次游戏。",
-        NativeActions = "技能与状态名称",
-        NativeActionDescriptions = "技能说明",
         NativeMap = "地名与地图",
         NativeMenus = "角色与系统菜单",
-        NativeBilingual = "短名称同时显示英文",
-        NativeBilingualHint = "名称、道具名、技能名和地名显示为“中文 (English)”。剧情台词仍只显示中文。",
-        NativePrepare = "准备页面",
         NativeApplyPages = "应用游戏页面",
         NativeRebuildCache = "重建缓存",
         NativeClear = "清除已准备页面",
         NativePendingChangesHint = "游戏页面设置已更改。点击“应用游戏页面”可切换尚未加载的页面并刷新界面文字。",
-        NativePackMissing = "未找到翻译数据（ixion）。请在“数据”标签页中下载。",
         NativeStatus = "状态",
         NativeRestart = "请重启游戏以应用新设置。",
         NativeSummary = "{0} 个表格，{1} 个页面。",
-        NativeRawTitle = "原始 EXD 页面",
         NativeRawHint = "使用 ixion 发布的官方简中/繁中客户端游戏数据，用于悬浮窗、兼容模式与原生页面。",
-        NativeRawDownload = "下载原始 EXD 页面",
         NativeRawClear = "删除原始 EXD 页面",
-        NativeRawStatus = "原始 EXD 状态",
-        NativeRawVersion = "版本：{0}",
 
-        SectionStoryPages = "剧情与对话页面",
-        StoryPagesAuto = "自动",
-        StoryPagesAll = "所有剧情与对话页面",
-        StoryPagesNone = "不使用剧情页面",
-        StoryPagesHint = "使用游戏自己的表格页面翻译所有静态对话表格与脚本页面，不只主线剧情。自动与不使用保留给之后的兼容模式。",
-        PageSensitiveSheets = "同时替换敏感界面表格（高级）",
-        PageSensitiveSheetsHint = "选择、道具、名称、技能、地图与菜单表格也会被替换，其他插件会读到中文。",
         PageAllSheets = "替换所有表格（中文客户端测试）",
         PageAllSheetsHint = "游戏读取的每个表格都提供原始中文页面，客户端会全部显示中文。仅供测试：其他插件也会读到这些页面。",
         ModeOff = "关闭",
-        ModeAuto = "自动",
         ModeNativePage = "完全原生（替换游戏数据）",
         ModeCoveredByFullNative = "已由完全原生覆盖",
         ModeMixed = "混合",
@@ -77,7 +54,6 @@ internal static class SimplifiedChineseStrings
         GroupDuties = "副本与任务搜索器",
         GroupChatLog = "聊天记录",
         GroupSocial = "社交与生活",
-        SurfaceQuests = "任务与日志",
         SurfaceQuestNames = "任务名称",
         SurfaceQuestDetails = "日志与目标",
         SurfaceCodexAndNotes = "人物志、背景故事与活动笔记",
@@ -101,7 +77,6 @@ internal static class SimplifiedChineseStrings
         SurfaceVoyages = "潜水艇与飞空艇探索",
         SurfaceOtherMenus = "其他菜单、界面标签与大厅",
         SurfaceGuides = "教学、指南与说明",
-        SurfaceDuties = "副本与任务搜索器",
         SurfaceDutyNames = "副本与随机任务名称",
         SurfaceDutyDescriptions = "任务搜索器与挑战说明",
         SurfaceDutyExtraDetails = "野外探索、宇宙、苍天街与 PvP",
@@ -113,23 +88,8 @@ internal static class SimplifiedChineseStrings
         SurfacePortraits = "肖像、铭牌与集体动作",
         SurfaceGoldSaucer = "金碟游乐场与小游戏",
         SurfaceOthers = "其他（剩余本地化表格）",
-        TabOtherSurfaces = "其他界面",
-        OtherSurfacesHint = "这些界面目前没有覆盖窗口。关闭时保持游戏原文；游戏页面会使用原生页面。",
 
         OpenSetup = "再次运行设置",
-        FirstRunTitle = "Sinophone 设置",
-        FirstRunIntro = "选择 Sinophone 显示中文的方式。之后可以随时更改。",
-        FirstRunFontHint = "原生模式使用游戏字体绘制中文。请先安装中文字体模组，或选择覆盖窗口。",
-        FirstRunNativeStory = "原生剧情（推荐）",
-        FirstRunNativeStoryHint = "剧情对话使用游戏自己的页面。敏感界面、名称、道具、技能与地图使用文字或覆盖窗口。",
-        FirstRunNativeText = "原生文字",
-        FirstRunNativeTextHint = "保留游戏原始数据，把中文写入游戏自己的窗口。",
-        FirstRunOverlay = "覆盖窗口",
-        FirstRunOverlayHint = "使用插件自己的覆盖窗口。Talk 以外的剧情对话会保持英文。",
-        FirstRunApply = "应用",
-        FirstRunLater = "稍后",
-        FirstRunWarning = "Questionable、AutoDuty 或 TextAdvance 可能读取翻译后的脚本页面。兼容模式会在之后加入。",
-        FirstRunRestart = "应用原生页面模式后请重启游戏。",
 
         SetupSubtitle = "初始设置向导",
         SetupStepLanguage = "界面语言",
@@ -179,11 +139,9 @@ internal static class SimplifiedChineseStrings
         SetupSummaryBilingualOn = "双语：中文 (English)",
         SetupSummaryBilingualOff = "仅显示中文",
         SetupSummaryFontExisting = "使用当前游戏字体（已确认支持中文）",
-        SetupSummaryFontPackPending = "已准备字体包（{0}，重启游戏后生效）",
         SetupSummaryFontOverlay = "仅悬浮窗（保持游戏原字体）",
         SetupSummaryRestartNote = "应用并关闭向导后请重启游戏，以使新字体包或全原生游戏页面生效。",
 
-        TabTranslation = "翻译",
         TabAppearance = "外观",
         TabGameFont = "游戏字体",
 
@@ -232,19 +190,12 @@ internal static class SimplifiedChineseStrings
         TabChatBubbles = "聊天气泡",
         TabBattleTalk = "战斗台词",
         TabSelection = "选择",
-        TabNameplates = "姓名板",
         TabItemName = "道具名称",
-        TabNames = "名称",
 
-        TalkEnable = "在对话窗口中启用翻译",
         SectionMode = "模式",
         ModeOverlay = "覆盖窗口",
         ModeNative = "兼容原生（不干扰其他插件）",
-        TalkNativeWarning =
-            "原生模式会把中文写入游戏自己的对话框和字幕栏。" +
-            "游戏字体没有中文字形，请先安装 CJK 字体（字体模组，或设置中添加的字体包）。",
         OpenFontGuide = "打开字体设置指南",
-        GameFontInGeneral = "游戏字体设置位于“常规”→“游戏字体”。",
         GameFontHint =
             "原生模式用游戏自己的字体显示中文，而游戏字体没有中文字形。" +
             "请用 Penumbra 或 TexTools 安装含中文字形的字体，" +
@@ -272,21 +223,11 @@ internal static class SimplifiedChineseStrings
             "窗口标题、分页标签和部分界面文字可能显示缺字符号。" +
             "如需完整覆盖，请下载 Sinophone 中文字体。",
         FontApplyReload = "应用并重载字体",
-        FontReloadNow = "重载游戏字体",
         FontPendingApplyHint = "字体包选择已更改。点击“应用并重载字体”即可立即生效（无需重启游戏）。",
-        SectionDisplay = "显示",
         ShowSpeakerName = "显示说话者名称",
         ShowSpeakerNameEnglish = "同时显示说话者英文名称",
         ShowSpeakerNameHint = "中文名称会和英文名称一起显示在括号中。",
         HideWhenNoTranslation = "找不到翻译时隐藏",
-        HideWhenNoTranslationHint =
-            "关闭时，没有翻译的行会回退为英文原文。" +
-            "覆盖窗口不会同时显示两种语言。",
-        SectionOtherReaders = "其他读取者看到的内容",
-        OtherReadersHint =
-            "屏幕上始终显示中文。选择“英文原文”可让其他插件和游戏日志继续读取英文，选择“中文翻译”则会共享翻译后的文本。",
-        ShareOriginal = "英文原文",
-        ShareTranslation = "中文翻译",
         SectionOverlayPosition = "覆盖窗口位置",
         LockOverlay = "锁定覆盖窗口位置",
         Clickthrough = "鼠标穿透",
@@ -294,70 +235,20 @@ internal static class SimplifiedChineseStrings
         OverlayOffsetX = "水平偏移（0 = 居中）",
         OffsetFromBottom = "距屏幕底部距离",
         AnchorOverlayBottom = "文字变多时固定底行",
-        PreviewOverlay = "预览覆盖窗口",
         ResetTalkLayout = "重置对话布局",
-        SectionAppearance = "外观",
         UseDefaultAppearance = "使用默认颜色和不透明度",
-        FollowingDefaults = "跟随“常规”→“外观”中的默认值。",
-        ColorSpeakerName = "说话者名称",
-        ColorUntranslatedFallback = "未翻译回退",
         BackgroundOpacity = "背景不透明度",
 
-        SubtitleEnable = "在对话字幕中启用翻译",
-        SubtitleHint = "字幕使用对话覆盖窗口的外观。",
         ResetSubtitleLayout = "重置字幕布局",
 
-        BubbleEnable = "翻译 NPC 聊天气泡",
-        BubbleHint = "中文会写入 NPC 头顶游戏自己的气泡中。",
-        BubbleWarning =
-            "聊天气泡使用游戏自己的字体，需要 CJK 字体（字体模组，或设置中添加的字体包）。" +
-            "气泡布局仍在游戏内检查，因此默认关闭。",
-
-        BattleTalkEnable = "翻译战斗台词",
-        BattleTalkHint =
-            "首领喊话、副本旁白和任务 NPC 台词，显示在屏幕上方的游戏自己的框中。" +
-            "名称跟随“对话”标签页的说话者名称设置。",
-        BattleTalkWarning =
-            "战斗台词使用游戏自己的字体，需要 CJK 字体（字体模组，或设置中添加的字体包）。" +
-            "没有翻译的行保持英文，关闭开关时已经在屏幕上的行也保持英文。默认关闭。",
-
-        SelectionEnable = "在选择对话框中启用翻译",
-        SelectionWarning =
-            "选择对话框原地翻译，没有覆盖窗口。" +
-            "这需要 CJK 字体（字体模组，或设置中添加的字体包），否则中文会显示缺字符号。",
-        SelectionHint = "提示和选项文字会在游戏自己的对话框中替换。",
-        SelectionAdvanced = "高级：选择对话框类型",
         SelectionYesNo = "是 / 否提示",
         SelectionString = "文字选项列表",
         SelectionIcon = "图标选项列表",
         SelectionOk = "单一确定提示",
         SelectionCutScene = "过场选项",
 
-        NameplateWarning =
-            "中文名称会写入每个可见 NPC 和物件（例如召唤铃、部队储物柜或门）上方" +
-            "游戏自己的姓名板。需要 CJK 字体（字体模组，或设置中添加的字体包），" +
-            "否则名称会显示缺字符号。游戏设置中必须显示姓名板。",
-        NameplateEnable = "在姓名板上显示中文名称",
-        NameplateHint = "每个可见的姓名板都会翻译，不只是目标。玩家名称不翻译。",
-        NameplateShowEnglish = "同时显示英文名称",
-        BilingualHint = "英文名称跟在中文名称后面，放在括号中，同一行显示。",
-        NamesHint = "所有显示名称的界面。每一行都有各自的模式和英文开关。",
-        NamesNativeWarning =
-            "原生模式会把中文写入游戏自己的窗口。游戏字体没有中文字形，请先安装 CJK 字体：" +
-            "字体模组，或设置中添加的字体包。",
         ShowEnglishColumn = "显示英文",
 
-        ItemEnable = "显示鼠标所指道具的中文名称",
-        ItemNative = "原生道具提示",
-        ItemNativeWarning =
-            "原生模式会把名称写入游戏自己的道具提示。" +
-            "游戏字体没有中文字形，请先安装 CJK 字体（字体模组，或设置中添加的字体包）。",
-        ItemNativeFallback = "插件无法写入的提示会回退到覆盖窗口。",
-        ItemOverlayHint = "名称跟随鼠标，显示在道具提示上方。",
-        SectionLanguage = "语言",
-        ItemChineseOnly = "仅中文",
-        ItemBoth = "中文和英文",
-        ItemNativeAppearance = "原生模式使用游戏自己的颜色和字号绘制名称。",
         ColorTranslatedName = "翻译名称",
         ColorEnglishName = "英文名称",
 

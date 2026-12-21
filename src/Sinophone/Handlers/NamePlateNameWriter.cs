@@ -28,7 +28,7 @@ namespace Sinophone.Handlers;
 /// </para>
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-public sealed class NamePlateNameWriter
+public sealed class NamePlateNameWriter : IDisposable
 {
     private const int MaxSeStringCacheSize = 2048;
 
@@ -109,28 +109,14 @@ public sealed class NamePlateNameWriter
     /// en-dash and dropped space.
     /// </summary>
     internal static string ReadCleanSeString(SeString? value)
-    {
-        if (value is null || value.Payloads.Count == 0)
-            return string.Empty;
-
-        return SeStringNodeText.DecodeSeStringPlainText(value.Encode());
-    }
+        => SeStringNodeText.ReadCleanSeString(value);
 
     /// <summary>
     /// Builds the text written into the nameplate. A plate holds one line, so the English
     /// name follows the Chinese name in brackets when it is shown.
     /// </summary>
     internal static string FormatNamePlateText(string chineseName, string englishName, bool showEnglish)
-    {
-        if (!showEnglish || string.IsNullOrWhiteSpace(englishName))
-            return chineseName;
-
-        var trimmedEnglish = englishName.Trim();
-        if (string.Equals(chineseName, trimmedEnglish, StringComparison.Ordinal))
-            return chineseName;
-
-        return $"{chineseName} ({trimmedEnglish})";
-    }
+        => NativeSurfaceLookup.FormatBilingual(chineseName, englishName?.Trim(), showEnglish);
 
     /// <summary>
     /// Runs inside the nameplate addon update, before the game sets the plate's text. Only
@@ -152,7 +138,8 @@ public sealed class NamePlateNameWriter
         HookGuard.Run(
             _log,
             "Nameplate",
-            () => UpdatePlates(handlers, nameplatesEnabled, interactablesEnabled, minionsEnabled));
+            (Self: this, Handlers: handlers, Nameplates: nameplatesEnabled, Interactables: interactablesEnabled, Minions: minionsEnabled),
+            static state => state.Self.UpdatePlates(state.Handlers, state.Nameplates, state.Interactables, state.Minions));
     }
 
     private void UpdatePlates(
@@ -408,4 +395,6 @@ public sealed class NamePlateNameWriter
         trace?.Finish(FailureOutcome.Hit);
         return chineseName;
     }
+
+    public void Dispose() => Disable();
 }

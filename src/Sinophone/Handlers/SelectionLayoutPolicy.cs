@@ -21,9 +21,6 @@ internal enum SelectionNodeRole
 /// </summary>
 internal static class SelectionLayoutPolicy
 {
-    private const ulong FnvOffsetBasis = 14695981039346656037UL;
-    private const ulong FnvPrime = 1099511628211UL;
-
     /// <summary>
     /// Maps an ATK component's runtime <see cref="ComponentType"/> to its visual text role so
     /// radio buttons (such as <c>DifficultySelectYesNo</c> difficulty options) and untyped buttons
@@ -78,16 +75,7 @@ internal static class SelectionLayoutPolicy
     /// strings or walking the full node tree.
     /// </summary>
     public static ulong HashBytes(ReadOnlySpan<byte> bytes)
-    {
-        var hash = FnvOffsetBasis;
-        for (var i = 0; i < bytes.Length; i++)
-        {
-            hash ^= bytes[i];
-            hash *= FnvPrime;
-        }
-
-        return hash;
-    }
+        => AtkHash.HashBytes(bytes);
 
     /// <summary>
     /// Pairs <see cref="EventHandlerSelector"/> options with <c>PopupMenu.EntryNames</c> text,

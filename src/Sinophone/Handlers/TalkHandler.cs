@@ -1,6 +1,4 @@
 using Sinophone.Display;
-using System.Runtime.InteropServices;
-
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using InteropGenerator.Runtime;
@@ -73,12 +71,7 @@ public sealed class TalkHandler : IDisposable
     /// </summary>
     private readonly Dictionary<string, uint> _dialogScenes = new(StringComparer.Ordinal);
 
-    /// <summary>
-    /// The unmanaged UTF-8 buffers handed to the game as <c>AtkValue</c> strings. The addon copies
-    /// the text, but a buffer is kept for a few lines in case it keeps the pointer, so a stale
-    /// pointer never points at freed memory.
-    /// </summary>
-    private readonly Queue<nint> _valueBuffers = new();
+    private readonly NativeCStringRing _valueBuffers = new(ValueBufferHistory);
     private bool _disposed;
 
     private unsafe delegate void AddonSetupDelegate(AtkUnitBase* addon, uint valueCount, AtkValue* values);
@@ -434,30 +427,6 @@ public sealed class TalkHandler : IDisposable
         var hasName = !isSubtitle && NameValueIndex < count
                       && (hideName || !string.IsNullOrWhiteSpace(chineseName));
 
-        // The shares setting is about the Story tab, which the game fills from the Talk addon.
-        // A subtitle always gets the caller's values back, so nothing downstream sees Chinese.
-        if (!isSubtitle && SharesTranslation(_configuration))
-        {
-            // The caller owns these values and frees them, so hand it managed strings and leave
-            // them in place: the game's log and anything else that reads the line see Chinese.
-            values[TextValueIndex].SetManagedString(chineseText);
-            if (hasName)
-                values[NameValueIndex].SetManagedString(chineseName);
-
-            _laidOutLines[addonName] = new LaidOutLine(englishText, chineseText);
-            _layoutLogPending = !isSubtitle;
-            _subtitleLogPending = isSubtitle;
-            ForgetNativeText(addonName);
-            _overlay.Hide();
-
-            _log.Debug(
-                "{Addon} layout hook: supplied the Chinese line and left it in place for other " +
-                "readers ({Length} chars).",
-                addonName, chineseText.Length);
-
-            return default;
-        }
-
         // Save the caller's values before replacing them, so they can be put back after the game
         // has copied the Chinese.
         var swapped = new SwappedValues(
@@ -470,12 +439,12 @@ public sealed class TalkHandler : IDisposable
         // A plain String value is caller-owned, so the game copies it and never frees it. The
         // buffer stays alive for a few lines in case the addon keeps the pointer anyway.
         values[TextValueIndex].Type = AtkValueType.String;
-        values[TextValueIndex].String = new CStringPointer((byte*)AllocateValueBuffer(chineseText));
+        values[TextValueIndex].String = _valueBuffers.Allocate(chineseText);
 
         if (hasName)
         {
             values[NameValueIndex].Type = AtkValueType.String;
-            values[NameValueIndex].String = new CStringPointer((byte*)AllocateValueBuffer(chineseName));
+            values[NameValueIndex].String = _valueBuffers.Allocate(chineseName);
         }
 
         // The game logs NPC dialogue into the Story tab from the text it was given. Remember both
@@ -550,7 +519,7 @@ public sealed class TalkHandler : IDisposable
             HasName: true,
             values[NameValueIndex]);
         values[NameValueIndex].Type = AtkValueType.String;
-        values[NameValueIndex].String = new CStringPointer((byte*)AllocateValueBuffer(desiredName));
+        values[NameValueIndex].String = _valueBuffers.Allocate(desiredName);
 
         _log.Debug(
             "Talk layout hook (page mode): updated speaker name ({RawLength} -> {DesiredLength} chars).",
@@ -558,33 +527,6 @@ public sealed class TalkHandler : IDisposable
 
         return swapped;
     }
-
-    /// <summary>
-    /// Copies one string into unmanaged UTF-8 memory and keeps it for the last few lines. Returns
-    /// the pointer the <c>AtkValue</c> points at.
-    /// </summary>
-    private nint AllocateValueBuffer(string text)
-    {
-        var bytes = Encoding.UTF8.GetBytes(text);
-        var pointer = Marshal.AllocHGlobal(bytes.Length + 1);
-
-        Marshal.Copy(bytes, 0, pointer, bytes.Length);
-        Marshal.WriteByte(pointer, bytes.Length, 0);
-
-        _valueBuffers.Enqueue(pointer);
-
-        while (_valueBuffers.Count > ValueBufferHistory)
-            Marshal.FreeHGlobal(_valueBuffers.Dequeue());
-
-        return pointer;
-    }
-
-    /// <summary>
-    /// True when the Chinese is left in the caller's values, so the game's log and other readers
-    /// see the translation instead of the English line.
-    /// </summary>
-    // Always restore English so other plugins and tools reading Talk keep the original text.
-    internal static bool SharesTranslation(Configuration configuration) => false;
 
     /// <summary>
     /// Wraps the Chinese line to the width of the Talk text area before the game lays it out.
@@ -696,7 +638,7 @@ public sealed class TalkHandler : IDisposable
     {
         _layoutLogPending = false;
 
-        if (!_configuration.IsLogEnabled(LogCategory.NativeText))
+        if (!_log.IsEnabled)
             return;
 
         try
@@ -729,7 +671,7 @@ public sealed class TalkHandler : IDisposable
     /// </summary>
     private unsafe void LogSubtitleLayout(AddonArgs args)
     {
-        if (!_configuration.IsLogEnabled(LogCategory.NativeText))
+        if (!_log.IsEnabled)
             return;
 
         try
@@ -803,26 +745,15 @@ public sealed class TalkHandler : IDisposable
             _nativeWriter.ForgetDefaults(addonName);
         }
 
-        // Install only while the addon is alive. A closing addon can already be freed,
-        // and its vtable is not safe to read then.
-        if (eventType is AddonEvent.PostSetup or AddonEvent.PostRefresh
-            or AddonEvent.PostUpdate or AddonEvent.PreDraw)
-        {
-            EnsureValueHook(addonName, args);
-        }
-
         if (eventType is AddonEvent.PostUpdate or AddonEvent.PreDraw)
         {
-            ReapplyNativeText(addonName);
+            if (!_valueHooks.ContainsKey(addonName))
+                EnsureValueHook(addonName, args);
 
-            // Once per line, after the game has laid the window out: the numbers say
-            // whether the box is taller than the text, which draws as a blank line at
-            // the top because the box grows upward.
-            if (_layoutLogPending && eventType is AddonEvent.PreDraw
-                && IsTalk(addonName))
-            {
+            ReapplyNativeText(addonName, args.GetAddonPointer<AtkUnitBase>());
+
+            if (_layoutLogPending && eventType is AddonEvent.PreDraw && IsTalk(addonName))
                 LogTalkLayout(args);
-            }
 
             if (_subtitleLogPending && eventType is AddonEvent.PreDraw && IsSubtitle(addonName))
             {
@@ -832,6 +763,10 @@ public sealed class TalkHandler : IDisposable
 
             return;
         }
+
+        // Install or verify vtable hooks on lifecycle transitions while the addon is alive.
+        if (eventType is AddonEvent.PostSetup or AddonEvent.PostRefresh)
+            EnsureValueHook(addonName, args);
 
         if (ShouldHideOverlay(eventType))
         {
@@ -1034,8 +969,7 @@ public sealed class TalkHandler : IDisposable
             return false;
 
         var surface = IsSubtitle(addonName) ? TranslationSurface.Subtitle : TranslationSurface.Talk;
-        return NativeUiPolicy.ModeFor(configuration, surface) == DisplayMode.InGameText
-               && (IsSubtitle(addonName) || !NativeUiPolicy.Claims(configuration, NativeComponent.Talk));
+        return NativeUiPolicy.IsInGameText(configuration, surface);
     }
 
     /// <summary>
@@ -1058,15 +992,15 @@ public sealed class TalkHandler : IDisposable
     internal static bool ShouldReapplyNativeText(Configuration configuration, string addonName)
         => configuration.Enabled && IsTalk(addonName) && ShouldUseNativeText(configuration, addonName);
 
-    private void ReapplyNativeText(string addonName)
+    private unsafe void ReapplyNativeText(string addonName, AtkUnitBase* liveAddon = null)
     {
         if (!ShouldReapplyNativeText(_configuration, addonName))
             return;
 
         // No-ops for a node this writer never changed, so a line on the overlay is
         // left alone.
-        _nativeWriter.Reapply(addonName, NativeTextWriter.TalkNameNodeId);
-        _nativeWriter.Reapply(addonName, NativeTextWriter.TalkTextNodeId);
+        _nativeWriter.Reapply(addonName, NativeTextWriter.TalkNameNodeId, liveAddon);
+        _nativeWriter.Reapply(addonName, NativeTextWriter.TalkTextNodeId, liveAddon);
     }
 
     /// <summary>
@@ -1473,6 +1407,8 @@ public sealed class TalkHandler : IDisposable
     /// </summary>
     private unsafe void LogAtkValues(string addonName, AtkValue* values, uint count)
     {
+        if (!_log.IsEnabled)
+            return;
         for (uint i = 0; i < count; i++)
         {
             ref var value = ref values[i];
@@ -1519,7 +1455,7 @@ public sealed class TalkHandler : IDisposable
     /// </summary>
     private unsafe void LogPageText(string addonName, AddonArgs args)
     {
-        if (!TryGetAtkValues(args, out var values, out var count))
+        if (!_log.IsEnabled || !TryGetAtkValues(args, out var values, out var count))
             return;
 
         var text = ReadStringValue(values, TextValueIndex, count);
@@ -1654,9 +1590,8 @@ public sealed class TalkHandler : IDisposable
             if (!IsStringValue(value.Type) || !value.String.HasValue)
                 return null;
 
-            // Stopping at the first formatting macro cut the line at its italics,
-            // so an emphasized AtkValue text missed and only the text node retry
-            // had a chance. Keep reading and drop the macros instead.
+            // Keep reading across formatting macros (italics/bold) and drop them so emphasized
+            // AtkValue text still matches on the first pass.
             var text = MemoryHelper.ReadSeStringAsString(
                 out _,
                 (nint)value.String.Value,
@@ -1687,9 +1622,7 @@ public sealed class TalkHandler : IDisposable
         _valueHooks.Clear();
         _valueHookUnavailable.Clear();
         _laidOutLines.Clear();
-
-        while (_valueBuffers.Count > 0)
-            Marshal.FreeHGlobal(_valueBuffers.Dequeue());
+        _valueBuffers.Dispose();
 
         _nativeWriter.RestoreAll();
         _overlay.Hide();

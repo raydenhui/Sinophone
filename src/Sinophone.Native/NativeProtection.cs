@@ -4,9 +4,8 @@ namespace Sinophone.Native;
 /// Sheets and columns whose string cells are script data, not text for a player.
 /// </summary>
 /// <remarks>
-/// Phase A starts with the two sheets whose string columns hold quest and talk opcodes. The
-/// list grows only after a column is checked against the game's data; a column is never
-/// assumed safe because its name looks like text.
+/// Every entry is verified against live game data; a column is never assumed safe from its name
+/// alone.
 /// </remarks>
 public sealed class NativeProtection
 {
@@ -82,23 +81,23 @@ public sealed class NativeProtection
         protectedColumns: DefaultColumns);
 
     public bool IsProtected(string sheet, int columnIndex)
-        => BlocksSheet(sheet)
+        => IsBlockedSheet(sheet)
            || (_columns.TryGetValue(sheet, out var columns) && columns.Contains(columnIndex));
 
-    /// <summary>True when the whole sheet is protected, so the builder can skip the file.</summary>
-    public bool BlocksSheet(string sheet)
-        => !string.IsNullOrEmpty(sheet)
-           && (_sheets.Contains(sheet)
-               || (sheet.StartsWith("TextCommand", StringComparison.OrdinalIgnoreCase)
-                   && !string.Equals(sheet, "TextCommand", StringComparison.OrdinalIgnoreCase)));
-
     /// <summary>True when the whole sheet is blocked from native-page replacement.</summary>
-    public bool IsBlockedSheet(string sheetName) => BlocksSheet(sheetName);
+    public bool IsBlockedSheet(string sheetName)
+        => !string.IsNullOrEmpty(sheetName)
+           && (_sheets.Contains(sheetName)
+               || (sheetName.StartsWith("TextCommand", StringComparison.OrdinalIgnoreCase)
+                   && !string.Equals(sheetName, "TextCommand", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>Alias for <see cref="IsBlockedSheet"/> kept for compatibility.</summary>
+    public bool BlocksSheet(string sheet) => IsBlockedSheet(sheet);
 
     /// <summary>True when the sheet is blocked or defines any protected column indices.</summary>
     public bool HasProtectedColumns(string sheetName)
         => !string.IsNullOrEmpty(sheetName)
-           && (BlocksSheet(sheetName) || _columns.ContainsKey(sheetName));
+           && (IsBlockedSheet(sheetName) || _columns.ContainsKey(sheetName));
 
     /// <summary>
     /// Returns the string-column slot indices (<c>0..StringColumns.Length - 1</c>) allowed for
@@ -111,7 +110,7 @@ public sealed class NativeProtection
         ExhSchema schema,
         IReadOnlySet<int>? requestedSlots = null)
     {
-        if (BlocksSheet(sheetName))
+        if (IsBlockedSheet(sheetName))
             return [];
 
         var totalSlots = schema.StringColumns.Length;

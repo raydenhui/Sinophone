@@ -11,7 +11,6 @@ internal sealed class ScriptIndex
     private readonly Dictionary<string, string> _byKey = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _englishByKey = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, uint> _rowByKey = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _sheetByKey = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Sheet, uint RowId), string> _textByRow = new();
     private readonly Dictionary<string, List<ScriptCandidate>> _ambiguous = new(StringComparer.Ordinal);
     private readonly Dictionary<string, uint> _sceneByEnglish = new(StringComparer.Ordinal);
@@ -34,7 +33,6 @@ internal sealed class ScriptIndex
             return;
 
         _rowByKey.TryAdd(scriptKey, rowId);
-        _sheetByKey.TryAdd(scriptKey, sheet);
         _textByRow.TryAdd((sheet, rowId), display);
     }
 
@@ -213,17 +211,21 @@ internal sealed class ScriptIndex
         // the answer must come from.
         if (context.ScriptKeyHints is { Count: > 0 } hints)
         {
-            var hinted = narrowed.FindAll(candidate => CandidateMatchesAnyHint(candidate, hints));
-            if (hinted.Count > 0)
+            var hintFamilies = ExtractHintFamilies(hints);
+            if (hintFamilies.Length > 0)
             {
-                if (hinted.Count < narrowed.Count)
+                var hinted = narrowed.FindAll(candidate => CandidateMatchesAnyHintFamily(candidate, hintFamilies));
+                if (hinted.Count > 0)
                 {
-                    log.Debug(
-                        "Dialogue narrowed {Count} shared script lines to {Matched} by the event script {Hints}.",
-                        narrowed.Count, hinted.Count, string.Join(", ", hints));
-                }
+                    if (hinted.Count < narrowed.Count)
+                    {
+                        log.Debug(
+                            "Dialogue narrowed {Count} shared script lines to {Matched} by the event script {Hints}.",
+                            narrowed.Count, hinted.Count, string.Join(", ", hints));
+                    }
 
-                narrowed = hinted;
+                    narrowed = hinted;
+                }
             }
         }
 
@@ -711,7 +713,20 @@ internal sealed class ScriptIndex
     private static bool HoldsCutscene(ScriptCandidate candidate, uint cutsceneId)
         => Array.Exists(candidate.Keys, key => CutsceneIdOf(key) == cutsceneId);
 
-    private static bool CandidateMatchesAnyHint(ScriptCandidate candidate, IReadOnlyList<string> hints)
+    private static string[] ExtractHintFamilies(IReadOnlyList<string> hints)
+    {
+        var families = new List<string>(hints.Count);
+        for (var i = 0; i < hints.Count; i++)
+        {
+            var family = ScriptFamilyOf(hints[i]);
+            if (family.Length > 0)
+                families.Add(family);
+        }
+
+        return families.Count == 0 ? [] : families.ToArray();
+    }
+
+    private static bool CandidateMatchesAnyHintFamily(ScriptCandidate candidate, string[] hintFamilies)
     {
         foreach (var key in candidate.Keys)
         {
@@ -719,14 +734,12 @@ internal sealed class ScriptIndex
             if (family.Length == 0)
                 continue;
 
-            foreach (var hint in hints)
+            foreach (var hintFamily in hintFamilies)
             {
-                var hintFamily = ScriptFamilyOf(hint);
-                if (hintFamily.Length == 0)
-                    continue;
-
                 if (string.Equals(family, hintFamily, StringComparison.OrdinalIgnoreCase)
-                    || family.StartsWith($"{hintFamily}_", StringComparison.OrdinalIgnoreCase))
+                    || (family.Length > hintFamily.Length
+                        && family[hintFamily.Length] == '_'
+                        && family.StartsWith(hintFamily, StringComparison.OrdinalIgnoreCase)))
                 {
                     return true;
                 }
@@ -807,12 +820,8 @@ internal sealed class ScriptIndex
             writer.Write(rowId);
         }
 
-        writer.Write(_sheetByKey.Count);
-        foreach (var (key, sheet) in _sheetByKey)
-        {
-            writer.Write(key);
-            writer.Write(sheet);
-        }
+        // Write 0 for the retired _sheetByKey map so the binary cache stays wire-compatible.
+        writer.Write(0);
 
         writer.Write(_textByRow.Count);
         foreach (var ((sheet, rowId), text) in _textByRow)
@@ -865,24 +874,33 @@ internal sealed class ScriptIndex
         IndexCacheFormat.ReadStrings(reader, _englishByKey);
 
         var rows = reader.ReadInt32();
+        _rowByKey.EnsureCapacity(_rowByKey.Count + rows);
         for (var i = 0; i < rows; i++)
             _rowByKey.Add(reader.ReadString(), reader.ReadUInt32());
 
+        // Drain legacy _sheetByKey entries if reading an older cache file.
         var sheets = reader.ReadInt32();
         for (var i = 0; i < sheets; i++)
-            _sheetByKey.Add(reader.ReadString(), reader.ReadString());
+        {
+            _ = reader.ReadString();
+            _ = reader.ReadString();
+        }
 
         var texts = reader.ReadInt32();
+        _textByRow.EnsureCapacity(_textByRow.Count + texts);
         for (var i = 0; i < texts; i++)
             _textByRow.Add((reader.ReadString(), reader.ReadUInt32()), reader.ReadString());
 
         var scenes = reader.ReadInt32();
+        _sceneByEnglish.EnsureCapacity(_sceneByEnglish.Count + scenes);
         for (var i = 0; i < scenes; i++)
             _sceneByEnglish.Add(reader.ReadString(), reader.ReadUInt32());
 
         IndexCacheFormat.ReadStringSet(reader, _sceneConflicts);
 
         var templates = reader.ReadInt32();
+        _templates.EnsureCapacity(_templates.Count + templates);
+        _templateKeys.EnsureCapacity(_templateKeys.Count + templates);
         for (var i = 0; i < templates; i++)
         {
             var template = reader.ReadString();
@@ -891,6 +909,7 @@ internal sealed class ScriptIndex
         }
 
         var ambiguous = reader.ReadInt32();
+        _ambiguous.EnsureCapacity(_ambiguous.Count + ambiguous);
         for (var i = 0; i < ambiguous; i++)
         {
             var key = reader.ReadString();

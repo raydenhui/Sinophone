@@ -124,7 +124,7 @@ public sealed class ChatLogRestorer : IDisposable
         }
         catch (Exception ex)
         {
-            _log.Debug(ex, "Chat log: could not put the English line back; leaving the message as it is.");
+            _log.Warning(ex, "Chat log: could not put the English line back; leaving the message as it is.");
         }
     }
 

@@ -46,7 +46,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private readonly FontManager _fontManager;
     private readonly Action _applySettings;
     private readonly Action _applyGamePages;
-    private readonly Action<bool> _showPreview;
     private readonly Func<string> _statusText;
     private readonly Func<string> _dataSourceText;
     private readonly Func<string> _aboutText;
@@ -60,6 +59,10 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private readonly CancellationTokenSource _disposeCts = new();
     private ConfigSection _selectedSection = ConfigSection.General;
     private bool _disposed;
+    private bool _activePresetCacheValid;
+    private bool _cachedPresetEnabled;
+    private bool _cachedPresetPageAllSheets;
+    private ComponentPreset? _cachedActivePreset;
 
     private InterfaceStrings Text => _text.Strings;
 #if SINOPHONE_TESTING
@@ -86,7 +89,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
         FontManager fontManager,
         Action applySettings,
         Action applyGamePages,
-        Action<bool> showPreview,
         Func<string> statusText,
         Func<string> dataSourceText,
         Func<string> aboutText,
@@ -100,7 +102,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         NativePageProbe nativePageProbe,
         HarnessHost? harnessHost,
         IObjectTable objectTable)
-        : this(configuration, text, fontManager, applySettings, applyGamePages, showPreview, statusText,
+        : this(configuration, text, fontManager, applySettings, applyGamePages, statusText,
             dataSourceText, aboutText, fontReplacement, nativePageService, nativeFontPreview, openFirstRun)
     {
         _nativeProbe = nativeProbe;
@@ -118,7 +120,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
         FontManager fontManager,
         Action applySettings,
         Action applyGamePages,
-        Action<bool> showPreview,
         Func<string> statusText,
         Func<string> dataSourceText,
         Func<string> aboutText,
@@ -133,7 +134,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
         _fontManager = fontManager;
         _applySettings = applySettings;
         _applyGamePages = applyGamePages;
-        _showPreview = showPreview;
         _statusText = statusText;
         _dataSourceText = dataSourceText;
         _aboutText = aboutText;
@@ -160,13 +160,21 @@ public sealed partial class ConfigWindow : Window, IDisposable
         _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
         _fontPacks = null;
         _dataVersionCacheValid = false;
+        _activePresetCacheValid = false;
     }
 
     public override void OnOpen()
     {
         _fontPacks = null;
         _dataVersionCacheValid = false;
+        _activePresetCacheValid = false;
         base.OnOpen();
+    }
+
+    private void ApplySettingsAndInvalidate()
+    {
+        _activePresetCacheValid = false;
+        _applySettings();
     }
 
     public void Dispose()
@@ -235,7 +243,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         DrawSidebarNavItem(ConfigSection.Testing, FontAwesomeIcon.Flask, "Testing");
 #endif
 
-        // Anchor quick setup and restart notice to the bottom of the sidebar.
+        // Anchor variant label and quick setup button to the bottom of the sidebar.
         var footerHeight = ImGui.GetFrameHeightWithSpacing() * 2f + 12f;
         var remaining = ImGui.GetContentRegionAvail().Y - footerHeight;
         if (remaining > 0f)
@@ -251,15 +259,21 @@ public sealed partial class ConfigWindow : Window, IDisposable
             variantLabel = $"{variantLabel}{text.StatusFallbackSuffix}";
         ImGui.TextDisabled(variantLabel);
 
-        if (ImGui.Button($"{text.OpenSetup}###sidebarSetup", new Vector2(-1f, 0f)))
+        ImGui.PushID("sidebarSetup");
+        if (ImGui.Button(text.OpenSetup, new Vector2(-1f, 0f)))
             _openFirstRun();
+        ImGui.PopID();
 
         ImGui.EndChild();
     }
 
+    private static readonly string[] SidebarNavIds = Enum.GetNames<ConfigSection>()
+        .Select(static name => "nav_" + name)
+        .ToArray();
+
     private void DrawSidebarNavItem(ConfigSection section, FontAwesomeIcon icon, string label)
     {
-        if (UiTheme.DrawSidebarNavItem(_fontManager, $"nav_{section}", icon, label, _selectedSection == section))
+        if (UiTheme.DrawSidebarNavItem(_fontManager, SidebarNavIds[(int)section], icon, label, _selectedSection == section))
             _selectedSection = section;
     }
 
@@ -273,7 +287,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         }
 
         if (_nativePageService.RestartPending)
-            DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.NativeRestart);
+            DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.NativeRestart, "restartPending");
 
         switch (_selectedSection)
         {
@@ -393,17 +407,12 @@ public sealed partial class ConfigWindow : Window, IDisposable
         if (ImGui.Selectable(ConversionLabel(conversion), selected) && !selected)
         {
             _configuration.Conversion = conversion;
-            _applySettings();
+            ApplySettingsAndInvalidate();
         }
     }
 
     private string ConversionLabel(ChineseConversion conversion)
-        => conversion switch
-        {
-            ChineseConversion.SimplifiedToTraditional => Text.ConversionToTraditional,
-            ChineseConversion.TraditionalToSimplified => Text.ConversionToSimplified,
-            _ => Text.ConversionNone,
-        };
+        => UiTheme.ConversionLabel(Text, conversion);
 
     private void DrawAppearanceSettings()
     {
@@ -471,17 +480,8 @@ public sealed partial class ConfigWindow : Window, IDisposable
         InterfaceLanguage.Japanese,
     ];
 
-    // Names are in the current language, not each language's own script: an English window uses a
-    // font without CJK glyphs, so native names would draw as boxes.
     private string LanguageName(InterfaceLanguage language)
-        => language switch
-        {
-            InterfaceLanguage.English => Text.LanguageEnglish,
-            InterfaceLanguage.SimplifiedChinese => Text.LanguageSimplifiedChinese,
-            InterfaceLanguage.TraditionalChinese => Text.LanguageTraditionalChinese,
-            InterfaceLanguage.Japanese => Text.LanguageJapanese,
-            _ => Text.InterfaceLanguageAuto,
-        };
+        => UiTheme.LanguageName(Text, language);
 
     /// <summary>
     /// The game-wide font replacement. It lives here, not in a component tab, because every
@@ -495,22 +495,43 @@ public sealed partial class ConfigWindow : Window, IDisposable
         var active = _fontReplacement.ActivePackId;
         // A pack that was deleted outside the settings leaves its id in the config. The game then
         // uses the original font, so the list shows that as the selection.
-        var shown = _fontPacks!.Any(pack => string.Equals(pack.Id, active, StringComparison.Ordinal))
-            ? active
-            : string.Empty;
+        FontPackInfo? selectedPack = null;
+        foreach (var pack in _fontPacks!)
+        {
+            if (string.Equals(pack.Id, active, StringComparison.Ordinal))
+            {
+                selectedPack = pack;
+                break;
+            }
+        }
 
+        var shown = selectedPack is not null ? active : string.Empty;
+
+        DrawGameFontGuideCard(text, selectedPack);
+        ImGui.Spacing();
+        DrawGameFontPacksCard(text, shown);
+        ImGui.Spacing();
+        DrawGameFontAddCard(text);
+    }
+
+    private void DrawGameFontGuideCard(InterfaceStrings text, FontPackInfo? selectedPack)
+    {
         DrawCard("gameFontGuide", text.TabGameFont, () =>
         {
             ImGui.TextWrapped(text.GameFontHint);
             ImGui.Spacing();
 
-            if (ImGui.Button($"{text.OpenFontGuide}###generalFontGuide"))
+            ImGui.PushID("generalFontGuide");
+            if (ImGui.Button(text.OpenFontGuide))
                 Util.OpenLink(FontSetupUrl);
+            ImGui.PopID();
 
             ImGui.SameLine();
             ImGui.BeginDisabled(!_nativeFontPreview.CanShowNativeWindow);
-            if (ImGui.Button($"{text.SetupFontTestNative}###generalFontTestNative"))
+            ImGui.PushID("generalFontTestNative");
+            if (ImGui.Button(text.SetupFontTestNative))
                 _nativeFontPreview.Show();
+            ImGui.PopID();
             ImGui.EndDisabled();
 
             var hasPendingFont = _fontReplacement.HasPendingSelection;
@@ -519,37 +540,33 @@ public sealed partial class ConfigWindow : Window, IDisposable
                 ImGui.SameLine();
                 var fontReloadBusy = _fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts;
                 ImGui.BeginDisabled(fontReloadBusy);
-                if (UiTheme.DrawAccentButton($"{text.FontApplyReload}###generalFontApplyReload"))
+                ImGui.PushID("generalFontApplyReload");
+                if (UiTheme.DrawAccentButton(text.FontApplyReload))
                     _fontReplacement.ApplyAndReload(_configuration.Enabled);
+                ImGui.PopID();
                 ImGui.EndDisabled();
-            }
 
-            if (hasPendingFont)
-            {
                 ImGui.Spacing();
-                DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.FontPendingApplyHint);
+                DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.FontPendingApplyHint, "fontPending");
             }
 
             ImGui.Spacing();
             ImGui.TextWrapped(_fontReplacement.Status);
 
-            var selectedPack = shown.Length > 0
-                ? _fontPacks!.FirstOrDefault(pack => string.Equals(pack.Id, shown, StringComparison.Ordinal))
-                : null;
             if (selectedPack is not null && selectedPack.SmallInGameFamilyList.Count > 0)
             {
                 ImGui.Spacing();
                 DrawAlertBanner(
                     WarningColor,
                     FontAwesomeIcon.ExclamationTriangle,
-                    string.Format(
-                        text.FontPackPartialCoverage,
-                        string.Join(", ", selectedPack.SmallInGameFamilyList)));
+                    GetPartialCoverageWarning(text.FontPackPartialCoverage, selectedPack),
+                    "fontPartialCoverage");
             }
         }, FontAwesomeIcon.InfoCircle);
+    }
 
-        ImGui.Spacing();
-
+    private void DrawGameFontPacksCard(InterfaceStrings text, string shown)
+    {
         DrawCard("gameFontPacks", text.SectionFontPacks, () =>
         {
             ImGui.TextWrapped(text.FontPackHint);
@@ -563,20 +580,24 @@ public sealed partial class ConfigWindow : Window, IDisposable
 
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                if (ImGui.RadioButton($"{text.UseOriginalFont}###fontPackOriginal", shown.Length == 0))
+                ImGui.PushID("fontPackOriginal");
+                if (ImGui.RadioButton(text.UseOriginalFont, shown.Length == 0))
                     SelectFontPack(string.Empty);
+                ImGui.PopID();
                 ImGui.TableNextColumn();
 
                 foreach (var pack in _fontPacks!)
                 {
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-                    if (ImGui.RadioButton($"{pack.Name}###fontPack{pack.Id}", shown == pack.Id))
+                    ImGui.PushID(pack.Id);
+                    if (ImGui.RadioButton(pack.Name, shown == pack.Id))
                         SelectFontPack(pack.Id);
 
                     ImGui.TableNextColumn();
-                    if (ImGui.SmallButton($"{text.RemoveFontPack}###fontPackRemove{pack.Id}"))
+                    if (ImGui.SmallButton(text.RemoveFontPack))
                         RemoveFontPack(pack);
+                    ImGui.PopID();
                 }
 
                 ImGui.EndTable();
@@ -585,9 +606,10 @@ public sealed partial class ConfigWindow : Window, IDisposable
             if (_fontPacks!.Count == 0)
                 ImGui.TextDisabled(text.FontPacksEmpty);
         }, FontAwesomeIcon.Font);
+    }
 
-        ImGui.Spacing();
-
+    private void DrawGameFontAddCard(InterfaceStrings text)
+    {
         DrawCard("gameFontAdd", text.DownloadCjkFont, () =>
         {
             ConsumeImport();
@@ -621,9 +643,28 @@ public sealed partial class ConfigWindow : Window, IDisposable
 
             ImGui.Spacing();
             ImGui.TextWrapped(text.CjkFontHint);
-            if (ImGui.SmallButton($"{text.CjkFontLicense}###fontLicense"))
+            ImGui.PushID("fontLicense");
+            if (ImGui.SmallButton(text.CjkFontLicense))
                 Util.OpenLink(FontPackDownload.LicenseUrl);
+            ImGui.PopID();
         }, FontAwesomeIcon.Download);
+    }
+
+    private (string PackId, string Format) _partialCoverageCacheKey;
+    private string _cachedPartialCoverageWarning = string.Empty;
+
+    private string GetPartialCoverageWarning(string format, FontPackInfo pack)
+    {
+        var key = (pack.Id, format);
+        if (key != _partialCoverageCacheKey)
+        {
+            _partialCoverageCacheKey = key;
+            _cachedPartialCoverageWarning = string.Format(
+                format,
+                string.Join(", ", pack.SmallInGameFamilyList));
+        }
+
+        return _cachedPartialCoverageWarning;
     }
 
     private List<FontPackInfo>? _fontPacks;
@@ -777,9 +818,9 @@ public sealed partial class ConfigWindow : Window, IDisposable
 
             var (cnVersion, tcVersion) = GetCachedDataVersions(raw);
             if (cnVersion.Length > 0)
-                ImGui.TextDisabled($"CN: {cnVersion}");
+                ImGui.TextDisabled(cnVersion);
             if (tcVersion.Length > 0)
-                ImGui.TextDisabled($"TC: {tcVersion}");
+                ImGui.TextDisabled(tcVersion);
 
             ImGui.Spacing();
             if (raw.IsBusy)
@@ -827,8 +868,10 @@ public sealed partial class ConfigWindow : Window, IDisposable
         var key = (_configuration.Variant, raw.Version, raw.FallbackVersion, raw.IsBusy, raw.Status);
         if (!_dataVersionCacheValid || key != _dataVersionCacheKey)
         {
-            _cachedCnVersion = raw.VersionFor(ChineseVariant.Simplified);
-            _cachedTcVersion = raw.VersionFor(ChineseVariant.Traditional);
+            var cn = raw.VersionFor(ChineseVariant.Simplified);
+            var tc = raw.VersionFor(ChineseVariant.Traditional);
+            _cachedCnVersion = cn.Length > 0 ? $"CN: {cn}" : string.Empty;
+            _cachedTcVersion = tc.Length > 0 ? $"TC: {tc}" : string.Empty;
             _dataVersionCacheKey = key;
             _dataVersionCacheValid = true;
         }
@@ -935,7 +978,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
 
         DrawCard("statusOverview", _aboutText(), () =>
         {
-            DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.StatusWarning);
+            DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.StatusWarning, "statusWarning");
 
             var status = _statusText();
             if (!string.IsNullOrEmpty(status))
@@ -960,21 +1003,15 @@ public sealed partial class ConfigWindow : Window, IDisposable
             ImGui.TextColored(MutedTextColor, FontAwesomeIcon.QuestionCircle.ToIconString());
         }
 
-        if (!ImGui.IsItemHovered())
-            return;
-
-        ImGui.BeginTooltip();
-        ImGui.PushTextWrapPos(380f);
-        ImGui.TextUnformatted(tooltip);
-        ImGui.PopTextWrapPos();
-        ImGui.EndTooltip();
+        if (ImGui.IsItemHovered())
+            UiTheme.DrawWrappedTooltip(tooltip, 380f);
     }
 
     private static void DrawStatusPill(Vector4 color, string label)
         => UiTheme.DrawStatusPill(color, label);
 
-    private void DrawAlertBanner(Vector4 color, FontAwesomeIcon icon, string message)
-        => UiTheme.DrawAlertBanner(_fontManager, color, icon, message);
+    private void DrawAlertBanner(Vector4 color, FontAwesomeIcon icon, string message, string? id = null)
+        => UiTheme.DrawAlertBanner(_fontManager, color, icon, message, id);
 
     private static void Section(string label)
     {
@@ -989,7 +1026,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         if (ImGui.Checkbox(label, ref value))
         {
             setter(value);
-            _applySettings();
+            ApplySettingsAndInvalidate();
         }
     }
 
@@ -999,7 +1036,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         if (ImGui.SliderFloat(label, ref value, min, max, format))
         {
             setter(value);
-            _applySettings();
+            ApplySettingsAndInvalidate();
         }
     }
 
@@ -1009,7 +1046,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         if (ImGui.ColorEdit4(label, ref value, ImGuiColorEditFlags.AlphaBar))
         {
             setter(value);
-            _applySettings();
+            ApplySettingsAndInvalidate();
         }
     }
 
@@ -1104,6 +1141,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
         _configuration.ActiveFontPack = defaults.ActiveFontPack;
         _configuration.CheckForDataUpdates = defaults.CheckForDataUpdates;
         _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
-        _applySettings();
+        ApplySettingsAndInvalidate();
     }
 }

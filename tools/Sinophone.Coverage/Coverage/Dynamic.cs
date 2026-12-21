@@ -13,14 +13,6 @@ namespace Sinophone.Coverage;
 /// </remarks>
 internal static partial class Dynamic
 {
-    /// <summary>Values used for <c>IntegerParameter(n)</c>, one vector per case.</summary>
-    public static readonly int[][] IntegerVectors =
-    [
-        [1, 1, 1, 1],
-        [7, 42, 999, 3],
-        [0, 65535, 12, 1],
-    ];
-
     [GeneratedRegex(@"<If\(", RegexOptions.CultureInvariant)]
     private static partial Regex ConditionalPattern();
 
@@ -88,6 +80,32 @@ internal static partial class Dynamic
         return [.. tags];
     }
 
-    /// <summary>The player names the harness substitutes, so both placeholder forms are covered.</summary>
-    public static readonly string?[] PlayerNames = [null, "Y'shtola Rhul"];
+    /// <summary>
+    /// True when the text contains at least one letter; numbers, punctuation, and empty strings
+    /// carry no translatable wording.
+    /// </summary>
+    public static bool HasLetter(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (char.IsLetter(ch))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// One string per conditional branch, so a row with a gender conditional gets a key for each
+    /// wording the game can show.
+    /// </summary>
+    public static IReadOnlyList<string> SplitConditionals(string text)
+    {
+        if (!ConditionalText.HasConditional(text))
+            return [text];
+
+        var first = ConditionalText.Resolve(text, _ => true);
+        var second = ConditionalText.Resolve(text, _ => false);
+        return string.Equals(first, second, StringComparison.Ordinal) ? [first] : [first, second];
+    }
 }

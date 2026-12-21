@@ -28,34 +28,42 @@ internal static class UiTheme
         Action drawBody,
         FontAwesomeIcon? icon = null)
     {
-        if (!ImGui.BeginTable($"###card_{id}", 1,
-                ImGuiTableFlags.BordersOuter | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.PadOuterX))
+        ImGui.PushID(id);
+        try
         {
-            return;
-        }
-
-        ImGui.TableNextRow();
-        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(CardHeaderBg));
-        ImGui.TableNextColumn();
-
-        if (icon is { } cardIcon)
-        {
-            using (fontManager.IconFixedHandle.Push())
+            if (!ImGui.BeginTable("###card", 1,
+                    ImGuiTableFlags.BordersOuter | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.PadOuterX))
             {
-                ImGui.TextColored(SectionColor, cardIcon.ToIconString());
+                return;
             }
 
-            ImGui.SameLine(0f, 8f);
+            ImGui.TableNextRow();
+            ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(CardHeaderBg));
+            ImGui.TableNextColumn();
+
+            if (icon is { } cardIcon)
+            {
+                using (fontManager.IconFixedHandle.Push())
+                {
+                    ImGui.TextColored(SectionColor, cardIcon.ToIconString());
+                }
+
+                ImGui.SameLine(0f, 8f);
+            }
+
+            ImGui.TextColored(SectionColor, title);
+
+            ImGui.TableNextRow();
+            ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(CardBodyBg));
+            ImGui.TableNextColumn();
+            drawBody();
+
+            ImGui.EndTable();
         }
-
-        ImGui.TextColored(SectionColor, title);
-
-        ImGui.TableNextRow();
-        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(CardBodyBg));
-        ImGui.TableNextColumn();
-        drawBody();
-
-        ImGui.EndTable();
+        finally
+        {
+            ImGui.PopID();
+        }
     }
 
     public static void DrawStatusPill(Vector4 color, string label)
@@ -75,30 +83,48 @@ internal static class UiTheme
         FontManager fontManager,
         Vector4 color,
         FontAwesomeIcon icon,
-        string message)
+        string message,
+        string? id = null)
     {
         var bg = new Vector4(color.X, color.Y, color.Z, 0.12f);
-        if (!ImGui.BeginTable($"###banner_{message.GetHashCode()}", 1,
-                ImGuiTableFlags.BordersOuter | ImGuiTableFlags.PadOuterX))
+        ImGui.PushID(id ?? message);
+        try
         {
-            return;
+            if (!ImGui.BeginTable("###banner", 1,
+                    ImGuiTableFlags.BordersOuter | ImGuiTableFlags.PadOuterX))
+            {
+                return;
+            }
+
+            ImGui.TableNextRow();
+            ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(bg));
+            ImGui.TableNextColumn();
+
+            using (fontManager.IconFixedHandle.Push())
+            {
+                ImGui.TextColored(color, icon.ToIconString());
+            }
+
+            ImGui.SameLine(0f, 8f);
+            ImGui.PushStyleColor(ImGuiCol.Text, color);
+            ImGui.TextWrapped(message);
+            ImGui.PopStyleColor();
+
+            ImGui.EndTable();
         }
-
-        ImGui.TableNextRow();
-        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(bg));
-        ImGui.TableNextColumn();
-
-        using (fontManager.IconFixedHandle.Push())
+        finally
         {
-            ImGui.TextColored(color, icon.ToIconString());
+            ImGui.PopID();
         }
+    }
 
-        ImGui.SameLine(0f, 8f);
-        ImGui.PushStyleColor(ImGuiCol.Text, color);
-        ImGui.TextWrapped(message);
-        ImGui.PopStyleColor();
-
-        ImGui.EndTable();
+    public static void DrawWrappedTooltip(string text, float wrapWidth = 380f)
+    {
+        ImGui.BeginTooltip();
+        ImGui.PushTextWrapPos(wrapWidth);
+        ImGui.TextUnformatted(text);
+        ImGui.PopTextWrapPos();
+        ImGui.EndTooltip();
     }
 
     public static bool DrawAccentButton(string label, Vector2 size = default)
@@ -129,8 +155,10 @@ internal static class UiTheme
         if (selected)
             ImGui.PushStyleColor(ImGuiCol.Header, SidebarNavActiveBg);
 
-        var clicked = ImGui.Selectable($"###{id}", selected, ImGuiSelectableFlags.None,
+        ImGui.PushID(id);
+        var clicked = ImGui.Selectable("###nav", selected, ImGuiSelectableFlags.None,
             new Vector2(0f, rowHeight));
+        ImGui.PopID();
         if (selected)
             ImGui.PopStyleColor();
 
@@ -152,4 +180,24 @@ internal static class UiTheme
         ImGui.SetCursorScreenPos(nextCursor);
         return clicked;
     }
+
+    // Names are in the current language, not each language's own script: an English window uses a
+    // font without CJK glyphs, so native names would draw as boxes.
+    public static string LanguageName(InterfaceStrings text, InterfaceLanguage language)
+        => language switch
+        {
+            InterfaceLanguage.English => text.LanguageEnglish,
+            InterfaceLanguage.SimplifiedChinese => text.LanguageSimplifiedChinese,
+            InterfaceLanguage.TraditionalChinese => text.LanguageTraditionalChinese,
+            InterfaceLanguage.Japanese => text.LanguageJapanese,
+            _ => text.InterfaceLanguageAuto,
+        };
+
+    public static string ConversionLabel(InterfaceStrings text, ChineseConversion conversion)
+        => conversion switch
+        {
+            ChineseConversion.SimplifiedToTraditional => text.ConversionToTraditional,
+            ChineseConversion.TraditionalToSimplified => text.ConversionToSimplified,
+            _ => text.ConversionNone,
+        };
 }

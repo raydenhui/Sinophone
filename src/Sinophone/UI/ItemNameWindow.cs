@@ -18,7 +18,14 @@ public sealed class ItemNameWindow : Window
 
     private string _chineseName = string.Empty;
     private string _englishName = string.Empty;
+    private string _englishDisplay = string.Empty;
     private bool _hasContent;
+
+    private Vector2 _cachedSize;
+    private IFontHandle? _cachedFontHandle;
+    private bool _cachedShowEnglish;
+    private float _cachedScale = -1f;
+    private bool _sizeDirty = true;
 
     public ItemNameWindow(Configuration configuration, FontManager fontManager)
         : base("Sinophone Item###SinophoneItemName", ImGuiWindowFlags.NoTitleBar)
@@ -37,9 +44,17 @@ public sealed class ItemNameWindow : Window
 
     public void SetName(string chineseName, string englishName)
     {
+        if (string.Equals(_chineseName, chineseName, StringComparison.Ordinal)
+            && string.Equals(_englishName, englishName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         _chineseName = chineseName;
         _englishName = englishName;
+        _englishDisplay = string.IsNullOrWhiteSpace(englishName) ? string.Empty : $"({englishName})";
         _hasContent = !string.IsNullOrWhiteSpace(chineseName);
+        _sizeDirty = true;
     }
 
     public void Hide()
@@ -47,6 +62,8 @@ public sealed class ItemNameWindow : Window
         _hasContent = false;
         _chineseName = string.Empty;
         _englishName = string.Empty;
+        _englishDisplay = string.Empty;
+        _sizeDirty = true;
     }
 
     public override bool DrawConditions()
@@ -70,13 +87,13 @@ public sealed class ItemNameWindow : Window
         AllowClickthrough = true;
         BgAlpha = _configuration.GetItemNameOpacity();
 
-        var size = MeasureSize();
+        var scale = ImGuiHelpers.GlobalScale;
+        var size = MeasureSize(scale);
         Size = size;
         SizeCondition = ImGuiCond.Always;
 
         // Sit above the cursor: the game draws the item tooltip below it, so this
         // does not cover the tooltip. Keep the window on screen near an edge.
-        var scale = ImGuiHelpers.GlobalScale;
         var viewport = ImGuiHelpers.MainViewport;
         var mouse = ImGui.GetMousePos();
         var x = MathF.Min(mouse.X + CursorOffset * scale, viewport.Pos.X + viewport.Size.X - size.X);
@@ -101,19 +118,26 @@ public sealed class ItemNameWindow : Window
         {
             ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
             ImGui.PushStyleColor(ImGuiCol.Text, _configuration.GetItemNameOriginalColor());
-            ImGui.TextUnformatted(EnglishText);
+            ImGui.TextUnformatted(_englishDisplay);
             ImGui.PopStyleColor();
         }
     }
 
     private bool ShowEnglish
-        => _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish && !string.IsNullOrWhiteSpace(_englishName);
+        => _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish && _englishDisplay.Length > 0;
 
-    private string EnglishText => $"({_englishName})";
-
-    private Vector2 MeasureSize()
+    private Vector2 MeasureSize(float scale)
     {
         var fontHandle = _fontManager.Handle;
+        var showEnglish = ShowEnglish;
+        if (!_sizeDirty
+            && ReferenceEquals(_cachedFontHandle, fontHandle)
+            && _cachedShowEnglish == showEnglish
+            && MathF.Abs(_cachedScale - scale) < 0.001f)
+        {
+            return _cachedSize;
+        }
+
         using var font = fontHandle?.Push();
 
         var style = ImGui.GetStyle();
@@ -121,15 +145,20 @@ public sealed class ItemNameWindow : Window
         var width = chineseSize.X;
         var height = chineseSize.Y;
 
-        if (ShowEnglish)
+        if (showEnglish)
         {
-            var englishSize = ImGui.CalcTextSize(EnglishText, false, -1f);
+            var englishSize = ImGui.CalcTextSize(_englishDisplay, false, -1f);
             width += style.ItemInnerSpacing.X + englishSize.X;
             height = MathF.Max(height, englishSize.Y);
         }
 
-        return new Vector2(
+        _cachedSize = new Vector2(
             width + style.WindowPadding.X * 2f,
             height + style.WindowPadding.Y * 2f);
+        _cachedFontHandle = fontHandle;
+        _cachedShowEnglish = showEnglish;
+        _cachedScale = scale;
+        _sizeDirty = false;
+        return _cachedSize;
     }
 }

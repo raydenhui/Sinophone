@@ -478,8 +478,8 @@ internal sealed partial class TalkEventReader
     }
 
     /// <summary>
-    /// Maps a subtitle to its row id. A text that two rows share is marked
-    /// ambiguous with id 0, so it falls back to the scene path instead of guessing.
+    /// Maps a subtitle to its row id. A text that two rows share is marked ambiguous with
+    /// <see cref="uint.MaxValue"/>, so it falls back to the scene path instead of guessing.
     /// </summary>
     internal static Dictionary<string, uint> BuildCutsceneRowIndex(IEnumerable<(uint RowId, string Text)> rows)
     {

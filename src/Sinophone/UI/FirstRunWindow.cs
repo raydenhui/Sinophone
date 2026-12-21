@@ -54,6 +54,17 @@ public sealed class FirstRunWindow : Window, IDisposable
         ComponentPreset.OverlayOnly,
     ];
 
+    private static readonly ChineseConversion[] ConversionOptions =
+    [
+        ChineseConversion.None,
+        ChineseConversion.SimplifiedToTraditional,
+        ChineseConversion.TraditionalToSimplified,
+    ];
+
+    private static readonly string[] StepNavIds = Enum.GetNames<SetupStep>()
+        .Select(static name => "setupStep_" + name)
+        .ToArray();
+
     private readonly Configuration _configuration;
     private readonly InterfaceText _text;
     private readonly FontManager _fontManager;
@@ -232,7 +243,7 @@ public sealed class FirstRunWindow : Window, IDisposable
         var colorOverride = isCompleted ? UiTheme.ActiveGreenColor : (Vector4?)null;
 
         ImGui.BeginDisabled(!canVisit && !isCurrent);
-        if (UiTheme.DrawSidebarNavItem(_fontManager, $"setupStep_{step}", icon, $"{(int)step + 1}. {label}", isCurrent, colorOverride))
+        if (UiTheme.DrawSidebarNavItem(_fontManager, StepNavIds[(int)step], icon, $"{(int)step + 1}. {label}", isCurrent, colorOverride))
             _state.GoTo(step, hasActivePack);
         ImGui.EndDisabled();
     }
@@ -577,12 +588,7 @@ public sealed class FirstRunWindow : Window, IDisposable
             ImGui.SetNextItemWidth(260f);
             if (ImGui.BeginCombo("##setupConversion", ConversionLabel(_state.Conversion)))
             {
-                foreach (var option in new[]
-                         {
-                             ChineseConversion.None,
-                             ChineseConversion.SimplifiedToTraditional,
-                             ChineseConversion.TraditionalToSimplified,
-                         })
+                foreach (var option in ConversionOptions)
                 {
                     var selected = _state.Conversion == option;
                     if (ImGui.Selectable(ConversionLabel(option), selected) && !selected)
@@ -715,28 +721,10 @@ public sealed class FirstRunWindow : Window, IDisposable
     }
 
     private string LanguageDisplay(InterfaceLanguage language)
-    {
-        var text = _text.Strings;
-        return language switch
-        {
-            InterfaceLanguage.English => text.LanguageEnglish,
-            InterfaceLanguage.SimplifiedChinese => text.LanguageSimplifiedChinese,
-            InterfaceLanguage.TraditionalChinese => text.LanguageTraditionalChinese,
-            InterfaceLanguage.Japanese => text.LanguageJapanese,
-            _ => text.InterfaceLanguageAuto,
-        };
-    }
+        => UiTheme.LanguageName(_text.Strings, language);
 
     private string ConversionLabel(ChineseConversion conversion)
-    {
-        var text = _text.Strings;
-        return conversion switch
-        {
-            ChineseConversion.SimplifiedToTraditional => text.ConversionToTraditional,
-            ChineseConversion.TraditionalToSimplified => text.ConversionToSimplified,
-            _ => text.ConversionNone,
-        };
-    }
+        => UiTheme.ConversionLabel(_text.Strings, conversion);
 
     private void EnsureFontPacksLoaded()
     {

@@ -445,21 +445,10 @@ public sealed class DutyLookup
             }
         }
 
-        var conditionDescs = new List<(uint Id, string Description)>();
-        var transientSheet = dataManager.GetExcelSheet<ContentFinderConditionTransient>();
-        if (transientSheet is not null)
-        {
-            foreach (var row in transientSheet)
-            {
-                // Expand <If(gnum4,her,his)> branches (rows 243 & 658) so both live gender forms match.
-                var variants = SeStringVariants.Extract(row.Description);
-                foreach (var variant in variants)
-                {
-                    if (!string.IsNullOrWhiteSpace(variant))
-                        conditionDescs.Add((row.RowId, variant));
-                }
-            }
-        }
+        // Expand <If(gnum4,her,his)> branches (rows 243 & 658) so both live gender forms match.
+        var conditionDescs = ExcelSheetReader.ReadVariantTextList<ContentFinderConditionTransient>(
+            dataManager,
+            static r => r.Description);
 
         var roulettes = new List<(uint Id, string Name, string Category, string Description, string DutyType)>();
         var rouletteSheet = dataManager.GetExcelSheet<ContentRoulette>();
@@ -494,9 +483,9 @@ public sealed class DutyLookup
             }
         }
 
-        var contentTypes = ReadNameList<ContentType>(dataManager, static r => r.Name.ExtractText());
-        var contentUICategories = ReadNameList<ContentUICategory>(dataManager, static r => r.Name.ExtractText());
-        var deepDungeons = ReadNameList<DeepDungeon>(dataManager, static r => r.Name.ExtractText());
+        var contentTypes = ExcelSheetReader.ReadSingleCol<ContentType>(dataManager, static r => r.Name.ExtractText());
+        var contentUICategories = ExcelSheetReader.ReadSingleCol<ContentUICategory>(dataManager, static r => r.Name.ExtractText());
+        var deepDungeons = ExcelSheetReader.ReadSingleCol<DeepDungeon>(dataManager, static r => r.Name.ExtractText());
 
         return Build(
             primaryVariant,
@@ -525,35 +514,21 @@ public sealed class DutyLookup
         IReadOnlyList<(uint Id, string Name)>? englishContentUICategories = null,
         IReadOnlyList<(uint Id, string Name)>? englishDeepDungeons = null)
     {
-        var fallbackConversion = primaryVariant == ChineseVariant.Traditional
-            ? ChineseConversion.SimplifiedToTraditional
-            : ChineseConversion.TraditionalToSimplified;
+        var fallbackConversion = TextLanguageHelpers.FallbackConversionFor(primaryVariant);
 
         string? ResolveCellText(string sheet, uint rowId, int colIndex)
-        {
-            if (!NativeSurfaceLookup.TryReadRawCellBytes(
-                    primaryRawSheets,
-                    fallbackRawSheets,
-                    sheet,
-                    rowId,
-                    colIndex,
-                    fallbackConversion,
-                    conversion,
-                    out var converted))
-            {
-                return null;
-            }
-
-            var clean = ExtractCleanText(converted);
-            if (IsReservedOrEmpty(clean) || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(clean)))
-                return null;
-
-            return clean;
-        }
+            => RawLookupHelpers.TryResolveDisplayCell(
+                primaryRawSheets,
+                fallbackRawSheets,
+                sheet,
+                rowId,
+                colIndex,
+                fallbackConversion,
+                conversion);
 
         string? ResolveRouletteDescText(string sheet, uint rowId, int colIndex)
         {
-            if (!NativeSurfaceLookup.TryReadRawCellBytes(
+            if (!RawLookupHelpers.TryReadRawCellBytes(
                     primaryRawSheets,
                     fallbackRawSheets,
                     sheet,
@@ -567,48 +542,30 @@ public sealed class DutyLookup
             }
 
             var clean = ExtractCleanRouletteDescription(converted);
-            if (IsReservedOrEmpty(clean) || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(clean)))
+            if (RawLookupHelpers.IsReservedOrEmpty(clean) || NativeTextScript.IsProbablyUntranslated(clean.AsSpan()))
                 return null;
 
             return clean;
         }
 
-        // ContentFinderCondition: EXH string slots 1 = Name, 2 = NameShort (slot 0 is ShortCode).
+        // ContentFinderCondition EXH string slots: 1 = Name, 2 = NameShort (slot 0 is ShortCode).
         var dutyNameById = new Dictionary<uint, string>();
         var dutyShortNameById = new Dictionary<uint, string>();
         var dutyEnglishNameById = new Dictionary<uint, string>();
         var dutyNameByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var dutyIdByEnglish = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
 
-        void IndexRawConditions(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
+        foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, "ContentFinderCondition"))
         {
-            if (raw is null || !raw.TryGetValue("ContentFinderCondition", out var map))
-                return;
+            var cnName = ResolveCellText("ContentFinderCondition", rowId, 1)
+                         ?? ResolveCellText("ContentFinderCondition", rowId, 2);
+            if (cnName is not null)
+                dutyNameById[rowId] = cnName;
 
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0)
-                    continue;
-
-                if (!dutyNameById.ContainsKey(rowId))
-                {
-                    var cnName = ResolveCellText("ContentFinderCondition", rowId, 1)
-                                 ?? ResolveCellText("ContentFinderCondition", rowId, 2);
-                    if (cnName is not null)
-                        dutyNameById[rowId] = cnName;
-                }
-
-                if (!dutyShortNameById.ContainsKey(rowId))
-                {
-                    var cnShort = ResolveCellText("ContentFinderCondition", rowId, 2);
-                    if (cnShort is not null)
-                        dutyShortNameById[rowId] = cnShort;
-                }
-            }
+            var cnShort = ResolveCellText("ContentFinderCondition", rowId, 2);
+            if (cnShort is not null)
+                dutyShortNameById[rowId] = cnShort;
         }
-
-        IndexRawConditions(primaryRawSheets);
-        IndexRawConditions(fallbackRawSheets);
 
         if (englishConditions is not null)
         {
@@ -653,24 +610,12 @@ public sealed class DutyLookup
         var dutyEnglishDescListsById = new Dictionary<uint, List<string>>();
         var dutyDescByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        void IndexRawConditionDescs(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
+        foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, "ContentFinderConditionTransient"))
         {
-            if (raw is null || !raw.TryGetValue("ContentFinderConditionTransient", out var map))
-                return;
-
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0 || dutyDescById.ContainsKey(rowId))
-                    continue;
-
-                var cnDesc = ResolveCellText("ContentFinderConditionTransient", rowId, 0);
-                if (cnDesc is not null)
-                    dutyDescById[rowId] = cnDesc;
-            }
+            var cnDesc = ResolveCellText("ContentFinderConditionTransient", rowId, 0);
+            if (cnDesc is not null)
+                dutyDescById[rowId] = cnDesc;
         }
-
-        IndexRawConditionDescs(primaryRawSheets);
-        IndexRawConditionDescs(fallbackRawSheets);
 
         if (englishConditionDescs is not null)
         {
@@ -711,34 +656,16 @@ public sealed class DutyLookup
         var rouletteDescByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var categoryLabelByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        void IndexRawRoulettes(IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? raw)
+        foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, "ContentRoulette"))
         {
-            if (raw is null || !raw.TryGetValue("ContentRoulette", out var map))
-                return;
+            var cnName = ResolveCellText("ContentRoulette", rowId, 0);
+            if (cnName is not null)
+                rouletteNameById[rowId] = cnName;
 
-            foreach (var rowId in map.Keys)
-            {
-                if (rowId == 0)
-                    continue;
-
-                if (!rouletteNameById.ContainsKey(rowId))
-                {
-                    var cnName = ResolveCellText("ContentRoulette", rowId, 0);
-                    if (cnName is not null)
-                        rouletteNameById[rowId] = cnName;
-                }
-
-                if (!rouletteDescById.ContainsKey(rowId))
-                {
-                    var cnDesc = ResolveRouletteDescText("ContentRoulette", rowId, 3);
-                    if (cnDesc is not null)
-                        rouletteDescById[rowId] = cnDesc;
-                }
-            }
+            var cnDesc = ResolveRouletteDescText("ContentRoulette", rowId, 3);
+            if (cnDesc is not null)
+                rouletteDescById[rowId] = cnDesc;
         }
-
-        IndexRawRoulettes(primaryRawSheets);
-        IndexRawRoulettes(fallbackRawSheets);
 
         if (englishRoulettes is not null)
         {
@@ -870,30 +797,8 @@ public sealed class DutyLookup
             deepDungeonNameByEnglish);
     }
 
-    private static List<(uint Id, string Name)> ReadNameList<T>(IDataManager dm, Func<T, string> selector)
-        where T : struct, IExcelRow<T>
-    {
-        var sheet = dm.GetExcelSheet<T>();
-        if (sheet is null)
-            return [];
-
-        var list = new List<(uint Id, string Name)>(sheet.Count);
-        foreach (var row in sheet)
-        {
-            var name = selector(row);
-            if (!string.IsNullOrWhiteSpace(name))
-                list.Add((row.RowId, name));
-        }
-
-        return list;
-    }
-
     internal static string ExtractCleanText(ReadOnlySpan<byte> seStringBytes)
-    {
-        var storeText = SeStringTextConverter.ToStoreText(seStringBytes);
-        var clean = MacroNormalizer.CleanForDisplay(storeText).Trim();
-        return clean.Contains('\u00A0') ? clean.Replace('\u00A0', ' ') : clean;
-    }
+        => RawLookupHelpers.DecodeDisplayText(seStringBytes);
 
     /// <summary>
     /// Converts raw <c>ContentRoulette</c> description bytes to clean text while preserving CN
@@ -987,33 +892,5 @@ public sealed class DutyLookup
         string? rawText,
         out string value,
         out string matchedKey)
-    {
-        matchedKey = NormalizeKey(rawText);
-        if (matchedKey.Length == 0)
-        {
-            value = string.Empty;
-            return false;
-        }
-
-        if (map.TryGetValue(matchedKey, out var found))
-        {
-            value = found;
-            return true;
-        }
-
-        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawText, matchedKey, out var softKey)
-            && map.TryGetValue(softKey, out found))
-        {
-            matchedKey = softKey;
-            value = found;
-            return true;
-        }
-
-        value = string.Empty;
-        return false;
-    }
-
-    private static bool IsReservedOrEmpty(string value)
-        => string.IsNullOrWhiteSpace(value)
-           || value.StartsWith("_rsv_", StringComparison.OrdinalIgnoreCase);
+        => WrappedTextNormalizer.TryLookup(map, rawText, out value, out matchedKey);
 }

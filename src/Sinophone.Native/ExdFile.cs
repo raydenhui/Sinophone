@@ -2,7 +2,7 @@ namespace Sinophone.Native;
 
 /// <summary>One row in an EXD page.</summary>
 /// <param name="Key">The sheet row id.</param>
-/// <param name="SubRowCount">1 for a normal row. Other values are kept but not patched in Phase A.</param>
+/// <param name="SubRowCount">1 for a normal row. Other values are kept verbatim without patching.</param>
 /// <param name="Payload">The fixed row and its string pool, without the six-byte row header.</param>
 /// <param name="Padding">The bytes the original page put after this row. Kept so a rewrite does not change the page layout.</param>
 public sealed record ExdRow(uint Key, ushort SubRowCount, byte[] Payload, int Padding);
@@ -47,8 +47,9 @@ public sealed class ExdFile
         if (dataEnd > data.Length)
             throw new NativeFormatException("The EXD row table or body is cut off.");
 
-        var entries = new List<(uint Key, int Offset)>();
-        var seen = new HashSet<uint>();
+        var entryCount = (int)(tableSize / 8);
+        var entries = new List<(uint Key, int Offset)>(entryCount);
+        var seen = new HashSet<uint>(entryCount);
         for (var at = tableStart; at < dataStart; at += 8)
         {
             var key = BigEndian.UInt32(data, at);
@@ -97,37 +98,39 @@ public sealed class ExdFile
         var tableSize = Rows.Count * 8;
         var dataStart = HeaderSize + tableSize;
 
-        var table = new byte[tableSize];
-        using var body = new MemoryStream();
-
+        long bodyLength = 0;
         for (var i = 0; i < Rows.Count; i++)
-        {
-            var row = Rows[i];
-            BigEndian.WriteUInt32(table, i * 8, row.Key);
-            BigEndian.WriteUInt32(table, i * 8 + 4, (uint)(dataStart + body.Length));
+            bodyLength += 6L + Rows[i].Payload.Length + Rows[i].Padding;
 
-            var header = new byte[6];
-            BigEndian.WriteUInt32(header, 0, (uint)row.Payload.Length);
-            BigEndian.WriteUInt16(header, 4, row.SubRowCount);
-            body.Write(header);
-            body.Write(row.Payload);
+        if (bodyLength > int.MaxValue - dataStart)
+            throw new NativeFormatException("The built EXD page is too large.");
 
-            for (var p = 0; p < row.Padding; p++)
-                body.WriteByte(0);
-        }
-
-        var result = new byte[HeaderSize + table.Length + body.Length];
+        var result = new byte[dataStart + (int)bodyLength];
         result[0] = (byte)'E';
         result[1] = (byte)'X';
         result[2] = (byte)'D';
         result[3] = (byte)'F';
         result[4] = 0;
         result[5] = 2;
-        BigEndian.WriteUInt32(result, 8, (uint)table.Length);
-        BigEndian.WriteUInt32(result, 12, (uint)body.Length);
+        BigEndian.WriteUInt32(result, 8, (uint)tableSize);
+        BigEndian.WriteUInt32(result, 12, (uint)bodyLength);
 
-        table.CopyTo(result, HeaderSize);
-        body.ToArray().CopyTo(result, HeaderSize + table.Length);
+        var bodyCursor = dataStart;
+        for (var i = 0; i < Rows.Count; i++)
+        {
+            var row = Rows[i];
+            var tableAt = HeaderSize + i * 8;
+            BigEndian.WriteUInt32(result, tableAt, row.Key);
+            BigEndian.WriteUInt32(result, tableAt + 4, (uint)bodyCursor);
+
+            BigEndian.WriteUInt32(result, bodyCursor, (uint)row.Payload.Length);
+            BigEndian.WriteUInt16(result, bodyCursor + 4, row.SubRowCount);
+            bodyCursor += 6;
+
+            row.Payload.CopyTo(result, bodyCursor);
+            bodyCursor += row.Payload.Length + row.Padding;
+        }
+
         return result;
     }
 

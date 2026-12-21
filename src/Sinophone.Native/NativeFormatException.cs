@@ -1,7 +1,7 @@
 namespace Sinophone.Native;
 
 /// <summary>
-/// A sheet, page, or pack does not have the shape this phase understands.
+/// A sheet, page, or pack does not have a valid EXH/EXD binary layout.
 /// </summary>
 /// <remarks>
 /// Callers turn this into the original page or an empty result. It never reaches the game as an

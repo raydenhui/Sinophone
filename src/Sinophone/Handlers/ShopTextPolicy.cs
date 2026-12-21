@@ -32,17 +32,13 @@ internal static class ShopTextPolicy
     /// <summary>Collectible icon glyph (<c>SeIconChar.Collectible</c>).</summary>
     public const char CollectibleGlyph = '\uE03D';
 
-    private static readonly byte[] NewLineMacroBytes = [0x02, (byte)MacroCode.NewLine, 0x01, 0x03];
-
     public static bool IsItemNameInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.OtherItemNames)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Items) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.Items);
 
     public static bool IsShopInGameText(Configuration configuration)
         => configuration.Enabled
-           && !NativeUiPolicy.Claims(configuration, NativeComponent.Shops)
-           && NativeUiPolicy.ModeFor(configuration, TranslationSurface.Shops) == DisplayMode.InGameText;
+           && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.Shops);
 
     public static bool IsAnyShopSurfaceInGameText(Configuration configuration)
         => IsItemNameInGameText(configuration) || IsShopInGameText(configuration);
@@ -403,7 +399,7 @@ internal static class ShopTextPolicy
             if (!string.IsNullOrEmpty(wholeTranslated))
             {
                 var encodeNewLines = hasNewLineMacro || wholeTranslated.IndexOfAny(['\r', '\n']) >= 0;
-                var wholeBytes = BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, wholeTranslated, encodeNewLines);
+                var wholeBytes = SeStringNodeText.BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, wholeTranslated, encodeNewLines);
                 if (!wholeBytes.AsSpan(0, wholeBytes.Length - 1).SequenceEqual(rawBytes))
                 {
                     displayKey = wholeTranslated;
@@ -453,7 +449,7 @@ internal static class ShopTextPolicy
         foreach (var payload in seString)
         {
             outputByteCount += replacements[index] is { } rep
-                ? MeasureTranslatedSeStringBytes(rep)
+                ? SeStringNodeText.MeasureTranslatedSeStringBytes(rep)
                 : payload.EnvelopeByteLength;
             index++;
         }
@@ -465,7 +461,7 @@ internal static class ShopTextPolicy
         {
             if (replacements[index] is { } rep)
             {
-                cursor += WriteTranslatedSeStringBytes(rep, output.AsSpan(cursor));
+                cursor += SeStringNodeText.WriteTranslatedSeStringBytes(rep, output.AsSpan(cursor));
             }
             else
             {
@@ -593,129 +589,6 @@ internal static class ShopTextPolicy
 
         replaced = sb.ToString();
         return !string.Equals(replaced, text, StringComparison.Ordinal);
-    }
-
-    private static byte[] BuildWholeSeStringOutput(
-        ReadOnlySeStringSpan seString,
-        int firstTextIndex,
-        int lastTextIndex,
-        string translated,
-        bool encodeNewLinesAsMacro)
-    {
-        var skippedItalicCount = 0;
-        var index = 0;
-        var outputByteCount = encodeNewLinesAsMacro
-            ? MeasureTranslatedSeStringBytes(translated)
-            : Encoding.UTF8.GetByteCount(translated);
-        foreach (var payload in seString)
-        {
-            if (index >= firstTextIndex && index <= lastTextIndex)
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
-                    skippedItalicCount++;
-            }
-            else if (index > lastTextIndex
-                     && skippedItalicCount > 0
-                     && payload.Type == ReadOnlySePayloadType.Macro
-                     && payload.MacroCode == MacroCode.Italic)
-            {
-                skippedItalicCount--;
-            }
-            else
-            {
-                outputByteCount += payload.EnvelopeByteLength;
-            }
-
-            index++;
-        }
-
-        var output = new byte[outputByteCount + 1];
-        var cursor = 0;
-        var remainingSkippedItalics = 0;
-        index = 0;
-        foreach (var payload in seString)
-        {
-            if (index == firstTextIndex)
-            {
-                cursor += encodeNewLinesAsMacro
-                    ? WriteTranslatedSeStringBytes(translated, output.AsSpan(cursor))
-                    : Encoding.UTF8.GetBytes(translated, output.AsSpan(cursor));
-            }
-
-            if (index >= firstTextIndex && index <= lastTextIndex)
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
-                    remainingSkippedItalics++;
-            }
-            else if (index > lastTextIndex
-                     && remainingSkippedItalics > 0
-                     && payload.Type == ReadOnlySePayloadType.Macro
-                     && payload.MacroCode == MacroCode.Italic)
-            {
-                remainingSkippedItalics--;
-            }
-            else
-            {
-                cursor += payload.WriteEnvelopeTo(output.AsSpan(cursor));
-            }
-
-            index++;
-        }
-
-        return output;
-    }
-
-    private static int MeasureTranslatedSeStringBytes(string translated)
-    {
-        if (translated.IndexOfAny(['\r', '\n']) < 0)
-            return Encoding.UTF8.GetByteCount(translated);
-
-        var bytes = 0;
-        var pos = 0;
-        while (pos < translated.Length)
-        {
-            var nlRel = translated.AsSpan(pos).IndexOfAny('\r', '\n');
-            var segEnd = nlRel < 0 ? translated.Length : pos + nlRel;
-            if (segEnd > pos)
-                bytes += Encoding.UTF8.GetByteCount(translated.AsSpan(pos, segEnd - pos));
-
-            if (segEnd >= translated.Length)
-                break;
-
-            bytes += NewLineMacroBytes.Length;
-            pos = translated[segEnd] == '\r' && segEnd + 1 < translated.Length && translated[segEnd + 1] == '\n'
-                ? segEnd + 2
-                : segEnd + 1;
-        }
-
-        return bytes;
-    }
-
-    private static int WriteTranslatedSeStringBytes(string translated, Span<byte> destination)
-    {
-        if (translated.IndexOfAny(['\r', '\n']) < 0)
-            return Encoding.UTF8.GetBytes(translated, destination);
-
-        var cursor = 0;
-        var pos = 0;
-        while (pos < translated.Length)
-        {
-            var nlRel = translated.AsSpan(pos).IndexOfAny('\r', '\n');
-            var segEnd = nlRel < 0 ? translated.Length : pos + nlRel;
-            if (segEnd > pos)
-                cursor += Encoding.UTF8.GetBytes(translated.AsSpan(pos, segEnd - pos), destination[cursor..]);
-
-            if (segEnd >= translated.Length)
-                break;
-
-            NewLineMacroBytes.CopyTo(destination[cursor..]);
-            cursor += NewLineMacroBytes.Length;
-            pos = translated[segEnd] == '\r' && segEnd + 1 < translated.Length && translated[segEnd + 1] == '\n'
-                ? segEnd + 2
-                : segEnd + 1;
-        }
-
-        return cursor;
     }
 
     private static bool TryResolveCore(

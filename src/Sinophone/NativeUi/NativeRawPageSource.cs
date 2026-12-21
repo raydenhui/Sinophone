@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Text;
 using Lumina;
 using Sinophone.Native;
@@ -39,6 +38,8 @@ public sealed class NativeRawPageSource : IDisposable
 
     internal int WaitingWriteCount => _lock.WaitingWriteCount;
 
+    internal bool IsDisposed => _disposed;
+
     /// <summary>Reads a page by sheet and first row id. Language-agnostic pages are tried too.</summary>
     public bool TryRead(string sheet, uint startId, out byte[] bytes)
     {
@@ -57,7 +58,8 @@ public sealed class NativeRawPageSource : IDisposable
                     if (data is null || data.Length == 0)
                         continue;
 
-                    bytes = data.ToArray();
+                    // Lumina has CacheFileResources = false, so GetFile().Data is already unshared.
+                    bytes = data;
                     return true;
                 }
                 catch (Exception)
@@ -210,27 +212,16 @@ public sealed class NativeRawPageSource : IDisposable
                     if (row.SubRowCount != 1 || row.Payload.Length < schema.FixedSize)
                         continue;
 
-                    var pool = row.Payload.AsSpan(schema.FixedSize);
                     var cells = new byte[schema.StringColumns.Length][];
                     for (var col = 0; col < schema.StringColumns.Length; col++)
                     {
-                        var offset = schema.StringColumns[col].Offset;
-                        if (offset + 4 > schema.FixedSize)
-                        {
-                            cells[col] = [];
-                            continue;
-                        }
-
-                        var pointer = BinaryPrimitives.ReadUInt32BigEndian(row.Payload.AsSpan(offset, 4));
-                        if (pointer >= (uint)pool.Length)
-                        {
-                            cells[col] = [];
-                            continue;
-                        }
-
-                        var slice = pool[(int)pointer..];
-                        var terminator = slice.IndexOf((byte)0);
-                        cells[col] = terminator <= 0 ? [] : slice[..terminator].ToArray();
+                        cells[col] = ExdRowReader.TryReadStringCell(
+                                row.Payload,
+                                schema.FixedSize,
+                                schema.StringColumns[col].Offset,
+                                out var cellSpan)
+                            ? cellSpan.ToArray()
+                            : [];
                     }
 
                     rows.Add((row.Key, cells));
@@ -287,20 +278,8 @@ public sealed class NativeRawPageSource : IDisposable
     /// </summary>
     public static bool Compatible(ExhSchema target, ExhSchema source)
     {
-        if (target.FixedSize != source.FixedSize
-            || target.StringColumns.Length != source.StringColumns.Length)
-        {
+        if (!HasCompatibleColumns(target, source))
             return false;
-        }
-
-        for (var i = 0; i < target.StringColumns.Length; i++)
-        {
-            if (target.StringColumns[i].Index != source.StringColumns[i].Index
-                || target.StringColumns[i].Offset != source.StringColumns[i].Offset)
-            {
-                return false;
-            }
-        }
 
         // A page is named by its first row id. If the page table differs, a source page can
         // hold a different row set even when the fixed layout matches.
@@ -329,6 +308,23 @@ public sealed class NativeRawPageSource : IDisposable
     /// </summary>
     public static bool CompatibleLayout(ExhSchema target, ExhSchema source)
     {
+        if (!HasCompatibleColumns(target, source))
+            return false;
+
+        foreach (var page in target.Pages)
+        {
+            if (!source.TryGetPage(page.StartId, out var sourcePage)
+                || sourcePage.RowCount != page.RowCount)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasCompatibleColumns(ExhSchema target, ExhSchema source)
+    {
         if (target.FixedSize != source.FixedSize
             || target.StringColumns.Length != source.StringColumns.Length)
         {
@@ -339,15 +335,6 @@ public sealed class NativeRawPageSource : IDisposable
         {
             if (target.StringColumns[i].Index != source.StringColumns[i].Index
                 || target.StringColumns[i].Offset != source.StringColumns[i].Offset)
-            {
-                return false;
-            }
-        }
-
-        foreach (var page in target.Pages)
-        {
-            if (!source.TryGetPage(page.StartId, out var sourcePage)
-                || sourcePage.RowCount != page.RowCount)
             {
                 return false;
             }

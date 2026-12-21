@@ -103,7 +103,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             _log.Debug(ex, "Native pages: could not read a game path.");
         }
 
-        if (gamePath is null || !gamePath.EndsWith(".exd", StringComparison.OrdinalIgnoreCase))
+        if (gamePath is null)
             return hook.Original(fileHandler, descriptor, priority, isSync);
 
         _onRead?.Invoke(gamePath);
@@ -217,11 +217,11 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
     private static string? ReadGamePath(ResourceHandle* handle)
     {
         var bytes = handle->FileName.AsSpan();
-        if (bytes.IsEmpty)
-            return null;
+        var nul = bytes.IndexOf((byte)0);
+        if (nul >= 0)
+            bytes = bytes[..nul];
 
-        var path = Encoding.UTF8.GetString(bytes).TrimEnd('\0');
-        return path.Length == 0 ? null : path;
+        return bytes.IsEmpty ? null : Encoding.UTF8.GetString(bytes);
     }
 
     private void DisposeHook()

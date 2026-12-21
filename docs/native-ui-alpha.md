@@ -482,18 +482,21 @@ src/Sinophone.Native/
   NativeTextScript.cs        Han script detection and OpenCC literal conversion
   ExhSchema.cs               EXH reader
   ExdFile.cs                 EXD reader/builder
-  ExdPageBuilder.cs          patch, combine bilingual, and convert EXD pages
+  ExdRowReader.cs            shared binary EXD string-pool cell readers and span helpers
+  ExdPageBuilder.cs          patch, combine bilingual, and convert EXD pages (+ .Filtering.cs, .Conversion.cs)
   NativePageCache.cs         cache key, read, write, clear
   NativePagePool.cs          content-addressed pool and route manifests
 src/Sinophone/Data/
   SeStringTextConverter.cs   binary SeString -> store text and Addon macros
   RawExdTranslationLoader.cs builds TranslationArtifact from raw EXD SqPack
 src/Sinophone/NativeUi/
-  NativeUiPolicy.cs          component groups, sheet rules, runtime claim
+  NativeComponent.cs         NativeComponent enum
+  NativeUiPolicy.cs          component groups, sheet rules, runtime claim (+ .Rules.cs, .Dynamic.cs)
   NativeRawDataStore.cs      downloads and opens ixion CN/TC SqPacks
   NativeRawPageSource.cs     reads sheets and string tables from raw SqPacks
-  NativeSurfaceLookup.cs     compatible native lookup maps built from raw EXDs
-  NativePageService.cs       prepare, cache, serve, staged Apply, status
+  NativeSurfaceLookup.cs     compatible native lookup maps (+ .Building.cs, .Status.cs, ActionDescriptionEvaluator.cs, SeStringCompact.cs)
+  RawLookupHelpers.cs        shared raw-sheet lookup, fallback, cell decoding, and ExcelSheetReader helpers
+  NativePageService.cs       prepare, cache, serve, staged Apply, status (+ .Preparation.cs, .Serving.cs)
   NativePageApplyState.cs    staged-apply state machine for pending page edits
   GameFileRedirectHook.cs    persistent game file reader redirect
   GameFileRedirectResolver.cs lock-free atomically swapped route table
@@ -502,7 +505,7 @@ src/Sinophone/NativeUi/
 src/Sinophone/UI/ConfigWindow.NativeUi.cs      game-pages controls and details
 src/Sinophone/Diagnostics/NativePageProbe.cs   dev-only build and serve probe
 src/Sinophone/Diagnostics/ExdCacheProbe.cs     read-only EXD & font cache probe
-tests/Sinophone.Tests/Native*.cs               tests
+tests/Sinophone.Tests/Native/ & NativeUi/      tests
 ```
 
 A prepared page can crash the client during startup, before any handler runs: the game loads every

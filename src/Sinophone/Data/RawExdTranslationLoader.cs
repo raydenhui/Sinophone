@@ -96,8 +96,8 @@ public static class RawExdTranslationLoader
         string fallbackVersion,
         IPluginLog? log = null)
     {
-        var primarySuffix = variant == ChineseVariant.Traditional ? "tc" : "chs";
-        var fallbackSuffix = variant == ChineseVariant.Traditional ? "chs" : "tc";
+        var primarySuffix = TextLanguageHelpers.RawLanguageSuffix(variant);
+        var fallbackSuffix = TextLanguageHelpers.RawLanguageSuffix(TextLanguageHelpers.OppositeVariant(variant));
 
         using var primary = OpenRawSource(primarySqPackDir, primarySuffix);
         using var fallback = useFallbackVariant ? OpenRawSource(fallbackSqPackDir, fallbackSuffix) : null;
@@ -126,7 +126,7 @@ public static class RawExdTranslationLoader
         if (primary is null && (!useFallbackVariant || fallback is null))
             return null;
 
-        var clientLanguageSuffix = ClientLanguageSuffix(dataManager.Language);
+        var clientLanguageSuffix = TextLanguageHelpers.ClientLanguageSuffix(dataManager.Language);
         byte[]? ReadClientFile(string path) => dataManager.GameData.GetFile(path)?.Data;
 
         var primaryTag = variant == ChineseVariant.Traditional ? "TC" : "CN";
@@ -384,13 +384,13 @@ public static class RawExdTranslationLoader
                 if (row.SubRowCount != 1 || row.Payload.Length < schema.FixedSize)
                     continue;
 
-                var keyBytes = ReadStringPoolCell(row.Payload, schema.FixedSize, keyOffset);
-                var textBytes = ReadStringPoolCell(row.Payload, schema.FixedSize, textOffset);
-                if (textBytes.Length == 0)
+                if (!ExdRowReader.TryReadStringCell(row.Payload, schema.FixedSize, textOffset, out var textSpan))
                     continue;
 
-                var clientKey = keyBytes.Length > 0 ? Encoding.UTF8.GetString(keyBytes) : string.Empty;
-                var clientRow = new ClientScriptRow(row.Key, clientKey, textBytes);
+                var clientKey = ExdRowReader.TryReadStringCell(row.Payload, schema.FixedSize, keyOffset, out var keySpan)
+                    ? Encoding.UTF8.GetString(keySpan)
+                    : string.Empty;
+                var clientRow = new ClientScriptRow(row.Key, clientKey, textSpan.ToArray());
                 byRowId[row.Key] = clientRow;
                 if (clientKey.Length > 0)
                     byKey.TryAdd(clientKey, clientRow);
@@ -423,27 +423,6 @@ public static class RawExdTranslationLoader
         return false;
     }
 
-    private static byte[] ReadStringPoolCell(byte[] payload, int fixedSize, int cellOffset)
-    {
-        if (cellOffset + 4 > fixedSize || fixedSize > payload.Length)
-            return [];
-
-        var relativeOffset = (payload[cellOffset] << 24)
-            | (payload[cellOffset + 1] << 16)
-            | (payload[cellOffset + 2] << 8)
-            | payload[cellOffset + 3];
-
-        var start = fixedSize + relativeOffset;
-        if ((uint)start >= (uint)payload.Length)
-            return [];
-
-        var end = Array.IndexOf(payload, (byte)0, start);
-        if (end < 0)
-            end = payload.Length;
-
-        return payload[start..end];
-    }
-
     private static NativeRawPageSource? OpenRawSource(string? sqpackDir, string suffix)
     {
         if (string.IsNullOrEmpty(sqpackDir) || !Directory.Exists(sqpackDir))
@@ -472,13 +451,4 @@ public static class RawExdTranslationLoader
 
         return false;
     }
-
-    private static string ClientLanguageSuffix(ClientLanguage language)
-        => language switch
-        {
-            ClientLanguage.Japanese => "ja",
-            ClientLanguage.German => "de",
-            ClientLanguage.French => "fr",
-            _ => "en",
-        };
 }

@@ -540,4 +540,4 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 - **Automated verification**:
   - Run `pwsh -File scripts/Test-Coverage.ps1 -AuditStatic` to verify every component's modes, sheet ownership, slot splits, `NativeProtection` safety, `SupersededByPageSurface` links, and `SurfaceCoverageCatalog` consistency offline (no game data needed).
   - Run `pwsh -File scripts/Test-Coverage.ps1` with installed ixion archives to measure live coverage across both Full native (`NativePage`) and Compatible native (`InGameText`) modes.
-  - `tests/Sinophone.Tests/ComponentDocsSyncTests.cs` runs on every `pwsh -File scripts/Test.ps1` invocation and fails if this document drifts from `SurfaceRegistry`, `ComponentPresets`, or `EnglishStrings`.
+  - `tests/Sinophone.Tests/Display/ComponentDocsSyncTests.cs` runs on every `pwsh -File scripts/Test.ps1` invocation and fails if this document drifts from `SurfaceRegistry`, `ComponentPresets`, or `EnglishStrings`.

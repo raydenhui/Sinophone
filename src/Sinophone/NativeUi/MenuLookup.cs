@@ -1,10 +1,5 @@
-using System.Text;
-using Lumina.Excel;
 using Lumina.Excel.Sheets;
-using Lumina.Text.Payloads;
-using Lumina.Text.ReadOnly;
 using Sinophone.Data;
-using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
 
@@ -116,68 +111,10 @@ public sealed class MenuLookup
     /// or <c>Switch</c>), as opposed to purely static text and benign formatting tags.
     /// </summary>
     internal static bool ContainsRuntimeMacro(ReadOnlySpan<byte> rawBytes)
-    {
-        if (rawBytes.IsEmpty)
-            return false;
-
-        if (rawBytes.Contains((byte)0x02))
-        {
-            foreach (var payload in new ReadOnlySeStringSpan(rawBytes))
-            {
-                if (payload.Type != ReadOnlySePayloadType.Macro)
-                    continue;
-
-                if (!IsBenignFormattingMacro(payload.MacroCode))
-                    return true;
-            }
-        }
-
-        // Also guard against literal macro syntax (e.g. text-form macros in synthetic rows).
-        if (rawBytes.IndexOf((byte)'<') >= 0)
-        {
-            var text = Encoding.UTF8.GetString(rawBytes);
-            if (ContainsRuntimeMacroText(text))
-                return true;
-        }
-
-        return false;
-    }
+        => RawLookupHelpers.ContainsRuntimeMacro(rawBytes, allowNewLine: true);
 
     internal static bool ContainsRuntimeMacroText(string? text)
-    {
-        if (string.IsNullOrEmpty(text) || text.IndexOf('<') < 0)
-            return false;
-
-        return text.Contains("<Format(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<IntegerParameter(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<StringParameter(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<PlayerParameter(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<ObjectParameter(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<TopLevelParameter(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<If(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<Switch(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<Sheet(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<SheetSub(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<Time(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<Digit(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<Num(", StringComparison.OrdinalIgnoreCase)
-               || text.Contains("<Value(", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsBenignFormattingMacro(MacroCode code)
-        => code is MacroCode.NewLine
-            or MacroCode.SoftHyphen
-            or MacroCode.Hyphen
-            or MacroCode.NonBreakingSpace
-            or MacroCode.Color
-            or MacroCode.EdgeColor
-            or MacroCode.ShadowColor
-            or MacroCode.ColorType
-            or MacroCode.EdgeColorType
-            or MacroCode.Bold
-            or MacroCode.Italic
-            or MacroCode.Edge
-            or MacroCode.Shadow;
+        => RawLookupHelpers.ContainsRuntimeMacroText(text);
 
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
     public static MenuLookup BuildFromDataManager(
@@ -185,7 +122,8 @@ public sealed class MenuLookup
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? primaryRawSheets,
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? fallbackRawSheets,
         ChineseVariant primaryVariant,
-        ChineseConversion conversion)
+        ChineseConversion conversion,
+        IReadOnlyList<(uint Id, string Name)>? preReadMainCommands = null)
     {
         var addons = new List<(uint Id, string Text, bool HasRuntimeMacro)>();
         var addonSheet = dataManager.GetExcelSheet<Addon>();
@@ -206,15 +144,15 @@ public sealed class MenuLookup
             }
         }
 
-        var mainCommands = ReadSingleCol<MainCommand>(dataManager, static r => r.Name.ExtractText());
-        var mainCommandCategories = ReadSingleCol<MainCommandCategory>(dataManager, static r => r.Name.ExtractText());
-        var configKeys = ReadSingleCol<ConfigKey>(dataManager, static r => r.Text.ExtractText());
-        var classJobs = ReadTwoCol<ClassJob>(dataManager, static r => (r.Name.ExtractText(), r.NameFemale.ExtractText()));
-        var baseParams = ReadSingleCol<BaseParam>(dataManager, static r => r.Name.ExtractText());
-        var beastTribes = ReadThreeCol<BeastTribe>(
+        var mainCommands = preReadMainCommands ?? ExcelSheetReader.ReadSingleCol<MainCommand>(dataManager, static r => r.Name.ExtractText());
+        var mainCommandCategories = ExcelSheetReader.ReadSingleCol<MainCommandCategory>(dataManager, static r => r.Name.ExtractText());
+        var configKeys = ExcelSheetReader.ReadSingleCol<ConfigKey>(dataManager, static r => r.Text.ExtractText());
+        var classJobs = ExcelSheetReader.ReadTwoCol<ClassJob>(dataManager, static r => (r.Name.ExtractText(), r.NameFemale.ExtractText()));
+        var baseParams = ExcelSheetReader.ReadSingleCol<BaseParam>(dataManager, static r => r.Name.ExtractText());
+        var beastTribes = ExcelSheetReader.ReadThreeCol<BeastTribe>(
             dataManager,
             static r => (r.Name.ExtractText(), r.Plural.ExtractText(), r.NameRelation.ExtractText()));
-        var logFilters = ReadSingleCol<LogFilter>(dataManager, static r => r.Name.ExtractText());
+        var logFilters = ExcelSheetReader.ReadSingleCol<LogFilter>(dataManager, static r => r.Name.ExtractText());
 
         var logKinds = new List<(uint Id, string Format)>();
         var logKindSheet = dataManager.GetExcelSheet<LogKind>();
@@ -263,34 +201,18 @@ public sealed class MenuLookup
         IReadOnlyList<(uint Id, string Name)>? englishLogFilters = null,
         IReadOnlyList<(uint Id, string Format)>? englishLogKinds = null)
     {
-        var fallbackConversion = primaryVariant == ChineseVariant.Traditional
-            ? ChineseConversion.SimplifiedToTraditional
-            : ChineseConversion.TraditionalToSimplified;
+        var fallbackConversion = TextLanguageHelpers.FallbackConversionFor(primaryVariant);
 
-        string? ResolveStaticCellText(string sheet, uint rowId, int colIndex, bool rejectRuntimeMacros)
-        {
-            if (!NativeSurfaceLookup.TryReadRawCellBytes(
-                    primaryRawSheets,
-                    fallbackRawSheets,
-                    sheet,
-                    rowId,
-                    colIndex,
-                    fallbackConversion,
-                    conversion,
-                    out var converted))
-            {
-                return null;
-            }
-
-            if (rejectRuntimeMacros && ContainsRuntimeMacro(converted))
-                return null;
-
-            var clean = ExtractCleanText(converted);
-            if (IsReservedOrEmpty(clean) || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(clean)))
-                return null;
-
-            return clean;
-        }
+        string? ResolveStaticCellText(string sheet, uint rowId, int colIndex)
+            => RawLookupHelpers.TryResolvePlainCell(
+                primaryRawSheets,
+                fallbackRawSheets,
+                sheet,
+                rowId,
+                colIndex,
+                fallbackConversion,
+                conversion,
+                rejectRuntimeMacros: true);
 
         var exactMap = new Dictionary<string, string>(StringComparer.Ordinal);
         var classJobMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -302,29 +224,31 @@ public sealed class MenuLookup
                 return;
 
             var key = NormalizeKey(english);
-            if (key.Length <= 1 || IsPureNumericOrSymbol(key))
+            if (key.Length <= 1 || RawLookupHelpers.IsPureNumericOrSymbol(key))
                 return;
 
             if (exactMap.TryAdd(key, chinese))
                 indexedSheets.Add(sheetName);
         }
 
-        // Priority order: domain-specific character/config sheets first, generic static Addon last.
-
-        // 1. BaseParam (slot 0 = Name)
-        if (englishBaseParams is not null)
+        void IndexSingleColumnSheet(string sheetName, IReadOnlyList<(uint Id, string Text)>? rows, int colIndex, bool filterMacros = false)
         {
-            foreach (var (id, en) in englishBaseParams)
+            if (rows is null)
+                return;
+
+            foreach (var (id, en) in rows)
             {
-                if (id == 0)
+                if (id == 0 || (filterMacros && ContainsRuntimeMacroText(en)))
                     continue;
 
-                var cn = ResolveStaticCellText("BaseParam", id, 0, rejectRuntimeMacros: true);
-                TryAddExact("BaseParam", en, cn);
+                TryAddExact(sheetName, en, ResolveStaticCellText(sheetName, id, colIndex));
             }
         }
 
-        // 2. ClassJob (slot 0 = Name, slot 2 = NameFemale; skip slot 1 Abbreviation)
+        // Priority order: domain-specific character/config sheets first, generic static Addon last.
+        IndexSingleColumnSheet("BaseParam", englishBaseParams, 0);
+
+        // ClassJob skips slot 1 (Abbreviation).
         if (englishClassJobs is not null)
         {
             foreach (var (id, enName, enFemale) in englishClassJobs)
@@ -332,8 +256,8 @@ public sealed class MenuLookup
                 if (id == 0)
                     continue;
 
-                var cnName = ResolveStaticCellText("ClassJob", id, 0, rejectRuntimeMacros: true);
-                var cnFemale = ResolveStaticCellText("ClassJob", id, 2, rejectRuntimeMacros: true) ?? cnName;
+                var cnName = ResolveStaticCellText("ClassJob", id, 0);
+                var cnFemale = ResolveStaticCellText("ClassJob", id, 2) ?? cnName;
                 if (cnName is not null)
                 {
                     var key = NormalizeKey(enName);
@@ -350,7 +274,6 @@ public sealed class MenuLookup
             }
         }
 
-        // 3. BeastTribe (slot 0 = Name, slot 1 = Plural, slot 2 = NameRelation)
         if (englishBeastTribes is not null)
         {
             foreach (var (id, enName, enPlural, enRelation) in englishBeastTribes)
@@ -358,79 +281,23 @@ public sealed class MenuLookup
                 if (id == 0)
                     continue;
 
-                var cnName = ResolveStaticCellText("BeastTribe", id, 0, rejectRuntimeMacros: true);
-                var cnPlural = ResolveStaticCellText("BeastTribe", id, 1, rejectRuntimeMacros: true) ?? cnName;
-                var cnRelation = ResolveStaticCellText("BeastTribe", id, 2, rejectRuntimeMacros: true);
+                var cnName = ResolveStaticCellText("BeastTribe", id, 0);
+                var cnPlural = ResolveStaticCellText("BeastTribe", id, 1) ?? cnName;
+                var cnRelation = ResolveStaticCellText("BeastTribe", id, 2);
                 TryAddExact("BeastTribe", enName, cnName);
                 TryAddExact("BeastTribe", enPlural, cnPlural);
                 TryAddExact("BeastTribe", enRelation, cnRelation);
             }
         }
 
-        // 4. MainCommand (slot 0 = Name) & MainCommandCategory (slot 0 = Name)
-        if (englishMainCommands is not null)
-        {
-            foreach (var (id, en) in englishMainCommands)
-            {
-                if (id == 0)
-                    continue;
+        IndexSingleColumnSheet("MainCommand", englishMainCommands, 0);
+        IndexSingleColumnSheet("MainCommandCategory", englishMainCommandCategories, 0);
+        // ConfigKey slot 0 is the protected internal ASCII label; display text is slot 1.
+        IndexSingleColumnSheet("ConfigKey", englishConfigKeys, 1);
+        IndexSingleColumnSheet("LogFilter", englishLogFilters, 0, filterMacros: true);
+        IndexSingleColumnSheet("LogKind", englishLogKinds, 0, filterMacros: true);
 
-                var cn = ResolveStaticCellText("MainCommand", id, 0, rejectRuntimeMacros: true);
-                TryAddExact("MainCommand", en, cn);
-            }
-        }
-
-        if (englishMainCommandCategories is not null)
-        {
-            foreach (var (id, en) in englishMainCommandCategories)
-            {
-                if (id == 0)
-                    continue;
-
-                var cn = ResolveStaticCellText("MainCommandCategory", id, 0, rejectRuntimeMacros: true);
-                TryAddExact("MainCommandCategory", en, cn);
-            }
-        }
-
-        // 5. ConfigKey (slot 0 = internal ASCII Label [protected, skipped], slot 1 = display Text)
-        if (englishConfigKeys is not null)
-        {
-            foreach (var (id, enText) in englishConfigKeys)
-            {
-                if (id == 0)
-                    continue;
-
-                var cnText = ResolveStaticCellText("ConfigKey", id, 1, rejectRuntimeMacros: true);
-                TryAddExact("ConfigKey", enText, cnText);
-            }
-        }
-
-        // 6. LogFilter (slot 0 = Name; skip slot 1 = Example) & LogKind (slot 0 = static Format)
-        if (englishLogFilters is not null)
-        {
-            foreach (var (id, enName) in englishLogFilters)
-            {
-                if (id == 0 || ContainsRuntimeMacroText(enName))
-                    continue;
-
-                var cnName = ResolveStaticCellText("LogFilter", id, 0, rejectRuntimeMacros: true);
-                TryAddExact("LogFilter", enName, cnName);
-            }
-        }
-
-        if (englishLogKinds is not null)
-        {
-            foreach (var (id, enFormat) in englishLogKinds)
-            {
-                if (id == 0 || ContainsRuntimeMacroText(enFormat))
-                    continue;
-
-                var cnFormat = ResolveStaticCellText("LogKind", id, 0, rejectRuntimeMacros: true);
-                TryAddExact("LogKind", enFormat, cnFormat);
-            }
-        }
-
-        // 7. Addon (slot 0 = Text) — strictly static, non-parameterized rows only!
+        // Strictly static, non-parameterized Addon rows only.
         var addonLabelCount = 0;
         if (englishAddons is not null)
         {
@@ -439,12 +306,12 @@ public sealed class MenuLookup
                 if (id == 0 || hasRuntimeMacro || ContainsRuntimeMacroText(enText))
                     continue;
 
-                var cn = ResolveStaticCellText("Addon", id, 0, rejectRuntimeMacros: true);
+                var cn = ResolveStaticCellText("Addon", id, 0);
                 if (cn is null)
                     continue;
 
                 var key = NormalizeKey(enText);
-                if (key.Length <= 1 || IsPureNumericOrSymbol(key))
+                if (key.Length <= 1 || RawLookupHelpers.IsPureNumericOrSymbol(key))
                     continue;
 
                 if (exactMap.TryAdd(key, cn))
@@ -457,93 +324,4 @@ public sealed class MenuLookup
 
         return new MenuLookup(exactMap, classJobMap, addonLabelCount, indexedSheets.Count);
     }
-
-    private static bool IsPureNumericOrSymbol(string text)
-    {
-        for (var i = 0; i < text.Length; i++)
-        {
-            if (char.IsLetter(text[i]))
-                return false;
-        }
-
-        return true;
-    }
-
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-    private static List<(uint Id, string Text)> ReadSingleCol<T>(
-        IDataManager dataManager,
-        Func<T, string> selector)
-        where T : struct, IExcelRow<T>
-    {
-        var sheet = dataManager.GetExcelSheet<T>();
-        if (sheet is null)
-            return [];
-
-        var list = new List<(uint, string)>(sheet.Count);
-        foreach (var row in sheet)
-        {
-            var text = selector(row);
-            if (!string.IsNullOrWhiteSpace(text))
-                list.Add((row.RowId, text));
-        }
-
-        return list;
-    }
-
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-    private static List<(uint Id, string Col0, string Col1)> ReadTwoCol<T>(
-        IDataManager dataManager,
-        Func<T, (string Col0, string Col1)> selector)
-        where T : struct, IExcelRow<T>
-    {
-        var sheet = dataManager.GetExcelSheet<T>();
-        if (sheet is null)
-            return [];
-
-        var list = new List<(uint, string, string)>(sheet.Count);
-        foreach (var row in sheet)
-        {
-            var (c0, c1) = selector(row);
-            if (!string.IsNullOrWhiteSpace(c0) || !string.IsNullOrWhiteSpace(c1))
-                list.Add((row.RowId, c0, c1));
-        }
-
-        return list;
-    }
-
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-    private static List<(uint Id, string Col0, string Col1, string Col2)> ReadThreeCol<T>(
-        IDataManager dataManager,
-        Func<T, (string Col0, string Col1, string Col2)> selector)
-        where T : struct, IExcelRow<T>
-    {
-        var sheet = dataManager.GetExcelSheet<T>();
-        if (sheet is null)
-            return [];
-
-        var list = new List<(uint, string, string, string)>(sheet.Count);
-        foreach (var row in sheet)
-        {
-            var (c0, c1, c2) = selector(row);
-            if (!string.IsNullOrWhiteSpace(c0) || !string.IsNullOrWhiteSpace(c1) || !string.IsNullOrWhiteSpace(c2))
-                list.Add((row.RowId, c0, c1, c2));
-        }
-
-        return list;
-    }
-
-    private static string ExtractCleanText(byte[] convertedBytes)
-    {
-        if (convertedBytes.Length == 0)
-            return string.Empty;
-
-        var plain = Sinophone.Handlers.SeStringNodeText.DecodeSeStringPlainText(convertedBytes);
-        return plain.Replace("\r\n", "\n", StringComparison.Ordinal)
-                    .Replace('\r', '\n')
-                    .Trim();
-    }
-
-    private static bool IsReservedOrEmpty(string value)
-        => string.IsNullOrWhiteSpace(value)
-           || value.StartsWith("_rsv_", StringComparison.OrdinalIgnoreCase);
 }
