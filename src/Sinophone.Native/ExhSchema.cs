@@ -18,6 +18,7 @@ public readonly record struct ExhPage(uint StartId, uint RowCount);
 public sealed class ExhSchema
 {
     private const int HeaderSize = 32;
+    private readonly int[] _stringOffsets;
 
     private ExhSchema(
         int fixedSize,
@@ -33,6 +34,10 @@ public sealed class ExhSchema
         StringColumns = stringColumns;
         Pages = pages;
         Languages = languages;
+
+        _stringOffsets = new int[stringColumns.Length];
+        for (var i = 0; i < stringColumns.Length; i++)
+            _stringOffsets[i] = stringColumns[i].Offset;
     }
 
     public int FixedSize { get; }
@@ -48,10 +53,18 @@ public sealed class ExhSchema
 
     public int[] Languages { get; }
 
-    public int[] StringOffsets => StringColumns.Select(static column => column.Offset).ToArray();
+    public int[] StringOffsets => _stringOffsets;
 
     public bool HasColumnIndex(int index)
-        => StringColumns.Any(column => column.Index == index);
+    {
+        for (var i = 0; i < StringColumns.Length; i++)
+        {
+            if (StringColumns[i].Index == index)
+                return true;
+        }
+
+        return false;
+    }
 
     /// <summary>Looks up any EXH column definition (string or fixed) by its EXH column index.</summary>
     public bool TryGetColumn(int columnIndex, out ExhColumn column)

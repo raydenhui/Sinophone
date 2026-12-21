@@ -27,7 +27,16 @@ public static class NativeTextScript
         if (!TryReadLiterals(data, out var text))
             return false;
 
-        if (text.Length == 0)
+        return IsProbablyUntranslated(text.AsSpan());
+    }
+
+    /// <summary>
+    /// True when plain text has no Han characters, or has kana mixed in. Avoids UTF-8 round-trips
+    /// when callers already hold decoded strings.
+    /// </summary>
+    public static bool IsProbablyUntranslated(ReadOnlySpan<char> text)
+    {
+        if (text.IsEmpty)
             return true;
 
         var hasHan = false;
@@ -87,26 +96,14 @@ public static class NativeTextScript
                 return false;
 
             position += marker;
-            if (position + 1 >= data.Length)
-                return false;
-
-            var macroCode = data[position + 1];
-            if (!NativeSeString.TryReadPackedUInt(data, position + 2, out var length, out var bodyStart))
-                return false;
-
-            if (length > data.Length - 1 - bodyStart)
-                return false;
-
-            var end = bodyStart + length;
-            if (data[end] != 0x03)
+            if (!TryReadMacroFrame(data, position, out var macroCode, out var bodyStart, out var length, out var end))
                 return false;
 
             var body = data.Slice(bodyStart, length);
             if (!IsTextBearingMacro(macroCode)
                 || !TryConvertMacroPayload(macroCode, body, convert, output, ref changed, depth + 1))
             {
-                for (var i = position; i <= end; i++)
-                    output.Add(data[i]);
+                ExdRowReader.AppendSpan(output, data[position..(end + 1)]);
             }
 
             position = end + 1;
@@ -257,18 +254,7 @@ public static class NativeTextScript
                 return false;
 
             position += marker;
-            if (position + 1 >= data.Length)
-                return false;
-
-            var macroCode = data[position + 1];
-            if (!NativeSeString.TryReadPackedUInt(data, position + 2, out var length, out var bodyStart))
-                return false;
-
-            if (length > data.Length - 1 - bodyStart)
-                return false;
-
-            var end = bodyStart + length;
-            if (data[end] != 0x03)
+            if (!TryReadMacroFrame(data, position, out var macroCode, out var bodyStart, out var length, out var end))
                 return false;
 
             if (IsTextBearingMacro(macroCode) && length > 0)
@@ -373,6 +359,33 @@ public static class NativeTextScript
         return false;
     }
 
+    private static bool TryReadMacroFrame(
+        ReadOnlySpan<byte> data,
+        int position,
+        out byte macroCode,
+        out int bodyStart,
+        out int length,
+        out int end)
+    {
+        macroCode = 0;
+        bodyStart = 0;
+        length = 0;
+        end = 0;
+
+        if (position + 1 >= data.Length)
+            return false;
+
+        macroCode = data[position + 1];
+        if (!NativeSeString.TryReadPackedUInt(data, position + 2, out length, out bodyStart))
+            return false;
+
+        if (length > data.Length - 1 - bodyStart)
+            return false;
+
+        end = bodyStart + length;
+        return data[end] == 0x03;
+    }
+
     private static bool IsTextBearingMacro(byte macroCode)
         => macroCode is MacroIf or MacroSwitch or MacroIfPcGender or MacroIfPcName or MacroIfSelf or MacroRuby;
 
@@ -380,10 +393,7 @@ public static class NativeTextScript
         => macroCode is MacroIf or MacroSwitch ? 1 : 0;
 
     private static void AppendSpan(List<byte> output, ReadOnlySpan<byte> bytes)
-    {
-        for (var i = 0; i < bytes.Length; i++)
-            output.Add(bytes[i]);
-    }
+        => ExdRowReader.AppendSpan(output, bytes);
 
     private static bool AppendLiteral(StringBuilder builder, ReadOnlySpan<byte> bytes)
     {
@@ -401,10 +411,15 @@ public static class NativeTextScript
         }
     }
 
+    // Matches KanaText.HasKana: excludes katakana middle dot (U+30FB), prolonged sound mark
+    // (U+30FC), and halfwidth prolonged mark (U+FF70) because Chinese translations can use them.
     private static bool IsKana(int value)
-        => value is >= 0x3040 and <= 0x30FF
+        => value is >= 0x3041 and <= 0x3096
+           or >= 0x3099 and <= 0x309F
+           or >= 0x30A1 and <= 0x30FA
+           or >= 0x30FD and <= 0x30FE
            or >= 0x31F0 and <= 0x31FF
-           or >= 0xFF66 and <= 0xFF9D;
+           or (>= 0xFF66 and <= 0xFF9D and not 0xFF70);
 
     private static bool IsHan(int value)
         => value is >= 0x3400 and <= 0x4DBF

@@ -429,48 +429,8 @@ public sealed class NativePagePool
     }
 
     private bool TryResolveUnderRoot(string relativePath, out string fullPath)
-    {
-        fullPath = string.Empty;
-        if (string.IsNullOrWhiteSpace(relativePath))
-            return false;
-
-        var normalized = relativePath.Replace('\\', '/').TrimStart('/');
-        var parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0 || parts.Any(static part => part is "." or ".."))
-            return false;
-
-        var candidate = Path.GetFullPath(Path.Combine(Root, Path.Combine(parts)));
-        var prefix = Root.EndsWith(Path.DirectorySeparatorChar)
-            ? Root
-            : Root + Path.DirectorySeparatorChar;
-
-        if (!candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        fullPath = candidate;
-        return true;
-    }
+        => NativePageCache.TryResolveUnderRoot(Root, relativePath, out fullPath);
 
     private static bool WriteAtomic(string destinationPath, string content)
-    {
-        try
-        {
-            var directory = Path.GetDirectoryName(destinationPath);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory);
-
-            var temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temporary, content);
-            File.Move(temporary, destinationPath, overwrite: true);
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+        => NativePageCache.WriteAtomicText(destinationPath, content);
 }

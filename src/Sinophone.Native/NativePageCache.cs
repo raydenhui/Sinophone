@@ -77,32 +77,7 @@ public sealed class NativePageCache
 
     /// <summary>Writes a page. A failed write never leaves a partial file in place.</summary>
     public bool Write(string gamePath, ReadOnlySpan<byte> data)
-    {
-        if (!TryResolve(gamePath, out var path))
-            return false;
-
-        try
-        {
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory);
-
-            // Preparation can be cancelled and restarted while an old page is still being
-            // written, so two writes must not share one temporary file.
-            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllBytes(temporary, data.ToArray());
-            File.Move(temporary, path, overwrite: true);
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+        => TryResolve(gamePath, out var path) && WriteAtomicBytes(path, data);
 
     /// <summary>Deletes one prepared page. Used when a component is not served.</summary>
     public bool Delete(string gamePath)
@@ -154,28 +129,79 @@ public sealed class NativePageCache
     }
 
     private bool TryResolve(string gamePath, out string path)
+        => TryResolveUnderRoot(_root, gamePath, out path);
+
+    internal static bool TryResolveUnderRoot(string root, string relativePath, out string fullPath)
     {
-        path = string.Empty;
-        if (string.IsNullOrWhiteSpace(gamePath))
+        fullPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(relativePath))
             return false;
 
-        var relative = gamePath.Replace('\\', '/').TrimStart('/');
-        if (relative.Length == 0)
+        var normalized = relativePath.Replace('\\', '/').TrimStart('/');
+        if (normalized.Length == 0)
             return false;
 
-        var parts = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Any(static part => part == ".." || part == "."))
+        var parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0 || parts.Any(static part => part is "." or ".."))
             return false;
 
-        var candidate = Path.GetFullPath(Path.Combine(_root, Path.Combine(parts)));
-        var prefix = _root.EndsWith(Path.DirectorySeparatorChar)
-            ? _root
-            : _root + Path.DirectorySeparatorChar;
+        var candidate = Path.GetFullPath(Path.Combine(root, Path.Combine(parts)));
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
 
         if (!candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        path = candidate;
+        fullPath = candidate;
         return true;
+    }
+
+    internal static bool WriteAtomicBytes(string destinationPath, ReadOnlySpan<byte> data)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            // Preparation can be cancelled and restarted while an old page is still being
+            // written, so two writes must not share one temporary file.
+            var temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllBytes(temporary, data);
+            File.Move(temporary, destinationPath, overwrite: true);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool WriteAtomicText(string destinationPath, string content)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            var temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temporary, content);
+            File.Move(temporary, destinationPath, overwrite: true);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }
