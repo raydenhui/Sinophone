@@ -18,9 +18,9 @@ Each component supports a subset of four display modes:
 
 | Preset | Full native | Compatible native | Overlay | Off / Covered | Plugin compatibility & notes |
 | --- | ---: | ---: | ---: | ---: | --- |
-| **Plugin-safe (Hybrid)** *(default)* | 14 | 23 | 0 | 4 Off | Uses Compatible native for all 23 supported surfaces, Full native for 14 Tier-3 safe page-only components, and leaves the 4 Tier-1/2 sensitive page-only components (`OtherItemNames`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`) Off. |
-| **Full Chinese** | 38 | 0 | 0 | 3 Covered | Enables Full native on all 38 page-capable components and clears **Show English** to Chinese-only. `Items`, `Menus`, and `ChatLog` are covered by their Full native siblings. |
-| **Story only (Minimal)** | 9 | 0 | 0 | 32 Off | Enables Full native for all 9 **Story & Dialogue** components. Names, items, actions, map, menus, duties, and chat stay English. |
+| **Plugin-safe (Hybrid)** *(default)* | 13 | 23 | 0 | 5 Off | Uses Compatible native for all 23 supported surfaces, Full native for 13 Tier-3 safe page-only components, and leaves the 5 Tier-1/2 sensitive page-only components (`OtherItemNames`, `Voyages`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`) Off. |
+| **Story-focused (Plugin-safe)** | 6 | 14 | 0 | 21 Off | Uses Full native for 6 story-critical components (`Talk`, `Subtitle`, `ChatBubbles`, `BattleTalk`, `CodexAndNotes`, `OverworldActivities`) and Compatible native for 14 core world/gameplay components (`Selection`, `Quests`, `QuestDetails`, `Nameplates`, `Interactables`, `Items`, `ItemDescriptions`, `Actions`, `ActionDescriptions`, `StatusNames`, `StatusDescriptions`, `Map`, `Duties`, `DutyDescriptions`). Keeps plugin-sensitive sheets English. |
+| **Full Chinese** | 38 | 0 | 0 | 3 Covered | Enables Full native on all 38 page-capable components and clears **Show English** to Chinese-only. Best when not using English-matching plugins. `Items`, `Menus`, and `ChatLog` are covered by their Full native siblings. |
 | **Overlay only (No font mod)** | 0 | 0 | 3 | 38 Off | Uses Overlay for `Talk`, `Subtitle`, and `Items`. Works with the default game font and never modifies game data or UI nodes. |
 
 ## Show English Behavior
@@ -46,40 +46,40 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 ## Master Component Matrix
 
 <!-- begin:master-matrix -->
-| Category | Group | ID | Component | Modes | Full Chinese | Plugin-safe | Story only | Overlay only | Show English | Plugin-Safe Tier |
+| Category | Group | ID | Component | Modes | Full Chinese | Plugin-safe | Story-focused | Overlay only | Show English | Plugin-Safe Tier |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Story & Dialogue | — | `Talk` | Talk | Off, Full native, Compatible native, Overlay | Full native | Compatible native | Full native | Overlay | Yes (speaker name) | Tier 3 (Safe) |
 | Story & Dialogue | — | `Subtitle` | Subtitles | Off, Full native, Compatible native, Overlay | Full native | Compatible native | Full native | Overlay | No | Tier 3 (Safe) |
 | Story & Dialogue | — | `ChatBubbles` | Chat bubbles | Off, Full native, Compatible native | Full native | Compatible native | Full native | Off | No | Tier 3 (Safe) |
 | Story & Dialogue | — | `BattleTalk` | Battle talk | Off, Full native, Compatible native | Full native | Compatible native | Full native | Off | Follows Talk | Tier 1/2 (Sensitive) |
-| Story & Dialogue | — | `Selection` | Selection | Off, Full native, Compatible native | Full native | Compatible native | Full native | Off | No | Tier 1/2 (Sensitive) |
-| Story & Dialogue | Quests & Journal | `Quests` | Quest names | Off, Full native, Compatible native | Full native | Compatible native | Full native | Off | Yes | Tier 1/2 (Sensitive) |
-| Story & Dialogue | Quests & Journal | `QuestDetails` | Journal & objectives | Off, Full native, Compatible native | Full native | Compatible native | Full native | Off | No | Tier 1/2 (Sensitive) |
+| Story & Dialogue | — | `Selection` | Selection | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | No | Tier 1/2 (Sensitive) |
+| Story & Dialogue | Quests & Journal | `Quests` | Quest names | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
+| Story & Dialogue | Quests & Journal | `QuestDetails` | Journal & objectives | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | No | Tier 1/2 (Sensitive) |
 | Story & Dialogue | Quests & Journal | `CodexAndNotes` | Codex, lore & activity notes | Off, Full native | Full native | Full native | Full native | Off | No | Tier 3 (Safe) |
 | Story & Dialogue | Quests & Journal | `OverworldActivities` | FATEs, leves & field events | Off, Full native | Full native | Full native | Full native | Off | No | Tier 3 (Safe) |
-| Names & World | Names & Entities | `Nameplates` | NPC & enemy nameplates | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | Yes | Tier 1/2 (Sensitive) |
-| Names & World | Names & Entities | `Interactables` | World objects & interactables | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | Yes | Tier 1/2 (Sensitive) |
+| Names & World | Names & Entities | `Nameplates` | NPC & enemy nameplates | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
+| Names & World | Names & Entities | `Interactables` | World objects & interactables | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
 | Names & World | Names & Entities | `MinionsAndPets` | Minions & pets | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | No | Tier 1/2 (Sensitive) |
-| Names & World | Names & Entities | `CollectibleNames` | Mounts, fashion & titles | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | No | Tier 3 (Safe) |
-| Names & World | Items & Shops | `Items` | Item tooltips & shop names | Off, Compatible native, Overlay | Covered by full native | Compatible native | Off | Overlay | Yes | Tier 1/2 (Sensitive) |
+| Names & World | Names & Entities | `CollectibleNames` | Mounts, fashion & titles | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | No | Tier 1/2 (Sensitive) |
+| Names & World | Items & Shops | `Items` | Item tooltips & shop names | Off, Compatible native, Overlay | Covered by full native | Compatible native | Compatible native | Overlay | Yes | Tier 1/2 (Sensitive) |
 | Names & World | Items & Shops | `OtherItemNames` | All item lists & windows | Off, Full native | Full native | Off | Off | Off | Yes | Tier 1/2 (Sensitive) |
-| Names & World | Items & Shops | `ItemDescriptions` | Item tooltip descriptions | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | No | Tier 3 (Safe) |
+| Names & World | Items & Shops | `ItemDescriptions` | Item tooltip descriptions | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | No | Tier 3 (Safe) |
 | Names & World | Items & Shops | `ItemCategories` | Item categories, dyes & catalogs | Off, Full native | Full native | Full native | Off | Off | No | Tier 3 (Safe) |
 | Names & World | Items & Shops | `Shops` | Shops & vendors | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | No | Tier 1/2 (Sensitive) |
 | Names & World | Items & Shops | `CraftingLogs` | Crafting & gathering logs | Off, Full native | Full native | Full native | Off | Off | No | Tier 3 (Safe) |
-| Names & World | Actions | `Actions` | Action names & tooltips | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | Yes | Tier 1/2 (Sensitive) |
-| Names & World | Actions | `ActionDescriptions` | Action descriptions | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | No | Tier 3 (Safe) |
+| Names & World | Actions | `Actions` | Action names & tooltips | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
+| Names & World | Actions | `ActionDescriptions` | Action descriptions | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | No | Tier 3 (Safe) |
 | Names & World | Actions | `ActionExtraSystems` | Job, attribute & special mode terms | Off, Full native | Full native | Full native | Off | Off | No | Tier 3 (Safe) |
-| Names & World | Statuses & Buffs | `StatusNames` | Status names | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | Yes | Tier 1/2 (Sensitive) |
-| Names & World | Statuses & Buffs | `StatusDescriptions` | Status descriptions | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | No | Tier 3 (Safe) |
-| Names & World | Map & Voyages | `Map` | Place names & map | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | Yes | Tier 1/2 (Sensitive) |
+| Names & World | Statuses & Buffs | `StatusNames` | Status names | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
+| Names & World | Statuses & Buffs | `StatusDescriptions` | Status descriptions | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | No | Tier 3 (Safe) |
+| Names & World | Map & Voyages | `Map` | Place names & map | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
 | Names & World | Map & Voyages | `MapExtras` | World, travel & marker labels | Off, Full native | Full native | Full native | Off | Off | No | Tier 3 (Safe) |
-| Names & World | Map & Voyages | `Voyages` | Submersible & airship voyages | Off, Full native | Full native | Full native | Off | Off | No | Tier 3 (Safe) |
+| Names & World | Map & Voyages | `Voyages` | Submersible & airship voyages | Off, Full native | Full native | Off | Off | Off | No | Tier 1/2 (Sensitive) |
 | UI & Systems | Menus & Guides | `Menus` | Character & system menus | Off, Compatible native | Covered by full native | Compatible native | Off | Off | No | Tier 1/2 (Sensitive) |
 | UI & Systems | Menus & Guides | `OtherMenus` | Other menus, UI labels & lobby | Off, Full native | Full native | Off | Off | Off | No | Tier 1/2 (Sensitive) |
 | UI & Systems | Menus & Guides | `Guides` | Tutorials, guides & help | Off, Full native | Full native | Full native | Off | Off | No | Tier 3 (Safe) |
-| UI & Systems | Duties & Contents | `Duties` | Duty & roulette names | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | Yes | Tier 1/2 (Sensitive) |
-| UI & Systems | Duties & Contents | `DutyDescriptions` | Duty Finder & challenge descriptions | Off, Full native, Compatible native | Full native | Compatible native | Off | Off | No | Tier 3 (Safe) |
+| UI & Systems | Duties & Contents | `Duties` | Duty & roulette names | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
+| UI & Systems | Duties & Contents | `DutyDescriptions` | Duty Finder & challenge descriptions | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | No | Tier 3 (Safe) |
 | UI & Systems | Duties & Contents | `DutyExtraDetails` | Field ops, Cosmic, Firmament & PvP | Off, Full native | Full native | Full native | Off | Off | No | Tier 3 (Safe) |
 | UI & Systems | Duties & Contents | `Achievements` | Achievements | Off, Full native | Full native | Full native | Off | Off | No | Tier 3 (Safe) |
 | UI & Systems | Chat Log | `ChatLog` | System & story chat messages | Off, Compatible native | Covered by full native | Compatible native | Off | Off | No | Tier 1/2 (Sensitive) |
@@ -100,7 +100,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 - **Description:** Main story, sidequest, and NPC dialogue boxes and speaker names.
 - **Game UI covered:**
   - *Compatible native:* `Talk` (`AddonTalk`) pre-layout `AtkValue[0]` (body) and `AtkValue[1]` (speaker) via `TalkHandler`, covering `DefaultTalk`, `GimmickTalk`, `GimmickBill`, `GuildleveAssignmentTalk`, `CraftLeveTalk`, `SnipeTalk`, `WKSText`, `AnimaWeapon5SpiritTalkParam`, `AnimaWeaponFUITalkParam`, `GoldSaucerTalk`, `FateEvent`, `ContentTalk`, and script dialogue sheets.
-  - *Full native:* Replaces those static sheets, Dialogue rows of `GoldSaucerTalk`/`FateEvent`, and Dialogue rows across all 12 dialogue script roots (`quest/`, `story/`, `opening/`, `cut_scene/`, `dungeon/`, `raid/`, `warp/`, `transport/`, `content/`, `leve/`, `guild_order/`, `custom/`). `TalkHandler` also stays active (unless `PageAllSheets` is on) to translate missed lines and format speaker names.
+  - *Full native:* Replaces those static sheets, Dialogue rows of `GoldSaucerTalk`/`FateEvent`, and Dialogue rows across all 10 dialogue script roots (`quest/`, `story/`, `opening/`, `cut_scene/`, `dungeon/`, `raid/`, `warp/`, `content/`, `leve/`, `guild_order/`; `custom/` and `transport/` stay on `Selection`/`OtherMenus` so automation menus remain English). `TalkHandler` also stays active (unless `PageAllSheets` is on) to translate missed lines and format speaker names.
   - *Overlay:* `OverlayWindow` drawn above the Talk box.
 - **What changes when enabled:** NPC dialogue renders in Chinese with CJK line wrapping. In Compatible native, `TalkHandler` restores caller `AtkValue` pointers immediately after layout and `ChatLogRestorer` keeps the Story chat log in English. If a line cannot fit in the game box, it falls back to `OverlayWindow`.
 - **Show English:** **OFF** shows Chinese speaker names only (dialogue body is always Chinese only). **ON** shows `中文 (English)` for speaker names when **Show speaker name** is enabled; masked names (`???`) stay Chinese only. Applies in Overlay, Compatible native, and Full native (except `PageAllSheets`).
@@ -230,7 +230,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
   - *Compatible native:* `MountNoteBook`, `OrnamentNoteBook`, `TitleList`, `CharacterTitle` (`CollectibleHandler`), profile fields on `Character`/`CharacterStatus`/`CharacterInspect` (`MenuChromeHandler`), and hotbar `ActionDetail` tooltips (`DetailKind.Mount`, `DetailKind.Ornament` via `ActionStatusHandler`).
   - *Full native:* Replaces `Mount` (cols 18..20 protected), `MountTransient`, `Ornament`, `OrnamentTransient`, `Race`, `Tribe`, `GuardianDeity`, `Title`, and `OnlineStatus`.
   - *Overlay:* Not supported.
-- **What changes when enabled:** Mount/fashion guides, titles, character examine/profile details, and hotbar tooltips appear in Chinese.
+- **What changes when enabled:** Mount/fashion guides, titles, character examine/profile details, and hotbar tooltips appear in Chinese. Compatible native keeps `Mount`/`Ornament` EXD data English for plugins such as CustomizePlus.
 - **Show English:** Not applicable (collectible names are always Chinese only).
 
 #### Group: Items & Shops
@@ -290,7 +290,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 - **Description:** Crafting and gathering logs, master recipe books, company workshop drafts, custom deliveries, and fishing log entries.
 - **Game UI covered:**
   - *Compatible native:* Not supported (Full native only).
-  - *Full native:* Replaces Tier-3 safe sheets: `SecretRecipeBook`, `RecipeSubCategory`, `NotebookDivision*`, `CompanyCraft*`, `BankaCraftWorks`, `HugeCraftworksNpc`, `SharlayanCraftWorks`, `AnimaWeapon5Param`, `AnimaWeapon5PatternGroup`, `ValentionSweets*`, `Spearfishing*`, `AquariumWater`, and `FishParameter`.
+  - *Full native:* Replaces Tier-3 safe sheets: `SecretRecipeBook`, `RecipeSubCategory`, `NotebookDivision*`, `CompanyCraft*`, `BankaCraftWorks`, `HugeCraftworksNpc`, `SharlayanCraftWorks`, `AnimaWeapon5Param`, `AnimaWeapon5PatternGroup`, `ValentionSweets*`, `Spearfishing*`, `AquariumWater`, and `FishParameter` (col 0 `Text` only; Dawntrail lure cols `1..3` stay English for `AutoHook` and `GatherBuddyReborn`).
   - *Overlay:* Not supported.
 - **What changes when enabled:** Recipe book tabs, gathering notebook divisions, custom delivery logs, workshop drafts, and fishing log details display in Chinese via native game pages. Safe to enable in **Plugin-safe**.
 - **Show English:** Not applicable.
@@ -376,9 +376,9 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 - **Description:** Free Company submersible and airship exploration maps, sectors, and voyage logs.
 - **Game UI covered:**
   - *Compatible native:* Not supported (Full native only).
-  - *Full native:* Replaces Tier-3 safe sheets: `SubmarineMap`, `SubmarineExploration`, `SubmarineExplorationLog`, `SubmarineSpecCategory`, `AirshipExplorationLog`, `AirshipExplorationParamType`, and `AirshipExplorationPoint`.
+  - *Full native:* Replaces `SubmarineMap`, `SubmarineExploration`, `SubmarineExplorationLog`, `SubmarineSpecCategory`, `AirshipExplorationLog`, `AirshipExplorationParamType`, and `AirshipExplorationPoint`.
   - *Overlay:* Not supported.
-- **What changes when enabled:** Submersible/airship sector names and voyage logs display in Chinese via native game pages. Safe to enable in **Plugin-safe**.
+- **What changes when enabled:** Submersible/airship sector names and voyage logs display in Chinese via native game pages. Stays **Off** in **Plugin-safe** because `AutoRetainer` compares Lumina `SubmarineExploration` names against live `AirShipExploration` addon text.
 - **Show English:** Not applicable.
 
 ---
@@ -488,7 +488,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 - **Description:** Emotes, Free Company ranks/rights/activity, Grand Company ranks/squadrons, Fellowships, retainers, and Eternal Bonding music.
 - **Game UI covered:**
   - *Compatible native:* Not supported (Full native only).
-  - *Full native:* Replaces Tier-3 safe sheets: `Emote*`, `FCActivity*`, `FCAuthority*`, `FCChestName`, `FCHierarchy`, `FCProfile`, `FCReputation`, `FCRights`, `GrandCompany`, `GCRank*`, `GcArmy*`, `CircleActivity`, `WeddingBGM`, and `RetainerTaskRandom`.
+  - *Full native:* Replaces Tier-3 safe sheets: `Emote*`, `FCActivity*`, `FCAuthority*`, `FCChestName`, `FCHierarchy`, `FCProfile`, `FCReputation`, `FCRights`, `GrandCompany`, `GCRank*`, `GcArmy*` (except `GcArmyExpedition`, which falls to `Others` because `DailyDuty` matches it against live `GcArmyExpeditionResult` text), `CircleActivity`, `WeddingBGM`, and `RetainerTaskRandom`.
   - *Overlay:* Not supported.
 - **What changes when enabled:** Emote menus, Free Company management labels, Grand Company/squadron screens, and Fellowship activities display in Chinese via native game pages. Safe to enable in **Plugin-safe**.
 - **Show English:** Not applicable.
@@ -518,7 +518,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 - **Description:** Gold Saucer events, Chocobo Racing, Lord of Verminion rules/stages, Triple Triad tournaments/rules, Doman Mahjong, Fashion Report, and minigames.
 - **Game UI covered:**
   - *Compatible native:* Not supported (Full native only).
-  - *Full native:* Replaces Tier-3 safe sheets: `ChocoboRace*`, `RacingChocobo*`, `GoldSaucerArcadeMachine`, `GoldSaucerTextData`, `RideShootingTextData`, `GFate*`, `FashionCheck*`, `TripleTriadCompetition`, `TripleTriadRule`, `EmjAddon`, `EmjCostumeData`, `EmjVoiceNpc`, `FGSAddon`, `KTGTypeWordTextData`, `MinionRules`, `MinionStage`, `Omikuji*`, `XBM*` (including `XBMPet`), and `YKW`.
+  - *Full native:* Replaces Tier-3 safe sheets: `ChocoboRace*`, `RacingChocobo*`, `GoldSaucerArcadeMachine`, `RideShootingTextData`, `GFate*`, `FashionCheck*`, `TripleTriadCompetition`, `EmjAddon`, `EmjCostumeData`, `EmjVoiceNpc`, `FGSAddon`, `KTGTypeWordTextData`, `MinionRules`, `MinionStage`, `Omikuji*`, `XBM*` (including `XBMPet`), and `YKW`. (`GoldSaucerTextData` and `TripleTriadRule` fall to `Others` because `Saucy` and `TriadBuddy` match them against live addons.)
   - *Overlay:* Not supported.
 - **What changes when enabled:** Gold Saucer GATEs, Chocobo Racing, Verminion, Triple Triad rules, Doman Mahjong, and Fashion Report prompts appear in Chinese via native game pages. Safe to enable in **Plugin-safe**.
 - **Show English:** Not applicable.

@@ -35,7 +35,7 @@ public sealed class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 20;
+    private const int FormatVersion = 21;
 
     internal readonly record struct EarlyInstallState(
         bool KeyDirty,
@@ -1196,7 +1196,7 @@ public sealed class NativePageService : IDisposable
 
         if (component == NativeComponent.GoldSaucer)
         {
-            return IsSheetServedAndChanged("TripleTriadRule", servedSheets, completeSheets, changedSheets)
+            return IsSheetServedAndChanged("ChocoboRaceAbility", servedSheets, completeSheets, changedSheets)
                    || IsSheetServedAndChanged("RacingChocoboName", servedSheets, completeSheets, changedSheets);
         }
 

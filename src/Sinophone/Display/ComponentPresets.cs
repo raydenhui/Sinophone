@@ -12,10 +12,52 @@ public enum ComponentPreset
 /// <summary>Applies component presets and class-level bulk mode changes.</summary>
 public static class ComponentPresets
 {
+    private static readonly HashSet<TranslationSurface> StoryOnlyPageSurfaces =
+    [
+        TranslationSurface.Talk,
+        TranslationSurface.Subtitle,
+        TranslationSurface.ChatBubbles,
+        TranslationSurface.BattleTalk,
+        TranslationSurface.CodexAndNotes,
+        TranslationSurface.OverworldActivities,
+    ];
+
+    private static readonly HashSet<TranslationSurface> StoryOnlyInGameTextSurfaces =
+    [
+        TranslationSurface.Selection,
+        TranslationSurface.Quests,
+        TranslationSurface.QuestDetails,
+        TranslationSurface.Nameplates,
+        TranslationSurface.Interactables,
+        TranslationSurface.Items,
+        TranslationSurface.ItemDescriptions,
+        TranslationSurface.Actions,
+        TranslationSurface.ActionDescriptions,
+        TranslationSurface.StatusNames,
+        TranslationSurface.StatusDescriptions,
+        TranslationSurface.Map,
+        TranslationSurface.Duties,
+        TranslationSurface.DutyDescriptions,
+    ];
+
+    /// <summary>
+    /// Default <see cref="SurfacePreference.ShowEnglish"/> value for a surface on non-FullChinese
+    /// presets, matching fresh configuration defaults for bilingual short names.
+    /// </summary>
+    public static bool DefaultShowEnglishFor(TranslationSurface surface)
+        => surface is TranslationSurface.Talk
+            or TranslationSurface.Nameplates
+            or TranslationSurface.Interactables
+            or TranslationSurface.Items
+            or TranslationSurface.Actions
+            or TranslationSurface.StatusNames
+            or TranslationSurface.Map;
+
     public static void Apply(Configuration configuration, ComponentPreset preset)
     {
         configuration.Enabled = true;
         configuration.PageAllSheets = false;
+        configuration.PageSensitiveSheets = false;
 
         switch (preset)
         {
@@ -25,7 +67,7 @@ public static class ComponentPresets
                 foreach (var descriptor in SurfaceRegistry.All)
                 {
                     var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-                    preference.Mode = descriptor.SupportsPage ? DisplayMode.NativePage : DisplayMode.Off;
+                    preference.Mode = ExpectedModeFor(ComponentPreset.FullChinese, descriptor);
                     if (descriptor.SupportsShowEnglish)
                         preference.ShowEnglish = false;
                 }
@@ -35,11 +77,12 @@ public static class ComponentPresets
             case ComponentPreset.PluginSafe:
                 configuration.NativeUiEnabled = true;
                 configuration.StoryPages = StoryPagePolicy.None;
-                configuration.PageSensitiveSheets = false;
                 foreach (var descriptor in SurfaceRegistry.All)
                 {
                     var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
                     preference.Mode = ExpectedModeFor(ComponentPreset.PluginSafe, descriptor);
+                    if (descriptor.SupportsShowEnglish)
+                        preference.ShowEnglish = DefaultShowEnglishFor(descriptor.Surface);
                 }
 
                 break;
@@ -50,9 +93,9 @@ public static class ComponentPresets
                 foreach (var descriptor in SurfaceRegistry.All)
                 {
                     var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-                    preference.Mode = descriptor.Category == SurfaceCategory.StoryDialogue && descriptor.SupportsPage
-                        ? DisplayMode.NativePage
-                        : DisplayMode.Off;
+                    preference.Mode = ExpectedModeFor(ComponentPreset.StoryOnly, descriptor);
+                    if (descriptor.SupportsShowEnglish)
+                        preference.ShowEnglish = DefaultShowEnglishFor(descriptor.Surface);
                 }
 
                 break;
@@ -63,9 +106,9 @@ public static class ComponentPresets
                 foreach (var descriptor in SurfaceRegistry.All)
                 {
                     var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-                    preference.Mode = descriptor.SupportsOverlay
-                        ? DisplayMode.Overlay
-                        : DisplayMode.Off;
+                    preference.Mode = ExpectedModeFor(ComponentPreset.OverlayOnly, descriptor);
+                    if (descriptor.SupportsShowEnglish)
+                        preference.ShowEnglish = DefaultShowEnglishFor(descriptor.Surface);
                 }
 
                 break;
@@ -397,9 +440,11 @@ public static class ComponentPresets
                 : !descriptor.IsCompatibilitySensitive && descriptor.SupportsPage
                     ? DisplayMode.NativePage
                     : DisplayMode.Off,
-            ComponentPreset.StoryOnly => descriptor.Category == SurfaceCategory.StoryDialogue && descriptor.SupportsPage
+            ComponentPreset.StoryOnly => StoryOnlyPageSurfaces.Contains(descriptor.Surface)
                 ? DisplayMode.NativePage
-                : DisplayMode.Off,
+                : StoryOnlyInGameTextSurfaces.Contains(descriptor.Surface)
+                    ? DisplayMode.InGameText
+                    : DisplayMode.Off,
             ComponentPreset.OverlayOnly => descriptor.SupportsOverlay ? DisplayMode.Overlay : DisplayMode.Off,
             _ => DisplayMode.Off,
         };

@@ -104,6 +104,10 @@ public class NativeProtectionTests
     [InlineData("ClassJob", 0, false)]
     [InlineData("MKDSupportJob", 4, true)]
     [InlineData("MYCWarResultNotebook", 8, true)]
+    [InlineData("FishParameter", 0, false)]
+    [InlineData("FishParameter", 1, true)]
+    [InlineData("FishParameter", 2, true)]
+    [InlineData("FishParameter", 3, true)]
     public void VerifiedNonDisplayColumnsAreProtected(string sheet, int columnIndex, bool expectedProtected)
         => Assert.Equal(expectedProtected, NativeProtection.Default.IsProtected(sheet, columnIndex));
 
@@ -230,5 +234,16 @@ public class NativeProtectionTests
         // Audited TextCommand itself stays open on its description column.
         Assert.False(NativeProtection.Default.BlocksSheet("TextCommand"));
         Assert.False(NativeProtection.Default.IsProtected("TextCommand", 7));
+    }
+
+    [Fact]
+    public void AllowedStringSlotsFor_FishParameterProtectsLureColumnsAndLeavesTextOpen()
+    {
+        // FishParameter: cols 0..3 are strings (Text, Unknown_70_1, Unknown_70_2, Unknown_70_3).
+        var fishSchema = ExhSchema.Parse(NativeTestData.BuildExh(16, [0, 4, 8, 12], [(0, 1)], 1));
+
+        var allowed = NativeProtection.Default.AllowedStringSlotsFor("FishParameter", fishSchema);
+        Assert.NotNull(allowed);
+        Assert.Equal([0], allowed.ToArray());
     }
 }

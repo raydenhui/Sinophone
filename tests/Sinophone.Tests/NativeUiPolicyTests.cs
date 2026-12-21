@@ -387,7 +387,6 @@ public class NativeUiPolicyTests
         string[] expectedDialogueRoots =
         [
             "content",
-            "custom",
             "cut_scene",
             "dungeon",
             "guild_order",
@@ -396,7 +395,6 @@ public class NativeUiPolicyTests
             "quest",
             "raid",
             "story",
-            "transport",
             "warp",
         ];
         Assert.Equal(expectedDialogueRoots, enabledScriptRoots);
@@ -409,22 +407,17 @@ public class NativeUiPolicyTests
         Assert.Equal(storyWithoutSelection, byRoot["story"].RowFilter);
         Assert.Equal(storyWithoutSelection, byRoot["opening"].RowFilter);
         Assert.Equal(ScriptRowFilter.Dialogue, byRoot["content"].RowFilter);
-        Assert.Equal(ScriptRowFilter.Dialogue, byRoot["custom"].RowFilter);
+        Assert.DoesNotContain("custom", byRoot.Keys);
         Assert.Equal(ScriptRowFilter.Dialogue, byRoot["cut_scene"].RowFilter);
         Assert.Equal(ScriptRowFilter.Dialogue, byRoot["guild_order"].RowFilter);
         Assert.Equal(ScriptRowFilter.Dialogue, byRoot["leve"].RowFilter);
         Assert.Equal(ScriptRowFilter.Dialogue, byRoot["raid"].RowFilter);
-        Assert.Equal(ScriptRowFilter.Dialogue, byRoot["transport"].RowFilter);
+        Assert.DoesNotContain("transport", byRoot.Keys);
         Assert.Equal(ScriptRowFilter.Dialogue, byRoot["warp"].RowFilter);
         Assert.Equal(ScriptRowFilter.All, byRoot["dungeon"].RowFilter);
 
-        var transportRules = NativeUiPolicy.ScriptRules(config, ["transport/ChocoboTaxiStand", "transport/Aetheryte"])
-            .ToDictionary(rule => rule.Sheet, StringComparer.Ordinal);
-        Assert.Equal(2, transportRules.Count);
-        Assert.Equal(ScriptRowFilter.Dialogue, transportRules["transport/ChocoboTaxiStand"].RowFilter);
-        Assert.Equal(RowFilterMode.ScriptKey, transportRules["transport/ChocoboTaxiStand"].FilterMode);
-        Assert.Equal(ScriptRowFilter.Dialogue, transportRules["transport/Aetheryte"].RowFilter);
-        Assert.Equal(RowFilterMode.ScriptKey, transportRules["transport/Aetheryte"].FilterMode);
+        // Talk does not own transport/* or custom/* so automation menu prompts stay English.
+        Assert.Empty(NativeUiPolicy.ScriptRules(config, ["transport/ChocoboTaxiStand", "transport/Aetheryte", "custom/000/CmnDefRetainerCall_00010"]));
     }
 
     [Fact]
@@ -451,9 +444,9 @@ public class NativeUiPolicyTests
             ["guild_order"] = [NativeComponent.Talk, NativeComponent.Selection],
             ["content"] = [NativeComponent.Talk, NativeComponent.Selection],
             ["raid"] = [NativeComponent.Talk, NativeComponent.Selection],
-            ["custom"] = [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.OtherMenus],
+            ["custom"] = [NativeComponent.Selection, NativeComponent.OtherMenus],
             ["shop"] = [NativeComponent.Selection, NativeComponent.Shops],
-            ["transport"] = [NativeComponent.Talk, NativeComponent.Selection],
+            ["transport"] = [NativeComponent.Selection],
             ["warp"] = [NativeComponent.Talk, NativeComponent.Selection],
         };
 
@@ -474,10 +467,10 @@ public class NativeUiPolicyTests
         }
 
         Assert.Equal(
-            [NativeComponent.Talk, NativeComponent.Selection],
+            [NativeComponent.Selection],
             NativeUiPolicy.ScriptOwnersFor("transport/ChocoboTaxiStand"));
         Assert.Equal(
-            [NativeComponent.Talk, NativeComponent.Selection],
+            [NativeComponent.Selection],
             NativeUiPolicy.ScriptOwnersFor("transport/Aetheryte"));
     }
 
@@ -532,7 +525,7 @@ public class NativeUiPolicyTests
         var rulesByRoot = NativeUiPolicy.ScriptRules(config, allRootSamples)
             .ToDictionary(rule => rule.Sheet.Split('/', 2)[0], StringComparer.Ordinal);
 
-        string[] expectedFullMenuRoots = ["system"];
+        string[] expectedFullMenuRoots = ["system", "transport"];
         string[] expectedRowFilteredRoots =
         [
             "content",
@@ -545,7 +538,6 @@ public class NativeUiPolicyTests
             "raid",
             "shop",
             "story",
-            "transport",
             "warp",
         ];
 
@@ -566,19 +558,24 @@ public class NativeUiPolicyTests
 
         var transportRules = NativeUiPolicy.ScriptRules(config, ["transport/ChocoboTaxiStand", "transport/Aetheryte"])
             .ToDictionary(rule => rule.Sheet, StringComparer.Ordinal);
-        Assert.Equal(ScriptRowFilter.Selection, transportRules["transport/ChocoboTaxiStand"].RowFilter);
-        Assert.Equal(RowFilterMode.ScriptKey, transportRules["transport/ChocoboTaxiStand"].FilterMode);
-        Assert.Equal(ScriptRowFilter.Selection, transportRules["transport/Aetheryte"].RowFilter);
-        Assert.Equal(RowFilterMode.ScriptKey, transportRules["transport/Aetheryte"].FilterMode);
+        Assert.Equal(ScriptRowFilter.All, transportRules["transport/ChocoboTaxiStand"].RowFilter);
+        Assert.Equal(RowFilterMode.None, transportRules["transport/ChocoboTaxiStand"].FilterMode);
+        Assert.Equal(ScriptRowFilter.All, transportRules["transport/Aetheryte"].RowFilter);
+        Assert.Equal(RowFilterMode.None, transportRules["transport/Aetheryte"].FilterMode);
     }
 
     [Fact]
-    public void GoldSaucerTextDataBelongsToGoldSaucerNotTalk()
+    public void PluginSensitiveGoldSaucerAndSquadronSheetsFallToOthers()
     {
-        var rule = NativeUiPolicy.RuleFor("GoldSaucerTextData");
+        foreach (var sheet in new[] { "GoldSaucerTextData", "TripleTriadRule", "GcArmyExpedition" })
+        {
+            Assert.Null(NativeUiPolicy.RuleFor(sheet));
+            Assert.Null(NativeUiPolicy.ClassifyDynamicSheet(sheet));
+        }
 
-        Assert.NotNull(rule);
-        Assert.Equal([NativeComponent.GoldSaucer], rule.Components);
+        Assert.Equal("GoldSaucerArcadeMachine", NativeUiPolicy.PrimarySheet(NativeComponent.GoldSaucer));
+        Assert.Equal([NativeComponent.Social], NativeUiPolicy.RuleFor("GcArmyExpeditionTrait")!.Components);
+        Assert.Equal([NativeComponent.GoldSaucer], NativeUiPolicy.RuleFor("TripleTriadCompetition")!.Components);
     }
 
     [Fact]

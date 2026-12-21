@@ -49,8 +49,8 @@ public sealed class FirstRunWindow : Window, IDisposable
     private static readonly ComponentPreset[] OrderedPresets =
     [
         ComponentPreset.PluginSafe,
-        ComponentPreset.FullChinese,
         ComponentPreset.StoryOnly,
+        ComponentPreset.FullChinese,
         ComponentPreset.OverlayOnly,
     ];
 
@@ -630,18 +630,15 @@ public sealed class FirstRunWindow : Window, IDisposable
                 ImGui.Spacing();
             }
 
-            if (_state.SelectedPreset != ComponentPreset.OverlayOnly)
-            {
-                ImGui.Separator();
-                ImGui.Spacing();
-                var showEn = _state.ShowEnglishShortNames;
-                if (ImGui.Checkbox($"{text.SetupShowEnglishShortNames}###setupShowEn", ref showEn))
-                    _state.ShowEnglishShortNames = showEn;
+            ImGui.Separator();
+            ImGui.Spacing();
+            var showEn = _state.ShowEnglishShortNames;
+            if (ImGui.Checkbox($"{text.SetupShowEnglishShortNames}###setupShowEn", ref showEn))
+                _state.ShowEnglishShortNames = showEn;
 
-                ImGui.Indent();
-                ImGui.TextDisabled(text.SetupShowEnglishShortNamesHint);
-                ImGui.Unindent();
-            }
+            ImGui.Indent();
+            ImGui.TextDisabled(text.SetupShowEnglishShortNamesHint);
+            ImGui.Unindent();
         }, FontAwesomeIcon.ThLarge);
     }
 
@@ -662,14 +659,9 @@ public sealed class FirstRunWindow : Window, IDisposable
                 SummaryRow(text.SetupSummarySource,
                     _state.Variant == ChineseVariant.Traditional ? text.VariantTraditional : text.VariantSimplified);
                 SummaryRow(text.SetupSummaryMode, DescribePreset(_state.SelectedPreset).Title);
-
-                if (_state.SelectedPreset != ComponentPreset.OverlayOnly)
-                {
-                    SummaryRow(
-                        text.SetupSummaryBilingual,
-                        _state.ShowEnglishShortNames ? text.SetupSummaryBilingualOn : text.SetupSummaryBilingualOff);
-                }
-
+                SummaryRow(
+                    text.SetupSummaryBilingual,
+                    _state.ShowEnglishShortNames ? text.SetupSummaryBilingualOn : text.SetupSummaryBilingualOff);
                 SummaryRow(text.SetupSummaryData, _rawStore.Status);
                 ImGui.EndTable();
             }

@@ -543,18 +543,25 @@ public class ConfigurationMigrationTests
     }
 
     [Fact]
-    public void Migrate_V7StoryOnlyAndOverlayOnly_PreserveDetectedPresetThroughV9()
+    public void Migrate_V7StoryOnlyAndOverlayOnly_PreserveSettingsThroughV9()
     {
-        var storyOnly = new Configuration { Version = 7 };
-        ComponentPresets.Apply(storyOnly, ComponentPreset.StoryOnly);
-        storyOnly.OverworldActivitySettings.Mode = DisplayMode.Off;
-        storyOnly.CodexAndNotesSettings.Mode = DisplayMode.Off;
+        // Legacy v7 StoryOnly had all 7 v7 StoryDialogue surfaces set to NativePage.
+        var storyOnly = new Configuration { Version = 7, NativeUiEnabled = true, StoryPages = StoryPagePolicy.All };
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            storyOnly.SurfaceSettingsFor(descriptor.Surface).Mode =
+                descriptor.Category == SurfaceCategory.StoryDialogue
+                && descriptor.Surface is not (TranslationSurface.OverworldActivities or TranslationSurface.CodexAndNotes)
+                    ? DisplayMode.NativePage
+                    : DisplayMode.Off;
+        }
 
         Assert.True(ConfigurationMigration.Migrate(storyOnly));
         Assert.Equal(9, storyOnly.Version);
         Assert.Equal(DisplayMode.NativePage, storyOnly.OverworldActivitySettings.Mode);
         Assert.Equal(DisplayMode.NativePage, storyOnly.CodexAndNotesSettings.Mode);
-        Assert.Equal(ComponentPreset.StoryOnly, ComponentPresets.DetectActivePreset(storyOnly));
+        Assert.Equal(DisplayMode.NativePage, storyOnly.SelectionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, storyOnly.QuestSettings.Mode);
 
         var overlayOnly = new Configuration { Version = 7 };
         ComponentPresets.Apply(overlayOnly, ComponentPreset.OverlayOnly);

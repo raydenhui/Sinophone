@@ -126,7 +126,7 @@ public static class NativeUiPolicy
     /// Bump when script-root ownership or row-level filtering changes so cached route manifests
     /// regenerate cleanly.
     /// </summary>
-    public const int ScriptPolicyVersion = 8;
+    public const int ScriptPolicyVersion = 9;
 
     private static readonly NativeSheetRule[] RuleList =
     [
@@ -508,7 +508,8 @@ public static class NativeUiPolicy
         new("GCRankUldahFemaleText", [NativeComponent.Social], false),
         new("GCRankUldahMaleText", [NativeComponent.Social], false),
         new("GcArmyCandidateCategory", [NativeComponent.Social], false),
-        new("GcArmyExpedition", [NativeComponent.Social], false),
+        // GcArmyExpedition is matched by DailyDuty against live GcArmyExpeditionResult addon text,
+        // so it stays out of Tier-3 Social and falls to Others (Off in PluginSafe, NativePage in FullChinese).
         new("GcArmyExpeditionTrait", [NativeComponent.Social], false),
         new("GcArmyExpeditionTraitCond", [NativeComponent.Social], false),
         new("GcArmyExpeditionType", [NativeComponent.Social], false),
@@ -567,14 +568,14 @@ public static class NativeUiPolicy
         new("RacingChocoboNameCategory", [NativeComponent.GoldSaucer], false),
         new("RacingChocoboParam", [NativeComponent.GoldSaucer], false),
         new("GoldSaucerArcadeMachine", [NativeComponent.GoldSaucer], false),
-        new("GoldSaucerTextData", [NativeComponent.GoldSaucer], false),
+        // GoldSaucerTextData and TripleTriadRule are matched against live addons by Saucy and
+        // TriadBuddy, so they stay out of Tier-3 GoldSaucer and fall to Others.
         new("RideShootingTextData", [NativeComponent.GoldSaucer], false),
         new("GFateClimbing", [NativeComponent.GoldSaucer], false),
         new("GFateStelth", [NativeComponent.GoldSaucer], false),
         new("FashionCheckThemeCategory", [NativeComponent.GoldSaucer], false),
         new("FashionCheckWeeklyTheme", [NativeComponent.GoldSaucer], false),
         new("TripleTriadCompetition", [NativeComponent.GoldSaucer], false),
-        new("TripleTriadRule", [NativeComponent.GoldSaucer], false),
         new("EmjAddon", [NativeComponent.GoldSaucer], false),
         new("EmjCostumeData", [NativeComponent.GoldSaucer], false),
         new("EmjVoiceNpc", [NativeComponent.GoldSaucer], false),
@@ -779,10 +780,14 @@ public static class NativeUiPolicy
             return null;
         }
 
-        // Guard internal-ID-only sheets and slash-command sheets that need an explicit column audit.
+        // Guard internal-ID-only sheets, slash-command sheets, and plugin-matched sheets that
+        // intentionally fall to Others instead of Tier-3 components.
         if (sheetName.Equals("TerritoryType", StringComparison.OrdinalIgnoreCase)
             || sheetName.Equals("ScenarioTree", StringComparison.OrdinalIgnoreCase)
             || sheetName.Equals("World", StringComparison.OrdinalIgnoreCase)
+            || sheetName.Equals("GcArmyExpedition", StringComparison.OrdinalIgnoreCase)
+            || sheetName.Equals("GoldSaucerTextData", StringComparison.OrdinalIgnoreCase)
+            || sheetName.Equals("TripleTriadRule", StringComparison.OrdinalIgnoreCase)
             || sheetName.StartsWith("TextCommand", StringComparison.OrdinalIgnoreCase))
         {
             return null;
@@ -1212,11 +1217,14 @@ public static class NativeUiPolicy
                 NativeComponent.ChatBubbles,
             ],
             "dungeon" => [NativeComponent.Talk, NativeComponent.Subtitles],
-            "raid" or "warp" or "transport" or "content" or "leve" or "guild_order" =>
+            "raid" or "warp" or "content" or "leve" or "guild_order" =>
                 [NativeComponent.Talk, NativeComponent.Selection],
-            "custom" => [NativeComponent.Talk, NativeComponent.Selection, NativeComponent.OtherMenus],
+            // custom/ and transport/ hold SelectString menu rows matched by AutoRetainer,
+            // Lifestream, Deliveroo, and Saucy whose keys lack MENU/SELECT tokens, so Talk
+            // does not own them; Selection/OtherMenus own them instead.
+            "custom" => [NativeComponent.Selection, NativeComponent.OtherMenus],
             "shop" => [NativeComponent.Selection, NativeComponent.Shops],
-            "system" => [NativeComponent.Selection],
+            "system" or "transport" => [NativeComponent.Selection],
             _ => [NativeComponent.Talk],
         };
     }
@@ -1224,7 +1232,7 @@ public static class NativeUiPolicy
     /// <summary>
     /// Row categories that should be translated inside <paramref name="sheetName"/> for the active
     /// configuration. Shared story and mixed NPC/menu roots filter rows by their column-0 script
-    /// key; single-category roots (<c>dungeon/</c>, <c>system/</c>) and
+    /// key; single-category roots (<c>dungeon/</c>, <c>system/</c>, <c>transport/</c>) and
     /// <see cref="Configuration.PageAllSheets"/> translate all rows when enabled.
     /// </summary>
     public static ScriptRowFilter ScriptRowFilterFor(Configuration configuration, string sheetName)
@@ -1274,7 +1282,6 @@ public static class NativeUiPolicy
 
             case "raid":
             case "warp":
-            case "transport":
             case "content":
             case "leve":
             case "guild_order":
@@ -1294,15 +1301,12 @@ public static class NativeUiPolicy
 
             case "custom":
             {
-                var dialogue = IsComponentEnabled(configuration, NativeComponent.Talk);
                 var selection = IsComponentEnabled(configuration, NativeComponent.Selection);
                 var ui = IsComponentEnabled(configuration, NativeComponent.OtherMenus);
-                if (dialogue && selection && ui)
+                if (selection && ui)
                     return ScriptRowFilter.All;
 
                 var filter = ScriptRowFilter.None;
-                if (dialogue)
-                    filter |= ScriptRowFilter.Dialogue;
                 if (selection)
                     filter |= ScriptRowFilter.Selection;
                 if (ui)
@@ -1501,7 +1505,7 @@ public static class NativeUiPolicy
             NativeComponent.Social => "Emote",
             NativeComponent.Housing => "HousingAppeal",
             NativeComponent.Portraits => "BannerBg",
-            NativeComponent.GoldSaucer => "GoldSaucerTextData",
+            NativeComponent.GoldSaucer => "GoldSaucerArcadeMachine",
             _ => string.Empty,
         };
 

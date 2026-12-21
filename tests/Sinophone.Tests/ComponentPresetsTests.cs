@@ -16,6 +16,7 @@ public class ComponentPresetsTests
         Assert.True(config.Enabled);
         Assert.True(config.NativeUiEnabled);
         Assert.False(config.PageAllSheets);
+        Assert.False(config.PageSensitiveSheets);
         foreach (var descriptor in SurfaceRegistry.All)
         {
             var preference = config.SurfaceSettingsFor(descriptor.Surface);
@@ -60,8 +61,8 @@ public class ComponentPresetsTests
         }
 
         Assert.Equal(23, inGameCount);
-        Assert.Equal(14, nativePageCount);
-        Assert.Equal(4, offCount);
+        Assert.Equal(13, nativePageCount);
+        Assert.Equal(5, offCount);
         Assert.Equal(DisplayMode.InGameText, config.ItemDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.ShopSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.QuestSettings.Mode);
@@ -73,6 +74,7 @@ public class ComponentPresetsTests
         Assert.Equal(DisplayMode.InGameText, config.MenuSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.ChatLogSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.OtherItemNameSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.VoyageSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.OtherMenuSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.CombatAndLinkedChatLogSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.SurfaceSettingsFor(TranslationSurface.Others).Mode);
@@ -81,39 +83,113 @@ public class ComponentPresetsTests
         Assert.Equal(DisplayMode.NativePage, config.ActionExtraSystemSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.MapExtraSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.DutyExtraDetailSettings.Mode);
+        foreach (var descriptor in SurfaceRegistry.All.Where(static d => d.SupportsShowEnglish))
+        {
+            Assert.Equal(
+                ComponentPresets.DefaultShowEnglishFor(descriptor.Surface),
+                config.SurfaceSettingsFor(descriptor.Surface).ShowEnglish);
+        }
     }
 
     [Fact]
-    public void Apply_StoryOnly_EnablesNativePageOnlyForStoryDialogue()
+    public void Apply_StoryOnly_UsesStoryPagesAndPluginSafeCoreInGameText()
     {
-        var config = new Configuration();
+        var config = new Configuration { PageSensitiveSheets = true };
+        ComponentPresets.Apply(config, ComponentPreset.FullChinese);
 
         ComponentPresets.Apply(config, ComponentPreset.StoryOnly);
 
         Assert.True(config.NativeUiEnabled);
+        Assert.Equal(StoryPagePolicy.All, config.StoryPages);
+        Assert.False(config.PageSensitiveSheets);
+        Assert.False(config.PageAllSheets);
+
+        HashSet<TranslationSurface> expectedPage =
+        [
+            TranslationSurface.Talk,
+            TranslationSurface.Subtitle,
+            TranslationSurface.ChatBubbles,
+            TranslationSurface.BattleTalk,
+            TranslationSurface.CodexAndNotes,
+            TranslationSurface.OverworldActivities,
+        ];
+        HashSet<TranslationSurface> expectedInGame =
+        [
+            TranslationSurface.Selection,
+            TranslationSurface.Quests,
+            TranslationSurface.QuestDetails,
+            TranslationSurface.Nameplates,
+            TranslationSurface.Interactables,
+            TranslationSurface.Items,
+            TranslationSurface.ItemDescriptions,
+            TranslationSurface.Actions,
+            TranslationSurface.ActionDescriptions,
+            TranslationSurface.StatusNames,
+            TranslationSurface.StatusDescriptions,
+            TranslationSurface.Map,
+            TranslationSurface.Duties,
+            TranslationSurface.DutyDescriptions,
+        ];
+
+        var pageCount = 0;
+        var inGameCount = 0;
+        var offCount = 0;
         foreach (var descriptor in SurfaceRegistry.All)
         {
-            var expected = descriptor.Category == SurfaceCategory.StoryDialogue
+            var expected = expectedPage.Contains(descriptor.Surface)
                 ? DisplayMode.NativePage
-                : DisplayMode.Off;
-            Assert.Equal(expected, config.SurfaceSettingsFor(descriptor.Surface).Mode);
+                : expectedInGame.Contains(descriptor.Surface)
+                    ? DisplayMode.InGameText
+                    : DisplayMode.Off;
+            var actual = config.SurfaceSettingsFor(descriptor.Surface).Mode;
+            Assert.Equal(expected, actual);
+
+            if (actual == DisplayMode.NativePage)
+                pageCount++;
+            else if (actual == DisplayMode.InGameText)
+                inGameCount++;
+            else
+                offCount++;
+
+            if (descriptor.SupportsShowEnglish)
+            {
+                Assert.Equal(
+                    ComponentPresets.DefaultShowEnglishFor(descriptor.Surface),
+                    config.SurfaceSettingsFor(descriptor.Surface).ShowEnglish);
+            }
         }
+
+        Assert.Equal(6, pageCount);
+        Assert.Equal(14, inGameCount);
+        Assert.Equal(21, offCount);
+        Assert.Equal(ComponentPreset.StoryOnly, ComponentPresets.DetectActivePreset(config));
     }
 
     [Fact]
     public void Apply_OverlayOnly_UsesOverlayWhereSupported_AndDisablesNativePages()
     {
-        var config = new Configuration { NativeUiEnabled = true, PageAllSheets = true };
+        var config = new Configuration { NativeUiEnabled = true, PageAllSheets = true, PageSensitiveSheets = true };
+        ComponentPresets.Apply(config, ComponentPreset.FullChinese);
 
         ComponentPresets.Apply(config, ComponentPreset.OverlayOnly);
 
         Assert.False(config.NativeUiEnabled);
+        Assert.Equal(StoryPagePolicy.None, config.StoryPages);
+        Assert.False(config.PageSensitiveSheets);
         Assert.False(config.PageAllSheets);
         foreach (var descriptor in SurfaceRegistry.All)
         {
             var expected = descriptor.SupportsOverlay ? DisplayMode.Overlay : DisplayMode.Off;
             Assert.Equal(expected, config.SurfaceSettingsFor(descriptor.Surface).Mode);
+            if (descriptor.SupportsShowEnglish)
+            {
+                Assert.Equal(
+                    ComponentPresets.DefaultShowEnglishFor(descriptor.Surface),
+                    config.SurfaceSettingsFor(descriptor.Surface).ShowEnglish);
+            }
         }
+
+        Assert.Equal(ComponentPreset.OverlayOnly, ComponentPresets.DetectActivePreset(config));
     }
 
     [Fact]
