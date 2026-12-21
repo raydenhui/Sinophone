@@ -89,7 +89,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
         FontManager fontManager,
         Action applySettings,
         Action applyGamePages,
-        Action<bool>? showPreview,
         Func<string> statusText,
         Func<string> dataSourceText,
         Func<string> aboutText,
@@ -103,7 +102,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         NativePageProbe nativePageProbe,
         HarnessHost? harnessHost,
         IObjectTable objectTable)
-        : this(configuration, text, fontManager, applySettings, applyGamePages, showPreview, statusText,
+        : this(configuration, text, fontManager, applySettings, applyGamePages, statusText,
             dataSourceText, aboutText, fontReplacement, nativePageService, nativeFontPreview, openFirstRun)
     {
         _nativeProbe = nativeProbe;
@@ -121,7 +120,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
         FontManager fontManager,
         Action applySettings,
         Action applyGamePages,
-        Action<bool>? showPreview,
         Func<string> statusText,
         Func<string> dataSourceText,
         Func<string> aboutText,
@@ -136,7 +134,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
         _fontManager = fontManager;
         _applySettings = applySettings;
         _applyGamePages = applyGamePages;
-        _ = showPreview;
         _statusText = statusText;
         _dataSourceText = dataSourceText;
         _aboutText = aboutText;

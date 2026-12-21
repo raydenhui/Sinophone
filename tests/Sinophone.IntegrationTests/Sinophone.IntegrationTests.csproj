@@ -10,6 +10,18 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Sinophone.Tests\TestHelpers\FakePluginLog.cs" Link="TestHelpers\FakePluginLog.cs" />
+    <Compile Include="..\Sinophone.Tests\TestHelpers\FakeSheetDescriptor.cs" Link="TestHelpers\FakeSheetDescriptor.cs" />
+    <Compile Include="..\Sinophone.Tests\TestHelpers\FixtureData.cs" Link="TestHelpers\FixtureData.cs" />
+    <Compile Include="..\Sinophone.Tests\TestHelpers\NativeUiRuntimeCollection.cs" Link="TestHelpers\NativeUiRuntimeCollection.cs" />
+    <Compile Include="..\Sinophone.Tests\TestHelpers\ArtifactTestBuilder.cs" Link="TestHelpers\ArtifactTestBuilder.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Sinophone.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="..\fixtures\**\*" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

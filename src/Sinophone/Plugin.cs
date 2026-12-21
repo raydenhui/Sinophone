@@ -273,7 +273,8 @@ public sealed class Plugin : IDalamudPlugin
                 TextureReadback,
                 chinese => _chatLogRestorer.TryGetEnglish(chinese, out var english) ? english : null,
                 () => Path.Combine(PluginInterface.GetPluginConfigDirectory(), "harness"),
-                Log)
+                Log,
+                () => _nativeRawStore.Version)
             : null;
 
         _configWindow = new ConfigWindow(
@@ -282,7 +283,6 @@ public sealed class Plugin : IDalamudPlugin
             _fontManager,
             ApplySettings,
             ApplyGamePages,
-            ShowPreview,
             BuildStatusText,
             BuildDataSourceText,
             BuildAboutText,
@@ -303,7 +303,6 @@ public sealed class Plugin : IDalamudPlugin
             _fontManager,
             ApplySettings,
             ApplyGamePages,
-            ShowPreview,
             BuildStatusText,
             BuildDataSourceText,
             BuildAboutText,
@@ -595,22 +594,6 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OpenConfigUi()
         => _configWindow.IsOpen = true;
-
-    private void ShowPreview(bool isSubtitle)
-    {
-        _log.Info("Preview requested ({Surface}). Font handle: {HasFont}, font: {Font}, plugin enabled: {Enabled}.",
-            isSubtitle ? "subtitle" : "talk",
-            _fontManager.Handle is not null,
-            _fontManager.ActiveFontPath ?? "(none)",
-            _configuration.Enabled);
-
-        _overlay.ShowPreview(
-            "這是 Sinophone 的預覽文字，用於檢查中文字型是否正常顯示。\n这是 Sinophone 的预览文字，用于检查中文字体是否正常显示。",
-            "This is a preview of the Sinophone overlay.",
-            isSubtitle ? string.Empty : "Sinophone",
-            isSubtitle,
-            TimeSpan.FromSeconds(5));
-    }
 
     private string BuildAboutText()
     {

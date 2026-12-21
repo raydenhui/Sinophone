@@ -83,7 +83,7 @@ public class BattleTalkHandlerTests
                  "Text":"(-劃過耳畔的聲音-)如果你決定前進，就由我來支援你。"}}}
             """;
         var store = TranslationStore.Load(
-            [], ChineseVariant.Traditional, false, _ => ToGzipStream(json), new FakePluginLog());
+            [], ChineseVariant.Traditional, false, _ => ArtifactTestBuilder.ToGzipStream(json), new FakePluginLog());
 
         Assert.NotNull(store);
         // Battle talk can put the player's name in the name field; the dump alias wins.
@@ -111,7 +111,7 @@ public class BattleTalkHandlerTests
                  "English":"(-All-)Aye!","Text":"(-拂曉的同伴們-)好！"}}}
             """;
         var store = TranslationStore.Load(
-            [], ChineseVariant.Traditional, false, _ => ToGzipStream(json), new FakePluginLog());
+            [], ChineseVariant.Traditional, false, _ => ArtifactTestBuilder.ToGzipStream(json), new FakePluginLog());
 
         Assert.NotNull(store);
         var content = BattleTalkHandler.Resolve(store, Enabled, "(-All-)Aye!", "All");
@@ -221,19 +221,6 @@ public class BattleTalkHandlerTests
     [InlineData(GameNpcYell.NpcYellOutputFlags.None, false)]
     public void ShowsAsBattleTalk_FollowsTheOutputFlags(GameNpcYell.NpcYellOutputFlags flags, bool expected)
         => Assert.Equal(expected, BattleTalkHandler.ShowsAsBattleTalk(flags));
-
-    private static Stream ToGzipStream(string json)
-    {
-        var output = new MemoryStream();
-        using (var gzip = new GZipStream(output, CompressionMode.Compress, leaveOpen: true))
-        using (var writer = new StreamWriter(gzip, new UTF8Encoding(false)))
-        {
-            writer.Write(json);
-        }
-
-        output.Position = 0;
-        return output;
-    }
 }
 
 [Collection("NativeUiRuntime")]
