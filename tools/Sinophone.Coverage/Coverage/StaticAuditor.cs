@@ -638,10 +638,21 @@ internal static class StaticAuditor
                 : new HashSet<string>(StringComparer.Ordinal);
             var crossAllowed = AllowedCrossComponentInGameSheets.GetValueOrDefault(surface);
 
+            var loadedInGameSheets = new HashSet<string>(
+                RawExdTranslationLoader.SheetSpecs.Select(static s => s.SheetName)
+                    .Concat(NativeSurfaceLookup.RawActionSheetNames),
+                StringComparer.Ordinal);
+
             foreach (var sheet in entry.InGameTextSheets)
             {
                 if (NativeSheetCatalog.ScriptRoots.Contains(sheet.TrimEnd('/'), StringComparer.Ordinal))
                     continue;
+
+                if (!loadedInGameSheets.Contains(sheet))
+                {
+                    errors.Add(
+                        $"{surface}: InGameTextSheet '{sheet}' is not loaded by RawExdTranslationLoader.SheetSpecs or NativeSurfaceLookup.RawActionSheetNames.");
+                }
 
                 if (NativeUiPolicy.RuleFor(sheet) is null)
                 {

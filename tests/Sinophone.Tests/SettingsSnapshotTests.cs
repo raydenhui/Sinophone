@@ -274,10 +274,10 @@ public class SettingsSnapshotTests
 
         Assert.Equal(setting == "MinionsAndPetsInGameText", changes.TargetRefresh);
         Assert.Equal(setting is "MinionsAndPetsInGameText" or "CollectibleNamesInGameText", changes.CollectibleRefresh);
+        Assert.Equal(setting is "MinionsAndPetsInGameText" or "CollectibleNamesInGameText", changes.ActionsRefresh);
         Assert.Equal(setting is "CollectibleNamesInGameText" or "MenusInGameText", changes.MenuRefresh);
         Assert.False(changes.ItemRefresh);
         Assert.False(changes.ShopRefresh);
-        Assert.False(changes.ActionsRefresh);
         Assert.False(changes.MapRefresh);
         Assert.False(changes.QuestRefresh);
         Assert.False(changes.DutyRefresh);

@@ -153,7 +153,7 @@ internal static class Sources
         => All.Select(source => source.Sheet).Distinct(StringComparer.Ordinal).OrderBy(sheet => sheet, StringComparer.Ordinal);
 
     /// <summary>
-    /// Sheets required by the requested scope: <c>store</c> (53 TranslationStore sheets),
+    /// Sheets required by the requested scope: <c>store</c> (57 TranslationStore sheets),
     /// <c>in-game</c> (store + all 8 dynamic Compatible Native lookup sheets), <c>page</c> (all
     /// static <see cref="Sinophone.NativeUi.NativeUiPolicy.Rules"/> sheets), or <c>all</c>.
     /// </summary>

@@ -109,7 +109,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Subtitles (`Subtitle`)
 - **Description:** Cutscene and voiced movie subtitle bands.
 - **Game UI covered:**
-  - *Compatible native:* `TalkSubtitle` (`AddonTalkSubtitle`) via `TalkHandler` (`MovieSubtitle`, `MovieSubtitle500`, `MovieSubtitleVoyage`, `CutsceneName`, and cutscene script lines).
+  - *Compatible native:* `TalkSubtitle` (`AddonTalkSubtitle`) via `TalkHandler` (cutscene script lines from `cut_scene/` and `dungeon/`).
   - *Full native:* Replaces `MovieSubtitle`, `MovieSubtitle500`, `MovieSubtitleVoyage`, `CutsceneName`, and Dialogue rows of `cut_scene/` and `dungeon/` scripts.
   - *Overlay:* Bottom-anchored `OverlayWindow`.
 - **What changes when enabled:** Cutscene subtitles appear in Chinese. Compatible native swaps `AtkValue[0]` pre-layout and restores caller values, falling back to `OverlayWindow` if needed.
@@ -139,8 +139,8 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Selection (`Selection`)
 - **Description:** NPC choice lists, Yes/No prompts, OK dialogs, and cutscene choices.
 - **Game UI covered:**
-  - *Compatible native:* `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString`, `SelectOk`, and `CutSceneSelectString` via `SelectionDialogHandler` (`Warp`, `WarpLogic`, `CustomTalk`, `PreHandler`, `PointMenu`, `PointMenuString`, `HalloweenNpcSelect`, `GimmickYesNo`, `EventPathMove`, `OpenContentCandidateName`, `GoldSaucerTalk`, `FateEvent`, `Addon` templates, and script choices).
-  - *Full native:* Replaces those 12 static sheets (choice rows of `GoldSaucerTalk`/`FateEvent`) and Selection rows across all 13 selection script roots (`system/` plus row-filtered story/menu/shop roots). `SelectionDialogHandler` stays active as a fallback (unless `PageAllSheets` is on) for unpaged `Addon` prompts when `OtherMenus` is off.
+  - *Compatible native:* `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString`, `SelectOk`, and `CutSceneSelectString` via `SelectionDialogHandler` (`Warp`, `WarpLogic`, `CustomTalk`, `PointMenu`, `PointMenuString`, `HalloweenNpcSelect`, `GimmickYesNo`, `GoldSaucerTalk`, `FateEvent`, `Addon` templates, and script choices).
+  - *Full native:* Replaces `Warp`, `WarpLogic`, `CustomTalk`, `PreHandler`, `PointMenu`, `PointMenuString`, `HalloweenNpcSelect`, `GimmickYesNo`, `EventPathMove`, `OpenContentCandidateName`, choice rows of `GoldSaucerTalk`/`FateEvent`, and Selection rows across all 13 selection script roots (`system/` plus row-filtered story/menu/shop roots). `SelectionDialogHandler` stays active as a fallback (unless `PageAllSheets` is on) for unpaged `Addon` prompts when `OtherMenus` is off.
   - *Overlay:* Not supported.
 - **What changes when enabled:** Prompts and option buttons display in Chinese. In Compatible native, `SelectionDialogHandler` swaps nodes on `PreDraw` and **restores original English on `PostDraw`** so automation plugins (TextAdvance, Questionable, AutoDuty) always read English between frames.
 - **Show English:** Not applicable (selection prompts and options are always Chinese only).
@@ -301,8 +301,8 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Action names & tooltips (`Actions`)
 - **Description:** Action, trait, job, crafting, general, pet, buddy, company, and PvP action names across tooltips, menus, and cast bar.
 - **Game UI covered:**
-  - *Compatible native:* `ActionDetail`, `ActionMenu`, `_CastBar`, `AOZNotebook` (Blue Mage Spellbook), and `PvPCharacter` (`PvpProfile`) via `ActionStatusHandler` (`Action`, `Trait`, `ClassJob`, `ActionComboRoute`, `CraftAction`, `GeneralAction`, `BuddyAction`, `PetAction`, `CompanyAction`, `BgcArmyAction`, `EventAction`, `ExtraCommand`, `PvPSelectTrait`, `MKDTrait`, `Perform`).
-  - *Full native:* Replaces those action/trait/job sheets (name slot `[0]` on shared sheets via `SlotGroups`; protected internal columns on `ClassJob`, `Perform`, and `PerformGuideScore` stay untouched).
+  - *Compatible native:* `ActionDetail`, `ActionMenu`, `_CastBar`, `AOZNotebook` (Blue Mage Spellbook), and `PvPCharacter` (`PvpProfile`) via `ActionStatusHandler` (`Action`, `Trait`, `ActionComboRoute`, `CraftAction`, `GeneralAction`, `BuddyAction`, `PetAction`, `CompanyAction`, `BgcArmyAction`, `ExtraCommand`, `PvPSelectTrait`, `MKDTrait`, `Perform`).
+  - *Full native:* Replaces those action/trait sheets plus `ClassJob` and `EventAction` (name slot `[0]` on shared sheets via `SlotGroups`; protected internal columns on `ClassJob`, `Perform`, and `PerformGuideScore` stay untouched).
   - *Overlay:* Not supported.
 - **What changes when enabled:** Hovered action tooltips, Actions & Traits lists, Blue Mage spells, PvP actions, and cast-bar skill names render in Chinese while keeping `Action`/`Trait`/`ClassJob` EXD pages English for combat/rotation plugins in Compatible native.
 - **Show English:** **OFF** shows Chinese only. **ON** *(default)* shows `中文 (English)` across both Compatible native and Full native (`[0]` on action, trait, job, and sub-action sheets).
@@ -391,7 +391,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Character & system menus (`Menus`)
 - **Description:** Static labels in allowlisted Character, Examine, System/Character Config, Keybind, System Menu, Main Menu, HUD Layout, and Currency windows.
 - **Game UI covered:**
-  - *Compatible native:* `Character`, `CharacterStatus`, `CharacterInspect`, `CharacterClass`, `CharacterRepute`, `ConfigSystem`, `ConfigCharacter`, `ConfigKeybind`, `SystemMenu`, `_MainCommand`, `MainMenuSmall`, `_HudLayoutScreen`, `_HudLayoutWindow`, and `Currency` via `MenuChromeHandler` (`MenuLookup` indexing static non-macro `Addon`, `AddonTransient`, `MainCommand`, `MainCommandCategory`, `Hud`, `ConfigKey`, `Error`, `LogFilter`, `LogKind`, plus `ClassJob`, `BaseParam`, `BeastTribe`).
+  - *Compatible native:* `Character`, `CharacterStatus`, `CharacterInspect`, `CharacterClass`, `CharacterRepute`, `ConfigSystem`, `ConfigCharacter`, `ConfigKeybind`, `SystemMenu`, `_MainCommand`, `MainMenuSmall`, `_HudLayoutScreen`, `_HudLayoutWindow`, and `Currency` via `MenuChromeHandler` (`MenuLookup` indexing static non-macro `Addon`, `MainCommand`, `MainCommandCategory`, `ConfigKey`, `LogFilter`, `LogKind`, `ClassJob`, `BaseParam`, `BeastTribe`).
   - *Full native:* Covered by sibling **Other menus, UI labels & lobby** (`OtherMenus`). When `OtherMenus` is in Full native, this row shows **Covered by full native** and `MenuChromeHandler` yields automatically.
   - *Overlay:* Not supported.
 - **What changes when enabled:** Static labels in the 14 allowlisted windows display in Chinese while leaving `Addon`, `MainCommand`, and `ConfigKey` EXD pages English for other plugins. Player names, inspected player/FC/search comments, buddy examine, world names, numeric stats, editable text inputs, and active keybind recording are strictly excluded.
@@ -433,7 +433,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Duty Finder & challenge descriptions (`DutyDescriptions`)
 - **Description:** Duty Finder and High-end Duty descriptions, daily roulette reset notices, and Challenge Log descriptions.
 - **Game UI covered:**
-  - *Compatible native:* `ContentsFinder`, duty/raid-hosted `JournalDetail`, and `ContentsNote` via `DutyHandler` (`ContentFinderConditionTransient`, `ContentRoulette` slot 3, `ContentsNote` slot 1, `ContentsNoteCategory`).
+  - *Compatible native:* `ContentsFinder`, duty/raid-hosted `JournalDetail`, and `ContentsNote` via `DutyHandler` (`ContentFinderConditionTransient`, `ContentRoulette` slot 3, `ContentsNote` slot 1).
   - *Full native:* Replaces `ContentFinderConditionTransient`, `ContentRoulette` slot `[3]`, `ContentsNote` slot `[1]`, and `ContentsNoteCategory`.
   - *Overlay:* Not supported.
 - **What changes when enabled:** Duty descriptions, gender-branched duty text, daily roulette reset notices (preserving the live reset hour), and Challenge Log objective descriptions appear in Chinese.

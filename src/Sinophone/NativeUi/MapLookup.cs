@@ -387,7 +387,7 @@ public sealed class MapLookup
         if (_exVersionByEnglish.TryGetValue(key, out var exVersionCn))
         {
             chineseText = exVersionCn;
-            supportsBilingual = true;
+            supportsBilingual = false;
             return true;
         }
 

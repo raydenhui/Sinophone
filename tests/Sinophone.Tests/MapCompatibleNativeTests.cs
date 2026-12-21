@@ -1516,7 +1516,8 @@ public sealed unsafe class MapCompatibleNativeTests : IDisposable
             out _,
             out var dtBytes,
             out _));
-        Assert.Equal("金曦之遺輝 (Dawntrail)", SeStringNodeText.DecodeSeStringPlainText(dtBytes.AsSpan(0, dtBytes.Length - 1)));
+        // ExVersion tabs stay Chinese-only even when Map.ShowEnglish is enabled (matches NativeUiPolicy).
+        Assert.Equal("金曦之遺輝", SeStringNodeText.DecodeSeStringPlainText(dtBytes.AsSpan(0, dtBytes.Length - 1)));
     }
 
     private static NativeSurfaceLookup CreateSampleSurfaceLookup()

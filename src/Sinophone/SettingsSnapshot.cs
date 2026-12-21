@@ -123,6 +123,9 @@ internal readonly record struct SettingsSnapshot(
                           || items.ShowEnglish != previousItems.ShowEnglish
                           || otherItems.Mode != previousOtherItems.Mode;
 
+        var collectibleNames = Surface(TranslationSurface.CollectibleNames);
+        var previousCollectibleNames = previous.Surface(TranslationSurface.CollectibleNames);
+
         var actions = Surface(TranslationSurface.Actions);
         var previousActions = previous.Surface(TranslationSurface.Actions);
         var actionDescriptions = Surface(TranslationSurface.ActionDescriptions);
@@ -138,7 +141,9 @@ internal readonly record struct SettingsSnapshot(
                              || actions.ShowEnglish != previousActions.ShowEnglish
                              || statusNames.Mode != previousStatusNames.Mode
                              || statusDescriptions.Mode != previousStatusDescriptions.Mode
-                             || statusNames.ShowEnglish != previousStatusNames.ShowEnglish;
+                             || statusNames.ShowEnglish != previousStatusNames.ShowEnglish
+                             || minionsAndPets.Mode != previousMinionsAndPets.Mode
+                             || collectibleNames.Mode != previousCollectibleNames.Mode;
 
         var map = Surface(TranslationSurface.Map);
         var previousMap = previous.Surface(TranslationSurface.Map);
@@ -167,8 +172,6 @@ internal readonly record struct SettingsSnapshot(
                           || duties.ShowEnglish != previousDuties.ShowEnglish
                           || dutyDescriptions.Mode != previousDutyDescriptions.Mode;
 
-        var collectibleNames = Surface(TranslationSurface.CollectibleNames);
-        var previousCollectibleNames = previous.Surface(TranslationSurface.CollectibleNames);
         var collectibleRefresh = storeReload
                                  || Enabled != previous.Enabled
                                  || minionsAndPets.Mode != previousMinionsAndPets.Mode
