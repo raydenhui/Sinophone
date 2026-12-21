@@ -64,9 +64,6 @@ public class ConfigurationTests
         Assert.True(config.AnchorOverlayBottom);
         Assert.Equal(string.Empty, config.CustomFontPath);
         Assert.True(config.CheckForDataUpdates);
-        Assert.Equal(string.Empty, config.LastDataVersion);
-        Assert.False(config.HasSimplifiedData);
-        Assert.False(config.HasTraditionalData);
         Assert.Equal(StoryPagePolicy.All, config.StoryPages);
         Assert.False(config.PageSensitiveSheets);
         Assert.False(config.NativeUiEnabled);

@@ -18,6 +18,11 @@ public sealed class OverlayWindow : Window
     private bool _positionInitialized;
     private float _lastHeight;
     private DateTime? _previewExpiresAtUtc;
+    private float _cachedHeight;
+    private float _cachedHeightWidth = -1f;
+    private IFontHandle? _cachedHeightFont;
+    private bool _cachedHeightFontAvailable;
+    private bool _heightDirty = true;
 
     public OverlayWindow(Configuration configuration, FontManager fontManager)
         : base("Sinophone Overlay###SinophoneOverlay", ImGuiWindowFlags.NoTitleBar)
@@ -102,6 +107,7 @@ public sealed class OverlayWindow : Window
         // Only snap to the computed position the first time the overlay appears or while
         // the user asked to lock it. Subtitles always use their fixed bottom-anchored spot.
         _applyPosition = _hasContent && (_isSubtitle || _configuration.LockOverlay || !_positionInitialized);
+        _heightDirty = true;
     }
 
     public void Hide()
@@ -110,6 +116,7 @@ public sealed class OverlayWindow : Window
         _applyPosition = false;
         _previewExpiresAtUtc = null;
         _blocks.Clear();
+        _heightDirty = true;
     }
 
     public override bool DrawConditions()
@@ -235,6 +242,15 @@ public sealed class OverlayWindow : Window
     private float MeasureHeight(float width)
     {
         var fontHandle = _fontManager.Handle;
+        var fontAvailable = fontHandle is { Available: true };
+        if (!_heightDirty
+            && MathF.Abs(_cachedHeightWidth - width) < 0.5f
+            && ReferenceEquals(_cachedHeightFont, fontHandle)
+            && _cachedHeightFontAvailable == fontAvailable)
+        {
+            return _cachedHeight;
+        }
+
         using var font = fontHandle?.Push();
 
         var style = ImGui.GetStyle();
@@ -249,6 +265,11 @@ public sealed class OverlayWindow : Window
                 height += style.ItemSpacing.Y;
         }
 
+        _cachedHeight = height;
+        _cachedHeightWidth = width;
+        _cachedHeightFont = fontHandle;
+        _cachedHeightFontAvailable = fontAvailable;
+        _heightDirty = false;
         return height;
     }
 

@@ -162,7 +162,7 @@ public class FontReplacementTests
 
         // The size write the game does must not reach the handle.
         *(ulong*)(interfacePointer + 8) = 0xDEADBEEF;
-        Assert.Equal((nint)0x1122334455667788, (nint)descriptor.ResourceHandle);
+        Assert.Equal(unchecked((nint)0x1122334455667788), (nint)descriptor.ResourceHandle);
     }
 
     [Fact]

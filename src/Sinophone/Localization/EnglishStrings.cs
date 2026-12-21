@@ -9,58 +9,26 @@ internal static class EnglishStrings
         TabData = "Data",
         TabLogs = "Logs",
         TabStatus = "Status",
-        TabNativeUi = "Native UI",
-        NativeIntro =
-            "Alpha. The plugin prepares the game's own sheet pages from the native pack, so the " +
-            "game draws Chinese instead of the overlay. A pack is required. Other plugins still " +
-            "read the English game data.",
         NativeMaster = "Use native pages",
-        NativeMasterHint =
-            "Off leaves every existing component on its normal path. Turning it on needs a " +
-            "native pack and one restart after the pages are prepared.",
-        NativeActions = "Action & status names",
-        NativeActionDescriptions = "Action descriptions",
         NativeMap = "Place names & map",
         NativeMenus = "Character & system menus",
-        NativeBilingual = "Show English for short names",
-        NativeBilingualHint =
-            "Writes names, item names, actions, and place names as 中文 (English). " +
-            "Story lines stay Chinese only.",
-        NativePrepare = "Prepare pages",
         NativeApplyPages = "Apply game pages",
         NativeRebuildCache = "Rebuild cache",
         NativeClear = "Clear prepared pages",
         NativePendingChangesHint =
             "Game page settings changed. Click Apply game pages to switch unloaded sheets and refresh UI handlers.",
-        NativePackMissing = "Translation data (ixion) not found. Download it in the Data tab.",
         NativeStatus = "Status",
         NativeRestart = "Restart the game to apply new settings.",
         NativeSummary = "{0} sheet(s), {1} page(s).",
-        NativeRawTitle = "Raw EXD pages",
         NativeRawHint =
             "Uses official CN/TC client game data published by ixion for overlay, compatible native text, and full native pages.",
-        NativeRawDownload = "Download raw EXD pages",
         NativeRawClear = "Remove raw EXD pages",
-        NativeRawStatus = "Raw EXD status",
-        NativeRawVersion = "Version: {0}",
 
-        SectionStoryPages = "Story and Talk pages",
-        StoryPagesAuto = "Auto",
-        StoryPagesAll = "All story and Talk pages",
-        StoryPagesNone = "No story pages",
-        StoryPagesHint =
-            "Replaces every static Talk sheet and every script root, not only main story. Auto and " +
-            "None are reserved for the later compatibility profile.",
-        PageSensitiveSheets = "Page sensitive UI sheets (advanced)",
-        PageSensitiveSheetsHint =
-            "Also replace selection, item, name, action, map, and menu sheets. Other plugins " +
-            "reading those sheets see Chinese.",
         PageAllSheets = "Replace every sheet (Chinese client test)",
         PageAllSheetsHint =
             "Serves the raw Chinese page for every sheet the game reads, so the client shows " +
             "Chinese everywhere. For testing only: other plugins read these pages too.",
         ModeOff = "Off",
-        ModeAuto = "Auto",
         ModeNativePage = "Full native (replaces data)",
         ModeCoveredByFullNative = "Covered by full native",
         ModeMixed = "Mixed",
@@ -90,7 +58,6 @@ internal static class EnglishStrings
         GroupDuties = "Duties & Contents",
         GroupChatLog = "Chat Log",
         GroupSocial = "Social & Lifestyle",
-        SurfaceQuests = "Quests & Journal",
         SurfaceQuestNames = "Quest names",
         SurfaceQuestDetails = "Journal & objectives",
         SurfaceCodexAndNotes = "Codex, lore & activity notes",
@@ -114,7 +81,6 @@ internal static class EnglishStrings
         SurfaceVoyages = "Submersible & airship voyages",
         SurfaceOtherMenus = "Other menus, UI labels & lobby",
         SurfaceGuides = "Tutorials, guides & help",
-        SurfaceDuties = "Duties & Contents",
         SurfaceDutyNames = "Duty & roulette names",
         SurfaceDutyDescriptions = "Duty Finder & challenge descriptions",
         SurfaceDutyExtraDetails = "Field ops, Cosmic, Firmament & PvP",
@@ -126,23 +92,8 @@ internal static class EnglishStrings
         SurfacePortraits = "Portraits, plates & GPose",
         SurfaceGoldSaucer = "Gold Saucer & minigames",
         SurfaceOthers = "Others (Remaining sheets)",
-        TabOtherSurfaces = "Other surfaces",
-        OtherSurfacesHint = "These surfaces have no overlay yet. Off leaves them to the game; game pages uses the native page path.",
 
         OpenSetup = "Run setup again",
-        FirstRunTitle = "Sinophone setup",
-        FirstRunIntro = "Choose how Sinophone should show Chinese. You can change every choice later.",
-        FirstRunFontHint = "Native modes draw Chinese with the game font. Install a Chinese font mod first, or choose Overlay.",
-        FirstRunNativeStory = "Native story (recommended)",
-        FirstRunNativeStoryHint = "Use the game's own pages for story dialogue. Sensitive UI, names, items, actions, and map stay on text or overlay.",
-        FirstRunNativeText = "Native text",
-        FirstRunNativeTextHint = "Keep game data original and write Chinese into the game's own windows.",
-        FirstRunOverlay = "Overlay",
-        FirstRunOverlayHint = "Use the plugin's own overlay. Story dialogue outside Talk stays English.",
-        FirstRunApply = "Apply",
-        FirstRunLater = "Later",
-        FirstRunWarning = "Questionable, AutoDuty, or TextAdvance may read translated script pages. A compatibility profile is planned later.",
-        FirstRunRestart = "Restart the game after applying a native page profile.",
 
         SetupSubtitle = "Setup wizard",
         SetupStepLanguage = "Language",
@@ -192,11 +143,9 @@ internal static class EnglishStrings
         SetupSummaryBilingualOn = "Bilingual: 中文 (English)",
         SetupSummaryBilingualOff = "Chinese only",
         SetupSummaryFontExisting = "Using active game font (Chinese glyphs verified)",
-        SetupSummaryFontPackPending = "Built-in font pack ready ({0}; takes effect after restart)",
         SetupSummaryFontOverlay = "Overlay only (game font unchanged)",
         SetupSummaryRestartNote = "Please restart FFXIV after finishing so the selected font pack or full native game pages can load.",
 
-        TabTranslation = "Translation",
         TabAppearance = "Appearance",
         TabGameFont = "Game font",
 
@@ -252,20 +201,12 @@ internal static class EnglishStrings
         TabChatBubbles = "Chat bubbles",
         TabBattleTalk = "Battle talk",
         TabSelection = "Selection",
-        TabNameplates = "Nameplates",
         TabItemName = "Item name",
-        TabNames = "Names",
 
-        TalkEnable = "Enable translation in the Talk dialogue",
         SectionMode = "Mode",
         ModeOverlay = "Overlay",
         ModeNative = "Compatible native (plugin-safe)",
-        TalkNativeWarning =
-            "Native mode writes Chinese into the game's own dialogue box and subtitle band. " +
-            "The game's font has no Chinese glyphs, so install a CJK game font first: a font mod, " +
-            "or an added pack in the settings.",
         OpenFontGuide = "Open the font setup guide",
-        GameFontInGeneral = "The game font setting is on General → Game font.",
         GameFontHint =
             "Native modes draw Chinese with the game's own font, which has no Chinese glyphs. " +
             "Install a font that has them with Penumbra or TexTools, or add a pack below. " +
@@ -293,23 +234,12 @@ internal static class EnglishStrings
             "Window titles, tabs, and some HUD labels may show the missing-glyph mark. " +
             "Download the Sinophone CJK font for full coverage.",
         FontApplyReload = "Apply & reload font",
-        FontReloadNow = "Reload game font",
         FontPendingApplyHint =
             "Font selection changed. Click Apply & reload font to load it now (no restart required).",
-        SectionDisplay = "Display",
         ShowSpeakerName = "Show speaker name",
         ShowSpeakerNameEnglish = "Show English speaker name",
         ShowSpeakerNameHint = "The Chinese name is shown with the English name in parentheses.",
         HideWhenNoTranslation = "Hide when no translation is found",
-        HideWhenNoTranslationHint =
-            "When off, an untranslated line falls back to the English text. " +
-            "The overlay never shows both languages at once.",
-        SectionOtherReaders = "What other readers see",
-        OtherReadersHint =
-            "The screen always shows Chinese. Choose English original so other plugins and the " +
-            "game log still read English, or Chinese translation to share the translated text.",
-        ShareOriginal = "English original",
-        ShareTranslation = "Chinese translation",
         SectionOverlayPosition = "Overlay position",
         LockOverlay = "Lock overlay position",
         Clickthrough = "Click-through",
@@ -317,80 +247,20 @@ internal static class EnglishStrings
         OverlayOffsetX = "Horizontal offset (0 = center)",
         OffsetFromBottom = "Distance from screen bottom",
         AnchorOverlayBottom = "Keep the bottom line fixed when text grows",
-        PreviewOverlay = "Preview overlay",
         ResetTalkLayout = "Reset Talk layout",
-        SectionAppearance = "Appearance",
         UseDefaultAppearance = "Use the default colors and opacity",
-        FollowingDefaults = "Following the defaults on General → Appearance.",
-        ColorSpeakerName = "Speaker name",
-        ColorUntranslatedFallback = "Untranslated fallback",
         BackgroundOpacity = "Background opacity",
 
-        SubtitleEnable = "Enable translation in Talk subtitles",
-        SubtitleHint = "Subtitles use the Talk overlay's appearance.",
         ResetSubtitleLayout = "Reset subtitle layout",
 
-        BubbleEnable = "Translate NPC chat bubbles",
-        BubbleHint = "The Chinese is written into the game's own bubble, above the NPC's head.",
-        BubbleWarning =
-            "Chat bubbles use the game's own font and need a CJK game font (a font mod, or an " +
-            "added pack in the settings). " +
-            "The bubble layout is still being checked in game, so this is off by default.",
-
-        BattleTalkEnable = "Translate battle talk",
-        BattleTalkHint =
-            "Boss shouts, dungeon narration, and duty NPC lines, in the game's own box at the top " +
-            "of the screen. The name follows the speaker name setting on the Talk tab.",
-        BattleTalkWarning =
-            "Battle talk uses the game's own font and needs a CJK game font (a font mod, or an " +
-            "added pack in the settings). A line with no " +
-            "translation stays English, and so does the line already on screen when the switch is " +
-            "turned off. This is off by default.",
-
-        SelectionEnable = "Enable translation in selection dialogs",
-        SelectionWarning =
-            "Selection dialogs are translated in place, with no overlay. " +
-            "This needs a CJK game font (a font mod, or an added pack in the settings), " +
-            "or the Chinese text shows the missing-glyph character.",
-        SelectionHint = "Prompts and option labels are replaced in the game's own dialog.",
-        SelectionAdvanced = "Advanced: choose dialog types",
         SelectionYesNo = "Yes / No prompt",
         SelectionString = "List of text options",
         SelectionIcon = "List of icon options",
         SelectionOk = "Single OK prompt",
         SelectionCutScene = "Cutscene choice",
 
-        NameplateWarning =
-            "The Chinese name is written into the game's own nameplate above every visible NPC " +
-            "and object, such as a summoning bell, company chest, or door. " +
-            "It needs a CJK game font (a font mod, or an added pack in the settings), " +
-            "or the name shows the missing-glyph character. " +
-            "Nameplates must be visible in the game settings.",
-        NameplateEnable = "Show Chinese names on nameplates",
-        NameplateHint =
-            "Every visible nameplate is translated, not only the target. " +
-            "Player names are not translated.",
-        NameplateShowEnglish = "Show the English name too",
-        BilingualHint = "The English name follows the Chinese name in brackets, on the same line.",
-        NamesHint = "Every surface that shows a name. Each row has its own mode and English switch.",
-        NamesNativeWarning =
-            "Native modes write Chinese into the game's own windows. The game's font has no " +
-            "Chinese glyphs, so install a CJK game font first: a font mod, or an added pack in " +
-            "the settings.",
         ShowEnglishColumn = "Show English",
 
-        ItemEnable = "Show the Chinese name of the hovered item",
-        ItemNative = "Native item tooltip",
-        ItemNativeWarning =
-            "Native mode writes the name into the game's own item tooltip. " +
-            "The game's font has no Chinese glyphs, so install a CJK game font first: a font mod, " +
-            "or an added pack in the settings.",
-        ItemNativeFallback = "A tooltip the plugin cannot write falls back to the overlay.",
-        ItemOverlayHint = "The name follows the mouse, above the item tooltip.",
-        SectionLanguage = "Language",
-        ItemChineseOnly = "Chinese only",
-        ItemBoth = "Chinese and English",
-        ItemNativeAppearance = "Native mode draws the name with the game's own colors and size.",
         ColorTranslatedName = "Translated name",
         ColorEnglishName = "English name",
 

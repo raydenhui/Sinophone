@@ -28,24 +28,17 @@ internal sealed class EnCsv
 
     public static EnCsv Load(string path, string field)
     {
-        var rows = Csv.Parse(File.ReadAllText(path));
-        var headerIndex = rows.FindIndex(row => row.Length > 0 && row[0].Trim() == "#");
-        if (headerIndex < 0)
-            throw new InvalidDataException($"{Path.GetFileName(path)} has no '#' header row.");
-
-        var header = rows[headerIndex];
+        var (header, indexedRows) = ParseIndexedRows(File.ReadAllText(path), Path.GetFileName(path));
         var columns = ResolveColumns(header, field);
         if (columns.Length == 0)
+        {
             throw new InvalidDataException(
                 $"{Path.GetFileName(path)} has no column for '{field}'. Header: {string.Join(", ", header.Take(12))}");
+        }
 
-        var slots = new Dictionary<uint, string[]>(rows.Count);
-        for (var i = headerIndex + 1; i < rows.Count; i++)
+        var slots = new Dictionary<uint, string[]>(indexedRows.Count);
+        foreach (var (rowId, row) in indexedRows)
         {
-            var row = rows[i];
-            if (row.Length == 0 || !uint.TryParse(row[0].Trim(), out var rowId))
-                continue;
-
             var texts = new string[columns.Length];
             for (var c = 0; c < columns.Length; c++)
                 texts[c] = columns[c] < row.Length ? row[columns[c]] : string.Empty;
@@ -54,6 +47,28 @@ internal sealed class EnCsv
         }
 
         return new EnCsv(columns, slots);
+    }
+
+    internal static (string[] Header, List<(uint RowId, string[] Row)> Rows) ParseIndexedRows(
+        string content,
+        string sourceName)
+    {
+        var parsed = Csv.Parse(content);
+        var headerIndex = parsed.FindIndex(row => row.Length > 0 && row[0].Trim() == "#");
+        if (headerIndex < 0)
+            throw new InvalidDataException($"{sourceName} has no '#' header row.");
+
+        var indexed = new List<(uint RowId, string[] Row)>(Math.Max(0, parsed.Count - headerIndex - 1));
+        for (var i = headerIndex + 1; i < parsed.Count; i++)
+        {
+            var row = parsed[i];
+            if (row.Length == 0 || !uint.TryParse(row[0].Trim(), out var rowId))
+                continue;
+
+            indexed.Add((rowId, row));
+        }
+
+        return (parsed[headerIndex], indexed);
     }
 
     public bool TryGetSlots(uint rowId, out string[] texts) => _slots.TryGetValue(rowId, out texts!);
@@ -146,24 +161,10 @@ internal sealed class EnCsvSheetDescriptor : ISheetDescriptor, IParameterizedTem
 
         var variants = new IReadOnlyList<string>[slots.Length];
         for (var i = 0; i < slots.Length; i++)
-            variants[i] = SplitConditionals(slots[i]);
+            variants[i] = Dynamic.SplitConditionals(slots[i]);
 
         texts = variants;
         return true;
-    }
-
-    /// <summary>
-    /// One string per conditional branch, so a row with a gender conditional gets a key for each
-    /// wording the game can show. The live extractor does the same from the SeString.
-    /// </summary>
-    private static IReadOnlyList<string> SplitConditionals(string text)
-    {
-        if (!ConditionalText.HasConditional(text))
-            return [text];
-
-        var first = ConditionalText.Resolve(text, _ => true);
-        var second = ConditionalText.Resolve(text, _ => false);
-        return string.Equals(first, second, StringComparison.Ordinal) ? [first] : [first, second];
     }
 }
 
@@ -196,12 +197,7 @@ internal sealed class EnCsvTable
 
     public static EnCsvTable Parse(string content, string sourceName = "<memory>")
     {
-        var parsed = Csv.Parse(content);
-        var headerIndex = parsed.FindIndex(row => row.Length > 0 && row[0].Trim() == "#");
-        if (headerIndex < 0)
-            throw new InvalidDataException($"{sourceName} has no '#' header row.");
-
-        var header = parsed[headerIndex];
+        var (header, indexedRows) = EnCsv.ParseIndexedRows(content, sourceName);
         var columns = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < header.Length; i++)
         {
@@ -210,14 +206,10 @@ internal sealed class EnCsvTable
                 columns[name] = i;
         }
 
-        var rows = new Dictionary<uint, string[]>(parsed.Count);
-        var order = new List<uint>(parsed.Count);
-        for (var i = headerIndex + 1; i < parsed.Count; i++)
+        var rows = new Dictionary<uint, string[]>(indexedRows.Count);
+        var order = new List<uint>(indexedRows.Count);
+        foreach (var (rowId, row) in indexedRows)
         {
-            var row = parsed[i];
-            if (row.Length == 0 || !uint.TryParse(row[0].Trim(), out var rowId))
-                continue;
-
             if (!rows.ContainsKey(rowId))
                 order.Add(rowId);
             rows[rowId] = row;

@@ -142,20 +142,7 @@ public sealed class FontManager : IDisposable
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
             return;
 
-        _handle = _atlas.NewDelegateFontHandle(e => e.OnPreBuild(toolkit =>
-        {
-            var ranges = default(FluentGlyphRangeBuilder)
-                .With(GlyphRanges)
-                .Build();
-
-            var fontConfig = new SafeFontConfig
-            {
-                SizePx = size,
-                GlyphRanges = ranges,
-            };
-
-            toolkit.Font = toolkit.AddFontFromFile(path, fontConfig);
-        }));
+        _handle = CreateFontHandle(path, size);
 
         // Async mode never rebuilds on its own. Starting the build here keeps the
         // glyph rasterization off the draw thread.
@@ -205,22 +192,7 @@ public sealed class FontManager : IDisposable
             return;
 
         _uiPath = path;
-
-        _uiHandle = _atlas.NewDelegateFontHandle(e => e.OnPreBuild(toolkit =>
-        {
-            var ranges = default(FluentGlyphRangeBuilder)
-                .With(GlyphRanges)
-                .Build();
-
-            var fontConfig = new SafeFontConfig
-            {
-                SizePx = UiBuilder.DefaultFontSizePx,
-                GlyphRanges = ranges,
-            };
-
-            toolkit.Font = toolkit.AddFontFromFile(path, fontConfig);
-        }));
-
+        _uiHandle = CreateFontHandle(path, UiBuilder.DefaultFontSizePx);
         _ = BuildAsync(_uiHandle);
     }
 
@@ -246,8 +218,12 @@ public sealed class FontManager : IDisposable
             return;
 
         _cjkUiPath = path;
+        _cjkUiHandle = CreateFontHandle(path, UiBuilder.DefaultFontSizePx);
+        _ = BuildAsync(_cjkUiHandle);
+    }
 
-        _cjkUiHandle = _atlas.NewDelegateFontHandle(e => e.OnPreBuild(toolkit =>
+    private IFontHandle CreateFontHandle(string path, float sizePx)
+        => _atlas.NewDelegateFontHandle(e => e.OnPreBuild(toolkit =>
         {
             var ranges = default(FluentGlyphRangeBuilder)
                 .With(GlyphRanges)
@@ -255,15 +231,12 @@ public sealed class FontManager : IDisposable
 
             var fontConfig = new SafeFontConfig
             {
-                SizePx = UiBuilder.DefaultFontSizePx,
+                SizePx = sizePx,
                 GlyphRanges = ranges,
             };
 
             toolkit.Font = toolkit.AddFontFromFile(path, fontConfig);
         }));
-
-        _ = BuildAsync(_cjkUiHandle);
-    }
 
     private async Task BuildAsync(IFontHandle handle)
     {

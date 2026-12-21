@@ -193,7 +193,7 @@ public static class HarnessAssertions
     }
 
     /// <summary>Strips the line breaks a display adds, so a wrapped line still compares equal.</summary>
-    private static string WithoutBreaks(string text)
+    internal static string WithoutBreaks(string text)
         => text.Contains('\n') || text.Contains('\r')
             ? text.Replace("\r", string.Empty).Replace("\n", string.Empty)
             : text;

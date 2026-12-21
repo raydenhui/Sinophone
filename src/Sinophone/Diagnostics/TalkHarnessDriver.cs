@@ -79,7 +79,6 @@ public sealed class TalkHarnessDriver : IHarnessDriver
 
     public HarnessMeasurement Measure(HarnessCase harnessCase)
     {
-        // The snapshot is a nullable struct, so unwrap it here; a null is a closed window.
         if (_snapshot() is not { } snapshot)
             return new HarnessMeasurement { SkipReason = "The Talk window closed." };
 

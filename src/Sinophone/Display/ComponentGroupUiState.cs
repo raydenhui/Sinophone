@@ -73,15 +73,6 @@ public sealed class ComponentGroupUiState
     }
 
     /// <summary>
-    /// Called when the user edits an individual child inside a group. Keeps the current expansion
-    /// state so child rows never collapse under the cursor.
-    /// </summary>
-    public void OnChildModeChanged(SurfaceGroup group)
-    {
-        // Manual child edits never auto-collapse the parent group.
-    }
-
-    /// <summary>
     /// Reconciles expansion after a preset or category-level bulk change: all-off groups collapse,
     /// mixed groups expand, and uniformly enabled groups keep their current state.
     /// </summary>

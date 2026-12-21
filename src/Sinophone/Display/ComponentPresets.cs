@@ -53,65 +53,32 @@ public static class ComponentPresets
             or TranslationSurface.StatusNames
             or TranslationSurface.Map;
 
+    private static readonly ComponentPreset[] AllPresets =
+    [
+        ComponentPreset.FullChinese,
+        ComponentPreset.PluginSafe,
+        ComponentPreset.StoryOnly,
+        ComponentPreset.OverlayOnly,
+    ];
+
     public static void Apply(Configuration configuration, ComponentPreset preset)
     {
         configuration.Enabled = true;
         configuration.PageAllSheets = false;
         configuration.PageSensitiveSheets = false;
 
-        switch (preset)
+        configuration.NativeUiEnabled = preset != ComponentPreset.OverlayOnly;
+        configuration.StoryPages = preset is ComponentPreset.FullChinese or ComponentPreset.StoryOnly
+            ? StoryPagePolicy.All
+            : StoryPagePolicy.None;
+
+        var disableShowEnglish = preset == ComponentPreset.FullChinese;
+        foreach (var descriptor in SurfaceRegistry.All)
         {
-            case ComponentPreset.FullChinese:
-                configuration.NativeUiEnabled = true;
-                configuration.StoryPages = StoryPagePolicy.All;
-                foreach (var descriptor in SurfaceRegistry.All)
-                {
-                    var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-                    preference.Mode = ExpectedModeFor(ComponentPreset.FullChinese, descriptor);
-                    if (descriptor.SupportsShowEnglish)
-                        preference.ShowEnglish = false;
-                }
-
-                break;
-
-            case ComponentPreset.PluginSafe:
-                configuration.NativeUiEnabled = true;
-                configuration.StoryPages = StoryPagePolicy.None;
-                foreach (var descriptor in SurfaceRegistry.All)
-                {
-                    var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-                    preference.Mode = ExpectedModeFor(ComponentPreset.PluginSafe, descriptor);
-                    if (descriptor.SupportsShowEnglish)
-                        preference.ShowEnglish = DefaultShowEnglishFor(descriptor.Surface);
-                }
-
-                break;
-
-            case ComponentPreset.StoryOnly:
-                configuration.NativeUiEnabled = true;
-                configuration.StoryPages = StoryPagePolicy.All;
-                foreach (var descriptor in SurfaceRegistry.All)
-                {
-                    var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-                    preference.Mode = ExpectedModeFor(ComponentPreset.StoryOnly, descriptor);
-                    if (descriptor.SupportsShowEnglish)
-                        preference.ShowEnglish = DefaultShowEnglishFor(descriptor.Surface);
-                }
-
-                break;
-
-            case ComponentPreset.OverlayOnly:
-                configuration.NativeUiEnabled = false;
-                configuration.StoryPages = StoryPagePolicy.None;
-                foreach (var descriptor in SurfaceRegistry.All)
-                {
-                    var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-                    preference.Mode = ExpectedModeFor(ComponentPreset.OverlayOnly, descriptor);
-                    if (descriptor.SupportsShowEnglish)
-                        preference.ShowEnglish = DefaultShowEnglishFor(descriptor.Surface);
-                }
-
-                break;
+            var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
+            preference.Mode = ExpectedModeFor(preset, descriptor);
+            if (descriptor.SupportsShowEnglish)
+                preference.ShowEnglish = !disableShowEnglish && DefaultShowEnglishFor(descriptor.Surface);
         }
     }
 
@@ -164,27 +131,23 @@ public static class ComponentPresets
         => AvailableModesFor(SurfaceRegistry.ChildrenOf(group));
 
     public static void SetCategoryMode(Configuration configuration, SurfaceCategory category, DisplayMode mode)
-    {
-        if (mode == DisplayMode.NativePage && !configuration.NativeUiEnabled)
-            configuration.NativeUiEnabled = true;
-
-        foreach (var descriptor in SurfaceRegistry.InCategory(category))
-        {
-            var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
-            preference.Mode = SupportsMode(descriptor, mode) ? mode : DisplayMode.Off;
-        }
-    }
+        => SetModeFor(configuration, SurfaceRegistry.InCategory(category), mode);
 
     public static void SetGroupMode(Configuration configuration, SurfaceGroup group, DisplayMode mode)
+        => SetModeFor(configuration, SurfaceRegistry.ChildrenOf(group), mode);
+
+    public static void SetModeFor(
+        Configuration configuration,
+        IReadOnlyList<SurfaceDescriptor> descriptors,
+        DisplayMode mode)
     {
-        var children = SurfaceRegistry.ChildrenOf(group);
-        if (children.Count == 0)
+        if (descriptors.Count == 0)
             return;
 
         if (mode == DisplayMode.NativePage && !configuration.NativeUiEnabled)
             configuration.NativeUiEnabled = true;
 
-        foreach (var descriptor in children)
+        foreach (var descriptor in descriptors)
         {
             var preference = configuration.SurfaceSettingsFor(descriptor.Surface);
             preference.Mode = SupportsMode(descriptor, mode) ? mode : DisplayMode.Off;
@@ -223,21 +186,7 @@ public static class ComponentPresets
         Configuration configuration,
         SurfaceCategory category,
         Func<TranslationSurface, DisplayMode> resolveMode)
-    {
-        DisplayMode? shared = null;
-        foreach (var descriptor in SurfaceRegistry.InCategory(category))
-        {
-            var mode = IsSupersededInUi(configuration, descriptor.Surface, resolveMode)
-                ? DisplayMode.NativePage
-                : resolveMode(descriptor.Surface);
-            if (shared is null)
-                shared = mode;
-            else if (shared != mode)
-                return null;
-        }
-
-        return shared;
-    }
+        => GetSharedMode(configuration, SurfaceRegistry.InCategory(category), resolveMode);
 
     /// <summary>
     /// Returns the shared <see cref="DisplayMode"/> across all children of <paramref name="group"/>,
@@ -247,9 +196,15 @@ public static class ComponentPresets
         Configuration configuration,
         SurfaceGroup group,
         Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+        => GetSharedMode(configuration, SurfaceRegistry.ChildrenOf(group), effectiveMode);
+
+    public static DisplayMode? GetSharedMode(
+        Configuration configuration,
+        IReadOnlyList<SurfaceDescriptor> descriptors,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
     {
         DisplayMode? shared = null;
-        foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
+        foreach (var descriptor in descriptors)
         {
             var mode = IsSupersededInUi(configuration, descriptor.Surface, effectiveMode)
                 ? DisplayMode.NativePage
@@ -282,10 +237,16 @@ public static class ComponentPresets
         Configuration configuration,
         SurfaceGroup group,
         Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+        => AnyCanShowEnglish(configuration, SurfaceRegistry.ChildrenOf(group), effectiveMode);
+
+    public static bool AnyCanShowEnglish(
+        Configuration configuration,
+        IReadOnlyList<SurfaceDescriptor> descriptors,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
     {
-        foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
+        foreach (var descriptor in descriptors)
         {
-            if (CanShowEnglishWithMode(configuration, descriptor, effectiveMode))
+            if (CanShowEnglishCore(configuration, descriptor, effectiveMode))
                 return true;
         }
 
@@ -300,11 +261,17 @@ public static class ComponentPresets
         Configuration configuration,
         SurfaceGroup group,
         Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+        => GetShowEnglish(configuration, SurfaceRegistry.ChildrenOf(group), effectiveMode);
+
+    public static bool GetShowEnglish(
+        Configuration configuration,
+        IReadOnlyList<SurfaceDescriptor> descriptors,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
     {
         var anyApplicable = false;
-        foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
+        foreach (var descriptor in descriptors)
         {
-            if (!CanShowEnglishWithMode(configuration, descriptor, effectiveMode))
+            if (!CanShowEnglishCore(configuration, descriptor, effectiveMode))
                 continue;
 
             anyApplicable = true;
@@ -321,10 +288,17 @@ public static class ComponentPresets
         SurfaceGroup group,
         bool showEnglish,
         Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+        => SetShowEnglish(configuration, SurfaceRegistry.ChildrenOf(group), showEnglish, effectiveMode);
+
+    public static void SetShowEnglish(
+        Configuration configuration,
+        IReadOnlyList<SurfaceDescriptor> descriptors,
+        bool showEnglish,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
     {
-        foreach (var descriptor in SurfaceRegistry.ChildrenOf(group))
+        foreach (var descriptor in descriptors)
         {
-            if (CanShowEnglishWithMode(configuration, descriptor, effectiveMode))
+            if (CanShowEnglishCore(configuration, descriptor, effectiveMode))
                 configuration.SurfaceSettingsFor(descriptor.Surface).ShowEnglish = showEnglish;
         }
     }
@@ -336,40 +310,13 @@ public static class ComponentPresets
     /// override is active.
     /// </summary>
     public static bool CanShowEnglish(Configuration configuration, TranslationSurface surface)
-    {
-        var descriptor = SurfaceRegistry.For(surface);
-        if (!descriptor.SupportsShowEnglish || !configuration.Enabled || configuration.PageAllSheets)
-            return false;
+        => CanShowEnglishCore(configuration, SurfaceRegistry.For(surface), effectiveMode: null);
 
-        if (IsSupersededInUi(configuration, surface))
-            return false;
-
-        if (surface == TranslationSurface.Talk && !configuration.ShowSpeakerName)
-            return false;
-
-        var mode = configuration.SurfaceSettingsFor(surface).Mode;
-        if (mode == DisplayMode.Off)
-            return false;
-
-        if (mode == DisplayMode.NativePage && !configuration.NativeUiEnabled)
-            return descriptor.SupportsInGameText || descriptor.SupportsOverlay;
-
-        if (mode == DisplayMode.Auto)
-            return (descriptor.SupportsPage && configuration.NativeUiEnabled)
-                   || descriptor.SupportsInGameText
-                   || descriptor.SupportsOverlay;
-
-        return true;
-    }
-
-    private static bool CanShowEnglishWithMode(
+    private static bool CanShowEnglishCore(
         Configuration configuration,
         SurfaceDescriptor descriptor,
         Func<TranslationSurface, DisplayMode>? effectiveMode)
     {
-        if (effectiveMode is null)
-            return CanShowEnglish(configuration, descriptor.Surface);
-
         if (!descriptor.SupportsShowEnglish || !configuration.Enabled || configuration.PageAllSheets)
             return false;
 
@@ -379,7 +326,9 @@ public static class ComponentPresets
         if (descriptor.Surface == TranslationSurface.Talk && !configuration.ShowSpeakerName)
             return false;
 
-        var mode = effectiveMode(descriptor.Surface);
+        var mode = effectiveMode is not null
+            ? effectiveMode(descriptor.Surface)
+            : configuration.SurfaceSettingsFor(descriptor.Surface).Mode;
         if (mode == DisplayMode.Off)
             return false;
 
@@ -403,7 +352,7 @@ public static class ComponentPresets
         if (!configuration.Enabled || configuration.PageAllSheets)
             return null;
 
-        foreach (var preset in Enum.GetValues<ComponentPreset>())
+        foreach (var preset in AllPresets)
         {
             if (MatchesPreset(configuration, preset))
                 return preset;

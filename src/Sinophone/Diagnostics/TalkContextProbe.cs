@@ -290,14 +290,11 @@ public sealed class TalkContextProbe : IDisposable
     {
         foreach (var handler in snapshot.Handlers)
         {
-            if (handler.EventId != yield.EventId || handler.LuaTexts is null)
+            if (handler.EventId != yield.EventId)
                 continue;
 
-            foreach (var line in handler.LuaTexts)
-            {
-                if (line.RowId == yield.YieldId)
-                    return line;
-            }
+            if (YieldIdentity.Find(yield, handler.LuaTexts) is { } match)
+                return match;
         }
 
         return null;
@@ -391,56 +388,73 @@ public sealed class TalkContextProbe : IDisposable
                 return;
         }
 
-        var builder = new StringBuilder();
+        var formatted = FormatAtkValues(
+            values,
+            count,
+            static text => Shorten(text),
+            text => _lastDisplayedLine = text);
 
+        _log.Info("Talk probe AtkValues: {Values}", formatted);
+    }
+
+    internal static unsafe string FormatAtkValues(
+        AtkValue* values,
+        uint count,
+        Func<string?, string> formatString,
+        Action<string?>? onFirstString = null)
+    {
+        if (values is null || count == 0)
+            return string.Empty;
+
+        var builder = new StringBuilder();
         for (uint i = 0; i < count; i++)
         {
             ref var value = ref values[i];
-
             if (i > 0)
                 builder.Append(", ");
 
+            builder.Append(i).Append(':');
             switch (value.Type)
             {
                 case AtkValueType.Int:
-                    builder.Append(i).Append(':').Append(value.Int);
+                    builder.Append(value.Int);
                     break;
                 case AtkValueType.UInt:
-                    builder.Append(i).Append(':').Append(value.UInt);
+                    builder.Append(value.UInt);
                     break;
                 case AtkValueType.Bool:
-                    builder.Append(i).Append(':').Append(value.Bool);
+                    builder.Append(value.Bool);
                     break;
                 case AtkValueType.Float:
-                    builder.Append(i).Append(':').Append(value.Float);
+                    builder.Append(value.Float);
                     break;
                 case AtkValueType.Int64:
-                    builder.Append(i).Append(':').Append(value.Int64);
+                    builder.Append(value.Int64);
                     break;
                 case AtkValueType.UInt64:
-                    builder.Append(i).Append(':').Append(value.UInt64);
+                    builder.Append(value.UInt64);
                     break;
                 case AtkValueType.String:
                 case AtkValueType.ManagedString:
                 {
                     var text = ReadAtkValueString(ref value);
                     if (i == 0)
-                        _lastDisplayedLine = text;
+                        onFirstString?.Invoke(text);
 
-                    builder.Append(i).Append(':').Append(Shorten(text));
+                    builder.Append(formatString(text));
                     break;
                 }
                 default:
-                    builder.Append(i).Append(':').Append(value.Type);
+                    builder.Append(value.Type);
                     break;
             }
         }
 
-        _log.Info("Talk probe AtkValues: {Values}", builder.ToString());
+        return builder.ToString();
     }
 
     /// <summary>The text of a string AtkValue, read whole so an italic macro does not cut it.</summary>
-    private static unsafe string? ReadAtkValueString(ref AtkValue value)
+    internal static unsafe string? ReadAtkValueString(ref AtkValue value)
     {
         if (!value.String.HasValue)
             return null;

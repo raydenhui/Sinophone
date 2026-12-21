@@ -8,6 +8,8 @@ internal static class Report
 {
     private const int DifferenceLimit = 200;
 
+    internal static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+
     public static void Write(
         string outputDirectory,
         string variant,
@@ -157,7 +159,7 @@ internal static class Report
                     })
                     .ToArray(),
             },
-            new JsonSerializerOptions { WriteIndented = true });
+            IndentedJson);
 
         File.WriteAllText(Path.Combine(outputDirectory, "coverage.json"), json);
     }
@@ -486,7 +488,7 @@ internal static class Report
                 GeneratedAt = DateTimeOffset.Now,
                 Gaps = gaps,
             },
-            new JsonSerializerOptions { WriteIndented = true });
+            IndentedJson);
 
         File.WriteAllText(Path.Combine(outputDirectory, "gaps.json"), json);
     }
@@ -533,7 +535,7 @@ internal static class Report
                         entry.Value.ExactByIdTotal,
                     }),
             },
-            new JsonSerializerOptions { WriteIndented = true });
+            IndentedJson);
 
         File.WriteAllText(path, json);
     }
@@ -623,7 +625,7 @@ internal static class Report
         foreach (var surfaceAudit in staticAudit.Surfaces)
         {
             var surface = surfaceAudit.Surface;
-            var modes = BuildModesLabel(surfaceAudit);
+            var modes = BuildModeTag(surfaceAudit.SupportsPage, surfaceAudit.SupportsInGameText, surfaceAudit.SupportsOverlay);
 
             var pageTally = nativePage?.BySurface.GetValueOrDefault(surface);
             var pageSheets = pageTally is null
@@ -745,7 +747,7 @@ internal static class Report
                         entry.Value.ExactByIdTotal,
                     }),
             },
-            new JsonSerializerOptions { WriteIndented = true });
+            IndentedJson);
 
         File.WriteAllText(Path.Combine(outputDirectory, "coverage.json"), json);
     }
@@ -810,7 +812,7 @@ internal static class Report
                         entry.Value.ExactByIdTotal,
                     }),
             },
-            new JsonSerializerOptions { WriteIndented = true });
+            IndentedJson);
 
         File.WriteAllText(path, json);
     }
@@ -893,12 +895,12 @@ internal static class Report
         return failures == 0 ? 0 : 1;
     }
 
-    private static string BuildModesLabel(StaticSurfaceAudit audit)
+    internal static string BuildModeTag(bool page, bool inGame, bool overlay)
     {
         var parts = new List<string>(3);
-        if (audit.SupportsPage) parts.Add("P");
-        if (audit.SupportsInGameText) parts.Add("T");
-        if (audit.SupportsOverlay) parts.Add("O");
+        if (page) parts.Add("P");
+        if (inGame) parts.Add("T");
+        if (overlay) parts.Add("O");
         return parts.Count == 0 ? "Off" : string.Join('/', parts);
     }
 

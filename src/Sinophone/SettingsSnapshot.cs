@@ -72,138 +72,72 @@ internal readonly record struct SettingsSnapshot(
     internal DisplayMode ModeOf(TranslationSurface surface)
         => Surface(surface).Mode;
 
-    internal bool ShowEnglishOf(TranslationSurface surface)
-        => Surface(surface).ShowEnglish;
-
     /// <summary>What changed between <paramref name="previous"/> and this snapshot.</summary>
     public SettingsChanges Diff(SettingsSnapshot previous)
     {
         var storeReload = Variant != previous.Variant
                           || Conversion != previous.Conversion
                           || UseFallbackVariant != previous.UseFallbackVariant;
+        var baseRefresh = storeReload || Enabled != previous.Enabled;
 
         var fontRebuild = storeReload
                           || Math.Abs(FontSize - previous.FontSize) > 0.01f
                           || PathChanged(CustomFontPath, previous.CustomFontPath);
 
-        var nameplates = Surface(TranslationSurface.Nameplates);
-        var previousNameplates = previous.Surface(TranslationSurface.Nameplates);
-        var interactables = Surface(TranslationSurface.Interactables);
-        var previousInteractables = previous.Surface(TranslationSurface.Interactables);
-        var minionsAndPets = Surface(TranslationSurface.MinionsAndPets);
-        var previousMinionsAndPets = previous.Surface(TranslationSurface.MinionsAndPets);
-        var targetNameEnglishChanged = nameplates.ShowEnglish != previousNameplates.ShowEnglish
-                                       || interactables.ShowEnglish != previousInteractables.ShowEnglish;
-        var targetRefresh = storeReload
-                            || Enabled != previous.Enabled
-                            || nameplates.Mode != previousNameplates.Mode
-                            || interactables.Mode != previousInteractables.Mode
-                            || minionsAndPets.Mode != previousMinionsAndPets.Mode
-                            || targetNameEnglishChanged;
+        var targetNameEnglishChanged = ShowEnglishChanged(previous, TranslationSurface.Nameplates)
+                                       || ShowEnglishChanged(previous, TranslationSurface.Interactables);
+        var targetRefresh = baseRefresh
+                            || targetNameEnglishChanged
+                            || ModeChanged(previous, TranslationSurface.Nameplates)
+                            || ModeChanged(previous, TranslationSurface.Interactables)
+                            || ModeChanged(previous, TranslationSurface.MinionsAndPets);
 
-        var items = Surface(TranslationSurface.Items);
-        var previousItems = previous.Surface(TranslationSurface.Items);
-        var otherItems = Surface(TranslationSurface.OtherItemNames);
-        var previousOtherItems = previous.Surface(TranslationSurface.OtherItemNames);
-        var itemDescriptions = Surface(TranslationSurface.ItemDescriptions);
-        var previousItemDescriptions = previous.Surface(TranslationSurface.ItemDescriptions);
-        var itemRefresh = storeReload
-                          || Enabled != previous.Enabled
-                          || items.Mode != previousItems.Mode
-                          || items.ShowEnglish != previousItems.ShowEnglish
-                          || otherItems.Mode != previousOtherItems.Mode
-                          || itemDescriptions.Mode != previousItemDescriptions.Mode;
+        var itemSurfaceChanged = SurfaceChanged(previous, TranslationSurface.Items)
+                                 || ModeChanged(previous, TranslationSurface.OtherItemNames);
+        var itemRefresh = baseRefresh
+                          || itemSurfaceChanged
+                          || ModeChanged(previous, TranslationSurface.ItemDescriptions);
 
-        var shops = Surface(TranslationSurface.Shops);
-        var previousShops = previous.Surface(TranslationSurface.Shops);
-        var shopRefresh = storeReload
-                          || Enabled != previous.Enabled
-                          || shops.Mode != previousShops.Mode
-                          || items.Mode != previousItems.Mode
-                          || items.ShowEnglish != previousItems.ShowEnglish
-                          || otherItems.Mode != previousOtherItems.Mode;
+        var shopRefresh = baseRefresh
+                          || itemSurfaceChanged
+                          || ModeChanged(previous, TranslationSurface.Shops);
 
-        var collectibleNames = Surface(TranslationSurface.CollectibleNames);
-        var previousCollectibleNames = previous.Surface(TranslationSurface.CollectibleNames);
+        var collectibleChanged = ModeChanged(previous, TranslationSurface.MinionsAndPets)
+                                 || ModeChanged(previous, TranslationSurface.CollectibleNames);
 
-        var actions = Surface(TranslationSurface.Actions);
-        var previousActions = previous.Surface(TranslationSurface.Actions);
-        var actionDescriptions = Surface(TranslationSurface.ActionDescriptions);
-        var previousActionDescriptions = previous.Surface(TranslationSurface.ActionDescriptions);
-        var statusNames = Surface(TranslationSurface.StatusNames);
-        var previousStatusNames = previous.Surface(TranslationSurface.StatusNames);
-        var statusDescriptions = Surface(TranslationSurface.StatusDescriptions);
-        var previousStatusDescriptions = previous.Surface(TranslationSurface.StatusDescriptions);
-        var actionsRefresh = storeReload
-                             || Enabled != previous.Enabled
-                             || actions.Mode != previousActions.Mode
-                             || actionDescriptions.Mode != previousActionDescriptions.Mode
-                             || actions.ShowEnglish != previousActions.ShowEnglish
-                             || statusNames.Mode != previousStatusNames.Mode
-                             || statusDescriptions.Mode != previousStatusDescriptions.Mode
-                             || statusNames.ShowEnglish != previousStatusNames.ShowEnglish
-                             || minionsAndPets.Mode != previousMinionsAndPets.Mode
-                             || collectibleNames.Mode != previousCollectibleNames.Mode;
+        var actionsRefresh = baseRefresh
+                             || collectibleChanged
+                             || SurfaceChanged(previous, TranslationSurface.Actions)
+                             || ModeChanged(previous, TranslationSurface.ActionDescriptions)
+                             || SurfaceChanged(previous, TranslationSurface.StatusNames)
+                             || ModeChanged(previous, TranslationSurface.StatusDescriptions);
 
-        var map = Surface(TranslationSurface.Map);
-        var previousMap = previous.Surface(TranslationSurface.Map);
-        var mapRefresh = storeReload
-                         || Enabled != previous.Enabled
-                         || map.Mode != previousMap.Mode
-                         || map.ShowEnglish != previousMap.ShowEnglish;
+        var mapRefresh = baseRefresh || SurfaceChanged(previous, TranslationSurface.Map);
 
-        var quests = Surface(TranslationSurface.Quests);
-        var previousQuests = previous.Surface(TranslationSurface.Quests);
-        var questDetails = Surface(TranslationSurface.QuestDetails);
-        var previousQuestDetails = previous.Surface(TranslationSurface.QuestDetails);
-        var questRefresh = storeReload
-                           || Enabled != previous.Enabled
-                           || quests.Mode != previousQuests.Mode
-                           || quests.ShowEnglish != previousQuests.ShowEnglish
-                           || questDetails.Mode != previousQuestDetails.Mode;
+        var questRefresh = baseRefresh
+                           || SurfaceChanged(previous, TranslationSurface.Quests)
+                           || ModeChanged(previous, TranslationSurface.QuestDetails);
 
-        var duties = Surface(TranslationSurface.Duties);
-        var previousDuties = previous.Surface(TranslationSurface.Duties);
-        var dutyDescriptions = Surface(TranslationSurface.DutyDescriptions);
-        var previousDutyDescriptions = previous.Surface(TranslationSurface.DutyDescriptions);
-        var dutyRefresh = storeReload
-                          || Enabled != previous.Enabled
-                          || duties.Mode != previousDuties.Mode
-                          || duties.ShowEnglish != previousDuties.ShowEnglish
-                          || dutyDescriptions.Mode != previousDutyDescriptions.Mode;
+        var dutyRefresh = baseRefresh
+                          || SurfaceChanged(previous, TranslationSurface.Duties)
+                          || ModeChanged(previous, TranslationSurface.DutyDescriptions);
 
-        var collectibleRefresh = storeReload
-                                 || Enabled != previous.Enabled
-                                 || minionsAndPets.Mode != previousMinionsAndPets.Mode
-                                 || collectibleNames.Mode != previousCollectibleNames.Mode;
+        var collectibleRefresh = baseRefresh || collectibleChanged;
 
-        var menus = Surface(TranslationSurface.Menus);
-        var previousMenus = previous.Surface(TranslationSurface.Menus);
-        var otherMenus = Surface(TranslationSurface.OtherMenus);
-        var previousOtherMenus = previous.Surface(TranslationSurface.OtherMenus);
-        var menuRefresh = storeReload
-                          || Enabled != previous.Enabled
-                          || menus.Mode != previousMenus.Mode
-                          || otherMenus.Mode != previousOtherMenus.Mode
-                          || collectibleNames.Mode != previousCollectibleNames.Mode;
+        var menuRefresh = baseRefresh
+                          || ModeChanged(previous, TranslationSurface.Menus)
+                          || ModeChanged(previous, TranslationSurface.OtherMenus)
+                          || ModeChanged(previous, TranslationSurface.CollectibleNames);
 
-        var chatLog = Surface(TranslationSurface.ChatLog);
-        var previousChatLog = previous.Surface(TranslationSurface.ChatLog);
-        var combatChatLog = Surface(TranslationSurface.CombatAndLinkedChatLog);
-        var previousCombatChatLog = previous.Surface(TranslationSurface.CombatAndLinkedChatLog);
-        var chatLogRefresh = storeReload
-                             || Enabled != previous.Enabled
-                             || chatLog.Mode != previousChatLog.Mode
-                             || combatChatLog.Mode != previousCombatChatLog.Mode;
+        var chatLogRefresh = baseRefresh
+                             || ModeChanged(previous, TranslationSurface.ChatLog)
+                             || ModeChanged(previous, TranslationSurface.CombatAndLinkedChatLog);
 
         var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
                                   || StoryPages != previous.StoryPages
                                   || PageSensitiveSheets != previous.PageSensitiveSheets
                                   || PageAllSheets != previous.PageAllSheets
-                                  || ((NativeUiEnabled || PageAllSheets)
-                                      && (UseFallbackVariant != previous.UseFallbackVariant
-                                          || Variant != previous.Variant
-                                          || Conversion != previous.Conversion))
+                                  || ((NativeUiEnabled || PageAllSheets) && storeReload)
                                   || AnySurfacePageSettingChanged(previous);
 
         return new SettingsChanges(
@@ -222,14 +156,23 @@ internal readonly record struct SettingsSnapshot(
             CollectibleRefresh: collectibleRefresh,
             MenuRefresh: menuRefresh,
             ChatLogRefresh: chatLogRefresh,
-            NativeTextModeChanged: ModeOf(TranslationSurface.Talk) != previous.ModeOf(TranslationSurface.Talk)
-                                   || ModeOf(TranslationSurface.Subtitle) != previous.ModeOf(TranslationSurface.Subtitle),
-            ChatBubbleSettingsChanged: ModeOf(TranslationSurface.ChatBubbles) != previous.ModeOf(TranslationSurface.ChatBubbles),
+            NativeTextModeChanged: ModeChanged(previous, TranslationSurface.Talk)
+                                   || ModeChanged(previous, TranslationSurface.Subtitle),
+            ChatBubbleSettingsChanged: ModeChanged(previous, TranslationSurface.ChatBubbles),
             SelectionSettingsChanged: SelectionSettingsChanged(previous),
             PluginDisabled: previous.Enabled && !Enabled,
             PluginPowerChanged: Enabled != previous.Enabled,
             FontPackChanged: PathChanged(ActiveFontPack, previous.ActiveFontPack));
     }
+
+    private bool ModeChanged(SettingsSnapshot previous, TranslationSurface surface)
+        => Surface(surface).Mode != previous.Surface(surface).Mode;
+
+    private bool ShowEnglishChanged(SettingsSnapshot previous, TranslationSurface surface)
+        => Surface(surface).ShowEnglish != previous.Surface(surface).ShowEnglish;
+
+    private bool SurfaceChanged(SettingsSnapshot previous, TranslationSurface surface)
+        => Surface(surface) != previous.Surface(surface);
 
     private bool AnySurfacePageSettingChanged(SettingsSnapshot previous)
     {

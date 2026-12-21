@@ -131,7 +131,9 @@ public static unsafe class ChatBubbleHarness
                     continue;
 
                 // The game can wrap the bubble text with hard breaks after layout.
-                if (!string.Equals(WithoutBreaks(node->NodeText.ToString()), WithoutBreaks(text),
+                if (!string.Equals(
+                        HarnessAssertions.WithoutBreaks(node->NodeText.ToString()),
+                        HarnessAssertions.WithoutBreaks(text),
                         StringComparison.Ordinal))
                 {
                     continue;
@@ -147,11 +149,6 @@ public static unsafe class ChatBubbleHarness
 
         return -1;
     }
-
-    private static string WithoutBreaks(string text)
-        => text.Contains('\n') || text.Contains('\r')
-            ? text.Replace("\r", string.Empty).Replace("\n", string.Empty)
-            : text;
 
     /// <summary>
     /// The objects in the zone a bubble can be shown above, nearest first. The player is

@@ -129,7 +129,6 @@ internal sealed class NativePageEvaluator
             bySurface[descriptor.Surface] = tally;
         }
 
-        // Also validate RawExdTranslationLoader.SheetSpecs slot indices against live EXH schemas.
         ValidateRawSheetSpecsAgainstSchemas(allWarnings);
 
         return new NativePageEvaluationResult(bySurface, allWarnings);
@@ -172,7 +171,79 @@ internal sealed class NativePageEvaluator
         if (totalSlots == 0)
             return;
 
-        // Check out-of-bounds slots on explicit SlotGroups and BilingualStringSlots.
+        ValidateRuleSlots(componentName, rule, schema, totalSlots, tally, allWarnings);
+
+        var effectiveAllowed = NativeProtection.Default.AllowedStringSlotsFor(
+            rule.Sheet,
+            schema,
+            rule.AllowedSlotSet());
+
+        var writableSlots = effectiveAllowed is null
+            ? Enumerable.Range(0, totalSlots).ToArray()
+            : effectiveAllowed.Where(slot => slot >= 0 && slot < totalSlots).OrderBy(static s => s).ToArray();
+
+        if (writableSlots.Length == 0)
+        {
+            AddWarning(
+                tally,
+                allWarnings,
+                new SchemaWarning(
+                    componentName,
+                    rule.Sheet,
+                    "ZeroWritableSlots",
+                    "All string slots are blocked or protected by NativeProtection.Default."));
+            return;
+        }
+
+        var bilingualSet = rule.Bilingual ? rule.BilingualSlotSet() : null;
+        var effectiveBilingualSlots = bilingualSet is null
+            ? 0
+            : writableSlots.Count(slot => bilingualSet.Contains(slot));
+
+        var primaryRows = _primary.ReadSheetStrings(rule.Sheet);
+        if (primaryRows is null || primaryRows.Count == 0)
+            return;
+
+        var fallbackRows = _fallback?.ReadSheetStrings(rule.Sheet);
+        var sheetTally = new NativePageSheetTally
+        {
+            WritableSlots = writableSlots.Length,
+            ProtectedSlots = totalSlots - writableSlots.Length,
+            BilingualSlots = effectiveBilingualSlots,
+            TotalRows = primaryRows.Count,
+        };
+
+        var decodedRows = TallySheetRows(
+            primaryRows,
+            fallbackRows,
+            totalSlots,
+            writableSlots,
+            bilingualSet,
+            sheetTally,
+            tally);
+
+        if (totalSlots >= 2)
+        {
+            foreach (var warning in CheckSlotCjkInversion(componentName, rule.Sheet, writableSlots, decodedRows))
+                AddWarning(tally, allWarnings, warning);
+        }
+
+        tally.TotalRows += sheetTally.TotalRows;
+        tally.TotalCells += sheetTally.TotalCells;
+        tally.TranslatedCells += sheetTally.TranslatedCells;
+        tally.FallbackFilledCells += sheetTally.FallbackFilledCells;
+        tally.NoChineseCells += sheetTally.NoChineseCells;
+        tally.BySheet[rule.Sheet] = sheetTally;
+    }
+
+    private static void ValidateRuleSlots(
+        string componentName,
+        NativeSheetRule rule,
+        ExhSchema schema,
+        int totalSlots,
+        NativePageComponentTally tally,
+        List<SchemaWarning> allWarnings)
+    {
         if (rule.AllowedStringSlots is { Length: > 0 } allowedRequested)
         {
             foreach (var slot in allowedRequested)
@@ -219,48 +290,17 @@ internal sealed class NativePageEvaluator
                 }
             }
         }
+    }
 
-        var effectiveAllowed = NativeProtection.Default.AllowedStringSlotsFor(
-            rule.Sheet,
-            schema,
-            rule.AllowedSlotSet());
-
-        var writableSlots = effectiveAllowed is null
-            ? Enumerable.Range(0, totalSlots).ToArray()
-            : effectiveAllowed.Where(slot => slot >= 0 && slot < totalSlots).OrderBy(static s => s).ToArray();
-
-        if (writableSlots.Length == 0)
-        {
-            AddWarning(
-                tally,
-                allWarnings,
-                new SchemaWarning(
-                    componentName,
-                    rule.Sheet,
-                    "ZeroWritableSlots",
-                    "All string slots are blocked or protected by NativeProtection.Default."));
-            return;
-        }
-
-        var bilingualSet = rule.Bilingual ? rule.BilingualSlotSet() : null;
-        var effectiveBilingualSlots = bilingualSet is null
-            ? 0
-            : writableSlots.Count(slot => bilingualSet.Contains(slot));
-
-        var primaryRows = _primary.ReadSheetStrings(rule.Sheet);
-        if (primaryRows is null || primaryRows.Count == 0)
-            return;
-
-        var fallbackRows = _fallback?.ReadSheetStrings(rule.Sheet);
-
-        var sheetTally = new NativePageSheetTally
-        {
-            WritableSlots = writableSlots.Length,
-            ProtectedSlots = totalSlots - writableSlots.Length,
-            BilingualSlots = effectiveBilingualSlots,
-            TotalRows = primaryRows.Count,
-        };
-
+    private static List<string[]> TallySheetRows(
+        Dictionary<uint, byte[][]> primaryRows,
+        Dictionary<uint, byte[][]>? fallbackRows,
+        int totalSlots,
+        int[] writableSlots,
+        IReadOnlySet<int>? bilingualSet,
+        NativePageSheetTally sheetTally,
+        NativePageComponentTally tally)
+    {
         var decodedRows = new List<string[]>(primaryRows.Count);
 
         foreach (var (rowId, rawCells) in primaryRows)
@@ -280,9 +320,7 @@ internal sealed class NativePageEvaluator
 
                 var text = decoded[slot];
                 var hasPrimaryText = !string.IsNullOrWhiteSpace(text);
-                var hasPrimaryHan = ContainsHan(text);
-
-                if (hasPrimaryHan)
+                if (ContainsHan(text))
                 {
                     sheetTally.TotalCells++;
                     sheetTally.TranslatedCells++;
@@ -291,7 +329,6 @@ internal sealed class NativePageEvaluator
                     continue;
                 }
 
-                // Check fallback archive when primary cell is empty or lacks Han characters.
                 var fbText = fbCells is not null && slot < fbCells.Length ? DecodePlainText(fbCells[slot]) : string.Empty;
                 if (ContainsHan(fbText))
                 {
@@ -311,20 +348,7 @@ internal sealed class NativePageEvaluator
             }
         }
 
-        // Run CJK-vs-ASCII slot sanity check on sheets with multiple string columns.
-        if (totalSlots >= 2)
-        {
-            var slotWarnings = CheckSlotCjkInversion(componentName, rule.Sheet, writableSlots, decodedRows);
-            foreach (var warning in slotWarnings)
-                AddWarning(tally, allWarnings, warning);
-        }
-
-        tally.TotalRows += sheetTally.TotalRows;
-        tally.TotalCells += sheetTally.TotalCells;
-        tally.TranslatedCells += sheetTally.TranslatedCells;
-        tally.FallbackFilledCells += sheetTally.FallbackFilledCells;
-        tally.NoChineseCells += sheetTally.NoChineseCells;
-        tally.BySheet[rule.Sheet] = sheetTally;
+        return decodedRows;
     }
 
     private void ValidateRawSheetSpecsAgainstSchemas(List<SchemaWarning> allWarnings)
@@ -391,7 +415,6 @@ internal sealed class NativePageEvaluator
             }
         }
 
-        // Find the best neighboring localized slot.
         var bestCjkSlot = -1;
         var bestCjkRatio = 0.0;
         for (var s = 0; s < slotCount; s++)
@@ -474,7 +497,6 @@ internal sealed class NativePageEvaluator
         if (rawBytes.Length == 0)
             return string.Empty;
 
-        // Strip SeString payloads (0x02 .. 0x03) and decode printable UTF-8 spans.
         var buffer = new List<byte>(rawBytes.Length);
         for (var i = 0; i < rawBytes.Length; i++)
         {

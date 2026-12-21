@@ -89,7 +89,59 @@ internal static class StaticAuditor
         var rulesByComponent = BuildRulesByComponent();
         var scriptRootsByComponent = BuildScriptRootsByComponent();
 
-        // 1. Registry / Enum / Catalog bijection checks.
+        ValidateRegistryBijection(allSurfaceEnums, errors);
+
+        var mappedComponents = new HashSet<NativeComponent>();
+        var presetFullChinese = BuildPresetConfig(ComponentPreset.FullChinese);
+        var presetPluginSafe = BuildPresetConfig(ComponentPreset.PluginSafe);
+        var presetStoryOnly = BuildPresetConfig(ComponentPreset.StoryOnly);
+        var presetOverlayOnly = BuildPresetConfig(ComponentPreset.OverlayOnly);
+
+        ValidatePolicyRules(errors);
+
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            var audit = AuditSurface(
+                descriptor,
+                mappedComponents,
+                rulesByComponent,
+                scriptRootsByComponent,
+                presetFullChinese,
+                presetPluginSafe,
+                presetStoryOnly,
+                presetOverlayOnly,
+                errors,
+                warnings);
+            if (audit is not null)
+                surfaces.Add(audit);
+        }
+
+        foreach (var comp in allPageComponents)
+        {
+            if (!mappedComponents.Contains(comp))
+                errors.Add($"NativeComponent.{comp} is not referenced by any SupportsPage surface in SurfaceRegistry.");
+        }
+
+        ValidatePresetRoundTrip(ComponentPreset.FullChinese, presetFullChinese, errors);
+        ValidatePresetRoundTrip(ComponentPreset.PluginSafe, presetPluginSafe, errors);
+        ValidatePresetRoundTrip(ComponentPreset.StoryOnly, presetStoryOnly, errors);
+        ValidatePresetRoundTrip(ComponentPreset.OverlayOnly, presetOverlayOnly, errors);
+        ValidateRuntimeConstantsAgainstCatalog(errors);
+        ValidateRawSheetSpecs(errors);
+
+        return new StaticAuditReport(
+            Surfaces: surfaces,
+            Errors: errors,
+            Warnings: warnings,
+            TotalPageComponents: allPageComponents.Length,
+            TotalInGameTextSurfaces: surfaces.Count(static s => s.SupportsInGameText),
+            TotalOverlaySurfaces: surfaces.Count(static s => s.SupportsOverlay),
+            TotalSupersededSurfaces: surfaces.Count(static s => s.SupersededByPageSurface is not null),
+            TotalStaticSheetRules: NativeUiPolicy.Rules.Count);
+    }
+
+    private static void ValidateRegistryBijection(TranslationSurface[] allSurfaceEnums, List<string> errors)
+    {
         if (SurfaceRegistry.All.Count != allSurfaceEnums.Length)
         {
             errors.Add(
@@ -100,26 +152,21 @@ internal static class StaticAuditor
         {
             errors.Add(
                 $"SurfaceCoverageCatalog.All count ({SurfaceCoverageCatalog.All.Count}) != SurfaceRegistry.All count ({SurfaceRegistry.All.Count}).");
+            return;
         }
-        else
+
+        for (var i = 0; i < SurfaceRegistry.All.Count; i++)
         {
-            for (var i = 0; i < SurfaceRegistry.All.Count; i++)
+            if (SurfaceCoverageCatalog.All[i].Surface != SurfaceRegistry.All[i].Surface)
             {
-                if (SurfaceCoverageCatalog.All[i].Surface != SurfaceRegistry.All[i].Surface)
-                {
-                    errors.Add(
-                        $"SurfaceCoverageCatalog order mismatch at index {i}: expected {SurfaceRegistry.All[i].Surface}, got {SurfaceCoverageCatalog.All[i].Surface}.");
-                }
+                errors.Add(
+                    $"SurfaceCoverageCatalog order mismatch at index {i}: expected {SurfaceRegistry.All[i].Surface}, got {SurfaceCoverageCatalog.All[i].Surface}.");
             }
         }
+    }
 
-        var mappedComponents = new HashSet<NativeComponent>();
-        var presetFullChinese = BuildPresetConfig(ComponentPreset.FullChinese);
-        var presetPluginSafe = BuildPresetConfig(ComponentPreset.PluginSafe);
-        var presetStoryOnly = BuildPresetConfig(ComponentPreset.StoryOnly);
-        var presetOverlayOnly = BuildPresetConfig(ComponentPreset.OverlayOnly);
-
-        // 2. Global NativeUiPolicy.Rules checks.
+    private static void ValidatePolicyRules(List<string> errors)
+    {
         var seenRuleSheets = new HashSet<string>(StringComparer.Ordinal);
         foreach (var rule in NativeUiPolicy.Rules)
         {
@@ -135,201 +182,177 @@ internal static class StaticAuditor
             ValidateSlotGroups(rule, errors);
             ValidateBilingualRule(rule, errors);
         }
+    }
 
-        // 3. Per-surface audit in exact SurfaceRegistry.All display order.
-        foreach (var descriptor in SurfaceRegistry.All)
+    private static StaticSurfaceAudit? AuditSurface(
+        SurfaceDescriptor descriptor,
+        HashSet<NativeComponent> mappedComponents,
+        Dictionary<NativeComponent, List<NativeSheetRule>> rulesByComponent,
+        Dictionary<NativeComponent, List<string>> scriptRootsByComponent,
+        Configuration presetFullChinese,
+        Configuration presetPluginSafe,
+        Configuration presetStoryOnly,
+        Configuration presetOverlayOnly,
+        List<string> errors,
+        List<string> warnings)
+    {
+        var surface = descriptor.Surface;
+
+        if (descriptor.SupportsPage)
         {
-            var surface = descriptor.Surface;
-
-            if (descriptor.SupportsPage)
+            if (descriptor.PageComponent is null)
             {
-                if (descriptor.PageComponent is null)
-                {
-                    errors.Add($"{surface}: SupportsPage=true but PageComponent is null.");
-                }
-                else
-                {
-                    var comp = descriptor.PageComponent.Value;
-                    if (!mappedComponents.Add(comp))
-                        errors.Add($"{surface}: duplicate PageComponent {comp}.");
+                errors.Add($"{surface}: SupportsPage=true but PageComponent is null.");
+            }
+            else
+            {
+                var comp = descriptor.PageComponent.Value;
+                if (!mappedComponents.Add(comp))
+                    errors.Add($"{surface}: duplicate PageComponent {comp}.");
 
-                    if (NativeUiPolicy.SurfaceFor(comp) != surface)
-                        errors.Add($"{surface}: NativeUiPolicy.SurfaceFor({comp}) returned {NativeUiPolicy.SurfaceFor(comp)}.");
+                if (NativeUiPolicy.SurfaceFor(comp) != surface)
+                    errors.Add($"{surface}: NativeUiPolicy.SurfaceFor({comp}) returned {NativeUiPolicy.SurfaceFor(comp)}.");
 
-                    if (comp != NativeComponent.Others)
+                if (comp != NativeComponent.Others)
+                {
+                    var primary = NativeUiPolicy.PrimarySheet(comp);
+                    if (string.IsNullOrEmpty(primary))
                     {
-                        var primary = NativeUiPolicy.PrimarySheet(comp);
-                        if (string.IsNullOrEmpty(primary))
-                        {
-                            errors.Add($"{surface} ({comp}): PrimarySheet is empty.");
-                        }
-                        else
-                        {
-                            var primaryRule = NativeUiPolicy.RuleFor(primary);
-                            if (primaryRule is null || !primaryRule.Components.Contains(comp))
-                                errors.Add($"{surface} ({comp}): PrimarySheet '{primary}' is not owned by {comp} in NativeUiPolicy.Rules.");
-                        }
-
-                        var ownedRules = rulesByComponent.GetValueOrDefault(comp) ?? [];
-                        if (ownedRules.Count == 0)
-                            errors.Add($"{surface} ({comp}): SupportsPage=true but owns 0 static rules in NativeUiPolicy.Rules.");
+                        errors.Add($"{surface} ({comp}): PrimarySheet is empty.");
                     }
+                    else
+                    {
+                        var primaryRule = NativeUiPolicy.RuleFor(primary);
+                        if (primaryRule is null || !primaryRule.Components.Contains(comp))
+                            errors.Add($"{surface} ({comp}): PrimarySheet '{primary}' is not owned by {comp} in NativeUiPolicy.Rules.");
+                    }
+
+                    var ownedRules = rulesByComponent.GetValueOrDefault(comp) ?? [];
+                    if (ownedRules.Count == 0)
+                        errors.Add($"{surface} ({comp}): SupportsPage=true but owns 0 static rules in NativeUiPolicy.Rules.");
                 }
             }
-            else if (descriptor.PageComponent is not null)
-            {
-                errors.Add($"{surface}: SupportsPage=false but PageComponent is {descriptor.PageComponent}.");
-            }
-
-            // SupersededByPageSurface integrity.
-            if (descriptor.SupersededByPageSurface is { } siblingSurface)
-            {
-                if (descriptor.SupportsPage)
-                    errors.Add($"{surface}: SupersededByPageSurface={siblingSurface} requires SupportsPage=false.");
-                if (!descriptor.SupportsInGameText)
-                    errors.Add($"{surface}: SupersededByPageSurface={siblingSurface} requires SupportsInGameText=true.");
-
-                var sibling = SurfaceRegistry.For(siblingSurface);
-                if (!sibling.SupportsPage || sibling.SupportsInGameText || sibling.SupersededByPageSurface is not null)
-                {
-                    errors.Add(
-                        $"{surface}: SupersededByPageSurface={siblingSurface} must target a page-only non-superseded sibling.");
-                }
-
-                if (sibling.Group != descriptor.Group || sibling.Group == SurfaceGroup.None)
-                {
-                    errors.Add(
-                        $"{surface}: SupersededByPageSurface={siblingSurface} must be in the same non-None SurfaceGroup.");
-                }
-
-                var decision = DisplayModeResolver.Resolve(
-                    presetFullChinese,
-                    surface,
-                    pageServed: true,
-                    fontAvailable: true,
-                    automationPluginInstalled: false,
-                    supersededByPage: true);
-                if (decision.Mode != DisplayMode.Off)
-                    errors.Add($"{surface}: DisplayModeResolver did not yield Off when supersededByPage=true (got {decision.Mode}).");
-            }
-
-            // ShowEnglish & SupportsBilingualPage checks.
-            if (descriptor.SupportsBilingualPage)
-            {
-                if (!descriptor.SupportsPage)
-                    errors.Add($"{surface}: SupportsBilingualPage=true requires SupportsPage=true.");
-                if (!descriptor.SupportsShowEnglish)
-                    errors.Add($"{surface}: SupportsBilingualPage=true requires SupportsShowEnglish=true.");
-
-                if (descriptor.PageComponent is { } comp)
-                {
-                    var ownedBilingual = (rulesByComponent.GetValueOrDefault(comp) ?? [])
-                        .Any(static r => r.Bilingual);
-                    if (!ownedBilingual)
-                        errors.Add($"{surface} ({comp}): SupportsBilingualPage=true but owns zero Bilingual rules.");
-                }
-            }
-
-            // Catalog completeness & sheet alignment.
-            if (!SurfaceCoverageCatalog.TryGet(surface, out var entry) || entry is null)
-            {
-                errors.Add($"{surface}: missing from SurfaceCoverageCatalog.");
-                continue;
-            }
-
-            ValidateCatalogEntry(descriptor, entry, rulesByComponent, errors, warnings);
-
-            // Preset sanity per surface.
-            var fullChineseMode = presetFullChinese.SurfaceSettingsFor(surface).Mode;
-            var pluginSafeMode = presetPluginSafe.SurfaceSettingsFor(surface).Mode;
-            var storyOnlyMode = presetStoryOnly.SurfaceSettingsFor(surface).Mode;
-            var overlayOnlyMode = presetOverlayOnly.SurfaceSettingsFor(surface).Mode;
-
-            if (pluginSafeMode == DisplayMode.NativePage && descriptor.IsCompatibilitySensitive)
-                errors.Add($"{surface}: PluginSafe preset assigned NativePage to compatibility-sensitive surface.");
-
-            var compRules = descriptor.PageComponent is { } pc
-                ? rulesByComponent.GetValueOrDefault(pc) ?? []
-                : [];
-            var siblingRules = descriptor.SupersededByPageSurface is { } ss
-                               && SurfaceRegistry.For(ss).PageComponent is { } spc
-                ? rulesByComponent.GetValueOrDefault(spc) ?? []
-                : [];
-            var effectivePageSheets = compRules.Count > 0 ? compRules : siblingRules;
-
-            var slotSplitSheets = compRules
-                .Where(static r => r.SlotGroups is { Length: > 0 })
-                .Select(r => FormatSlotSplit(r, descriptor.PageComponent!.Value))
-                .ToArray();
-            var rowFilteredSheets = compRules
-                .Where(static r => r.FilterMode != RowFilterMode.None)
-                .Select(static r => $"{r.Sheet} ({r.FilterMode})")
-                .ToArray();
-            var bilingualSheets = compRules
-                .Where(static r => r.Bilingual)
-                .Select(static r => $"{r.Sheet}[{string.Join(',', r.BilingualStringSlots ?? [])}]")
-                .ToArray();
-            var scriptRoots = descriptor.PageComponent is { } compForScripts
-                ? scriptRootsByComponent.GetValueOrDefault(compForScripts)?.ToArray() ?? []
-                : [];
-
-            surfaces.Add(new StaticSurfaceAudit(
-                Surface: surface,
-                Category: descriptor.Category,
-                Group: descriptor.Group,
-                PageComponent: descriptor.PageComponent,
-                SupersededByPageSurface: descriptor.SupersededByPageSurface,
-                SupportsPage: descriptor.SupportsPage,
-                SupportsInGameText: descriptor.SupportsInGameText,
-                SupportsOverlay: descriptor.SupportsOverlay,
-                IsStoryPage: descriptor.IsStoryPage,
-                IsCompatibilitySensitive: descriptor.IsCompatibilitySensitive,
-                SupportsShowEnglish: descriptor.SupportsShowEnglish,
-                SupportsBilingualPage: descriptor.SupportsBilingualPage,
-                FullChineseMode: fullChineseMode,
-                PluginSafeMode: pluginSafeMode,
-                StoryOnlyMode: storyOnlyMode,
-                OverlayOnlyMode: overlayOnlyMode,
-                NativePageSheets: compRules.Select(static r => r.Sheet).ToArray(),
-                SlotSplitSheets: slotSplitSheets,
-                RowFilteredSheets: rowFilteredSheets,
-                BilingualSheets: bilingualSheets,
-                ScriptRoots: scriptRoots,
-                InGameTextHandlers: entry.InGameTextHandlers,
-                InGameTextAddons: entry.InGameTextAddons,
-                InGameTextSheets: entry.InGameTextSheets,
-                RequiresPostDrawRestore: entry.RequiresPostDrawRestore,
-                EffectivePageSheetCount: effectivePageSheets.Count));
         }
-
-        // 4. Every NativeComponent enum value must map to a SupportsPage surface.
-        foreach (var comp in allPageComponents)
+        else if (descriptor.PageComponent is not null)
         {
-            if (!mappedComponents.Contains(comp))
-                errors.Add($"NativeComponent.{comp} is not referenced by any SupportsPage surface in SurfaceRegistry.");
+            errors.Add($"{surface}: SupportsPage=false but PageComponent is {descriptor.PageComponent}.");
         }
 
-        // 5. Preset detection round-trip checks.
-        ValidatePresetRoundTrip(ComponentPreset.FullChinese, presetFullChinese, errors);
-        ValidatePresetRoundTrip(ComponentPreset.PluginSafe, presetPluginSafe, errors);
-        ValidatePresetRoundTrip(ComponentPreset.StoryOnly, presetStoryOnly, errors);
-        ValidatePresetRoundTrip(ComponentPreset.OverlayOnly, presetOverlayOnly, errors);
+        if (descriptor.SupersededByPageSurface is { } siblingSurface)
+        {
+            if (descriptor.SupportsPage)
+                errors.Add($"{surface}: SupersededByPageSurface={siblingSurface} requires SupportsPage=false.");
+            if (!descriptor.SupportsInGameText)
+                errors.Add($"{surface}: SupersededByPageSurface={siblingSurface} requires SupportsInGameText=true.");
 
-        // 6. Handler constant subset checks (catch catalog drift against real runtime lists).
-        ValidateRuntimeConstantsAgainstCatalog(errors);
+            var sibling = SurfaceRegistry.For(siblingSurface);
+            if (!sibling.SupportsPage || sibling.SupportsInGameText || sibling.SupersededByPageSurface is not null)
+            {
+                errors.Add(
+                    $"{surface}: SupersededByPageSurface={siblingSurface} must target a page-only non-superseded sibling.");
+            }
 
-        // 7. RawExdTranslationLoader.SheetSpecs sanity.
-        ValidateRawSheetSpecs(errors);
+            if (sibling.Group != descriptor.Group || sibling.Group == SurfaceGroup.None)
+            {
+                errors.Add(
+                    $"{surface}: SupersededByPageSurface={siblingSurface} must be in the same non-None SurfaceGroup.");
+            }
 
-        return new StaticAuditReport(
-            Surfaces: surfaces,
-            Errors: errors,
-            Warnings: warnings,
-            TotalPageComponents: allPageComponents.Length,
-            TotalInGameTextSurfaces: surfaces.Count(static s => s.SupportsInGameText),
-            TotalOverlaySurfaces: surfaces.Count(static s => s.SupportsOverlay),
-            TotalSupersededSurfaces: surfaces.Count(static s => s.SupersededByPageSurface is not null),
-            TotalStaticSheetRules: NativeUiPolicy.Rules.Count);
+            var decision = DisplayModeResolver.Resolve(
+                presetFullChinese,
+                surface,
+                pageServed: true,
+                fontAvailable: true,
+                automationPluginInstalled: false,
+                supersededByPage: true);
+            if (decision.Mode != DisplayMode.Off)
+                errors.Add($"{surface}: DisplayModeResolver did not yield Off when supersededByPage=true (got {decision.Mode}).");
+        }
+
+        if (descriptor.SupportsBilingualPage)
+        {
+            if (!descriptor.SupportsPage)
+                errors.Add($"{surface}: SupportsBilingualPage=true requires SupportsPage=true.");
+            if (!descriptor.SupportsShowEnglish)
+                errors.Add($"{surface}: SupportsBilingualPage=true requires SupportsShowEnglish=true.");
+
+            if (descriptor.PageComponent is { } comp)
+            {
+                var ownedBilingual = (rulesByComponent.GetValueOrDefault(comp) ?? [])
+                    .Any(static r => r.Bilingual);
+                if (!ownedBilingual)
+                    errors.Add($"{surface} ({comp}): SupportsBilingualPage=true but owns zero Bilingual rules.");
+            }
+        }
+
+        if (!SurfaceCoverageCatalog.TryGet(surface, out var entry) || entry is null)
+        {
+            errors.Add($"{surface}: missing from SurfaceCoverageCatalog.");
+            return null;
+        }
+
+        ValidateCatalogEntry(descriptor, entry, rulesByComponent, errors, warnings);
+
+        var fullChineseMode = presetFullChinese.SurfaceSettingsFor(surface).Mode;
+        var pluginSafeMode = presetPluginSafe.SurfaceSettingsFor(surface).Mode;
+        var storyOnlyMode = presetStoryOnly.SurfaceSettingsFor(surface).Mode;
+        var overlayOnlyMode = presetOverlayOnly.SurfaceSettingsFor(surface).Mode;
+
+        if (pluginSafeMode == DisplayMode.NativePage && descriptor.IsCompatibilitySensitive)
+            errors.Add($"{surface}: PluginSafe preset assigned NativePage to compatibility-sensitive surface.");
+
+        var compRules = descriptor.PageComponent is { } pc
+            ? rulesByComponent.GetValueOrDefault(pc) ?? []
+            : [];
+        var siblingRules = descriptor.SupersededByPageSurface is { } ss
+                           && SurfaceRegistry.For(ss).PageComponent is { } spc
+            ? rulesByComponent.GetValueOrDefault(spc) ?? []
+            : [];
+        var effectivePageSheets = compRules.Count > 0 ? compRules : siblingRules;
+
+        var slotSplitSheets = compRules
+            .Where(static r => r.SlotGroups is { Length: > 0 })
+            .Select(r => FormatSlotSplit(r, descriptor.PageComponent!.Value))
+            .ToArray();
+        var rowFilteredSheets = compRules
+            .Where(static r => r.FilterMode != RowFilterMode.None)
+            .Select(static r => $"{r.Sheet} ({r.FilterMode})")
+            .ToArray();
+        var bilingualSheets = compRules
+            .Where(static r => r.Bilingual)
+            .Select(static r => $"{r.Sheet}[{string.Join(',', r.BilingualStringSlots ?? [])}]")
+            .ToArray();
+        var scriptRoots = descriptor.PageComponent is { } compForScripts
+            ? scriptRootsByComponent.GetValueOrDefault(compForScripts)?.ToArray() ?? []
+            : [];
+
+        return new StaticSurfaceAudit(
+            Surface: surface,
+            Category: descriptor.Category,
+            Group: descriptor.Group,
+            PageComponent: descriptor.PageComponent,
+            SupersededByPageSurface: descriptor.SupersededByPageSurface,
+            SupportsPage: descriptor.SupportsPage,
+            SupportsInGameText: descriptor.SupportsInGameText,
+            SupportsOverlay: descriptor.SupportsOverlay,
+            IsStoryPage: descriptor.IsStoryPage,
+            IsCompatibilitySensitive: descriptor.IsCompatibilitySensitive,
+            SupportsShowEnglish: descriptor.SupportsShowEnglish,
+            SupportsBilingualPage: descriptor.SupportsBilingualPage,
+            FullChineseMode: fullChineseMode,
+            PluginSafeMode: pluginSafeMode,
+            StoryOnlyMode: storyOnlyMode,
+            OverlayOnlyMode: overlayOnlyMode,
+            NativePageSheets: compRules.Select(static r => r.Sheet).ToArray(),
+            SlotSplitSheets: slotSplitSheets,
+            RowFilteredSheets: rowFilteredSheets,
+            BilingualSheets: bilingualSheets,
+            ScriptRoots: scriptRoots,
+            InGameTextHandlers: entry.InGameTextHandlers,
+            InGameTextAddons: entry.InGameTextAddons,
+            InGameTextSheets: entry.InGameTextSheets,
+            RequiresPostDrawRestore: entry.RequiresPostDrawRestore,
+            EffectivePageSheetCount: effectivePageSheets.Count);
     }
 
     public static void PrintSummary(StaticAuditReport report, TextWriter writer)
@@ -347,7 +370,7 @@ internal static class StaticAuditor
 
         foreach (var s in report.Surfaces)
         {
-            var modes = BuildModeTag(s.SupportsPage, s.SupportsInGameText, s.SupportsOverlay);
+            var modes = Report.BuildModeTag(s.SupportsPage, s.SupportsInGameText, s.SupportsOverlay);
             var superseded = s.SupersededByPageSurface?.ToString() ?? "-";
             var showEn = s.SupportsShowEnglish ? (s.SupportsBilingualPage ? "Yes*" : "Yes") : "-";
             writer.WriteLine(
@@ -382,7 +405,7 @@ internal static class StaticAuditor
 
         foreach (var s in report.Surfaces)
         {
-            var modes = BuildModeTag(s.SupportsPage, s.SupportsInGameText, s.SupportsOverlay);
+            var modes = Report.BuildModeTag(s.SupportsPage, s.SupportsInGameText, s.SupportsOverlay);
             var group = s.Group == SurfaceGroup.None ? "-" : s.Group.ToString();
             var postDraw = s.SupportsInGameText ? (s.RequiresPostDrawRestore ? "Yes" : "No") : "-";
             var showEn = s.SupportsShowEnglish ? (s.SupportsBilingualPage ? "Yes (bilingual page)" : "Yes") : "No";
@@ -472,18 +495,9 @@ internal static class StaticAuditor
                     },
                 }),
             },
-            new JsonSerializerOptions { WriteIndented = true });
+            Report.IndentedJson);
 
         File.WriteAllText(Path.Combine(outputDirectory, "static-audit.json"), json);
-    }
-
-    private static string BuildModeTag(bool page, bool inGame, bool overlay)
-    {
-        var parts = new List<string>(3);
-        if (page) parts.Add("P");
-        if (inGame) parts.Add("T");
-        if (overlay) parts.Add("O");
-        return parts.Count == 0 ? "Off" : string.Join('/', parts);
     }
 
     private static Configuration BuildPresetConfig(ComponentPreset preset)

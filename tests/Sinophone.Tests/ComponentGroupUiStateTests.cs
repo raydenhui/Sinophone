@@ -140,12 +140,9 @@ public class ComponentGroupUiStateTests
 
         // User turns off the last enabled child while expanded: parent must NOT collapse under cursor.
         config.ActionSettings.Mode = DisplayMode.Off;
-        state.OnChildModeChanged(SurfaceGroup.Actions);
         Assert.True(state.IsExpanded(SurfaceGroup.Actions, config));
 
         // Also does not unexpectedly expand a collapsed group.
-        Assert.False(state.IsExpanded(SurfaceGroup.Quests, config));
-        state.OnChildModeChanged(SurfaceGroup.Quests);
         Assert.False(state.IsExpanded(SurfaceGroup.Quests, config));
     }
 

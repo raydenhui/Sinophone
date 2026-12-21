@@ -1,9 +1,9 @@
 #if SINOPHONE_TESTING
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
-using System.Text;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
+using Sinophone.Fonts;
 using Sinophone.Native;
 
 using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
@@ -30,8 +30,7 @@ public sealed unsafe class NativePageProbe : IDisposable
     private const int FileInterfaceOffset = 0x30;
     private const int ResourceHandleOffset = 0x50;
     private const int FilePathOffset = 0x70;
-    private const int FilePathLength = 260;
-    private const int FileInterfacePathOffset = 0x21;
+    private const int FilePathLength = FontPackFiles.MaxLocalPathLength;
 
     private readonly IDataManager _dataManager;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -275,7 +274,7 @@ public sealed unsafe class NativePageProbe : IDisposable
 
             if (localPath is not null && descriptor is not null)
             {
-                var interfaceCharLength = (FileInterfacePathOffset + 1) / 2 + FilePathLength + 1;
+                var interfaceCharLength = FontReplacementService.InterfaceCharLength;
                 var interfaceChars = stackalloc char[interfaceCharLength];
                 Span<char> originalPath = stackalloc char[FilePathLength];
                 CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
@@ -309,14 +308,7 @@ public sealed unsafe class NativePageProbe : IDisposable
     }
 
     private static string? ReadGamePath(ResourceHandle* handle)
-    {
-        var bytes = handle->FileName.AsSpan();
-        if (bytes.IsEmpty)
-            return null;
-
-        var path = Encoding.UTF8.GetString(bytes).TrimEnd('\0');
-        return path.Length == 0 ? null : path;
-    }
+        => FontReplacementService.ReadGamePath(handle);
 
     /// <summary>
     /// Points the descriptor at a prepared file. The same redirect the font service uses; the
@@ -327,43 +319,33 @@ public sealed unsafe class NativePageProbe : IDisposable
         string localPath,
         char* interfaceChars,
         int interfaceCharLength)
-    {
-        descriptor->FileMode = FileMode.LoadUnpackedResource;
-
-        var path = localPath.AsSpan();
-        var pathBuffer = new Span<char>(descriptor->FilePath, FilePathLength);
-        pathBuffer.Clear();
-        path[..Math.Min(path.Length, FilePathLength - 1)].CopyTo(pathBuffer);
-
-        var interfaceSpan = new Span<char>(interfaceChars, interfaceCharLength);
-        interfaceSpan.Clear();
-        var at = (FileInterfacePathOffset + 1) / 2; // 0x21 bytes is char index 0x11 from the +1 pointer
-        var target = interfaceSpan[at..];
-        path[..Math.Min(path.Length, target.Length - 1)].CopyTo(target);
-        descriptor->FileInterface = (byte*)interfaceChars + 1;
-    }
+        => FontReplacementService.WriteUnpackedPath(
+            (FontReplacementService.SeFileDescriptor*)descriptor,
+            localPath,
+            interfaceChars,
+            interfaceCharLength);
 
     internal static void CaptureDescriptor(
         SeFileDescriptor* descriptor,
         out FileMode fileMode,
         out void* fileInterface,
         Span<char> path)
-    {
-        fileMode = descriptor->FileMode;
-        fileInterface = descriptor->FileInterface;
-        new ReadOnlySpan<char>(descriptor->FilePath, FilePathLength).CopyTo(path);
-    }
+        => FontReplacementService.CaptureDescriptor(
+            (FontReplacementService.SeFileDescriptor*)descriptor,
+            out fileMode,
+            out fileInterface,
+            path);
 
     internal static void RestoreDescriptor(
         SeFileDescriptor* descriptor,
         FileMode fileMode,
         void* fileInterface,
         ReadOnlySpan<char> path)
-    {
-        descriptor->FileMode = fileMode;
-        descriptor->FileInterface = fileInterface;
-        path[..FilePathLength].CopyTo(new Span<char>(descriptor->FilePath, FilePathLength));
-    }
+        => FontReplacementService.RestoreDescriptor(
+            (FontReplacementService.SeFileDescriptor*)descriptor,
+            fileMode,
+            fileInterface,
+            path);
 
     private static string LanguageSuffix(ClientLanguage language)
         => language switch

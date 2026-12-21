@@ -103,7 +103,6 @@ internal sealed class InGameTextEvaluator
     {
         var results = new Dictionary<TranslationSurface, Tally>();
 
-        // 1. Map store-backed surfaces from Runner results.
         MapLegacy(results, legacyStoreResults, TranslationSurface.Talk, "Talk");
         MapLegacy(results, legacyStoreResults, TranslationSurface.ChatBubbles, "Chat bubbles");
         MapLegacy(results, legacyStoreResults, TranslationSurface.BattleTalk, "Battle talk");
@@ -115,15 +114,11 @@ internal sealed class InGameTextEvaluator
         results[TranslationSurface.Subtitle] = CreateEmptyOrFromSubtitles(primaryRaw);
         results[TranslationSurface.Interactables] = EvaluateStoreInteractables(legacyStoreResults);
 
-        // 2. Load raw sheet dictionaries for the 8 dynamic *Lookup.Build(...) factories.
         var neededRawSheets = DynamicLookupSheets.Distinct(StringComparer.Ordinal).ToArray();
         var primaryMap = ReadRawMap(primaryRaw, neededRawSheets);
         var fallbackMap = fallbackRaw is not null ? ReadRawMap(fallbackRaw, neededRawSheets) : null;
 
-        // 3. Build all 8 real lookups from raw SqPack + EN CSV tables.
         var bundle = BuildLookups(primaryMap, fallbackMap);
-
-        // 4. Probe every dynamic Compatible Native surface.
         EvaluateDynamicSurfaces(bundle, primaryMap, results);
 
         return results;
@@ -322,39 +317,20 @@ internal sealed class InGameTextEvaluator
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>> primaryRaw,
         Dictionary<TranslationSurface, Tally> results)
     {
-        // ItemDescriptions
         results[TranslationSurface.ItemDescriptions] = EvaluateItemDescriptions(bundle.SurfaceLookup, loadTable, primaryRaw);
-
-        // Shops
         results[TranslationSurface.Shops] = EvaluateShops(bundle.ShopLookup, loadTable, primaryRaw);
-
-        // Actions & ActionDescriptions
         results[TranslationSurface.Actions] = EvaluateActions(bundle.SurfaceLookup, loadTable, primaryRaw);
         results[TranslationSurface.ActionDescriptions] = EvaluateActionDescriptions(bundle.SurfaceLookup, loadTable, primaryRaw);
-
-        // StatusNames & StatusDescriptions
         results[TranslationSurface.StatusNames] = EvaluateStatusNames(bundle.SurfaceLookup, loadTable, primaryRaw);
         results[TranslationSurface.StatusDescriptions] = EvaluateStatusDescriptions(bundle.SurfaceLookup, loadTable, primaryRaw);
-
-        // Quests & QuestDetails
         results[TranslationSurface.Quests] = EvaluateQuests(bundle.QuestLookup, loadTable, primaryRaw);
         results[TranslationSurface.QuestDetails] = EvaluateQuestDetails(bundle.QuestLookup, loadTable, primaryRaw);
-
-        // Map
         results[TranslationSurface.Map] = EvaluateMap(bundle.MapLookup, loadTable, primaryRaw);
-
-        // MinionsAndPets & CollectibleNames
         results[TranslationSurface.MinionsAndPets] = EvaluateMinionsAndPets(bundle.CollectibleLookup, loadTable, primaryRaw);
         results[TranslationSurface.CollectibleNames] = EvaluateCollectibleNames(bundle.CollectibleLookup, loadTable, primaryRaw);
-
-        // Menus
         results[TranslationSurface.Menus] = EvaluateMenus(bundle.MenuLookup, loadTable, primaryRaw);
-
-        // Duties & DutyDescriptions
         results[TranslationSurface.Duties] = EvaluateDuties(bundle.DutyLookup, loadTable, primaryRaw);
         results[TranslationSurface.DutyDescriptions] = EvaluateDutyDescriptions(bundle.DutyLookup, loadTable, primaryRaw);
-
-        // ChatLog
         results[TranslationSurface.ChatLog] = EvaluateChatLog(bundle.ChatLogLookup, loadTable, primaryRaw);
     }
 
@@ -439,7 +415,7 @@ internal sealed class InGameTextEvaluator
         foreach (var id in table.RowIds)
         {
             var name = table.GetValue(id, "Name");
-            if (!HasLetter(name))
+            if (!Dynamic.HasLetter(name))
                 continue;
 
             var desc = table.GetValue(id, "Description");
@@ -734,7 +710,7 @@ internal sealed class InGameTextEvaluator
         foreach (var id in table.RowIds)
         {
             var en = table.GetValueOrFirst(id, candidateColumns);
-            if (!HasLetter(en))
+            if (!Dynamic.HasLetter(en))
                 continue;
 
             if (skipPredicate is not null && skipPredicate(en))
@@ -777,17 +753,6 @@ internal sealed class InGameTextEvaluator
                     tally.Misses.Add(new Miss(sourceKey, sourceKey, Outcome.Unresolved, "in-game", en));
             }
         }
-    }
-
-    private static bool HasLetter(string text)
-    {
-        foreach (var ch in text)
-        {
-            if (char.IsLetter(ch))
-                return true;
-        }
-
-        return false;
     }
 
     private static void MapLegacy(

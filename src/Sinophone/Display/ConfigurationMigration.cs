@@ -227,17 +227,13 @@ internal static class ConfigurationMigration
         configuration.DutyDescriptionSettings.Mode = configuration.DutySettings.Mode;
         configuration.DutySettings.ShowEnglish = false;
 
-        configuration.ItemDescriptionSettings.Mode = IsNativePageOrAuto(
+        configuration.ItemDescriptionSettings.Mode = PageOrOff(
             configuration.ItemNameSettings.Mode,
-            configuration.NativeUiEnabled)
-            ? DisplayMode.NativePage
-            : DisplayMode.Off;
+            configuration.NativeUiEnabled);
 
-        configuration.CollectibleNameSettings.Mode = IsNativePageOrAuto(
+        configuration.CollectibleNameSettings.Mode = PageOrOff(
             configuration.NameplateSettings.Mode,
-            configuration.NativeUiEnabled)
-            ? DisplayMode.NativePage
-            : DisplayMode.Off;
+            configuration.NativeUiEnabled);
 
         configuration.StatusNameSettings.Mode = configuration.ActionSettings.Mode;
         configuration.StatusNameSettings.ShowEnglish = configuration.ActionSettings.ShowEnglish;
@@ -252,28 +248,24 @@ internal static class ConfigurationMigration
 
         // Preserve existing v7 settings losslessly across the 11 newly split components without
         // turning on NativeUiEnabled or assigning InGameText to page-only surfaces.
-        DisplayMode PageOrOff(DisplayMode mode)
-            => IsNativePageOrAuto(mode, configuration.NativeUiEnabled)
-                ? DisplayMode.NativePage
-                : DisplayMode.Off;
-
-        configuration.OverworldActivitySettings.Mode = PageOrOff(configuration.QuestDetailSettings.Mode);
+        var nativeUi = configuration.NativeUiEnabled;
+        configuration.OverworldActivitySettings.Mode = PageOrOff(configuration.QuestDetailSettings.Mode, nativeUi);
 
         configuration.InteractableSettings.Mode = configuration.NameplateSettings.Mode;
         configuration.InteractableSettings.ShowEnglish = configuration.NameplateSettings.ShowEnglish;
 
-        configuration.MinionAndPetSettings.Mode = PageOrOff(configuration.CollectibleNameSettings.Mode);
+        configuration.MinionAndPetSettings.Mode = PageOrOff(configuration.CollectibleNameSettings.Mode, nativeUi);
 
-        configuration.ShopSettings.Mode = PageOrOff(configuration.MenuSettings.Mode);
-        configuration.GuideSettings.Mode = PageOrOff(configuration.MenuSettings.Mode);
+        configuration.ShopSettings.Mode = PageOrOff(configuration.MenuSettings.Mode, nativeUi);
+        configuration.GuideSettings.Mode = PageOrOff(configuration.MenuSettings.Mode, nativeUi);
 
-        configuration.CraftingLogSettings.Mode = PageOrOff(configuration.ItemDescriptionSettings.Mode);
+        configuration.CraftingLogSettings.Mode = PageOrOff(configuration.ItemDescriptionSettings.Mode, nativeUi);
 
-        configuration.VoyageSettings.Mode = PageOrOff(configuration.MapSettings.Mode);
+        configuration.VoyageSettings.Mode = PageOrOff(configuration.MapSettings.Mode, nativeUi);
 
-        configuration.AchievementSettings.Mode = PageOrOff(configuration.DutyDescriptionSettings.Mode);
+        configuration.AchievementSettings.Mode = PageOrOff(configuration.DutyDescriptionSettings.Mode, nativeUi);
 
-        var socialPageMode = PageOrOff(configuration.SocialSettings.Mode);
+        var socialPageMode = PageOrOff(configuration.SocialSettings.Mode, nativeUi);
         configuration.HousingSettings.Mode = socialPageMode;
         configuration.PortraitSettings.Mode = socialPageMode;
         configuration.GoldSaucerSettings.Mode = socialPageMode;
@@ -284,16 +276,12 @@ internal static class ConfigurationMigration
     public static void MigrateToV9(Configuration configuration)
     {
         configuration.NormalizeSurfaceSettings();
-
-        DisplayMode PageOrOff(DisplayMode mode)
-            => IsNativePageOrAuto(mode, configuration.NativeUiEnabled)
-                ? DisplayMode.NativePage
-                : DisplayMode.Off;
+        var nativeUi = configuration.NativeUiEnabled;
 
         // Move monolithic NativePage ownership from Items/Menus/ChatLog to their new page-only
         // siblings while keeping InGameText / Overlay / Off preferences intact.
         configuration.OtherItemNameSettings.ShowEnglish = configuration.ItemNameSettings.ShowEnglish;
-        if (IsNativePageOrAuto(configuration.ItemNameSettings.Mode, configuration.NativeUiEnabled))
+        if (IsNativePageOrAuto(configuration.ItemNameSettings.Mode, nativeUi))
         {
             configuration.OtherItemNameSettings.Mode = DisplayMode.NativePage;
             configuration.ItemNameSettings.Mode = DisplayMode.Off;
@@ -303,7 +291,7 @@ internal static class ConfigurationMigration
             configuration.OtherItemNameSettings.Mode = DisplayMode.Off;
         }
 
-        if (IsNativePageOrAuto(configuration.MenuSettings.Mode, configuration.NativeUiEnabled))
+        if (IsNativePageOrAuto(configuration.MenuSettings.Mode, nativeUi))
         {
             configuration.OtherMenuSettings.Mode = DisplayMode.NativePage;
             configuration.MenuSettings.Mode = DisplayMode.Off;
@@ -313,7 +301,7 @@ internal static class ConfigurationMigration
             configuration.OtherMenuSettings.Mode = DisplayMode.Off;
         }
 
-        if (IsNativePageOrAuto(configuration.ChatLogSettings.Mode, configuration.NativeUiEnabled))
+        if (IsNativePageOrAuto(configuration.ChatLogSettings.Mode, nativeUi))
         {
             configuration.CombatAndLinkedChatLogSettings.Mode = DisplayMode.NativePage;
             configuration.ChatLogSettings.Mode = DisplayMode.Off;
@@ -326,28 +314,33 @@ internal static class ConfigurationMigration
         // Initialize newly split Tier-3 page-only components from their v8 parent's page state
         // without enabling NativePage for users who only used InGameText or Overlay.
         configuration.CodexAndNotesSettings.Mode =
-            PageOrOff(configuration.QuestDetailSettings.Mode) == DisplayMode.NativePage
-            || PageOrOff(configuration.QuestSettings.Mode) == DisplayMode.NativePage
+            IsNativePageOrAuto(configuration.QuestDetailSettings.Mode, nativeUi)
+            || IsNativePageOrAuto(configuration.QuestSettings.Mode, nativeUi)
                 ? DisplayMode.NativePage
                 : DisplayMode.Off;
 
         configuration.ItemCategorySettings.Mode =
-            PageOrOff(configuration.ItemDescriptionSettings.Mode) == DisplayMode.NativePage
+            IsNativePageOrAuto(configuration.ItemDescriptionSettings.Mode, nativeUi)
             || configuration.OtherItemNameSettings.Mode == DisplayMode.NativePage
                 ? DisplayMode.NativePage
                 : DisplayMode.Off;
 
         configuration.ActionExtraSystemSettings.Mode =
-            PageOrOff(configuration.ActionSettings.Mode) == DisplayMode.NativePage
-            || PageOrOff(configuration.ActionDescriptionSettings.Mode) == DisplayMode.NativePage
+            IsNativePageOrAuto(configuration.ActionSettings.Mode, nativeUi)
+            || IsNativePageOrAuto(configuration.ActionDescriptionSettings.Mode, nativeUi)
                 ? DisplayMode.NativePage
                 : DisplayMode.Off;
 
-        configuration.MapExtraSettings.Mode = PageOrOff(configuration.MapSettings.Mode);
-        configuration.DutyExtraDetailSettings.Mode = PageOrOff(configuration.DutyDescriptionSettings.Mode);
+        configuration.MapExtraSettings.Mode = PageOrOff(configuration.MapSettings.Mode, nativeUi);
+        configuration.DutyExtraDetailSettings.Mode = PageOrOff(configuration.DutyDescriptionSettings.Mode, nativeUi);
 
         configuration.Version = 9;
     }
+
+    private static DisplayMode PageOrOff(DisplayMode mode, bool nativeUiEnabled)
+        => IsNativePageOrAuto(mode, nativeUiEnabled)
+            ? DisplayMode.NativePage
+            : DisplayMode.Off;
 
     private static bool IsFullChineseBeforeV7(Configuration configuration)
     {

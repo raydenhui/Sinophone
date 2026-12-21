@@ -9,7 +9,7 @@ namespace Sinophone.Diagnostics;
 /// The docs say the plugin cannot tell whether the font mod is installed. This asks the game's
 /// own font manager instead: a codepoint with no glyph is one the game draws as the missing-glyph
 /// character. It is a strong hint, not proof, because a font can hold a glyph the game still
-/// refuses to draw. Everything here is behind <c>SINOPHONE_TESTING</c>.
+/// refuses to draw. Used by the <c>SINOPHONE_TESTING</c> harness and Testing tab.
 /// </remarks>
 public static unsafe class GlyphProbe
 {

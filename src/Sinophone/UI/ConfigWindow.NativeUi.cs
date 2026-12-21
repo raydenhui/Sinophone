@@ -2,6 +2,10 @@ namespace Sinophone.UI;
 
 public sealed partial class ConfigWindow
 {
+    private (string Message, bool PackLoaded, int Sheets, int Pages, string Format) _nativeSummaryKey;
+    private string _cachedNativePillSummary = string.Empty;
+    private string _cachedNativeStatsSummary = string.Empty;
+
     /// <summary>
     /// Compact game-pages status and Prepare/Clear controls, shown at the top of the Components tab.
     /// </summary>
@@ -19,7 +23,7 @@ public sealed partial class ConfigWindow
                 if (!nativeUiEnabled)
                     NativeUiRuntime.Serving = false;
 
-                _applySettings();
+                ApplySettingsAndInvalidate();
 
                 // Run ResumeAutoPrepare after _applySettings so ApplySettings(pageSettingsChanged: true)
                 // does not immediately put the re-enabled master switch back behind AwaitingManualApply.
@@ -33,21 +37,27 @@ public sealed partial class ConfigWindow
             ImGui.BeginDisabled(!canManagePages);
             if (_nativePageService.HasPendingChanges)
             {
-                if (UiTheme.DrawAccentButton($"{text.NativeApplyPages}###nativeApplyPages"))
+                ImGui.PushID("nativeApplyPages");
+                if (UiTheme.DrawAccentButton(text.NativeApplyPages))
                     _applyGamePages();
+                ImGui.PopID();
                 ImGui.SameLine();
             }
-            if (ImGui.Button($"{text.NativeRebuildCache}###nativeRebuildCache"))
+            ImGui.PushID("nativeRebuildCache");
+            if (ImGui.Button(text.NativeRebuildCache))
                 _nativePageService.RequestPreparation();
+            ImGui.PopID();
             ImGui.SameLine();
-            if (ImGui.Button($"{text.NativeClear}###nativeClear"))
+            ImGui.PushID("nativeClear");
+            if (ImGui.Button(text.NativeClear))
                 _nativePageService.Clear();
+            ImGui.PopID();
             ImGui.EndDisabled();
 
             if (_nativePageService.HasPendingChanges)
             {
                 ImGui.Spacing();
-                DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.NativePendingChangesHint);
+                DrawAlertBanner(WarningColor, FontAwesomeIcon.ExclamationTriangle, text.NativePendingChangesHint, "nativePending");
             }
 
             if (_configuration.NativeUiEnabled || _configuration.PageAllSheets)
@@ -58,11 +68,9 @@ public sealed partial class ConfigWindow
                     : status.PackLoaded && NativeUiRuntime.Serving
                         ? ActiveGreenColor
                         : MutedTextColor;
-                var summary = status.PackLoaded
-                    ? $"{status.Message} ({string.Format(text.NativeSummary, status.Sheets, status.Pages)})"
-                    : status.Message;
 
-                DrawStatusPill(dotColor, summary);
+                RefreshNativeSummaryCache(status, text.NativeSummary);
+                DrawStatusPill(dotColor, _cachedNativePillSummary);
 
                 if (!status.PackLoaded)
                 {
@@ -87,11 +95,25 @@ public sealed partial class ConfigWindow
 
         DrawCard("rawPagesCard", text.NativeStatus, () =>
         {
-            ImGui.TextDisabled(string.Format(text.NativeSummary, status.Sheets, status.Pages));
+            RefreshNativeSummaryCache(status, text.NativeSummary);
+            ImGui.TextDisabled(_cachedNativeStatsSummary);
             if (!string.IsNullOrEmpty(raw.DirectoryPath))
                 ImGui.TextDisabled(raw.DirectoryPath);
             if (!string.IsNullOrEmpty(status.CachePath))
                 ImGui.TextDisabled(status.CachePath);
         }, FontAwesomeIcon.Cog);
+    }
+
+    private void RefreshNativeSummaryCache(NativePageStatus status, string summaryFormat)
+    {
+        var key = (status.Message, status.PackLoaded, status.Sheets, status.Pages, summaryFormat);
+        if (key == _nativeSummaryKey)
+            return;
+
+        _nativeSummaryKey = key;
+        _cachedNativeStatsSummary = string.Format(summaryFormat, status.Sheets, status.Pages);
+        _cachedNativePillSummary = status.PackLoaded
+            ? $"{status.Message} ({_cachedNativeStatsSummary})"
+            : status.Message;
     }
 }

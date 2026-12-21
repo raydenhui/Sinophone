@@ -56,7 +56,6 @@ if (!File.Exists(Path.Combine(sqpackDirectory, "ffxiv", "0a0000.win32.index")))
 var runPage = options.Mode is "both" or "page";
 var runInGame = options.Mode is "both" or "in-game";
 
-// Ensure EN CSVs exist when running Compatible Native evaluation.
 if (runInGame)
 {
     Directory.CreateDirectory(enDirectory);
@@ -114,7 +113,6 @@ var gameVersion = File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim(
 using var rawSource = new NativeRawPageSource(sqpackDirectory, rawSuffix);
 var primaryReader = new RawPageSourceAdapter(rawSource);
 
-// Auto-detect or open optional fallback variant archive.
 NativeRawPageSource? fallbackSource = null;
 var fallbackSqPackDir = options.FallbackDataDirectory is not null
     ? Path.Combine(options.FallbackDataDirectory, "sqpack")

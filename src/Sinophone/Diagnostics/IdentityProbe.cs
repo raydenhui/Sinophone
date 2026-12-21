@@ -326,69 +326,11 @@ public sealed class IdentityProbe : IDisposable
         }
     }
 
-    private unsafe string DescribeValues(AtkUnitBase* addon)
-    {
-        if (addon->AtkValues is null || addon->AtkValuesCount == 0)
-            return string.Empty;
-
-        var builder = new StringBuilder();
-        var count = Math.Min((int)addon->AtkValuesCount, 24);
-
-        for (var i = 0; i < count; i++)
-        {
-            if (i > 0)
-                builder.Append(", ");
-
-            ref var value = ref addon->AtkValues[i];
-            builder.Append(i).Append(':');
-
-            switch (value.Type)
-            {
-                case AtkValueType.Int:
-                    builder.Append(value.Int);
-                    break;
-                case AtkValueType.UInt:
-                    builder.Append(value.UInt);
-                    break;
-                case AtkValueType.Bool:
-                    builder.Append(value.Bool);
-                    break;
-                case AtkValueType.Float:
-                    builder.Append(value.Float);
-                    break;
-                case AtkValueType.Int64:
-                    builder.Append(value.Int64);
-                    break;
-                case AtkValueType.UInt64:
-                    builder.Append(value.UInt64);
-                    break;
-                case AtkValueType.String:
-                case AtkValueType.ManagedString:
-                    builder.Append(NodeText(ReadString(ref value) ?? string.Empty));
-                    break;
-                default:
-                    builder.Append(value.Type);
-                    break;
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    private static unsafe string? ReadString(ref AtkValue value)
-    {
-        if (!value.String.HasValue)
-            return null;
-
-        var text = MemoryHelper.ReadSeStringAsString(
-            out _,
-            (nint)value.String.Value,
-            8192,
-            false,
-            string.Empty);
-
-        return string.IsNullOrWhiteSpace(text) ? null : text;
-    }
+    private static unsafe string DescribeValues(AtkUnitBase* addon)
+        => TalkContextProbe.FormatAtkValues(
+            addon->AtkValues,
+            Math.Min(addon->AtkValuesCount, 24u),
+            static text => NodeText(text ?? string.Empty));
 
     private IReadOnlyList<AddonRow> FindAddonRows(string displayed)
     {
