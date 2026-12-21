@@ -46,6 +46,7 @@ public sealed class QuestLookup
         EmptyUintMap,
         EmptyStringMap,
         EmptyStringMap,
+        EmptyStringMap,
         readPrimarySheet: null,
         readFallbackSheet: null,
         readClientFile: null,
@@ -69,6 +70,7 @@ public sealed class QuestLookup
     private readonly IReadOnlyDictionary<uint, string> _leveDescById;
     private readonly IReadOnlyDictionary<string, string> _leveDescByEnglish;
     private readonly IReadOnlyDictionary<string, string> _journalLabelByEnglish;
+    private readonly IReadOnlyDictionary<string, string> _dutyObjectiveByEnglish;
 
     private readonly Func<string, Dictionary<uint, byte[][]>?>? _readPrimarySheet;
     private readonly Func<string, Dictionary<uint, byte[][]>?>? _readFallbackSheet;
@@ -105,6 +107,7 @@ public sealed class QuestLookup
         IReadOnlyDictionary<uint, string> leveDescById,
         IReadOnlyDictionary<string, string> leveDescByEnglish,
         IReadOnlyDictionary<string, string> journalLabelByEnglish,
+        IReadOnlyDictionary<string, string> dutyObjectiveByEnglish,
         Func<string, Dictionary<uint, byte[][]>?>? readPrimarySheet,
         Func<string, Dictionary<uint, byte[][]>?>? readFallbackSheet,
         Func<string, byte[]?>? readClientFile,
@@ -128,6 +131,7 @@ public sealed class QuestLookup
         _leveDescById = leveDescById;
         _leveDescByEnglish = leveDescByEnglish;
         _journalLabelByEnglish = journalLabelByEnglish;
+        _dutyObjectiveByEnglish = dutyObjectiveByEnglish;
         _readPrimarySheet = readPrimarySheet;
         _readFallbackSheet = readFallbackSheet;
         _readClientFile = readClientFile;
@@ -142,6 +146,7 @@ public sealed class QuestLookup
     public int QuestCount => _questNameById.Count;
     public int LeveCount => _leveNameById.Count;
     public int JournalLabelCount => _journalLabelByEnglish.Count;
+    public int DutyObjectiveCount => _dutyObjectiveByEnglish.Count;
 
     /// <summary>
     /// Monotonically incremented when a batch of asynchronous quest script loads finishes so
@@ -407,6 +412,14 @@ public sealed class QuestLookup
         => TryGetByNormalizedKey(_journalLabelByEnglish, englishLabel, out chineseLabel, out _);
 
     /// <summary>
+    /// Resolves a duty, field-operation, or Cosmic Exploration <c>_ToDoList</c> objective string
+    /// indexed from <c>InstanceContentTextData</c>, <c>MassivePcContentTextData</c>,
+    /// <c>PublicContentTextData</c>, or <c>WKSMissionText</c>.
+    /// </summary>
+    public bool TryResolveDutyObjectiveByEnglish(string? englishLine, out string chineseLine)
+        => TryGetByNormalizedKey(_dutyObjectiveByEnglish, englishLine, out chineseLine, out _);
+
+    /// <summary>
     /// Resolves a quest objective (<c>_TODO_</c>) or journal summary (<c>_SEQ_</c>) line for
     /// <paramref name="rawQuestId"/> using the on-demand cached <c>quest/{dir}/{id}</c> script,
     /// with fallback to <c>Leve</c> descriptions and <paramref name="fallbackStore"/>.
@@ -438,6 +451,12 @@ public sealed class QuestLookup
         if (!isPending && TryResolveLeveDescriptionByNormalizedKey(key, englishLine, out var leveDesc))
         {
             chineseLine = leveDesc;
+            return true;
+        }
+
+        if (!isPending && TryResolveDutyObjectiveByNormalizedKey(key, englishLine, out var dutyObjective))
+        {
+            chineseLine = dutyObjective;
             return true;
         }
 
@@ -513,6 +532,12 @@ public sealed class QuestLookup
             return true;
         }
 
+        if (!anyPending && TryResolveDutyObjectiveByNormalizedKey(key, englishLine, out var dutyObjective))
+        {
+            chineseLine = dutyObjective;
+            return true;
+        }
+
         if (!anyPending && TryResolveDialogueFallback(fallbackStore, key, englishLine, out var storeLine))
         {
             chineseLine = storeLine;
@@ -538,6 +563,25 @@ public sealed class QuestLookup
         }
 
         chineseDesc = string.Empty;
+        return false;
+    }
+
+    private bool TryResolveDutyObjectiveByNormalizedKey(string normalizedKey, string? rawEnglish, out string chineseObjective)
+    {
+        if (_dutyObjectiveByEnglish.TryGetValue(normalizedKey, out var objective))
+        {
+            chineseObjective = objective;
+            return true;
+        }
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rawEnglish, normalizedKey, out var softKey)
+            && _dutyObjectiveByEnglish.TryGetValue(softKey, out objective))
+        {
+            chineseObjective = objective;
+            return true;
+        }
+
+        chineseObjective = string.Empty;
         return false;
     }
 
@@ -727,6 +771,10 @@ public sealed class QuestLookup
         var journalCategories = ReadNameList<JournalCategory>(dataManager, static r => r.Name.ExtractText());
         var journalGenres = ReadNameList<JournalGenre>(dataManager, static r => r.Name.ExtractText());
         var journalSections = ReadNameList<JournalSection>(dataManager, static r => r.Name.ExtractText());
+        var instanceContentTextData = ReadVariantTextList<InstanceContentTextData>(dataManager, static r => r.Text);
+        var massivePcContentTextData = ReadVariantTextList<MassivePcContentTextData>(dataManager, static r => r.Text);
+        var publicContentTextData = ReadVariantTextList<PublicContentTextData>(dataManager, static r => r.TextData);
+        var wksMissionText = ReadVariantTextList<WKSMissionText>(dataManager, static r => r.Text);
 
         var clientLang = ClientLanguageSuffix(dataManager.Language);
         byte[]? ReadClientFile(string path) => dataManager.GameData.GetFile(path)?.Data;
@@ -763,7 +811,11 @@ public sealed class QuestLookup
             clientLang,
             DefaultMaxCachedQuestScripts,
             isPrimaryDisposed,
-            isFallbackDisposed);
+            isFallbackDisposed,
+            instanceContentTextData,
+            massivePcContentTextData,
+            publicContentTextData,
+            wksMissionText);
     }
 
     public static QuestLookup Build(
@@ -782,7 +834,11 @@ public sealed class QuestLookup
         string clientLanguageSuffix = "en",
         int maxCachedScripts = DefaultMaxCachedQuestScripts,
         Func<bool>? isPrimaryDisposed = null,
-        Func<bool>? isFallbackDisposed = null)
+        Func<bool>? isFallbackDisposed = null,
+        IReadOnlyList<(uint Id, string Text)>? englishInstanceContentTextData = null,
+        IReadOnlyList<(uint Id, string Text)>? englishMassivePcContentTextData = null,
+        IReadOnlyList<(uint Id, string Text)>? englishPublicContentTextData = null,
+        IReadOnlyList<(uint Id, string Text)>? englishWksMissionText = null)
     {
         var fallbackConversion = primaryVariant == ChineseVariant.Traditional
             ? ChineseConversion.SimplifiedToTraditional
@@ -979,6 +1035,61 @@ public sealed class QuestLookup
         IndexJournalLabels("JournalGenre", englishJournalGenres);
         IndexJournalLabels("JournalSection", englishJournalSections);
 
+        // Index duty, field-op, and Cosmic Exploration _ToDoList objective sheets (EXH slot 0).
+        // When a sheet is not preloaded in primaryRawSheets/fallbackRawSheets, fall back to the
+        // raw sheet reader so QuestLookup works even if the caller did not preload it.
+        var dutyObjectiveByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        void IndexDutyObjectives(string sheet, IReadOnlyList<(uint Id, string Text)>? rows)
+        {
+            if (rows is null || rows.Count == 0)
+                return;
+
+            var primarySheetMap = primaryRawSheets?.GetValueOrDefault(sheet)
+                                  ?? TryReadSheet(readPrimarySheet, sheet, out _);
+            var fallbackSheetMap = fallbackRawSheets?.GetValueOrDefault(sheet)
+                                   ?? TryReadSheet(readFallbackSheet, sheet, out _);
+            if (primarySheetMap is null && fallbackSheetMap is null)
+                return;
+
+            IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? singlePrimary = primarySheetMap is not null
+                ? new Dictionary<string, Dictionary<uint, byte[][]>>(1, StringComparer.Ordinal) { [sheet] = primarySheetMap }
+                : null;
+            IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? singleFallback = fallbackSheetMap is not null
+                ? new Dictionary<string, Dictionary<uint, byte[][]>>(1, StringComparer.Ordinal) { [sheet] = fallbackSheetMap }
+                : null;
+
+            foreach (var (id, en) in rows)
+            {
+                var key = NormalizeKey(en);
+                if (key.Length == 0 || dutyObjectiveByEnglish.ContainsKey(key))
+                    continue;
+
+                if (!NativeSurfaceLookup.TryReadRawCellBytes(
+                        singlePrimary,
+                        singleFallback,
+                        sheet,
+                        id,
+                        colIndex: 0,
+                        fallbackConversion,
+                        conversion,
+                        out var converted))
+                {
+                    continue;
+                }
+
+                var plain = ExtractCleanText(converted);
+                if (IsReservedOrEmpty(plain) || NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(plain)))
+                    continue;
+
+                dutyObjectiveByEnglish.TryAdd(key, plain);
+            }
+        }
+
+        IndexDutyObjectives("InstanceContentTextData", englishInstanceContentTextData);
+        IndexDutyObjectives("MassivePcContentTextData", englishMassivePcContentTextData);
+        IndexDutyObjectives("PublicContentTextData", englishPublicContentTextData);
+        IndexDutyObjectives("WKSMissionText", englishWksMissionText);
+
         var duplicateQuestIdsByEnglish = duplicateQuestIdsBuilder.Count == 0
             ? EmptyStringUintArrayMap
             : duplicateQuestIdsBuilder.ToDictionary(
@@ -1007,6 +1118,7 @@ public sealed class QuestLookup
             leveDescById,
             leveDescByEnglish,
             journalLabelByEnglish,
+            dutyObjectiveByEnglish,
             readPrimarySheet,
             readFallbackSheet,
             readClientFile,
@@ -1598,6 +1710,29 @@ public sealed class QuestLookup
             var name = selector(row);
             if (!string.IsNullOrWhiteSpace(name))
                 list.Add((row.RowId, name));
+        }
+
+        return list;
+    }
+
+    private static List<(uint Id, string Text)> ReadVariantTextList<T>(
+        IDataManager dm,
+        Func<T, ReadOnlySeString> selector)
+        where T : struct, IExcelRow<T>
+    {
+        var sheet = dm.GetExcelSheet<T>();
+        if (sheet is null)
+            return [];
+
+        var list = new List<(uint Id, string Text)>(sheet.Count);
+        foreach (var row in sheet)
+        {
+            var variants = SeStringVariants.Extract(selector(row));
+            for (var i = 0; i < variants.Count; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(variants[i]))
+                    list.Add((row.RowId, variants[i]));
+            }
         }
 
         return list;

@@ -262,6 +262,64 @@ public class RawExdTranslationLoaderTests
     }
 
     [Fact]
+    public void BuildArtifact_MapsAnimaTalkFateEventEnpcTitleAndTreasureSlots()
+    {
+        var sheetsData = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["AnimaWeapon5SpiritTalkParam"] = new()
+            {
+                [1] = [Utf8("開場白台詞"), Utf8("結尾台詞")],
+            },
+            ["AnimaWeaponFUITalkParam"] = new()
+            {
+                [2] = [Utf8("魂武介面開場"), Utf8("魂武介面結尾")],
+            },
+            ["FateEvent"] = new()
+            {
+                [3] =
+                [
+                    Utf8("事件第一句"),
+                    Utf8("事件第二句"),
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                    Utf8("事件第八句"),
+                ],
+            },
+            ["ENpcResident"] = new()
+            {
+                [1001] = [Utf8("阿爾菲諾"), Utf8("阿爾菲諾"), Utf8("拂曉血盟")],
+            },
+            ["Treasure"] = new()
+            {
+                [50] = [Utf8("寶箱"), Utf8("寶箱")],
+            },
+        };
+
+        var artifact = RawExdTranslationLoader.BuildArtifact(
+            sheetsData.Keys.ToArray(),
+            sheet => sheetsData.GetValueOrDefault(sheet),
+            _ => null,
+            "en",
+            "TC",
+            "2026.11.05");
+
+        Assert.Equal("開場白台詞", artifact.Sheets["AnimaWeapon5SpiritTalkParam"]["1"]["Prologue"][0]);
+        Assert.Equal("結尾台詞", artifact.Sheets["AnimaWeapon5SpiritTalkParam"]["1"]["Epilogue"][0]);
+        Assert.Equal("魂武介面開場", artifact.Sheets["AnimaWeaponFUITalkParam"]["2"]["Prologue"][0]);
+        Assert.Equal("魂武介面結尾", artifact.Sheets["AnimaWeaponFUITalkParam"]["2"]["Epilogue"][0]);
+        Assert.Equal(8, artifact.Sheets["FateEvent"]["3"]["Text"].Length);
+        Assert.Equal("事件第一句", artifact.Sheets["FateEvent"]["3"]["Text"][0]);
+        Assert.Equal("事件第二句", artifact.Sheets["FateEvent"]["3"]["Text"][1]);
+        Assert.Equal("事件第八句", artifact.Sheets["FateEvent"]["3"]["Text"][7]);
+        Assert.Equal("阿爾菲諾", artifact.Sheets["ENpcResident"]["1001"]["Singular"][0]);
+        Assert.Equal("拂曉血盟", artifact.Sheets["ENpcResident"]["1001"]["Title"][0]);
+        Assert.Equal("寶箱", artifact.Sheets["Treasure"]["50"]["Unknown0"][0]);
+    }
+
+    [Fact]
     public void SheetSpecs_MatchesSheetCatalogOneToOne()
     {
         var dataManager = new StubDataManager();

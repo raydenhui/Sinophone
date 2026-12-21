@@ -108,7 +108,7 @@ public static class SheetCatalog
 {
     public static IReadOnlyList<ISheetDescriptor> Create(IDataManager dataManager)
     {
-        var descriptors = new List<ISheetDescriptor>(35);
+        var descriptors = new List<ISheetDescriptor>(45);
 
         Add<DefaultTalk>(dataManager, descriptors, "DefaultTalk", "Text", false,
             static row => ExtractCollection(row.Text));
@@ -177,6 +177,16 @@ public static class SheetCatalog
             static row => ExtractSingle(row.Unknown1));
         Add<InclusionShopWelcomText>(dataManager, descriptors, "InclusionShopWelcomText", "Unknown0", false,
             static row => ExtractSingle(row.Unknown0));
+        Add<AnimaWeapon5SpiritTalkParam>(dataManager, descriptors, "AnimaWeapon5SpiritTalkParam", "Prologue", false,
+            static row => ExtractSingle(row.Prologue));
+        Add<AnimaWeapon5SpiritTalkParam>(dataManager, descriptors, "AnimaWeapon5SpiritTalkParam", "Epilogue", false,
+            static row => ExtractSingle(row.Epilogue));
+        Add<AnimaWeaponFUITalkParam>(dataManager, descriptors, "AnimaWeaponFUITalkParam", "Prologue", false,
+            static row => ExtractSingle(row.Prologue));
+        Add<AnimaWeaponFUITalkParam>(dataManager, descriptors, "AnimaWeaponFUITalkParam", "Epilogue", false,
+            static row => ExtractSingle(row.Epilogue));
+        Add<FateEvent>(dataManager, descriptors, "FateEvent", "Text", false,
+            static row => ExtractCollection(row.Text));
 
         Add<Addon>(dataManager, descriptors, "Addon", "Text", false,
             static row => ExtractSingle(row.Text),
@@ -224,10 +234,14 @@ public static class SheetCatalog
 
         Add<ENpcResident>(dataManager, descriptors, "ENpcResident", "Singular", true,
             static row => ExtractSingle(row.Singular));
+        Add<ENpcResident>(dataManager, descriptors, "ENpcResident", "Title", true,
+            static row => ExtractSingle(row.Title));
         Add<BNpcName>(dataManager, descriptors, "BNpcName", "Singular", true,
             static row => ExtractSingle(row.Singular));
         Add<EObjName>(dataManager, descriptors, "EObjName", "Singular", true,
             static row => ExtractSingle(row.Singular));
+        Add<Treasure>(dataManager, descriptors, "Treasure", "Unknown0", true,
+            static row => ExtractSingle(row.Unknown0));
         Add<SnipeTalkName>(dataManager, descriptors, "SnipeTalkName", "Name", true,
             static row => ExtractSingle(row.Name));
         Add<Item>(dataManager, descriptors, "Item", "Name", true,

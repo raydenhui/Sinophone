@@ -1288,4 +1288,104 @@ public class QuestLookupTests
         Assert.False(pendingAfter);
         Assert.Equal("來自第8個任務腳本的正確翻譯。", resolved);
     }
+
+    [Fact]
+    public void DutyObjectives_IndexesAllFourSheetsWithPreloadedAndLazyRawFallbackAndSoftHyphenSupport()
+    {
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 200)], 1);
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/InstanceContentTextData.exh"] = singleColExh,
+            ["exd/InstanceContentTextData_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (1u, NativeTestData.BuildPayload(4, [0], "擊敗頭目"), 0),
+                (2u, NativeTestData.BuildPayload(4, [0], ""), 0),
+            ]),
+            ["exd/MassivePcContentTextData.exh"] = singleColExh,
+            ["exd/MassivePcContentTextData_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (10u, NativeTestData.BuildPayload(4, [0], "鎮壓北側據點"), 0),
+            ]),
+            ["exd/PublicContentTextData.exh"] = singleColExh,
+            ["exd/PublicContentTextData_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (20u, NativeTestData.BuildPayload(4, [0], "調查遺跡核心"), 0),
+            ]),
+            ["exd/WKSMissionText.exh"] = singleColExh,
+            ["exd/WKSMissionText_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (30u, NativeTestData.BuildPayload(4, [0], "收集特殊礦石"), 0),
+            ]),
+        };
+        var fallbackFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/InstanceContentTextData.exh"] = singleColExh,
+            ["exd/InstanceContentTextData_0_chs.exd"] = NativeTestData.BuildExd(
+            [
+                (2u, NativeTestData.BuildPayload(4, [0], "破坏以太水晶"), 0),
+            ]),
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        using var fallbackSource = new NativeRawPageSource(p => fallbackFiles.GetValueOrDefault(p), "chs");
+
+        // Preload ONLY InstanceContentTextData in primaryRawSheets; leave the other 3 sheets to
+        // test lazy fallback through readPrimarySheet / readFallbackSheet.
+        var preloadedPrimary = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["InstanceContentTextData"] = primarySource.ReadSheetStrings("InstanceContentTextData")!,
+        };
+
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: preloadedPrimary,
+            fallbackRawSheets: null,
+            readPrimarySheet: primarySource.ReadSheetStrings,
+            readFallbackSheet: fallbackSource.ReadSheetStrings,
+            englishInstanceContentTextData:
+            [
+                (1u, "Defeat boss"),
+                (2u, "Destroy the aether crystal"),
+            ],
+            englishMassivePcContentTextData:
+            [
+                (10u, "Secure the northern outpost"),
+            ],
+            englishPublicContentTextData:
+            [
+                (20u, "Examine the extraordinarily unstable core"),
+            ],
+            englishWksMissionText:
+            [
+                (30u, "Collect stellar samples"),
+            ]);
+
+        Assert.Equal(5, lookup.DutyObjectiveCount);
+
+        // Short 2-word objective resolves cleanly even though IsEligibleForDialogueFallback would reject it.
+        Assert.False(QuestLookup.IsEligibleForDialogueFallback("Defeat boss"));
+        Assert.True(lookup.TryResolveDutyObjectiveByEnglish("Defeat boss", out var inst1));
+        Assert.Equal("擊敗頭目", inst1);
+        Assert.True(lookup.TryResolveQuestDetailLineForAny([], "Defeat boss", null, out var viaDetail));
+        Assert.Equal("擊敗頭目", viaDetail);
+
+        // Empty primary row falls back to Simplified archive with S2T OpenCC conversion.
+        Assert.True(lookup.TryResolveQuestDetailLine(0u, "Destroy the aether crystal", null, out var fbObj));
+        Assert.Equal(ChineseConverter.Convert("破坏以太水晶", ChineseConversion.SimplifiedToTraditional), fbObj);
+
+        // MassivePcContentTextData, PublicContentTextData (with soft-hyphen wrap), and WKSMissionText.
+        Assert.True(lookup.TryResolveQuestDetailLineForAny([], "Secure the northern outpost", null, out var massive));
+        Assert.Equal("鎮壓北側據點", massive);
+
+        Assert.True(lookup.TryResolveQuestDetailLineForAny(
+            [],
+            "Examine the extraor-\rdinarily unstable core",
+            null,
+            out var publicObj));
+        Assert.Equal("調查遺跡核心", publicObj);
+
+        Assert.True(lookup.TryResolveQuestDetailLineForAny([], "Collect stellar samples", null, out var wks));
+        Assert.Equal("收集特殊礦石", wks);
+    }
 }

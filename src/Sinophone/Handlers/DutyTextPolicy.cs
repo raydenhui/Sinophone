@@ -16,7 +16,9 @@ internal static partial class DutyTextPolicy
     public const string RaidFinderAddon = "RaidFinder";
     public const string JournalDetailAddon = "JournalDetail";
     public const string ContentsFinderConfirmAddon = "ContentsFinderConfirm";
+    public const string ContentsFinderStatusAddon = "ContentsFinderStatus";
     public const string ContentsInfoAddon = "ContentsInfo";
+    public const string ContentsNoteAddon = "ContentsNote";
     public const string LookingForGroupAddon = "LookingForGroup";
     public const string LookingForGroupDetailAddon = "LookingForGroupDetail";
 
@@ -51,15 +53,23 @@ internal static partial class DutyTextPolicy
 
     /// <summary>
     /// True when <paramref name="addonName"/> has at least one active compatible-native surface.
-    /// <c>ContentsFinderConfirm</c>, <c>LookingForGroup</c>, and <c>LookingForGroupDetail</c> only
-    /// display duty names (never duty descriptions), so they stay idle when only
-    /// <c>DutyDescriptions</c> is enabled.
+    /// <c>RaidFinder</c>, <c>ContentsFinderConfirm</c>, <c>ContentsFinderStatus</c>,
+    /// <c>LookingForGroup</c>, and <c>LookingForGroupDetail</c> only display duty names (never
+    /// duty descriptions; <c>RaidFinder</c>'s description lives in its embedded <c>JournalDetail</c>),
+    /// so they stay idle when only <c>DutyDescriptions</c> is enabled.
     /// </summary>
     public static bool IsAddonEnabled(Configuration configuration, string addonName)
         => addonName switch
         {
-            ContentsFinderAddon or JournalDetailAddon or ContentsInfoAddon => IsAnyDutyInGameText(configuration),
-            ContentsFinderConfirmAddon or LookingForGroupAddon or LookingForGroupDetailAddon => IsDutyNameInGameText(configuration),
+            ContentsFinderAddon
+                or JournalDetailAddon
+                or ContentsInfoAddon
+                or ContentsNoteAddon => IsAnyDutyInGameText(configuration),
+            RaidFinderAddon
+                or ContentsFinderConfirmAddon
+                or ContentsFinderStatusAddon
+                or LookingForGroupAddon
+                or LookingForGroupDetailAddon => IsDutyNameInGameText(configuration),
             _ => false,
         };
 

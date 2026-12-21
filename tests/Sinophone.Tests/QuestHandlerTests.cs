@@ -2148,4 +2148,220 @@ public sealed class QuestHandlerAsyncTests
             Assert.False(questSwapper.IsBoundTo(QuestTextPolicy.JournalDetailAddon, &jdDuty->AtkUnitBase));
         }
     }
+
+    [Fact]
+    public void ScenarioTreeAndRecommendList_PolicyGatingAndNoPostDrawRestore()
+    {
+        Assert.False(QuestTextPolicy.RequiresPostDrawRestore(QuestTextPolicy.ScenarioTreeAddon));
+        Assert.False(QuestTextPolicy.RequiresPostDrawRestore(QuestTextPolicy.RecommendListAddon));
+
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        config.QuestSettings.Mode = DisplayMode.InGameText;
+        config.QuestDetailSettings.Mode = DisplayMode.Off;
+
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.True(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.ScenarioTreeAddon));
+        Assert.True(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.RecommendListAddon));
+
+        // When only QuestDetails is InGameText (Quests is Off), title-only addons stay idle.
+        config.QuestSettings.Mode = DisplayMode.Off;
+        config.QuestDetailSettings.Mode = DisplayMode.InGameText;
+        Assert.False(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.ScenarioTreeAddon));
+        Assert.False(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.RecommendListAddon));
+        Assert.True(QuestTextPolicy.IsAddonEnabled(config, QuestTextPolicy.ToDoListAddon));
+        Assert.False(QuestTextPolicy.IsAddonEnabled(config, "UnknownAddon"));
+    }
+
+    [Fact]
+    public void ScenarioTree_AllocatedAtkNodes_UsesCandidateIdsRespectsShowEnglishAndPreservesLayout()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 200)], 1);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = NativeTestData.BuildExd(
+            [
+                // Two quests share the English title "Close to Home": candidate ID must disambiguate!
+                (65_621u, NativeTestData.BuildPayload(8, [0, 4], "森之都的冒險者", "ManFst002_00085"), 0),
+                (65_644u, NativeTestData.BuildPayload(8, [0, 4], "海之都的冒險者", "ManSea002_00108"), 0),
+                (66_010u, NativeTestData.BuildPayload(8, [0, 4], "劍術師的考驗", "ClsGla001_00474"), 0),
+                (66_011u, NativeTestData.BuildPayload(8, [0, 4], "未列於候選的任務", "Other_00475"), 0),
+            ]),
+        };
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_621u, "Close to Home", "ManFst002_00085"),
+                (65_644u, "Close to Home", "ManSea002_00108"),
+                (66_010u, "Way of the Gladiator", "ClsGla001_00474"),
+                (66_011u, "Fallback Quest Title", "Other_00475"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source));
+
+        using var harness = new QuestHandlerTests();
+        var swapper = harness.CreateSwapper();
+
+        unsafe
+        {
+            var addon = harness.Alloc<AtkUnitBase>();
+            var root = harness.Alloc<AtkResNode>();
+            var msqNode = harness.AllocTextNode("Close to Home", width: 260, height: 22);
+            var jobNode = harness.AllocTextNode("Way of the Gladiator", width: 260, height: 22);
+            var fallbackNode = harness.AllocTextNode("Fallback Quest Title", width: 260, height: 22);
+            addon->RootNode = root;
+            root->ChildNode = (AtkResNode*)msqNode;
+            msqNode->AtkResNode.NextSiblingNode = (AtkResNode*)jobNode;
+            jobNode->AtkResNode.NextSiblingNode = (AtkResNode*)fallbackNode;
+
+            // Compact 16-bit IDs (108 -> 65644, 474 -> 66010) from AgentScenarioTreeData pick
+            // Limsa's "海之都的冒險者" over Gridania's "森之都的冒險者".
+            Assert.True(QuestHandler.TranslateScenarioTreeCore(
+                swapper,
+                addon,
+                scenarioQuestIds: [108u, 474u],
+                lookup,
+                translateTitles: true,
+                showEnglish: true));
+
+            Assert.Equal("海之都的冒險者 (Close to Home)", QuestHandlerTests.ReadNodeText(msqNode));
+            Assert.Equal("劍術師的考驗 (Way of the Gladiator)", QuestHandlerTests.ReadNodeText(jobNode));
+            Assert.Equal("未列於候選的任務 (Fallback Quest Title)", QuestHandlerTests.ReadNodeText(fallbackNode));
+            Assert.Equal(TextFlags.None, msqNode->TextFlags & TextFlags.Ellipsis);
+            Assert.Equal(TextFlags.None, jobNode->TextFlags & TextFlags.Ellipsis);
+
+            // ShowEnglish OFF produces pure Chinese titles.
+            swapper.ClearAddon(QuestTextPolicy.ScenarioTreeAddon, addon);
+            Assert.True(QuestHandler.TranslateScenarioTreeCore(
+                swapper,
+                addon,
+                scenarioQuestIds: [108u, 474u],
+                lookup,
+                translateTitles: true,
+                showEnglish: false));
+            Assert.Equal("海之都的冒險者", QuestHandlerTests.ReadNodeText(msqNode));
+            Assert.Equal("劍術師的考驗", QuestHandlerTests.ReadNodeText(jobNode));
+        }
+    }
+
+    [Fact]
+    public void RecommendList_AllocatedAtkNodes_SwapsQuestLeveAndJournalLabelsWithAffixes()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 100)], 1);
+        var leveExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100)], 1);
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100)], 1);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (65_537u, NativeTestData.BuildPayload(8, [0, 4], "初出茅廬", "ManFst001_00001"), 0),
+            ]),
+            ["exd/Leve.exh"] = leveExh,
+            ["exd/Leve_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (101u, NativeTestData.BuildPayload(8, [0, 4], "討伐魔物委託", "前往黑衣森林討伐魔物。"), 0),
+            ]),
+            ["exd/JournalSection.exh"] = singleColExh,
+            ["exd/JournalSection_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (1u, NativeTestData.BuildPayload(4, [0], "主要任務"), 0),
+            ]),
+        };
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65_537u, "Close to Home", "ManFst001_00001")],
+            englishLeves: [(101u, "Slay the Spriggans", "Venture into the Black Shroud.")],
+            englishJournalSections: [(1u, "Main Scenario")],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source));
+
+        using var harness = new QuestHandlerTests();
+        var swapper = harness.CreateSwapper();
+
+        unsafe
+        {
+            var addon = harness.Alloc<AtkUnitBase>();
+            var root = harness.Alloc<AtkResNode>();
+            var questNode = harness.AllocTextNode("Lv. 1 Close to Home", width: 320, height: 22);
+            var leveNode = harness.AllocTextNode("Slay the Spriggans", width: 320, height: 22);
+            var sectionNode = harness.AllocTextNode("Main Scenario", width: 200, height: 22);
+            addon->RootNode = root;
+            root->ChildNode = (AtkResNode*)questNode;
+            questNode->AtkResNode.NextSiblingNode = (AtkResNode*)leveNode;
+            leveNode->AtkResNode.NextSiblingNode = (AtkResNode*)sectionNode;
+
+            Assert.True(QuestHandler.TranslateRecommendListCore(
+                swapper,
+                addon,
+                lookup,
+                translateTitles: true,
+                showEnglish: true));
+
+            Assert.Equal("Lv. 1 初出茅廬 (Close to Home)", QuestHandlerTests.ReadNodeText(questNode));
+            Assert.Equal("討伐魔物委託 (Slay the Spriggans)", QuestHandlerTests.ReadNodeText(leveNode));
+            Assert.Equal("主要任務", QuestHandlerTests.ReadNodeText(sectionNode));
+            Assert.Equal(TextFlags.None, questNode->TextFlags & TextFlags.Ellipsis);
+        }
+    }
+
+    [Fact]
+    public void ToDoList_AllocatedAtkNodes_TranslatesShortInstanceAndCosmicObjectivesWithoutTrackedQuests()
+    {
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100)], 1);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/InstanceContentTextData.exh"] = singleColExh,
+            ["exd/InstanceContentTextData_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (10u, NativeTestData.BuildPayload(4, [0], "打倒頭目"), 0),
+            ]),
+            ["exd/WKSMissionText.exh"] = singleColExh,
+            ["exd/WKSMissionText_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (20u, NativeTestData.BuildPayload(4, [0], "採集星海樣本"), 0),
+            ]),
+        };
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            readPrimarySheet: source.ReadSheetStrings,
+            englishInstanceContentTextData: [(10u, "Defeat the boss")],
+            englishWksMissionText: [(20u, "Gather lunar ore")]);
+
+        using var harness = new QuestHandlerTests();
+        var swapper = harness.CreateSwapper();
+
+        unsafe
+        {
+            var todo = harness.Alloc<AddonToDoList>();
+            var root = harness.Alloc<AtkResNode>();
+            var instanceObj = harness.AllocTextNode("• Defeat the boss 0/1", width: 260, height: 22);
+            var cosmicObj = harness.AllocTextNode("• Gather lunar ore 2/5", width: 260, height: 22);
+            todo->AtkUnitBase.RootNode = root;
+            root->ChildNode = (AtkResNode*)instanceObj;
+            instanceObj->AtkResNode.NextSiblingNode = (AtkResNode*)cosmicObj;
+
+            Assert.True(QuestHandler.TranslateToDoListCore(
+                swapper,
+                todo,
+                trackedQuestIds: [],
+                trackedLeveIds: [],
+                trackedQuestIdByName: null,
+                lookup,
+                store: null,
+                translateTitles: false,
+                translateDetails: true,
+                showEnglish: false,
+                playerName: null));
+
+            Assert.Equal("• 打倒頭目 0/1", QuestHandlerTests.ReadNodeText(instanceObj));
+            Assert.Equal("• 採集星海樣本 2/5", QuestHandlerTests.ReadNodeText(cosmicObj));
+        }
+    }
 }

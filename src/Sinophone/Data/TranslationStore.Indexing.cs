@@ -45,6 +45,13 @@ public sealed partial class TranslationStore
 
             var isNameSheet = descriptor.IsNameSheet;
             var isAddon = string.Equals(descriptor.Name, "Addon", StringComparison.Ordinal);
+            // Keep ENpcResident.Title under its own sheet key so titles never overwrite
+            // ENpcResident.Singular row-id lookups or pollute the reverse speaker map.
+            var nameSheetKey = isNameSheet
+                && string.Equals(descriptor.Name, "ENpcResident", StringComparison.Ordinal)
+                && string.Equals(descriptor.FieldName, "Title", StringComparison.Ordinal)
+                ? "ENpcResident.Title"
+                : descriptor.Name;
 
             foreach (var (rowKey, fields) in rows)
             {
@@ -90,7 +97,7 @@ public sealed partial class TranslationStore
                     RegisterStyle(display, rawChinese);
 
                     if (isNameSheet)
-                        _names.AddRow(descriptor.Name, rowId, display);
+                        _names.AddRow(nameSheetKey, rowId, display);
 
                     if (rowSlots is not null && string.IsNullOrEmpty(rowSlots[i]))
                         rowSlots[i] = display;
@@ -123,7 +130,7 @@ public sealed partial class TranslationStore
                         KanaTextAdd result;
                         if (isNameSheet)
                         {
-                            var sheetResult = _names.AddSheetText(descriptor.Name, key, display);
+                            var sheetResult = _names.AddSheetText(nameSheetKey, key, display);
                             result = IsSelectionEntityNameSheet(descriptor.Name)
                                 ? sheetResult
                                 : _names.AddText(key, display);
