@@ -355,7 +355,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Place names & map (`Map`)
 - **Description:** Zone banners, minimap, world map, Teleport, Aethernet, weather tooltips, and Party Finder locations.
 - **Game UI covered:**
-  - *Compatible native:* `_AreaText`, `_LocationTitle`, `_LocationTitleShort`, `_DTR`, `_NaviMap`, `AreaMap`, `Teleport`, `TelepotTown`, map-marker and `_NaviMap` weather `Tooltip` (`PlaceNameHandler`), and `LookingForGroupDetail` location (`DutyHandler`), using `PlaceName`, `Aetheryte`, `HousingAethernet`, `Town`, `Weather`, `ExVersion`, `FishingSpot`, and `GatheringPointName`.
+  - *Compatible native:* `_LocationTitle`, `_LocationTitleShort`, `_DTR`, `_NaviMap`, `AreaMap`, `Teleport`, `TelepotTown`, map-marker and `_NaviMap` weather `Tooltip` (`PlaceNameHandler`), and `LookingForGroupDetail` location (`DutyHandler`), using `PlaceName`, `Aetheryte`, `HousingAethernet`, `Town`, `Weather`, `ExVersion`, `FishingSpot`, and `GatheringPointName`.
   - *Full native:* Replaces `PlaceName`, `Aetheryte` (col 17 protected), `HousingAethernet`, `Town`, `Weather`, `ExVersion`, `FishingSpot`, and `GatheringPointName`.
   - *Overlay:* Not supported.
 - **What changes when enabled:** Zone titles, maps, weather tooltips, and teleport destinations render in Chinese. In Compatible native, `Teleport` and `TelepotTown` **restore original English on `PostDraw`** for teleport/navigation plugins (Lifestream, Teleporter, GatherBuddy).

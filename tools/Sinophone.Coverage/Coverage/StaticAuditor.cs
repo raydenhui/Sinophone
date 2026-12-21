@@ -65,7 +65,10 @@ internal static class StaticAuditor
         new()
         {
             [TranslationSurface.Quests] = new(["Leve"], StringComparer.Ordinal),
-            [TranslationSurface.QuestDetails] = new(["Leve"], StringComparer.Ordinal),
+            [TranslationSurface.QuestDetails] = new(
+                ["Leve", "InstanceContentTextData", "MassivePcContentTextData", "PublicContentTextData", "WKSMissionText"],
+                StringComparer.Ordinal),
+            [TranslationSurface.Interactables] = new(["GatheringPointName"], StringComparer.Ordinal),
             [TranslationSurface.Menus] = new(
                 ["ClassJob", "BaseParam", "BeastTribe", "LogFilter", "LogKind"],
                 StringComparer.Ordinal),
@@ -679,6 +682,62 @@ internal static class StaticAuditor
         {
             if (!menuAddons.Contains(addon))
                 errors.Add($"MenuChromeTextPolicy.AllowedAddons contains '{addon}' missing from SurfaceCoverageCatalog(Menus).InGameTextAddons.");
+        }
+
+        var menuSheets = new HashSet<string>(
+            SurfaceCoverageCatalog.For(TranslationSurface.Menus).InGameTextSheets,
+            StringComparer.Ordinal);
+        foreach (var sheet in MenuLookup.MenuSheetNames)
+        {
+            if (!menuSheets.Contains(sheet))
+                errors.Add($"MenuLookup.MenuSheetNames contains '{sheet}' missing from SurfaceCoverageCatalog(Menus).InGameTextSheets.");
+        }
+
+        var chatAddons = new HashSet<string>(
+            SurfaceCoverageCatalog.For(TranslationSurface.ChatLog).InGameTextAddons,
+            StringComparer.Ordinal);
+        foreach (var addon in ChatLogTextPolicy.PanelAddonNames)
+        {
+            if (!chatAddons.Contains(addon))
+                errors.Add($"ChatLogTextPolicy.PanelAddonNames contains '{addon}' missing from SurfaceCoverageCatalog(ChatLog).InGameTextAddons.");
+        }
+
+        string[] vendorShopAddons =
+        [
+            ShopTextPolicy.ShopAddon,
+            ShopTextPolicy.InclusionShopAddon,
+            ShopTextPolicy.ShopExchangeCurrencyAddon,
+            ShopTextPolicy.ShopExchangeItemAddon,
+            ShopTextPolicy.CollectablesShopAddon,
+            ShopTextPolicy.GrandCompanyExchangeAddon,
+            ShopTextPolicy.FreeCompanyCreditShopAddon,
+            ShopTextPolicy.DisposalShopAddon,
+            ShopTextPolicy.LotteryExchangeShopAddon,
+            ShopTextPolicy.FittingShopAddon,
+        ];
+        string[] itemOnlyShopAddons =
+        [
+            ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon,
+            ShopTextPolicy.NeedGreedAddon,
+        ];
+        var shopAddons = new HashSet<string>(
+            SurfaceCoverageCatalog.For(TranslationSurface.Shops).InGameTextAddons,
+            StringComparer.Ordinal);
+        var itemAddons = new HashSet<string>(
+            SurfaceCoverageCatalog.For(TranslationSurface.Items).InGameTextAddons,
+            StringComparer.Ordinal);
+        foreach (var addon in vendorShopAddons)
+        {
+            if (!shopAddons.Contains(addon))
+                errors.Add($"ShopTextPolicy vendor addon '{addon}' missing from SurfaceCoverageCatalog(Shops).InGameTextAddons.");
+            if (!itemAddons.Contains(addon))
+                errors.Add($"ShopTextPolicy vendor addon '{addon}' missing from SurfaceCoverageCatalog(Items).InGameTextAddons.");
+        }
+
+        foreach (var addon in itemOnlyShopAddons)
+        {
+            if (!itemAddons.Contains(addon))
+                errors.Add($"ShopTextPolicy item-only addon '{addon}' missing from SurfaceCoverageCatalog(Items).InGameTextAddons.");
         }
 
         var shopSheets = new HashSet<string>(

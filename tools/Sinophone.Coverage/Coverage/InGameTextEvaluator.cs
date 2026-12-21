@@ -63,6 +63,10 @@ internal sealed class InGameTextEvaluator
         "JournalCategory",
         "JournalGenre",
         "JournalSection",
+        "InstanceContentTextData",
+        "MassivePcContentTextData",
+        "PublicContentTextData",
+        "WKSMissionText",
         "ContentFinderCondition",
         "ContentFinderConditionTransient",
         "ContentRoulette",
@@ -85,6 +89,8 @@ internal sealed class InGameTextEvaluator
         "ClassJob",
         "BaseParam",
         "BeastTribe",
+        "LogFilter",
+        "LogKind",
         "LogMessage",
         .. ShopLookup.ShopSheetNames,
         .. CollectibleLookup.CollectibleSheetNames,
@@ -169,7 +175,11 @@ internal sealed class InGameTextEvaluator
             englishJournalGenres: LoadColumn("JournalGenre", "Name"),
             englishJournalSections: LoadColumn("JournalSection", "Name"),
             primaryRawSheets: primaryRaw,
-            fallbackRawSheets: fallbackRaw);
+            fallbackRawSheets: fallbackRaw,
+            englishInstanceContentTextData: LoadColumn("InstanceContentTextData", "Text"),
+            englishMassivePcContentTextData: LoadColumn("MassivePcContentTextData", "Text"),
+            englishPublicContentTextData: LoadColumn("PublicContentTextData", "TextData"),
+            englishWksMissionText: LoadColumn("WKSMissionText", "Text"));
 
         var dutyLookup = DutyLookup.Build(
             _variant,
@@ -209,7 +219,8 @@ internal sealed class InGameTextEvaluator
             englishPlaces: placeNames,
             englishWeathers: LoadTwoColumns("Weather", "Name", "Description"),
             englishGatheringPoints: LoadTwoColumns("GatheringPointName", "Singular", "Plural"),
-            englishTowns: LoadColumn("Town", "Name"));
+            englishTowns: LoadColumn("Town", "Name"),
+            englishExVersions: LoadColumn("ExVersion", "Name"));
 
         var collectibleLookup = CollectibleLookup.Build(
             _variant,
@@ -245,7 +256,9 @@ internal sealed class InGameTextEvaluator
             englishBaseParams: LoadColumn("BaseParam", "Name"),
             englishBeastTribes: LoadThreeColumns("BeastTribe", "Name", "Plural", "NameRelation")
                 .Select(static b => (b.Id, b.Col1, b.Col2, b.Col3))
-                .ToList());
+                .ToList(),
+            englishLogFilters: LoadColumn("LogFilter", "Name"),
+            englishLogKinds: LoadColumn("LogKind", "Format"));
 
         var chatLogLookup = ChatLogLookup.Build(
             _variant,
@@ -545,6 +558,18 @@ internal sealed class InGameTextEvaluator
         ProbeByRow(tally, "Leve.Description", loadTable("Leve"), ["Description"], primaryRaw, "Leve", 1,
             (_, en) => lookup.TryResolveLeveDescriptionByEnglish(en, out var zh) ? zh : null,
             (id, _) => lookup.TryResolveLeveDescriptionById(id, out var zh) ? zh : null);
+        ProbeByRow(tally, "InstanceContentTextData.Text", loadTable("InstanceContentTextData"), ["Text"], primaryRaw, "InstanceContentTextData", 0,
+            (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "MassivePcContentTextData.Text", loadTable("MassivePcContentTextData"), ["Text"], primaryRaw, "MassivePcContentTextData", 0,
+            (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "PublicContentTextData.TextData", loadTable("PublicContentTextData"), ["TextData"], primaryRaw, "PublicContentTextData", 0,
+            (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "WKSMissionText.Text", loadTable("WKSMissionText"), ["Text"], primaryRaw, "WKSMissionText", 0,
+            (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null);
         return tally;
     }
 
@@ -566,6 +591,9 @@ internal sealed class InGameTextEvaluator
         ProbeByRow(tally, "GatheringPointName.Singular", loadTable("GatheringPointName"), ["Singular"], primaryRaw, "GatheringPointName", 0,
             (_, en) => lookup.TryResolveGatheringPointByEnglish(en, out var zh) ? zh : null,
             (id, _) => lookup.TryResolveGatheringPointById(id, out var zh) ? zh : null);
+        ProbeByRow(tally, "ExVersion.Name", loadTable("ExVersion"), ["Name"], primaryRaw, "ExVersion", 0,
+            (_, en) => lookup.TryResolveExVersionByEnglish(en, out var zh) ? zh : null,
+            (id, _) => lookup.TryResolveExVersionById(id, out var zh) ? zh : null);
         return tally;
     }
 
@@ -618,6 +646,13 @@ internal sealed class InGameTextEvaluator
         ProbeByRow(tally, "ConfigKey.Text", loadTable("ConfigKey"), ["Text"], primaryRaw, "ConfigKey", 1,
             (_, en) => lookup.TryResolveMenuLabel(en, out var zh) ? zh : null,
             (_, en) => lookup.TryResolveMenuLabel(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "LogFilter.Name", loadTable("LogFilter"), ["Name"], primaryRaw, "LogFilter", 0,
+            (_, en) => lookup.TryResolveMenuLabel(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveMenuLabel(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "LogKind.Format", loadTable("LogKind"), ["Format"], primaryRaw, "LogKind", 0,
+            (_, en) => lookup.TryResolveMenuLabel(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveMenuLabel(en, out var zh) ? zh : null,
+            skipPredicate: static en => MenuLookup.ContainsRuntimeMacroText(en));
         ProbeByRow(tally, "Addon.Text", loadTable("Addon"), ["Text"], primaryRaw, "Addon", 0,
             (_, en) => lookup.TryResolveMenuLabel(en, out var zh) ? zh : null,
             (_, en) => lookup.TryResolveMenuLabel(en, out var zh) ? zh : null,

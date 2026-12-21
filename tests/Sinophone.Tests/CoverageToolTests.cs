@@ -216,10 +216,14 @@ public class CoverageToolTests
         var page = Sources.SheetsForScope("page").ToHashSet(StringComparer.Ordinal);
         var all = Sources.SheetsForScope("all").ToHashSet(StringComparer.Ordinal);
 
-        Assert.Equal(53, store.Count);
+        Assert.Equal(57, store.Count);
         Assert.True(inGame.IsSupersetOf(store));
         Assert.Contains("ConfigKey", inGame);
+        Assert.Contains("LogFilter", inGame);
+        Assert.Contains("LogKind", inGame);
         Assert.Contains("LogMessage", inGame);
+        Assert.Contains("WKSMissionText", inGame);
+        Assert.Contains("ExVersion", inGame);
         Assert.Contains("ContentFinderConditionTransient", inGame);
         Assert.True(page.Count >= 400);
         Assert.True(all.IsSupersetOf(inGame));

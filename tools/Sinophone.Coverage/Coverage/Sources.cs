@@ -51,6 +51,11 @@ internal static class Sources
         new("Talk", "GimmickBill", "Text", false, SourceKind.TalkRow),
         new("Talk", "GuildleveAssignmentTalk", "Talk", false, SourceKind.TalkRow),
         new("Talk", "CraftLeveTalk", "Talk", false, SourceKind.TalkRow),
+        new("Talk", "AnimaWeapon5SpiritTalkParam", "Prologue", false, SourceKind.TalkRow),
+        new("Talk", "AnimaWeapon5SpiritTalkParam", "Epilogue", false, SourceKind.TalkRow),
+        new("Talk", "AnimaWeaponFUITalkParam", "Prologue", false, SourceKind.TalkRow),
+        new("Talk", "AnimaWeaponFUITalkParam", "Epilogue", false, SourceKind.TalkRow),
+        new("Talk", "FateEvent", "Text", false, SourceKind.TalkRow),
         new("Talk", "GimmickYesNo", "Message", false, SourceKind.TalkRow),
         new("Talk", "GoldSaucerTalk", "Message", false, SourceKind.TalkRow),
         new("Talk", "MassivePcContentTextData", "Text", false, SourceKind.TalkRow),
@@ -102,8 +107,10 @@ internal static class Sources
 
         // Nameplates.
         new("Nameplates", "ENpcResident", "Singular", true, SourceKind.Name),
+        new("Nameplates", "ENpcResident", "Title", true, SourceKind.Name),
         new("Nameplates", "BNpcName", "Singular", true, SourceKind.Name),
         new("Nameplates", "EObjName", "Singular", true, SourceKind.Name),
+        new("Nameplates", "Treasure", "Unknown0", true, SourceKind.Name),
         new("Nameplates", "SnipeTalkName", "Name", true, SourceKind.Name),
 
         // Item name. EventItem ids are skipped by ItemNameHandler (>= 2,000,000), so measuring them
