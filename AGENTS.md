@@ -64,9 +64,11 @@ owner: `NativeUiPolicy.ModeFor` resolves Page, InGameText, Overlay, or Off (with
 yielding window-scoped components when their Full native sibling serves, and `PageAllSheets`
 overriding all component settings), and a handler must check `NativeUiPolicy.Claims` before
 stopping. The first-run window is a 5-step wizard (language, font choice, source, preset, summary)
-and applies one of four `ComponentPresets`: Full Chinese, Plugin-safe (Hybrid: `InGameText` for all
-23 supported components + `NativePage` for 14 Tier-3 safe page-only components + `Off` for 4 Tier-1/2
-sensitive page-only components), Story only, or Overlay only; Plugin-safe is the default. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist), swapping routes via `GameFileRedirectResolver`, flushing unpinned lazy-loaded `RingBuffer` EXD caches (`ExdCacheReloader`), and notifying handlers via `RoutesApplied`; `HashTable` sheets loaded at startup still need a game restart (never call `ExdModule::ChangeLanguage` mid-world). With the General section's fallback variant on, `NativeRawDataStore`
+and applies one of four `ComponentPresets`: Plugin-safe (Hybrid: `InGameText` for all
+23 supported components + `NativePage` for 13 Tier-3 safe page-only components + `Off` for 5 Tier-1/2
+sensitive page-only components including `Voyages`), Story-focused (`StoryOnly`: `NativePage` for 6
+story-critical components + `InGameText` for 14 core world/gameplay components + `Off` for 21), Full
+Chinese, or Overlay only; Plugin-safe is the default. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist), swapping routes via `GameFileRedirectResolver`, flushing unpinned lazy-loaded `RingBuffer` EXD caches (`ExdCacheReloader`), and notifying handlers via `RoutesApplied`; `HashTable` sheets loaded at startup still need a game restart (never call `ExdModule::ChangeLanguage` mid-world). With the General section's fallback variant on, `NativeRawDataStore`
 downloads both primary and fallback raw EXD archives, and `NativePageService` fills empty or
 non-Han cells from the fallback raw archive, converting fallback text to the selected script with
 OpenCC while leaving SeString macros untouched.

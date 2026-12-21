@@ -515,12 +515,12 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 
 <!-- surface:GoldSaucer -->
 #### Gold Saucer & minigames (`GoldSaucer`)
-- **Description:** Gold Saucer events, Chocobo Racing, Lord of Verminion rules/stages, Triple Triad tournaments/rules, Doman Mahjong, Fashion Report, and minigames.
+- **Description:** Gold Saucer events, Chocobo Racing, Lord of Verminion rules/stages, Triple Triad tournaments, Doman Mahjong, Fashion Report, and minigames.
 - **Game UI covered:**
   - *Compatible native:* Not supported (Full native only).
   - *Full native:* Replaces Tier-3 safe sheets: `ChocoboRace*`, `RacingChocobo*`, `GoldSaucerArcadeMachine`, `RideShootingTextData`, `GFate*`, `FashionCheck*`, `TripleTriadCompetition`, `EmjAddon`, `EmjCostumeData`, `EmjVoiceNpc`, `FGSAddon`, `KTGTypeWordTextData`, `MinionRules`, `MinionStage`, `Omikuji*`, `XBM*` (including `XBMPet`), and `YKW`. (`GoldSaucerTextData` and `TripleTriadRule` fall to `Others` because `Saucy` and `TriadBuddy` match them against live addons.)
   - *Overlay:* Not supported.
-- **What changes when enabled:** Gold Saucer GATEs, Chocobo Racing, Verminion, Triple Triad rules, Doman Mahjong, and Fashion Report prompts appear in Chinese via native game pages. Safe to enable in **Plugin-safe**.
+- **What changes when enabled:** Gold Saucer GATEs, Chocobo Racing, Verminion, Triple Triad tournaments, Doman Mahjong, and Fashion Report prompts appear in Chinese via native game pages. Safe to enable in **Plugin-safe**.
 - **Show English:** Not applicable.
 
 <!-- surface:Others -->

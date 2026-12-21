@@ -32,7 +32,7 @@ On first load, a setup wizard guides you through:
 1. **Settings language** (English, Traditional Chinese, Simplified Chinese, or Japanese).
 2. **Live game font check**, with one-click download and live hot-reload of Sinophone's built-in Chinese font pack (no restart needed; or choose Overlay mode without changing game fonts).
 3. **Chinese text source**: official Traditional Chinese (TC) or Simplified Chinese (CN), with optional fallback between the two and OpenCC conversion.
-4. **Display mode preset**: **Plugin-safe** (default), **Full Chinese**, **Story only**, or **Overlay only**.
+4. **Display mode preset**: **Plugin-safe** (default), **Story-focused (Plugin-safe)**, **Full Chinese**, or **Overlay only**.
 
 After setup finishes, Sinophone downloads the official CN/TC game data from [ixion](https://github.com/thewakingsands/ixion) and builds its index in the background. If the download fails, run `/sinophone`, open **Data**, and click **Download / update data**.
 
@@ -60,8 +60,8 @@ If you prefer a different `.ttmp2` Chinese font pack:
 
 ## Compatibility
 
-- **Overlay** and **Compatible native** (**Plugin-safe** preset) leave the game's data unchanged, so other Dalamud plugins still read the game's original text.
-- **Full native** (**Full Chinese** and **Story only** presets) replaces the game's sheet pages directly for full UI and story coverage. Other plugins that read those sheets will see Chinese text.
+- **Overlay** and **Compatible native** (**Plugin-safe** and **Story-focused** presets) keep plugin-sensitive game data unchanged so other Dalamud plugins still read the game's original text.
+- **Full native** (**Full Chinese** preset) replaces the game's sheet pages directly for full UI and story coverage. Other plugins that read those sheets will see Chinese text.
 
 You can switch presets or set modes per group or per component at any time in `/sinophone` → **Components** (see [Component Coverage Reference](docs/component-coverage.md) for exact per-component coverage and plugin-safety notes). When you change **Full native** page settings, click **Apply game pages** (shown when changes are pending) to apply unloaded and lazy-loaded sheets right away; restart the game to refresh sheets already loaded at startup.
 

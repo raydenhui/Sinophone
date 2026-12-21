@@ -1,9 +1,32 @@
 # Sheet compatibility
 
-Date: 2026-12-01. Scope: the sheets Sinophone may replace through the native page path.
+Date: 2026-12-21 (updated from 2026-12-01 baseline). Scope: the sheets Sinophone may replace through the native page path.
 
 This audit answers one question: if Sinophone serves a Chinese `.exd` page, which other plugins
 will see Chinese where they expect English or Japanese?
+
+## The Lumina vs. `NativePage` split-brain
+
+`GameFileRedirectHook` redirects the **game client's** `ResourceManager` EXD reads, while Lumina
+(`IDataManager.GetExcelSheet<T>()`) still reads unpatched English data from disk.
+
+- **Plugins that only read Lumina for their own ImGui windows stay safe:** tools like `ChatTwo`,
+  `Glamourer`, `VFXEditor`, `Brio`, `Ktisis`, `Penumbra`, `BetterPartyFinder`, `PlayerTrack`,
+  `Honorific`, and `Achieve-Ex` continue seeing English from Lumina.
+- **Plugins that compare Lumina (English) against live game state break under `NativePage`:** any
+  plugin that loads an expected string from Lumina and matches it against a live `AtkUnitBase` /
+  `AtkTextNode` (`SelectString`, `SelectYesno`, `AirShipExploration`, `TripleTriad`,
+  `GcArmyExpeditionResult`, `_PartyList`), live `IGameObject.Name` / `CombatantStruct` (`BNpcName`,
+  `Mount`, `Ornament`), or live `IChatGui.ChatMessage` (`LogMessage`, `FishParameter`) sees English
+  != Chinese and fails.
+- **Packet-ID hooks stay safe under `NativePage`:** `OverlayPlugin` / `IINACT` (`LineNpcYell`,
+  `LineBattleTalk2`), `cactbot` (`NpcYell`, `BattleTalk2`, `SystemLogMessage`), and `BossMod`
+  (`vbm`/`bmr`) match `NpcYell` and `BattleTalk` by numeric packet ID, not EXD text. Conversely,
+  `cactbot` breaks on `BNpcName` (`Nameplates`, 4,669+ `StartsUsing`/`Ability`/`AddedCombatant`
+  triggers) and `LogMessage` (`CombatAndLinkedChatLog`, `GameLog` triggers).
+- **Why `InGameText` stays safe:** Compatible native leaves every EXD sheet, `IGameObject.Name`,
+  and `IChatGui`/`RaptureLogModule` untouched, and restores `PostDraw` English on automation-read
+  addons (`Select*`, `JournalAccept`/`Result`, `Shop*`, `NeedGreed`, `Teleport*`, `LookingForGroup*`).
 
 ## Method
 
@@ -147,6 +170,27 @@ Coverage-first. Warn that these plugins read script pages and may see Chinese. D
 Compatibility automatically in this release.
 
 `DefaultTalk` is part of Coverage-first. Compatibility is a later profile and keeps it on text.
+
+## 2026-12-21 live-source audit findings and mitigations (59 repositories)
+
+A follow-up source audit across 59 real FFXIV/Dalamud plugins (automation, retainer, crafting,
+gathering, combat/parsing, HUD, chat, and cosmetic repos) found five concrete split-brain conflicts
+and led to targeted policy fixes:
+
+| Conflict found | Affected plugins | Root cause | Mitigation in Sinophone |
+| --- | --- | --- | --- |
+| `Talk` owning `custom/*` and `transport/*` scripts | `AutoRetainer`, `Lifestream`, `Deliveroo`, `Saucy` | `SelectString` menu rows in `custom/*` and `transport/*` lack `MENU`/`SELECT` tokens and fell into `ScriptRowFilter.Dialogue`, turning menu labels Chinese when `Talk` used `NativePage`. | Removed `NativeComponent.Talk` from `custom/` (`Selection`, `OtherMenus`) and `transport/` (`Selection` only) in `NativeUiPolicy.ScriptOwnersFor`. |
+| `SubmarineExploration` in `Voyages` | `AutoRetainer` | `TaskPickSubmarineRoute` / `VoyageUtils` compare Lumina `SubmarineExploration` names against live `AirShipExploration` addon text. | Marked `Voyages` `IsCompatibilitySensitive = true` so `PluginSafe` leaves it `Off`. |
+| `Mount` / `Ornament` in `CollectibleNames` | `CustomizePlus` | `ReverseSearchDictMount` / `ReverseSearchDictOrnament` build reverse `Name -> RowId` maps against live character/mount names. | Marked `CollectibleNames` `IsCompatibilitySensitive = true` so it stays `InGameText` in `PluginSafe`. |
+| `FishParameter` cols `1..3` in `CraftingLogs` | `AutoHook`, `GatherBuddyReborn` | Special-lure chat detection matches live `IChatGui` lines against Lumina `FishParameter` cols `1..3` (`Unknown_70_1..3`). | Protected `FishParameter` cols `[1, 2, 3]` in `NativeProtection.DefaultColumns`; col `0` (`Text`, Fishing Log description) stays safely translatable in `CraftingLogs`. |
+| `TripleTriadRule`, `GoldSaucerTextData`, `GcArmyExpedition` in Tier-3 `GoldSaucer` / `Social` | `TriadBuddy`, `Saucy`, `DailyDuty` | Live addon text (`TripleTriad`, `TripleTriadRequest`, `GcArmyExpeditionResult`) is matched against Lumina English strings. | Removed all three sheets from `GoldSaucer`/`Social` and guarded them in `ClassifyDynamicSheet` so they fall to `Others` (`Off` in `PluginSafe`, `NativePage` in `FullChinese`). |
+
+### Current preset strategy
+
+- **Plugin-safe (Hybrid)** *(default)*: 23 `InGameText` + 13 Tier-3 safe `NativePage` + 5 sensitive page-only `Off` (`OtherItemNames`, `Voyages`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`).
+- **Story-focused (Plugin-safe)**: 6 story-critical `NativePage` (`Talk`, `Subtitle`, `ChatBubbles`, `BattleTalk`, `CodexAndNotes`, `OverworldActivities`) + 14 core world/gameplay `InGameText` (`Selection`, `Quests`, `QuestDetails`, `Nameplates`, `Interactables`, `Items`, `ItemDescriptions`, `Actions`, `ActionDescriptions`, `StatusNames`, `StatusDescriptions`, `Map`, `Duties`, `DutyDescriptions`) + 21 `Off`.
+- **Full Chinese**: 38 `NativePage` + 3 superseded `Off`, Chinese-only. Best when not using English-matching plugins.
+- **Overlay only (No font mod)**: 3 `Overlay` (`Talk`, `Subtitle`, `Items`) + 38 `Off`, zero game data or UI node changes.
 
 ## Follow-up
 
