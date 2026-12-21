@@ -495,8 +495,7 @@ src/Sinophone/NativeUi/
   NativeRawDataStore.cs      downloads and opens ixion CN/TC SqPacks
   NativeRawPageSource.cs     reads sheets and string tables from raw SqPacks
   NativeSurfaceLookup.cs     compatible native lookup maps (+ .Building.cs, .Status.cs, ActionDescriptionEvaluator.cs, SeStringCompact.cs)
-  RawLookupHelpers.cs        shared raw-sheet lookup, fallback, and cell decoding helpers
-  ExcelSheetReader.cs        shared Lumina sheet reader helpers
+  RawLookupHelpers.cs        shared raw-sheet lookup, fallback, cell decoding, and ExcelSheetReader helpers
   NativePageService.cs       prepare, cache, serve, staged Apply, status (+ .Preparation.cs, .Serving.cs)
   NativePageApplyState.cs    staged-apply state machine for pending page edits
   GameFileRedirectHook.cs    persistent game file reader redirect

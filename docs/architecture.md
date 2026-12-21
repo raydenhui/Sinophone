@@ -14,7 +14,6 @@ src/Sinophone/
     AddonParameterTemplateFactory.cs Builds the wildcard templates an Addon prompt matches.
     ChocoboTaxiService.cs   The four stand scripts and the speaker titles that pick one.
     CjkLineWrapper.cs       Wraps Chinese for the Talk box without a leading closing mark.
-    LuminaMacroEncoder.cs   Encodes a macro string as SeString bytes for a native page.
     PlayerConditionEvaluator.cs Evaluates a condition against player state.
     ScriptTextTemplate.cs   The live Lua value's wildcard template for one script key.
     StoreCacheKey.cs        The inputs an index cache entry depends on.
@@ -134,8 +133,7 @@ src/Sinophone/
     ExdCacheReloader.cs   Clears unpinned RingBuffer EXD caches on the framework thread when routes change.
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
-    RawLookupHelpers.cs   Shared raw-sheet extraction, OpenCC fallback, and clean cell-text decoding helpers.
-    ExcelSheetReader.cs   Shared Lumina Excel sheet reading helpers.
+    RawLookupHelpers.cs   Shared raw-sheet extraction, OpenCC fallback, clean cell-text decoding, and ExcelSheetReader Lumina helpers.
     NativeSurfaceLookup.cs Background-built lookup maps for compatible native handlers (.Building.cs, .Status.cs, ActionDescriptionEvaluator.cs, SeStringCompact.cs).
     QuestLookup.cs        Dynamic Quest/Leve/Journal* index and _ToDoList duty/Cosmic objectives (with QuestScriptCache.cs for bounded LRU on-demand quest/{dir}/{id} script loading).
     DutyLookup.cs         Dynamic ContentFinderCondition / Transient / ContentRoulette / ContentType / ContentUICategory / ContentsNote / DeepDungeon index.
