@@ -743,4 +743,18 @@ public class SettingsSnapshotPageTests
         Assert.True(statusShowEnglishChanges.ActionsRefresh);
         Assert.False(statusShowEnglishChanges.PageSettingsChanged);
     }
+
+    [Fact]
+    public void Diff_CodexAndNotesModeChange_TriggersCodexRefresh()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = false };
+        var before = SettingsSnapshot.Capture(config);
+
+        config.CodexAndNotesSettings.Mode = DisplayMode.InGameText;
+        var changes = SettingsSnapshot.Capture(config).Diff(before);
+
+        Assert.True(changes.CodexRefresh);
+        Assert.False(changes.QuestRefresh);
+        Assert.False(changes.MenuRefresh);
+    }
 }

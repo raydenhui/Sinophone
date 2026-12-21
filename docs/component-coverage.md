@@ -18,7 +18,7 @@ Each component supports a subset of four display modes:
 
 | Preset | Full native | Compatible native | Overlay | Off / Covered | Plugin compatibility & notes |
 | --- | ---: | ---: | ---: | ---: | --- |
-| **Plugin-safe (Hybrid)** *(default)* | 13 | 23 | 0 | 5 Off | Uses Compatible native for all 23 supported surfaces, Full native for 13 Tier-3 safe page-only components, and leaves the 5 Tier-1/2 sensitive page-only components (`OtherItemNames`, `Voyages`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`) Off. |
+| **Plugin-safe (Hybrid)** *(default)* | 12 | 24 | 0 | 5 Off | Uses Compatible native for all 24 supported surfaces, Full native for 12 Tier-3 safe page-only components, and leaves the 5 Tier-1/2 sensitive page-only components (`OtherItemNames`, `Voyages`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`) Off. |
 | **Story-focused (Plugin-safe)** | 6 | 14 | 0 | 21 Off | Uses Full native for 6 story-critical components (`Talk`, `Subtitle`, `ChatBubbles`, `BattleTalk`, `CodexAndNotes`, `OverworldActivities`) and Compatible native for 14 core world/gameplay components (`Selection`, `Quests`, `QuestDetails`, `Nameplates`, `Interactables`, `Items`, `ItemDescriptions`, `Actions`, `ActionDescriptions`, `StatusNames`, `StatusDescriptions`, `Map`, `Duties`, `DutyDescriptions`). Keeps plugin-sensitive sheets English. |
 | **Full Chinese** | 38 | 0 | 0 | 3 Covered | Enables Full native on all 38 page-capable components and clears **Show English** to Chinese-only. Best when not using English-matching plugins. `Items`, `Menus`, and `ChatLog` are covered by their Full native siblings. |
 | **Overlay only (No font mod)** | 0 | 0 | 3 | 38 Off | Uses Overlay for `Talk`, `Subtitle`, and `Items`. Works with the default game font and never modifies game data or UI nodes. |
@@ -55,7 +55,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 | Story & Dialogue | — | `Selection` | Selection | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | No | Tier 1/2 (Sensitive) |
 | Story & Dialogue | Quests & Journal | `Quests` | Quest names | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
 | Story & Dialogue | Quests & Journal | `QuestDetails` | Journal & objectives | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | No | Tier 1/2 (Sensitive) |
-| Story & Dialogue | Quests & Journal | `CodexAndNotes` | Codex, lore & activity notes | Off, Full native | Full native | Full native | Full native | Off | No | Tier 3 (Safe) |
+| Story & Dialogue | Quests & Journal | `CodexAndNotes` | Codex, lore & activity notes | Off, Full native, Compatible native | Full native | Compatible native | Full native | Off | No | Tier 3 (Safe) |
 | Story & Dialogue | Quests & Journal | `OverworldActivities` | FATEs, leves & field events | Off, Full native | Full native | Full native | Full native | Off | No | Tier 3 (Safe) |
 | Names & World | Names & Entities | `Nameplates` | NPC & enemy nameplates | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
 | Names & World | Names & Entities | `Interactables` | World objects & interactables | Off, Full native, Compatible native | Full native | Compatible native | Compatible native | Off | Yes | Tier 1/2 (Sensitive) |
@@ -171,10 +171,10 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Codex, lore & activity notes (`CodexAndNotes`)
 - **Description:** Unending Codex, Field Notes, Variant Dungeon records, Wondrous Tails, New Game+, relic notes, and loading tips.
 - **Game UI covered:**
-  - *Compatible native:* Not supported (Full native only).
+  - *Compatible native:* `AkatsukiNote` (The Unending Codex), `WeeklyBingo` (Wondrous Tails), `MYCWarResultNotebook` (Field Record), `VVDNotebook` (Variant Dungeon Survey Record), `MKDLoreBook` (Occult Crescent Field Notes), `QuestRedo` (New Game+), and `RelicNoteBook` (Trials of the Braves) via `CodexHandler` (`AkatsukiNoteString`, `MYCWarResultNotebook` cols 9/10, `VVDNotebookContents`, `VVDNotebookSeries`, `VVDVoteRouteLabel`, `MKDLore`, `WeeklyBingoText`, `QuestRedoChapterUI*`, `RelicNoteCategory`, and static `Addon` labels).
   - *Full native:* Replaces Tier-3 safe sheets: `AkatsukiNoteString`, `MYCWarResultNotebook` (col 8 protected), `VVDNotebookContents`, `VVDNotebookSeries`, `VVDVoteRouteLabel`, `MKDLore`, `WeeklyBingoText`, `QuestRedoChapterUI*`, `QuestChapter`, `QuestSelectTitle`, `DeliveryQuest`, `LegacyQuest`, `ScenarioType`, `QuestRewardOther`, `ScenarioTreeTips*`, `PhantomWeaponExTodo*`, `RelicNoteCategory`, and `LoadingTips*`.
   - *Overlay:* Not supported.
-- **What changes when enabled:** Codex articles, lore notebooks, New Game+ chapter lists, Wondrous Tails tasks, and loading screen tips display in Chinese via native game pages. Safe to enable in **Plugin-safe**.
+- **What changes when enabled:** Codex articles, lore notebooks, New Game+ chapter lists, and Wondrous Tails tasks display in Chinese. In Compatible native, `CodexHandler` swaps text on `PreDraw` without modifying EXD pages and restores English on hide, close, disable, or dispose. Full native also covers loading tips and remaining static note sheets.
 - **Show English:** Not applicable.
 
 <!-- surface:OverworldActivities -->

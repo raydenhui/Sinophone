@@ -35,6 +35,7 @@ public sealed record NativeSurfaceExtraSheets(
     MapLookup? MapLookup = null,
     ShopLookup? ShopLookup = null,
     CollectibleLookup? CollectibleLookup = null,
+    CodexLookup? CodexLookup = null,
     MenuLookup? MenuLookup = null,
     ChatLogLookup? ChatLogLookup = null,
     IReadOnlyList<(uint Id, string Name, string Description)>? StatusDetails = null,
@@ -131,6 +132,7 @@ public sealed partial class NativeSurfaceLookup
         MapLookup? maps = null,
         ShopLookup? shops = null,
         CollectibleLookup? collectibles = null,
+        CodexLookup? codex = null,
         MenuLookup? menus = null,
         ChatLogLookup? chatLog = null,
         IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByEnglish = null,
@@ -168,6 +170,7 @@ public sealed partial class NativeSurfaceLookup
         Maps = maps ?? MapLookup.FromPlaceNamesOnly(placeNameByText);
         Shops = shops ?? ShopLookup.Empty;
         Collectibles = collectibles ?? CollectibleLookup.Empty;
+        Codex = codex ?? CodexLookup.Empty;
         Menus = menus ?? MenuLookup.Empty;
         ChatLog = chatLog ?? ChatLogLookup.Empty;
     }
@@ -191,6 +194,7 @@ public sealed partial class NativeSurfaceLookup
     public MapLookup Maps { get; }
     public ShopLookup Shops { get; }
     public CollectibleLookup Collectibles { get; }
+    public CodexLookup Codex { get; }
     public MenuLookup Menus { get; }
     public ChatLogLookup ChatLog { get; }
 

@@ -85,7 +85,7 @@ public static class SurfaceRegistry
             SurfaceCategory.StoryDialogue,
             NativeComponent.CodexAndNotes,
             SupportsPage: true,
-            SupportsInGameText: false,
+            SupportsInGameText: true,
             SupportsOverlay: false,
             IsStoryPage: true,
             IsCompatibilitySensitive: false,

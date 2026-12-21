@@ -101,6 +101,17 @@ public sealed partial class NativeSurfaceLookup
         "LogMessage",
         "LogFilter",
         "LogKind",
+        "AkatsukiNoteString",
+        "MYCWarResultNotebook",
+        "VVDNotebookContents",
+        "VVDNotebookSeries",
+        "VVDVoteRouteLabel",
+        "MKDLore",
+        "WeeklyBingoText",
+        "QuestRedoChapterUI",
+        "QuestRedoChapterUICategory",
+        "QuestRedoChapterUITab",
+        "RelicNoteCategory",
     ];
 
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
@@ -282,6 +293,12 @@ public sealed partial class NativeSurfaceLookup
             fallbackRawSheets,
             primaryVariant,
             conversion);
+        var codexLookup = CodexLookup.BuildFromDataManager(
+            dataManager,
+            primaryRawSheets,
+            fallbackRawSheets,
+            primaryVariant,
+            conversion);
         var menuLookup = MenuLookup.BuildFromDataManager(
             dataManager,
             primaryRawSheets,
@@ -315,6 +332,7 @@ public sealed partial class NativeSurfaceLookup
             MapLookup: mapLookup,
             ShopLookup: shopLookup,
             CollectibleLookup: collectibleLookup,
+            CodexLookup: codexLookup,
             MenuLookup: menuLookup,
             ChatLogLookup: chatLogLookup,
             StatusDetails: englishStatusDetails,
@@ -812,6 +830,8 @@ public sealed partial class NativeSurfaceLookup
             ?? (hasRaw ? ShopLookup.Build(primaryVariant, conversion, primaryRawSheets: primaryRaw, fallbackRawSheets: fallbackRaw) : ShopLookup.Empty);
         var collectibleLookup = extras?.CollectibleLookup
             ?? (hasRaw ? CollectibleLookup.Build(primaryVariant, conversion, primaryRawSheets: primaryRaw, fallbackRawSheets: fallbackRaw) : CollectibleLookup.Empty);
+        var codexLookup = extras?.CodexLookup
+            ?? (hasRaw ? CodexLookup.Build(primaryVariant, conversion, primaryRawSheets: primaryRaw, fallbackRawSheets: fallbackRaw) : CodexLookup.Empty);
         var menuLookup = extras?.MenuLookup
             ?? (hasRaw ? MenuLookup.Build(primaryVariant, conversion, primaryRawSheets: primaryRaw, fallbackRawSheets: fallbackRaw) : MenuLookup.Empty);
         var chatLogLookup = extras?.ChatLogLookup
@@ -840,6 +860,7 @@ public sealed partial class NativeSurfaceLookup
             mapLookup,
             shopLookup,
             collectibleLookup,
+            codexLookup,
             menuLookup,
             chatLogLookup,
             statusCandidatesByEnglish,

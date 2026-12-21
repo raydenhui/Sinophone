@@ -124,6 +124,8 @@ internal readonly record struct SettingsSnapshot(
 
         var collectibleRefresh = baseRefresh || collectibleChanged;
 
+        var codexRefresh = baseRefresh || ModeChanged(previous, TranslationSurface.CodexAndNotes);
+
         var menuRefresh = baseRefresh
                           || ModeChanged(previous, TranslationSurface.Menus)
                           || ModeChanged(previous, TranslationSurface.OtherMenus)
@@ -154,6 +156,7 @@ internal readonly record struct SettingsSnapshot(
             QuestRefresh: questRefresh,
             DutyRefresh: dutyRefresh,
             CollectibleRefresh: collectibleRefresh,
+            CodexRefresh: codexRefresh,
             MenuRefresh: menuRefresh,
             ChatLogRefresh: chatLogRefresh,
             NativeTextModeChanged: ModeChanged(previous, TranslationSurface.Talk)
@@ -243,6 +246,7 @@ internal readonly record struct SettingsChanges(
     bool QuestRefresh,
     bool DutyRefresh,
     bool CollectibleRefresh,
+    bool CodexRefresh,
     bool MenuRefresh,
     bool ChatLogRefresh,
     bool NativeTextModeChanged,

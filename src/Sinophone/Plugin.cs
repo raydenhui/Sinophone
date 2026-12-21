@@ -58,6 +58,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly TargetHudHandler _targetHudHandler;
     private readonly ShopHandler _shopHandler;
     private readonly CollectibleHandler _collectibleHandler;
+    private readonly CodexHandler _codexHandler;
     private readonly MenuChromeHandler _menuChromeHandler;
     private readonly ChatLogPanelHandler _chatLogPanelHandler;
     private readonly FontReplacementService _fontReplacement;
@@ -423,6 +424,12 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             () => Volatile.Read(ref _surfaceLookup),
             PlayerState,
+            Log);
+        _codexHandler = new CodexHandler(
+            GameGui,
+            AddonLifecycle,
+            _configuration,
+            () => Volatile.Read(ref _surfaceLookup),
             Log);
         _menuChromeHandler = new MenuChromeHandler(
             GameGui,
@@ -1318,6 +1325,7 @@ public sealed class Plugin : IDalamudPlugin
         _targetHudHandler.Refresh();
         _shopHandler.Refresh();
         _collectibleHandler.Refresh();
+        _codexHandler.Refresh();
         _menuChromeHandler.Refresh();
         _chatLogPanelHandler.Refresh(clearCache: clearChatCache);
     }
@@ -1504,6 +1512,9 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.CollectibleRefresh || changes.PluginDisabled)
             _collectibleHandler.Refresh();
 
+        if (changes.CodexRefresh || changes.PluginDisabled)
+            _codexHandler.Refresh();
+
         if (changes.MenuRefresh || changes.PluginDisabled)
             _menuChromeHandler.Refresh();
 
@@ -1558,6 +1569,7 @@ public sealed class Plugin : IDalamudPlugin
         _targetHudHandler.Dispose();
         _shopHandler.Dispose();
         _collectibleHandler.Dispose();
+        _codexHandler.Dispose();
         _menuChromeHandler.Dispose();
         _failures?.Dispose();
         _fontReplacement.Dispose();

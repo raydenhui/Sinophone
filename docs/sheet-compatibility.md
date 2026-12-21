@@ -187,7 +187,7 @@ and led to targeted policy fixes:
 
 ### Current preset strategy
 
-- **Plugin-safe (Hybrid)** *(default)*: 23 `InGameText` + 13 Tier-3 safe `NativePage` + 5 sensitive page-only `Off` (`OtherItemNames`, `Voyages`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`).
+- **Plugin-safe (Hybrid)** *(default)*: 24 `InGameText` + 12 Tier-3 safe `NativePage` + 5 sensitive page-only `Off` (`OtherItemNames`, `Voyages`, `OtherMenus`, `CombatAndLinkedChatLog`, `Others`).
 - **Story-focused (Plugin-safe)**: 6 story-critical `NativePage` (`Talk`, `Subtitle`, `ChatBubbles`, `BattleTalk`, `CodexAndNotes`, `OverworldActivities`) + 14 core world/gameplay `InGameText` (`Selection`, `Quests`, `QuestDetails`, `Nameplates`, `Interactables`, `Items`, `ItemDescriptions`, `Actions`, `ActionDescriptions`, `StatusNames`, `StatusDescriptions`, `Map`, `Duties`, `DutyDescriptions`) + 21 `Off`.
 - **Full Chinese**: 38 `NativePage` + 3 superseded `Off`, Chinese-only. Best when not using English-matching plugins.
 - **Overlay only (No font mod)**: 3 `Overlay` (`Talk`, `Subtitle`, `Items`) + 38 `Off`, zero game data or UI node changes.
