@@ -9,7 +9,7 @@ namespace Sinophone.Handlers;
 /// <summary>
 /// Pure gating, <c>PostDraw</c> policy, HQ/Collectible/stack-suffix preservation, and
 /// SeString-safe translation rules for compatible-native (<c>InGameText</c>) <c>Items</c> and
-/// <c>Shops</c> rendering across vendor and glamour-crystallize addons.
+/// <c>Shops</c> rendering across vendor, glamour-crystallize, and loot-roll addons.
 /// </summary>
 internal static class ShopTextPolicy
 {
@@ -17,7 +17,14 @@ internal static class ShopTextPolicy
     public const string InclusionShopAddon = "InclusionShop";
     public const string ShopExchangeCurrencyAddon = "ShopExchangeCurrency";
     public const string ShopExchangeItemAddon = "ShopExchangeItem";
+    public const string CollectablesShopAddon = "CollectablesShop";
+    public const string GrandCompanyExchangeAddon = "GrandCompanyExchange";
+    public const string FreeCompanyCreditShopAddon = "FreeCompanyCreditShop";
+    public const string DisposalShopAddon = "DisposalShop";
+    public const string LotteryExchangeShopAddon = "LotteryExchangeShop";
+    public const string FittingShopAddon = "FittingShop";
     public const string MiragePrismPrismBoxCrystallizeAddon = "MiragePrismPrismBoxCrystallize";
+    public const string NeedGreedAddon = "NeedGreed";
 
     /// <summary>High-quality icon glyph (<c>SeIconChar.HighQuality</c>) preserved for PennyPincher.</summary>
     public const char HighQualityGlyph = '\uE03C';
@@ -41,10 +48,16 @@ internal static class ShopTextPolicy
         => IsItemNameInGameText(configuration) || IsShopInGameText(configuration);
 
     /// <summary>
+    /// True for addons that only host item names (<c>MiragePrismPrismBoxCrystallize</c> and
+    /// <c>NeedGreed</c>) and must never translate shop titles or category labels.
+    /// </summary>
+    public static bool IsItemOnlyAddon(string addonName)
+        => addonName is MiragePrismPrismBoxCrystallizeAddon or NeedGreedAddon;
+
+    /// <summary>
     /// True when <paramref name="addonName"/> has at least one active compatible-native surface.
-    /// <c>MiragePrismPrismBoxCrystallize</c> displays inventory items for glamour conversion (not
-    /// vendor shop titles/categories), so it activates only when <c>Items</c> is in
-    /// <c>InGameText</c> mode.
+    /// <c>MiragePrismPrismBoxCrystallize</c> and <c>NeedGreed</c> display item rows without vendor
+    /// shop chrome, so they activate only when <c>Items</c> is in <c>InGameText</c> mode.
     /// </summary>
     public static bool IsAddonEnabled(Configuration configuration, string addonName)
         => addonName switch
@@ -52,22 +65,36 @@ internal static class ShopTextPolicy
             ShopAddon
                 or InclusionShopAddon
                 or ShopExchangeCurrencyAddon
-                or ShopExchangeItemAddon => IsAnyShopSurfaceInGameText(configuration),
-            MiragePrismPrismBoxCrystallizeAddon => IsItemNameInGameText(configuration),
+                or ShopExchangeItemAddon
+                or CollectablesShopAddon
+                or GrandCompanyExchangeAddon
+                or FreeCompanyCreditShopAddon
+                or DisposalShopAddon
+                or LotteryExchangeShopAddon
+                or FittingShopAddon => IsAnyShopSurfaceInGameText(configuration),
+            MiragePrismPrismBoxCrystallizeAddon
+                or NeedGreedAddon => IsItemNameInGameText(configuration),
             _ => false,
         };
 
     /// <summary>
-    /// True for all five shop/crystallize addons so plugins such as ItemVendorLocation,
-    /// PandorasBox (<c>DisableKnownGlam</c>), AutoRetainer, and PennyPincher always read original
-    /// English (and exact HQ <c>\uE03C</c>) bytes between frames.
+    /// True for all twelve shop, glamour-crystallize, and loot-roll addons so plugins such as
+    /// ItemVendorLocation, PandorasBox, AutoRetainer, PennyPincher, LazyLoot, and AutoLoot always
+    /// read original English (and exact HQ <c>\uE03C</c>) bytes between frames.
     /// </summary>
     public static bool RequiresPostDrawRestore(string addonName)
         => addonName is ShopAddon
             or InclusionShopAddon
             or ShopExchangeCurrencyAddon
             or ShopExchangeItemAddon
-            or MiragePrismPrismBoxCrystallizeAddon;
+            or CollectablesShopAddon
+            or GrandCompanyExchangeAddon
+            or FreeCompanyCreditShopAddon
+            or DisposalShopAddon
+            or LotteryExchangeShopAddon
+            or FittingShopAddon
+            or MiragePrismPrismBoxCrystallizeAddon
+            or NeedGreedAddon;
 
     /// <summary>
     /// Formats an item name with an optional bilingual English suffix when <c>Items.ShowEnglish</c>

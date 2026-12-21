@@ -334,6 +334,8 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         {
             if (state.HasAppliedSwap)
                 RestorePanelCore(panel, state, writeText);
+            else
+                state.ResetObservation();
             return false;
         }
 

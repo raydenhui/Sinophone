@@ -336,8 +336,20 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
 
         Assert.NotNull(primaryRaw);
         Assert.NotNull(fallbackRaw);
-        foreach (var sheet in MenuLookup.MenuSheetNames)
+        string[] coreMenuSheets =
+        [
+            "Addon",
+            "MainCommand",
+            "MainCommandCategory",
+            "ConfigKey",
+            "ClassJob",
+            "BaseParam",
+            "BeastTribe",
+        ];
+        foreach (var sheet in coreMenuSheets)
             Assert.Contains(sheet, primaryRaw.Keys);
+        Assert.Contains("LogFilter", MenuLookup.MenuSheetNames);
+        Assert.Contains("LogKind", MenuLookup.MenuSheetNames);
 
         var lookup = MenuLookup.Build(
             ChineseVariant.Traditional,
@@ -1541,6 +1553,301 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
             in exclusions,
             isFemale: true));
         Assert.Equal("«捕魚女王»", ReadNodeText(charTitleNode));
+    }
+
+    [Fact]
+    public void MenuLookup_LogFilterAndLogKind_IndexesStaticDisplayStringsAndSkipsExamplesAndMacros()
+    {
+        byte[] binaryMacroBytes = [0x02, 0x08, 0x01, 0x03, .. Encoding.UTF8.GetBytes("動態頻道")];
+
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["LogFilter"] = new()
+            {
+                // Real LogFilter.exh layout: slot 0 = Name, slot 1 = Example.
+                [10u] = [Encoding.UTF8.GetBytes("系統訊息"), Encoding.UTF8.GetBytes("這是一條範例訊息。")],
+                [11u] = [[], Encoding.UTF8.GetBytes("空名稱範例")],
+            },
+            ["LogKind"] = new()
+            {
+                // Real LogKind.exh layout: slot 0 = Format (static labels only; macro formats skipped).
+                [20u] = [Encoding.UTF8.GetBytes("公告")],
+                [21u] = [Encoding.UTF8.GetBytes("<StringParameter(1)/>：訊息")],
+                [22u] = [binaryMacroBytes],
+                [23u] = [[]],
+            },
+        };
+        var fallbackRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["LogFilter"] = new()
+            {
+                [11u] = [Encoding.UTF8.GetBytes("后备频道过滤"), Encoding.UTF8.GetBytes("后备范例")],
+            },
+            ["LogKind"] = new()
+            {
+                [23u] = [Encoding.UTF8.GetBytes("后备公告类型")],
+            },
+        };
+
+        var lookup = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            fallbackRaw,
+            englishLogFilters:
+            [
+                (10u, "System Messages"),
+                (11u, "Fallback Filter"),
+            ],
+            englishLogKinds:
+            [
+                (20u, "Announcements"),
+                (21u, "<StringParameter(1)/>: Message"),
+                (22u, "Dynamic Binary Kind"),
+                (23u, "Fallback Log Kind"),
+            ]);
+
+        // LogFilter slot 0 Name resolves (including S->T fallback); slot 1 Example is never indexed.
+        Assert.True(lookup.TryResolveMenuLabel("System Messages", out var sysFilterCn));
+        Assert.Equal("系統訊息", sysFilterCn);
+        Assert.True(lookup.TryResolveMenuLabel("Fallback Filter", out var fbFilterCn));
+        Assert.Equal("後備頻道過濾", fbFilterCn);
+        Assert.False(lookup.TryResolveMenuLabel("這是一條範例訊息。", out _));
+
+        // LogKind slot 0 static rows resolve (including fallback); text & binary macro rows are skipped.
+        Assert.True(lookup.TryResolveMenuLabel("Announcements", out var annCn));
+        Assert.Equal("公告", annCn);
+        Assert.True(lookup.TryResolveMenuLabel("Fallback Log Kind", out var fbKindCn));
+        Assert.Equal("後備公告類型", fbKindCn);
+        Assert.False(lookup.TryResolveMenuLabel("<StringParameter(1)/>: Message", out _));
+        Assert.False(lookup.TryResolveMenuLabel("Dynamic Binary Kind", out _));
+    }
+
+    [Fact]
+    public void MenuChromeHandler_ExpandedAllowlist_TranslatesAllNewAddonsAndYieldsWhenOtherMenusSuperseded()
+    {
+        string[] expectedAddons =
+        [
+            MenuChromeTextPolicy.CharacterAddon,
+            MenuChromeTextPolicy.CharacterStatusAddon,
+            MenuChromeTextPolicy.CharacterClassAddon,
+            MenuChromeTextPolicy.CharacterReputeAddon,
+            MenuChromeTextPolicy.CharacterInspectAddon,
+            MenuChromeTextPolicy.ConfigSystemAddon,
+            MenuChromeTextPolicy.ConfigCharacterAddon,
+            MenuChromeTextPolicy.ConfigKeybindAddon,
+            MenuChromeTextPolicy.SystemMenuAddon,
+            MenuChromeTextPolicy.MainCommandAddon,
+            MenuChromeTextPolicy.MainMenuSmallAddon,
+            MenuChromeTextPolicy.HudLayoutScreenAddon,
+            MenuChromeTextPolicy.HudLayoutWindowAddon,
+            MenuChromeTextPolicy.CurrencyAddon,
+        ];
+
+        Assert.Equal(expectedAddons.Length, MenuChromeTextPolicy.AllowedAddons.Count);
+        foreach (var addonName in expectedAddons)
+            Assert.True(MenuChromeTextPolicy.IsAllowedAddon(addonName), $"Expected allowlisted addon: {addonName}");
+
+        // CharacterInspect is a character profile addon (hosts CollectibleNames too); the other 7 new addons are not.
+        Assert.True(MenuChromeTextPolicy.IsCharacterProfileAddon(MenuChromeTextPolicy.CharacterAddon));
+        Assert.True(MenuChromeTextPolicy.IsCharacterProfileAddon(MenuChromeTextPolicy.CharacterStatusAddon));
+        Assert.True(MenuChromeTextPolicy.IsCharacterProfileAddon(MenuChromeTextPolicy.CharacterInspectAddon));
+        string[] nonProfileNewAddons =
+        [
+            MenuChromeTextPolicy.ConfigKeybindAddon,
+            MenuChromeTextPolicy.SystemMenuAddon,
+            MenuChromeTextPolicy.MainCommandAddon,
+            MenuChromeTextPolicy.MainMenuSmallAddon,
+            MenuChromeTextPolicy.HudLayoutScreenAddon,
+            MenuChromeTextPolicy.HudLayoutWindowAddon,
+            MenuChromeTextPolicy.CurrencyAddon,
+        ];
+        foreach (var addonName in nonProfileNewAddons)
+            Assert.False(MenuChromeTextPolicy.IsCharacterProfileAddon(addonName));
+
+        // Verify all 7 non-profile new addons translate static menu labels, skip editable inputs, and restore cleanly.
+        var surfaceLookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+        var exclusions = new MenuExclusionContext();
+
+        foreach (var addonName in nonProfileNewAddons)
+        {
+            var addon = Alloc<AtkUnitBase>();
+            var root = Alloc<AtkResNode>();
+            root->Width = 420;
+            addon->RootNode = root;
+            addon->IsVisible = true;
+
+            var labelNode = AllocTextNode("Display Settings", width: 200, height: 22, parent: root);
+            var numericNode = AllocTextNode("2,000", width: 80, height: 20, parent: root);
+            var inputText = AllocTextNode("Screen Resolution", width: 180, height: 20, parent: root);
+            var inputComp = AllocComponentNode(ComponentType.TextInput, [inputText]);
+
+            root->ChildNode = (AtkResNode*)labelNode;
+            labelNode->AtkResNode.NextSiblingNode = (AtkResNode*)numericNode;
+            numericNode->AtkResNode.NextSiblingNode = (AtkResNode*)inputComp;
+
+            Assert.True(MenuChromeHandler.TranslateAddonCore(
+                swapper,
+                addonName,
+                addon,
+                surfaceLookup,
+                translateMenus: true,
+                translateCollectibles: false,
+                in exclusions));
+            Assert.Equal("顯示設定", ReadNodeText(labelNode));
+            Assert.Equal("2,000", ReadNodeText(numericNode));
+            Assert.Equal("Screen Resolution", ReadNodeText(inputText));
+
+            swapper.ClearAddon(addonName, addon);
+            Assert.Equal("Display Settings", ReadNodeText(labelNode));
+        }
+
+        // Verify SupersededByPageSurface: when OtherMenus is actively served in NativePage, Menus yields cleanly
+        // across all menu-only addons while CharacterInspect stays enabled only for CollectibleNames.
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        foreach (var descriptor in SurfaceRegistry.All)
+            config.SurfaceSettingsFor(descriptor.Surface).Mode = DisplayMode.Off;
+
+        config.MenuSettings.Mode = DisplayMode.InGameText;
+        config.CollectibleNameSettings.Mode = DisplayMode.InGameText;
+        config.OtherMenuSettings.Mode = DisplayMode.NativePage;
+
+        // Before NativePage serves OtherMenus, Menus still runs in InGameText.
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.True(MenuChromeTextPolicy.IsMenusInGameText(config));
+        Assert.True(MenuChromeTextPolicy.IsAddonEnabled(config, MenuChromeTextPolicy.SystemMenuAddon));
+        Assert.True(MenuChromeTextPolicy.IsAddonEnabled(config, MenuChromeTextPolicy.CharacterInspectAddon));
+
+        // Once NativePage serves OtherMenus, Menus yields while CollectibleNames stays independent.
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.OtherMenus]);
+        Assert.False(MenuChromeTextPolicy.IsMenusInGameText(config));
+        Assert.Equal(DisplayMode.Off, NativeUiPolicy.ModeFor(config, TranslationSurface.Menus));
+        foreach (var addonName in nonProfileNewAddons)
+            Assert.False(MenuChromeTextPolicy.IsAddonEnabled(config, addonName));
+        Assert.True(MenuChromeTextPolicy.IsAddonEnabled(config, MenuChromeTextPolicy.CharacterInspectAddon));
+
+        config.CollectibleNameSettings.Mode = DisplayMode.Off;
+        Assert.False(MenuChromeTextPolicy.IsAddonEnabled(config, MenuChromeTextPolicy.CharacterInspectAddon));
+        Assert.False(MenuChromeTextPolicy.IsAnyMenuChromeInGameText(config));
+    }
+
+    [Fact]
+    public void CharacterInspectAndConfigKeybind_SafetyGuards_SkipBuddyInspectPlayerAuthoredTextAndActiveKeybindEdit()
+    {
+        var surfaceLookup = CreateSampleSurfaceLookup();
+        var swapper = CreateSwapper();
+
+        // 1. Buddy inspect MUST skip CharacterInspect completely.
+        var buddySnapshot = new CharacterInspectSnapshot(
+            CurrentEntityId: 0x1000_0042u,
+            SelectedItemSlot: 0,
+            IsBuddyInspect: true,
+            FreeCompanyName: null,
+            SearchComment: null);
+        Assert.True(MenuChromeHandler.ShouldSkipCharacterInspect(in buddySnapshot));
+
+        var playerSnapshot = new CharacterInspectSnapshot(
+            CurrentEntityId: 0x1000_0099u,
+            SelectedItemSlot: 2,
+            IsBuddyInspect: false,
+            FreeCompanyName: "Knights of the Round",
+            SearchComment: "Looking for static!\nAttributes and Paladin welcome.");
+        Assert.False(MenuChromeHandler.ShouldSkipCharacterInspect(in playerSnapshot));
+
+        // Signature changes whenever CurrentEntityId, SelectedItemSlot, or IsBuddyInspect changes.
+        var sigBase = MenuChromeHandler.ComputeCharacterInspectSignature(0x1000_0099u, 2, false);
+        Assert.NotEqual(sigBase, MenuChromeHandler.ComputeCharacterInspectSignature(0x1000_0100u, 2, false));
+        Assert.NotEqual(sigBase, MenuChromeHandler.ComputeCharacterInspectSignature(0x1000_0099u, 3, false));
+        Assert.NotEqual(sigBase, MenuChromeHandler.ComputeCharacterInspectSignature(0x1000_0099u, 2, true));
+
+        // 2. CharacterInspect exclusion merge protects inspected player name, FC name/tag, home/current world,
+        //    and wrapped/multi-line search comment while still translating static UI labels & collectibles.
+        var baseExclusions = new MenuExclusionContext(
+            PlayerName: "Cloud Strife",
+            FreeCompanyName: "Avalanche",
+            FreeCompanyTag: "AVAL",
+            WorldName: "Gilgamesh",
+            HomeWorldName: "Balmung");
+        var inspectedEntity = new InspectedEntityInfo(
+            PlayerName: "Tifa Lockhart",
+            FreeCompanyTag: "KOTR",
+            WorldName: "Cactuar",
+            HomeWorldName: "Sargatanas");
+        var mergedExclusions = MenuChromeHandler.BuildCharacterInspectExclusions(
+            in baseExclusions,
+            in playerSnapshot,
+            inspectedEntity);
+
+        var inspectAddon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 480;
+        inspectAddon->RootNode = root;
+        inspectAddon->IsVisible = true;
+
+        var inspectedNameNode = AllocTextNode("Tifa Lockhart", width: 200, height: 22, parent: root);
+        var inspectedWorldHeader = AllocTextNode("Tifa Lockhart (Sargatanas)", width: 240, height: 22, parent: root);
+        var inspectedFcNameNode = AllocTextNode("Knights of the Round", width: 200, height: 20, parent: root);
+        var inspectedFcTagNode = AllocTextNode("«KOTR»", width: 120, height: 20, parent: root);
+        var inspectedCurrentWorldNode = AllocTextNode("Cactuar", width: 140, height: 20, parent: root);
+        var inspectedHomeWorldNode = AllocTextNode("Sargatanas", width: 140, height: 20, parent: root);
+        var inspectedCommentNode = AllocTextNode("Looking for static!\rAttributes and Paladin welcome.", width: 320, height: 44, parent: root);
+        var titleNode = AllocTextNode("«The Legend»", width: 180, height: 20, parent: root);
+        var raceNode = AllocTextNode("Hyur", width: 120, height: 20, parent: root);
+        var jobNode = AllocTextNode("Paladin", width: 140, height: 20, parent: root);
+        var statLabelNode = AllocTextNode("Critical Hit", width: 160, height: 20, parent: root);
+        var statValueNode = AllocTextNode("4,210", width: 80, height: 20, parent: root);
+
+        ChainSiblings(
+            root,
+            inspectedNameNode,
+            inspectedWorldHeader,
+            inspectedFcNameNode,
+            inspectedFcTagNode,
+            inspectedCurrentWorldNode,
+            inspectedHomeWorldNode,
+            inspectedCommentNode,
+            titleNode,
+            raceNode,
+            jobNode,
+            statLabelNode,
+            statValueNode);
+
+        Assert.True(MenuChromeHandler.TranslateAddonCore(
+            swapper,
+            MenuChromeTextPolicy.CharacterInspectAddon,
+            inspectAddon,
+            surfaceLookup,
+            translateMenus: true,
+            translateCollectibles: true,
+            in mergedExclusions));
+
+        // Static UI chrome & collectibles translate!
+        Assert.Equal("«傳說之人»", ReadNodeText(titleNode));
+        Assert.Equal("人族", ReadNodeText(raceNode));
+        Assert.Equal("騎士", ReadNodeText(jobNode));
+        Assert.Equal("暴擊", ReadNodeText(statLabelNode));
+
+        // Inspected player-authored identity, FC, worlds, search comment, and numeric stats stay untouched!
+        Assert.Equal("Tifa Lockhart", ReadNodeText(inspectedNameNode));
+        Assert.Equal("Tifa Lockhart (Sargatanas)", ReadNodeText(inspectedWorldHeader));
+        Assert.Equal("Knights of the Round", ReadNodeText(inspectedFcNameNode));
+        Assert.Equal("«KOTR»", ReadNodeText(inspectedFcTagNode));
+        Assert.Equal("Cactuar", ReadNodeText(inspectedCurrentWorldNode));
+        Assert.Equal("Sargatanas", ReadNodeText(inspectedHomeWorldNode));
+        Assert.Equal("Looking for static!\rAttributes and Paladin welcome.", ReadNodeText(inspectedCommentNode));
+        Assert.Equal("4,210", ReadNodeText(statValueNode));
+
+        swapper.ClearAddon(MenuChromeTextPolicy.CharacterInspectAddon, inspectAddon);
+        Assert.Equal("«The Legend»", ReadNodeText(titleNode));
+        Assert.Equal("Paladin", ReadNodeText(jobNode));
+
+        // 3. ConfigKeybind editing guard skips ConfigKeybind only while IsUserEditing is true.
+        Assert.True(MenuChromeHandler.ShouldSkipConfigKeybind(MenuChromeTextPolicy.ConfigKeybindAddon, isUserEditing: true));
+        Assert.False(MenuChromeHandler.ShouldSkipConfigKeybind(MenuChromeTextPolicy.ConfigKeybindAddon, isUserEditing: false));
+        Assert.False(MenuChromeHandler.ShouldSkipConfigKeybind(MenuChromeTextPolicy.ConfigSystemAddon, isUserEditing: true));
     }
 
     private static NativeSurfaceLookup CreateSampleSurfaceLookup()

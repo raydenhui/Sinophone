@@ -1134,6 +1134,71 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         Assert.Equal([9001u], seenIds);
     }
 
+    [Fact]
+    public void ChatLogPanelHandler_SupersededByCombatAndLinkedChatLogNativePage_YieldsRestoresAndRescansWhenReleased()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        foreach (var descriptor in SurfaceRegistry.All)
+            config.SurfaceSettingsFor(descriptor.Surface).Mode = DisplayMode.Off;
+
+        config.ChatLogSettings.Mode = DisplayMode.InGameText;
+        config.CombatAndLinkedChatLogSettings.Mode = DisplayMode.NativePage;
+
+        var cache = new ChatLogTranslationCache();
+        cache.Record("You have entered a sanctuary.", "已進入安全區域。");
+
+        var panel = Alloc<AddonChatLogPanel>();
+        panel->AtkUnitBase.IsVisible = true;
+        var chatTextNode = AllocTextNodeRaw(ToNullTerminated("[12:00] You have entered a sanctuary."));
+        panel->ChatText = chatTextNode;
+        panel->LogViewer.ChatText = chatTextNode;
+
+        var state = new ChatLogPanelBufferState();
+        var setTextCalls = 0;
+        void WriteNode(AtkTextNode* node, byte[] utf8)
+        {
+            setTextCalls++;
+            WriteRawNodeText(node, utf8);
+        }
+
+        // 1. Before NativePage actively serves CombatAndLinkedChatLog, ChatLog InGameText still translates.
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.True(ChatLogTextPolicy.IsChatLogInGameText(config));
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNode));
+        Assert.Equal("[12:00] 已進入安全區域。", ReadNodeText(chatTextNode));
+        Assert.True(state.HasAppliedSwap);
+
+        // 2. Once NativePage serves CombatAndLinkedChatLog, ChatLog yields cleanly and restores original English.
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.CombatAndLinkedChatLog]);
+        Assert.False(ChatLogTextPolicy.IsChatLogInGameText(config));
+        Assert.Equal(DisplayMode.Off, NativeUiPolicy.ModeFor(config, TranslationSurface.ChatLog));
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNode));
+        Assert.Equal("[12:00] You have entered a sanctuary.", ReadNodeText(chatTextNode));
+        Assert.False(state.HasAppliedSwap);
+
+        // 3. Even when no swap was active while superseded (unmatched buffer observed earlier), releasing
+        //    CombatAndLinkedChatLog resets observation so the next PreDraw immediately rescans and translates.
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        var laterLine = "[12:05] Gear set saved.";
+        WriteRawNodeText(chatTextNode, ToNullTerminated(laterLine));
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNode));
+        Assert.NotEqual(0UL, state.LastObservedHash);
+
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.CombatAndLinkedChatLog]);
+        Assert.False(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNode));
+        Assert.Equal(0UL, state.LastObservedHash);
+
+        cache.Record("Gear set saved.", "已儲存裝備套組。");
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNode));
+        Assert.Equal("[12:05] 已儲存裝備套組。", ReadNodeText(chatTextNode));
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

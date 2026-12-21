@@ -10,16 +10,16 @@ namespace Sinophone.NativeUi;
 
 /// <summary>
 /// Dynamic lookup tables for compatible-native (<c>InGameText</c>) rendering of selective safe
-/// static <c>Menus</c> chrome across <c>Character</c>, <c>CharacterStatus</c>,
-/// <c>CharacterClass</c>, <c>CharacterRepute</c>, <c>ConfigSystem</c>, and <c>ConfigCharacter</c>.
+/// static <c>Menus</c> chrome across character, config, keybind, HUD layout, main menu, and
+/// currency windows.
 /// </summary>
 /// <remarks>
 /// Reads static UI label sheets (<c>Addon</c>, <c>MainCommand</c>, <c>MainCommandCategory</c>,
-/// <c>ConfigKey</c>, <c>ClassJob</c>, <c>BaseParam</c>, and <c>BeastTribe</c>) dynamically from
-/// installed raw SqPack archives with zero hardcoded row IDs. <c>Addon</c> rows that contain
-/// runtime parameter or conditional macros (<c>&lt;Format&gt;</c>, <c>&lt;IntegerParameter&gt;</c>,
-/// <c>&lt;StringParameter&gt;</c>, <c>&lt;If&gt;</c>, <c>&lt;Switch&gt;</c>, etc.) are excluded so
-/// only exact static labels are indexed.
+/// <c>ConfigKey</c>, <c>ClassJob</c>, <c>BaseParam</c>, <c>BeastTribe</c>, <c>LogFilter</c>, and
+/// <c>LogKind</c>) dynamically from installed raw SqPack archives with zero hardcoded row IDs.
+/// Rows that contain runtime parameter or conditional macros (<c>&lt;Format&gt;</c>,
+/// <c>&lt;IntegerParameter&gt;</c>, <c>&lt;StringParameter&gt;</c>, <c>&lt;If&gt;</c>,
+/// <c>&lt;Switch&gt;</c>, etc.) are excluded so only exact static labels are indexed.
 /// </remarks>
 public sealed class MenuLookup
 {
@@ -33,6 +33,8 @@ public sealed class MenuLookup
         "ClassJob",
         "BaseParam",
         "BeastTribe",
+        "LogFilter",
+        "LogKind",
     ];
 
     private static readonly IReadOnlyDictionary<string, string> EmptyOrdinalMap =
@@ -212,6 +214,23 @@ public sealed class MenuLookup
         var beastTribes = ReadThreeCol<BeastTribe>(
             dataManager,
             static r => (r.Name.ExtractText(), r.Plural.ExtractText(), r.NameRelation.ExtractText()));
+        var logFilters = ReadSingleCol<LogFilter>(dataManager, static r => r.Name.ExtractText());
+
+        var logKinds = new List<(uint Id, string Format)>();
+        var logKindSheet = dataManager.GetExcelSheet<LogKind>();
+        if (logKindSheet is not null)
+        {
+            foreach (var row in logKindSheet)
+            {
+                var rawSpan = row.Format.AsSpan();
+                if (rawSpan.IsEmpty || ContainsRuntimeMacro(rawSpan))
+                    continue;
+
+                var plain = row.Format.ExtractText();
+                if (!string.IsNullOrWhiteSpace(plain))
+                    logKinds.Add((row.RowId, plain));
+            }
+        }
 
         return Build(
             primaryVariant,
@@ -224,7 +243,9 @@ public sealed class MenuLookup
             englishConfigKeys: configKeys,
             englishClassJobs: classJobs,
             englishBaseParams: baseParams,
-            englishBeastTribes: beastTribes);
+            englishBeastTribes: beastTribes,
+            englishLogFilters: logFilters,
+            englishLogKinds: logKinds);
     }
 
     public static MenuLookup Build(
@@ -238,7 +259,9 @@ public sealed class MenuLookup
         IReadOnlyList<(uint Id, string Text)>? englishConfigKeys = null,
         IReadOnlyList<(uint Id, string Name, string NameFemale)>? englishClassJobs = null,
         IReadOnlyList<(uint Id, string Name)>? englishBaseParams = null,
-        IReadOnlyList<(uint Id, string Name, string Plural, string NameRelation)>? englishBeastTribes = null)
+        IReadOnlyList<(uint Id, string Name, string Plural, string NameRelation)>? englishBeastTribes = null,
+        IReadOnlyList<(uint Id, string Name)>? englishLogFilters = null,
+        IReadOnlyList<(uint Id, string Format)>? englishLogKinds = null)
     {
         var fallbackConversion = primaryVariant == ChineseVariant.Traditional
             ? ChineseConversion.SimplifiedToTraditional
@@ -382,7 +405,32 @@ public sealed class MenuLookup
             }
         }
 
-        // 6. Addon (slot 0 = Text) — strictly static, non-parameterized rows only!
+        // 6. LogFilter (slot 0 = Name; skip slot 1 = Example) & LogKind (slot 0 = static Format)
+        if (englishLogFilters is not null)
+        {
+            foreach (var (id, enName) in englishLogFilters)
+            {
+                if (id == 0 || ContainsRuntimeMacroText(enName))
+                    continue;
+
+                var cnName = ResolveStaticCellText("LogFilter", id, 0, rejectRuntimeMacros: true);
+                TryAddExact("LogFilter", enName, cnName);
+            }
+        }
+
+        if (englishLogKinds is not null)
+        {
+            foreach (var (id, enFormat) in englishLogKinds)
+            {
+                if (id == 0 || ContainsRuntimeMacroText(enFormat))
+                    continue;
+
+                var cnFormat = ResolveStaticCellText("LogKind", id, 0, rejectRuntimeMacros: true);
+                TryAddExact("LogKind", enFormat, cnFormat);
+            }
+        }
+
+        // 7. Addon (slot 0 = Text) — strictly static, non-parameterized rows only!
         var addonLabelCount = 0;
         if (englishAddons is not null)
         {

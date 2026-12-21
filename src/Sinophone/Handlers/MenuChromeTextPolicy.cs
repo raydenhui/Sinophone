@@ -9,14 +9,39 @@ namespace Sinophone.Handlers;
 
 /// <summary>
 /// Live character/world strings that <see cref="MenuChromeHandler"/> must never translate inside
-/// <c>Character</c> / <c>CharacterStatus</c> windows (local player name, FC name/tag, and worlds).
+/// <c>Character</c> / <c>CharacterStatus</c> / <c>CharacterInspect</c> windows (local and
+/// inspected player names, FC names/tags, worlds, and inspected search comments).
 /// </summary>
 internal readonly record struct MenuExclusionContext(
     string? PlayerName = null,
     string? FreeCompanyName = null,
     string? FreeCompanyTag = null,
     string? WorldName = null,
-    string? HomeWorldName = null);
+    string? HomeWorldName = null,
+    string? InspectedPlayerName = null,
+    string? InspectedFreeCompanyName = null,
+    string? InspectedFreeCompanyTag = null,
+    string? InspectedWorldName = null,
+    string? InspectedHomeWorldName = null,
+    string? InspectedSearchComment = null)
+{
+    public MenuExclusionContext WithInspectedTarget(
+        string? playerName,
+        string? freeCompanyName,
+        string? freeCompanyTag,
+        string? worldName,
+        string? homeWorldName,
+        string? searchComment)
+        => this with
+        {
+            InspectedPlayerName = playerName,
+            InspectedFreeCompanyName = freeCompanyName,
+            InspectedFreeCompanyTag = freeCompanyTag,
+            InspectedWorldName = worldName,
+            InspectedHomeWorldName = homeWorldName,
+            InspectedSearchComment = searchComment,
+        };
+}
 
 /// <summary>
 /// Pure allowlist, independent surface gating, safety-exclusion, and static-chrome resolution rules
@@ -28,8 +53,16 @@ internal static class MenuChromeTextPolicy
     public const string CharacterStatusAddon = "CharacterStatus";
     public const string CharacterClassAddon = "CharacterClass";
     public const string CharacterReputeAddon = "CharacterRepute";
+    public const string CharacterInspectAddon = "CharacterInspect";
     public const string ConfigSystemAddon = "ConfigSystem";
     public const string ConfigCharacterAddon = "ConfigCharacter";
+    public const string ConfigKeybindAddon = "ConfigKeybind";
+    public const string SystemMenuAddon = "SystemMenu";
+    public const string MainCommandAddon = "_MainCommand";
+    public const string MainMenuSmallAddon = "MainMenuSmall";
+    public const string HudLayoutScreenAddon = "_HudLayoutScreen";
+    public const string HudLayoutWindowAddon = "_HudLayoutWindow";
+    public const string CurrencyAddon = "Currency";
 
     /// <summary>
     /// Curated allowlist of safe static UI windows. Player-text, chat, party-finder, social-list,
@@ -41,8 +74,16 @@ internal static class MenuChromeTextPolicy
         CharacterStatusAddon,
         CharacterClassAddon,
         CharacterReputeAddon,
+        CharacterInspectAddon,
         ConfigSystemAddon,
         ConfigCharacterAddon,
+        ConfigKeybindAddon,
+        SystemMenuAddon,
+        MainCommandAddon,
+        MainMenuSmallAddon,
+        HudLayoutScreenAddon,
+        HudLayoutWindowAddon,
+        CurrencyAddon,
     ];
 
     public static bool IsAllowedAddon(string? addonName)
@@ -50,11 +91,19 @@ internal static class MenuChromeTextPolicy
             or CharacterStatusAddon
             or CharacterClassAddon
             or CharacterReputeAddon
+            or CharacterInspectAddon
             or ConfigSystemAddon
-            or ConfigCharacterAddon;
+            or ConfigCharacterAddon
+            or ConfigKeybindAddon
+            or SystemMenuAddon
+            or MainCommandAddon
+            or MainMenuSmallAddon
+            or HudLayoutScreenAddon
+            or HudLayoutWindowAddon
+            or CurrencyAddon;
 
     public static bool IsCharacterProfileAddon(string? addonName)
-        => addonName is CharacterAddon or CharacterStatusAddon;
+        => addonName is CharacterAddon or CharacterStatusAddon or CharacterInspectAddon;
 
     public static bool IsMenusInGameText(Configuration configuration)
         => configuration.Enabled
@@ -105,7 +154,13 @@ internal static class MenuChromeTextPolicy
             || MatchesExcludedIdentity(trimmed, exclusions.FreeCompanyName, matchSubstring: false)
             || MatchesExcludedIdentity(trimmed, exclusions.FreeCompanyTag, matchSubstring: false)
             || MatchesExcludedIdentity(trimmed, exclusions.WorldName, matchSubstring: false)
-            || MatchesExcludedIdentity(trimmed, exclusions.HomeWorldName, matchSubstring: false))
+            || MatchesExcludedIdentity(trimmed, exclusions.HomeWorldName, matchSubstring: false)
+            || MatchesExcludedIdentity(trimmed, exclusions.InspectedPlayerName, matchSubstring: true)
+            || MatchesExcludedIdentity(trimmed, exclusions.InspectedFreeCompanyName, matchSubstring: false)
+            || MatchesExcludedIdentity(trimmed, exclusions.InspectedFreeCompanyTag, matchSubstring: false)
+            || MatchesExcludedIdentity(trimmed, exclusions.InspectedWorldName, matchSubstring: false)
+            || MatchesExcludedIdentity(trimmed, exclusions.InspectedHomeWorldName, matchSubstring: false)
+            || MatchesSearchComment(trimmed, exclusions.InspectedSearchComment))
         {
             return true;
         }
@@ -456,6 +511,50 @@ internal static class MenuChromeTextPolicy
         }
 
         return false;
+    }
+
+    private static bool MatchesSearchComment(string trimmed, string? searchComment)
+    {
+        if (string.IsNullOrWhiteSpace(searchComment))
+            return false;
+
+        var collapsedComment = CollapseWhitespace(searchComment);
+        if (collapsedComment.Length == 0)
+            return false;
+
+        var collapsedNode = CollapseWhitespace(trimmed);
+        if (string.Equals(collapsedNode, collapsedComment, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return collapsedComment.Length >= 3
+               && collapsedNode.Contains(collapsedComment, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string CollapseWhitespace(string value)
+    {
+        var sb = new StringBuilder(value.Length);
+        var inWhitespace = false;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsWhiteSpace(c))
+            {
+                if (sb.Length > 0)
+                    inWhitespace = true;
+            }
+            else
+            {
+                if (inWhitespace)
+                {
+                    sb.Append(' ');
+                    inWhitespace = false;
+                }
+
+                sb.Append(c);
+            }
+        }
+
+        return sb.ToString();
     }
 
     private static string StripOuterBrackets(string value)
