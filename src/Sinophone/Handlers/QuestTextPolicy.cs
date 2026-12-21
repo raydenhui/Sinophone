@@ -15,6 +15,8 @@ internal static class QuestTextPolicy
     public const string JournalDetailAddon = "JournalDetail";
     public const string JournalAcceptAddon = "JournalAccept";
     public const string JournalResultAddon = "JournalResult";
+    public const string ScenarioTreeAddon = "ScenarioTree";
+    public const string RecommendListAddon = "RecommendList";
 
     public static bool IsQuestTitleInGameText(Configuration configuration)
         => configuration.Enabled
@@ -31,13 +33,16 @@ internal static class QuestTextPolicy
 
     /// <summary>
     /// True when <paramref name="addonName"/> has at least one active compatible-native surface.
-    /// <c>Journal</c> only displays quest/leve titles and category headers, so it stays idle when
-    /// only <c>QuestDetails</c> is enabled.
+    /// <c>Journal</c>, <c>ScenarioTree</c>, and <c>RecommendList</c> only display quest/leve titles
+    /// and category headers, so they stay idle when only <c>QuestDetails</c> is enabled.
     /// </summary>
     public static bool IsAddonEnabled(Configuration configuration, string addonName)
-        => string.Equals(addonName, JournalAddon, StringComparison.Ordinal)
-            ? IsQuestTitleInGameText(configuration)
-            : IsAnyQuestInGameText(configuration);
+        => addonName switch
+        {
+            JournalAddon or ScenarioTreeAddon or RecommendListAddon => IsQuestTitleInGameText(configuration),
+            ToDoListAddon or JournalDetailAddon or JournalAcceptAddon or JournalResultAddon => IsAnyQuestInGameText(configuration),
+            _ => false,
+        };
 
     /// <summary>
     /// True for quest addons that other Dalamud plugins (such as TextAdvance and Questionable)

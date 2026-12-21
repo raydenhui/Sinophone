@@ -213,11 +213,15 @@ public sealed class NamePlateNameWriter
                 continue;
 
             var englishTitle = ReadCleanSeString(handler.Title);
-            if (englishTitle.Length > 0 && store.TryGetName(englishTitle, out var chineseTitle))
+            if (englishTitle.Length > 0)
             {
-                var titleText = FormatNamePlateText(chineseTitle, englishTitle, showEnglish);
-                handler.TitleParts.Text = GetOrBuildSeString(titleText, showEnglish);
-                _log.Debug("Native nameplate title: {English} -> {Chinese}.", englishTitle, titleText);
+                var chineseTitle = ResolveTitle(store, handler.GameObject, englishTitle);
+                if (chineseTitle is not null)
+                {
+                    var titleText = FormatNamePlateText(chineseTitle, englishTitle, showEnglish);
+                    handler.TitleParts.Text = GetOrBuildSeString(titleText, showEnglish);
+                    _log.Debug("Native nameplate title: {English} -> {Chinese}.", englishTitle, titleText);
+                }
             }
         }
     }
@@ -256,6 +260,7 @@ public sealed class NamePlateNameWriter
                 or ObjectKind.EventObj
                 or ObjectKind.Treasure
                 or ObjectKind.Aetheryte
+                or ObjectKind.GatheringPoint
                 or ObjectKind.Companion => true,
             _ => false,
         };
@@ -264,7 +269,10 @@ public sealed class NamePlateNameWriter
     internal static TranslationSurface SurfaceFor(IGameObject? gameObject)
         => gameObject?.ObjectKind switch
         {
-            ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte => TranslationSurface.Interactables,
+            ObjectKind.EventObj
+                or ObjectKind.Treasure
+                or ObjectKind.Aetheryte
+                or ObjectKind.GatheringPoint => TranslationSurface.Interactables,
             ObjectKind.Companion => TranslationSurface.MinionsAndPets,
             ObjectKind.BattleNpc when gameObject is IBattleNpc { BattleNpcKind: BattleNpcSubKind.Pet }
                 => TranslationSurface.MinionsAndPets,
@@ -284,12 +292,34 @@ public sealed class NamePlateNameWriter
                 => ("BNpcName", bnpc.NameId),
             ObjectKind.EventNpc when gameObject.BaseId != 0
                 => ("ENpcResident", gameObject.BaseId),
-            ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte when gameObject.BaseId != 0
+            ObjectKind.Treasure when gameObject.BaseId != 0
+                => ("Treasure", gameObject.BaseId),
+            ObjectKind.EventObj or ObjectKind.Aetheryte when gameObject.BaseId != 0
                 => ("EObjName", gameObject.BaseId),
+            ObjectKind.GatheringPoint
+                => ("GatheringPointName", 0u),
             ObjectKind.Companion when gameObject.BaseId != 0
                 => ("Companion", gameObject.BaseId),
             _ => (null, 0),
         };
+    }
+
+    internal static string? ResolveTitle(
+        TranslationStore? store,
+        IGameObject? gameObject,
+        string englishTitle,
+        FailureTrace? trace = null)
+    {
+        if (store is null || string.IsNullOrWhiteSpace(englishTitle))
+            return null;
+
+        if (gameObject is { ObjectKind: ObjectKind.EventNpc, BaseId: > 0 }
+            && store.TryGetNameById("ENpcResident.Title", gameObject.BaseId, out var idTitle, trace))
+        {
+            return idTitle;
+        }
+
+        return store.TryGetName(englishTitle, out var textTitle, trace) ? textTitle : null;
     }
 
     internal static string? ResolveName(
@@ -324,8 +354,29 @@ public sealed class NamePlateNameWriter
                 : null;
         }
 
+        if (string.Equals(sheet, "GatheringPointName", StringComparison.Ordinal))
+        {
+            if (lookup is not null && lookup.Maps.TryResolveGatheringPointByEnglish(englishName, out var gatheringCn))
+                return gatheringCn;
+
+            return store is not null && store.TryGetName(englishName, out var gatheringFallback, trace)
+                ? gatheringFallback
+                : null;
+        }
+
         if (store is null)
             return null;
+
+        if (string.Equals(sheet, "Treasure", StringComparison.Ordinal))
+        {
+            if (rowId != 0 && store.TryGetNameById("Treasure", rowId, out var treasureCn, trace))
+                return treasureCn;
+
+            if (rowId != 0 && store.TryGetNameById("EObjName", rowId, out var eobjFallbackCn, trace))
+                return eobjFallbackCn;
+
+            return store.TryGetName(englishName, out var treasureTextCn, trace) ? treasureTextCn : null;
+        }
 
         if (sheet is not null && rowId != 0 && store.TryGetNameById(sheet, rowId, out var idName, trace))
             return idName;

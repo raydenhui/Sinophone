@@ -46,6 +46,33 @@ internal static class MapTextPolicy
            || string.Equals(addonName, AreaMapAddon, StringComparison.Ordinal);
 
     /// <summary>
+    /// Determines whether <c>Tooltip</c> should be scanned by <see cref="PlaceNameHandler"/>.
+    /// When <c>AreaMap</c>, <c>Teleport</c>, and <c>TelepotTown</c> are all closed, falls back
+    /// to strictly weather-only mode while <c>_NaviMap</c> is visible so minimap weather icon
+    /// hovers translate without touching unrelated UI tooltips.
+    /// </summary>
+    public static bool ShouldTranslateTooltip(
+        bool anyMapAddonVisible,
+        bool naviMapVisible,
+        out bool weatherOnly)
+    {
+        if (anyMapAddonVisible)
+        {
+            weatherOnly = false;
+            return true;
+        }
+
+        if (naviMapVisible)
+        {
+            weatherOnly = true;
+            return true;
+        }
+
+        weatherOnly = false;
+        return false;
+    }
+
+    /// <summary>
     /// Formats a map, aetheryte, weather, or gathering-point name with an optional bilingual
     /// English suffix.
     /// </summary>
@@ -442,6 +469,226 @@ internal static class MapTextPolicy
 
         displayKey = firstTranslatedKey;
         translatedUtf8 = output;
+        return true;
+    }
+
+    /// <summary>
+    /// Strictly translates <c>_NaviMap</c> weather icon hover tooltips when no full map or
+    /// teleport window is open. Requires the first non-empty line to match a <c>Weather</c> name
+    /// and rejects any multi-line tooltip whose subsequent lines are neither a matching
+    /// <c>Weather</c> description nor pure coordinates, preventing collisions with unrelated UI
+    /// or status tooltips.
+    /// </summary>
+    public static bool TryTranslateWeatherTooltipSeString(
+        ReadOnlySpan<byte> rawBytes,
+        NativeSurfaceLookup lookup,
+        bool showEnglish,
+        out string displayKey,
+        out byte[] translatedUtf8,
+        out bool isMultiLine)
+    {
+        displayKey = string.Empty;
+        translatedUtf8 = [];
+        isMultiLine = false;
+
+        if (rawBytes.IsEmpty)
+            return false;
+
+        var seString = new ReadOnlySeStringSpan(rawBytes);
+        var plainBuilder = new StringBuilder(rawBytes.Length);
+        var hasNewLineMacro = false;
+        var hasInteriorIcon = false;
+        var seenIconAfterText = false;
+        var firstTextIndex = -1;
+        var lastTextIndex = -1;
+        var payloadCount = 0;
+
+        foreach (var payload in seString)
+        {
+            var currentIndex = payloadCount++;
+            if (payload.Type == ReadOnlySePayloadType.Macro)
+            {
+                switch (payload.MacroCode)
+                {
+                    case MacroCode.NewLine:
+                        plainBuilder.Append('\n');
+                        hasNewLineMacro = true;
+                        isMultiLine = true;
+                        break;
+                    case MacroCode.Hyphen:
+                        plainBuilder.Append('-');
+                        break;
+                    case MacroCode.NonBreakingSpace:
+                        plainBuilder.Append(' ');
+                        break;
+                    case MacroCode.Icon:
+                    case MacroCode.Icon2:
+                        if (firstTextIndex >= 0)
+                            seenIconAfterText = true;
+                        break;
+                }
+
+                continue;
+            }
+
+            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
+            {
+                if (firstTextIndex < 0)
+                    firstTextIndex = currentIndex;
+                else if (seenIconAfterText)
+                    hasInteriorIcon = true;
+
+                lastTextIndex = currentIndex;
+                var segment = Encoding.UTF8.GetString(payload.Body);
+                if (segment.Contains('\u00A0'))
+                    segment = segment.Replace('\u00A0', ' ');
+                if (segment.IndexOfAny(['\r', '\n']) >= 0)
+                    isMultiLine = true;
+                plainBuilder.Append(segment);
+            }
+        }
+
+        if (firstTextIndex < 0 || hasInteriorIcon)
+            return false;
+
+        var plainText = plainBuilder.ToString();
+        if (string.IsNullOrWhiteSpace(plainText) || IsStatusTooltipText(lookup, plainText))
+            return false;
+
+        var segments = SplitLineSegments(plainText);
+        var firstNonEmptyIdx = -1;
+        for (var i = 0; i < segments.Count; i++)
+        {
+            if (!IsWhitespaceOnly(plainText, segments[i].Start, segments[i].End))
+            {
+                firstNonEmptyIdx = i;
+                break;
+            }
+        }
+
+        if (firstNonEmptyIdx < 0)
+            return false;
+
+        var firstSeg = segments[firstNonEmptyIdx];
+        var firstLine = plainText[firstSeg.Start..firstSeg.End];
+        if (!TryTranslateWeatherNameLine(firstLine, lookup.Maps, showEnglish, out var translatedFirstLine))
+            return false;
+
+        var sb = new StringBuilder(plainText.Length + 16);
+        for (var i = 0; i < firstNonEmptyIdx; i++)
+        {
+            sb.Append(plainText, segments[i].Start, segments[i].End - segments[i].Start);
+            AppendSegmentBreak(sb, plainText, segments[i]);
+        }
+
+        sb.Append(translatedFirstLine);
+
+        var nextNonEmptyIdx = -1;
+        for (var i = firstNonEmptyIdx + 1; i < segments.Count; i++)
+        {
+            if (!IsWhitespaceOnly(plainText, segments[i].Start, segments[i].End))
+            {
+                nextNonEmptyIdx = i;
+                break;
+            }
+        }
+
+        if (nextNonEmptyIdx >= 0)
+        {
+            var lastNonEmptyIdx = segments.Count - 1;
+            while (lastNonEmptyIdx > nextNonEmptyIdx
+                   && IsWhitespaceOnly(plainText, segments[lastNonEmptyIdx].Start, segments[lastNonEmptyIdx].End))
+            {
+                lastNonEmptyIdx--;
+            }
+
+            var restText = plainText[segments[nextNonEmptyIdx].Start..segments[lastNonEmptyIdx].End];
+            if (lookup.Maps.TryResolveWeatherDescriptionByEnglish(restText, out var cnDesc))
+            {
+                sb.Append('\n');
+                sb.Append(cnDesc);
+                isMultiLine = true;
+            }
+            else if (AreAllNonEmptyLinesCoordinates(plainText, segments, nextNonEmptyIdx, lastNonEmptyIdx))
+            {
+                AppendSegmentBreak(sb, plainText, firstSeg);
+                for (var i = firstNonEmptyIdx + 1; i < segments.Count; i++)
+                {
+                    sb.Append(plainText, segments[i].Start, segments[i].End - segments[i].Start);
+                    AppendSegmentBreak(sb, plainText, segments[i]);
+                }
+
+                isMultiLine = true;
+            }
+            else
+            {
+                // Non-weather body text: reject so an unrelated tooltip whose title happens to
+                // match a weather name is never altered when map windows are closed.
+                return false;
+            }
+        }
+
+        var translated = sb.ToString();
+        if (string.Equals(translated, plainText, StringComparison.Ordinal))
+            return false;
+
+        var encodeNewLines = hasNewLineMacro || isMultiLine || translated.IndexOfAny(['\r', '\n']) >= 0;
+        var output = BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, translated, encodeNewLines);
+        if (output.AsSpan(0, output.Length - 1).SequenceEqual(rawBytes))
+            return false;
+
+        displayKey = translated;
+        translatedUtf8 = output;
+        return true;
+    }
+
+    private static bool TryTranslateWeatherNameLine(
+        string line,
+        MapLookup mapLookup,
+        bool showEnglish,
+        out string translated)
+    {
+        translated = string.Empty;
+        if (string.IsNullOrWhiteSpace(line))
+            return false;
+
+        var start = 0;
+        var end = line.Length;
+        var hasPua = false;
+        while (start < end && IsEdgeDecorOrSpace(line[start], ref hasPua))
+            start++;
+        while (end > start && IsEdgeDecorOrSpace(line[end - 1], ref hasPua))
+            end--;
+
+        if (end - start < 2)
+            return false;
+
+        var core = line[start..end];
+        if (!mapLookup.TryResolveWeatherByEnglish(core, out var chineseWeather))
+            return false;
+
+        var formatted = FormatMapName(chineseWeather, core, showEnglish);
+        translated = start == 0 && end == line.Length
+            ? formatted
+            : string.Concat(line.AsSpan(0, start), formatted, line.AsSpan(end));
+        return !string.Equals(translated, line, StringComparison.Ordinal);
+    }
+
+    private static bool AreAllNonEmptyLinesCoordinates(
+        string text,
+        List<LineSegment> segments,
+        int fromIndex,
+        int toIndex)
+    {
+        for (var i = fromIndex; i <= toIndex; i++)
+        {
+            if (IsWhitespaceOnly(text, segments[i].Start, segments[i].End))
+                continue;
+
+            if (!IsCoordinateOnly(text[segments[i].Start..segments[i].End]))
+                return false;
+        }
+
         return true;
     }
 

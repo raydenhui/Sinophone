@@ -820,7 +820,8 @@ public sealed class Plugin : IDalamudPlugin
 
     internal static bool NeedsSurfaceLookup(Configuration configuration)
         => configuration.Enabled
-           && (NativeUiPolicy.ModeFor(configuration, TranslationSurface.Items) == DisplayMode.InGameText
+           && (NativeUiPolicy.ModeFor(configuration, TranslationSurface.Interactables) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Items) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.ItemDescriptions) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Shops) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Actions) == DisplayMode.InGameText

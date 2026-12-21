@@ -33,13 +33,20 @@ public sealed unsafe class ShopHandlerTests : IDisposable
     }
 
     [Fact]
-    public void RequiresPostDrawRestore_IsTrueForAllFiveShopAndCrystallizeAddons()
+    public void RequiresPostDrawRestore_IsTrueForAllTwelveShopCrystallizeAndLootAddons()
     {
         Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.ShopAddon));
         Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.InclusionShopAddon));
         Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.ShopExchangeCurrencyAddon));
         Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.ShopExchangeItemAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.CollectablesShopAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.GrandCompanyExchangeAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.FreeCompanyCreditShopAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.DisposalShopAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.LotteryExchangeShopAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.FittingShopAddon));
         Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
+        Assert.True(ShopTextPolicy.RequiresPostDrawRestore(ShopTextPolicy.NeedGreedAddon));
 
         Assert.False(ShopTextPolicy.RequiresPostDrawRestore("ItemDetail"));
         Assert.False(ShopTextPolicy.RequiresPostDrawRestore("AreaMap"));
@@ -464,6 +471,149 @@ public sealed unsafe class ShopHandlerTests : IDisposable
         Assert.True(swapper.IsDirty(ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
         Assert.Equal("Hi-Potion \uE03C", ReadNodeText(row0));
         Assert.Equal("Aetherial Sword", ReadNodeText(row1));
+    }
+
+    [Fact]
+    public void SixExpandedShopAddons_AllocatedAtkNodes_TranslateAndRestorePostDrawWithStableSignature()
+    {
+        var lookup = CreateSampleShopLookup();
+        var swapper = CreateSwapper();
+
+        string[] expandedShopAddons =
+        [
+            ShopTextPolicy.CollectablesShopAddon,
+            ShopTextPolicy.GrandCompanyExchangeAddon,
+            ShopTextPolicy.FreeCompanyCreditShopAddon,
+            ShopTextPolicy.DisposalShopAddon,
+            ShopTextPolicy.LotteryExchangeShopAddon,
+            ShopTextPolicy.FittingShopAddon,
+        ];
+
+        foreach (var addonName in expandedShopAddons)
+        {
+            var addon = Alloc<AtkUnitBase>();
+            var root = Alloc<AtkResNode>();
+            root->Width = 420;
+            addon->RootNode = root;
+            addon->IsVisible = true;
+
+            var headerNode = AllocTextNode("Allagan Tomestone Exchange", width: 240, height: 22, parent: root);
+            var itemRow = AllocTextNode("Rarefied Ra'Kaznar Ore \uE03D x5", width: 260, height: 22, parent: root);
+            var hqRow = AllocTextNode("Hi-Potion \uE03C", width: 220, height: 22, parent: root);
+            var priceNode = AllocTextNode("1,500", width: 60, height: 20, parent: root);
+
+            root->ChildNode = (AtkResNode*)headerNode;
+            headerNode->AtkResNode.NextSiblingNode = (AtkResNode*)priceNode;
+
+            var list = AllocComponentList([itemRow, hqRow]);
+            var listNode = WrapComponentNode(&list->AtkComponentBase, ComponentType.List);
+            var nodeList = (AtkResNode**)AllocArray<nint>(1);
+            nodeList[0] = &listNode->AtkResNode;
+            addon->UldManager.NodeList = nodeList;
+            addon->UldManager.NodeListCount = 1;
+
+            var englishSig = ShopHandler.ComputeAddonSignature(addon);
+
+            Assert.True(ShopHandler.TranslateAddonCore(
+                swapper,
+                addonName,
+                addon,
+                lookup,
+                translateItems: true,
+                translateShops: true,
+                showItemEnglish: false));
+            Assert.Equal("亞拉戈神典石交換", ReadNodeText(headerNode));
+            Assert.Equal("收藏用拉札罕礦 \uE03D x5", ReadNodeText(itemRow));
+            Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(hqRow));
+            Assert.Equal("1,500", ReadNodeText(priceNode));
+
+            var resizeAfterInitial = _resizeCalls;
+
+            // Mandatory PostDraw restore returns exact English + HQ/Collectible/stack suffixes.
+            swapper.RestoreAfterDraw(addonName, addon);
+            Assert.Equal("Allagan Tomestone Exchange", ReadNodeText(headerNode));
+            Assert.Equal("Rarefied Ra'Kaznar Ore \uE03D x5", ReadNodeText(itemRow));
+            Assert.Equal("Hi-Potion \uE03C", ReadNodeText(hqRow));
+            Assert.Equal(englishSig, ShopHandler.ComputeAddonSignature(addon));
+
+            // Steady frame stays on ApplyForDraw with zero rescan/resize.
+            Assert.False(swapper.IsDirty(addonName));
+            Assert.False(swapper.ApplyForDraw(addonName, addon));
+            Assert.Equal("高級恢復藥 \uE03C", ReadNodeText(hqRow));
+            Assert.Equal(resizeAfterInitial, _resizeCalls);
+
+            // Refresh clears swaps and leaves exact English intact.
+            Assert.False(ShopHandler.RefreshAddonCore(swapper, addonName, addon));
+            Assert.Equal("Hi-Potion \uE03C", ReadNodeText(hqRow));
+            Assert.Equal("Allagan Tomestone Exchange", ReadNodeText(headerNode));
+        }
+    }
+
+    [Fact]
+    public void NeedGreed_AllocatedAtkNodes_TranslatesItemsOnlyPreservesHqAndStackAndRestoresPostDraw()
+    {
+        var lookup = CreateSampleShopLookup();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AddonNeedGreed>();
+        var root = Alloc<AtkResNode>();
+        root->Width = 460;
+        addon->AtkUnitBase.RootNode = root;
+        addon->AtkUnitBase.IsVisible = true;
+
+        // Even if a shop title string appears in NeedGreed, it must NEVER translate Shops.
+        var nonShopLabel = AllocTextNode("Purchase Weapons", width: 220, height: 22, parent: root);
+        var lootHq = AllocTextNode("Hi-Potion \uE03C", width: 260, height: 22, parent: root);
+        var lootStack = AllocTextNode("Rarefied Ra'Kaznar Ore \uE03D x5", width: 380, height: 22, parent: root);
+        var lootOverride = AllocTextNode("Aetherial Sword (3)", width: 260, height: 22, parent: root);
+        root->ChildNode = (AtkResNode*)nonShopLabel;
+
+        var list = AllocComponentList([lootHq, lootStack, lootOverride]);
+        var listNode = WrapComponentNode(&list->AtkComponentBase, ComponentType.List);
+        var nodeList = (AtkResNode**)AllocArray<nint>(1);
+        nodeList[0] = &listNode->AtkResNode;
+        addon->AtkUnitBase.UldManager.NodeList = nodeList;
+        addon->AtkUnitBase.UldManager.NodeListCount = 1;
+
+        var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Aetherial Sword"] = "以太長劍",
+        };
+
+        var englishSig = ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase);
+
+        Assert.True(ShopHandler.TranslateAddonCore(
+            swapper,
+            ShopTextPolicy.NeedGreedAddon,
+            &addon->AtkUnitBase,
+            lookup,
+            translateItems: true,
+            translateShops: true,
+            showItemEnglish: true,
+            itemOverrides: overrides));
+        Assert.Equal("Purchase Weapons", ReadNodeText(nonShopLabel));
+        Assert.Equal("高級恢復藥 (Hi-Potion) \uE03C", ReadNodeText(lootHq));
+        Assert.Equal("收藏用拉札罕礦 (Rarefied Ra'Kaznar Ore) \uE03D x5", ReadNodeText(lootStack));
+        Assert.Equal("以太長劍 (Aetherial Sword) (3)", ReadNodeText(lootOverride));
+
+        var resizeAfterInitial = _resizeCalls;
+
+        // Mandatory PostDraw restore keeps exact original English + HQ/stack bytes for LazyLoot/AutoLoot/PandorasBox.
+        swapper.RestoreAfterDraw(ShopTextPolicy.NeedGreedAddon, &addon->AtkUnitBase);
+        Assert.Equal("Hi-Potion \uE03C", ReadNodeText(lootHq));
+        Assert.Equal("Rarefied Ra'Kaznar Ore \uE03D x5", ReadNodeText(lootStack));
+        Assert.Equal("Aetherial Sword (3)", ReadNodeText(lootOverride));
+        Assert.Equal(englishSig, ShopHandler.ComputeAddonSignature(&addon->AtkUnitBase));
+
+        Assert.False(swapper.ApplyForDraw(ShopTextPolicy.NeedGreedAddon, &addon->AtkUnitBase));
+        Assert.Equal("高級恢復藥 (Hi-Potion) \uE03C", ReadNodeText(lootHq));
+        Assert.Equal(resizeAfterInitial, _resizeCalls);
+
+        Assert.False(ShopHandler.RefreshAddonCore(swapper, ShopTextPolicy.NeedGreedAddon, &addon->AtkUnitBase));
+        Assert.True(swapper.IsDirty(ShopTextPolicy.NeedGreedAddon));
+        Assert.Equal("Hi-Potion \uE03C", ReadNodeText(lootHq));
+        Assert.Equal("Rarefied Ra'Kaznar Ore \uE03D x5", ReadNodeText(lootStack));
+        Assert.Equal("Aetherial Sword (3)", ReadNodeText(lootOverride));
     }
 
     [Fact]
@@ -960,7 +1110,7 @@ public sealed class ShopHandlerGatingTests : IDisposable
         Assert.False(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopAddon));
         Assert.False(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
 
-        // Shops only -> enables the 4 vendor addons, leaves MiragePrismPrismBoxCrystallize off.
+        // Shops only -> enables all 10 vendor/exchange shop addons, leaves MiragePrismPrismBoxCrystallize and NeedGreed off.
         config.ShopSettings.Mode = DisplayMode.InGameText;
         Assert.False(ShopTextPolicy.IsItemNameInGameText(config));
         Assert.True(ShopTextPolicy.IsShopInGameText(config));
@@ -968,27 +1118,54 @@ public sealed class ShopHandlerGatingTests : IDisposable
         Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.InclusionShopAddon));
         Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopExchangeCurrencyAddon));
         Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopExchangeItemAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.CollectablesShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.GrandCompanyExchangeAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.FreeCompanyCreditShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.DisposalShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.LotteryExchangeShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.FittingShopAddon));
         Assert.False(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
+        Assert.False(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.NeedGreedAddon));
 
-        // Items only -> enables all 5 addons including MiragePrismPrismBoxCrystallize.
+        // Items only -> enables all 12 addons including MiragePrismPrismBoxCrystallize and NeedGreed.
         config.ShopSettings.Mode = DisplayMode.Off;
         config.ItemNameSettings.Mode = DisplayMode.InGameText;
         Assert.True(ShopTextPolicy.IsItemNameInGameText(config));
         Assert.False(ShopTextPolicy.IsShopInGameText(config));
         Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.CollectablesShopAddon));
         Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.NeedGreedAddon));
 
-        // When NativePage actively serves Shops, Shops yields while Items stays active.
+        // When OtherItemNames is served in NativePage (SupersededByPageSurface), Items yields cleanly
+        // (disabling NeedGreed & Crystallize) while Shops stays active across all 10 shop addons!
+        config.ShopSettings.Mode = DisplayMode.InGameText;
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        config.OtherItemNameSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.OtherItemNames]);
+        Assert.False(ShopTextPolicy.IsItemNameInGameText(config));
+        Assert.Equal(DisplayMode.Off, NativeUiPolicy.ModeFor(config, TranslationSurface.Items));
+        Assert.True(ShopTextPolicy.IsShopInGameText(config));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.ShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.CollectablesShopAddon));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.FittingShopAddon));
+        Assert.False(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon));
+        Assert.False(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.NeedGreedAddon));
+
+        // Reset OtherItemNames and verify when NativePage actively serves Shops, Shops yields while Items stays active.
+        config.OtherItemNameSettings.Mode = DisplayMode.Off;
         config.ShopSettings.Mode = DisplayMode.NativePage;
         NativeUiRuntime.Serving = true;
         NativeUiRuntime.SetServed([NativeComponent.Shops]);
         Assert.False(ShopTextPolicy.IsShopInGameText(config));
         Assert.True(ShopTextPolicy.IsItemNameInGameText(config));
+        Assert.True(ShopTextPolicy.IsAddonEnabled(config, ShopTextPolicy.NeedGreedAddon));
 
-        // PageAllSheets serving claims both Items and Shops even if modes are InGameText.
+        // PageAllSheets serving claims both OtherItemNames (superseding Items) and Shops even if modes are InGameText.
         config.ShopSettings.Mode = DisplayMode.InGameText;
         config.PageAllSheets = true;
-        NativeUiRuntime.SetServed([NativeComponent.Items, NativeComponent.Shops]);
+        NativeUiRuntime.SetServed([NativeComponent.OtherItemNames, NativeComponent.Shops]);
         Assert.False(ShopTextPolicy.IsItemNameInGameText(config));
         Assert.False(ShopTextPolicy.IsShopInGameText(config));
         Assert.False(ShopTextPolicy.IsAnyShopSurfaceInGameText(config));
@@ -1022,17 +1199,18 @@ public sealed class ShopHandlerGatingTests : IDisposable
         config.ItemNameSettings.Mode = DisplayMode.Overlay;
         Assert.False(Plugin.NeedsSurfaceLookup(config));
 
-        // NativePage-only Shops/Items falls back to InGameText until native pages are serving,
-        // and no longer needs NativeSurfaceLookup once those components are served as pages.
+        // NativePage-only Shops + OtherItemNames superseding Items falls back to InGameText until
+        // native pages are serving, and no longer needs NativeSurfaceLookup once those components are served.
         config.NativeUiEnabled = true;
-        config.ItemNameSettings.Mode = DisplayMode.NativePage;
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        config.OtherItemNameSettings.Mode = DisplayMode.NativePage;
         config.ShopSettings.Mode = DisplayMode.NativePage;
         NativeUiRuntime.Serving = false;
         NativeUiRuntime.SetServed(null);
         Assert.True(Plugin.NeedsSurfaceLookup(config));
 
         NativeUiRuntime.Serving = true;
-        NativeUiRuntime.SetServed([NativeComponent.Items, NativeComponent.Shops]);
+        NativeUiRuntime.SetServed([NativeComponent.OtherItemNames, NativeComponent.Shops]);
         Assert.False(Plugin.NeedsSurfaceLookup(config));
 
         // Global Enabled = false never builds NativeSurfaceLookup.

@@ -100,21 +100,45 @@ instead of once per handler. The older handlers keep their own `try/catch`.
 
 ### Coverage suite
 
-`tools/Sinophone.Coverage` measures how much of each component's text the plugin can translate,
-against the installed ixion raw source rather than the fixture. It is an evaluation run, not part of
-`scripts/Test.ps1` and not run in CI; run it when you want the numbers, after a data update, or
-before a release:
+`tools/Sinophone.Coverage` verifies and measures component coverage across **both** Full native
+(`NativePage`) and Compatible native (`InGameText`) modes. Run it offline for static contract
+verification or against installed ixion raw data after a data update or before a release:
 
 ```sh
-pwsh -File scripts/Test-Coverage.ps1                  # tc, using the installed ixion raw source
-pwsh -File scripts/Test-Coverage.ps1 -Variant cn      # simplified data
-pwsh -File scripts/Test-Coverage.ps1 -Language ja     # measure the sheet text a JP client shows
+pwsh -File scripts/Test-Coverage.ps1 -AuditStatic      # offline static audit (zero data needed; works on Linux/Windows)
+pwsh -File scripts/Test-Coverage.ps1                   # both modes (tc), using the installed ixion raw source
+pwsh -File scripts/Test-Coverage.ps1 -Mode page        # Full native EXD/EXH evaluation only
+pwsh -File scripts/Test-Coverage.ps1 -Mode in-game     # Compatible native lookup/handler evaluation only
+pwsh -File scripts/Test-Coverage.ps1 -Variant cn       # simplified data
+pwsh -File scripts/Test-Coverage.ps1 -Language ja      # measure the sheet text a JP client shows
 pwsh -File scripts/Test-Coverage.ps1 -Gate tools/Sinophone.Coverage/coverage-baseline.json
 pwsh -File scripts/Test-Coverage.ps1 -Baseline tools/Sinophone.Coverage/coverage-baseline.json
 pwsh -File scripts/Test-Coverage.ps1 -Gaps -Variant tc
 ```
 
-It writes `coverage.md` and `coverage.json` next to the raw source. What it does:
+What it checks:
+
+- **Offline static audit (`-AuditStatic` / `--audit-static`)**: Needs no ixion archive and no EN
+  CSVs. Inspects `SurfaceRegistry`, `ComponentPresets`, `NativeUiPolicy`, `NativeProtection.Default`,
+  `RawExdTranslationLoader.SheetSpecs`, and `SurfaceCoverageCatalog` to catch dead or blocked rules,
+  broken `SupersededByPageSurface` links, invalid `SlotGroups` or `BilingualStringSlots`, and
+  mismatches between `InGameText` and `NativePage` sheet ownership. Exits non-zero on any error.
+- **Full native (`NativePage`) evaluator**: Evaluates all 38 page-capable components (static rules,
+  scripts, and `ClassifyDynamicSheet`) against live EXH schemas from `NativeRawPageSource`, checking
+  slot bounds, `NativeProtection.Default.AllowedStringSlotsFor`, bilingual slot intersections, and
+  CJK-vs-ASCII slot sanity (catching inverted column slots like `ConfigKey` slot 0 vs slot 1).
+- **Compatible native (`InGameText`) evaluator**: Probes all 23 Compatible native components through
+  the real `TranslationStore`, `NativeSurfaceLookup`, `QuestLookup`, `DutyLookup`, `ShopLookup`,
+  `MapLookup`, `MenuLookup`, `CollectibleLookup`, `ChatLogLookup`, and handler policy pipelines.
+- **Offline xUnit drift guards** (run automatically by `scripts/Test.ps1`):
+  - `ComponentCoverageContractTests` and `NativeUiPolicyInvariantTests` verify every component's
+    declared modes, sheet rules, slot splits, `NativeProtection` compatibility, and `SurfaceCoverageCatalog`
+    bindings.
+  - `ComponentDocsSyncTests` verifies [component-coverage.md](component-coverage.md) stays in exact
+    sync with `SurfaceRegistry`, `ComponentPresets`, `EnglishStrings`, and `SurfaceCoverageCatalog`.
+
+It writes `coverage.md` and `coverage.json` next to the raw source (and `static-audit.md`/`.json`
+when `-AuditStatic` is run with `-Out`). Additional legacy details for the text-store probes:
 
 - Loads the text side of each sheet from the xivapi/ffxiv-datamining CSVs, downloaded once and
   cached, so the store can be built without the game. `tools/Sinophone.Coverage/Coverage/Sources.cs`

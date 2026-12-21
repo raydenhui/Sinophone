@@ -38,6 +38,9 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private const string FontSetupUrl =
         "https://github.com/raydenhui/Sinophone/blob/main/README.en.md#font-setup";
 
+    private const string ComponentCoverageUrl =
+        "https://github.com/raydenhui/Sinophone/blob/main/docs/component-coverage.md";
+
     private readonly Configuration _configuration;
     private readonly InterfaceText _text;
     private readonly FontManager _fontManager;

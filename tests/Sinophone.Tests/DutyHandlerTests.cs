@@ -78,8 +78,153 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         Assert.True(DutyTextPolicy.RequiresPostDrawRestore(DutyTextPolicy.LookingForGroupAddon));
         Assert.True(DutyTextPolicy.RequiresPostDrawRestore(DutyTextPolicy.LookingForGroupDetailAddon));
         Assert.False(DutyTextPolicy.RequiresPostDrawRestore(DutyTextPolicy.ContentsFinderAddon));
+        Assert.False(DutyTextPolicy.RequiresPostDrawRestore(DutyTextPolicy.RaidFinderAddon));
+        Assert.False(DutyTextPolicy.RequiresPostDrawRestore(DutyTextPolicy.JournalDetailAddon));
         Assert.False(DutyTextPolicy.RequiresPostDrawRestore(DutyTextPolicy.ContentsFinderConfirmAddon));
+        Assert.False(DutyTextPolicy.RequiresPostDrawRestore(DutyTextPolicy.ContentsFinderStatusAddon));
         Assert.False(DutyTextPolicy.RequiresPostDrawRestore(DutyTextPolicy.ContentsInfoAddon));
+        Assert.False(DutyTextPolicy.RequiresPostDrawRestore(DutyTextPolicy.ContentsNoteAddon));
+    }
+
+    [Fact]
+    public void RaidFinder_AllocatedAtkNodes_SwapsHighEndDutyNamesWithAffixesAndShowEnglishAndPreservesLayout()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        var selectedNode = AllocTextNode("The Bowl of Embers (Hard)", width: 320, height: 22);
+        var prefixedNode = AllocTextNode("iLv 650 Sastasha", width: 280, height: 22);
+        var categoryNode = AllocTextNode("Duty Roulette", width: 180, height: 22);
+        var unmatchedNode = AllocTextNode("Practice", width: 120, height: 22);
+
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)selectedNode;
+        selectedNode->AtkResNode.NextSiblingNode = (AtkResNode*)prefixedNode;
+        prefixedNode->AtkResNode.NextSiblingNode = (AtkResNode*)categoryNode;
+        categoryNode->AtkResNode.NextSiblingNode = (AtkResNode*)unmatchedNode;
+
+        var selectedId = new ContentsId { ContentType = ContentsType.Regular, Id = 292u };
+        Assert.True(DutyHandler.TranslateRaidFinderCore(
+            swapper,
+            addon,
+            selectedId,
+            dutyLookup,
+            translateNames: true,
+            showEnglish: true));
+
+        Assert.Equal("伊弗利特殲滅戰 (The Bowl of Embers (Hard))", ReadNodeText(selectedNode));
+        Assert.Equal("iLv 650 天然要害沙斯塔夏溶洞 (Sastasha)", ReadNodeText(prefixedNode));
+        Assert.Equal("隨機任務", ReadNodeText(categoryNode));
+        Assert.Equal("Practice", ReadNodeText(unmatchedNode));
+        // Persistent list nodes keep PreserveLayout and never force TextFlags.Ellipsis.
+        Assert.Equal(TextFlags.None, selectedNode->TextFlags & TextFlags.Ellipsis);
+        Assert.Equal(TextFlags.None, prefixedNode->TextFlags & TextFlags.Ellipsis);
+
+        // When translateNames is false, TranslateRaidFinderCore stays idle.
+        swapper.ClearAddon(DutyTextPolicy.RaidFinderAddon, addon);
+        Assert.False(DutyHandler.TranslateRaidFinderCore(
+            swapper,
+            addon,
+            selectedId,
+            dutyLookup,
+            translateNames: false,
+            showEnglish: false));
+        Assert.Equal("The Bowl of Embers (Hard)", ReadNodeText(selectedNode));
+    }
+
+    [Fact]
+    public void ContentsNote_AllocatedAtkNodes_SwapsChallengeTitlesAndDescriptionsIndependently()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        var titleNode = AllocTextNode("Dungeon Master", width: 240, height: 22);
+        var descNode = AllocTextNode("Complete 3 dungeons.", width: 320, height: 48,
+            flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        var catNode = AllocTextNode("Dungeons", width: 160, height: 22);
+        var rewardNode = AllocTextNode("10,000 Gil", width: 120, height: 22);
+
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)titleNode;
+        titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)descNode;
+        descNode->AtkResNode.NextSiblingNode = (AtkResNode*)catNode;
+        catNode->AtkResNode.NextSiblingNode = (AtkResNode*)rewardNode;
+
+        // 1. Only Duties enabled -> translates challenge title & category, leaves description English.
+        Assert.True(DutyHandler.TranslateContentsNoteCore(
+            swapper,
+            addon,
+            dutyLookup,
+            translateNames: true,
+            translateDescriptions: false,
+            showEnglish: true));
+        Assert.Equal("迷宮挑戰", ReadNodeText(titleNode));
+        Assert.Equal("Complete 3 dungeons.", ReadNodeText(descNode));
+        Assert.Equal("迷宮挑戰", ReadNodeText(catNode));
+        Assert.Equal("10,000 Gil", ReadNodeText(rewardNode));
+
+        // 2. Only DutyDescriptions enabled -> translates challenge description, leaves title English.
+        swapper.ClearAddon(DutyTextPolicy.ContentsNoteAddon, addon);
+        Assert.True(DutyHandler.TranslateContentsNoteCore(
+            swapper,
+            addon,
+            dutyLookup,
+            translateNames: false,
+            translateDescriptions: true,
+            showEnglish: false));
+        Assert.Equal("Dungeon Master", ReadNodeText(titleNode));
+        Assert.Equal("攻略任意迷宮3次。", ReadNodeText(descNode));
+        Assert.Equal((ushort)48, descNode->Height);
+
+        // 3. Both enabled -> translates both titles and descriptions together.
+        swapper.ClearAddon(DutyTextPolicy.ContentsNoteAddon, addon);
+        Assert.True(DutyHandler.TranslateContentsNoteCore(
+            swapper,
+            addon,
+            dutyLookup,
+            translateNames: true,
+            translateDescriptions: true,
+            showEnglish: false));
+        Assert.Equal("迷宮挑戰", ReadNodeText(titleNode));
+        Assert.Equal("攻略任意迷宮3次。", ReadNodeText(descNode));
+        Assert.Equal("10,000 Gil", ReadNodeText(rewardNode));
+    }
+
+    [Fact]
+    public void ContentsFinderStatus_AllocatedAtkNodes_SwapsQueuedDutyAndRouletteTitlesWithAffixes()
+    {
+        var (_, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        var dutyNode = AllocTextNode("Sastasha", width: 280, height: 22);
+        var rouletteNode = AllocTextNode("Duty Roulette: Leveling 04:12", width: 320, height: 22);
+        var statusChrome = AllocTextNode("Average Wait Time: Less than 5m", width: 260, height: 22);
+
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)dutyNode;
+        dutyNode->AtkResNode.NextSiblingNode = (AtkResNode*)rouletteNode;
+        rouletteNode->AtkResNode.NextSiblingNode = (AtkResNode*)statusChrome;
+
+        var poppedDuty = new ContentsId { ContentType = ContentsType.Regular, Id = 4u };
+        Assert.True(DutyHandler.TranslateContentsFinderStatusCore(
+            swapper,
+            addon,
+            poppedDuty,
+            queuedRouletteId: 1,
+            dutyLookup,
+            translateNames: true,
+            showEnglish: true));
+
+        Assert.Equal("天然要害沙斯塔夏溶洞 (Sastasha)", ReadNodeText(dutyNode));
+        Assert.Equal("隨機任務：練級 (Duty Roulette: Leveling) 04:12", ReadNodeText(rouletteNode));
+        Assert.Equal("Average Wait Time: Less than 5m", ReadNodeText(statusChrome));
+        Assert.Equal(TextFlags.None, dutyNode->TextFlags & TextFlags.Ellipsis);
     }
 
     [Fact]
@@ -1487,9 +1632,12 @@ public sealed class DutyHandlerGatingTests : IDisposable
         Assert.True(DutyTextPolicy.IsAnyDutyInGameText(config));
         Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.LookingForGroupDetailAddon));
         Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsFinderConfirmAddon));
+        Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.RaidFinderAddon));
+        Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsFinderStatusAddon));
+        Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsNoteAddon));
 
         // Duties owned by NativePage (claimed), DutyDescriptions stays InGameText.
-        // Party Finder and Duty Pop addons stay idle when Duties is not in InGameText!
+        // Party Finder, Raid Finder, Duty Pop, and Duty Queue addons stay idle when Duties is not in InGameText!
         config.DutySettings.Mode = DisplayMode.NativePage;
         config.DutyDescriptionSettings.Mode = DisplayMode.InGameText;
         NativeUiRuntime.Serving = true;
@@ -1499,7 +1647,10 @@ public sealed class DutyHandlerGatingTests : IDisposable
         Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsFinderAddon));
         Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.JournalDetailAddon));
         Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsInfoAddon));
+        Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsNoteAddon));
+        Assert.False(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.RaidFinderAddon));
         Assert.False(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsFinderConfirmAddon));
+        Assert.False(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsFinderStatusAddon));
         Assert.False(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.LookingForGroupAddon));
         Assert.False(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.LookingForGroupDetailAddon));
 

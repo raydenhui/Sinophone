@@ -103,12 +103,15 @@ internal readonly record struct SettingsSnapshot(
 
         var items = Surface(TranslationSurface.Items);
         var previousItems = previous.Surface(TranslationSurface.Items);
+        var otherItems = Surface(TranslationSurface.OtherItemNames);
+        var previousOtherItems = previous.Surface(TranslationSurface.OtherItemNames);
         var itemDescriptions = Surface(TranslationSurface.ItemDescriptions);
         var previousItemDescriptions = previous.Surface(TranslationSurface.ItemDescriptions);
         var itemRefresh = storeReload
                           || Enabled != previous.Enabled
                           || items.Mode != previousItems.Mode
                           || items.ShowEnglish != previousItems.ShowEnglish
+                          || otherItems.Mode != previousOtherItems.Mode
                           || itemDescriptions.Mode != previousItemDescriptions.Mode;
 
         var shops = Surface(TranslationSurface.Shops);
@@ -117,7 +120,11 @@ internal readonly record struct SettingsSnapshot(
                           || Enabled != previous.Enabled
                           || shops.Mode != previousShops.Mode
                           || items.Mode != previousItems.Mode
-                          || items.ShowEnglish != previousItems.ShowEnglish;
+                          || items.ShowEnglish != previousItems.ShowEnglish
+                          || otherItems.Mode != previousOtherItems.Mode;
+
+        var collectibleNames = Surface(TranslationSurface.CollectibleNames);
+        var previousCollectibleNames = previous.Surface(TranslationSurface.CollectibleNames);
 
         var actions = Surface(TranslationSurface.Actions);
         var previousActions = previous.Surface(TranslationSurface.Actions);
@@ -134,7 +141,9 @@ internal readonly record struct SettingsSnapshot(
                              || actions.ShowEnglish != previousActions.ShowEnglish
                              || statusNames.Mode != previousStatusNames.Mode
                              || statusDescriptions.Mode != previousStatusDescriptions.Mode
-                             || statusNames.ShowEnglish != previousStatusNames.ShowEnglish;
+                             || statusNames.ShowEnglish != previousStatusNames.ShowEnglish
+                             || minionsAndPets.Mode != previousMinionsAndPets.Mode
+                             || collectibleNames.Mode != previousCollectibleNames.Mode;
 
         var map = Surface(TranslationSurface.Map);
         var previousMap = previous.Surface(TranslationSurface.Map);
@@ -163,8 +172,6 @@ internal readonly record struct SettingsSnapshot(
                           || duties.ShowEnglish != previousDuties.ShowEnglish
                           || dutyDescriptions.Mode != previousDutyDescriptions.Mode;
 
-        var collectibleNames = Surface(TranslationSurface.CollectibleNames);
-        var previousCollectibleNames = previous.Surface(TranslationSurface.CollectibleNames);
         var collectibleRefresh = storeReload
                                  || Enabled != previous.Enabled
                                  || minionsAndPets.Mode != previousMinionsAndPets.Mode
@@ -172,16 +179,22 @@ internal readonly record struct SettingsSnapshot(
 
         var menus = Surface(TranslationSurface.Menus);
         var previousMenus = previous.Surface(TranslationSurface.Menus);
+        var otherMenus = Surface(TranslationSurface.OtherMenus);
+        var previousOtherMenus = previous.Surface(TranslationSurface.OtherMenus);
         var menuRefresh = storeReload
                           || Enabled != previous.Enabled
                           || menus.Mode != previousMenus.Mode
+                          || otherMenus.Mode != previousOtherMenus.Mode
                           || collectibleNames.Mode != previousCollectibleNames.Mode;
 
         var chatLog = Surface(TranslationSurface.ChatLog);
         var previousChatLog = previous.Surface(TranslationSurface.ChatLog);
+        var combatChatLog = Surface(TranslationSurface.CombatAndLinkedChatLog);
+        var previousCombatChatLog = previous.Surface(TranslationSurface.CombatAndLinkedChatLog);
         var chatLogRefresh = storeReload
                              || Enabled != previous.Enabled
-                             || chatLog.Mode != previousChatLog.Mode;
+                             || chatLog.Mode != previousChatLog.Mode
+                             || combatChatLog.Mode != previousCombatChatLog.Mode;
 
         var pageSettingsChanged = NativeUiEnabled != previous.NativeUiEnabled
                                   || StoryPages != previous.StoryPages
@@ -224,6 +237,9 @@ internal readonly record struct SettingsSnapshot(
         for (var i = 0; i < descriptors.Count; i++)
         {
             var descriptor = descriptors[i];
+            if (!descriptor.SupportsPage)
+                continue;
+
             var current = SurfaceAt(i);
             var prior = previous.SurfaceAt(i);
 

@@ -1,5 +1,10 @@
 # Text coverage
 
+> **Note:** For the current, up-to-date guide to all 41 components across Full native, Compatible
+> native, and Overlay modes (including **Show English** behavior and plugin safety), see
+> [component-coverage.md](component-coverage.md). The tables below are historical sheet-research
+> notes from the earlier CSV-era audit.
+
 Which sheets Sinophone translates today, which ones are missing, and what to add next.
 
 The data now comes from the ixion raw EXD archive (`0a0000` SqPack) that `NativeRawDataStore`

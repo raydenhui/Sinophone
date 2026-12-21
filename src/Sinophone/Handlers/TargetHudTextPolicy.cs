@@ -97,6 +97,7 @@ internal static class TargetHudTextPolicy
             or ObjectKind.EventObj
             or ObjectKind.Treasure
             or ObjectKind.Aetheryte
+            or ObjectKind.GatheringPoint
             or ObjectKind.Companion;
 
     public static bool TryGetSurface(ObjectKind kind, out TranslationSurface surface)
@@ -116,7 +117,10 @@ internal static class TargetHudTextPolicy
 
         surface = kind switch
         {
-            ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte => TranslationSurface.Interactables,
+            ObjectKind.EventObj
+                or ObjectKind.Treasure
+                or ObjectKind.Aetheryte
+                or ObjectKind.GatheringPoint => TranslationSurface.Interactables,
             ObjectKind.Companion => TranslationSurface.MinionsAndPets,
             ObjectKind.BattleNpc when battleNpcKind == BattleNpcSubKind.Pet => TranslationSurface.MinionsAndPets,
             _ => TranslationSurface.Nameplates,
@@ -149,8 +153,10 @@ internal static class TargetHudTextPolicy
                                       && entity.NameId != 0
                 => ("BNpcName", entity.NameId),
             ObjectKind.EventNpc when entity.BaseId != 0 => ("ENpcResident", entity.BaseId),
-            ObjectKind.EventObj or ObjectKind.Treasure or ObjectKind.Aetheryte when entity.BaseId != 0
+            ObjectKind.Treasure when entity.BaseId != 0 => ("Treasure", entity.BaseId),
+            ObjectKind.EventObj or ObjectKind.Aetheryte when entity.BaseId != 0
                 => ("EObjName", entity.BaseId),
+            ObjectKind.GatheringPoint => ("GatheringPointName", 0u),
             ObjectKind.Companion when entity.BaseId != 0 => ("Companion", entity.BaseId),
             _ => (null, 0u),
         };

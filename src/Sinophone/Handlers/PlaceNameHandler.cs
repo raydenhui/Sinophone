@@ -48,6 +48,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
     private long _lastAreaFingerprintTickMs;
     private ulong _teleportSignature;
     private ulong _telepotTownSignature;
+    private bool _tooltipWeatherOnly;
     private bool _disposed;
 
     public PlaceNameHandler(
@@ -90,6 +91,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             _lastAreaFingerprintTickMs = 0;
             _teleportSignature = 0;
             _telepotTownSignature = 0;
+            _tooltipWeatherOnly = false;
 
             if (!MapTextPolicy.IsMapInGameText(_configuration))
             {
@@ -115,6 +117,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         _lastAreaFingerprintTickMs = 0;
         _teleportSignature = 0;
         _telepotTownSignature = 0;
+        _tooltipWeatherOnly = false;
         _swapper.RestoreAll();
     }
 
@@ -181,12 +184,26 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         if (liveAddon is null || !liveAddon->IsVisible)
             return;
 
-        if (string.Equals(addonName, MapTextPolicy.TooltipAddon, StringComparison.Ordinal)
-            && !IsAnyMapAddonVisible())
+        var isTooltip = string.Equals(addonName, MapTextPolicy.TooltipAddon, StringComparison.Ordinal);
+        var weatherOnlyTooltip = false;
+        if (isTooltip)
         {
-            if (_swapper.HasEntries(addonName))
-                _swapper.ClearAddon(addonName, liveAddon);
-            return;
+            if (!MapTextPolicy.ShouldTranslateTooltip(
+                    IsAnyMapAddonVisible(),
+                    IsAddonVisible(MapTextPolicy.NaviMapAddon),
+                    out weatherOnlyTooltip))
+            {
+                if (_swapper.HasEntries(addonName))
+                    _swapper.ClearAddon(addonName, liveAddon);
+                _tooltipWeatherOnly = false;
+                return;
+            }
+
+            if (weatherOnlyTooltip != _tooltipWeatherOnly)
+            {
+                _tooltipWeatherOnly = weatherOnlyTooltip;
+                _swapper.MarkDirty(addonName);
+            }
         }
 
         if (string.Equals(addonName, MapTextPolicy.AreaMapAddon, StringComparison.Ordinal))
@@ -241,7 +258,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             || _swapper.ShouldRetryEmptyScan(addonName, 250))
         {
             _swapper.ClearAddon(addonName, liveAddon);
-            TranslateAddon(addonName, liveAddon);
+            TranslateAddon(addonName, liveAddon, weatherOnlyTooltip);
         }
     }
 
@@ -261,9 +278,13 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         {
             _teleportSignature = 0;
         }
+        else if (string.Equals(addonName, MapTextPolicy.TooltipAddon, StringComparison.Ordinal))
+        {
+            _tooltipWeatherOnly = false;
+        }
     }
 
-    private void TranslateAddon(string addonName, AtkUnitBase* addon)
+    private void TranslateAddon(string addonName, AtkUnitBase* addon, bool weatherOnlyTooltip = false)
     {
         var lookup = _getLookup();
         if (lookup is null || addon is null || !addon->IsVisible)
@@ -293,7 +314,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             showEnglish,
             overrides,
             _areaDropdownNodes,
-            _telepotTownListNodes);
+            _telepotTownListNodes,
+            weatherOnlyTooltip);
 
         if (isAreaMap)
         {
@@ -333,7 +355,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         bool showEnglish,
         IReadOnlyDictionary<string, string>? priorityOverrides = null,
         HashSet<nint>? dropdownNodesScratch = null,
-        HashSet<nint>? telepotTownListNodesScratch = null)
+        HashSet<nint>? telepotTownListNodesScratch = null,
+        bool weatherOnlyTooltip = false)
     {
         if (addon is null)
             return false;
@@ -478,7 +501,15 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 }
             }
 
-            if (!MapTextPolicy.TryTranslateSeString(
+            var translated = isTooltip && weatherOnlyTooltip
+                ? MapTextPolicy.TryTranslateWeatherTooltipSeString(
+                    rawSpan,
+                    lookup,
+                    showEnglish,
+                    out var displayKey,
+                    out var translatedBytes,
+                    out var isMultiLine)
+                : MapTextPolicy.TryTranslateSeString(
                     rawSpan,
                     lookup,
                     priorityOverrides,
@@ -486,9 +517,10 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                     excludeStatusTooltips: isTooltip,
                     showEnglish,
                     fitPlainText,
-                    out var displayKey,
-                    out var translatedBytes,
-                    out var isMultiLine))
+                    out displayKey,
+                    out translatedBytes,
+                    out isMultiLine);
+            if (!translated)
             {
                 continue;
             }

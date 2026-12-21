@@ -245,16 +245,19 @@ public sealed class ItemNameHandlerGatingTests : IDisposable
         Assert.Equal(DisplayMode.InGameText, ItemNameHandler.ResolveItemNameMode(config));
         Assert.True(ItemNameHandler.IsItemDescriptionInGameText(config));
 
-        // Items owned by NativePage (claimed), ItemDescriptions stays InGameText.
-        config.ItemNameSettings.Mode = DisplayMode.NativePage;
+        // Items superseded by OtherItemNames in NativePage (claimed), ItemDescriptions stays InGameText.
+        config.OtherItemNameSettings.Mode = DisplayMode.NativePage;
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
         config.ItemDescriptionSettings.Mode = DisplayMode.InGameText;
         NativeUiRuntime.Serving = true;
-        NativeUiRuntime.SetServed([NativeComponent.Items]);
+        NativeUiRuntime.SetServed([NativeComponent.OtherItemNames]);
         Assert.Equal(DisplayMode.Off, ItemNameHandler.ResolveItemNameMode(config));
         Assert.True(ItemNameHandler.IsItemDescriptionInGameText(config));
 
-        // Items in Overlay, ItemDescriptions in InGameText.
+        // Items in Overlay yields when OtherItemNames is served in NativePage, and works when OtherItemNames is Off.
         config.ItemNameSettings.Mode = DisplayMode.Overlay;
+        Assert.Equal(DisplayMode.Off, ItemNameHandler.ResolveItemNameMode(config));
+        config.OtherItemNameSettings.Mode = DisplayMode.Off;
         config.ItemDescriptionSettings.Mode = DisplayMode.InGameText;
         Assert.Equal(DisplayMode.Overlay, ItemNameHandler.ResolveItemNameMode(config));
         Assert.True(ItemNameHandler.IsItemDescriptionInGameText(config));

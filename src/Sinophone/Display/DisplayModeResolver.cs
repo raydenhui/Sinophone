@@ -11,11 +11,15 @@ public static class DisplayModeResolver
         TranslationSurface surface,
         bool pageServed,
         bool fontAvailable,
-        bool automationPluginInstalled)
+        bool automationPluginInstalled,
+        bool supersededByPage = false)
     {
         var descriptor = SurfaceRegistry.For(surface);
         var preference = configuration.SurfaceSettingsFor(surface);
         var pageAllowed = PageAllowed(configuration, descriptor, automationPluginInstalled);
+
+        if (supersededByPage)
+            return new DisplayDecision(DisplayMode.Off, "superseded by native page");
 
         if (configuration.PageAllSheets && descriptor.SupportsPage && pageServed)
             return new DisplayDecision(DisplayMode.NativePage, "replace every sheet");

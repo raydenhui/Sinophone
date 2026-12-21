@@ -51,6 +51,11 @@ internal static class Sources
         new("Talk", "GimmickBill", "Text", false, SourceKind.TalkRow),
         new("Talk", "GuildleveAssignmentTalk", "Talk", false, SourceKind.TalkRow),
         new("Talk", "CraftLeveTalk", "Talk", false, SourceKind.TalkRow),
+        new("Talk", "AnimaWeapon5SpiritTalkParam", "Prologue", false, SourceKind.TalkRow),
+        new("Talk", "AnimaWeapon5SpiritTalkParam", "Epilogue", false, SourceKind.TalkRow),
+        new("Talk", "AnimaWeaponFUITalkParam", "Prologue", false, SourceKind.TalkRow),
+        new("Talk", "AnimaWeaponFUITalkParam", "Epilogue", false, SourceKind.TalkRow),
+        new("Talk", "FateEvent", "Text", false, SourceKind.TalkRow),
         new("Talk", "GimmickYesNo", "Message", false, SourceKind.TalkRow),
         new("Talk", "GoldSaucerTalk", "Message", false, SourceKind.TalkRow),
         new("Talk", "MassivePcContentTextData", "Text", false, SourceKind.TalkRow),
@@ -102,8 +107,10 @@ internal static class Sources
 
         // Nameplates.
         new("Nameplates", "ENpcResident", "Singular", true, SourceKind.Name),
+        new("Nameplates", "ENpcResident", "Title", true, SourceKind.Name),
         new("Nameplates", "BNpcName", "Singular", true, SourceKind.Name),
         new("Nameplates", "EObjName", "Singular", true, SourceKind.Name),
+        new("Nameplates", "Treasure", "Unknown0", true, SourceKind.Name),
         new("Nameplates", "SnipeTalkName", "Name", true, SourceKind.Name),
 
         // Item name. EventItem ids are skipped by ItemNameHandler (>= 2,000,000), so measuring them
@@ -144,4 +151,25 @@ internal static class Sources
 
     public static IEnumerable<string> SheetsInUse()
         => All.Select(source => source.Sheet).Distinct(StringComparer.Ordinal).OrderBy(sheet => sheet, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Sheets required by the requested scope: <c>store</c> (57 TranslationStore sheets),
+    /// <c>in-game</c> (store + all 8 dynamic Compatible Native lookup sheets), <c>page</c> (all
+    /// static <see cref="Sinophone.NativeUi.NativeUiPolicy.Rules"/> sheets), or <c>all</c>.
+    /// </summary>
+    public static IEnumerable<string> SheetsForScope(string scope)
+    {
+        IEnumerable<string> set = scope.ToLowerInvariant() switch
+        {
+            "store" => SheetsInUse(),
+            "in-game" => SheetsInUse().Concat(InGameTextEvaluator.DynamicLookupSheets),
+            "page" => Sinophone.NativeUi.NativeUiPolicy.Rules.Select(static r => r.Sheet),
+            "all" => SheetsInUse()
+                .Concat(InGameTextEvaluator.DynamicLookupSheets)
+                .Concat(Sinophone.NativeUi.NativeUiPolicy.Rules.Select(static r => r.Sheet)),
+            _ => throw new ArgumentException($"Unknown --list-sheets scope: '{scope}'. Use all, store, in-game, or page."),
+        };
+
+        return set.Distinct(StringComparer.Ordinal).OrderBy(static sheet => sheet, StringComparer.Ordinal);
+    }
 }

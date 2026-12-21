@@ -10,9 +10,10 @@ using Sinophone.NativeUi;
 namespace Sinophone.Handlers;
 
 /// <summary>
-/// Translates quest titles, journal lists, quest details/objectives, and accept/complete dialogs
-/// in compatible native (<c>InGameText</c>) mode across <c>_ToDoList</c>, <c>Journal</c>,
-/// <c>JournalDetail</c>, <c>JournalAccept</c>, and <c>JournalResult</c>.
+/// Translates quest titles, journal lists, quest details/objectives, accept/complete dialogs,
+/// MSQ guide HUD, and Recommendations in compatible native (<c>InGameText</c>) mode across
+/// <c>_ToDoList</c>, <c>Journal</c>, <c>JournalDetail</c>, <c>JournalAccept</c>,
+/// <c>JournalResult</c>, <c>ScenarioTree</c>, and <c>RecommendList</c>.
 /// </summary>
 /// <remarks>
 /// <c>Quests</c> (titles + journal category/genre headers) and <c>QuestDetails</c> (objectives +
@@ -31,6 +32,8 @@ public sealed unsafe class QuestHandler : IDisposable
         QuestTextPolicy.JournalDetailAddon,
         QuestTextPolicy.JournalAcceptAddon,
         QuestTextPolicy.JournalResultAddon,
+        QuestTextPolicy.ScenarioTreeAddon,
+        QuestTextPolicy.RecommendListAddon,
     ];
 
     private readonly IGameGui _gameGui;
@@ -61,6 +64,11 @@ public sealed unsafe class QuestHandler : IDisposable
     private AddonScriptVersionState _journalDetailScriptVersion;
     private AddonScriptVersionState _journalAcceptScriptVersion;
     private AddonScriptVersionState _journalResultScriptVersion;
+    private ulong _lastScenarioTreeSignature;
+    private ulong _scenarioTreeFingerprint;
+    private long _lastScenarioTreeFingerprintTickMs;
+    private ulong _recommendListFingerprint;
+    private long _lastRecommendListFingerprintTickMs;
     private bool _disposed;
 
     public QuestHandler(
@@ -266,6 +274,24 @@ public sealed unsafe class QuestHandler : IDisposable
                 CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false, ref _journalDetailFingerprint, ref _lastJournalDetailFingerprintTickMs);
             }
         }
+        else if (string.Equals(addonName, QuestTextPolicy.ScenarioTreeAddon, StringComparison.Ordinal))
+        {
+            var sig = ComputeScenarioTreeSignature();
+            if (sig != _lastScenarioTreeSignature)
+            {
+                _lastScenarioTreeSignature = sig;
+                _swapper.MarkDirty(addonName);
+            }
+            else if (!_swapper.IsDirty(addonName))
+            {
+                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false, ref _scenarioTreeFingerprint, ref _lastScenarioTreeFingerprintTickMs);
+            }
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.RecommendListAddon, StringComparison.Ordinal))
+        {
+            if (!_swapper.IsDirty(addonName))
+                CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, ref _recommendListFingerprint, ref _lastRecommendListFingerprintTickMs);
+        }
 
         var requiresPostDraw = QuestTextPolicy.RequiresPostDrawRestore(addonName);
         var changedByGame = requiresPostDraw
@@ -326,6 +352,11 @@ public sealed unsafe class QuestHandler : IDisposable
         _journalDetailScriptVersion.Reset();
         _journalAcceptScriptVersion.Reset();
         _journalResultScriptVersion.Reset();
+        _lastScenarioTreeSignature = 0;
+        _scenarioTreeFingerprint = 0;
+        _lastScenarioTreeFingerprintTickMs = 0;
+        _recommendListFingerprint = 0;
+        _lastRecommendListFingerprintTickMs = 0;
     }
 
     private void ResetAddonTracking(string addonName)
@@ -356,6 +387,17 @@ public sealed unsafe class QuestHandler : IDisposable
         else if (string.Equals(addonName, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
         {
             _journalResultScriptVersion.Reset();
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.ScenarioTreeAddon, StringComparison.Ordinal))
+        {
+            _lastScenarioTreeSignature = 0;
+            _scenarioTreeFingerprint = 0;
+            _lastScenarioTreeFingerprintTickMs = 0;
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.RecommendListAddon, StringComparison.Ordinal))
+        {
+            _recommendListFingerprint = 0;
+            _lastRecommendListFingerprintTickMs = 0;
         }
     }
 
@@ -474,6 +516,32 @@ public sealed unsafe class QuestHandler : IDisposable
                 out var hasPendingScripts,
                 _log);
             _journalResultScriptVersion.RecordScan(questLookup, versionBeforeScan, hasPendingScripts);
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.ScenarioTreeAddon, StringComparison.Ordinal))
+        {
+            Span<uint> scenarioQuestIds = stackalloc uint[6];
+            var count = ReadScenarioTreeQuestIds(scenarioQuestIds);
+            swappedAny = TranslateScenarioTreeCore(
+                _swapper,
+                addon,
+                scenarioQuestIds[..count],
+                questLookup,
+                translateTitles,
+                showEnglish);
+            _lastScenarioTreeSignature = ComputeScenarioTreeSignature();
+            _scenarioTreeFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false);
+            _lastScenarioTreeFingerprintTickMs = Environment.TickCount64;
+        }
+        else if (string.Equals(addonName, QuestTextPolicy.RecommendListAddon, StringComparison.Ordinal))
+        {
+            swappedAny = TranslateRecommendListCore(
+                _swapper,
+                addon,
+                questLookup,
+                translateTitles,
+                showEnglish);
+            _recommendListFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
+            _lastRecommendListFingerprintTickMs = Environment.TickCount64;
         }
         else
         {
@@ -1110,6 +1178,216 @@ public sealed unsafe class QuestHandler : IDisposable
         }
 
         return swappedAny;
+    }
+
+    /// <summary>
+    /// Translates the Main Scenario Guide (<c>ScenarioTree</c>) HUD using authoritative
+    /// <c>AgentScenarioTree</c> MSQ/job quest IDs first, then English title fallback, while
+    /// preserving persistent HUD layout (never forcing <c>TextFlags.Ellipsis</c>).
+    /// </summary>
+    internal static bool TranslateScenarioTreeCore(
+        DrawNodeSwapper swapper,
+        AtkUnitBase* addon,
+        ReadOnlySpan<uint> scenarioQuestIds,
+        QuestLookup lookup,
+        bool translateTitles,
+        bool showEnglish)
+    {
+        if (addon is null || !translateTitles)
+            return false;
+
+        swapper.BindAddon(QuestTextPolicy.ScenarioTreeAddon, addon);
+        var nodes = swapper.CollectTextNodes(addon);
+        swapper.PruneToCollectedNodes(QuestTextPolicy.ScenarioTreeAddon);
+
+        var swappedAny = false;
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if (!IsNodeVisible(node))
+                continue;
+
+            var text = ReadNodePlainText(node);
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            if (TryTranslateTitleForCandidateIds(text, scenarioQuestIds, lookup, showEnglish, out var translated)
+                && SwapPreservingRowLayout(swapper, QuestTextPolicy.ScenarioTreeAddon, node, translated))
+            {
+                swappedAny = true;
+            }
+        }
+
+        return swappedAny;
+    }
+
+    /// <summary>
+    /// Translates Recommendations (<c>RecommendList</c>) quest/leve titles and journal section
+    /// labels while preserving persistent list row layout.
+    /// </summary>
+    internal static bool TranslateRecommendListCore(
+        DrawNodeSwapper swapper,
+        AtkUnitBase* addon,
+        QuestLookup lookup,
+        bool translateTitles,
+        bool showEnglish)
+    {
+        if (addon is null || !translateTitles)
+            return false;
+
+        swapper.BindAddon(QuestTextPolicy.RecommendListAddon, addon);
+        var nodes = swapper.CollectTextNodes(addon);
+        swapper.CollectComponentListRendererNodes(addon, nodes);
+        swapper.PruneToCollectedNodes(QuestTextPolicy.RecommendListAddon);
+
+        var swappedAny = false;
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if (!IsNodeVisible(node))
+                continue;
+
+            var text = ReadNodePlainText(node);
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            if (QuestTextPolicy.TryTranslateWithAffixes(
+                    text,
+                    core =>
+                    {
+                        if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out var qId, out var matchedQuestEn))
+                        {
+                            var cleanEn = lookup.TryGetEnglishQuestName(qId, out var en)
+                                ? QuestLookup.NormalizeKey(en)
+                                : matchedQuestEn;
+                            return QuestTextPolicy.FormatQuestTitle(qCn, cleanEn, showEnglish);
+                        }
+
+                        if (lookup.TryResolveLeveNameByEnglish(core, out var lCn, out var matchedLeveEn))
+                            return QuestTextPolicy.FormatQuestTitle(lCn, matchedLeveEn, showEnglish);
+
+                        if (lookup.TryResolveJournalLabel(core, out var labelCn))
+                            return labelCn;
+
+                        return null;
+                    },
+                    out var translated)
+                && SwapPreservingRowLayout(swapper, QuestTextPolicy.RecommendListAddon, node, translated))
+            {
+                swappedAny = true;
+            }
+        }
+
+        return swappedAny;
+    }
+
+    private static bool TryTranslateTitleForCandidateIds(
+        string nodeText,
+        ReadOnlySpan<uint> candidateQuestIds,
+        QuestLookup lookup,
+        bool showEnglish,
+        out string translated)
+    {
+        var trimmed = nodeText.Trim();
+        var (prefix, core, suffix) = QuestTextPolicy.SplitAffixes(nodeText);
+        var normalizedTrimmed = QuestLookup.NormalizeKey(trimmed);
+        var normalizedCore = QuestLookup.NormalizeKey(core);
+
+        for (var i = 0; i < candidateQuestIds.Length; i++)
+        {
+            var questRowId = QuestLookup.NormalizeQuestRowId(candidateQuestIds[i]);
+            if (questRowId == 0
+                || !lookup.TryResolveQuestNameById(questRowId, out var idChinese)
+                || !lookup.TryGetEnglishQuestName(questRowId, out var expectedEn))
+            {
+                continue;
+            }
+
+            var normalizedExpected = QuestLookup.NormalizeKey(expectedEn);
+            if (normalizedExpected.Length == 0)
+                continue;
+
+            if (MatchesNormalizedSingle(trimmed, normalizedTrimmed, normalizedExpected))
+            {
+                translated = QuestTextPolicy.FormatQuestTitle(idChinese, normalizedExpected, showEnglish);
+                return true;
+            }
+
+            if (normalizedCore.Length > 0 && MatchesNormalizedSingle(core, normalizedCore, normalizedExpected))
+            {
+                translated = string.Concat(prefix, QuestTextPolicy.FormatQuestTitle(idChinese, normalizedExpected, showEnglish), suffix);
+                return true;
+            }
+        }
+
+        return QuestTextPolicy.TryTranslateWithAffixes(
+            nodeText,
+            c =>
+            {
+                if (lookup.TryResolveQuestNameByEnglish(c, out var qCn, out var qId, out var matchedQuestEn))
+                {
+                    var cleanEn = lookup.TryGetEnglishQuestName(qId, out var en)
+                        ? QuestLookup.NormalizeKey(en)
+                        : matchedQuestEn;
+                    return QuestTextPolicy.FormatQuestTitle(qCn, cleanEn, showEnglish);
+                }
+
+                if (lookup.TryResolveLeveNameByEnglish(c, out var lCn, out var matchedLeveEn))
+                    return QuestTextPolicy.FormatQuestTitle(lCn, matchedLeveEn, showEnglish);
+
+                if (lookup.TryResolveJournalLabel(c, out var labelCn))
+                    return labelCn;
+
+                return null;
+            },
+            out translated);
+    }
+
+    private static int ReadScenarioTreeQuestIds(Span<uint> destination)
+    {
+        var count = 0;
+        var agent = AgentScenarioTree.Instance();
+        if (agent is null || agent->Data is null)
+            return 0;
+
+        var data = agent->Data;
+        foreach (var rawId in data->MainScenarioQuestIds)
+            AppendUniqueQuestId(destination, ref count, QuestLookup.NormalizeQuestRowId(rawId));
+
+        foreach (var rawId in data->JobQuestIds)
+            AppendUniqueQuestId(destination, ref count, QuestLookup.NormalizeQuestRowId(rawId));
+
+        return count;
+    }
+
+    private static ulong ComputeScenarioTreeSignature()
+    {
+        var hash = 14695981039346656037UL;
+        var agent = AgentScenarioTree.Instance();
+        if (agent is null || agent->Data is null)
+            return hash;
+
+        var data = agent->Data;
+        hash ^= data->DisplayMode;
+        hash *= 1099511628211UL;
+        hash ^= data->ScenarioTreeTipsId;
+        hash *= 1099511628211UL;
+        hash ^= data->MSQPathIndex;
+        hash *= 1099511628211UL;
+
+        foreach (var id in data->MainScenarioQuestIds)
+        {
+            hash ^= id;
+            hash *= 1099511628211UL;
+        }
+
+        foreach (var id in data->JobQuestIds)
+        {
+            hash ^= id;
+            hash *= 1099511628211UL;
+        }
+
+        return hash;
     }
 
     private static uint ResolveQuestCandidates(

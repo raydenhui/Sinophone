@@ -54,6 +54,12 @@ internal static class ConfigurationMigration
             migrated = true;
         }
 
+        if (configuration.Version < 9)
+        {
+            MigrateToV9(configuration);
+            migrated = true;
+        }
+
         return migrated;
     }
 
@@ -275,6 +281,74 @@ internal static class ConfigurationMigration
         configuration.Version = 8;
     }
 
+    public static void MigrateToV9(Configuration configuration)
+    {
+        configuration.NormalizeSurfaceSettings();
+
+        DisplayMode PageOrOff(DisplayMode mode)
+            => IsNativePageOrAuto(mode, configuration.NativeUiEnabled)
+                ? DisplayMode.NativePage
+                : DisplayMode.Off;
+
+        // Move monolithic NativePage ownership from Items/Menus/ChatLog to their new page-only
+        // siblings while keeping InGameText / Overlay / Off preferences intact.
+        configuration.OtherItemNameSettings.ShowEnglish = configuration.ItemNameSettings.ShowEnglish;
+        if (IsNativePageOrAuto(configuration.ItemNameSettings.Mode, configuration.NativeUiEnabled))
+        {
+            configuration.OtherItemNameSettings.Mode = DisplayMode.NativePage;
+            configuration.ItemNameSettings.Mode = DisplayMode.Off;
+        }
+        else
+        {
+            configuration.OtherItemNameSettings.Mode = DisplayMode.Off;
+        }
+
+        if (IsNativePageOrAuto(configuration.MenuSettings.Mode, configuration.NativeUiEnabled))
+        {
+            configuration.OtherMenuSettings.Mode = DisplayMode.NativePage;
+            configuration.MenuSettings.Mode = DisplayMode.Off;
+        }
+        else
+        {
+            configuration.OtherMenuSettings.Mode = DisplayMode.Off;
+        }
+
+        if (IsNativePageOrAuto(configuration.ChatLogSettings.Mode, configuration.NativeUiEnabled))
+        {
+            configuration.CombatAndLinkedChatLogSettings.Mode = DisplayMode.NativePage;
+            configuration.ChatLogSettings.Mode = DisplayMode.Off;
+        }
+        else
+        {
+            configuration.CombatAndLinkedChatLogSettings.Mode = DisplayMode.Off;
+        }
+
+        // Initialize newly split Tier-3 page-only components from their v8 parent's page state
+        // without enabling NativePage for users who only used InGameText or Overlay.
+        configuration.CodexAndNotesSettings.Mode =
+            PageOrOff(configuration.QuestDetailSettings.Mode) == DisplayMode.NativePage
+            || PageOrOff(configuration.QuestSettings.Mode) == DisplayMode.NativePage
+                ? DisplayMode.NativePage
+                : DisplayMode.Off;
+
+        configuration.ItemCategorySettings.Mode =
+            PageOrOff(configuration.ItemDescriptionSettings.Mode) == DisplayMode.NativePage
+            || configuration.OtherItemNameSettings.Mode == DisplayMode.NativePage
+                ? DisplayMode.NativePage
+                : DisplayMode.Off;
+
+        configuration.ActionExtraSystemSettings.Mode =
+            PageOrOff(configuration.ActionSettings.Mode) == DisplayMode.NativePage
+            || PageOrOff(configuration.ActionDescriptionSettings.Mode) == DisplayMode.NativePage
+                ? DisplayMode.NativePage
+                : DisplayMode.Off;
+
+        configuration.MapExtraSettings.Mode = PageOrOff(configuration.MapSettings.Mode);
+        configuration.DutyExtraDetailSettings.Mode = PageOrOff(configuration.DutyDescriptionSettings.Mode);
+
+        configuration.Version = 9;
+    }
+
     private static bool IsFullChineseBeforeV7(Configuration configuration)
     {
         if (!configuration.Enabled || configuration.PageAllSheets || !configuration.NativeUiEnabled)
@@ -282,7 +356,10 @@ internal static class ConfigurationMigration
 
         foreach (var surface in V5Surfaces)
         {
-            if (ComponentPresets.EffectiveUiMode(configuration, surface) != DisplayMode.NativePage)
+            var mode = ComponentPresets.IsSupersededInUi(configuration, surface)
+                ? DisplayMode.NativePage
+                : ComponentPresets.EffectiveUiMode(configuration, surface);
+            if (mode != DisplayMode.NativePage)
                 return false;
         }
 

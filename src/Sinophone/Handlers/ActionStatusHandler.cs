@@ -1,14 +1,17 @@
 using Dalamud.Game.Gui;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Lumina.Excel.Sheets;
 using Sinophone.Display;
+using Sinophone.NativeUi;
 
 namespace Sinophone.Handlers;
 
 /// <summary>
-/// Translates hovered actions, traits, main commands, status tooltips, and the ActionMenu in
-/// compatible native (<c>InGameText</c>) mode while restoring original English after every draw.
+/// Translates hovered actions, traits, main commands, hotbar collectibles, status tooltips,
+/// <c>ActionMenu</c>, <c>_CastBar</c>, <c>AOZNotebook</c>, and <c>PvPCharacter</c> /
+/// <c>PvpProfile</c> in compatible native (<c>InGameText</c>) mode.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class ActionStatusHandler : IDisposable
@@ -16,12 +19,20 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     private const string ActionDetailAddon = "ActionDetail";
     private const string TooltipAddon = "Tooltip";
     private const string ActionMenuAddon = "ActionMenu";
+    internal const string CastBarAddon = "_CastBar";
+    internal const string AozNotebookAddon = "AOZNotebook";
+    internal const string PvpCharacterAddon = "PvPCharacter";
+    internal const string PvpProfileAddon = "PvpProfile";
 
     private static readonly string[] AddonNames =
     [
         ActionDetailAddon,
         TooltipAddon,
         ActionMenuAddon,
+        CastBarAddon,
+        AozNotebookAddon,
+        PvpCharacterAddon,
+        PvpProfileAddon,
     ];
 
     private readonly IGameGui _gameGui;
@@ -41,6 +52,13 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     private (DetailKind Kind, uint ActionId, uint BaseActionId) _lastTranslatedHoverKey;
     private ulong _actionMenuFingerprint;
     private long _lastActionMenuFingerprintTickMs;
+    private ulong _castBarSignature;
+    private ulong _aozNotebookSignature;
+    private ulong _aozNotebookFingerprint;
+    private long _lastAozNotebookFingerprintTickMs;
+    private ulong _pvpProfileSignature;
+    private ulong _pvpProfileFingerprint;
+    private long _lastPvpProfileFingerprintTickMs;
     private bool _disposed;
 
     public ActionStatusHandler(
@@ -87,22 +105,32 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             }
 
             _lastTranslatedHoverKey = default;
-            ResetActionMenuTracking();
+            ResetAllTracking();
             var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
-            var tooltipAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(TooltipAddon, 1);
-            var actionMenuAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionMenuAddon, 1);
-
             RestoreActionDetailLayout(actionDetailAddon);
-            _swapper.ClearAddon(ActionDetailAddon, actionDetailAddon);
-            _swapper.ClearAddon(TooltipAddon, tooltipAddon);
-            _swapper.ClearAddon(ActionMenuAddon, actionMenuAddon);
 
-            if (IsActionEnabled())
+            foreach (var addonName in AddonNames)
+            {
+                var liveAddon = string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal)
+                    ? actionDetailAddon
+                    : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+                _swapper.ClearAddon(addonName, liveAddon);
+            }
+
+            if (IsActionDetailEnabled())
                 _swapper.MarkDirty(ActionDetailAddon);
             if (IsStatusEnabled())
                 _swapper.MarkDirty(TooltipAddon);
             if (IsActionNameEnabled())
+            {
                 _swapper.MarkDirty(ActionMenuAddon);
+                _swapper.MarkDirty(CastBarAddon);
+                _swapper.MarkDirty(PvpCharacterAddon);
+                _swapper.MarkDirty(PvpProfileAddon);
+            }
+
+            if (IsActionEnabled())
+                _swapper.MarkDirty(AozNotebookAddon);
         });
     }
 
@@ -112,12 +140,16 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             return;
 
         _lastTranslatedHoverKey = default;
-        ResetActionMenuTracking();
+        ResetAllTracking();
         var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
         RestoreActionDetailLayout(actionDetailAddon);
-        _swapper.ClearAddon(ActionDetailAddon, actionDetailAddon);
-        _swapper.ClearAddon(TooltipAddon, (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(TooltipAddon, 1));
-        _swapper.ClearAddon(ActionMenuAddon, (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionMenuAddon, 1));
+        foreach (var addonName in AddonNames)
+        {
+            var liveAddon = string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal)
+                ? actionDetailAddon
+                : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+            _swapper.ClearAddon(addonName, liveAddon);
+        }
     }
 
     private bool IsActionNameEnabled()
@@ -136,14 +168,64 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         => _configuration.Enabled
            && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.StatusDescriptions) == DisplayMode.InGameText;
 
+    private bool IsMinionsEnabled()
+        => _configuration.Enabled
+           && !NativeUiPolicy.Claims(_configuration, NativeComponent.MinionsAndPets)
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText;
+
+    private bool IsCollectibleNamesEnabled()
+        => _configuration.Enabled
+           && !NativeUiPolicy.Claims(_configuration, NativeComponent.CollectibleNames)
+           && NativeUiPolicy.ModeFor(_configuration, TranslationSurface.CollectibleNames) == DisplayMode.InGameText;
+
     private bool IsActionEnabled()
         => IsActionNameEnabled() || IsActionDescriptionEnabled();
+
+    private bool IsActionDetailEnabled()
+        => IsActionEnabled() || IsMinionsEnabled() || IsCollectibleNamesEnabled();
 
     private bool IsStatusEnabled()
         => IsStatusNameEnabled() || IsStatusDescriptionEnabled();
 
     private bool IsEnabled()
-        => IsActionEnabled() || IsStatusEnabled();
+        => IsActionDetailEnabled() || IsStatusEnabled();
+
+    /// <summary>
+    /// Resolves per-<see cref="DetailKind"/> gating for hotbar <c>ActionDetail</c> hovers so
+    /// <c>Companion</c> follows <c>MinionsAndPets</c> and <c>Mount</c>/<c>Ornament</c> follow
+    /// <c>CollectibleNames</c> independently of <c>Actions</c>.
+    /// </summary>
+    internal static bool TryGetActionDetailGating(
+        DetailKind kind,
+        bool actionNameEnabled,
+        bool actionDescriptionEnabled,
+        bool actionShowEnglish,
+        bool minionsEnabled,
+        bool collectibleNamesEnabled,
+        out bool translateNames,
+        out bool translateDescriptions,
+        out bool showEnglish)
+    {
+        switch (kind)
+        {
+            case DetailKind.Companion:
+                translateNames = minionsEnabled;
+                translateDescriptions = minionsEnabled;
+                showEnglish = false;
+                return minionsEnabled;
+            case DetailKind.Mount:
+            case DetailKind.Ornament:
+                translateNames = collectibleNamesEnabled;
+                translateDescriptions = collectibleNamesEnabled;
+                showEnglish = false;
+                return collectibleNamesEnabled;
+            default:
+                translateNames = actionNameEnabled;
+                translateDescriptions = actionDescriptionEnabled;
+                showEnglish = actionShowEnglish;
+                return actionNameEnabled || actionDescriptionEnabled;
+        }
+    }
 
     private void OnHoveredActionChanged(object? sender, HoveredAction hovered)
     {
@@ -154,7 +236,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         HookGuard.Run(_log, "Action detail", () =>
         {
-            if (!IsActionEnabled())
+            if (!IsActionDetailEnabled())
             {
                 var liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
                 RestoreActionDetailLayout(liveAddon);
@@ -191,7 +273,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
             if (string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal))
             {
-                if (!IsActionEnabled())
+                if (!IsActionDetailEnabled())
                 {
                     RestoreActionDetailLayout(liveAddon);
                     _swapper.ClearAddon(ActionDetailAddon, liveAddon);
@@ -223,30 +305,90 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             }
 
             var isTooltip = string.Equals(addonName, TooltipAddon, StringComparison.Ordinal);
-            if (isTooltip ? !IsStatusEnabled() : !IsActionNameEnabled())
+            var isAozNotebook = string.Equals(addonName, AozNotebookAddon, StringComparison.Ordinal);
+            var isCastBar = string.Equals(addonName, CastBarAddon, StringComparison.Ordinal);
+            var isPvpProfile = IsPvpProfileAddon(addonName);
+
+            var addonEnabled = isTooltip
+                ? IsStatusEnabled()
+                : isAozNotebook
+                    ? IsActionEnabled()
+                    : IsActionNameEnabled();
+            if (!addonEnabled)
             {
                 _swapper.ClearAddon(addonName, liveAddon);
-                if (!isTooltip)
-                    ResetActionMenuTracking();
+                ResetTrackingForAddon(addonName);
                 return;
             }
 
-            if (!isTooltip && liveAddon is not null && liveAddon->IsVisible && !_swapper.IsDirty(addonName))
+            if (liveAddon is not null && liveAddon->IsVisible)
             {
-                var now = Environment.TickCount64;
-                if (now - _lastActionMenuFingerprintTickMs >= 150)
+                if (isCastBar)
                 {
-                    _lastActionMenuFingerprintTickMs = now;
-                    var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
-                    if (fp != _actionMenuFingerprint)
+                    var castSig = ComputeCastBarSignature((AddonCastBar*)liveAddon);
+                    if (castSig != _castBarSignature)
+                    {
+                        _castBarSignature = castSig;
                         _swapper.MarkDirty(addonName);
+                    }
+                }
+                else if (isAozNotebook)
+                {
+                    var aozSig = ComputeAozNotebookSignature((AddonAOZNotebook*)liveAddon);
+                    if (aozSig != _aozNotebookSignature)
+                    {
+                        _aozNotebookSignature = aozSig;
+                        _swapper.MarkDirty(addonName);
+                    }
+                    else if (!_swapper.IsDirty(addonName))
+                    {
+                        var now = Environment.TickCount64;
+                        if (now - _lastAozNotebookFingerprintTickMs >= 150)
+                        {
+                            _lastAozNotebookFingerprintTickMs = now;
+                            var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
+                            if (fp != _aozNotebookFingerprint)
+                                _swapper.MarkDirty(addonName);
+                        }
+                    }
+                }
+                else if (isPvpProfile)
+                {
+                    var pvpSig = ComputePvpProfileSignature();
+                    if (pvpSig != _pvpProfileSignature)
+                    {
+                        _pvpProfileSignature = pvpSig;
+                        _swapper.MarkDirty(addonName);
+                    }
+                    else if (!_swapper.IsDirty(addonName))
+                    {
+                        var now = Environment.TickCount64;
+                        if (now - _lastPvpProfileFingerprintTickMs >= 150)
+                        {
+                            _lastPvpProfileFingerprintTickMs = now;
+                            var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
+                            if (fp != _pvpProfileFingerprint)
+                                _swapper.MarkDirty(addonName);
+                        }
+                    }
+                }
+                else if (!isTooltip && !_swapper.IsDirty(addonName))
+                {
+                    var now = Environment.TickCount64;
+                    if (now - _lastActionMenuFingerprintTickMs >= 150)
+                    {
+                        _lastActionMenuFingerprintTickMs = now;
+                        var fp = _swapper.ComputeVisibleTextFingerprint(liveAddon, includeListRenderers: true);
+                        if (fp != _actionMenuFingerprint)
+                            _swapper.MarkDirty(addonName);
+                    }
                 }
             }
 
             var otherChanged = _swapper.SyncForDraw(addonName, liveAddon);
             if (otherChanged
                 || _swapper.IsDirty(addonName)
-                || _swapper.ShouldRetryEmptyScan(addonName, 250))
+                || (!isCastBar && _swapper.ShouldRetryEmptyScan(addonName, 250)))
             {
                 _swapper.ClearAddon(addonName, liveAddon);
                 TranslateAddon(addonName, liveAddon);
@@ -262,9 +404,9 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 RestoreActionDetailLayout(liveAddon);
                 _lastTranslatedHoverKey = default;
             }
-            else if (string.Equals(addonName, ActionMenuAddon, StringComparison.Ordinal))
+            else
             {
-                ResetActionMenuTracking();
+                ResetTrackingForAddon(addonName);
             }
 
             _swapper.ClearAddon(addonName, liveAddon);
@@ -278,9 +420,9 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 DropActionDetailLayout();
                 _lastTranslatedHoverKey = default;
             }
-            else if (string.Equals(addonName, ActionMenuAddon, StringComparison.Ordinal))
+            else
             {
-                ResetActionMenuTracking();
+                ResetTrackingForAddon(addonName);
             }
 
             _swapper.DropAddon(addonName);
@@ -290,10 +432,46 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         _swapper.MarkDirty(addonName);
     }
 
-    private void ResetActionMenuTracking()
+    private static bool IsPvpProfileAddon(string addonName)
+        => string.Equals(addonName, PvpCharacterAddon, StringComparison.Ordinal)
+           || string.Equals(addonName, PvpProfileAddon, StringComparison.Ordinal);
+
+    private void ResetAllTracking()
     {
         _actionMenuFingerprint = 0;
         _lastActionMenuFingerprintTickMs = 0;
+        _castBarSignature = 0;
+        _aozNotebookSignature = 0;
+        _aozNotebookFingerprint = 0;
+        _lastAozNotebookFingerprintTickMs = 0;
+        _pvpProfileSignature = 0;
+        _pvpProfileFingerprint = 0;
+        _lastPvpProfileFingerprintTickMs = 0;
+    }
+
+    private void ResetTrackingForAddon(string addonName)
+    {
+        if (string.Equals(addonName, ActionMenuAddon, StringComparison.Ordinal))
+        {
+            _actionMenuFingerprint = 0;
+            _lastActionMenuFingerprintTickMs = 0;
+        }
+        else if (string.Equals(addonName, CastBarAddon, StringComparison.Ordinal))
+        {
+            _castBarSignature = 0;
+        }
+        else if (string.Equals(addonName, AozNotebookAddon, StringComparison.Ordinal))
+        {
+            _aozNotebookSignature = 0;
+            _aozNotebookFingerprint = 0;
+            _lastAozNotebookFingerprintTickMs = 0;
+        }
+        else if (IsPvpProfileAddon(addonName))
+        {
+            _pvpProfileSignature = 0;
+            _pvpProfileFingerprint = 0;
+            _lastPvpProfileFingerprintTickMs = 0;
+        }
     }
 
     private void TranslateAddon(string addonName, AtkUnitBase* liveAddon = null)
@@ -316,8 +494,14 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             return;
 
         var isTooltip = string.Equals(addonName, TooltipAddon, StringComparison.Ordinal);
+        var isCastBar = string.Equals(addonName, CastBarAddon, StringComparison.Ordinal);
+        var isAozNotebook = string.Equals(addonName, AozNotebookAddon, StringComparison.Ordinal);
+        var isPvpProfile = IsPvpProfileAddon(addonName);
+
         var translateNames = isTooltip ? IsStatusNameEnabled() : IsActionNameEnabled();
-        var translateDescriptions = isTooltip && IsStatusDescriptionEnabled();
+        var translateDescriptions = isTooltip
+            ? IsStatusDescriptionEnabled()
+            : isAozNotebook && IsActionDescriptionEnabled();
 
         if (!translateNames && !translateDescriptions)
         {
@@ -328,16 +512,40 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         var showEnglish = _configuration.SurfaceSettingsFor(
             isTooltip ? TranslationSurface.StatusNames : TranslationSurface.Actions).ShowEnglish;
 
-        var scannedNodes = isTooltip
-            ? TranslateStatusTooltipCore(_swapper, addon, lookup, translateNames, translateDescriptions, showEnglish)
-            : TranslateActionMenuCore(_swapper, addon, lookup, showEnglish);
-
-        _swapper.MarkScanned(addonName, clearDirty: scannedNodes > 0);
-        if (!isTooltip)
+        int scannedNodes;
+        if (isTooltip)
         {
+            scannedNodes = TranslateStatusTooltipCore(
+                _swapper, addon, lookup, translateNames, translateDescriptions, showEnglish);
+        }
+        else if (isCastBar)
+        {
+            _castBarSignature = ComputeCastBarSignature((AddonCastBar*)addon);
+            scannedNodes = TranslateCastBarCore(_swapper, addon, lookup, showEnglish);
+        }
+        else if (isAozNotebook)
+        {
+            _aozNotebookSignature = ComputeAozNotebookSignature((AddonAOZNotebook*)addon);
+            scannedNodes = TranslateAozNotebookCore(
+                _swapper, addon, lookup, translateNames, translateDescriptions, showEnglish);
+            _aozNotebookFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
+            _lastAozNotebookFingerprintTickMs = Environment.TickCount64;
+        }
+        else if (isPvpProfile)
+        {
+            _pvpProfileSignature = ComputePvpProfileSignature();
+            scannedNodes = TranslatePvpProfileCore(_swapper, addonName, addon, lookup, showEnglish);
+            _pvpProfileFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
+            _lastPvpProfileFingerprintTickMs = Environment.TickCount64;
+        }
+        else
+        {
+            scannedNodes = TranslateActionMenuCore(_swapper, addon, lookup, showEnglish);
             _actionMenuFingerprint = _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
             _lastActionMenuFingerprintTickMs = Environment.TickCount64;
         }
+
+        _swapper.MarkScanned(addonName, clearDirty: isCastBar || scannedNodes > 0);
     }
 
     internal static int TranslateStatusTooltipCore(
@@ -440,6 +648,253 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         return nodes.Count;
     }
 
+    /// <summary>
+    /// Translates the active spell name on <c>_CastBar</c> while skipping ticking numeric cast
+    /// timer nodes and keeping persistent HUD nodes free of forced <c>TextFlags.Ellipsis</c>.
+    /// </summary>
+    internal static int TranslateCastBarCore(
+        DrawNodeSwapper swapper,
+        AtkUnitBase* addon,
+        NativeSurfaceLookup lookup,
+        bool showEnglish)
+    {
+        if (addon is null)
+            return 0;
+
+        swapper.BindAddon(CastBarAddon, addon);
+        var nodes = swapper.CollectTextNodes(addon);
+        swapper.PruneToCollectedNodes(CastBarAddon);
+
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if ((node->AtkResNode.NodeFlags & NodeFlags.Visible) == 0)
+                continue;
+
+            var text = SeStringNodeText.ReadNodePlainText(node);
+            if (!HasLetter(text))
+                continue;
+
+            if (!lookup.TryResolveActionName(text, showEnglish, out var actionText))
+                continue;
+
+            var autoGrow = (node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0;
+            if (autoGrow)
+            {
+                swapper.SwapText(CastBarAddon, node, actionText, NodeFitMode.GrowSingleLine);
+                continue;
+            }
+
+            var maxWidth = swapper.GetColumnMaxWidth(CastBarAddon, node);
+            var fittedText = maxWidth >= 80
+                ? TextFitter.TruncateToFit(
+                    actionText,
+                    maxWidth,
+                    candidate => swapper.MeasureText(node, candidate).Width)
+                : actionText;
+            swapper.SwapUtf8(
+                CastBarAddon,
+                node,
+                actionText,
+                DrawNodeSwapper.ToNullTerminatedUtf8(fittedText),
+                NodeFitMode.PreserveLayout);
+        }
+
+        return nodes.Count;
+    }
+
+    /// <summary>
+    /// Translates spell names and fixed-panel spell descriptions in the Blue Mage Spellbook
+    /// (<c>AOZNotebook</c>). Keeps persistent grid/list nodes on <see cref="NodeFitMode.PreserveLayout"/>
+    /// and fixed descriptions on <see cref="NodeFitMode.WrapMultiLine"/> with zero extra height.
+    /// </summary>
+    internal static int TranslateAozNotebookCore(
+        DrawNodeSwapper swapper,
+        AtkUnitBase* addon,
+        NativeSurfaceLookup lookup,
+        bool translateNames,
+        bool translateDescriptions,
+        bool showEnglish)
+    {
+        if (addon is null)
+            return 0;
+
+        swapper.BindAddon(AozNotebookAddon, addon);
+        var nodes = swapper.CollectTextNodes(addon);
+        swapper.CollectComponentListRendererNodes(addon, nodes);
+        swapper.PruneToCollectedNodes(AozNotebookAddon);
+
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if ((node->AtkResNode.NodeFlags & NodeFlags.Visible) == 0)
+                continue;
+
+            var rawSpan = node->NodeText.AsSpan();
+            if (rawSpan.IsEmpty)
+                continue;
+
+            var text = SeStringNodeText.DecodeSeStringPlainText(rawSpan);
+            if (!HasLetter(text))
+                continue;
+
+            if (translateNames && lookup.TryResolveActionName(text, showEnglish, out var actionText))
+            {
+                var maxWidth = swapper.GetColumnMaxWidth(AozNotebookAddon, node);
+                var fittedText = maxWidth >= 80
+                    ? TextFitter.TruncateToFit(
+                        actionText,
+                        maxWidth,
+                        candidate => swapper.MeasureText(node, candidate).Width)
+                    : actionText;
+                swapper.SwapUtf8(
+                    AozNotebookAddon,
+                    node,
+                    actionText,
+                    DrawNodeSwapper.ToNullTerminatedUtf8(fittedText),
+                    NodeFitMode.PreserveLayout);
+                continue;
+            }
+
+            if (translateDescriptions && lookup.TryResolveActionDescriptionByEnglish(text, out var chineseDesc))
+            {
+                if (SeStringNodeText.HasSeStringMacros(rawSpan) && chineseDesc.IndexOfAny(['\r', '\n']) >= 0)
+                {
+                    swapper.SwapUtf8(
+                        AozNotebookAddon,
+                        node,
+                        chineseDesc,
+                        SeStringNodeText.EncodeSeStringWithNewLines(chineseDesc),
+                        NodeFitMode.WrapMultiLine,
+                        maxWrapExtraHeight: 0);
+                }
+                else
+                {
+                    swapper.SwapText(
+                        AozNotebookAddon,
+                        node,
+                        chineseDesc,
+                        NodeFitMode.WrapMultiLine,
+                        maxWrapExtraHeight: 0);
+                }
+            }
+        }
+
+        return nodes.Count;
+    }
+
+    /// <summary>
+    /// Translates PvP job action and trait labels across <c>PvPCharacter</c> / <c>PvpProfile</c>
+    /// without touching version-fragile struct fields or forcing <c>TextFlags.Ellipsis</c>.
+    /// </summary>
+    internal static int TranslatePvpProfileCore(
+        DrawNodeSwapper swapper,
+        string addonName,
+        AtkUnitBase* addon,
+        NativeSurfaceLookup lookup,
+        bool showEnglish)
+    {
+        if (addon is null)
+            return 0;
+
+        swapper.BindAddon(addonName, addon);
+        var nodes = swapper.CollectTextNodes(addon);
+        swapper.CollectComponentListRendererNodes(addon, nodes);
+        swapper.PruneToCollectedNodes(addonName);
+
+        foreach (var address in nodes)
+        {
+            var node = (AtkTextNode*)address;
+            if ((node->AtkResNode.NodeFlags & NodeFlags.Visible) == 0)
+                continue;
+
+            var text = SeStringNodeText.ReadNodePlainText(node);
+            if (!HasLetter(text))
+                continue;
+
+            if (lookup.TryResolveActionName(text, showEnglish, out var actionText))
+            {
+                var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
+                var fittedText = maxWidth >= 80
+                    ? TextFitter.TruncateToFit(
+                        actionText,
+                        maxWidth,
+                        candidate => swapper.MeasureText(node, candidate).Width)
+                    : actionText;
+                swapper.SwapUtf8(
+                    addonName,
+                    node,
+                    actionText,
+                    DrawNodeSwapper.ToNullTerminatedUtf8(fittedText),
+                    NodeFitMode.PreserveLayout);
+            }
+        }
+
+        return nodes.Count;
+    }
+
+    private static bool HasLetter(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsLetter(text[i]))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static ulong ComputeCastBarSignature(AddonCastBar* castBar)
+    {
+        var hash = 14695981039346656037UL;
+        if (castBar is null)
+            return hash;
+
+        var span = castBar->CastName.AsSpan();
+        for (var i = 0; i < span.Length; i++)
+        {
+            hash ^= span[i];
+            hash *= 1099511628211UL;
+        }
+
+        return hash;
+    }
+
+    private static ulong ComputeAozNotebookSignature(AddonAOZNotebook* notebook)
+    {
+        var hash = 14695981039346656037UL;
+        if (notebook is null)
+            return hash;
+
+        hash ^= unchecked((uint)notebook->TabIndex);
+        hash *= 1099511628211UL;
+        hash ^= unchecked((uint)notebook->TabCount);
+        hash *= 1099511628211UL;
+        return hash;
+    }
+
+    private static ulong ComputePvpProfileSignature()
+    {
+        var hash = 14695981039346656037UL;
+        var agent = AgentPvpProfile.Instance();
+        if (agent is null)
+            return hash;
+
+        hash ^= unchecked((uint)agent->SelectedTab);
+        hash *= 1099511628211UL;
+        var span = agent->JobName.AsSpan();
+        for (var i = 0; i < span.Length; i++)
+        {
+            hash ^= span[i];
+            hash *= 1099511628211UL;
+        }
+
+        return hash;
+    }
+
     private void TranslateActionDetail(HoveredAction? hovered, AtkUnitBase* liveAddon = null)
     {
         var lookup = _getLookup();
@@ -455,6 +910,22 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (hovered is null || hovered.DetailKind == DetailKind.None)
             return;
 
+        if (!TryGetActionDetailGating(
+                hovered.DetailKind,
+                IsActionNameEnabled(),
+                IsActionDescriptionEnabled(),
+                _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish,
+                IsMinionsEnabled(),
+                IsCollectibleNamesEnabled(),
+                out var translateNames,
+                out var translateDescriptions,
+                out var showEnglish))
+        {
+            _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
+            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
+            return;
+        }
+
         var (englishPrimary, englishSecondary) = ReadEnglishHoveredNames(hovered);
         if (string.IsNullOrWhiteSpace(englishPrimary) && string.IsNullOrWhiteSpace(englishSecondary))
         {
@@ -464,9 +935,6 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         }
 
         var playerContext = ReadPlayerParameterContext();
-        var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Actions).ShowEnglish;
-        var translateNames = IsActionNameEnabled();
-        var translateDescriptions = IsActionDescriptionEnabled();
 
         var outcome = TranslateActionDetailCore(
             _swapper,
@@ -814,6 +1282,12 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 _dataManager.GetExcelSheet<Perform>(), hovered.ActionId, hovered.BaseActionId, static r => r.Instrument.ExtractText()),
             DetailKind.MKDTrait => ReadSheetNames(
                 _dataManager.GetExcelSheet<MKDTrait>(), hovered.ActionId, hovered.BaseActionId, static r => r.Name.ExtractText()),
+            DetailKind.Companion => ReadSheetNames(
+                _dataManager.GetExcelSheet<Companion>(), hovered.ActionId, hovered.BaseActionId, static r => r.Singular.ExtractText()),
+            DetailKind.Mount => ReadSheetNames(
+                _dataManager.GetExcelSheet<Mount>(), hovered.ActionId, hovered.BaseActionId, static r => r.Singular.ExtractText()),
+            DetailKind.Ornament => ReadSheetNames(
+                _dataManager.GetExcelSheet<Ornament>(), hovered.ActionId, hovered.BaseActionId, static r => r.Singular.ExtractText()),
             _ => default,
         };
     }
@@ -867,9 +1341,13 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
         RestoreActionDetailLayout(actionDetailAddon);
-        _swapper.ClearAddon(ActionDetailAddon, actionDetailAddon);
-        _swapper.ClearAddon(TooltipAddon, (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(TooltipAddon, 1));
-        _swapper.ClearAddon(ActionMenuAddon, (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionMenuAddon, 1));
+        foreach (var addonName in AddonNames)
+        {
+            var liveAddon = string.Equals(addonName, ActionDetailAddon, StringComparison.Ordinal)
+                ? actionDetailAddon
+                : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+            _swapper.ClearAddon(addonName, liveAddon);
+        }
     }
 
     private void RestoreActionDetailLayout(AtkUnitBase* liveAddon = null)

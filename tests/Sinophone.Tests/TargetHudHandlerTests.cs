@@ -54,6 +54,9 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.Aetheryte, out var aetheryteSurface));
         Assert.Equal(TranslationSurface.Interactables, aetheryteSurface);
 
+        Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.GatheringPoint, out var gatheringSurface));
+        Assert.Equal(TranslationSurface.Interactables, gatheringSurface);
+
         Assert.True(TargetHudTextPolicy.TryGetSurface(ObjectKind.Companion, out var companionSurface));
         Assert.Equal(TranslationSurface.MinionsAndPets, companionSurface);
 
@@ -110,6 +113,42 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
         Assert.True(TargetHudTextPolicy.TryResolveEntity(eventObj, config, store, out var bellCand));
         Assert.Equal("傳喚鈴", bellCand.ChineseName);
         Assert.True(bellCand.ShowEnglish);
+
+        // GatheringPoint routes to Interactables, resolves via MapLookup.TryResolveGatheringPointByEnglish,
+        // and honors InteractableSettings.ShowEnglish.
+        var gatheringRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["GatheringPointName"] = new()
+            {
+                [10u] = [Encoding.UTF8.GetBytes("礦脈"), Encoding.UTF8.GetBytes("礦脈群")],
+            },
+        };
+        var gatheringMapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            gatheringRaw,
+            englishGatheringPoints: [(10u, "Mineral Deposit", "Mineral Deposits")]);
+        var gatheringLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: gatheringRaw, MapLookup: gatheringMapLookup));
+
+        var gatheringPoint = CreateGameObject(ObjectKind.GatheringPoint, baseId: 40, name: "Mineral Deposit");
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(gatheringPoint, config, store: null, out var gatheringCand, lookup: gatheringLookup));
+        Assert.Equal("礦脈", gatheringCand.ChineseName);
+        Assert.Equal("Mineral Deposit", gatheringCand.EnglishName);
+        Assert.True(gatheringCand.ShowEnglish);
+
+        var gatheringEntity = TargetHudEntity.FromGameObject(gatheringPoint);
+        Assert.NotNull(gatheringEntity);
+        Assert.Equal(("GatheringPointName", 0u), TargetHudTextPolicy.IdentifyNameSource(gatheringEntity.Value));
+        Assert.Equal(("Treasure", 2002u), TargetHudTextPolicy.IdentifyNameSource(new TargetHudEntity(ObjectKind.Treasure, 2002, 0, "Treasure Coffer")));
+
+        config.InteractableSettings.ShowEnglish = false;
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(gatheringPoint, config, store: null, out var gatheringNoEnCand, lookup: gatheringLookup));
+        Assert.False(gatheringNoEnCand.ShowEnglish);
+        config.InteractableSettings.ShowEnglish = true;
 
         // Player is ALWAYS skipped even if their name exists in the store!
         var player = CreateGameObject(ObjectKind.Pc, baseId: 7, name: "Y'shtola");

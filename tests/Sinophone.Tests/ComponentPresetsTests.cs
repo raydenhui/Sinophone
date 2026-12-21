@@ -19,7 +19,8 @@ public class ComponentPresetsTests
         foreach (var descriptor in SurfaceRegistry.All)
         {
             var preference = config.SurfaceSettingsFor(descriptor.Surface);
-            Assert.Equal(DisplayMode.NativePage, preference.Mode);
+            var expectedMode = descriptor.SupportsPage ? DisplayMode.NativePage : DisplayMode.Off;
+            Assert.Equal(expectedMode, preference.Mode);
             if (descriptor.SupportsShowEnglish)
                 Assert.False(preference.ShowEnglish);
         }
@@ -59,8 +60,8 @@ public class ComponentPresetsTests
         }
 
         Assert.Equal(23, inGameCount);
-        Assert.Equal(9, nativePageCount);
-        Assert.Equal(1, offCount);
+        Assert.Equal(14, nativePageCount);
+        Assert.Equal(4, offCount);
         Assert.Equal(DisplayMode.InGameText, config.ItemDescriptionSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.ShopSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.QuestSettings.Mode);
@@ -71,7 +72,15 @@ public class ComponentPresetsTests
         Assert.Equal(DisplayMode.InGameText, config.CollectibleNameSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.MenuSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.ChatLogSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.OtherItemNameSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.OtherMenuSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.CombatAndLinkedChatLogSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.SurfaceSettingsFor(TranslationSurface.Others).Mode);
+        Assert.Equal(DisplayMode.NativePage, config.CodexAndNotesSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.ItemCategorySettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.ActionExtraSystemSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.MapExtraSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.DutyExtraDetailSettings.Mode);
     }
 
     [Fact]
@@ -221,10 +230,19 @@ public class ComponentPresetsTests
 
         foreach (var descriptor in SurfaceRegistry.All)
         {
+            if (!descriptor.SupportsPage)
+                continue;
+
             ComponentPresets.Apply(config, ComponentPreset.FullChinese);
             config.SurfaceSettingsFor(descriptor.Surface).Mode = DisplayMode.Off;
             Assert.Null(ComponentPresets.DetectActivePreset(config));
         }
+
+        // Superseded surfaces (Items/Menus/ChatLog) stay covered when FullChinese is active.
+        ComponentPresets.Apply(config, ComponentPreset.FullChinese);
+        config.MenuSettings.Mode = DisplayMode.InGameText;
+        Assert.True(ComponentPresets.IsSupersededInUi(config, TranslationSurface.Menus));
+        Assert.Equal(ComponentPreset.FullChinese, ComponentPresets.DetectActivePreset(config));
 
         ComponentPresets.Apply(config, ComponentPreset.PluginSafe);
         config.Enabled = false;
@@ -246,6 +264,7 @@ public class ComponentPresetsTests
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Map));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Menus));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Duties));
+        Assert.Equal([DisplayMode.Off, DisplayMode.NativePage, DisplayMode.InGameText], ComponentPresets.AvailableModesForGroup(SurfaceGroup.ChatLog));
         Assert.Equal([DisplayMode.Off, DisplayMode.NativePage], ComponentPresets.AvailableModesForGroup(SurfaceGroup.Social));
         Assert.Equal([DisplayMode.Off], ComponentPresets.AvailableModesForGroup(SurfaceGroup.None));
     }
@@ -264,6 +283,7 @@ public class ComponentPresetsTests
         // Uniform NativePage
         config.QuestSettings.Mode = DisplayMode.NativePage;
         config.QuestDetailSettings.Mode = DisplayMode.NativePage;
+        config.CodexAndNotesSettings.Mode = DisplayMode.NativePage;
         config.OverworldActivitySettings.Mode = DisplayMode.NativePage;
         Assert.Equal(DisplayMode.NativePage, ComponentPresets.GetGroupMode(config, SurfaceGroup.Quests));
 
@@ -275,10 +295,11 @@ public class ComponentPresetsTests
         // Auto resolution through EffectiveUiMode
         config.ActionSettings.Mode = DisplayMode.Auto;
         config.ActionDescriptionSettings.Mode = DisplayMode.Auto;
+        config.ActionExtraSystemSettings.Mode = DisplayMode.Auto;
         Assert.Equal(DisplayMode.NativePage, ComponentPresets.GetGroupMode(config, SurfaceGroup.Actions));
 
         config.NativeUiEnabled = false;
-        Assert.Equal(DisplayMode.InGameText, ComponentPresets.GetGroupMode(config, SurfaceGroup.Actions));
+        Assert.Null(ComponentPresets.GetGroupMode(config, SurfaceGroup.Actions));
 
         // PageAllSheets overrides every group to NativePage
         config.PageAllSheets = true;
@@ -300,19 +321,25 @@ public class ComponentPresetsTests
         ComponentPresets.SetGroupMode(config, SurfaceGroup.None, DisplayMode.NativePage);
         Assert.False(config.NativeUiEnabled);
 
-        // NativePage enables NativeUiEnabled and sets all children.
+        // NativePage enables NativeUiEnabled, sets page-supporting children to NativePage, leaves superseded Items Off,
+        // and still reports uniform NativePage for the group because Items is covered by OtherItemNames.
         ComponentPresets.SetGroupMode(config, SurfaceGroup.Items, DisplayMode.NativePage);
         Assert.True(config.NativeUiEnabled);
-        Assert.Equal(DisplayMode.NativePage, config.ItemNameSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.ItemNameSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.OtherItemNameSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.NativePage, config.ItemCategorySettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.ShopSettings.Mode);
         Assert.Equal(DisplayMode.NativePage, config.CraftingLogSettings.Mode);
+        Assert.True(ComponentPresets.IsSupersededInUi(config, TranslationSurface.Items));
         Assert.Equal(DisplayMode.NativePage, ComponentPresets.GetGroupMode(config, SurfaceGroup.Items));
 
-        // Asymmetric fallback: Items -> InGameText keeps Items, ItemDescriptions & Shops in InGameText and drops page-only CraftingLogs to Off (Mixed).
+        // Asymmetric fallback: Items -> InGameText keeps Items, ItemDescriptions & Shops in InGameText and drops page-only children to Off (Mixed).
         ComponentPresets.SetGroupMode(config, SurfaceGroup.Items, DisplayMode.InGameText);
         Assert.Equal(DisplayMode.InGameText, config.ItemNameSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.OtherItemNameSettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.ItemDescriptionSettings.Mode);
+        Assert.Equal(DisplayMode.Off, config.ItemCategorySettings.Mode);
         Assert.Equal(DisplayMode.InGameText, config.ShopSettings.Mode);
         Assert.Equal(DisplayMode.Off, config.CraftingLogSettings.Mode);
         Assert.Null(ComponentPresets.GetGroupMode(config, SurfaceGroup.Items));
@@ -392,8 +419,8 @@ public class ComponentPresetsTests
         Assert.True(config.ItemNameSettings.ShowEnglish);
         Assert.False(config.ItemDescriptionSettings.ShowEnglish);
 
-        // Enable Items: GroupCanShowEnglish becomes true, Get/Set read and update ItemNameSettings only.
-        config.ItemNameSettings.Mode = DisplayMode.NativePage;
+        // Enable Items in InGameText: GroupCanShowEnglish becomes true, Get/Set read and update ItemNameSettings only.
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
         Assert.True(ComponentPresets.GroupCanShowEnglish(config, SurfaceGroup.Items));
         Assert.True(ComponentPresets.GetGroupShowEnglish(config, SurfaceGroup.Items));
 
@@ -406,6 +433,18 @@ public class ComponentPresetsTests
         Assert.True(config.ItemNameSettings.ShowEnglish);
         Assert.False(config.ItemDescriptionSettings.ShowEnglish);
         Assert.True(ComponentPresets.GetGroupShowEnglish(config, SurfaceGroup.Items));
+
+        // Enable OtherItemNames in NativePage: Items is superseded (CanShowEnglish=false),
+        // and GroupShowEnglish routes cleanly to OtherItemNames instead.
+        config.OtherItemNameSettings.Mode = DisplayMode.NativePage;
+        config.OtherItemNameSettings.ShowEnglish = false;
+        Assert.False(ComponentPresets.CanShowEnglish(config, TranslationSurface.Items));
+        Assert.True(ComponentPresets.CanShowEnglish(config, TranslationSurface.OtherItemNames));
+        Assert.True(ComponentPresets.GroupCanShowEnglish(config, SurfaceGroup.Items));
+        Assert.False(ComponentPresets.GetGroupShowEnglish(config, SurfaceGroup.Items));
+        ComponentPresets.SetGroupShowEnglish(config, SurfaceGroup.Items, true);
+        Assert.True(config.OtherItemNameSettings.ShowEnglish);
+        config.OtherItemNameSettings.Mode = DisplayMode.Off;
 
         // Quests and Duties stay usable when NativeUiEnabled is false because both support
         // InGameText fallback.

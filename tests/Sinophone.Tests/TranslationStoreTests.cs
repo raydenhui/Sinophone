@@ -2249,6 +2249,87 @@ public class TranslationStoreTests
             ("TEXT_VOICEMAN_06005_000910_JULLUS", "You bastard!", "芝諾斯……你這個混蛋！！"),
             ("TEXT_JOBPLD650_02573_ALDIS_000_052", "You bastard!", "你說什麼！"));
 
+    [Fact]
+    public void IndexSheets_EnpcResidentTitleAndTreasureAndTalkSheetsResolveWithoutClobberingEnpcRowIds()
+    {
+        var enpcSingular = new FakeSheetDescriptor("ENpcResident", "Singular", true, new Dictionary<uint, string[]>
+        {
+            [1001] = ["Alphinaud"],
+            [1002] = [""],
+        });
+        var enpcTitle = new FakeSheetDescriptor("ENpcResident", "Title", true, new Dictionary<uint, string[]>
+        {
+            [1001] = ["Scion of the Seventh Dawn"],
+            [1002] = ["Material Supplier"],
+        });
+        var treasure = new FakeSheetDescriptor("Treasure", "Unknown0", true, new Dictionary<uint, string[]>
+        {
+            [50] = ["Treasure Coffer"],
+        });
+        var animaPrologue = new FakeSheetDescriptor("AnimaWeapon5SpiritTalkParam", "Prologue", false, new Dictionary<uint, string[]>
+        {
+            [1] = ["The spirit stirs within."],
+        });
+        var fateEvent = new FakeSheetDescriptor("FateEvent", "Text", false, new Dictionary<uint, string[]>
+        {
+            [3] = ["Defend the caravan!", "The bandits retreat!"],
+        });
+
+        var artifact = new TranslationArtifact
+        {
+            Language = "TC",
+            Sheets = new(StringComparer.Ordinal)
+            {
+                ["ENpcResident"] = new()
+                {
+                    ["1001"] = new() { ["Singular"] = ["阿爾菲諾"], ["Title"] = ["拂曉血盟"] },
+                    ["1002"] = new() { ["Title"] = ["素材商"] },
+                },
+                ["Treasure"] = new()
+                {
+                    ["50"] = new() { ["Unknown0"] = ["寶箱"] },
+                },
+                ["AnimaWeapon5SpiritTalkParam"] = new()
+                {
+                    ["1"] = new() { ["Prologue"] = ["精靈在其中蠢動。"] },
+                },
+                ["FateEvent"] = new()
+                {
+                    ["3"] = new() { ["Text"] = ["保護商隊！", "盜賊撤退了！"] },
+                },
+            },
+        };
+
+        var store = BuildStore(
+            [enpcSingular, enpcTitle, treasure, animaPrologue, fateEvent],
+            artifact);
+
+        // ENpcResident.Singular row lookup stays intact; empty Singular row 1002 is NOT hijacked by Title.
+        Assert.True(store.TryGetNameById("ENpcResident", 1001, out var npcName));
+        Assert.Equal("阿爾菲諾", npcName);
+        Assert.False(store.TryGetNameById("ENpcResident", 1002, out _));
+        Assert.True(store.TryGetEnglishSpeakerName("阿爾菲諾", out var enSpeaker));
+        Assert.Equal("Alphinaud", enSpeaker);
+
+        // ENpcResident.Title resolves via TryGetName and under its dedicated ENpcResident.Title key.
+        Assert.True(store.TryGetName("Material Supplier", out var titleCn));
+        Assert.Equal("素材商", titleCn);
+        Assert.True(store.TryGetNameById("ENpcResident.Title", 1002, out var titleById));
+        Assert.Equal("素材商", titleById);
+
+        // Treasure resolves by ID and by text.
+        Assert.True(store.TryGetNameById("Treasure", 50, out var treasureById));
+        Assert.Equal("寶箱", treasureById);
+        Assert.True(store.TryGetName("Treasure Coffer", out var treasureByText));
+        Assert.Equal("寶箱", treasureByText);
+
+        // New Talk sheets resolve by dialogue text and by row ID.
+        Assert.True(store.TryGetDialogue("The spirit stirs within.", out var animaCn));
+        Assert.Equal("精靈在其中蠢動。", animaCn);
+        Assert.True(store.TryGetDialogue("The bandits retreat!", out var fateCn));
+        Assert.Equal("盜賊撤退了！", fateCn);
+    }
+
     private static FailureRecorder NewRecorder(out string root)
     {
         root = Path.Combine(Path.GetTempPath(), "sinophone-trace-" + Guid.NewGuid().ToString("N"));

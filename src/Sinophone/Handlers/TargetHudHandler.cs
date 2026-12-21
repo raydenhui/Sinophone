@@ -16,8 +16,9 @@ namespace Sinophone.Handlers;
 /// <remarks>
 /// 100% plugin-safe: never mutates <see cref="IGameObject.Name"/> or EXD sheet pages. Resolves
 /// NPC and interactable names by live <see cref="IGameObject"/> identity (<c>BNpcName</c> via
-/// <see cref="ICharacter.NameId"/>, <c>ENpcResident</c> and <c>EObjName</c> via
-/// <see cref="IGameObject.BaseId"/>) and swaps only the HUD <c>AtkTextNode</c> text on persistent
+/// <see cref="ICharacter.NameId"/>, <c>ENpcResident</c>, <c>Treasure</c>, <c>EObjName</c>, and
+/// <c>Companion</c> via <see cref="IGameObject.BaseId"/>, plus <c>GatheringPointName</c> via
+/// <see cref="MapLookup"/>) and swaps only the HUD <c>AtkTextNode</c> text on persistent
 /// <c>PreDraw</c> using <see cref="NodeFitMode.PreserveLayout"/> / <see cref="NodeFitMode.GrowSingleLine"/>
 /// with <see cref="TextFitter"/> trimming so reused HUD nodes never carry forced
 /// <c>TextFlags.Ellipsis</c> across target switches.

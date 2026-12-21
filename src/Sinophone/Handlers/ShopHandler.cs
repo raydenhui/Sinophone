@@ -7,20 +7,21 @@ using Sinophone.NativeUi;
 namespace Sinophone.Handlers;
 
 /// <summary>
-/// Translates item names, shop titles, tabs, and category headers across <c>Shop</c>,
-/// <c>InclusionShop</c>, <c>ShopExchangeCurrency</c>, <c>ShopExchangeItem</c>, and
-/// <c>MiragePrismPrismBoxCrystallize</c> in compatible-native (<c>InGameText</c>) mode.
+/// Translates item names, shop titles, tabs, and category headers across all ten vendor/exchange
+/// shop addons, <c>MiragePrismPrismBoxCrystallize</c>, and <c>NeedGreed</c> in compatible-native
+/// (<c>InGameText</c>) mode.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <c>Items</c> (with optional bilingual <c>ShowEnglish</c>) and <c>Shops</c> are gated
 /// independently and yield whenever <see cref="NativeUiPolicy.Claims"/> reports Native Page
-/// ownership.
+/// ownership (including <c>OtherItemNames</c> superseding <c>Items</c>).
 /// </para>
 /// <para>
-/// All five addons enforce mandatory <c>PostDraw</c> English restoration so plugins such as
-/// ItemVendorLocation, PandorasBox (<c>DisableKnownGlam</c>), AutoRetainer, and PennyPincher
-/// always read original English bytes (including exact HQ <c>\uE03C</c>) between frames.
+/// All twelve addons enforce mandatory <c>PostDraw</c> English restoration so plugins such as
+/// ItemVendorLocation, PandorasBox (<c>DisableKnownGlam</c>), AutoRetainer, PennyPincher,
+/// LazyLoot, and AutoLoot always read original English bytes (including exact HQ <c>\uE03C</c>)
+/// between frames.
 /// </para>
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
@@ -34,7 +35,14 @@ public sealed unsafe class ShopHandler : IDisposable
         ShopTextPolicy.InclusionShopAddon,
         ShopTextPolicy.ShopExchangeCurrencyAddon,
         ShopTextPolicy.ShopExchangeItemAddon,
+        ShopTextPolicy.CollectablesShopAddon,
+        ShopTextPolicy.GrandCompanyExchangeAddon,
+        ShopTextPolicy.FreeCompanyCreditShopAddon,
+        ShopTextPolicy.DisposalShopAddon,
+        ShopTextPolicy.LotteryExchangeShopAddon,
+        ShopTextPolicy.FittingShopAddon,
         ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon,
+        ShopTextPolicy.NeedGreedAddon,
     ];
 
     private readonly IGameGui _gameGui;
@@ -50,13 +58,9 @@ public sealed unsafe class ShopHandler : IDisposable
     private readonly HashSet<nint> _headerNodesScratch = [];
     private readonly HashSet<nint> _tabNodesScratch = [];
     private readonly HashSet<nint> _signatureVisited = [];
+    private readonly ulong[] _signatures = new ulong[AddonNames.Length];
     private readonly IAddonLifecycle.AddonEventDelegate _onAddonEvent;
 
-    private ulong _shopSignature;
-    private ulong _inclusionShopSignature;
-    private ulong _exchangeCurrencySignature;
-    private ulong _exchangeItemSignature;
-    private ulong _crystallizeSignature;
     private bool _disposed;
 
     public ShopHandler(
@@ -228,7 +232,7 @@ public sealed unsafe class ShopHandler : IDisposable
         var shopLookup = lookup.Shops;
         var store = _getStore();
         var translateItems = ShopTextPolicy.IsItemNameInGameText(_configuration);
-        var translateShops = !string.Equals(addonName, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, StringComparison.Ordinal)
+        var translateShops = !ShopTextPolicy.IsItemOnlyAddon(addonName)
                              && ShopTextPolicy.IsShopInGameText(_configuration);
         if (!translateItems && !translateShops)
         {
@@ -300,8 +304,7 @@ public sealed unsafe class ShopHandler : IDisposable
 
         swapper.PruneToCollectedNodes(addonName);
 
-        var allowShops = translateShops
-                         && !string.Equals(addonName, ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon, StringComparison.Ordinal);
+        var allowShops = translateShops && !ShopTextPolicy.IsItemOnlyAddon(addonName);
 
         var swappedAny = false;
         foreach (var address in nodes)
@@ -493,6 +496,30 @@ public sealed unsafe class ShopHandler : IDisposable
             for (var i = 0; i < count; i++)
                 AddItemIdOverride(items[i].ItemId, agentEnglishName: null, shopLookup, store);
         }
+        else if (string.Equals(addonName, ShopTextPolicy.NeedGreedAddon, StringComparison.Ordinal))
+        {
+            if (!translateItems || addon is null)
+                return;
+
+            var needGreed = (AddonNeedGreed*)addon;
+            var items = needGreed->Items;
+            var count = Math.Clamp(needGreed->NumItems, 0, items.Length);
+            for (var i = 0; i < count; i++)
+            {
+                ref readonly var entry = ref items[i];
+                if (entry.ItemId == 0)
+                    continue;
+
+                string? enName = null;
+                if (entry.ItemName.HasValue)
+                {
+                    enName = SeStringNodeText.DecodeSeStringPlainText(
+                        MemoryMarshal.CreateReadOnlySpanFromNullTerminated(entry.ItemName.Value));
+                }
+
+                AddItemIdOverride(entry.ItemId, enName, shopLookup, store);
+            }
+        }
     }
 
     private void CollectAgentShopItems(
@@ -682,53 +709,65 @@ public sealed unsafe class ShopHandler : IDisposable
             return hash;
         }
 
+        if (string.Equals(addonName, ShopTextPolicy.NeedGreedAddon, StringComparison.Ordinal))
+        {
+            if (addon is not null)
+            {
+                var needGreed = (AddonNeedGreed*)addon;
+                hash = MixUInt(hash, (uint)needGreed->NumItems);
+                hash = MixUInt(hash, (uint)needGreed->SelectedItemIndex);
+            }
+
+            var agent = AgentLoot.Instance();
+            if (agent is not null && agent->IsAgentActive())
+            {
+                hash = MixUInt(hash, (uint)agent->NumItems);
+                hash = MixUInt(hash, (uint)agent->SelectedSlotIndex);
+                hash = MixUInt(hash, agent->HoveredItemId);
+            }
+
+            return hash;
+        }
+
         return hash;
     }
 
-    private ulong GetSignature(string addonName)
+    private static int IndexOfAddon(string addonName)
         => addonName switch
         {
-            ShopTextPolicy.ShopAddon => _shopSignature,
-            ShopTextPolicy.InclusionShopAddon => _inclusionShopSignature,
-            ShopTextPolicy.ShopExchangeCurrencyAddon => _exchangeCurrencySignature,
-            ShopTextPolicy.ShopExchangeItemAddon => _exchangeItemSignature,
-            ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon => _crystallizeSignature,
-            _ => 0,
+            ShopTextPolicy.ShopAddon => 0,
+            ShopTextPolicy.InclusionShopAddon => 1,
+            ShopTextPolicy.ShopExchangeCurrencyAddon => 2,
+            ShopTextPolicy.ShopExchangeItemAddon => 3,
+            ShopTextPolicy.CollectablesShopAddon => 4,
+            ShopTextPolicy.GrandCompanyExchangeAddon => 5,
+            ShopTextPolicy.FreeCompanyCreditShopAddon => 6,
+            ShopTextPolicy.DisposalShopAddon => 7,
+            ShopTextPolicy.LotteryExchangeShopAddon => 8,
+            ShopTextPolicy.FittingShopAddon => 9,
+            ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon => 10,
+            ShopTextPolicy.NeedGreedAddon => 11,
+            _ => -1,
         };
+
+    private ulong GetSignature(string addonName)
+    {
+        var idx = IndexOfAddon(addonName);
+        return idx >= 0 ? _signatures[idx] : 0;
+    }
 
     private void SetSignature(string addonName, ulong value)
     {
-        switch (addonName)
-        {
-            case ShopTextPolicy.ShopAddon:
-                _shopSignature = value;
-                break;
-            case ShopTextPolicy.InclusionShopAddon:
-                _inclusionShopSignature = value;
-                break;
-            case ShopTextPolicy.ShopExchangeCurrencyAddon:
-                _exchangeCurrencySignature = value;
-                break;
-            case ShopTextPolicy.ShopExchangeItemAddon:
-                _exchangeItemSignature = value;
-                break;
-            case ShopTextPolicy.MiragePrismPrismBoxCrystallizeAddon:
-                _crystallizeSignature = value;
-                break;
-        }
+        var idx = IndexOfAddon(addonName);
+        if (idx >= 0)
+            _signatures[idx] = value;
     }
 
     private void ResetSignature(string addonName)
         => SetSignature(addonName, 0);
 
     private void ResetAllSignatures()
-    {
-        _shopSignature = 0;
-        _inclusionShopSignature = 0;
-        _exchangeCurrencySignature = 0;
-        _exchangeItemSignature = 0;
-        _crystallizeSignature = 0;
-    }
+        => Array.Clear(_signatures);
 
     private static void CollectShopHeaderAndTabNodes(
         DrawNodeSwapper swapper,

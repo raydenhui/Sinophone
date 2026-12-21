@@ -35,7 +35,7 @@ public enum InterfaceLanguage
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public const int CurrentVersion = 8;
+    public const int CurrentVersion = 9;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -117,11 +117,17 @@ public sealed class Configuration : IPluginConfiguration
 
     public SurfacePreference ItemNameSettings { get; set; } = new() { Mode = DisplayMode.Off, ShowEnglish = true };
 
+    public SurfacePreference OtherItemNameSettings { get; set; } = new() { Mode = DisplayMode.Off, ShowEnglish = true };
+
     public SurfacePreference ItemDescriptionSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference ItemCategorySettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference ActionSettings { get; set; } = new() { Mode = DisplayMode.Off, ShowEnglish = true };
 
     public SurfacePreference ActionDescriptionSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference ActionExtraSystemSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference StatusNameSettings { get; set; } = new() { Mode = DisplayMode.Off, ShowEnglish = true };
 
@@ -129,11 +135,17 @@ public sealed class Configuration : IPluginConfiguration
 
     public SurfacePreference MapSettings { get; set; } = new() { Mode = DisplayMode.Off, ShowEnglish = true };
 
+    public SurfacePreference MapExtraSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
     public SurfacePreference MenuSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference OtherMenuSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference QuestSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference QuestDetailSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference CodexAndNotesSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference OverworldActivitySettings { get; set; } = new() { Mode = DisplayMode.Off };
 
@@ -153,9 +165,13 @@ public sealed class Configuration : IPluginConfiguration
 
     public SurfacePreference DutyDescriptionSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
+    public SurfacePreference DutyExtraDetailSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
     public SurfacePreference AchievementSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference ChatLogSettings { get; set; } = new() { Mode = DisplayMode.Off };
+
+    public SurfacePreference CombatAndLinkedChatLogSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
     public SurfacePreference SocialSettings { get; set; } = new() { Mode = DisplayMode.Off };
 
@@ -217,15 +233,21 @@ public sealed class Configuration : IPluginConfiguration
         NameplateSettings ??= new() { Mode = DisplayMode.Off, ShowEnglish = true };
         CollectibleNameSettings ??= new() { Mode = DisplayMode.Off };
         ItemNameSettings ??= new() { Mode = DisplayMode.Off, ShowEnglish = true };
+        OtherItemNameSettings ??= new() { Mode = DisplayMode.Off, ShowEnglish = true };
         ItemDescriptionSettings ??= new() { Mode = DisplayMode.Off };
+        ItemCategorySettings ??= new() { Mode = DisplayMode.Off };
         ActionSettings ??= new() { Mode = DisplayMode.Off, ShowEnglish = true };
         ActionDescriptionSettings ??= new() { Mode = DisplayMode.Off };
+        ActionExtraSystemSettings ??= new() { Mode = DisplayMode.Off };
         StatusNameSettings ??= new() { Mode = DisplayMode.Off, ShowEnglish = true };
         StatusDescriptionSettings ??= new() { Mode = DisplayMode.Off };
         MapSettings ??= new() { Mode = DisplayMode.Off, ShowEnglish = true };
+        MapExtraSettings ??= new() { Mode = DisplayMode.Off };
         MenuSettings ??= new() { Mode = DisplayMode.Off };
+        OtherMenuSettings ??= new() { Mode = DisplayMode.Off };
         QuestSettings ??= new() { Mode = DisplayMode.Off };
         QuestDetailSettings ??= new() { Mode = DisplayMode.Off };
+        CodexAndNotesSettings ??= new() { Mode = DisplayMode.Off };
         OverworldActivitySettings ??= new() { Mode = DisplayMode.Off };
         InteractableSettings ??= new() { Mode = DisplayMode.Off, ShowEnglish = true };
         MinionAndPetSettings ??= new() { Mode = DisplayMode.Off };
@@ -235,8 +257,10 @@ public sealed class Configuration : IPluginConfiguration
         GuideSettings ??= new() { Mode = DisplayMode.Off };
         DutySettings ??= new() { Mode = DisplayMode.Off };
         DutyDescriptionSettings ??= new() { Mode = DisplayMode.Off };
+        DutyExtraDetailSettings ??= new() { Mode = DisplayMode.Off };
         AchievementSettings ??= new() { Mode = DisplayMode.Off };
         ChatLogSettings ??= new() { Mode = DisplayMode.Off };
+        CombatAndLinkedChatLogSettings ??= new() { Mode = DisplayMode.Off };
         SocialSettings ??= new() { Mode = DisplayMode.Off };
         HousingSettings ??= new() { Mode = DisplayMode.Off };
         PortraitSettings ??= new() { Mode = DisplayMode.Off };
@@ -255,27 +279,35 @@ public sealed class Configuration : IPluginConfiguration
             TranslationSurface.ChatBubbles => ChatBubblesSettings,
             TranslationSurface.Quests => QuestSettings,
             TranslationSurface.QuestDetails => QuestDetailSettings,
+            TranslationSurface.CodexAndNotes => CodexAndNotesSettings,
             TranslationSurface.OverworldActivities => OverworldActivitySettings,
             TranslationSurface.Nameplates => NameplateSettings,
             TranslationSurface.Interactables => InteractableSettings,
             TranslationSurface.MinionsAndPets => MinionAndPetSettings,
             TranslationSurface.CollectibleNames => CollectibleNameSettings,
             TranslationSurface.Items => ItemNameSettings,
+            TranslationSurface.OtherItemNames => OtherItemNameSettings,
             TranslationSurface.ItemDescriptions => ItemDescriptionSettings,
+            TranslationSurface.ItemCategories => ItemCategorySettings,
             TranslationSurface.Shops => ShopSettings,
             TranslationSurface.CraftingLogs => CraftingLogSettings,
             TranslationSurface.Actions => ActionSettings,
             TranslationSurface.ActionDescriptions => ActionDescriptionSettings,
+            TranslationSurface.ActionExtraSystems => ActionExtraSystemSettings,
             TranslationSurface.StatusNames => StatusNameSettings,
             TranslationSurface.StatusDescriptions => StatusDescriptionSettings,
             TranslationSurface.Map => MapSettings,
+            TranslationSurface.MapExtras => MapExtraSettings,
             TranslationSurface.Voyages => VoyageSettings,
             TranslationSurface.Menus => MenuSettings,
+            TranslationSurface.OtherMenus => OtherMenuSettings,
             TranslationSurface.Guides => GuideSettings,
             TranslationSurface.Duties => DutySettings,
             TranslationSurface.DutyDescriptions => DutyDescriptionSettings,
+            TranslationSurface.DutyExtraDetails => DutyExtraDetailSettings,
             TranslationSurface.Achievements => AchievementSettings,
             TranslationSurface.ChatLog => ChatLogSettings,
+            TranslationSurface.CombatAndLinkedChatLog => CombatAndLinkedChatLogSettings,
             TranslationSurface.Social => SocialSettings,
             TranslationSurface.Housing => HousingSettings,
             TranslationSurface.Portraits => PortraitSettings,
@@ -294,7 +326,9 @@ public sealed class Configuration : IPluginConfiguration
         NativeUiEnabled = true;
 
         foreach (var descriptor in SurfaceRegistry.All)
-            SurfaceSettingsFor(descriptor.Surface).Mode = DisplayMode.NativePage;
+            SurfaceSettingsFor(descriptor.Surface).Mode = descriptor.SupportsPage
+                ? DisplayMode.NativePage
+                : DisplayMode.Off;
 
         StoryPages = StoryPagePolicy.All;
         PageSensitiveSheets = true;

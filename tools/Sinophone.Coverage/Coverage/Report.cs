@@ -591,6 +591,317 @@ internal static class Report
         return failures == 0 ? 0 : 1;
     }
 
+    /// <summary>
+    /// Writes the unified two-mode (Full Native + Compatible Native) coverage report covering all
+    /// surfaces in <see cref="Sinophone.Display.SurfaceRegistry.All"/> order.
+    /// </summary>
+    public static void WriteTwoMode(
+        string outputDirectory,
+        string variant,
+        string gameVersion,
+        string language,
+        string mode,
+        StaticAuditReport staticAudit,
+        NativePageEvaluationResult? nativePage,
+        Dictionary<Sinophone.Display.TranslationSurface, Tally>? inGameText,
+        Dictionary<string, Tally>? legacyStoreResults,
+        IReadOnlyList<Runner.RuntimeOutcome>? runtimeOutcomes)
+    {
+        Directory.CreateDirectory(outputDirectory);
+
+        var markdown = new StringBuilder();
+        markdown.AppendLine("# Two-Mode Component Translation Coverage");
+        markdown.AppendLine();
+        markdown.AppendLine(
+            $"Variant **{variant}**, client language **{language}**, mode **{mode}**, " +
+            $"artifact game version **{gameVersion}**, generated {DateTime.Now:yyyy-MM-dd HH:mm}.");
+        markdown.AppendLine();
+        markdown.AppendLine(
+            "| Surface | Category | Modes | NativePage Sheets | NativePage Cells | NativePage % | InGameText Cases | InGameText % | InGame Id % | Schema Warnings |");
+        markdown.AppendLine("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+
+        foreach (var surfaceAudit in staticAudit.Surfaces)
+        {
+            var surface = surfaceAudit.Surface;
+            var modes = BuildModesLabel(surfaceAudit);
+
+            var pageTally = nativePage?.BySurface.GetValueOrDefault(surface);
+            var pageSheets = pageTally is null
+                ? "-"
+                : $"{pageTally.StaticSheets + pageTally.DynamicSheets:N0}";
+            var pageCells = pageTally is null ? "-" : $"{pageTally.TotalCells:N0}";
+            var pagePct = pageTally is null ? "-" : Percent(pageTally.TranslatedCells, pageTally.TotalCells);
+            var warnings = pageTally is null ? "-" : $"{pageTally.Warnings.Count:N0}";
+
+            var inGameTally = inGameText?.GetValueOrDefault(surface);
+            var inGameCases = inGameTally is null ? "-" : $"{inGameTally.Total:N0}";
+            var inGamePct = inGameTally is null ? "-" : Percent(inGameTally.Resolved, inGameTally.Translatable);
+            var inGameIdPct = inGameTally is null ? "-" : Percent(inGameTally.ResolvedById, inGameTally.Translatable);
+
+            markdown.AppendLine(
+                $"| `{surface}` | {surfaceAudit.Category} | {modes} | {pageSheets} | {pageCells} | {pagePct} | " +
+                $"{inGameCases} | {inGamePct} | {inGameIdPct} | {warnings} |");
+        }
+
+        if (nativePage is not null && nativePage.AllWarnings.Count > 0)
+        {
+            markdown.AppendLine();
+            markdown.AppendLine("## Schema and slot warnings");
+            markdown.AppendLine();
+            markdown.AppendLine("| Component | Sheet | Kind | Detail |");
+            markdown.AppendLine("| --- | --- | --- | --- |");
+            foreach (var warning in nativePage.AllWarnings)
+                markdown.AppendLine($"| {warning.Component} | `{warning.Sheet}` | `{warning.Kind}` | {OneLine(warning.Detail)} |");
+        }
+
+        if (legacyStoreResults is not null && legacyStoreResults.Count > 0 && runtimeOutcomes is not null)
+        {
+            var legacyComponents = legacyStoreResults.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToList();
+            markdown.AppendLine();
+            WriteDataGaps(markdown, legacyComponents, legacyStoreResults);
+            WriteRuntime(markdown, runtimeOutcomes);
+        }
+
+        File.WriteAllText(Path.Combine(outputDirectory, "coverage.md"), markdown.ToString());
+
+        var json = JsonSerializer.Serialize(
+            new
+            {
+                FormatVersion = 2,
+                Variant = variant,
+                Language = language,
+                Mode = mode,
+                GameVersion = gameVersion,
+                GeneratedAt = DateTimeOffset.Now,
+                StaticAudit = new
+                {
+                    TotalSurfaces = staticAudit.Surfaces.Count,
+                    staticAudit.TotalPageComponents,
+                    staticAudit.TotalInGameTextSurfaces,
+                    staticAudit.TotalOverlaySurfaces,
+                    staticAudit.TotalSupersededSurfaces,
+                    staticAudit.TotalStaticSheetRules,
+                    ErrorCount = staticAudit.Errors.Count,
+                    WarningCount = staticAudit.Warnings.Count,
+                },
+                SchemaWarnings = nativePage?.AllWarnings ?? [],
+                Surfaces = staticAudit.Surfaces.ToDictionary(
+                    static s => s.Surface.ToString(),
+                    s =>
+                    {
+                        var page = nativePage?.BySurface.GetValueOrDefault(s.Surface);
+                        var inGame = inGameText?.GetValueOrDefault(s.Surface);
+                        return new
+                        {
+                            Category = s.Category.ToString(),
+                            Group = s.Group.ToString(),
+                            s.SupportsPage,
+                            s.SupportsInGameText,
+                            s.SupportsOverlay,
+                            SupersededBy = s.SupersededByPageSurface?.ToString(),
+                            NativePage = page is null ? null : new
+                            {
+                                page.StaticSheets,
+                                page.DynamicSheets,
+                                page.ScriptSheets,
+                                page.MissingSheets,
+                                page.TotalRows,
+                                page.TotalCells,
+                                page.TranslatedCells,
+                                page.FallbackFilledCells,
+                                page.NoChineseCells,
+                                page.BilingualCells,
+                                WarningCount = page.Warnings.Count,
+                            },
+                            InGameText = inGame is null ? null : new
+                            {
+                                inGame.Total,
+                                inGame.NoChinese,
+                                inGame.Skipped,
+                                inGame.Translatable,
+                                inGame.Resolved,
+                                inGame.ResolvedById,
+                                inGame.Unresolved,
+                                inGame.Exact,
+                                inGame.ExactTotal,
+                                inGame.ExactById,
+                                inGame.ExactByIdTotal,
+                            },
+                        };
+                    }),
+                Components = legacyStoreResults?.ToDictionary(
+                    static entry => entry.Key,
+                    static entry => new
+                    {
+                        entry.Value.Total,
+                        entry.Value.NoChinese,
+                        entry.Value.Skipped,
+                        entry.Value.Translatable,
+                        entry.Value.Resolved,
+                        entry.Value.ResolvedById,
+                        entry.Value.Exact,
+                        entry.Value.ExactTotal,
+                        entry.Value.ExactById,
+                        entry.Value.ExactByIdTotal,
+                    }),
+            },
+            new JsonSerializerOptions { WriteIndented = true });
+
+        File.WriteAllText(Path.Combine(outputDirectory, "coverage.json"), json);
+    }
+
+    /// <summary>Writes a FormatVersion 2 two-mode baseline covering static audit + both modes.</summary>
+    public static void WriteBaselineV2(
+        string path,
+        string variant,
+        StaticAuditReport staticAudit,
+        NativePageEvaluationResult? nativePage,
+        Dictionary<Sinophone.Display.TranslationSurface, Tally>? inGameText,
+        Dictionary<string, Tally>? legacyStoreResults)
+    {
+        var json = JsonSerializer.Serialize(
+            new
+            {
+                FormatVersion = 2,
+                Variant = variant,
+                GeneratedAt = DateTimeOffset.Now,
+                StaticAudit = new
+                {
+                    TotalSurfaces = staticAudit.Surfaces.Count,
+                    staticAudit.TotalPageComponents,
+                    staticAudit.TotalInGameTextSurfaces,
+                    staticAudit.TotalOverlaySurfaces,
+                    staticAudit.TotalSupersededSurfaces,
+                    staticAudit.TotalStaticSheetRules,
+                    ErrorCount = staticAudit.Errors.Count,
+                },
+                NativePage = nativePage?.BySurface.ToDictionary(
+                    static kv => kv.Key.ToString(),
+                    static kv => new
+                    {
+                        kv.Value.TotalCells,
+                        kv.Value.TranslatedCells,
+                        kv.Value.NoChineseCells,
+                    }),
+                InGameText = inGameText?.ToDictionary(
+                    static kv => kv.Key.ToString(),
+                    static kv => new
+                    {
+                        kv.Value.Total,
+                        kv.Value.Translatable,
+                        kv.Value.Resolved,
+                        kv.Value.ResolvedById,
+                        kv.Value.Exact,
+                        kv.Value.ExactById,
+                    }),
+                Components = legacyStoreResults?.ToDictionary(
+                    static entry => entry.Key,
+                    static entry => new
+                    {
+                        entry.Value.Total,
+                        entry.Value.NoChinese,
+                        entry.Value.Skipped,
+                        entry.Value.Translatable,
+                        entry.Value.Resolved,
+                        entry.Value.ResolvedById,
+                        entry.Value.Exact,
+                        entry.Value.ExactTotal,
+                        entry.Value.ExactById,
+                        entry.Value.ExactByIdTotal,
+                    }),
+            },
+            new JsonSerializerOptions { WriteIndented = true });
+
+        File.WriteAllText(path, json);
+    }
+
+    /// <summary>
+    /// Compares a two-mode run against a v1 or v2 baseline. Fails on static audit errors,
+    /// NativePage cell regressions, InGameText regressions, or legacy component regressions.
+    /// </summary>
+    public static int GateV2(
+        string baselinePath,
+        StaticAuditReport staticAudit,
+        NativePageEvaluationResult? nativePage,
+        Dictionary<Sinophone.Display.TranslationSurface, Tally>? inGameText,
+        Dictionary<string, Tally>? legacyStoreResults)
+    {
+        using var baseline = JsonDocument.Parse(File.ReadAllText(baselinePath));
+        var root = baseline.RootElement;
+        var failures = 0;
+
+        if (staticAudit.Errors.Count > 0)
+        {
+            Console.Error.WriteLine($"GATE static-audit: {staticAudit.Errors.Count} static invariant error(s).");
+            failures += staticAudit.Errors.Count;
+        }
+
+        if (root.TryGetProperty("NativePage", out var nativePageElem)
+            && nativePageElem.ValueKind == JsonValueKind.Object
+            && nativePage is not null)
+        {
+            foreach (var entry in nativePageElem.EnumerateObject())
+            {
+                if (!Enum.TryParse<Sinophone.Display.TranslationSurface>(entry.Name, out var surface)
+                    || !nativePage.BySurface.TryGetValue(surface, out var tally))
+                {
+                    Console.Error.WriteLine($"GATE NativePage.{entry.Name}: missing from run.");
+                    failures++;
+                    continue;
+                }
+
+                var before = entry.Value.GetProperty("TranslatedCells").GetInt32();
+                if (tally.TranslatedCells < before)
+                {
+                    Console.Error.WriteLine($"GATE NativePage.{entry.Name}: translated cells {tally.TranslatedCells:N0}, baseline {before:N0}.");
+                    failures++;
+                }
+            }
+        }
+
+        if (root.TryGetProperty("InGameText", out var inGameElem)
+            && inGameElem.ValueKind == JsonValueKind.Object
+            && inGameText is not null)
+        {
+            foreach (var entry in inGameElem.EnumerateObject())
+            {
+                if (!Enum.TryParse<Sinophone.Display.TranslationSurface>(entry.Name, out var surface)
+                    || !inGameText.TryGetValue(surface, out var tally))
+                {
+                    Console.Error.WriteLine($"GATE InGameText.{entry.Name}: missing from run.");
+                    failures++;
+                    continue;
+                }
+
+                var before = entry.Value.GetProperty("Resolved").GetInt32();
+                if (tally.Resolved < before)
+                {
+                    Console.Error.WriteLine($"GATE InGameText.{entry.Name}: resolved {tally.Resolved:N0}, baseline {before:N0}.");
+                    failures++;
+                }
+            }
+        }
+
+        if (root.TryGetProperty("Components", out var componentsElem)
+            && componentsElem.ValueKind == JsonValueKind.Object
+            && legacyStoreResults is not null)
+        {
+            if (Gate(baselinePath, legacyStoreResults) != 0)
+                failures++;
+        }
+
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static string BuildModesLabel(StaticSurfaceAudit audit)
+    {
+        var parts = new List<string>(3);
+        if (audit.SupportsPage) parts.Add("P");
+        if (audit.SupportsInGameText) parts.Add("T");
+        if (audit.SupportsOverlay) parts.Add("O");
+        return parts.Count == 0 ? "Off" : string.Join('/', parts);
+    }
+
     private static string OneLine(string text)
         => text.Replace("\r", " ").Replace("\n", " ").Trim();
 }

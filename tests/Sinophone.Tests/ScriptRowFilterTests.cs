@@ -1391,19 +1391,19 @@ public class ScriptRowFilterTests : IDisposable
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "transport/Aetheryte"));
         Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection), "transport/Aetheryte"));
 
-        // custom/ (Talk + Selection + Menus) and shop/ (Selection + Menus)
+        // custom/ (Talk + Selection + OtherMenus) and shop/ (Selection + Shops)
         Assert.Equal(ScriptRowFilter.Dialogue, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "custom/000/Cmn_00001"));
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "custom/000/Cmn_00001"));
-        Assert.Equal(ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "custom/000/Cmn_00001"));
+        Assert.Equal(ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.OtherMenus), "custom/000/Cmn_00001"));
         Assert.Equal(
             ScriptRowFilter.Dialogue | ScriptRowFilter.Ui,
-            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Menus), "custom/000/Cmn_00001"));
+            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.OtherMenus), "custom/000/Cmn_00001"));
         Assert.Equal(
             ScriptRowFilter.All,
-            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection, TranslationSurface.Menus), "custom/000/Cmn_00001"));
+            NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk, TranslationSurface.Selection, TranslationSurface.OtherMenus), "custom/000/Cmn_00001"));
 
         Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Talk), "shop/000/Shop_00001"));
-        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Menus), "shop/000/Shop_00001"));
+        Assert.Equal(ScriptRowFilter.None, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.OtherMenus), "shop/000/Shop_00001"));
         Assert.Equal(ScriptRowFilter.Selection, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection), "shop/000/Shop_00001"));
         Assert.Equal(ScriptRowFilter.Ui, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Shops), "shop/000/Shop_00001"));
         Assert.Equal(ScriptRowFilter.All, NativeUiPolicy.ScriptRowFilterFor(Only(TranslationSurface.Selection, TranslationSurface.Shops), "shop/000/Shop_00001"));

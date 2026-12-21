@@ -10,6 +10,7 @@ using Lumina.Text.Payloads;
 using Sinophone.Data;
 using Sinophone.Display;
 using Sinophone.Handlers;
+using Sinophone.NativeUi;
 
 namespace Sinophone.Tests;
 
@@ -72,11 +73,14 @@ public class NamePlateNameWriterTests
             ("EObjName", 2001u),
             NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.EventObj, baseId: 2001)));
         Assert.Equal(
-            ("EObjName", 2002u),
+            ("Treasure", 2002u),
             NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Treasure, baseId: 2002)));
         Assert.Equal(
             ("EObjName", 2003u),
             NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Aetheryte, baseId: 2003)));
+        Assert.Equal(
+            ("GatheringPointName", 0u),
+            NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.GatheringPoint, baseId: 40)));
         Assert.Equal(
             (null, 0u),
             NamePlateNameWriter.IdentifyNameSource(CreateGameObject(ObjectKind.Aetheryte, baseId: 0)));
@@ -104,6 +108,7 @@ public class NamePlateNameWriterTests
         Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.EventObj, 2001)));
         Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Treasure, 2002)));
         Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Aetheryte, 2003)));
+        Assert.Equal(TranslationSurface.Interactables, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.GatheringPoint, 40)));
 
         Assert.Equal(TranslationSurface.MinionsAndPets, NamePlateNameWriter.SurfaceFor(CreateGameObject(ObjectKind.Companion, 305)));
         Assert.Equal(
@@ -127,6 +132,7 @@ public class NamePlateNameWriterTests
         Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.EventObject, CreateGameObject(ObjectKind.EventObj, 2001)));
         Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Treasure, CreateGameObject(ObjectKind.Treasure, 2002)));
         Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.EventObject, CreateGameObject(ObjectKind.Aetheryte, 2003)));
+        Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.GatheringPoint, CreateGameObject(ObjectKind.GatheringPoint, 40)));
         Assert.True(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.EventNpcCompanion, CreateGameObject(ObjectKind.Companion, 305)));
 
         // Player-named Chocobo Buddy, BattleNpcSubKind.Player, and RaceChocobo are ALWAYS skipped.
@@ -140,14 +146,13 @@ public class NamePlateNameWriterTests
         Assert.Equal((null, 0u), NamePlateNameWriter.IdentifyNameSource(bnpcPlayer));
         Assert.Equal((null, 0u), NamePlateNameWriter.IdentifyNameSource(raceChocobo));
 
-        // Player characters, Retainers, unlinked plates (GameObject == null), GatheringPoints,
+        // Player characters, Retainers, unlinked plates (GameObject == null),
         // and HousingEventObjects never leak into Nameplates.
         Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.PlayerCharacter, null));
         Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.PlayerCharacter, combatant));
         Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Retainer, CreateGameObject(ObjectKind.Retainer, 10)));
         Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Other, CreateGameObject(ObjectKind.Retainer, 10)));
         Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Other, CreateGameObject(ObjectKind.Pc, 55)));
-        Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.GatheringPoint, CreateGameObject(ObjectKind.GatheringPoint, 40)));
         Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Other, CreateGameObject(ObjectKind.HousingEventObject, 50)));
         Assert.False(NamePlateNameWriter.IsSupportedNamePlate(NamePlateKind.Other, null));
     }
@@ -194,6 +199,88 @@ public class NamePlateNameWriterTests
         // Valid (sheet, rowId) that misses falls back to text lookup.
         Assert.Equal("雜貨商人", NamePlateNameWriter.ResolveName(store, "ENpcResident", 999, "Generic Merchant"));
         Assert.Null(NamePlateNameWriter.ResolveName(store, "BNpcName", 999, "Unknown"));
+    }
+
+    [Fact]
+    public void ResolveNameAndTitle_SupportTreasureWithEObjFallbackGatheringPointAndEnpcTitle()
+    {
+        var treasure = new FakeSheetDescriptor("Treasure", "Unknown0", true,
+            new Dictionary<uint, string[]> { [501] = ["Treasure Coffer"] });
+        var eobj = new FakeSheetDescriptor("EObjName", "Singular", true,
+            new Dictionary<uint, string[]> { [502] = ["Bronze Coffer"] });
+        var enpcSingular = new FakeSheetDescriptor("ENpcResident", "Singular", true,
+            new Dictionary<uint, string[]> { [1001] = ["Rowena"] });
+        var enpcTitle = new FakeSheetDescriptor("ENpcResident", "Title", true,
+            new Dictionary<uint, string[]> { [1001] = ["Splendors Vendor"] });
+
+        var json = JsonSerializer.Serialize(new
+        {
+            FormatVersion = 1,
+            Language = "TC",
+            GeneratedAt = "test",
+            GameVersion = "test",
+            Sheets = new Dictionary<string, Dictionary<string, Dictionary<string, string[]>>>
+            {
+                ["Treasure"] = new() { ["501"] = new() { ["Unknown0"] = ["神秘寶箱"] } },
+                ["EObjName"] = new() { ["502"] = new() { ["Singular"] = ["青銅寶箱"] } },
+                ["ENpcResident"] = new()
+                {
+                    ["1001"] = new()
+                    {
+                        ["Singular"] = ["羅薇娜"],
+                        ["Title"] = ["工票交易員"],
+                    },
+                },
+            },
+        });
+
+        using var stream = new MemoryStream();
+        using (var gzip = new GZipStream(stream, CompressionMode.Compress, leaveOpen: true))
+        using (var writer = new StreamWriter(gzip, new UTF8Encoding(false)))
+            writer.Write(json);
+        stream.Position = 0;
+
+        var store = TranslationStore.Load(
+            [treasure, eobj, enpcSingular, enpcTitle],
+            ChineseVariant.Traditional,
+            false,
+            _ => stream,
+            new FakePluginLog());
+        Assert.NotNull(store);
+
+        var rawMap = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["GatheringPointName"] = new()
+            {
+                [10] = [Encoding.UTF8.GetBytes("礦脈"), Encoding.UTF8.GetBytes("礦脈群")],
+            },
+        };
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            rawMap,
+            englishGatheringPoints: [(10u, "Mineral Deposit", "Mineral Deposits")]);
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawMap, MapLookup: mapLookup));
+
+        // 1. Treasure prefers ("Treasure", BaseId) and falls back cleanly to ("EObjName", BaseId) and TryGetName.
+        Assert.Equal("神秘寶箱", NamePlateNameWriter.ResolveName(store, surfaceLookup, "Treasure", 501, "Wrong English"));
+        Assert.Equal("青銅寶箱", NamePlateNameWriter.ResolveName(store, surfaceLookup, "Treasure", 502, "Wrong English"));
+        Assert.Equal("神秘寶箱", NamePlateNameWriter.ResolveName(store, surfaceLookup, "Treasure", 999, "Treasure Coffer"));
+
+        // 2. GatheringPointName resolves via MapLookup.TryResolveGatheringPointByEnglish even without store.
+        Assert.Equal("礦脈", NamePlateNameWriter.ResolveName(null, surfaceLookup, "GatheringPointName", 0, "Mineral Deposit"));
+        Assert.Equal("礦脈群", NamePlateNameWriter.ResolveName(store, surfaceLookup, "GatheringPointName", 0, "Mineral Deposits"));
+        Assert.Equal("礦脈 (Mineral Deposit)", NamePlateNameWriter.FormatNamePlateText("礦脈", "Mineral Deposit", showEnglish: true));
+
+        // 3. ENpcResident.Title resolves cleanly and formats with ShowEnglish.
+        var npc = CreateGameObject(ObjectKind.EventNpc, 1001);
+        var cnTitle = NamePlateNameWriter.ResolveTitle(store, npc, "Splendors Vendor");
+        Assert.Equal("工票交易員", cnTitle);
+        Assert.Equal("工票交易員 (Splendors Vendor)", NamePlateNameWriter.FormatNamePlateText(cnTitle!, "Splendors Vendor", showEnglish: true));
     }
 
     private static IGameObject CreateGameObject(ObjectKind kind, uint baseId)
