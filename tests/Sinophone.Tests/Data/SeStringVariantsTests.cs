@@ -166,4 +166,31 @@ public class SeStringVariantsTests
             new[] { "Hydaelyn awaits." },
             SeStringVariants.Extract(new ReadOnlySeString(rubyBytes.ToArray())));
     }
+
+    [Fact]
+    public void Extract_MapsPlayerGlobalStringAndSplitMacrosToPlaceholder_AndDropsLocalStrings()
+    {
+        var firstName = new ReadOnlySeString(
+            NativeTestData.MacroBytes("Oh, <split(<string(gstr1)>, ,1)>! Welcome."));
+        Assert.Equal(new[] { "Oh, Player! Welcome." }, SeStringVariants.Extract(firstName));
+
+        var lastName = new ReadOnlySeString(
+            NativeTestData.MacroBytes("Greetings, <split(<string(gstr1)>, ,2)>!"));
+        Assert.Equal(new[] { "Greetings, Player!" }, SeStringVariants.Extract(lastName));
+
+        var fullName = new ReadOnlySeString(
+            NativeTestData.MacroBytes("Thank you, <string(gstr1)>."));
+        Assert.Equal(new[] { "Thank you, Player." }, SeStringVariants.Extract(fullName));
+
+        var insideConditional = new ReadOnlySeString(
+            NativeTestData.MacroBytes("<if(gnum4,Mistress,Master)> <split(<string(gstr1)>, ,2)>!"));
+        Assert.Equal(
+            new[] { "Mistress Player!", "Master Player!" },
+            SeStringVariants.Extract(insideConditional));
+
+        // Local string parameters (retainers, items) are not the player name.
+        var localString = new ReadOnlySeString(
+            NativeTestData.MacroBytes("Hire <string(lstr1)>?"));
+        Assert.Equal(new[] { "Hire ?" }, SeStringVariants.Extract(localString));
+    }
 }

@@ -1006,6 +1006,18 @@ public class TranslationStoreTests
     }
 
     [Fact]
+    public void TryGetDialogue_MatchesLine_WhenPlayerLastNameReplacesPlaceholder()
+    {
+        var store = BuildStore(
+            [],
+            BuildArtifact("TC", Scripts(("Master Player! You honor us with your presence!", "大人！歡迎光臨。"))),
+            playerName: () => "Nedyar Sol");
+
+        Assert.True(store.TryGetDialogue("Master Sol! You honor us with your presence!", out var chinese));
+        Assert.Equal("大人！歡迎光臨。", chinese);
+    }
+
+    [Fact]
     public void TryGetDialogue_DoesNotMatchPlayerName_WhenNoPlayerNameIsSupplied()
     {
         var store = BuildStore([], BuildArtifact("TC", Scripts(("Hello, Player Player.", "你好。"))));

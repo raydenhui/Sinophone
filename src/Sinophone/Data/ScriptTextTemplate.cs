@@ -62,16 +62,38 @@ public static partial class ScriptTextTemplate
 
             switch (payload.MacroCode)
             {
-                // The whole conditional can change between players and must be
-                // allowed to become arbitrary text.
+                // Dynamic conditionals, player names, runtime values, and sheet lookups can change
+                // between players or calls and must be allowed to become arbitrary text.
                 case MacroCode.If:
                 case MacroCode.Switch:
+                case MacroCode.SwitchPlatform:
                 case MacroCode.PcName:
                 case MacroCode.IfPcName:
                 case MacroCode.IfPcGender:
                 case MacroCode.IfSelf:
                 case MacroCode.Sheet:
                 case MacroCode.SheetSub:
+                case MacroCode.Split:
+                case MacroCode.String:
+                case MacroCode.Head:
+                case MacroCode.HeadAll:
+                case MacroCode.Caps:
+                case MacroCode.Lower:
+                case MacroCode.LowerHead:
+                case MacroCode.Num:
+                case MacroCode.Hex:
+                case MacroCode.Kilo:
+                case MacroCode.Byte:
+                case MacroCode.Sec:
+                case MacroCode.Time:
+                case MacroCode.Float:
+                case MacroCode.Digit:
+                case MacroCode.Ordinal:
+                case MacroCode.EnNoun:
+                case MacroCode.JaNoun:
+                case MacroCode.DeNoun:
+                case MacroCode.FrNoun:
+                case MacroCode.ChNoun:
                     builder.Append(Wildcard);
                     break;
 

@@ -103,6 +103,20 @@ public static class SeStringTextConverter
                     builder.Append("<Highlight>").Append(FormatExpr(strExpr)).Append("</Highlight>");
                 return;
 
+            case MacroCode.Split:
+                if (payload.TryGetExpression(out var splitSource, out _, out _))
+                {
+                    var formatted = FormatExpr(splitSource);
+                    if (formatted.Length > 0)
+                    {
+                        if (formatted.Contains("<Highlight>", StringComparison.Ordinal))
+                            builder.Append(formatted);
+                        else
+                            builder.Append("<Highlight>").Append(formatted).Append("</Highlight>");
+                    }
+                }
+                return;
+
             case MacroCode.If:
                 AppendIf(builder, payload);
                 return;

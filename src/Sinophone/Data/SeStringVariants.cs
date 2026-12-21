@@ -1,4 +1,5 @@
 using System.Text;
+using Lumina.Text.Expressions;
 using Lumina.Text.Payloads;
 
 namespace Sinophone.Data;
@@ -96,7 +97,7 @@ public static class SeStringVariants
                 }
             }
 
-            AppendText(variants, MacroText(payload.MacroCode));
+            AppendText(variants, MacroText(payload));
         }
 
         return variants;
@@ -150,15 +151,52 @@ public static class SeStringVariants
             variants[i] += text;
     }
 
-    private static string MacroText(MacroCode code)
-        => code switch
+    private static string MacroText(ReadOnlySePayloadSpan payload)
+        => payload.MacroCode switch
         {
             MacroCode.NewLine => "\n",
             MacroCode.NonBreakingSpace => "\u00A0",
             MacroCode.Hyphen => "-",
-            // The dumps write the player's name as "Player"; the live sheet has a PcName
-            // macro. Keep the placeholder so the lookup can put the real name back.
+            // The dumps write the player's name as "Player"; the live sheet can use PcName,
+            // <string(gstr1)>, or <split(<string(gstr1)>, ...)>. Keep the placeholder so the
+            // lookup can put the real name back.
             MacroCode.PcName => MacroNormalizer.SinglePlayerNamePlaceholder,
+            MacroCode.String or MacroCode.Split => IsPlayerNameMacro(payload)
+                ? MacroNormalizer.SinglePlayerNamePlaceholder
+                : string.Empty,
             _ => string.Empty,
         };
+
+    private static bool IsPlayerNameMacro(ReadOnlySePayloadSpan payload)
+        => payload.MacroCode switch
+        {
+            MacroCode.PcName => true,
+            MacroCode.String => payload.TryGetExpression(out var expr) && IsGlobalString1(expr),
+            MacroCode.Split => payload.TryGetExpression(out var sourceExpr, out _, out _)
+                               && IsPlayerNameExpression(sourceExpr),
+            _ => false,
+        };
+
+    private static bool IsPlayerNameExpression(ReadOnlySeExpressionSpan expr)
+    {
+        if (IsGlobalString1(expr))
+            return true;
+
+        if (!expr.TryGetString(out var innerSpan))
+            return false;
+
+        foreach (var inner in innerSpan)
+        {
+            if (inner.Type == ReadOnlySePayloadType.Macro && IsPlayerNameMacro(inner))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsGlobalString1(ReadOnlySeExpressionSpan expr)
+        => expr.TryGetParameterExpression(out var paramType, out var operand)
+           && paramType == (byte)ExpressionType.GlobalString
+           && operand.TryGetUInt(out var index)
+           && index == MacroNormalizer.PlayerNameParameter;
 }
