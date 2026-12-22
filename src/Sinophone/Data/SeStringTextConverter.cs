@@ -100,15 +100,36 @@ public static class SeStringTextConverter
             case MacroCode.Lower:
             case MacroCode.LowerHead:
                 if (payload.TryGetExpression(out var strExpr))
-                    builder.Append("<Highlight>").Append(FormatExpr(strExpr)).Append("</Highlight>");
+                {
+                    var formattedStr = FormatExpr(strExpr);
+                    if (formattedStr.Length > 0)
+                    {
+                        if (formattedStr.Contains("<Highlight>", StringComparison.Ordinal))
+                            builder.Append(formattedStr);
+                        else
+                            builder.Append("<Highlight>").Append(formattedStr).Append("</Highlight>");
+                    }
+                }
                 return;
 
             case MacroCode.Split:
-                if (payload.TryGetExpression(out var splitSource, out _, out _))
+                if (payload.TryGetExpression(out var splitSource, out var splitDelimiter, out var splitIndex))
                 {
                     var formatted = FormatExpr(splitSource);
                     if (formatted.Length > 0)
                     {
+                        if ((string.Equals(formatted, "ObjectParameter(1)", StringComparison.Ordinal)
+                             || string.Equals(formatted, "<Highlight>ObjectParameter(1)</Highlight>", StringComparison.Ordinal))
+                            && string.Equals(FormatExpr(splitDelimiter), " ", StringComparison.Ordinal)
+                            && splitIndex.TryGetUInt(out var partIndex)
+                            && partIndex is 1 or 2)
+                        {
+                            builder.Append("<Highlight>ObjectParameter(1,")
+                                .Append(partIndex.ToString(CultureInfo.InvariantCulture))
+                                .Append(")</Highlight>");
+                            return;
+                        }
+
                         if (formatted.Contains("<Highlight>", StringComparison.Ordinal))
                             builder.Append(formatted);
                         else
@@ -167,6 +188,13 @@ public static class SeStringTextConverter
             case MacroCode.Byte:
                 if (payload.TryGetExpression(out var numExpr))
                     builder.Append("<Value>").Append(FormatExpr(numExpr)).Append("</Value>");
+                return;
+
+            case MacroCode.Fixed:
+                if (payload.TryGetExpression(out var fixedVal, out _))
+                    builder.Append("<Value>").Append(FormatExpr(fixedVal)).Append("</Value>");
+                else if (payload.TryGetExpression(out var singleFixedVal))
+                    builder.Append("<Value>").Append(FormatExpr(singleFixedVal)).Append("</Value>");
                 return;
 
             case MacroCode.Sec:

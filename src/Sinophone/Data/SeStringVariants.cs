@@ -158,10 +158,16 @@ public static class SeStringVariants
             MacroCode.NonBreakingSpace => "\u00A0",
             MacroCode.Hyphen => "-",
             // The dumps write the player's name as "Player"; the live sheet can use PcName,
-            // <string(gstr1)>, or <split(<string(gstr1)>, ...)>. Keep the placeholder so the
-            // lookup can put the real name back.
+            // <string(gstr1)>, <split(<string(gstr1)>, ...)>, or a case wrapper around them.
+            // Keep the placeholder so the lookup can put the real name back.
             MacroCode.PcName => MacroNormalizer.SinglePlayerNamePlaceholder,
-            MacroCode.String or MacroCode.Split => IsPlayerNameMacro(payload)
+            MacroCode.String
+            or MacroCode.Split
+            or MacroCode.Head
+            or MacroCode.HeadAll
+            or MacroCode.Caps
+            or MacroCode.Lower
+            or MacroCode.LowerHead => IsPlayerNameMacro(payload)
                 ? MacroNormalizer.SinglePlayerNamePlaceholder
                 : string.Empty,
             _ => string.Empty,
@@ -174,6 +180,12 @@ public static class SeStringVariants
             MacroCode.String => payload.TryGetExpression(out var expr) && IsGlobalString1(expr),
             MacroCode.Split => payload.TryGetExpression(out var sourceExpr, out _, out _)
                                && IsPlayerNameExpression(sourceExpr),
+            MacroCode.Head
+            or MacroCode.HeadAll
+            or MacroCode.Caps
+            or MacroCode.Lower
+            or MacroCode.LowerHead => payload.TryGetExpression(out var innerExpr)
+                                      && IsPlayerNameExpression(innerExpr),
             _ => false,
         };
 

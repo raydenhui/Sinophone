@@ -188,6 +188,14 @@ public class SeStringVariantsTests
             new[] { "Mistress Player!", "Master Player!" },
             SeStringVariants.Extract(insideConditional));
 
+        var capsSplit = new ReadOnlySeString(
+            NativeTestData.MacroBytes("HEY, <caps(<split(<string(gstr1)>, ,1)>)>!"));
+        Assert.Equal(new[] { "HEY, Player!" }, SeStringVariants.Extract(capsSplit));
+
+        var headPcName = new ReadOnlySeString(
+            NativeTestData.MacroBytes("Hail, <head(<pcname>)>."));
+        Assert.Equal(new[] { "Hail, Player." }, SeStringVariants.Extract(headPcName));
+
         // Local string parameters (retainers, items) are not the player name.
         var localString = new ReadOnlySeString(
             NativeTestData.MacroBytes("Hire <string(lstr1)>?"));

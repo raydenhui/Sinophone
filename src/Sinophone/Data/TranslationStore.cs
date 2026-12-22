@@ -23,7 +23,7 @@ public sealed partial class TranslationStore
     /// threw the cache away after every plugin update and every dev reload, and a full reindex
     /// costs about 20 seconds.
     /// </remarks>
-    public const int IndexFormatVersion = 22;
+    public const int IndexFormatVersion = 23;
 
     /// <summary>
     /// Name sheets indexed specifically for selection options and Addon <c>&lt;Sheet(...)&gt;</c>
@@ -273,92 +273,102 @@ public sealed partial class TranslationStore
     }
 
     /// <summary>
-    /// The key with the player's name put back as the dump placeholder, or empty when no name is
-    /// known or the key does not hold it.
+    /// Candidate keys with the player's name replaced by the single <c>Player</c> placeholder used
+    /// by <see cref="SeStringVariants"/>, or empty when no name is known or the key does not hold
+    /// it. Keeps individual full/first/last replacements separate from the combined form so a short
+    /// family name never corrupts unrelated words when only the full name appeared in the line.
     /// </summary>
-    private string PlayerNamePlaceholderKey(string key)
+    private IReadOnlyList<string> PlayerNamePlaceholderKeys(string key)
     {
         var fullName = _playerName?.Invoke()?.Trim();
-        if (string.IsNullOrEmpty(fullName))
-            return string.Empty;
-
-        var withFullName = RestorePlaceholder(key, fullName);
-        if (withFullName.Length > 0)
-            return withFullName;
-
-        var separator = fullName.IndexOf(' ');
-        if (separator <= 0)
-            return string.Empty;
-
-        var firstName = fullName[..separator].TrimEnd();
-        var withFirstName = RestorePlaceholder(key, firstName);
-        if (withFirstName.Length > 0)
-            return withFirstName;
-
-        var lastSeparator = fullName.LastIndexOf(' ');
-        if (lastSeparator <= 0)
-            return string.Empty;
-
-        var lastName = fullName[(lastSeparator + 1)..].TrimStart();
-        if (lastName.Length == 0
-            || string.Equals(lastName, firstName, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(lastName, fullName, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrEmpty(fullName)
+            || !MacroNormalizer.TrySplitPlayerName(fullName, out var firstName, out var lastName))
         {
-            return string.Empty;
+            return [];
         }
 
-        return RestorePlaceholder(key, lastName);
+        List<string>? forms = null;
 
-        static string RestorePlaceholder(string source, string name)
+        void AddSingle(string name)
         {
-            if (!source.Contains(name, StringComparison.OrdinalIgnoreCase))
-                return string.Empty;
+            var replaced = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(key, name);
+            if (ReferenceEquals(replaced, key))
+                return;
 
-            var replaced = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(source, name);
-            return ReferenceEquals(replaced, source) ? string.Empty : replaced;
+            forms ??= new List<string>(4);
+            if (!forms.Contains(replaced))
+                forms.Add(replaced);
         }
+
+        AddSingle(fullName);
+        if (!string.Equals(firstName, fullName, StringComparison.Ordinal))
+            AddSingle(firstName);
+        if (lastName is not null)
+            AddSingle(lastName);
+
+        if (!string.Equals(firstName, fullName, StringComparison.Ordinal))
+        {
+            var combined = RestoreCombinedPlayerName(
+                key,
+                fullName,
+                firstName,
+                lastName,
+                MacroNormalizer.SinglePlayerNamePlaceholder);
+            if (!ReferenceEquals(combined, key))
+            {
+                forms ??= new List<string>(4);
+                if (!forms.Contains(combined))
+                    forms.Add(combined);
+            }
+        }
+
+        return forms is null ? [] : forms;
     }
 
     /// <summary>
-    /// The live line with every player-name placeholder shape a script dump can use. A script
-    /// writes <c>Player Player</c> for the full name, <c>Player</c> for one name, and can use
-    /// both in one line. The sheet comparison only needs the single form, so it has its own
-    /// helper above.
+    /// The live line with every player-name placeholder shape a script dump or raw EXD sheet can
+    /// use. A line can write <c>Player Player</c> for the full name, <c>Player</c> for one name,
+    /// or mix full and split names in the same sentence.
     /// </summary>
     private List<string> ScriptKeyComparisonForms(string key)
     {
-        var forms = new List<string>(6) { key };
+        var forms = new List<string>(8) { key };
 
         var fullName = _playerName?.Invoke()?.Trim();
-        if (string.IsNullOrEmpty(fullName))
+        if (string.IsNullOrEmpty(fullName)
+            || !MacroNormalizer.TrySplitPlayerName(fullName, out var firstName, out var lastName))
+        {
             return forms;
+        }
 
         AddForms(fullName);
 
-        var separator = fullName.IndexOf(' ');
-        if (separator > 0)
+        if (!string.Equals(firstName, fullName, StringComparison.Ordinal))
         {
-            var firstName = fullName[..separator].TrimEnd();
             AddForms(firstName);
-
-            var lastSeparator = fullName.LastIndexOf(' ');
-            var lastName = lastSeparator > 0 ? fullName[(lastSeparator + 1)..].TrimStart() : string.Empty;
-            var hasDistinctLastName = lastName.Length > 0
-                                      && !string.Equals(lastName, firstName, StringComparison.OrdinalIgnoreCase)
-                                      && !string.Equals(lastName, fullName, StringComparison.OrdinalIgnoreCase);
-            if (hasDistinctLastName)
+            if (lastName is not null)
                 AddForms(lastName);
 
-            // A line can hold both forms: the full name in one slot and the given or family name
-            // in another. Put them back before comparing.
-            var combined = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(
-                MacroNormalizer.RestorePlayerNamePlaceholder(key, fullName),
-                firstName);
-            if (hasDistinctLastName)
-                combined = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(combined, lastName);
+            // A line can hold both the full name and a given/family name in separate slots.
+            // Try both the double-placeholder form ("Player Player" + "Player") and the
+            // single-placeholder form ("Player" + "Player" from SeStringVariants).
+            var combinedDouble = RestoreCombinedPlayerName(
+                key,
+                fullName,
+                firstName,
+                lastName,
+                MacroNormalizer.PlayerNamePlaceholder);
+            if (!ReferenceEquals(combinedDouble, key) && !forms.Contains(combinedDouble))
+                forms.Add(combinedDouble);
 
-            if (!ReferenceEquals(combined, key) && !forms.Contains(combined))
-                forms.Add(combined);
+            var combinedSingle = RestoreCombinedPlayerName(
+                key,
+                fullName,
+                firstName,
+                lastName,
+                MacroNormalizer.SinglePlayerNamePlaceholder);
+            if (!ReferenceEquals(combinedSingle, key) && !forms.Contains(combinedSingle))
+                forms.Add(combinedSingle);
         }
 
         return forms;
@@ -384,46 +394,110 @@ public sealed partial class TranslationStore
         chineseText = string.Empty;
 
         var fullName = _playerName?.Invoke()?.Trim();
-        if (string.IsNullOrEmpty(fullName))
+        if (string.IsNullOrEmpty(fullName)
+            || !MacroNormalizer.TrySplitPlayerName(fullName, out var firstName, out var lastName))
+        {
             return false;
+        }
 
         if (TryPlayerNameVariant(key, fullName, in context, speakerName, out chineseText))
             return true;
 
-        var separator = fullName.IndexOf(' ');
-        if (separator <= 0)
+        if (string.Equals(firstName, fullName, StringComparison.Ordinal))
             return false;
 
-        var firstName = fullName[..separator].TrimEnd();
-        if (!string.Equals(firstName, fullName, StringComparison.Ordinal)
-            && TryPlayerNameVariant(key, firstName, in context, speakerName, out chineseText))
-        {
+        if (TryPlayerNameVariant(key, firstName, in context, speakerName, out chineseText))
             return true;
-        }
 
-        var lastSeparator = fullName.LastIndexOf(' ');
-        var lastName = lastSeparator > 0 ? fullName[(lastSeparator + 1)..].TrimStart() : string.Empty;
-        var hasDistinctLastName = lastName.Length > 0
-                                  && !string.Equals(lastName, firstName, StringComparison.OrdinalIgnoreCase)
-                                  && !string.Equals(lastName, fullName, StringComparison.OrdinalIgnoreCase);
-        if (hasDistinctLastName
+        if (lastName is not null
             && TryPlayerNameVariant(key, lastName, in context, speakerName, out chineseText))
         {
             return true;
         }
 
-        // A line can write both forms: the dump puts "Player Player" where the game shows the full
-        // name and "Player" where it shows the given or family name, as in "Player Player is Player
-        // of the Scions". One name at a time cannot reduce that to the stored key, so put the full
-        // name in the double placeholder first and the given/family name in what is left.
-        var combined = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(
-            MacroNormalizer.RestorePlayerNamePlaceholder(key, fullName),
-            firstName);
-        if (hasDistinctLastName)
-            combined = MacroNormalizer.RestoreSinglePlayerNamePlaceholder(combined, lastName);
+        // A line can mix the full name and given/family name in separate slots. Try the
+        // double-placeholder combined form first, then the single-placeholder combined form
+        // produced by SeStringVariants for live SqPack rows.
+        var combinedDouble = RestoreCombinedPlayerName(
+            key,
+            fullName,
+            firstName,
+            lastName,
+            MacroNormalizer.PlayerNamePlaceholder);
+        if (!ReferenceEquals(combinedDouble, key)
+            && TryLookupWithGenderFallback(combinedDouble, in context, speakerName, out chineseText))
+        {
+            return true;
+        }
 
-        return !ReferenceEquals(combined, key)
-               && TryLookupWithGenderFallback(combined, in context, speakerName, out chineseText);
+        var combinedSingle = RestoreCombinedPlayerName(
+            key,
+            fullName,
+            firstName,
+            lastName,
+            MacroNormalizer.SinglePlayerNamePlaceholder);
+        return !ReferenceEquals(combinedSingle, key)
+               && !string.Equals(combinedSingle, combinedDouble, StringComparison.Ordinal)
+               && TryLookupWithGenderFallback(combinedSingle, in context, speakerName, out chineseText);
+    }
+
+    private static string RestoreCombinedPlayerName(
+        string key,
+        string fullName,
+        string firstName,
+        string? lastName,
+        string fullNamePlaceholder)
+    {
+        // Use private-use sentinels so a short name part that is a substring of "Player"
+        // (for example "Play" or "er") cannot corrupt an already-substituted placeholder.
+        const string FullSentinel = "\uE001";
+        const string PartSentinel = "\uE002";
+
+        var result = key;
+        var changed = false;
+
+        if (!fullName.Contains(fullNamePlaceholder, StringComparison.Ordinal)
+            && result.Contains(fullName, StringComparison.Ordinal))
+        {
+            result = result.Replace(fullName, FullSentinel, StringComparison.Ordinal);
+            changed = true;
+        }
+
+        if (!firstName.Contains(MacroNormalizer.SinglePlayerNamePlaceholder, StringComparison.Ordinal)
+            && result.Contains(firstName, StringComparison.Ordinal))
+        {
+            result = result.Replace(firstName, PartSentinel, StringComparison.Ordinal);
+            changed = true;
+        }
+
+        if (lastName is not null
+            && !lastName.Contains(MacroNormalizer.SinglePlayerNamePlaceholder, StringComparison.Ordinal)
+            && result.Contains(lastName, StringComparison.Ordinal))
+        {
+            result = result.Replace(lastName, PartSentinel, StringComparison.Ordinal);
+            changed = true;
+        }
+
+        if (!changed)
+            return key;
+
+        return result
+            .Replace(FullSentinel, fullNamePlaceholder, StringComparison.Ordinal)
+            .Replace(PartSentinel, MacroNormalizer.SinglePlayerNamePlaceholder, StringComparison.Ordinal);
+    }
+
+    private static bool MatchesSheetKey(string sheetKey, string key, IReadOnlyList<string> nameKeys)
+    {
+        if (sheetKey == key)
+            return true;
+
+        for (var i = 0; i < nameKeys.Count; i++)
+        {
+            if (sheetKey == nameKeys[i])
+                return true;
+        }
+
+        return false;
     }
 
     private bool TryPlayerNameVariant(
@@ -798,8 +872,8 @@ public sealed partial class TranslationStore
         // The sheet writes "Player" where the game inserts the character's name, so the live line
         // never equals the sheet's wording. Put the placeholder back before comparing, or every row
         // that names the player looks like a slot that does not match.
-        var nameKey = PlayerNamePlaceholderKey(key);
-        if (nameKey.Length == 0)
+        var nameKeys = PlayerNamePlaceholderKeys(key);
+        if (nameKeys.Count == 0)
         {
             _log.Debug(
                 "Row {Sheet} {RowId}: the slot compare had no player name to put back ({Name}), " +
@@ -817,7 +891,7 @@ public sealed partial class TranslationStore
             foreach (var variant in englishSlots[i])
             {
                 var sheetKey = MacroNormalizer.NormalizeKey(variant);
-                if (sheetKey != key && (nameKey.Length == 0 || sheetKey != nameKey))
+                if (!MatchesSheetKey(sheetKey, key, nameKeys))
                     continue;
 
                 selected = i;
@@ -1089,7 +1163,7 @@ public sealed partial class TranslationStore
         if (key.Length == 0)
             return RowTextMatch.Unavailable;
 
-        var nameKey = PlayerNamePlaceholderKey(key);
+        var nameKeys = PlayerNamePlaceholderKeys(key);
         var startSlot = row.Slot >= 0 ? row.Slot : 0;
         var endSlot = row.Slot >= 0 ? Math.Min(row.Slot + 1, slots.Count) : slots.Count;
 
@@ -1098,7 +1172,7 @@ public sealed partial class TranslationStore
             foreach (var variant in slots[i])
             {
                 var sheetKey = MacroNormalizer.NormalizeKey(variant);
-                if (sheetKey == key || (nameKey.Length > 0 && sheetKey == nameKey))
+                if (MatchesSheetKey(sheetKey, key, nameKeys))
                     return RowTextMatch.Matched;
             }
         }

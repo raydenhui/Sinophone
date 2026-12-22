@@ -179,10 +179,30 @@ public class SeStringTextConverterTests
     [Fact]
     public void ToStoreText_ConvertsSplitGlobalStringWithoutDoubleWrappingHighlight()
     {
-        var bytes = BytesFromMacro("<split(<string(gstr1)>, ,1)>，你好！");
-        var storeText = SeStringTextConverter.ToStoreText(bytes);
+        var firstBytes = BytesFromMacro("<split(<string(gstr1)>, ,1)>，你好！");
+        var firstStoreText = SeStringTextConverter.ToStoreText(firstBytes);
 
-        Assert.Equal("<Highlight>ObjectParameter(1)</Highlight>，你好！", storeText);
-        Assert.Equal("Nedyar Sol，你好！", MacroNormalizer.CleanForDisplay(storeText, playerName: "Nedyar Sol"));
+        Assert.Equal("<Highlight>ObjectParameter(1,1)</Highlight>，你好！", firstStoreText);
+        Assert.Equal("Nedyar，你好！", MacroNormalizer.CleanForDisplay(firstStoreText, playerName: "Nedyar Sol"));
+        Assert.Equal("Nedyar，你好！", MacroNormalizer.CleanForDisplay(firstStoreText, playerName: "Nedyar"));
+
+        var lastBytes = BytesFromMacro("<split(<string(gstr1)>, ,2)>閣下！");
+        var lastStoreText = SeStringTextConverter.ToStoreText(lastBytes);
+
+        Assert.Equal("<Highlight>ObjectParameter(1,2)</Highlight>閣下！", lastStoreText);
+        Assert.Equal("Sol閣下！", MacroNormalizer.CleanForDisplay(lastStoreText, playerName: "Nedyar Sol"));
+        Assert.Equal("Nedyar閣下！", MacroNormalizer.CleanForDisplay(lastStoreText, playerName: "Nedyar"));
+
+        var fullBytes = BytesFromMacro("<string(gstr1)>，請進。");
+        var fullStoreText = SeStringTextConverter.ToStoreText(fullBytes);
+
+        Assert.Equal("<Highlight>ObjectParameter(1)</Highlight>，請進。", fullStoreText);
+        Assert.Equal("Nedyar Sol，請進。", MacroNormalizer.CleanForDisplay(fullStoreText, playerName: "Nedyar Sol"));
+
+        var capsSplitBytes = BytesFromMacro("<caps(<split(<string(gstr1)>, ,1)>)>！");
+        Assert.Equal("<Highlight>ObjectParameter(1,1)</Highlight>！", SeStringTextConverter.ToStoreText(capsSplitBytes));
+
+        var fixedBytes = BytesFromMacro("耗時 <fixed(lnum1,2)> 秒");
+        Assert.Equal("耗時 <Value>IntegerParameter(1)</Value> 秒", SeStringTextConverter.ToStoreText(fixedBytes));
     }
 }

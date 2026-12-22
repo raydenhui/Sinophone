@@ -409,8 +409,8 @@ internal sealed class QuestScriptCache
                 }
             }
 
-            if (rawEn.Contains("ObjectParameter(1)", StringComparison.OrdinalIgnoreCase)
-                || rawCn.Contains("ObjectParameter(1)", StringComparison.OrdinalIgnoreCase))
+            if (MacroNormalizer.HasPlayerNameParameter(rawEn)
+                || MacroNormalizer.HasPlayerNameParameter(rawCn))
             {
                 AddPlayerNamePairs(rawPairs, rawEn, rawCn);
             }
