@@ -63,6 +63,11 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private bool _cachedPresetEnabled;
     private bool _cachedPresetPageAllSheets;
     private ComponentPreset? _cachedActivePreset;
+    private int? _cachedActiveCustomSlot;
+    private string? _profileStatusMessage;
+    private bool _profileStatusIsError;
+    private int _renamingProfileSlot = -1;
+    private string _renameProfileBuffer = string.Empty;
 
     private InterfaceStrings Text => _text.Strings;
 #if SINOPHONE_TESTING
@@ -168,6 +173,8 @@ public sealed partial class ConfigWindow : Window, IDisposable
         _fontPacks = null;
         _dataVersionCacheValid = false;
         _activePresetCacheValid = false;
+        _profileStatusMessage = null;
+        _profileStatusIsError = false;
         base.OnOpen();
     }
 

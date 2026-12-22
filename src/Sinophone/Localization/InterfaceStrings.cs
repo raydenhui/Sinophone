@@ -44,6 +44,34 @@ public sealed class InterfaceStrings
     public required string PresetStoryOnlyHint { get; init; }
     public required string PresetOverlayOnly { get; init; }
     public required string PresetOverlayOnlyHint { get; init; }
+    public required string CustomProfilesHeader { get; init; }
+    public required string CustomProfileSlotDefault { get; init; }
+    public required string CustomProfileSave { get; init; }
+    public required string CustomProfileSaveHint { get; init; }
+    public required string CustomProfileOverwriteHint { get; init; }
+    public required string CustomProfileEmptyHint { get; init; }
+    public required string CustomProfileLoadHint { get; init; }
+    public required string CustomProfileRename { get; init; }
+    public required string CustomProfileRenamePlaceholder { get; init; }
+    public required string CustomProfileRenameApply { get; init; }
+    public required string CustomProfileRenameCancel { get; init; }
+    public required string CustomProfileClear { get; init; }
+    public required string CustomProfileSavedStatus { get; init; }
+    public required string CustomProfileLoadedStatus { get; init; }
+    public required string CustomProfileClearedStatus { get; init; }
+    public required string ProfileExportButton { get; init; }
+    public required string ProfileExportHint { get; init; }
+    public required string ProfileImportButton { get; init; }
+    public required string ProfileImportHint { get; init; }
+    public required string ProfileExportDialogTitle { get; init; }
+    public required string ProfileImportDialogTitle { get; init; }
+    public required string ProfileExportSuccess { get; init; }
+    public required string ProfileImportSuccess { get; init; }
+    public required string ProfileTransferFailed { get; init; }
+    public required string ProfileErrorInvalidFile { get; init; }
+    public required string ProfileErrorUnsupportedVersion { get; init; }
+    public required string ProfileErrorFileTooLarge { get; init; }
+    public required string ProfileErrorFileNotFound { get; init; }
     public required string CategoryStoryDialogue { get; init; }
     public required string CategoryNamesWorld { get; init; }
     public required string CategoryUiSystems { get; init; }
