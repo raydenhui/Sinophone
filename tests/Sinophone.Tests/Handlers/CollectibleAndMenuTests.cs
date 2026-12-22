@@ -467,6 +467,58 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
     }
 
     [Fact]
+    public void MenuLookup_BeastTribeAndClassJob_TakePriorityOverMatchingAddonLabels()
+    {
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["BeastTribe"] = new()
+            {
+                [1] = [Encoding.UTF8.GetBytes("蜥蜴人族"), Encoding.UTF8.GetBytes("蜥蜴人族"), Encoding.UTF8.GetBytes("蜥蜴人族友好度")],
+                [2] = [Encoding.UTF8.GetBytes("風精靈族：暫留地風精靈"), [], Encoding.UTF8.GetBytes("風精靈族友好度")],
+            },
+            ["ClassJob"] = new()
+            {
+                [19] = [Encoding.UTF8.GetBytes("騎士"), Encoding.UTF8.GetBytes("PLD"), Encoding.UTF8.GetBytes("騎士")],
+            },
+            ["Addon"] = new()
+            {
+                [10] = [Encoding.UTF8.GetBytes("通用蜥蜴人")],
+                [11] = [Encoding.UTF8.GetBytes("通用風精靈")],
+                [12] = [Encoding.UTF8.GetBytes("通用騎士")],
+                [13] = [Encoding.UTF8.GetBytes("一般設定")],
+            },
+        };
+
+        var lookup = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishAddons:
+            [
+                (10u, "Amalj'aa", false),
+                (11u, "Sylphs", false),
+                (12u, "Paladin", false),
+                (13u, "General Settings", false),
+            ],
+            englishClassJobs: [(19u, "paladin", "paladin")],
+            englishBeastTribes:
+            [
+                (1u, "Amalj'aa", "Amalj'aa", "Amalj'aa Relations"),
+                (2u, "sylphs", "", "Sylphic Relations"),
+            ]);
+
+        Assert.True(lookup.TryResolveMenuLabel("Amalj'aa", out var amaljaa));
+        Assert.Equal("蜥蜴人族", amaljaa);
+        Assert.True(lookup.TryResolveMenuLabel("Sylphs", out var sylphs));
+        Assert.Equal("風精靈族：暫留地風精靈", sylphs);
+        Assert.True(lookup.TryResolveMenuLabel("Paladin", out var paladin));
+        Assert.Equal("騎士", paladin);
+        Assert.True(lookup.TryResolveMenuLabel("General Settings", out var general));
+        Assert.Equal("一般設定", general);
+        Assert.Equal(1, lookup.AddonLabelCount);
+    }
+
+    [Fact]
     public void GatingAndNeedsSurfaceLookup_RespectIndependentModesAndNativeUiPolicyClaims()
     {
         var config = new Configuration { Enabled = true, NativeUiEnabled = false };

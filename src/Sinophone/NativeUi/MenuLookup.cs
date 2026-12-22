@@ -37,24 +37,28 @@ public sealed class MenuLookup
     private static readonly IReadOnlyDictionary<string, string> EmptyIgnoreCaseMap =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-    public static MenuLookup Empty { get; } = new(EmptyOrdinalMap, EmptyIgnoreCaseMap, 0, 0);
+    public static MenuLookup Empty { get; } = new(EmptyOrdinalMap, EmptyIgnoreCaseMap, EmptyOrdinalMap, 0, 0);
 
-    private readonly IReadOnlyDictionary<string, string> _labelByExactEnglish;
-    private readonly IReadOnlyDictionary<string, string> _classJobByEnglish;
+    private readonly IReadOnlyDictionary<string, string> _domainExactByEnglish;
+    private readonly IReadOnlyDictionary<string, string> _domainCaseInsensitiveByEnglish;
+    private readonly IReadOnlyDictionary<string, string> _addonByEnglish;
 
     private MenuLookup(
-        IReadOnlyDictionary<string, string> labelByExactEnglish,
-        IReadOnlyDictionary<string, string> classJobByEnglish,
+        IReadOnlyDictionary<string, string> domainExactByEnglish,
+        IReadOnlyDictionary<string, string> domainCaseInsensitiveByEnglish,
+        IReadOnlyDictionary<string, string> addonByEnglish,
         int addonLabelCount,
         int indexedSheetCount)
     {
-        _labelByExactEnglish = labelByExactEnglish;
-        _classJobByEnglish = classJobByEnglish;
+        _domainExactByEnglish = domainExactByEnglish;
+        _domainCaseInsensitiveByEnglish = domainCaseInsensitiveByEnglish;
+        _addonByEnglish = addonByEnglish;
         AddonLabelCount = addonLabelCount;
         IndexedSheetCount = indexedSheetCount;
     }
 
-    public int TotalLabelCount => _labelByExactEnglish.Count + _classJobByEnglish.Count;
+    public int TotalLabelCount =>
+        _domainExactByEnglish.Count + _domainCaseInsensitiveByEnglish.Count + _addonByEnglish.Count;
     public int AddonLabelCount { get; }
     public int IndexedSheetCount { get; }
 
@@ -62,12 +66,15 @@ public sealed class MenuLookup
         => WrappedTextNormalizer.NormalizeKey(text);
 
     /// <summary>
-    /// Resolves a static English UI chrome label to Chinese. Uses exact case-sensitive matching for
-    /// <c>Addon</c>/<c>ConfigKey</c>/<c>MainCommand</c>/<c>BaseParam</c>, with a
-    /// case-insensitive fallback for <c>ClassJob</c> and <c>BeastTribe</c> (because English EXD
-    /// stores some entries in lowercase such as <c>"paladin"</c>, <c>"sylphs"</c>, <c>"kobolds"</c>,
-    /// <c>"moogles"</c>, <c>"pixies"</c>, and <c>"dwarves"</c> while the UI capitalizes them), and
-    /// retries soft-hyphen wraps (<c>-\r</c> / <c>-\n</c>) when the primary normalized key misses.
+    /// Resolves a static English UI chrome label to Chinese. Domain sheets win over generic
+    /// <c>Addon</c> strings: exact case-sensitive domain sheets (<c>BaseParam</c>,
+    /// <c>MainCommand</c>, <c>MainCommandCategory</c>, <c>ConfigKey</c>, <c>LogFilter</c>,
+    /// <c>LogKind</c>) are checked first, then case-insensitive domain sheets (<c>ClassJob</c> and
+    /// <c>BeastTribe</c>, because English EXD stores some entries in lowercase such as
+    /// <c>"paladin"</c>, <c>"sylphs"</c>, <c>"kobolds"</c>, <c>"moogles"</c>, <c>"pixies"</c>, and
+    /// <c>"dwarves"</c> while the UI capitalizes them), then exact case-sensitive <c>Addon</c>
+    /// labels. Retries soft-hyphen wraps (<c>-\r</c> / <c>-\n</c>) when the primary normalized key
+    /// misses.
     /// </summary>
     public bool TryResolveMenuLabel(string? englishText, out string chineseText)
     {
@@ -89,15 +96,21 @@ public sealed class MenuLookup
     {
         if (key.Length > 1)
         {
-            if (_labelByExactEnglish.TryGetValue(key, out var exact))
+            if (_domainExactByEnglish.TryGetValue(key, out var exact))
             {
                 chineseText = exact;
                 return true;
             }
 
-            if (_classJobByEnglish.TryGetValue(key, out var job))
+            if (_domainCaseInsensitiveByEnglish.TryGetValue(key, out var domain))
             {
-                chineseText = job;
+                chineseText = domain;
+                return true;
+            }
+
+            if (_addonByEnglish.TryGetValue(key, out var addon))
+            {
+                chineseText = addon;
                 return true;
             }
         }
@@ -215,8 +228,9 @@ public sealed class MenuLookup
                 conversion,
                 rejectRuntimeMacros: true);
 
-        var exactMap = new Dictionary<string, string>(StringComparer.Ordinal);
-        var classJobMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var domainExactMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var domainCaseInsensitiveMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var addonMap = new Dictionary<string, string>(StringComparer.Ordinal);
         var indexedSheets = new HashSet<string>(StringComparer.Ordinal);
 
         void TryAddExact(string sheetName, string? english, string? chinese)
@@ -228,7 +242,7 @@ public sealed class MenuLookup
             if (key.Length <= 1 || RawLookupHelpers.IsPureNumericOrSymbol(key))
                 return;
 
-            if (exactMap.TryAdd(key, chinese))
+            if (domainExactMap.TryAdd(key, chinese))
                 indexedSheets.Add(sheetName);
         }
 
@@ -241,7 +255,7 @@ public sealed class MenuLookup
             if (key.Length <= 1 || RawLookupHelpers.IsPureNumericOrSymbol(key))
                 return;
 
-            if (classJobMap.TryAdd(key, chinese))
+            if (domainCaseInsensitiveMap.TryAdd(key, chinese))
                 indexedSheets.Add(sheetName);
         }
 
@@ -300,7 +314,7 @@ public sealed class MenuLookup
         IndexSingleColumnSheet("LogFilter", englishLogFilters, 0, filterMacros: true);
         IndexSingleColumnSheet("LogKind", englishLogKinds, 0, filterMacros: true);
 
-        // Strictly static, non-parameterized Addon rows only.
+        // Strictly static, non-parameterized Addon rows only; never shadows domain sheets.
         var addonLabelCount = 0;
         if (englishAddons is not null)
         {
@@ -317,7 +331,10 @@ public sealed class MenuLookup
                 if (key.Length <= 1 || RawLookupHelpers.IsPureNumericOrSymbol(key))
                     continue;
 
-                if (exactMap.TryAdd(key, cn))
+                if (domainExactMap.ContainsKey(key) || domainCaseInsensitiveMap.ContainsKey(key))
+                    continue;
+
+                if (addonMap.TryAdd(key, cn))
                 {
                     addonLabelCount++;
                     indexedSheets.Add("Addon");
@@ -325,6 +342,11 @@ public sealed class MenuLookup
             }
         }
 
-        return new MenuLookup(exactMap, classJobMap, addonLabelCount, indexedSheets.Count);
+        return new MenuLookup(
+            domainExactMap,
+            domainCaseInsensitiveMap,
+            addonMap,
+            addonLabelCount,
+            indexedSheets.Count);
     }
 }
