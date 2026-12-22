@@ -225,6 +225,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Color of the original English line in the dialogue overlay.</summary>
     public Vector4 OriginalTextColor { get; set; } = new(0.72f, 0.76f, 0.82f, 1f);
 
+    /// <summary>User-saved custom component profiles (Custom 1–4).</summary>
+    public List<CustomComponentProfile> CustomProfiles { get; set; } = [];
+
     /// <summary>Replaces null surface objects left by an older or hand-edited config.</summary>
     public void NormalizeSurfaceSettings()
     {
@@ -269,6 +272,7 @@ public sealed class Configuration : IPluginConfiguration
         PortraitSettings ??= new() { Mode = DisplayMode.Off };
         GoldSaucerSettings ??= new() { Mode = DisplayMode.Off };
         OtherSettings ??= new() { Mode = DisplayMode.Off };
+        ComponentProfiles.NormalizeSlots(this);
     }
 
     /// <summary>The saved preference for one surface.</summary>
