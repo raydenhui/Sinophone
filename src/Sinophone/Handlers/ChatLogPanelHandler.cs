@@ -64,9 +64,7 @@ internal sealed class ChatLogPanelBufferState
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class ChatLogPanelHandler : IDisposable
 {
-    internal delegate void SetChatTextDelegate(AtkTextNode* node, byte[] nullTerminatedUtf8);
-
-    private static readonly SetChatTextDelegate DefaultSetText = static (node, utf8) => node->SetText(utf8);
+    private static readonly SetNodeTextDelegate DefaultSetText = static (node, utf8) => node->SetText(utf8);
 
     private readonly IGameGui _gameGui;
     private readonly IAddonLifecycle _addonLifecycle;
@@ -143,7 +141,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         AddonChatLogPanel* panel,
         ChatLogPanelBufferState state,
         bool enabled,
-        SetChatTextDelegate? setText = null)
+        SetNodeTextDelegate? setText = null)
     {
         var restored = RestorePanelCore(panel, state, setText);
         if (enabled)
@@ -305,7 +303,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         Configuration configuration,
         ChatLogTranslationCache cache,
         ChatLogLookup? lookup,
-        SetChatTextDelegate? setText = null)
+        SetNodeTextDelegate? setText = null)
     {
         var writeText = setText ?? DefaultSetText;
 
@@ -414,7 +412,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
     internal static bool RestorePanelCore(
         AddonChatLogPanel* panel,
         ChatLogPanelBufferState state,
-        SetChatTextDelegate? setText = null)
+        SetNodeTextDelegate? setText = null)
     {
         var restored = false;
         if (state.HasAppliedSwap
@@ -431,7 +429,14 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
             if (currentSpan.Length == state.LastWrittenChineseLength
                 && ComputeFnv1a(currentSpan) == state.LastWrittenChineseHash)
             {
-                (setText ?? DefaultSetText)(panel->ChatText, original);
+                var chatText = panel->ChatText;
+                DrawNodeSwapper.RestoreOriginalTextWithoutRewrap(
+                    chatText,
+                    original,
+                    chatText->TextFlags,
+                    chatText->Width,
+                    chatText->Height,
+                    setText ?? DefaultSetText);
                 restored = true;
             }
         }

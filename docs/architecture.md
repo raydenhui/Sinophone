@@ -476,8 +476,10 @@ reports one line and fitting a long line into that draws the remaining lines on 
 The fit also turns `WordWrap` on first: without it the resize measures a long line as one line while
 the game still wraps it in the box, which is the same overlap. If nothing fits, it restores the
 game's text and the line falls back to the overlay, so a long translation is never drawn outside the
-box. The `AtkValue` hook also skips the `PostRefresh` lookup: the values already hold Chinese, so a
-second pass would miss.
+box. `Restore` and `RestoreAt` use `DrawNodeSwapper.RestoreOriginalTextWithoutRewrap` to clear
+`TextFlags.WordWrap | TextFlags.Ellipsis` during `SetText` and restore original flags afterward, so
+already-wrapped `Talk` and `_MiniTalk` lines are not re-wrapped or truncated. The `AtkValue` hook
+also skips the `PostRefresh` lookup: the values already hold Chinese, so a second pass would miss.
 
 `TalkSubtitle` takes the same value swap but no node write. The band draws one line and scales it
 to `SubtitleMaxWidth`, so the Chinese is not pre-wrapped, the speaker name is not read, and

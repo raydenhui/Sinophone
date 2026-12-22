@@ -1308,10 +1308,39 @@ internal sealed unsafe class DrawNodeSwapper
         node->Width = originalWidth;
         node->Height = originalHeight;
         node->TextFlags = restoreFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
-        setText(node, originalUtf8);
-        node->TextFlags = restoreFlags;
+        try
+        {
+            setText(node, originalUtf8);
+        }
+        finally
+        {
+            node->TextFlags = restoreFlags;
+            node->Width = originalWidth;
+            node->Height = originalHeight;
+        }
+    }
+
+    internal static unsafe void RestoreOriginalTextWithoutRewrap(
+        AtkTextNode* node,
+        string originalText,
+        TextFlags restoreFlags,
+        ushort originalWidth,
+        ushort originalHeight,
+        NativeTextWriter.SetStringNodeTextDelegate setText)
+    {
         node->Width = originalWidth;
         node->Height = originalHeight;
+        node->TextFlags = restoreFlags & ~(TextFlags.WordWrap | TextFlags.Ellipsis);
+        try
+        {
+            setText(node, originalText);
+        }
+        finally
+        {
+            node->TextFlags = restoreFlags;
+            node->Width = originalWidth;
+            node->Height = originalHeight;
+        }
     }
 
     private void RestoreSwap(AtkTextNode* node, NodeSwap swap)

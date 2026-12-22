@@ -620,12 +620,15 @@ public sealed unsafe class NativeTextWriter
 
         node->TextColor = saved.OriginalTextColor;
         node->EdgeColor = saved.OriginalEdgeColor;
-        node->TextFlags = saved.OriginalFlags;
         node->FontSize = saved.OriginalFontSize;
         node->LineSpacing = saved.OriginalLineSpacing;
-        node->Width = saved.OriginalWidth;
-        node->Height = saved.OriginalHeight;
-        _setText(node, saved.Original);
+        DrawNodeSwapper.RestoreOriginalTextWithoutRewrap(
+            node,
+            saved.Original,
+            saved.OriginalFlags,
+            saved.OriginalWidth,
+            saved.OriginalHeight,
+            _setText);
         _resizeNode(node);
 
         // The resize measures the text. Put the size the game had back, because a
@@ -693,12 +696,15 @@ public sealed unsafe class NativeTextWriter
 
         node->TextColor = saved.OriginalTextColor;
         node->EdgeColor = saved.OriginalEdgeColor;
-        node->TextFlags = saved.OriginalFlags;
         node->FontSize = saved.OriginalFontSize;
         node->LineSpacing = saved.OriginalLineSpacing;
-        node->Width = saved.OriginalWidth;
-        node->Height = saved.OriginalHeight;
-        _setText(node, saved.Original);
+        DrawNodeSwapper.RestoreOriginalTextWithoutRewrap(
+            node,
+            saved.Original,
+            saved.OriginalFlags,
+            saved.OriginalWidth,
+            saved.OriginalHeight,
+            _setText);
         _resizeNode(node);
         node->Width = saved.OriginalWidth;
         node->Height = saved.OriginalHeight;

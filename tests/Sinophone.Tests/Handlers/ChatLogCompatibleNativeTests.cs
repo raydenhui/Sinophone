@@ -1184,6 +1184,88 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         Assert.Equal("[12:05] 已儲存裝備套組。", ReadNodeText(chatTextNode));
     }
 
+    [Fact]
+    public void ChatLogPanelHandler_RestorePanelCore_ClearsWordWrapAndEllipsisWithoutRewrappingOriginalText()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = false };
+        config.ChatLogSettings.Mode = DisplayMode.InGameText;
+
+        var cache = new ChatLogTranslationCache();
+        cache.Record("Gear set saved.", "已儲存裝備套組。");
+
+        const string wrappedOriginal =
+            "[12:00] Using a glamour prism on the selected item and \rplacing it into the glamour dresser.\r[12:01] Gear set saved.";
+        const TextFlags initialFlags = TextFlags.MultiLine | TextFlags.WordWrap | TextFlags.Ellipsis;
+
+        var panel = Alloc<AddonChatLogPanel>();
+        panel->AtkUnitBase.IsVisible = true;
+        var chatTextNode = AllocTextNodeRaw(ToNullTerminated(wrappedOriginal));
+        chatTextNode->Width = 460;
+        chatTextNode->Height = 150;
+        chatTextNode->TextFlags = initialFlags;
+        panel->ChatText = chatTextNode;
+        panel->LogViewer.ChatText = chatTextNode;
+        panel->LogViewer.IsSelectingText = false;
+
+        var state = new ChatLogPanelBufferState();
+        var setTextFlags = new List<TextFlags>();
+        void WriteNodeRewrappingTightLines(AtkTextNode* node, byte[] utf8)
+        {
+            setTextFlags.Add(node->TextFlags);
+            var raw = Encoding.UTF8.GetString(utf8, 0, Math.Max(0, utf8.Length - 1));
+            var normalized = raw.Replace('\n', '\r');
+            if ((node->TextFlags & TextFlags.WordWrap) != 0)
+            {
+                var maxPerLine = Math.Max(1, node->Width / 10);
+                var sb = new StringBuilder(normalized.Length + 4);
+                var lineLen = 0;
+                foreach (var ch in normalized)
+                {
+                    if (lineLen >= maxPerLine)
+                    {
+                        sb.Append('\r');
+                        lineLen = 0;
+                    }
+
+                    sb.Append(ch);
+                    lineLen = ch == '\r' ? 0 : lineLen + 1;
+                }
+
+                normalized = sb.ToString();
+            }
+
+            if ((node->TextFlags & TextFlags.Ellipsis) != 0)
+                normalized += "…";
+
+            WriteRawNodeText(node, ToNullTerminated(normalized));
+        }
+
+        // First translate and restore directly via RestorePanelCore.
+        Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNodeRewrappingTightLines));
+        Assert.True(ChatLogPanelHandler.RestorePanelCore(panel, state, WriteNodeRewrappingTightLines));
+        Assert.Equal(TextFlags.MultiLine, setTextFlags[^1]);
+        Assert.Equal(wrappedOriginal, ReadNodeText(chatTextNode));
+        Assert.DoesNotContain("\r\r", ReadNodeText(chatTextNode), StringComparison.Ordinal);
+        Assert.DoesNotContain("…", ReadNodeText(chatTextNode), StringComparison.Ordinal);
+        Assert.Equal(initialFlags, chatTextNode->TextFlags);
+        Assert.Equal((ushort)460, chatTextNode->Width);
+        Assert.Equal((ushort)150, chatTextNode->Height);
+
+        // Repeat 3 cycles through ProcessPanelPreDrawCore -> RefreshPanelCore.
+        for (var cycle = 0; cycle < 3; cycle++)
+        {
+            Assert.True(ChatLogPanelHandler.ProcessPanelPreDrawCore(panel, state, config, cache, ChatLogLookup.Empty, WriteNodeRewrappingTightLines));
+            Assert.True(ChatLogPanelHandler.RefreshPanelCore(panel, state, enabled: true, WriteNodeRewrappingTightLines));
+            Assert.Equal(TextFlags.MultiLine, setTextFlags[^1]);
+            Assert.Equal(wrappedOriginal, ReadNodeText(chatTextNode));
+            Assert.DoesNotContain("\r\r", ReadNodeText(chatTextNode), StringComparison.Ordinal);
+            Assert.DoesNotContain("…", ReadNodeText(chatTextNode), StringComparison.Ordinal);
+            Assert.Equal(initialFlags, chatTextNode->TextFlags);
+            Assert.Equal((ushort)460, chatTextNode->Width);
+            Assert.Equal((ushort)150, chatTextNode->Height);
+        }
+    }
+
     // Helpers
 
     private static NativeRawPageSource CreateSyntheticRawSource(string languageSuffix, (uint Id, string Text)[] rows)
