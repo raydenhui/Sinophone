@@ -24,7 +24,7 @@ public static partial class MacroNormalizer
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex TaggedPayloadPattern();
 
-    [GeneratedRegex(@"ObjectParameter\((\d+)\)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"ObjectParameter\((\d+)(?:,(\d+))?\)", RegexOptions.CultureInvariant)]
     private static partial Regex ObjectParameterPattern();
 
     [GeneratedRegex(@"IntegerParameter\((\d+)\)", RegexOptions.CultureInvariant)]
@@ -223,17 +223,79 @@ public static partial class MacroNormalizer
         => text is not null && text.Contains("ObjectParameter(", StringComparison.Ordinal);
 
     /// <summary>
-    /// Fills <c>ObjectParameter(n)</c> in stored Chinese text. Only the player's own
-    /// name is known to the plugin; other parameters are dropped rather than shown as
-    /// the literal macro text.
+    /// True when stored text carries the player-name object parameter (<c>ObjectParameter(1)</c>,
+    /// <c>ObjectParameter(1,1)</c>, or <c>ObjectParameter(1,2)</c>).
+    /// </summary>
+    internal static bool HasPlayerNameParameter(string? text)
+        => text is not null
+           && (text.Contains("ObjectParameter(1)", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("ObjectParameter(1,", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Splits a player's full name into given name and optional distinct family name.
+    /// </summary>
+    internal static bool TrySplitPlayerName(string? playerName, out string firstName, out string? lastName)
+    {
+        firstName = string.Empty;
+        lastName = null;
+
+        var trimmed = playerName?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return false;
+
+        var separator = trimmed.IndexOf(' ');
+        if (separator <= 0)
+        {
+            firstName = trimmed;
+            return true;
+        }
+
+        firstName = trimmed[..separator].TrimEnd();
+        var lastSeparator = trimmed.LastIndexOf(' ');
+        if (lastSeparator > 0)
+        {
+            var candidate = trimmed[(lastSeparator + 1)..].TrimStart();
+            if (candidate.Length > 0
+                && !string.Equals(candidate, firstName, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(candidate, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                lastName = candidate;
+            }
+        }
+
+        return firstName.Length > 0;
+    }
+
+    /// <summary>
+    /// Fills <c>ObjectParameter(n)</c> and split player-name parameters
+    /// (<c>ObjectParameter(1,1)</c> for given name, <c>ObjectParameter(1,2)</c> for family name)
+    /// in stored Chinese text. Only the player's own name is known to the plugin; other
+    /// parameters are dropped rather than shown as the literal macro text.
     /// </summary>
     private static string ResolveObjectParameters(string text, string? playerName)
         => ObjectParameterPattern().Replace(text, match =>
         {
-            if (int.TryParse(match.Groups[1].Value, out var index) && index == PlayerNameParameter)
-                return playerName?.Trim() ?? string.Empty;
+            if (!int.TryParse(match.Groups[1].Value, out var index) || index != PlayerNameParameter)
+                return string.Empty;
 
-            return string.Empty;
+            var trimmed = playerName?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+                return string.Empty;
+
+            if (match.Groups[2].Success && int.TryParse(match.Groups[2].Value, out var part))
+            {
+                if (!TrySplitPlayerName(trimmed, out var firstName, out var lastName))
+                    return string.Empty;
+
+                return part switch
+                {
+                    1 => firstName,
+                    2 => lastName ?? firstName,
+                    _ => trimmed,
+                };
+            }
+
+            return trimmed;
         });
 
     /// <summary>

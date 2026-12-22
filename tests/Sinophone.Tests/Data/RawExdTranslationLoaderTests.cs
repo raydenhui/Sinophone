@@ -270,6 +270,85 @@ public class RawExdTranslationLoaderTests
     }
 
     [Fact]
+    public void BuildArtifact_ResolvesMixedFullAndSplitPlayerNameLinesAndPreservesSplitPartsInChinese()
+    {
+        static byte[] BuildKeyTextPayload(string rowKey, byte[] textBytes)
+        {
+            var keyBytes = Utf8(rowKey);
+            var payload = new byte[8 + keyBytes.Length + 1 + textBytes.Length + 1];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0), 0);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4), (uint)(keyBytes.Length + 1));
+            keyBytes.CopyTo(payload, 8);
+            textBytes.CopyTo(payload, 8 + keyBytes.Length + 1);
+            return payload;
+        }
+
+        const string mixedKey = "TEXT_TEST_001_MIXED";
+        const string splitCnKey = "TEXT_TEST_001_SPLIT_CN";
+        const string solutionKey = "TEXT_TEST_001_SOLUTION";
+
+        var exh = NativeTestData.BuildExh(8, [0, 4], [(0, 10)], 1);
+        var exd = NativeTestData.BuildExd(
+        [
+            (1u, BuildKeyTextPayload(mixedKey, MacroBytes("<string(gstr1)>, please ask <split(<string(gstr1)>, ,1)> and <split(<string(gstr1)>, ,2)>.")), 0),
+            (2u, BuildKeyTextPayload(splitCnKey, MacroBytes("Well met, <split(<string(gstr1)>, ,1)> of House <split(<string(gstr1)>, ,2)>!")), 0),
+            (3u, BuildKeyTextPayload(solutionKey, MacroBytes("<string(gstr1)> found a Solution.")), 0),
+        ]);
+
+        var rows = new Dictionary<uint, byte[][]>
+        {
+            [1] = [Utf8(mixedKey), MacroBytes("<string(gstr1)>，請轉告<split(<string(gstr1)>, ,1)>與<split(<string(gstr1)>, ,2)>。")],
+            [2] = [Utf8(splitCnKey), MacroBytes("你好，<split(<string(gstr1)>, ,2)>家的<split(<string(gstr1)>, ,1)>！")],
+            [3] = [Utf8(solutionKey), MacroBytes("<string(gstr1)>找到了解法。")],
+        };
+
+        var artifact = RawExdTranslationLoader.BuildArtifact(
+            ["custom/003/TestPlayerName_00001"],
+            _ => rows,
+            path => path switch
+            {
+                "exd/custom/003/TestPlayerName_00001.exh" => exh,
+                "exd/custom/003/TestPlayerName_00001_0_en.exd" => exd,
+                _ => null,
+            },
+            "en",
+            "TC",
+            "2026.12.22");
+
+        var parsed = new ParsedArtifacts(ChineseVariant.Traditional, artifact, null);
+
+        // Standard two-word name: mixed full + first + last line, split Chinese output, and substring-safe Solution line.
+        var store = TranslationStore.Build(
+            parsed,
+            [],
+            ChineseVariant.Traditional,
+            new FakePluginLog(),
+            displayResolver: text => MacroNormalizer.CleanForDisplay(text, playerName: "Nedyar Sol"),
+            playerName: () => "Nedyar Sol")!;
+
+        Assert.True(store.TryGetDialogue("Nedyar Sol, please ask Nedyar and Sol.", out var mixedCn));
+        Assert.Equal("Nedyar Sol，請轉告Nedyar與Sol。", mixedCn);
+
+        Assert.True(store.TryGetDialogue("Well met, Nedyar of House Sol!", out var splitCn));
+        Assert.Equal("你好，Sol家的Nedyar！", splitCn);
+
+        Assert.True(store.TryGetDialogue("Nedyar Sol found a Solution.", out var solutionCn));
+        Assert.Equal("Nedyar Sol找到了解法。", solutionCn);
+
+        // Name part that is a substring of "Player" ("Play") must not corrupt already-replaced placeholders.
+        var playStore = TranslationStore.Build(
+            parsed,
+            [],
+            ChineseVariant.Traditional,
+            new FakePluginLog(),
+            displayResolver: text => MacroNormalizer.CleanForDisplay(text, playerName: "Ray Play"),
+            playerName: () => "Ray Play")!;
+
+        Assert.True(playStore.TryGetDialogue("Ray Play, please ask Ray and Play.", out var playMixedCn));
+        Assert.Equal("Ray Play，請轉告Ray與Play。", playMixedCn);
+    }
+
+    [Fact]
     public void BuildArtifact_MapsSelectionAndEntityNameSheetSlots()
     {
         static byte[][] WithSlots(int length, params (int Index, string Text)[] entries)

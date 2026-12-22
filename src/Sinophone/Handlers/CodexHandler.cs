@@ -154,7 +154,12 @@ public sealed unsafe class CodexHandler : IDisposable
         }
         else
         {
-            _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true, skipEditableInputs: true);
+            _swapper.CheckPeriodicFingerprint(
+                addonName,
+                liveAddon,
+                includeListRenderers: true,
+                skipEditableInputs: true,
+                includeNestedListRenderers: true);
         }
 
         var changedByGame = _swapper.SyncForDraw(addonName, liveAddon);
@@ -175,7 +180,12 @@ public sealed unsafe class CodexHandler : IDisposable
 
         _signatures[addonName] = ComputeLiveSignature(addon);
         TranslateAddonCore(_swapper, addonName, addon, lookup);
-        _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true, skipEditableInputs: true);
+        _swapper.RecordVisibleTextFingerprint(
+            addonName,
+            addon,
+            includeListRenderers: true,
+            skipEditableInputs: true,
+            includeNestedListRenderers: true);
     }
 
     /// <summary>
@@ -192,8 +202,7 @@ public sealed unsafe class CodexHandler : IDisposable
             return false;
 
         swapper.BindAddon(addonName, addon);
-        var nodes = swapper.CollectTextNodes(addon, skipEditableInputs: true);
-        swapper.CollectComponentListRendererNodes(addon, nodes);
+        var nodes = swapper.CollectTextNodes(addon, skipEditableInputs: true, includeNestedListRenderers: true);
         swapper.PruneToCollectedNodes(addonName);
 
         var swappedAny = false;
@@ -237,14 +246,13 @@ public sealed unsafe class CodexHandler : IDisposable
             }
 
             var fitMode = CodexTextPolicy.FitModeFor(isMultiLine, isAutoAdjustSingleLine);
-            swapper.SwapUtf8(
+            swappedAny |= swapper.SwapUtf8(
                 addonName,
                 node,
                 displayKey,
                 translatedBytes,
                 fitMode,
                 maxWrapExtraHeight: 0);
-            swappedAny = true;
         }
 
         swapper.MarkScanned(addonName, clearDirty: true);

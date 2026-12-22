@@ -15,12 +15,13 @@ internal sealed record DynamicLookupBundle(
     ShopLookup ShopLookup,
     MapLookup MapLookup,
     CollectibleLookup CollectibleLookup,
+    CodexLookup CodexLookup,
     MenuLookup MenuLookup,
     ChatLogLookup ChatLogLookup);
 
 /// <summary>
-/// Evaluates all 23 <see cref="SurfaceDescriptor.SupportsInGameText"/> components through the real
-/// shipped lookup pipelines (<see cref="TranslationStore"/> + all 8 dynamic <c>*Lookup</c> classes
+/// Evaluates all 24 <see cref="SurfaceDescriptor.SupportsInGameText"/> components through the real
+/// shipped lookup pipelines (<see cref="TranslationStore"/> + all 9 dynamic <c>*Lookup</c> classes
 /// and <c>*TextPolicy</c> rules) and tracks per-surface resolution, exactness, Show English parity,
 /// intentional skips, and sheet reach vs <see cref="DisplayMode.NativePage"/>.
 /// </summary>
@@ -36,7 +37,7 @@ internal sealed class InGameTextEvaluator
         _enDirectory = enDirectory;
     }
 
-    /// <summary>All English CSV sheet names needed by the 8 dynamic Compatible Native lookups.</summary>
+    /// <summary>All English CSV sheet names needed by the 9 dynamic Compatible Native lookups.</summary>
     public static IReadOnlyList<string> DynamicLookupSheets { get; } =
     [
         "Item",
@@ -94,6 +95,7 @@ internal sealed class InGameTextEvaluator
         "LogMessage",
         .. ShopLookup.ShopSheetNames,
         .. CollectibleLookup.CollectibleSheetNames,
+        .. CodexLookup.CodexSheetNames,
     ];
 
     public Dictionary<TranslationSurface, Tally> Run(
@@ -236,6 +238,28 @@ internal sealed class InGameTextEvaluator
             englishGuardianDeities: LoadTwoColumns("GuardianDeity", "Name", "Description"),
             englishOnlineStatuses: LoadColumn("OnlineStatus", "Name"));
 
+        var codexLookup = CodexLookup.Build(
+            _variant,
+            conversion,
+            primaryRaw,
+            fallbackRaw,
+            akatsukiText: LoadColumn("AkatsukiNoteString", "Text"),
+            mycNames: LoadColumn("MYCWarResultNotebook", "Name"),
+            mycDescs: LoadColumn("MYCWarResultNotebook", "Description"),
+            vvdNames: LoadColumn("VVDNotebookContents", "Name"),
+            vvdDescs: LoadColumn("VVDNotebookContents", "Description"),
+            vvdSeries: LoadColumn("VVDNotebookSeries", "Name"),
+            vvdRouteLabels: LoadColumn("VVDVoteRouteLabel", "Text"),
+            mkdNames: LoadColumn("MKDLore", "Name"),
+            mkdDescs: LoadColumn("MKDLore", "Description"),
+            weeklyBingoText: LoadColumn("WeeklyBingoText", "Description"),
+            questRedoChapterNames: LoadColumn("QuestRedoChapterUI", "ChapterName"),
+            questRedoChapterParts: LoadColumn("QuestRedoChapterUI", "ChapterPart"),
+            questRedoTransients: LoadColumn("QuestRedoChapterUI", "Transient"),
+            questRedoCategories: LoadColumn("QuestRedoChapterUICategory", "Expac"),
+            questRedoTabs: LoadColumn("QuestRedoChapterUITab", "Text"),
+            relicNoteCategories: LoadColumn("RelicNoteCategory", "Text"));
+
         var menuLookup = MenuLookup.Build(
             _variant,
             conversion,
@@ -280,6 +304,7 @@ internal sealed class InGameTextEvaluator
             MapLookup: mapLookup,
             ShopLookup: shopLookup,
             CollectibleLookup: collectibleLookup,
+            CodexLookup: codexLookup,
             MenuLookup: menuLookup,
             ChatLogLookup: chatLogLookup,
             StatusDetails: statusDetails);
@@ -301,6 +326,7 @@ internal sealed class InGameTextEvaluator
             shopLookup,
             mapLookup,
             collectibleLookup,
+            codexLookup,
             menuLookup,
             chatLogLookup);
     }
@@ -325,6 +351,7 @@ internal sealed class InGameTextEvaluator
         results[TranslationSurface.StatusDescriptions] = EvaluateStatusDescriptions(bundle.SurfaceLookup, loadTable, primaryRaw);
         results[TranslationSurface.Quests] = EvaluateQuests(bundle.QuestLookup, loadTable, primaryRaw);
         results[TranslationSurface.QuestDetails] = EvaluateQuestDetails(bundle.QuestLookup, loadTable, primaryRaw);
+        results[TranslationSurface.CodexAndNotes] = EvaluateCodexAndNotes(bundle.CodexLookup, loadTable, primaryRaw);
         results[TranslationSurface.Map] = EvaluateMap(bundle.MapLookup, loadTable, primaryRaw);
         results[TranslationSurface.MinionsAndPets] = EvaluateMinionsAndPets(bundle.CollectibleLookup, loadTable, primaryRaw);
         results[TranslationSurface.CollectibleNames] = EvaluateCollectibleNames(bundle.CollectibleLookup, loadTable, primaryRaw);
@@ -546,6 +573,64 @@ internal sealed class InGameTextEvaluator
         ProbeByRow(tally, "WKSMissionText.Text", loadTable("WKSMissionText"), ["Text"], primaryRaw, "WKSMissionText", 0,
             (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null,
             (_, en) => lookup.TryResolveDutyObjectiveByEnglish(en, out var zh) ? zh : null);
+        return tally;
+    }
+
+    private static Tally EvaluateCodexAndNotes(
+        CodexLookup lookup,
+        Func<string, EnCsvTable?> loadTable,
+        IReadOnlyDictionary<string, Dictionary<uint, byte[][]>> primaryRaw)
+    {
+        var tally = new Tally();
+        ProbeByRow(tally, "AkatsukiNoteString.Text", loadTable("AkatsukiNoteString"), ["Text"], primaryRaw, "AkatsukiNoteString", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        // MYCWarResultNotebook slot 0 is protected NameJP; slot 1 is Name and slot 2 is Description.
+        ProbeByRow(tally, "MYCWarResultNotebook.Name", loadTable("MYCWarResultNotebook"), ["Name"], primaryRaw, "MYCWarResultNotebook", 1,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "MYCWarResultNotebook.Description", loadTable("MYCWarResultNotebook"), ["Description"], primaryRaw, "MYCWarResultNotebook", 2,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "VVDNotebookContents.Name", loadTable("VVDNotebookContents"), ["Name"], primaryRaw, "VVDNotebookContents", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "VVDNotebookContents.Description", loadTable("VVDNotebookContents"), ["Description"], primaryRaw, "VVDNotebookContents", 1,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "VVDNotebookSeries.Name", loadTable("VVDNotebookSeries"), ["Name"], primaryRaw, "VVDNotebookSeries", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "VVDVoteRouteLabel.Text", loadTable("VVDVoteRouteLabel"), ["Text"], primaryRaw, "VVDVoteRouteLabel", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "MKDLore.Name", loadTable("MKDLore"), ["Name"], primaryRaw, "MKDLore", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "MKDLore.Description", loadTable("MKDLore"), ["Description"], primaryRaw, "MKDLore", 1,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "WeeklyBingoText.Description", loadTable("WeeklyBingoText"), ["Description"], primaryRaw, "WeeklyBingoText", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "QuestRedoChapterUI.ChapterName", loadTable("QuestRedoChapterUI"), ["ChapterName"], primaryRaw, "QuestRedoChapterUI", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "QuestRedoChapterUI.ChapterPart", loadTable("QuestRedoChapterUI"), ["ChapterPart"], primaryRaw, "QuestRedoChapterUI", 1,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "QuestRedoChapterUI.Transient", loadTable("QuestRedoChapterUI"), ["Transient"], primaryRaw, "QuestRedoChapterUI", 2,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "QuestRedoChapterUICategory.Expac", loadTable("QuestRedoChapterUICategory"), ["Expac"], primaryRaw, "QuestRedoChapterUICategory", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "QuestRedoChapterUITab.Text", loadTable("QuestRedoChapterUITab"), ["Text"], primaryRaw, "QuestRedoChapterUITab", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
+        ProbeByRow(tally, "RelicNoteCategory.Text", loadTable("RelicNoteCategory"), ["Text"], primaryRaw, "RelicNoteCategory", 0,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null,
+            (_, en) => lookup.TryResolveCodexText(en, out var zh) ? zh : null);
         return tally;
     }
 

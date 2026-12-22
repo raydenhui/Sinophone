@@ -186,6 +186,7 @@ public class ScriptTextTemplateTests
             "Welcome, <string(gstr1)>!",
             "Hire <string(lstr1)>?",
             "Rate is <num(lnum2)>%.",
+            "Duration is <fixed(lnum1,2)>s.",
             "Give <kilo(lnum1,\\,)> cowries.",
             "Behold <ennoun(Item,2,lnum1,1,1)>!",
             "Released <head(<string(lstr1)>)>.",

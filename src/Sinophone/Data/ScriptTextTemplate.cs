@@ -87,6 +87,7 @@ public static partial class ScriptTextTemplate
                 case MacroCode.Sec:
                 case MacroCode.Time:
                 case MacroCode.Float:
+                case MacroCode.Fixed:
                 case MacroCode.Digit:
                 case MacroCode.Ordinal:
                 case MacroCode.EnNoun:

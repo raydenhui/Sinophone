@@ -31,6 +31,14 @@ public class CodexTextPolicyTests : IDisposable
             {
                 [4] = [Utf8("s1d1_re"), Utf8("天然要害沙斯塔夏溶洞")],
             },
+            ["PlaceName"] = new()
+            {
+                [10] = [Utf8("西薩納蘭"), Utf8("西薩納蘭")],
+            },
+            ["Leve"] = new()
+            {
+                [20] = [Utf8("討伐任務：沙丘強盜"), Utf8("討伐盤據在沙丘的強盜。")],
+            },
             ["Addon"] = new()
             {
                 [14851] = [Utf8("無盡百科")],
@@ -58,6 +66,20 @@ public class CodexTextPolicyTests : IDisposable
             fallbackRawSheets: null,
             englishConditions: [(4u, "Sastasha", "Sastasha")]);
 
+        var maps = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: primaryRaw,
+            fallbackRawSheets: null,
+            englishPlaces: [(10u, "Western Thanalan", "Western Thanalan")]);
+
+        var quests = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [],
+            englishLeves: [(20u, "Necrologos: Pale Moonlight", "Slay the brigands.")],
+            primaryRawSheets: primaryRaw);
+
         var menus = MenuLookup.Build(
             ChineseVariant.Traditional,
             ChineseConversion.None,
@@ -80,6 +102,8 @@ public class CodexTextPolicyTests : IDisposable
             extras: new NativeSurfaceExtraSheets(
                 CodexLookup: codex,
                 DutyLookup: duties,
+                MapLookup: maps,
+                QuestLookup: quests,
                 MenuLookup: menus));
     }
 
@@ -211,10 +235,57 @@ public class CodexTextPolicyTests : IDisposable
         Assert.Equal("天然要害沙斯塔夏溶洞", dutyCn);
         Assert.False(isMultiLine);
 
-        // Duty fallback is scoped to WeeklyBingo only.
+        // Duty fallback is scoped to WeeklyBingo and RelicNoteBook only.
         Assert.False(CodexTextPolicy.TryTranslatePlainText(
             CodexTextPolicy.AkatsukiNoteAddon,
             "Sastasha",
+            lookup,
+            out _,
+            out _));
+    }
+
+    [Fact]
+    public void TryTranslatePlainText_RelicNoteBookFallsBackToDutyPlaceAndLeveLookups()
+    {
+        var lookup = CreateSampleLookup();
+
+        Assert.True(CodexTextPolicy.TryTranslatePlainText(
+            CodexTextPolicy.RelicNoteBookAddon,
+            "Sastasha",
+            lookup,
+            out var dutyCn,
+            out var dutyMulti));
+        Assert.Equal("天然要害沙斯塔夏溶洞", dutyCn);
+        Assert.False(dutyMulti);
+
+        Assert.True(CodexTextPolicy.TryTranslatePlainText(
+            CodexTextPolicy.RelicNoteBookAddon,
+            "Western Thanalan",
+            lookup,
+            out var placeCn,
+            out var placeMulti));
+        Assert.Equal("西薩納蘭", placeCn);
+        Assert.False(placeMulti);
+
+        Assert.True(CodexTextPolicy.TryTranslatePlainText(
+            CodexTextPolicy.RelicNoteBookAddon,
+            "Necrologos: Pale Moonlight",
+            lookup,
+            out var leveCn,
+            out var leveMulti));
+        Assert.Equal("討伐任務：沙丘強盜", leveCn);
+        Assert.False(leveMulti);
+
+        // Place and leve fallbacks stay isolated from AkatsukiNote.
+        Assert.False(CodexTextPolicy.TryTranslatePlainText(
+            CodexTextPolicy.AkatsukiNoteAddon,
+            "Western Thanalan",
+            lookup,
+            out _,
+            out _));
+        Assert.False(CodexTextPolicy.TryTranslatePlainText(
+            CodexTextPolicy.AkatsukiNoteAddon,
+            "Necrologos: Pale Moonlight",
             lookup,
             out _,
             out _));

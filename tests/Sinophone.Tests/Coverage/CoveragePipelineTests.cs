@@ -651,6 +651,8 @@ public sealed class CoveragePipelineTests : IDisposable
             ["Weather"] = new() { [1] = [U("晴朗"), U("萬里無雲。")] },
             ["Companion"] = new() { [1] = [U("陸行鳥寶寶"), U("陸行鳥寶寶")] },
             ["Mount"] = new() { [1] = [U("專屬陸行鳥"), U("專屬陸行鳥")] },
+            ["AkatsukiNoteString"] = new() { [1] = [U("塔塔露")] },
+            ["MYCWarResultNotebook"] = new() { [1] = [U("バイシャーエン"), U("拜沙延"), U("博茲雅領袖。")] },
             ["MainCommand"] = new() { [1] = [U("角色")] },
             ["ConfigKey"] = new() { [1] = [U("KEY_JUMP"), U("跳躍")] },
             ["Addon"] = new() { [1] = [U("確定")], [2] = [U("共 <IntegerParameter(1)> 個")] },
@@ -677,6 +679,8 @@ public sealed class CoveragePipelineTests : IDisposable
             ["Weather"] = EnCsvTable.Parse("#,Name,Description\n1,\"Clear Skies\",\"Not a cloud.\"\n"),
             ["Companion"] = EnCsvTable.Parse("#,Singular,Plural\n1,\"Baby Chocobo\",\"Baby Chocobos\"\n"),
             ["Mount"] = EnCsvTable.Parse("#,Singular,Plural\n1,\"Company Chocobo\",\"Company Chocobos\"\n"),
+            ["AkatsukiNoteString"] = EnCsvTable.Parse("#,Text\n1,\"Tataru\"\n"),
+            ["MYCWarResultNotebook"] = EnCsvTable.Parse("#,Name,Description\n1,\"Bajsaljen\",\"Leader of Bozja.\"\n"),
             ["MainCommand"] = EnCsvTable.Parse("#,Name\n1,\"Character\"\n"),
             ["ConfigKey"] = EnCsvTable.Parse("#,Text\n1,\"Jump\"\n"),
             ["Addon"] = EnCsvTable.Parse("#,Text\n1,\"Confirm\"\n2,\"Total <IntegerParameter(1)>\"\n"),
@@ -717,6 +721,14 @@ public sealed class CoveragePipelineTests : IDisposable
             raw,
             englishCompanions: [(1, "Baby Chocobo", "Baby Chocobos")],
             englishMounts: [(1, "Company Chocobo", "Company Chocobos")]);
+        var codexLookup = CodexLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            raw,
+            fallbackRawSheets: null,
+            akatsukiText: [(1, "Tataru")],
+            mycNames: [(1, "Bajsaljen")],
+            mycDescs: [(1, "Leader of Bozja.")]);
         var menuLookup = MenuLookup.Build(
             ChineseVariant.Traditional,
             ChineseConversion.None,
@@ -744,12 +756,13 @@ public sealed class CoveragePipelineTests : IDisposable
                 MapLookup: mapLookup,
                 ShopLookup: shopLookup,
                 CollectibleLookup: collectibleLookup,
+                CodexLookup: codexLookup,
                 MenuLookup: menuLookup,
                 ChatLogLookup: chatLogLookup,
                 StatusDetails: [(1, "Rampart", "Reduces damage taken.")]));
 
         var bundle = new DynamicLookupBundle(
-            surfaceLookup, questLookup, dutyLookup, shopLookup, mapLookup, collectibleLookup, menuLookup, chatLogLookup);
+            surfaceLookup, questLookup, dutyLookup, shopLookup, mapLookup, collectibleLookup, codexLookup, menuLookup, chatLogLookup);
 
         var results = InGameTextEvaluator.EvaluateFromBundle(bundle, tables, raw);
 
@@ -761,6 +774,7 @@ public sealed class CoveragePipelineTests : IDisposable
         Assert.Equal(1, results[TranslationSurface.StatusDescriptions].Resolved);
         Assert.Equal(2, results[TranslationSurface.Quests].Resolved);
         Assert.Equal(1, results[TranslationSurface.QuestDetails].Resolved);
+        Assert.Equal(3, results[TranslationSurface.CodexAndNotes].Resolved);
         Assert.Equal(2, results[TranslationSurface.Map].Resolved);
         Assert.Equal(1, results[TranslationSurface.MinionsAndPets].Resolved);
         Assert.Equal(1, results[TranslationSurface.CollectibleNames].Resolved);

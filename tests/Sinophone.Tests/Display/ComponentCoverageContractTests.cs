@@ -237,10 +237,42 @@ public class ComponentCoverageContractTests
         var report = StaticAuditor.Run();
 
         Assert.Empty(report.Errors);
+        Assert.Empty(report.Warnings);
         Assert.Equal(41, report.Surfaces.Count);
         Assert.Equal(38, report.TotalPageComponents);
         Assert.Equal(24, report.TotalInGameTextSurfaces);
         Assert.Equal(3, report.TotalOverlaySurfaces);
         Assert.Equal(3, report.TotalSupersededSurfaces);
+    }
+
+    [Fact]
+    public void Plugin_NeedsSurfaceLookup_MatchesEverySurfaceLookupBackedInGameTextSurface()
+    {
+        HashSet<TranslationSurface> storeOnlyInGameSurfaces =
+        [
+            TranslationSurface.Talk,
+            TranslationSurface.Subtitle,
+            TranslationSurface.ChatBubbles,
+            TranslationSurface.BattleTalk,
+            TranslationSurface.Selection,
+            TranslationSurface.Nameplates,
+        ];
+
+        foreach (var descriptor in SurfaceRegistry.All.Where(static d => d.SupportsInGameText))
+        {
+            var config = new Configuration
+            {
+                Enabled = true,
+                NativeUiEnabled = false,
+                PageAllSheets = false,
+            };
+            foreach (var other in SurfaceRegistry.All)
+                config.SurfaceSettingsFor(other.Surface).Mode = DisplayMode.Off;
+
+            config.SurfaceSettingsFor(descriptor.Surface).Mode = DisplayMode.InGameText;
+
+            var expected = !storeOnlyInGameSurfaces.Contains(descriptor.Surface);
+            Assert.Equal(expected, Plugin.NeedsSurfaceLookup(config));
+        }
     }
 }

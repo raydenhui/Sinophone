@@ -198,4 +198,42 @@ public class CodexLookupTests
         Assert.True(lookup.TryResolveCodexText("Enemies", out var relic));
         Assert.Equal("討伐", relic);
     }
+
+    [Fact]
+    public void Build_PairsChineseConditionalBranchesWithEnglishBranchesAndFallsBackOnMismatch()
+    {
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["AkatsukiNoteString"] = new()
+            {
+                // 2 Chinese branches match 2 English branches (female / male).
+                [10] = [NativeTestData.MacroBytes("光之戰士與<ifpcgender(她,他)>的同伴一同前往第一世界。")],
+                // 3 Chinese branches vs 2 English branches -> fall back to default display text.
+                [11] = [NativeTestData.MacroBytes("前往<ifpcgender(她,他)>所守護的<ifpcgender(大地,天空)>。")],
+            },
+        };
+
+        var lookup = CodexLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            fallbackRawSheets: null,
+            akatsukiText:
+            [
+                (10u, "The Warrior of Light and her companions journeyed to the First."),
+                (10u, "The Warrior of Light and his companions journeyed to the First."),
+                (11u, "She walked the path ahead."),
+                (11u, "He walked the path ahead."),
+            ]);
+
+        Assert.True(lookup.TryResolveCodexText("The Warrior of Light and her companions journeyed to the First.", out var female));
+        Assert.Equal("光之戰士與她的同伴一同前往第一世界。", female);
+
+        Assert.True(lookup.TryResolveCodexText("The Warrior of Light and his companions journeyed to the First.", out var male));
+        Assert.Equal("光之戰士與他的同伴一同前往第一世界。", male);
+
+        Assert.True(lookup.TryResolveCodexText("She walked the path ahead.", out var mismatchedFemale));
+        Assert.True(lookup.TryResolveCodexText("He walked the path ahead.", out var mismatchedMale));
+        Assert.Equal(mismatchedFemale, mismatchedMale);
+    }
 }

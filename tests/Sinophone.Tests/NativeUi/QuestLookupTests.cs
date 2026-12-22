@@ -1388,4 +1388,55 @@ public class QuestLookupTests
         Assert.True(lookup.TryResolveQuestDetailLineForAny([], "Collect stellar samples", null, out var wks));
         Assert.Equal("收集特殊礦石", wks);
     }
+
+    [Fact]
+    public async Task QuestScriptCache_ResolvesSplitPlayerNamePartsInQuestDetails()
+    {
+        static byte[] BuildRawRowPayload(string key, byte[] textBytes)
+        {
+            var keyBytes = Encoding.UTF8.GetBytes(key);
+            var payload = new byte[8 + keyBytes.Length + 1 + textBytes.Length + 1];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(0), 0);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4), (uint)(keyBytes.Length + 1));
+            keyBytes.CopyTo(payload, 8);
+            textBytes.CopyTo(payload, 8 + keyBytes.Length + 1);
+            return payload;
+        }
+
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 10)], 1);
+        var clientScript = NativeTestData.BuildExd(
+        [
+            (0u, BuildRawRowPayload("TEXT_TESTQ_00001_TODO_00", NativeTestData.MacroBytes("Speak with <split(<string(gstr1)>, ,1)> of <split(<string(gstr1)>, ,2)>.")), 0),
+        ]);
+        var primaryScript = NativeTestData.BuildExd(
+        [
+            (0u, BuildRawRowPayload("TEXT_TESTQ_00001_TODO_00", NativeTestData.MacroBytes("與<split(<string(gstr1)>, ,2)>家的<split(<string(gstr1)>, ,1)>對話。")), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/TestQ_00001.exh"] = scriptExh,
+            ["exd/quest/000/TestQ_00001_0_en.exd"] = clientScript,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/TestQ_00001.exh"] = scriptExh,
+            ["exd/quest/000/TestQ_00001_0_tc.exd"] = primaryScript,
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            primaryVariant: ChineseVariant.Traditional,
+            conversion: ChineseConversion.None,
+            englishQuests: [(65_537u, "Split Name Quest", "TestQ_00001")],
+            readPrimarySheet: sheet => primarySource.ReadSheetStrings(sheet),
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        Assert.False(lookup.TryResolveQuestDetailLine(65_537u, "Speak with Nedyar of Sol.", null, out _, playerName: "Nedyar Sol"));
+        await lookup.WaitForPendingScriptsAsync();
+
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Speak with Nedyar of Sol.", null, out var chinese, playerName: "Nedyar Sol"));
+        Assert.Equal("與Sol家的Nedyar對話。", chinese);
+    }
 }
