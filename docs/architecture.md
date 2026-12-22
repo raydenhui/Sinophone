@@ -113,6 +113,7 @@ src/Sinophone/
     ComponentGroupUiState.cs Ephemeral expand/collapse state for expandable component groups.
     DisplayModeResolver.cs Picks Page, InGameText, Overlay, or Off (yielding superseded surfaces when their page sibling serves).
     ComponentPresets.cs   The four presets (including hybrid Plugin-safe), category- and group-level mode changes, supersede checks, and Show English gating.
+    ComponentProfiles.cs  User-saved custom profile slots (Custom 1–4) and portable JSON export/import for migrating translation settings.
     SetupWizardState.cs   State machine for the 5-step setup wizard (language, font choice, source, preset, summary).
     ConfigurationMigration.cs Migrates v1–v8 configs forward to v9 (v5 surface preferences, v6 Talk ShowEnglish, v7/v8/v9 lossless splits).
   UI/
@@ -122,7 +123,7 @@ src/Sinophone/
     FirstRunWindow.cs     5-step setup wizard matching ConfigWindow, paired with NativeFontCheckPreview.
     NativeFontCheckPreview.cs Displays the live _TextGimmickHint FFXIV banner with Chinese text for game-font checks.
     ConfigWindow.cs       Settings window: sidebar navigation shell, cards, General, Game font, Appearance, Data, Logs, and Status sections.
-    ConfigWindow.Components.cs  Presets card, expandable component-group mode table, and surface options.
+    ConfigWindow.Components.cs  Presets & custom profiles card (Custom 1–4, JSON export/import), expandable component-group mode table, and surface options.
     ConfigWindow.NativeUi.cs    Game-pages card (Components) and raw-source card (Data).
     ConfigWindow.Testing.cs     The dev-only testing view and its run controls.
     FontManager.cs        CJK font loading and font atlas rebuilds.

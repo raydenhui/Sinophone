@@ -28,6 +28,16 @@ public sealed partial class ConfigWindow
     private static readonly string[] SurfaceModeIds = BuildEnumIds<TranslationSurface>("###", "Mode");
     private static readonly string[] SurfaceShowEnglishIds = BuildEnumIds<TranslationSurface>("###", "ShowEnglish");
     private static readonly string[] PresetIds = BuildEnumIds<ComponentPreset>("preset_", string.Empty);
+    private static readonly string[] CustomSlotIds = BuildCustomSlotIds();
+    private const string RenameProfilePopupId = "###renameCustomProfilePopup";
+
+    private static string[] BuildCustomSlotIds()
+    {
+        var ids = new string[ComponentProfiles.SlotCount];
+        for (var i = 0; i < ids.Length; i++)
+            ids[i] = string.Concat("customSlot_", i.ToString());
+        return ids;
+    }
 
     private static string[] BuildEnumIds<TEnum>(string prefix, string suffix)
         where TEnum : struct, Enum
@@ -39,19 +49,32 @@ public sealed partial class ConfigWindow
         return result;
     }
 
-    private ComponentPreset? GetCachedActivePreset()
+    private void EnsurePresetCache()
     {
-        if (!_activePresetCacheValid
-            || _cachedPresetEnabled != _configuration.Enabled
-            || _cachedPresetPageAllSheets != _configuration.PageAllSheets)
+        if (_activePresetCacheValid
+            && _cachedPresetEnabled == _configuration.Enabled
+            && _cachedPresetPageAllSheets == _configuration.PageAllSheets)
         {
-            _cachedActivePreset = ComponentPresets.DetectActivePreset(_configuration);
-            _cachedPresetEnabled = _configuration.Enabled;
-            _cachedPresetPageAllSheets = _configuration.PageAllSheets;
-            _activePresetCacheValid = true;
+            return;
         }
 
+        _cachedActivePreset = ComponentPresets.DetectActivePreset(_configuration);
+        _cachedActiveCustomSlot = ComponentProfiles.DetectActiveSlot(_configuration);
+        _cachedPresetEnabled = _configuration.Enabled;
+        _cachedPresetPageAllSheets = _configuration.PageAllSheets;
+        _activePresetCacheValid = true;
+    }
+
+    private ComponentPreset? GetCachedActivePreset()
+    {
+        EnsurePresetCache();
         return _cachedActivePreset;
+    }
+
+    private int? GetCachedActiveCustomSlot()
+    {
+        EnsurePresetCache();
+        return _cachedActiveCustomSlot;
     }
 
     private void DrawComponentsContent()
@@ -97,20 +120,32 @@ public sealed partial class ConfigWindow
 
         var active = GetCachedActivePreset();
 
-        if (!ImGui.BeginTable("###presetsGrid", 4, ImGuiTableFlags.SizingStretchSame))
-            return;
+        if (ImGui.BeginTable("###presetsGrid", 4, ImGuiTableFlags.SizingStretchSame))
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            PresetButton(text.PresetPluginSafe, text.PresetPluginSafeHint, ComponentPreset.PluginSafe, active);
+            ImGui.TableNextColumn();
+            PresetButton(text.PresetStoryOnly, text.PresetStoryOnlyHint, ComponentPreset.StoryOnly, active);
+            ImGui.TableNextColumn();
+            PresetButton(text.PresetFullChinese, text.PresetFullChineseHint, ComponentPreset.FullChinese, active);
+            ImGui.TableNextColumn();
+            PresetButton(text.PresetOverlayOnly, text.PresetOverlayOnlyHint, ComponentPreset.OverlayOnly, active);
 
-        ImGui.TableNextRow();
-        ImGui.TableNextColumn();
-        PresetButton(text.PresetPluginSafe, text.PresetPluginSafeHint, ComponentPreset.PluginSafe, active);
-        ImGui.TableNextColumn();
-        PresetButton(text.PresetStoryOnly, text.PresetStoryOnlyHint, ComponentPreset.StoryOnly, active);
-        ImGui.TableNextColumn();
-        PresetButton(text.PresetFullChinese, text.PresetFullChineseHint, ComponentPreset.FullChinese, active);
-        ImGui.TableNextColumn();
-        PresetButton(text.PresetOverlayOnly, text.PresetOverlayOnlyHint, ComponentPreset.OverlayOnly, active);
+            ImGui.EndTable();
+        }
 
-        ImGui.EndTable();
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        DrawCustomProfilesSection();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        DrawProfileTransferRow();
     }
 
     private void PresetButton(string label, string hint, ComponentPreset preset, ComponentPreset? active)
@@ -126,12 +161,261 @@ public sealed partial class ConfigWindow
         {
             ComponentPresets.Apply(_configuration, preset);
             _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
+            _profileStatusMessage = null;
             ApplySettingsAndInvalidate();
         }
 
         if (ImGui.IsItemHovered())
             UiTheme.DrawWrappedTooltip(hint, 360f);
     }
+
+    private void DrawCustomProfilesSection()
+    {
+        var text = Text;
+        ImGui.TextColored(SectionColor, text.CustomProfilesHeader);
+        ImGui.Spacing();
+
+        var activeSlot = GetCachedActiveCustomSlot();
+        var openRenamePopup = false;
+
+        if (ImGui.BeginTable("###customProfilesGrid", ComponentProfiles.SlotCount, ImGuiTableFlags.SizingStretchSame))
+        {
+            var iconButtonWidth = ImGui.GetFrameHeight();
+            var itemSpacingX = ImGui.GetStyle().ItemSpacing.X;
+
+            ImGui.TableNextRow();
+            for (var slot = 0; slot < ComponentProfiles.SlotCount; slot++)
+            {
+                ImGui.TableNextColumn();
+                ImGui.PushID(CustomSlotIds[slot]);
+
+                var saved = ComponentProfiles.FindSlot(_configuration, slot);
+                var label = CustomSlotDisplayName(text, slot, saved);
+                var isActive = saved is not null && activeSlot == slot;
+
+                // Top button: load saved profile (disabled while empty).
+                if (saved is null)
+                {
+                    ImGui.BeginDisabled();
+                    ImGui.Button($"{label}###load", new Vector2(-1f, 0f));
+                    ImGui.EndDisabled();
+
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        UiTheme.DrawWrappedTooltip(text.CustomProfileEmptyHint, 320f);
+                }
+                else
+                {
+                    var loadClicked = isActive
+                        ? UiTheme.DrawAccentButton($"{label}###load", new Vector2(-1f, 0f))
+                        : ImGui.Button($"{label}###load", new Vector2(-1f, 0f));
+
+                    if (loadClicked && ComponentProfiles.TryLoadSlot(_configuration, slot))
+                    {
+                        _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
+                        _profileStatusMessage = string.Format(text.CustomProfileLoadedStatus, label);
+                        _profileStatusIsError = false;
+                        ApplySettingsAndInvalidate();
+                    }
+
+                    if (ImGui.IsItemHovered())
+                    {
+                        var summary = ComponentProfiles.SummarizeModes(saved);
+                        UiTheme.DrawWrappedTooltip(
+                            string.Format(
+                                text.CustomProfileLoadHint,
+                                summary.NativePage,
+                                summary.InGameText,
+                                summary.Overlay,
+                                summary.Off),
+                            360f);
+                    }
+                }
+
+                // Bottom row: Save + Rename + Clear.
+                var saveWidth = Math.Max(44f, ImGui.GetContentRegionAvail().X - iconButtonWidth * 2f - itemSpacingX * 2f);
+                if (ImGui.Button($"{text.CustomProfileSave}###save", new Vector2(saveWidth, 0f)))
+                {
+                    var updated = ComponentProfiles.SaveSlot(_configuration, slot);
+                    var updatedLabel = CustomSlotDisplayName(text, slot, updated);
+                    _profileStatusMessage = string.Format(text.CustomProfileSavedStatus, updatedLabel);
+                    _profileStatusIsError = false;
+                    ApplySettingsAndInvalidate();
+                }
+
+                if (ImGui.IsItemHovered())
+                    UiTheme.DrawWrappedTooltip(saved is null ? text.CustomProfileSaveHint : text.CustomProfileOverwriteHint, 300f);
+
+                ImGui.SameLine();
+                ImGui.BeginDisabled(saved is null);
+                bool renameClicked;
+                using (_fontManager.IconFixedHandle.Push())
+                {
+                    renameClicked = ImGui.Button($"{FontAwesomeIcon.Pen.ToIconString()}###rename", new Vector2(iconButtonWidth, 0f));
+                }
+
+                if (renameClicked && saved is not null)
+                {
+                    _renamingProfileSlot = slot;
+                    _renameProfileBuffer = saved.Name;
+                    openRenamePopup = true;
+                }
+
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    UiTheme.DrawWrappedTooltip(text.CustomProfileRename, 240f);
+
+                ImGui.SameLine();
+                bool clearClicked;
+                using (_fontManager.IconFixedHandle.Push())
+                {
+                    clearClicked = ImGui.Button($"{FontAwesomeIcon.Trash.ToIconString()}###clear", new Vector2(iconButtonWidth, 0f));
+                }
+
+                if (clearClicked && ComponentProfiles.ClearSlot(_configuration, slot))
+                {
+                    _profileStatusMessage = string.Format(text.CustomProfileClearedStatus, label);
+                    _profileStatusIsError = false;
+                    ApplySettingsAndInvalidate();
+                }
+
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    UiTheme.DrawWrappedTooltip(text.CustomProfileClear, 240f);
+
+                ImGui.EndDisabled();
+                ImGui.PopID();
+            }
+
+            ImGui.EndTable();
+        }
+
+        if (openRenamePopup)
+            ImGui.OpenPopup(RenameProfilePopupId);
+
+        DrawRenameProfilePopup();
+    }
+
+    private void DrawRenameProfilePopup()
+    {
+        if (!ImGui.BeginPopup(RenameProfilePopupId))
+            return;
+
+        var text = Text;
+        ImGui.TextUnformatted(text.CustomProfileRename);
+        ImGui.SetNextItemWidth(240f);
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        var submitted = ImGui.InputTextWithHint(
+            "###renameProfileInput",
+            text.CustomProfileRenamePlaceholder,
+            ref _renameProfileBuffer,
+            ComponentProfiles.MaxProfileNameLength * 4,
+            ImGuiInputTextFlags.EnterReturnsTrue);
+
+        if (submitted || UiTheme.DrawAccentButton($"{text.CustomProfileRenameApply}###renameApply"))
+        {
+            if (_renamingProfileSlot >= 0 && ComponentProfiles.RenameSlot(_configuration, _renamingProfileSlot, _renameProfileBuffer))
+                ApplySettingsAndInvalidate();
+
+            _renamingProfileSlot = -1;
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button($"{text.CustomProfileRenameCancel}###renameCancel"))
+        {
+            _renamingProfileSlot = -1;
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+    }
+
+    private void DrawProfileTransferRow()
+    {
+        var text = Text;
+
+        if (ImGui.Button($"{text.ProfileExportButton}###exportProfiles"))
+        {
+            _fileDialog.SaveFileDialog(
+                text.ProfileExportDialogTitle,
+                ".json",
+                "sinophone-settings",
+                ".json",
+                (ok, path) =>
+                {
+                    if (_disposed || !ok || string.IsNullOrWhiteSpace(path))
+                        return;
+
+                    var result = ComponentProfiles.ExportToFile(path, _configuration);
+                    SetProfileTransferFeedback(result, isImport: false);
+                });
+        }
+
+        if (ImGui.IsItemHovered())
+            UiTheme.DrawWrappedTooltip(text.ProfileExportHint, 360f);
+
+        ImGui.SameLine();
+        if (ImGui.Button($"{text.ProfileImportButton}###importProfiles"))
+        {
+            _fileDialog.OpenFileDialog(
+                text.ProfileImportDialogTitle,
+                ".json",
+                (ok, path) =>
+                {
+                    if (_disposed || !ok || string.IsNullOrWhiteSpace(path))
+                        return;
+
+                    var result = ComponentProfiles.ImportFromFile(path, _configuration);
+                    if (result.Success)
+                    {
+                        _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
+                        ApplySettingsAndInvalidate();
+                    }
+
+                    SetProfileTransferFeedback(result, isImport: true);
+                });
+        }
+
+        if (ImGui.IsItemHovered())
+            UiTheme.DrawWrappedTooltip(text.ProfileImportHint, 360f);
+
+        if (!string.IsNullOrEmpty(_profileStatusMessage))
+        {
+            ImGui.Spacing();
+            ImGui.PushStyleColor(ImGuiCol.Text, _profileStatusIsError ? ErrorColor : ActiveGreenColor);
+            ImGui.TextWrapped(_profileStatusMessage);
+            ImGui.PopStyleColor();
+        }
+    }
+
+    private void SetProfileTransferFeedback(ProfileTransferResult result, bool isImport)
+    {
+        var text = Text;
+        if (result.Success)
+        {
+            _profileStatusIsError = false;
+            _profileStatusMessage = isImport
+                ? string.Format(text.ProfileImportSuccess, result.Detail ?? string.Empty, result.ImportedCustomSlotCount)
+                : string.Format(text.ProfileExportSuccess, result.Detail ?? string.Empty);
+            return;
+        }
+
+        _profileStatusIsError = true;
+        var reason = result.Error switch
+        {
+            ProfileTransferError.FileNotFound => text.ProfileErrorFileNotFound,
+            ProfileTransferError.FileTooLarge => text.ProfileErrorFileTooLarge,
+            ProfileTransferError.UnsupportedVersion => string.Format(text.ProfileErrorUnsupportedVersion, result.Detail ?? "?"),
+            ProfileTransferError.EmptyFile or ProfileTransferError.InvalidJson or ProfileTransferError.InvalidFormat
+                => text.ProfileErrorInvalidFile,
+            _ => result.Detail ?? text.ProfileErrorInvalidFile,
+        };
+        _profileStatusMessage = string.Format(text.ProfileTransferFailed, reason);
+    }
+
+    private static string CustomSlotDisplayName(InterfaceStrings text, int slot, CustomComponentProfile? saved)
+        => !string.IsNullOrWhiteSpace(saved?.Name)
+            ? saved.Name
+            : string.Format(text.CustomProfileSlotDefault, slot + 1);
 
     private void DrawComponentsTable()
     {
