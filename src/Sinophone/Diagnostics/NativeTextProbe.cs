@@ -56,6 +56,9 @@ public sealed unsafe class NativeTextProbe : IDisposable
     private string _savedAddon = string.Empty;
     private uint _savedNodeId;
     private string _savedText = string.Empty;
+    private TextFlags _savedFlags;
+    private ushort _savedWidth;
+    private ushort _savedHeight;
     private bool _hasSaved;
 
     public NativeTextProbe(IAddonLifecycle addonLifecycle, IGameGui gameGui, Configuration configuration, IPluginLog log)
@@ -175,6 +178,9 @@ public sealed unsafe class NativeTextProbe : IDisposable
         if (!_hasSaved || _savedNodeId != NodeId || _savedAddon != AddonName)
         {
             _savedText = node->NodeText.ToString();
+            _savedFlags = node->TextFlags;
+            _savedWidth = node->Width;
+            _savedHeight = node->Height;
             _savedAddon = AddonName;
             _savedNodeId = NodeId;
             _hasSaved = true;
@@ -221,8 +227,13 @@ public sealed unsafe class NativeTextProbe : IDisposable
             return false;
         }
 
-        node->SetText(_savedText);
-        node->ResizeNodeForCurrentText();
+        DrawNodeSwapper.RestoreOriginalTextWithoutRewrap(
+            node,
+            _savedText,
+            _savedFlags,
+            _savedWidth,
+            _savedHeight,
+            static (target, text) => target->SetText(text));
 
         LastResult = $"Restored {_savedText.Length} chars to {_savedAddon} node {_savedNodeId}.";
         _log.Info("Native probe: {Result}", LastResult);
@@ -234,6 +245,9 @@ public sealed unsafe class NativeTextProbe : IDisposable
     {
         _hasSaved = false;
         _savedText = string.Empty;
+        _savedFlags = TextFlags.None;
+        _savedWidth = 0;
+        _savedHeight = 0;
         _savedAddon = string.Empty;
         LastResult = "Saved text cleared.";
     }

@@ -961,6 +961,57 @@ public sealed unsafe class DrawNodeSwapperTests : IDisposable
         Assert.Equal(TextFlags.MultiLine, restoreCalls[^1]);
     }
 
+    [Fact]
+    public void RestoreOriginalTextWithoutRewrap_RestoresFlagsAndDimensionsWhenSetTextThrows()
+    {
+        const TextFlags initialFlags = TextFlags.MultiLine | TextFlags.WordWrap | TextFlags.Ellipsis;
+        var byteNode = AllocTextNode("Original", width: 460, height: 150, flags: initialFlags);
+        byteNode->Width = 300;
+        byteNode->Height = 90;
+
+        TextFlags byteSeenFlags = default;
+        Assert.Throws<InvalidOperationException>(() =>
+            DrawNodeSwapper.RestoreOriginalTextWithoutRewrap(
+                byteNode,
+                DrawNodeSwapper.ToNullTerminatedUtf8("Original"),
+                initialFlags,
+                originalWidth: 460,
+                originalHeight: 150,
+                (n, _) =>
+                {
+                    byteSeenFlags = n->TextFlags;
+                    throw new InvalidOperationException("boom");
+                }));
+
+        Assert.Equal(TextFlags.MultiLine, byteSeenFlags);
+        Assert.Equal(initialFlags, byteNode->TextFlags);
+        Assert.Equal((ushort)460, byteNode->Width);
+        Assert.Equal((ushort)150, byteNode->Height);
+
+        var stringNode = AllocTextNode("Original", width: 460, height: 150, flags: initialFlags);
+        stringNode->Width = 300;
+        stringNode->Height = 90;
+
+        TextFlags stringSeenFlags = default;
+        Assert.Throws<InvalidOperationException>(() =>
+            DrawNodeSwapper.RestoreOriginalTextWithoutRewrap(
+                stringNode,
+                "Original",
+                initialFlags,
+                originalWidth: 460,
+                originalHeight: 150,
+                (n, _) =>
+                {
+                    stringSeenFlags = n->TextFlags;
+                    throw new InvalidOperationException("boom");
+                }));
+
+        Assert.Equal(TextFlags.MultiLine, stringSeenFlags);
+        Assert.Equal(initialFlags, stringNode->TextFlags);
+        Assert.Equal((ushort)460, stringNode->Width);
+        Assert.Equal((ushort)150, stringNode->Height);
+    }
+
     private AtkComponentNode* AllocComponentNode(ComponentType componentType, out AtkTextNode* childTextNode, string childText)
     {
         var compNode = Alloc<AtkComponentNode>();

@@ -210,6 +210,109 @@ public sealed unsafe class NativeTextWriterTests : IDisposable
         Assert.Equal("Other line", ReadNodeText(otherAddonNode));
     }
 
+    [Fact]
+    public void RestoreAndRestoreAt_ClearWordWrapAndEllipsisWhenRestoringAlreadyWrappedOriginalText()
+    {
+        const string wrappedOriginal =
+            "Using a glamour prism on the selected item and \rplacing it into the glamour dresser.";
+        const TextFlags initialFlags = TextFlags.MultiLine | TextFlags.WordWrap | TextFlags.Ellipsis;
+
+        var talkNode = AllocTextNode(wrappedOriginal, width: 460, height: 150, fontSize: 12, lineSpacing: 14, flags: initialFlags);
+        var fitNode = AllocTextNode(wrappedOriginal, width: 460, height: 150, fontSize: 12, lineSpacing: 14, flags: initialFlags);
+        var bubbleNode = AllocTextNode(wrappedOriginal, width: 460, height: 150, fontSize: 12, lineSpacing: 14, flags: initialFlags);
+
+        var setTextFlags = new List<TextFlags>();
+        var simulateOverflow = false;
+        void SetTextRewrappingTightLines(AtkTextNode* node, string text)
+        {
+            setTextFlags.Add(node->TextFlags);
+            var normalized = text.Replace('\n', '\r');
+            if ((node->TextFlags & TextFlags.WordWrap) != 0)
+            {
+                var maxPerLine = Math.Max(1, node->Width / 10);
+                var sb = new StringBuilder(normalized.Length + 4);
+                var lineLen = 0;
+                foreach (var ch in normalized)
+                {
+                    if (lineLen >= maxPerLine)
+                    {
+                        sb.Append('\r');
+                        lineLen = 0;
+                    }
+
+                    sb.Append(ch);
+                    lineLen = ch == '\r' ? 0 : lineLen + 1;
+                }
+
+                normalized = sb.ToString();
+            }
+
+            if ((node->TextFlags & TextFlags.Ellipsis) != 0)
+                normalized += "…";
+
+            WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(normalized));
+        }
+
+        void ResizeNode(AtkTextNode* node)
+        {
+            node->Width = 420;
+            node->Height = simulateOverflow ? (ushort)400 : (ushort)120;
+        }
+
+        var writer = new NativeTextWriter(
+            new Configuration(),
+            new FakePluginLog(),
+            SetTextRewrappingTightLines,
+            ResizeNode,
+            (addon, id) => (addon, id) switch
+            {
+                ("Talk", NativeTextWriter.TalkTextNodeId) => talkNode,
+                ("TalkOverflow", NativeTextWriter.TalkTextNodeId) => fitNode,
+                _ => null,
+            },
+            addon => addon == "TalkOverflow" ? (ushort)20 : (ushort)200);
+
+        // 1. Write + Restore on a Talk node.
+        Assert.True(writer.Write("Talk", NativeTextWriter.TalkTextNodeId, "確定要使用幻象稜晶\n將所選道具化為幻影嗎？"));
+        writer.Restore("Talk", NativeTextWriter.TalkTextNodeId);
+        Assert.Equal(TextFlags.MultiLine, setTextFlags[^1]);
+        Assert.Equal(wrappedOriginal, ReadNodeText(talkNode));
+        Assert.DoesNotContain("\r\r", ReadNodeText(talkNode), StringComparison.Ordinal);
+        Assert.DoesNotContain("…", ReadNodeText(talkNode), StringComparison.Ordinal);
+        Assert.Equal(initialFlags, talkNode->TextFlags);
+        Assert.Equal((ushort)460, talkNode->Width);
+        Assert.Equal((ushort)150, talkNode->Height);
+        Assert.Equal((byte)12, talkNode->FontSize);
+        Assert.Equal((byte)14, talkNode->LineSpacing);
+
+        // 2. WriteFitted overflow fallback triggers Restore when FitHeight fails.
+        simulateOverflow = true;
+        Assert.False(writer.WriteFitted("TalkOverflow", NativeTextWriter.TalkTextNodeId, "確定要使用幻象稜晶\n將所選道具化為幻影嗎？"));
+        Assert.Equal(TextFlags.MultiLine, setTextFlags[^1]);
+        Assert.Equal(wrappedOriginal, ReadNodeText(fitNode));
+        Assert.DoesNotContain("\r\r", ReadNodeText(fitNode), StringComparison.Ordinal);
+        Assert.DoesNotContain("…", ReadNodeText(fitNode), StringComparison.Ordinal);
+        Assert.Equal(initialFlags, fitNode->TextFlags);
+        Assert.Equal((ushort)460, fitNode->Width);
+        Assert.Equal((ushort)150, fitNode->Height);
+        Assert.Equal((byte)12, fitNode->FontSize);
+        Assert.Equal((byte)14, fitNode->LineSpacing);
+
+        // 3. WriteAt + RestoreAt on a _MiniTalk bubble node.
+        simulateOverflow = false;
+        Assert.True(writer.WriteAt("_MiniTalk", (nint)bubbleNode, "確定要使用幻象稜晶\n將所選道具化為幻影嗎？"));
+        writer.RestoreAt("_MiniTalk", (nint)bubbleNode);
+        Assert.Equal(TextFlags.MultiLine, setTextFlags[^1]);
+        Assert.Equal(wrappedOriginal, ReadNodeText(bubbleNode));
+        Assert.DoesNotContain("\r\r", ReadNodeText(bubbleNode), StringComparison.Ordinal);
+        Assert.DoesNotContain("…", ReadNodeText(bubbleNode), StringComparison.Ordinal);
+        Assert.Equal(initialFlags, bubbleNode->TextFlags);
+        Assert.Equal((ushort)460, bubbleNode->Width);
+        Assert.Equal((ushort)150, bubbleNode->Height);
+        Assert.Equal((byte)12, bubbleNode->FontSize);
+        Assert.Equal((byte)14, bubbleNode->LineSpacing);
+    }
+
     private AtkTextNode* AllocTextNode(
         string initialText,
         ushort width,
