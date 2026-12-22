@@ -76,6 +76,7 @@ internal static class StaticAuditor
             [TranslationSurface.Selection] = new(
                 ["Addon", "InclusionShopCategory", "TopicSelect", "SpecialShop", "GilShop", "CollectablesShop", "FccShop", "DisposalShop", "ChocoboTaxiStand"],
                 StringComparer.Ordinal),
+            [TranslationSurface.CodexAndNotes] = new(["Addon"], StringComparer.Ordinal),
         };
 
     public static StaticAuditReport Run()

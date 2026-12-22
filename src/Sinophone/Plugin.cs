@@ -825,6 +825,7 @@ public sealed class Plugin : IDalamudPlugin
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Map) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Quests) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.QuestDetails) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.CodexAndNotes) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Duties) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.DutyDescriptions) == DisplayMode.InGameText
                || NativeUiPolicy.ModeFor(configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText

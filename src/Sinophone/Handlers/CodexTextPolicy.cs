@@ -100,12 +100,19 @@ internal static class CodexTextPolicy
         {
             chinese = dutyCn;
         }
+        else if (string.Equals(addonName, RelicNoteBookAddon, StringComparison.Ordinal)
+                 && (lookup.Duties.TryResolveDutyNameByEnglish(trimmed, out var relicDutyCn, out _)
+                     || lookup.Maps.TryResolvePlaceNameByEnglish(trimmed, out relicDutyCn)
+                     || lookup.Quests.TryResolveLeveNameByEnglish(trimmed, out relicDutyCn)))
+        {
+            chinese = relicDutyCn;
+        }
         else if (lookup.Menus.TryResolveMenuLabel(trimmed, out var menuCn))
         {
             chinese = menuCn;
         }
 
-        if (string.IsNullOrWhiteSpace(chinese) || string.Equals(chinese, nodeText, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(chinese) || string.Equals(chinese, trimmed, StringComparison.Ordinal))
             return false;
 
         translated = chinese;

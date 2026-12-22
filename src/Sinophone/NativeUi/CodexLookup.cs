@@ -1,5 +1,7 @@
 using Lumina.Excel.Sheets;
+using Lumina.Text.ReadOnly;
 using Sinophone.Data;
+using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
 
@@ -247,37 +249,89 @@ public sealed class CodexLookup
             if (rows is null || rows.Count == 0)
                 return;
 
-            foreach (var (id, enRaw) in rows)
+            var rowCount = rows.Count;
+            var index = 0;
+            while (index < rowCount)
             {
-                if (id == 0 || string.IsNullOrWhiteSpace(enRaw))
-                    continue;
+                var id = rows[index].Id;
+                var groupEnd = index + 1;
+                while (groupEnd < rowCount && rows[groupEnd].Id == id)
+                    groupEnd++;
 
-                var key = NormalizeKey(enRaw);
-                if (key.Length <= 1)
-                    continue;
-
-                var cn = RawLookupHelpers.TryResolveDisplayCell(
-                    primaryRawSheets,
-                    fallbackRawSheets,
-                    sheetName,
-                    id,
-                    rawSlot,
-                    fallbackConversion,
-                    conversion);
-                if (cn is null)
-                    continue;
-
-                textByEnglish.TryAdd(key, cn);
-
-                if (isTitle
-                    && key.Length <= MaxTitleKeyLength
-                    && cn.Length <= MaxTitleChineseLength
-                    && enRaw.IndexOfAny(['\r', '\n']) < 0
-                    && cn.IndexOf('\n') < 0
-                    && seenTitles.Add(key))
+                if (id != 0)
                 {
-                    titleEntries.Add((key, cn));
+                    var defaultCn = RawLookupHelpers.TryResolveDisplayCell(
+                        primaryRawSheets,
+                        fallbackRawSheets,
+                        sheetName,
+                        id,
+                        rawSlot,
+                        fallbackConversion,
+                        conversion);
+                    if (defaultCn is not null)
+                    {
+                        var groupLength = groupEnd - index;
+                        IReadOnlyList<string>? cnVariants = null;
+                        if (groupLength > 1
+                            && RawLookupHelpers.TryReadRawCellBytes(
+                                primaryRawSheets,
+                                fallbackRawSheets,
+                                sheetName,
+                                id,
+                                rawSlot,
+                                fallbackConversion,
+                                conversion,
+                                out var cnBytes))
+                        {
+                            var rawCn = SeStringTextConverter.ToStoreText(cnBytes);
+                            if (!MacroNormalizer.HasObjectParameter(rawCn))
+                            {
+                                var extractedCn = SeStringVariants.Extract(new ReadOnlySeString(cnBytes));
+                                if (extractedCn.Count == groupLength)
+                                    cnVariants = extractedCn;
+                            }
+                        }
+
+                        for (var i = index; i < groupEnd; i++)
+                        {
+                            var enRaw = rows[i].Text;
+                            if (string.IsNullOrWhiteSpace(enRaw))
+                                continue;
+
+                            var key = NormalizeKey(enRaw);
+                            if (key.Length <= 1)
+                                continue;
+
+                            var cn = defaultCn;
+                            if (cnVariants is not null)
+                            {
+                                var branchCn = MacroNormalizer.CleanForDisplay(cnVariants[i - index]).Trim();
+                                if (branchCn.Contains('\u00A0'))
+                                    branchCn = branchCn.Replace('\u00A0', ' ');
+
+                                if (!RawLookupHelpers.IsReservedOrEmpty(branchCn)
+                                    && !NativeTextScript.IsProbablyUntranslated(branchCn.AsSpan()))
+                                {
+                                    cn = branchCn;
+                                }
+                            }
+
+                            textByEnglish.TryAdd(key, cn);
+
+                            if (isTitle
+                                && key.Length <= MaxTitleKeyLength
+                                && cn.Length <= MaxTitleChineseLength
+                                && enRaw.IndexOfAny(['\r', '\n']) < 0
+                                && cn.IndexOf('\n') < 0
+                                && seenTitles.Add(key))
+                            {
+                                titleEntries.Add((key, cn));
+                            }
+                        }
+                    }
                 }
+
+                index = groupEnd;
             }
         }
 
