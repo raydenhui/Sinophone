@@ -621,6 +621,56 @@ internal static class QuestTextPolicy
         return trimmedStart < tokenEnd ? trimmedStart : end;
     }
 
+    /// <summary>
+    /// Resolves static single-line <c>Addon</c> UI chrome labels inside <c>Journal</c> and
+    /// <c>JournalDetail</c> (such as <c>Journal</c>, <c>Current</c>, <c>Complete</c>,
+    /// <c>Quests</c>, <c>Allowances</c>, <c>Description</c>, <c>Objectives</c>, <c>Summary</c>,
+    /// <c>Map</c>, and <c>Abandon</c>), rejecting multi-line text and pure numeric counters.
+    /// </summary>
+    public static bool TryResolveJournalChromeLabel(
+        string? text,
+        MenuLookup? menuLookup,
+        TranslationStore? store,
+        out string translated)
+    {
+        translated = string.Empty;
+        if (string.IsNullOrWhiteSpace(text) || text.IndexOfAny(['\r', '\n']) >= 0)
+            return false;
+
+        var trimmed = text.Trim();
+        if (!ContainsLetter(trimmed))
+            return false;
+
+        if (menuLookup is not null && menuLookup.TryResolveAddonLabel(trimmed, out var menuAddon)
+            && !string.IsNullOrWhiteSpace(menuAddon)
+            && !string.Equals(menuAddon, trimmed, StringComparison.Ordinal))
+        {
+            translated = menuAddon;
+            return true;
+        }
+
+        if (store is not null && store.TryGetAddonLabel(trimmed, out var storeAddon)
+            && !string.IsNullOrWhiteSpace(storeAddon)
+            && !string.Equals(storeAddon, trimmed, StringComparison.Ordinal))
+        {
+            translated = storeAddon;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool ContainsLetter(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsLetter(text[i]))
+                return true;
+        }
+
+        return false;
+    }
+
     private static bool IsSuffixDelimiter(char c)
         => char.IsWhiteSpace(c) || c is ':' or '：' or '-' or '–' or '—';
 

@@ -92,6 +92,27 @@ public sealed class MenuLookup
         return false;
     }
 
+    /// <summary>
+    /// Resolves an exact case-sensitive static <c>Addon</c> UI chrome label without consulting
+    /// domain sheets (<c>ClassJob</c>, <c>BeastTribe</c>, <c>BaseParam</c>, etc.).
+    /// </summary>
+    public bool TryResolveAddonLabel(string? englishText, out string chineseText)
+    {
+        var key = NormalizeKey(englishText);
+        if (key.Length > 1 && _addonByEnglish.TryGetValue(key, out chineseText!))
+            return true;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishText, key, out var fallbackKey)
+            && fallbackKey.Length > 1
+            && _addonByEnglish.TryGetValue(fallbackKey, out chineseText!))
+        {
+            return true;
+        }
+
+        chineseText = string.Empty;
+        return false;
+    }
+
     private bool TryResolveNormalizedKey(string key, out string chineseText)
     {
         if (key.Length > 1)

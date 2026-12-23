@@ -64,9 +64,9 @@ internal static class StaticAuditor
     private static readonly Dictionary<TranslationSurface, HashSet<string>> AllowedCrossComponentInGameSheets =
         new()
         {
-            [TranslationSurface.Quests] = new(["Leve"], StringComparer.Ordinal),
+            [TranslationSurface.Quests] = new(["Leve", "PlaceName", "Addon"], StringComparer.Ordinal),
             [TranslationSurface.QuestDetails] = new(
-                ["Leve", "InstanceContentTextData", "MassivePcContentTextData", "PublicContentTextData", "WKSMissionText"],
+                ["Leve", "InstanceContentTextData", "MassivePcContentTextData", "PublicContentTextData", "WKSMissionText", "Addon"],
                 StringComparer.Ordinal),
             [TranslationSurface.Interactables] = new(["GatheringPointName"], StringComparer.Ordinal),
             [TranslationSurface.Menus] = new(
