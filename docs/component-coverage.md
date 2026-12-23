@@ -139,7 +139,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Selection (`Selection`)
 - **Description:** NPC choice lists, Yes/No prompts, OK dialogs, and cutscene choices.
 - **Game UI covered:**
-  - *Compatible native:* `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString`, `SelectOk`, and `CutSceneSelectString` via `SelectionDialogHandler` (`Warp`, `WarpLogic`, `CustomTalk`, `PointMenu`, `PointMenuString`, `HalloweenNpcSelect`, `GimmickYesNo`, `GoldSaucerTalk`, `FateEvent`, `Addon` templates, and script choices).
+  - *Compatible native:* `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString`, `SelectOk`, and `CutSceneSelectString` via `SelectionDialogHandler` (`Warp`, `WarpLogic`, `CustomTalk`, `PointMenu`, `PointMenuString`, `HalloweenNpcSelect`, `GimmickYesNo`, `GoldSaucerTalk`, `FateEvent`, `Addon`/`Error`/`Lobby` templates, and script choices).
   - *Full native:* Replaces `Warp`, `WarpLogic`, `CustomTalk`, `PreHandler`, `PointMenu`, `PointMenuString`, `HalloweenNpcSelect`, `GimmickYesNo`, `EventPathMove`, `OpenContentCandidateName`, choice rows of `GoldSaucerTalk`/`FateEvent`, and Selection rows across all 13 selection script roots (`system/` plus row-filtered story/menu/shop roots). `SelectionDialogHandler` stays active as a fallback (unless `PageAllSheets` is on) for unpaged `Addon` prompts when `OtherMenus` is off.
   - *Overlay:* Not supported.
 - **What changes when enabled:** Prompts and option buttons display in Chinese. In Compatible native, `SelectionDialogHandler` swaps nodes on `PreDraw` and **restores original English on `PostDraw`** so automation plugins (TextAdvance, Questionable, AutoDuty) always read English between frames.

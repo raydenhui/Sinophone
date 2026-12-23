@@ -74,7 +74,7 @@ internal static class StaticAuditor
                 StringComparer.Ordinal),
             [TranslationSurface.Talk] = new(["GoldSaucerTalk", "FateEvent", "ContentTalk"], StringComparer.Ordinal),
             [TranslationSurface.Selection] = new(
-                ["Addon", "InclusionShopCategory", "TopicSelect", "SpecialShop", "GilShop", "CollectablesShop", "FccShop", "DisposalShop", "ChocoboTaxiStand"],
+                ["Addon", "Error", "Lobby", "InclusionShopCategory", "TopicSelect", "SpecialShop", "GilShop", "CollectablesShop", "FccShop", "DisposalShop", "ChocoboTaxiStand"],
                 StringComparer.Ordinal),
             [TranslationSurface.CodexAndNotes] = new(["Addon"], StringComparer.Ordinal),
         };

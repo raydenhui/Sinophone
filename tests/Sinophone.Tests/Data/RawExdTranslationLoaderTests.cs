@@ -587,6 +587,52 @@ public class RawExdTranslationLoaderTests
     }
 
     [Fact]
+    public void BuildArtifact_MapsErrorAndLobbyAndScopesAddonTemplateKeysWithoutCollision()
+    {
+        var sheetsData = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Addon"] = new()
+            {
+                [25] = [MacroBytes("Addon<kilo(lnum1,\\,)>")],
+            },
+            ["Error"] = new()
+            {
+                [25] = [MacroBytes("Error<kilo(lnum1,\\,)>")],
+                [13206] = [MacroBytes("當前伺服器忙碌中，需要排隊進行登錄，請耐心等待。<br>（當前排隊人數：<kilo(lnum1,\\,)>人）")],
+            },
+            ["Lobby"] = new()
+            {
+                [25] = [MacroBytes("要以<string(lstr1)>登入嗎？")],
+                [1800] = [Utf8("確定要取消登入嗎？")],
+            },
+        };
+
+        var artifact = RawExdTranslationLoader.BuildArtifact(
+            ["Addon", "Error", "Lobby"],
+            sheet => sheetsData.GetValueOrDefault(sheet),
+            _ => null,
+            "en",
+            "TC",
+            "2026.11.25");
+
+        Assert.Equal("當前伺服器忙碌中，需要排隊進行登錄，請耐心等待。\n（當前排隊人數：<Format(IntegerParameter(1),FF022C)/>人）",
+            artifact.Sheets["Error"]["13206"]["Unknown0"][0]);
+        Assert.Equal("要以<Highlight>StringParameter(1)</Highlight>登入嗎？",
+            artifact.Sheets["Lobby"]["25"]["Text"][0]);
+        Assert.Equal("確定要取消登入嗎？",
+            artifact.Sheets["Lobby"]["1800"]["Text"][0]);
+
+        Assert.True(artifact.AddonTemplates.TryGetValue("25", out var addonMacro));
+        Assert.StartsWith("Addon", addonMacro, StringComparison.Ordinal);
+        Assert.True(artifact.AddonTemplates.TryGetValue("Error:25", out var error25Macro));
+        Assert.StartsWith("Error", error25Macro, StringComparison.Ordinal);
+        Assert.True(artifact.AddonTemplates.TryGetValue("Error:13206", out var queueMacro));
+        Assert.Contains("kilo(", queueMacro, StringComparison.Ordinal);
+        Assert.True(artifact.AddonTemplates.TryGetValue("Lobby:25", out var lobbyMacro));
+        Assert.Contains("string(", lobbyMacro, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void LoadFromDirectories_And_LoadFromRawSources_ReturnNullWhenSourcesUnavailable()
     {
         var dataManager = new StubDataManager();

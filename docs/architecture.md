@@ -179,7 +179,7 @@ to edit:
 - `ScriptIndex` holds everything keyed by a dump script key: the Chinese text, the paired English
   line, the sheet row a cutscene subtitle uses, the cutscene scene a `VOICEMAN` key names, the
   blank-gap templates, and the candidates for an English key several script lines share.
-- `AddonIndex` holds the short Addon labels and the prompt templates that match runtime values.
+- `AddonIndex` holds the short `Addon`, `Error`, and `Lobby` labels and the prompt templates that match runtime values.
 - `NameIndex` holds names by text and by sheet row, and matches without case.
 
 `TranslationStore` keeps the id-first sheet row table (`_rowLookup`), UI text styles, the sheet
@@ -534,8 +534,9 @@ so other plugins always read English. There is no overlay for these surfaces.
 `RestoreAll` so an open dialog gets the game's text back. When `Selection` is in `NativePage`
 mode (and `PageAllSheets` is off), `SelectionDialogHandler` stays active across all six dialogs as
 a fallback. It skips nodes that are already Chinese (`NativePageFallbackText.NeedsFallback`) and
-defers event and cutscene context reads until an untranslated node appears. Unpaged `Addon`
-prompts, `EventHandlerSelector` items from disabled co-owner sheets, and `quest/` `SYSTEM` YesNo
+defers event and cutscene context reads until an untranslated node appears. Unpaged `Addon`,
+`Error`, and `Lobby` prompts (including title-screen login and queue dialogs),
+`EventHandlerSelector` items from disabled co-owner sheets, and `quest/` `SYSTEM` YesNo
 prompts then translate through the same `PreDraw`/`PostDraw` swap-and-restore path.
 
 Identity runs before text lookup. For open selection menus, `TalkEventReader` reads

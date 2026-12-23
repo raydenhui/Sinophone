@@ -119,6 +119,8 @@ public static class SurfaceCoverageCatalog
             ],
             [
                 "Addon",
+                "Error",
+                "Lobby",
                 "Warp",
                 "WarpLogic",
                 "CustomTalk",

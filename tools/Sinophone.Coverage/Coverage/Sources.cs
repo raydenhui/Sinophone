@@ -83,6 +83,8 @@ internal static class Sources
 
         // Selection dialogs.
         new("Selection", "Addon", "Text", false, SourceKind.SelectionAddon),
+        new("Selection", "Error", "Unknown0", false, SourceKind.SelectionAddon),
+        new("Selection", "Lobby", "Text", false, SourceKind.SelectionAddon),
         new("Selection", "Warp", "Name", false, SourceKind.SelectionRow),
         new("Selection", "Warp", "Question", false, SourceKind.SelectionRow),
         new("Selection", "WarpLogic", "Question", false, SourceKind.SelectionRow),
@@ -153,7 +155,7 @@ internal static class Sources
         => All.Select(source => source.Sheet).Distinct(StringComparer.Ordinal).OrderBy(sheet => sheet, StringComparer.Ordinal);
 
     /// <summary>
-    /// Sheets required by the requested scope: <c>store</c> (57 TranslationStore sheets),
+    /// Sheets required by the requested scope: <c>store</c> (59 TranslationStore sheets),
     /// <c>in-game</c> (store + all 8 dynamic Compatible Native lookup sheets), <c>page</c> (all
     /// static <see cref="Sinophone.NativeUi.NativeUiPolicy.Rules"/> sheets), or <c>all</c>.
     /// </summary>

@@ -190,6 +190,13 @@ public static class SheetCatalog
         Add<Addon>(dataManager, descriptors, "Addon", "Text", false,
             static row => ExtractSingle(row.Text),
             static row => row.Text);
+        // Indexed after Addon so Addon keeps priority on shared short UI labels.
+        Add<Error>(dataManager, descriptors, "Error", "Unknown0", false,
+            static row => ExtractSingle(row.Unknown0),
+            static row => row.Unknown0);
+        Add<Lobby>(dataManager, descriptors, "Lobby", "Text", false,
+            static row => ExtractSingle(row.Text),
+            static row => row.Text);
 
         // Selection dialog menu and warp sheets. Indexed after DefaultTalk and Addon so
         // canonical dialogue and UI labels keep priority on any shared short text.
