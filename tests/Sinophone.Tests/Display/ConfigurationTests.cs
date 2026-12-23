@@ -68,6 +68,8 @@ public class ConfigurationTests
         Assert.False(config.PageSensitiveSheets);
         Assert.False(config.NativeUiEnabled);
         Assert.False(config.FirstRunCompleted);
+        Assert.False(config.ShowQuickToggleButton);
+        Assert.Equal(QuickToggleCorner.BottomRight, config.QuickTogglePosition);
     }
 
     [Fact]
@@ -219,5 +221,33 @@ public class ConfigurationTests
         Assert.Equal(0, (int)ChineseConversion.None);
         Assert.Equal(1, (int)ChineseConversion.SimplifiedToTraditional);
         Assert.Equal(2, (int)ChineseConversion.TraditionalToSimplified);
+    }
+
+    [Fact]
+    public void QuickToggleCorner_HasStableNumericValues()
+    {
+        // Persisted in the plugin config file; numeric values must stay stable.
+        Assert.Equal(0, (int)QuickToggleCorner.BottomRight);
+        Assert.Equal(1, (int)QuickToggleCorner.BottomLeft);
+        Assert.Equal(2, (int)QuickToggleCorner.TopRight);
+        Assert.Equal(3, (int)QuickToggleCorner.TopLeft);
+    }
+
+    [Fact]
+    public void NormalizeSurfaceSettings_ClampsInvalidQuickTogglePosition()
+    {
+        foreach (var valid in Enum.GetValues<QuickToggleCorner>())
+        {
+            var config = new Configuration { QuickTogglePosition = valid };
+            config.NormalizeSurfaceSettings();
+            Assert.Equal(valid, config.QuickTogglePosition);
+        }
+
+        foreach (var invalid in new[] { (QuickToggleCorner)(-1), (QuickToggleCorner)4, (QuickToggleCorner)99 })
+        {
+            var config = new Configuration { QuickTogglePosition = invalid };
+            config.NormalizeSurfaceSettings();
+            Assert.Equal(QuickToggleCorner.BottomRight, config.QuickTogglePosition);
+        }
     }
 }

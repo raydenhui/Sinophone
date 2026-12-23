@@ -566,6 +566,30 @@ public class SettingsSnapshotTests
         Assert.Equal(default(SettingsChanges), captured.Diff(captured));
     }
 
+    [Fact]
+    public void Diff_ReportsQuickToggleDisabled_OnlyWhenTurningOff()
+    {
+        // Turning on does not set QuickToggleDisabled.
+        var enabled = Change(configuration => configuration.ShowQuickToggleButton = true);
+        Assert.False(enabled.QuickToggleDisabled);
+        Assert.Equal(default(SettingsChanges), enabled);
+
+        // Turning off sets QuickToggleDisabled without unrelated refreshes.
+        var config = new Configuration { ShowQuickToggleButton = true };
+        var before = SettingsSnapshot.Capture(config);
+        Assert.True(before.ShowQuickToggleButton);
+
+        config.ShowQuickToggleButton = false;
+        var disabled = SettingsSnapshot.Capture(config).Diff(before);
+        Assert.True(disabled.QuickToggleDisabled);
+        Assert.Equal(default(SettingsChanges) with { QuickToggleDisabled = true }, disabled);
+
+        // Staying on does not set QuickToggleDisabled.
+        var stillOn = new Configuration { ShowQuickToggleButton = true };
+        var stillOnBefore = SettingsSnapshot.Capture(stillOn);
+        Assert.False(SettingsSnapshot.Capture(stillOn).Diff(stillOnBefore).QuickToggleDisabled);
+    }
+
     private static SettingsChanges Change(Action<Configuration> mutate)
     {
         var configuration = new Configuration();

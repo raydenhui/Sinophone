@@ -45,6 +45,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ItemNameWindow _itemNameWindow;
     private readonly FirstRunWindow _firstRunWindow;
     private readonly ConfigWindow _configWindow;
+    private readonly QuickToggleOverlay _quickToggleOverlay;
     private readonly TalkHandler _talkHandler;
     private readonly SelectionDialogHandler _selectionDialogHandler;
     private readonly ChatBubbleHandler _chatBubbleHandler;
@@ -291,6 +292,7 @@ public sealed class Plugin : IDalamudPlugin
             _nativePageService,
             _nativeFontPreview,
             _firstRunWindow.Open,
+            ResumeAllQuickToggles,
             _nativeProbe,
             _talkContextProbe,
             _identityProbe,
@@ -310,13 +312,23 @@ public sealed class Plugin : IDalamudPlugin
             _fontReplacement,
             _nativePageService,
             _nativeFontPreview,
-            _firstRunWindow.Open);
+            _firstRunWindow.Open,
+            ResumeAllQuickToggles);
 #endif
+
+        _quickToggleOverlay = new QuickToggleOverlay(
+            _configuration,
+            _interfaceText,
+            _fontManager,
+            GameGui,
+            PluginInterface.UiBuilder,
+            OnQuickToggleMaskChanged);
 
         _windowSystem.AddWindow(_overlay);
         _windowSystem.AddWindow(_itemNameWindow);
         _windowSystem.AddWindow(_firstRunWindow);
         _windowSystem.AddWindow(_configWindow);
+        _quickToggleOverlay.RegisterWindows(_windowSystem);
 
         if (!_configuration.FirstRunCompleted)
             _firstRunWindow.Open();
@@ -458,6 +470,7 @@ public sealed class Plugin : IDalamudPlugin
             HelpMessage = "Open the settings window. Use /sinophone setup or /sinophone status.",
         });
 
+        PluginInterface.UiBuilder.Draw += _quickToggleOverlay.PrepareFrame;
         PluginInterface.UiBuilder.Draw += _windowSystem.Draw;
         PluginInterface.UiBuilder.Draw += OnTick;
         PluginInterface.UiBuilder.OpenConfigUi += OpenConfigUi;
@@ -780,7 +793,7 @@ public sealed class Plugin : IDalamudPlugin
         if (!configuration.Enabled)
             return false;
 
-        var mode = NativeUiPolicy.ModeFor(configuration, TranslationSurface.BattleTalk);
+        var mode = NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.BattleTalk);
         return mode == DisplayMode.InGameText
                || (mode == DisplayMode.NativePage && !configuration.PageAllSheets);
     }
@@ -814,24 +827,24 @@ public sealed class Plugin : IDalamudPlugin
 
     internal static bool NeedsSurfaceLookup(Configuration configuration)
         => configuration.Enabled
-           && (NativeUiPolicy.ModeFor(configuration, TranslationSurface.Interactables) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Items) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.ItemDescriptions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Shops) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Actions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.ActionDescriptions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.StatusNames) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.StatusDescriptions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Map) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Quests) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.QuestDetails) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.CodexAndNotes) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Duties) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.DutyDescriptions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.CollectibleNames) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.Menus) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeFor(configuration, TranslationSurface.ChatLog) == DisplayMode.InGameText);
+           && (NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Interactables) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Items) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.ItemDescriptions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Shops) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Actions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.ActionDescriptions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.StatusNames) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.StatusDescriptions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Map) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Quests) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.QuestDetails) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.CodexAndNotes) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Duties) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.DutyDescriptions) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.CollectibleNames) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Menus) == DisplayMode.InGameText
+               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.ChatLog) == DisplayMode.InGameText);
 
     private void AdvanceSurfaceLookup()
     {
@@ -1338,8 +1351,93 @@ public sealed class Plugin : IDalamudPlugin
             _nativeFontPreview.Show();
     }
 
+    private void OnQuickToggleMaskChanged(ulong changedMask)
+    {
+        if (_disposed || changedMask == 0UL)
+            return;
+
+        _log.Debug(
+            "Quick-toggle changed mask 0x{ChangedMask:X} (paused mask=0x{PausedMask:X}, count={PausedCount}).",
+            changedMask,
+            QuickToggleRuntime.State.PausedMask,
+            QuickToggleRuntime.State.PausedCount);
+
+        RefreshHandlersForQuickToggleMask(changedMask);
+    }
+
+    private void ResumeAllQuickToggles()
+    {
+        if (_disposed)
+            return;
+
+        var clearedMask = QuickToggleRuntime.State.Clear();
+        if (clearedMask == 0UL)
+            return;
+
+        _log.Debug("Resumed all quick-toggled surfaces (cleared mask=0x{ClearedMask:X}).", clearedMask);
+        RefreshHandlersForQuickToggleMask(clearedMask);
+    }
+
+    private void RefreshHandlersForQuickToggleMask(ulong changedMask)
+    {
+        if (changedMask == 0UL)
+            return;
+
+        var refreshCodex = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.CodexAndNotes);
+        var refreshMinions = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.MinionsAndPets);
+        var refreshCollectibles = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.CollectibleNames);
+        var refreshMap = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.Map);
+        var refreshActions = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.Actions)
+                             || QuickToggleState.ContainsSurface(changedMask, TranslationSurface.ActionDescriptions)
+                             || refreshMinions
+                             || refreshCollectibles;
+        var refreshMenus = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.Menus)
+                           || refreshCollectibles;
+        var refreshQuests = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.Quests)
+                            || QuickToggleState.ContainsSurface(changedMask, TranslationSurface.QuestDetails);
+        var refreshDuties = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.Duties)
+                            || QuickToggleState.ContainsSurface(changedMask, TranslationSurface.DutyDescriptions)
+                            || refreshMap;
+        var refreshItems = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.Items);
+        var refreshShops = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.Shops)
+                           || refreshItems;
+        var refreshChatLog = QuickToggleState.ContainsSurface(changedMask, TranslationSurface.ChatLog);
+
+        if (refreshCodex)
+            _codexHandler.Refresh();
+        if (refreshMinions)
+        {
+            RefreshNamePlates(namesChanged: true);
+            _targetHudHandler.Refresh();
+        }
+
+        if (refreshMinions || refreshCollectibles)
+            _collectibleHandler.Refresh();
+        if (refreshMap)
+            _placeNameHandler.Refresh();
+        if (refreshActions)
+            _actionStatusHandler.Refresh();
+        if (refreshMenus)
+            _menuChromeHandler.Refresh();
+        if (refreshQuests)
+            _questHandler.Refresh();
+        if (refreshDuties)
+            _dutyHandler.Refresh();
+        if (refreshItems)
+            _itemNameHandler.Refresh();
+        if (refreshShops)
+            _shopHandler.Refresh();
+        if (refreshChatLog)
+            _chatLogPanelHandler.Refresh(clearCache: false);
+    }
+
     private void RefreshAllHandlersForServingTransition()
     {
+        var prunedMask = QuickToggleRuntime.State.PruneIneligible(
+            s => QuickTogglePolicy.IsSurfaceEligible(_configuration, s));
+        if (prunedMask != 0UL)
+            _log.Debug("Pruned quick-toggle pauses on game-page serving transition (mask=0x{PrunedMask:X}).", prunedMask);
+
         RefreshSurfaceHandlers(includeLookupOnlyHandlers: true, clearChatCache: false);
         _talkHandler.RestoreNativeText();
         _selectionDialogHandler.RestoreAll();
@@ -1399,6 +1497,16 @@ public sealed class Plugin : IDalamudPlugin
         var current = SettingsSnapshot.Capture(_configuration);
         var changes = current.Diff(_settings);
         _settings = current;
+
+        var quickToggleClearedMask = QuickTogglePolicy.ShouldClearAll(changes)
+            ? QuickToggleRuntime.State.Clear()
+            : QuickToggleRuntime.State.PruneIneligible(s => QuickTogglePolicy.IsSurfaceEligible(_configuration, s));
+        if (quickToggleClearedMask != 0UL)
+        {
+            _log.Debug(
+                "Cleared ineligible quick-toggle pauses after settings change (mask=0x{ClearedMask:X}).",
+                quickToggleClearedMask);
+        }
 
         if (changes.PageSettingsChanged)
             _log.Info("Page settings changed; apply game pages to update active routes.");
@@ -1522,6 +1630,9 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.ChatLogRefresh || changes.PluginDisabled)
             _chatLogPanelHandler.Refresh(clearCache: changes.StoreReload || changes.PluginDisabled);
 
+        if (!changes.PluginDisabled && quickToggleClearedMask != 0UL)
+            RefreshHandlersForQuickToggleMask(quickToggleClearedMask);
+
         _nativePageService.ApplySettings(changes.PageSettingsChanged);
         RefreshNamePlates();
         SaveConfiguration();
@@ -1539,11 +1650,13 @@ public sealed class Plugin : IDalamudPlugin
         _pendingBuild = null;
         _storeAwaitingFont = null;
 
+        PluginInterface.UiBuilder.Draw -= _quickToggleOverlay.PrepareFrame;
         PluginInterface.UiBuilder.Draw -= _windowSystem.Draw;
         PluginInterface.UiBuilder.Draw -= OnTick;
         PluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;
         PluginInterface.UiBuilder.OpenMainUi -= OpenConfigUi;
         CommandManager.RemoveHandler(CommandName);
+        QuickToggleRuntime.Reset();
 
         _nativePageService.RoutesApplied -= OnNativePagesRoutesApplied;
         _nativePageService.Dispose();
