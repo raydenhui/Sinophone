@@ -413,54 +413,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
                 ImGui.EndCombo();
             }
         }, FontAwesomeIcon.Sync);
-
-        ImGui.Spacing();
-
-        DrawCard("generalQuickToggle", text.SectionQuickToggle, () =>
-        {
-            Checkbox(text.QuickToggleEnable, _configuration.ShowQuickToggleButton,
-                v => _configuration.ShowQuickToggleButton = v);
-            ImGui.PushStyleColor(ImGuiCol.Text, MutedTextColor);
-            ImGui.TextWrapped(text.QuickToggleEnableHint);
-            ImGui.PopStyleColor();
-            ImGui.Spacing();
-
-            ImGui.BeginDisabled(!_configuration.ShowQuickToggleButton);
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(text.QuickTogglePositionLabel);
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(220f);
-            if (ImGui.BeginCombo("##quickToggleCorner", QuickToggleCornerLabel(_configuration.QuickTogglePosition)))
-            {
-                foreach (var corner in QuickToggleCornerOptions)
-                {
-                    var selected = _configuration.QuickTogglePosition == corner;
-                    if (ImGui.Selectable(QuickToggleCornerLabel(corner), selected) && !selected)
-                    {
-                        _configuration.QuickTogglePosition = corner;
-                        ApplySettingsAndInvalidate();
-                    }
-                }
-
-                ImGui.EndCombo();
-            }
-
-            ImGui.EndDisabled();
-
-            if (QuickToggleRuntime.State.AnyPaused)
-            {
-                ImGui.Spacing();
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextColored(
-                    WarningColor,
-                    GetCachedQuickTogglePausedText(text.QuickTogglePausedCount, QuickToggleRuntime.State.PausedCount));
-                ImGui.SameLine();
-                ImGui.PushID("quickToggleResumeAll");
-                if (ImGui.SmallButton(text.QuickToggleResumeAll))
-                    _resumeAllQuickToggles();
-                ImGui.PopID();
-            }
-        }, FontAwesomeIcon.ToggleOn);
     }
 
     private static readonly QuickToggleCorner[] QuickToggleCornerOptions =
@@ -1198,6 +1150,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
             var target = _configuration.SurfaceSettingsFor(surface);
             target.Mode = source.Mode;
             target.ShowEnglish = source.ShowEnglish;
+            target.ShowQuickToggle = source.ShowQuickToggle;
         }
         _configuration.HideWhenNoTranslation = defaults.HideWhenNoTranslation;
         _configuration.LockOverlay = defaults.LockOverlay;

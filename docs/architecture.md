@@ -1018,15 +1018,16 @@ future-patch sheet classification (`ClassifyDynamicSheet` / `ExpandDynamicSheets
 stringless schemas via `!schema.HasLanguages || schema.StringColumns.Length == 0`), serves them
 through `GameFileRedirectHook`, and keys the prepared pool by game version, variant, raw source
 version, fallback version/flag, conversion, client language, and enabled rules. At startup,
-`InstallEarly` leaves `_keyDirty` set whenever the cache manifest misses or early hook setup fails
-so the first `Tick()` prepares and enables the pool automatically. Game-page edits stage behind
-**Apply game pages** (shown only when pending changes exist, while **Rebuild cache** clears and
-rebuilds the pool). On runtime route changes or pauses, `NativePageService` swaps routes via
-`GameFileRedirectResolver`, flushes affected unpinned lazy-loaded (`RingBuffer`) sheet caches
-through `ExdCacheReloader` / `ExdCacheFlushPolicy`, marks `RestartPending` via
-`ExdCacheFlushPolicy.RequiresRestart` whenever `HashTable`, pinned, or waiter-held sheets cannot
-be flushed at runtime, and raises `RoutesApplied` to refresh plugin-managed handlers
-(`ExdModule::ChangeLanguage` crashes mid-world; see [docs/clientstructs.md](clientstructs.md)).
+`InstallEarly` loads the prepared cache and installs the file hook before `NativePageService.LockSession()`
+and `NativeUiRuntime.BeginSession()` lock `NativePage` membership for the running game session.
+Game-page edits stage behind **Apply game pages** (shown only when pending changes exist, while
+**Rebuild cache** clears and rebuilds the pool). Clicking **Apply game pages** prepares the updated
+page cache on disk for the next game launch without swapping live routes or flushing EXD caches
+mid-session, and raises `RestartPending` whenever the prepared or configured `NativePage` set
+differs from the running session. Switching between `NativePage` and non-`NativePage` modes takes
+effect only after restarting the game, while switching between `Off`, `InGameText`, and `Overlay`
+applies immediately (`ExdModule::ChangeLanguage` crashes mid-world; see
+[docs/clientstructs.md](clientstructs.md)).
 When fallback is enabled (`UseFallbackVariant`), `NativePageService` fills empty or untranslated
 (`IsProbablyUntranslated`) cells from the fallback raw archive converted to the target script with
 OpenCC (`NativeTextScript.ConvertLiterals`, including embedded `0xFF` branch strings inside
@@ -1047,19 +1048,24 @@ Full native sibling serves. `SurfaceDescriptor.SupportsBilingualPage` decouples 
 `Interactables`, `OtherItemNames`, `Actions`, `StatusNames`, `Map`, and `Duties`) while keeping `Talk`
 speaker-name only. `ComponentGroupUiState` manages the ephemeral expand/collapse state of the 10
 groups in the settings window. `ComponentPresets` provides 4 presets (including Hybrid
-`Plugin-safe`) plus category- and group-level bulk mode and **Show English** helpers, and
-`DisplayModeResolver` picks `NativePage`, `InGameText`, `Overlay`, or `Off`. Configuration version 9
-stores one `SurfacePreference` per surface, and `ConfigurationMigration.Migrate` upgrades saved
-versions 1–8 forward through v5, v6, v7, v8, and v9 losslessly. Turning on `PageAllSheets` (**Replace
-every sheet**, in the developer Testing → Native page sub-tab) overrides all per-surface settings
-and serves every compatible sheet as a game page; enabling all components including `Others`
-achieves the same localized coverage through the normal UI.
+`Plugin-safe`) plus category- and group-level bulk mode, **Show English**, and **Quick toggle**
+helpers, and `DisplayModeResolver` picks `NativePage`, `InGameText`, `Overlay`, or `Off`.
+Configuration version 9 stores one `SurfacePreference` (`Mode`, `ShowEnglish`, `ShowQuickToggle`)
+per surface, and `ConfigurationMigration.Migrate` upgrades saved versions 1–8 forward through v5, v6,
+v7, v8, and v9 losslessly. Turning on `PageAllSheets` (**Replace every sheet**, in the developer
+Testing → Native page sub-tab) overrides all per-surface settings and serves every compatible sheet
+as a game page; enabling all components including `Others` achieves the same localized coverage
+through the normal UI.
 
-`NativeUiPolicy.ModeFor` is the runtime decision. Handlers ask it for the active mode, and
-`Claims` is true only when a page is actually serving. `NativePageService` asks `PageRequested`
-before preparing rules. The Components section hosts the presets bar, game-pages bar, a link to
-[docs/component-coverage.md](component-coverage.md), and 3 category
-sections with expandable component groups; the Data section hosts the raw EXD source downloads and
-technical paths. The first-run window applies one of four component presets. `ConfigurationMigration`
-maps saved versions 1–4 into version 5 once via `LegacyProperties` (clearing legacy keys on save),
-then runs v6, v7, v8, and v9 migrations in order.
+`NativeUiPolicy.ModeFor` is the runtime decision, and `NativeUiPolicy.GetSurfaceStatus` compares the
+active session mode against the configured next-restart mode so each component row displays a
+colored active-mode dot and an amber `[Restart]` badge when a `NativePage` change is pending
+restart. Handlers ask `ModeFor` for the active mode, and `Claims` is true only when a page is
+actually serving. `NativePageService` asks `PageRequested` before preparing rules. The Components
+section hosts the presets and custom profiles bar, game-pages bar, a link to
+[docs/component-coverage.md](component-coverage.md), the quick-toggle toolbar (master toggle, corner
+selector, and conditional **Resume all**), and 3 category sections with expandable component groups
+and an optional per-component **Quick toggle** column; the Data section hosts the raw EXD source
+downloads and technical paths. The first-run window applies one of four component presets.
+`ConfigurationMigration` maps saved versions 1–4 into version 5 once via `LegacyProperties`
+(clearing legacy keys on save), then runs v6, v7, v8, and v9 migrations in order.

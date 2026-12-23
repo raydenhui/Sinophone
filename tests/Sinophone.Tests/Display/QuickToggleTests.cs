@@ -20,8 +20,7 @@ public sealed class QuickToggleTests : IDisposable
 
     private static void ResetRuntime()
     {
-        NativeUiRuntime.Serving = false;
-        NativeUiRuntime.SetServed(null);
+        NativeUiRuntime.Reset();
         QuickToggleRuntime.Reset();
     }
 
@@ -563,5 +562,310 @@ public sealed class QuickToggleTests : IDisposable
         config.Enabled = false;
         Assert.False(ChatLogTextPolicy.ShouldObserveChatLog(config));
         Assert.False(ChatLogTextPolicy.IsChatLogInGameText(config));
+    }
+
+    // 6. Per-component ShowQuickToggle selection
+
+    [Fact]
+    public void SupportsQuickToggle_MatchesExactFourteenSupportedSurfaces()
+    {
+        var expected = new HashSet<TranslationSurface>
+        {
+            TranslationSurface.Quests,
+            TranslationSurface.QuestDetails,
+            TranslationSurface.CodexAndNotes,
+            TranslationSurface.MinionsAndPets,
+            TranslationSurface.CollectibleNames,
+            TranslationSurface.Items,
+            TranslationSurface.Shops,
+            TranslationSurface.Actions,
+            TranslationSurface.ActionDescriptions,
+            TranslationSurface.Map,
+            TranslationSurface.Menus,
+            TranslationSurface.Duties,
+            TranslationSurface.DutyDescriptions,
+            TranslationSurface.ChatLog,
+        };
+
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            Assert.Equal(
+                expected.Contains(descriptor.Surface),
+                QuickTogglePolicy.SupportsQuickToggle(descriptor.Surface));
+        }
+    }
+
+    [Fact]
+    public void IsSurfaceEligible_AndEvaluateWindow_RespectPerSurfaceShowQuickToggle()
+    {
+        var config = AllOffConfig(enabled: true, showQuickToggle: true);
+        var state = new QuickToggleState();
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        config.ShopSettings.Mode = DisplayMode.InGameText;
+
+        TranslationSurface[] shopSurfaces = [TranslationSurface.Items, TranslationSurface.Shops];
+        var itemsMask = QuickToggleState.SurfaceMask(TranslationSurface.Items);
+        var shopsMask = QuickToggleState.SurfaceMask(TranslationSurface.Shops);
+
+        // Both default to ShowQuickToggle = true.
+        Assert.True(config.ItemNameSettings.ShowQuickToggle);
+        Assert.True(config.ShopSettings.ShowQuickToggle);
+        Assert.Equal(
+            new QuickToggleWindowState(Visible: true, IsPaused: false, EligibleMask: itemsMask | shopsMask),
+            QuickTogglePolicy.EvaluateWindow(config, state, shopSurfaces));
+
+        // Disabling ShowQuickToggle on Items leaves Shops eligible on the shared Shop window.
+        config.ItemNameSettings.ShowQuickToggle = false;
+        Assert.False(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Items));
+        Assert.True(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Shops));
+        Assert.Equal(
+            new QuickToggleWindowState(Visible: true, IsPaused: false, EligibleMask: shopsMask),
+            QuickTogglePolicy.EvaluateWindow(config, state, shopSurfaces));
+
+        // Disabling ShowQuickToggle on Shops too hides the button on Shop completely.
+        config.ShopSettings.ShowQuickToggle = false;
+        Assert.Equal(default, QuickTogglePolicy.EvaluateWindow(config, state, shopSurfaces));
+
+        // Unsupported surface stays ineligible even if ShowQuickToggle is true.
+        config.TalkSettings.Mode = DisplayMode.InGameText;
+        config.TalkSettings.ShowQuickToggle = true;
+        Assert.False(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Talk));
+    }
+
+    // 7. Session-locked restart-only NativePage transitions
+
+    [Fact]
+    public void SessionLocked_NativePageToNonPage_KeepsPageActiveAndHidesQuickToggleUntilRestart()
+    {
+        var config = AllOffConfig(enabled: true, showQuickToggle: true);
+        config.NativeUiEnabled = true;
+        config.QuestSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Quests]);
+        NativeUiRuntime.BeginSession(config);
+
+        var initial = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Quests);
+        Assert.Equal(DisplayMode.NativePage, initial.ActiveMode);
+        Assert.Equal(DisplayMode.NativePage, initial.ConfiguredMode);
+        Assert.False(initial.PendingRestart);
+        Assert.False(NativeUiPolicy.AnySurfacePendingRestart(config));
+
+        // Switching NativePage -> InGameText keeps active mode NativePage until restart and hides quick-toggle (Option A).
+        config.QuestSettings.Mode = DisplayMode.InGameText;
+        NativeUiRuntime.SyncNonPageModes(config);
+
+        var pendingInGame = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Quests);
+        Assert.Equal(DisplayMode.NativePage, pendingInGame.ActiveMode);
+        Assert.Equal(DisplayMode.InGameText, pendingInGame.ConfiguredMode);
+        Assert.True(pendingInGame.PendingRestart);
+        Assert.True(NativeUiPolicy.AnySurfacePendingRestart(config));
+        Assert.Equal(DisplayMode.NativePage, NativeUiPolicy.ModeFor(config, TranslationSurface.Quests));
+        Assert.True(NativeUiPolicy.Claims(config, NativeComponent.Quests));
+        Assert.False(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Quests));
+
+        // Switching NativePage -> Off also stays NativePage until restart.
+        config.QuestSettings.Mode = DisplayMode.Off;
+        var pendingOff = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Quests);
+        Assert.Equal(DisplayMode.NativePage, pendingOff.ActiveMode);
+        Assert.Equal(DisplayMode.Off, pendingOff.ConfiguredMode);
+        Assert.True(pendingOff.PendingRestart);
+        Assert.False(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Quests));
+
+        // Reverting back to NativePage clears PendingRestart.
+        config.QuestSettings.Mode = DisplayMode.NativePage;
+        var reverted = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Quests);
+        Assert.Equal(DisplayMode.NativePage, reverted.ActiveMode);
+        Assert.Equal(DisplayMode.NativePage, reverted.ConfiguredMode);
+        Assert.False(reverted.PendingRestart);
+        Assert.False(NativeUiPolicy.AnySurfacePendingRestart(config));
+    }
+
+    [Fact]
+    public void SessionLocked_SupersededSibling_StaysSupersededAndHidesQuickToggleUntilRestart()
+    {
+        var config = AllOffConfig(enabled: true, showQuickToggle: true);
+        config.NativeUiEnabled = true;
+        config.SurfaceSettingsFor(TranslationSurface.OtherMenus).Mode = DisplayMode.NativePage;
+        config.MenuSettings.Mode = DisplayMode.InGameText;
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.OtherMenus]);
+        NativeUiRuntime.BeginSession(config);
+
+        var initialMenus = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Menus);
+        Assert.Equal(DisplayMode.Off, initialMenus.ActiveMode);
+        Assert.True(initialMenus.IsSupersededActive);
+        Assert.True(initialMenus.IsSupersededConfigured);
+        Assert.False(initialMenus.PendingRestart);
+        Assert.False(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Menus));
+
+        // Turning OtherMenus off mid-session leaves OtherMenus active in NativePage until restart,
+        // so Menus stays superseded and its quick-toggle button stays hidden until restart.
+        config.SurfaceSettingsFor(TranslationSurface.OtherMenus).Mode = DisplayMode.Off;
+
+        var pendingMenus = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Menus);
+        Assert.Equal(DisplayMode.Off, pendingMenus.ActiveMode);
+        Assert.Equal(DisplayMode.InGameText, pendingMenus.ConfiguredMode);
+        Assert.True(pendingMenus.IsSupersededActive);
+        Assert.False(pendingMenus.IsSupersededConfigured);
+        Assert.True(pendingMenus.PendingRestart);
+        Assert.False(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Menus));
+    }
+
+    [Fact]
+    public void SessionLocked_NonPageToNativePage_KeepsLastNonPageModeUntilRestart()
+    {
+        var config = AllOffConfig(enabled: true, showQuickToggle: true);
+        config.NativeUiEnabled = true;
+        config.MapSettings.Mode = DisplayMode.Off;
+        config.ShopSettings.Mode = DisplayMode.InGameText;
+        NativeUiRuntime.BeginSession(config);
+
+        // Off -> NativePage stays Off (does NOT unexpectedly fall back into InGameText).
+        config.MapSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.SyncNonPageModes(config);
+
+        var mapStatus = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Map);
+        Assert.Equal(DisplayMode.Off, mapStatus.ActiveMode);
+        Assert.Equal(DisplayMode.NativePage, mapStatus.ConfiguredMode);
+        Assert.True(mapStatus.PendingRestart);
+        Assert.Equal(DisplayMode.Off, NativeUiPolicy.ModeFor(config, TranslationSurface.Map));
+        Assert.False(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Map));
+
+        // InGameText -> Off -> NativePage keeps Off (the latest non-page mode) until restart.
+        config.ShopSettings.Mode = DisplayMode.Off;
+        NativeUiRuntime.SyncNonPageModes(config);
+        Assert.Equal(DisplayMode.Off, NativeUiPolicy.ModeFor(config, TranslationSurface.Shops));
+
+        config.ShopSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.SyncNonPageModes(config);
+        var shopStatus = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Shops);
+        Assert.Equal(DisplayMode.Off, shopStatus.ActiveMode);
+        Assert.Equal(DisplayMode.NativePage, shopStatus.ConfiguredMode);
+        Assert.True(shopStatus.PendingRestart);
+        Assert.False(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Shops));
+    }
+
+    [Fact]
+    public void SessionLocked_NonPageToNonPage_AppliesImmediatelyWithoutRestart()
+    {
+        var config = AllOffConfig(enabled: true, showQuickToggle: true);
+        config.ItemNameSettings.Mode = DisplayMode.Off;
+        NativeUiRuntime.BeginSession(config);
+
+        config.ItemNameSettings.Mode = DisplayMode.Overlay;
+        NativeUiRuntime.SyncNonPageModes(config);
+        var overlayStatus = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Items);
+        Assert.Equal(DisplayMode.Overlay, overlayStatus.ActiveMode);
+        Assert.Equal(DisplayMode.Overlay, overlayStatus.ConfiguredMode);
+        Assert.False(overlayStatus.PendingRestart);
+
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        NativeUiRuntime.SyncNonPageModes(config);
+        var inGameStatus = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Items);
+        Assert.Equal(DisplayMode.InGameText, inGameStatus.ActiveMode);
+        Assert.Equal(DisplayMode.InGameText, inGameStatus.ConfiguredMode);
+        Assert.False(inGameStatus.PendingRestart);
+        Assert.True(QuickTogglePolicy.IsSurfaceEligible(config, TranslationSurface.Items));
+
+        config.ItemNameSettings.Mode = DisplayMode.Off;
+        NativeUiRuntime.SyncNonPageModes(config);
+        var offStatus = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Items);
+        Assert.Equal(DisplayMode.Off, offStatus.ActiveMode);
+        Assert.False(offStatus.PendingRestart);
+        Assert.False(NativeUiPolicy.AnySurfacePendingRestart(config));
+    }
+
+    [Fact]
+    public void SessionLocked_DisablePluginWhilePageServed_ReportsPendingRestart()
+    {
+        var config = AllOffConfig(enabled: true, showQuickToggle: true);
+        config.NativeUiEnabled = true;
+        config.QuestSettings.Mode = DisplayMode.NativePage;
+        NativeUiRuntime.Serving = true;
+        NativeUiRuntime.SetServed([NativeComponent.Quests]);
+        NativeUiRuntime.BeginSession(config);
+
+        config.Enabled = false;
+        var status = NativeUiPolicy.GetSurfaceStatus(config, TranslationSurface.Quests);
+        Assert.Equal(DisplayMode.NativePage, status.ActiveMode);
+        Assert.Equal(DisplayMode.Off, status.ConfiguredMode);
+        Assert.True(status.PendingRestart);
+        Assert.True(NativeUiPolicy.AnySurfacePendingRestart(config));
+    }
+
+    // 8. ComponentPresets & ComponentProfiles ShowQuickToggle integration
+
+    [Fact]
+    public void ComponentPresets_QuickToggleHelpers_RespectSupportAndEffectiveMode()
+    {
+        var config = AllOffConfig(enabled: true, showQuickToggle: true);
+
+        Assert.True(ComponentPresets.GroupSupportsQuickToggle(SurfaceGroup.Items));
+        Assert.False(ComponentPresets.GroupSupportsQuickToggle(SurfaceGroup.Statuses));
+        Assert.False(ComponentPresets.GroupCanShowQuickToggle(config, SurfaceGroup.Items));
+
+        config.ItemNameSettings.Mode = DisplayMode.InGameText;
+        config.ShopSettings.Mode = DisplayMode.InGameText;
+        Assert.True(ComponentPresets.CanShowQuickToggle(config, TranslationSurface.Items));
+        Assert.True(ComponentPresets.GroupCanShowQuickToggle(config, SurfaceGroup.Items));
+        Assert.True(ComponentPresets.GetGroupShowQuickToggle(config, SurfaceGroup.Items));
+
+        ComponentPresets.SetGroupShowQuickToggle(config, SurfaceGroup.Items, showQuickToggle: false);
+        Assert.False(config.ItemNameSettings.ShowQuickToggle);
+        Assert.False(config.ShopSettings.ShowQuickToggle);
+        Assert.False(ComponentPresets.GetGroupShowQuickToggle(config, SurfaceGroup.Items));
+
+        // Category-level bulk toggle flips only active InGameText quick-toggle-capable surfaces.
+        var namesDescriptors = SurfaceRegistry.InCategory(SurfaceCategory.NamesWorld);
+        Assert.True(ComponentPresets.AnyCanShowQuickToggle(config, namesDescriptors));
+        Assert.False(ComponentPresets.GetShowQuickToggle(config, namesDescriptors));
+
+        ComponentPresets.SetShowQuickToggle(config, namesDescriptors, showQuickToggle: true);
+        Assert.True(config.ItemNameSettings.ShowQuickToggle);
+        Assert.True(config.ShopSettings.ShowQuickToggle);
+        Assert.True(ComponentPresets.GetShowQuickToggle(config, namesDescriptors));
+    }
+
+    [Fact]
+    public void ComponentProfiles_PreservesShowQuickToggle_AndDefaultsMissingFieldToTrue()
+    {
+        var source = AllOffConfig(enabled: true, showQuickToggle: true);
+        source.ItemNameSettings.Mode = DisplayMode.InGameText;
+        source.ShopSettings.Mode = DisplayMode.InGameText;
+        source.ItemNameSettings.ShowQuickToggle = false;
+        source.ShopSettings.ShowQuickToggle = true;
+
+        ComponentProfiles.SaveSlot(source, 0, "Toggle Test");
+        Assert.Equal(0, ComponentProfiles.DetectActiveSlot(source));
+
+        // Changing ShowQuickToggle on an active InGameText quick-toggle surface unmatches the slot.
+        source.ItemNameSettings.ShowQuickToggle = true;
+        Assert.Null(ComponentProfiles.DetectActiveSlot(source));
+
+        // Loading the slot restores ShowQuickToggle = false on Items.
+        Assert.True(ComponentProfiles.TryLoadSlot(source, 0));
+        Assert.False(source.ItemNameSettings.ShowQuickToggle);
+        Assert.True(source.ShopSettings.ShowQuickToggle);
+        Assert.Equal(0, ComponentProfiles.DetectActiveSlot(source));
+
+        // Export/import JSON round-trip preserves ShowQuickToggle.
+        var json = ComponentProfiles.ExportJson(source);
+        var imported = AllOffConfig(enabled: true, showQuickToggle: true);
+        var result = ComponentProfiles.ImportJson(json, imported);
+        Assert.True(result.Success);
+        Assert.False(imported.ItemNameSettings.ShowQuickToggle);
+        Assert.True(imported.ShopSettings.ShowQuickToggle);
+
+        // Legacy JSON without showQuickToggle defaults to true.
+        var legacyJson = System.Text.RegularExpressions.Regex.Replace(
+            json,
+            @",\s*""showQuickToggle""\s*:\s*(true|false)",
+            string.Empty);
+        Assert.DoesNotContain("showQuickToggle", legacyJson, StringComparison.Ordinal);
+        var fromLegacy = AllOffConfig(enabled: true, showQuickToggle: true);
+        fromLegacy.ItemNameSettings.ShowQuickToggle = false;
+        var legacyResult = ComponentProfiles.ImportJson(legacyJson, fromLegacy);
+        Assert.True(legacyResult.Success);
+        Assert.True(fromLegacy.ItemNameSettings.ShowQuickToggle);
     }
 }

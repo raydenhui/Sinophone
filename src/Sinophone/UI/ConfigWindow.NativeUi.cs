@@ -20,7 +20,7 @@ public sealed partial class ConfigWindow
             if (ImGui.Checkbox(text.NativeMaster, ref nativeUiEnabled))
             {
                 _configuration.NativeUiEnabled = nativeUiEnabled;
-                if (!nativeUiEnabled)
+                if (!nativeUiEnabled && !NativeUiRuntime.SessionLocked)
                     NativeUiRuntime.Serving = false;
 
                 ApplySettingsAndInvalidate();

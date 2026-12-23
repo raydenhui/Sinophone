@@ -138,6 +138,7 @@ public static class ComponentProfiles
             {
                 Mode = mode,
                 ShowEnglish = descriptor.SupportsShowEnglish && pref.ShowEnglish,
+                ShowQuickToggle = !QuickTogglePolicy.SupportsQuickToggle(descriptor.Surface) || pref.ShowQuickToggle,
             };
         }
 
@@ -272,6 +273,8 @@ public static class ComponentProfiles
                 target.Mode = mode;
                 if (descriptor.SupportsShowEnglish)
                     target.ShowEnglish = saved.ShowEnglish;
+                if (QuickTogglePolicy.SupportsQuickToggle(descriptor.Surface))
+                    target.ShowQuickToggle = saved.ShowQuickToggle;
                 if (mode == DisplayMode.NativePage)
                     anyNativePage = true;
             }
@@ -280,6 +283,8 @@ public static class ComponentProfiles
                 target.Mode = DisplayMode.Off;
                 if (descriptor.SupportsShowEnglish)
                     target.ShowEnglish = ComponentPresets.DefaultShowEnglishFor(descriptor.Surface);
+                if (QuickTogglePolicy.SupportsQuickToggle(descriptor.Surface))
+                    target.ShowQuickToggle = true;
             }
         }
 
@@ -548,6 +553,7 @@ public static class ComponentProfiles
                 {
                     Mode = mode,
                     ShowEnglish = descriptor.SupportsShowEnglish && saved.ShowEnglish,
+                    ShowQuickToggle = !QuickTogglePolicy.SupportsQuickToggle(descriptor.Surface) || saved.ShowQuickToggle,
                 };
             }
             else
@@ -556,6 +562,7 @@ public static class ComponentProfiles
                 {
                     Mode = DisplayMode.Off,
                     ShowEnglish = descriptor.SupportsShowEnglish && ComponentPresets.DefaultShowEnglishFor(descriptor.Surface),
+                    ShowQuickToggle = true,
                 };
             }
         }
@@ -608,6 +615,14 @@ public static class ComponentProfiles
                     ? saved.ShowEnglish
                     : ComponentPresets.DefaultShowEnglishFor(descriptor.Surface);
                 if (configuration.SurfaceSettingsFor(descriptor.Surface).ShowEnglish != expectedShowEnglish)
+                    return false;
+            }
+
+            if (QuickTogglePolicy.SupportsQuickToggle(descriptor.Surface) && expectedMode == DisplayMode.InGameText)
+            {
+                var expectedShowQuickToggle = !TryGetProfileSurface(profile, descriptor.Surface, out var saved)
+                    || saved.ShowQuickToggle;
+                if (configuration.SurfaceSettingsFor(descriptor.Surface).ShowQuickToggle != expectedShowQuickToggle)
                     return false;
             }
         }

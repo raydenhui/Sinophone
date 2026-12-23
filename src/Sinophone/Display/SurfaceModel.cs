@@ -97,6 +97,12 @@ public sealed class SurfacePreference
 
     /// <summary>Short names only: show the English name next to the Chinese name.</summary>
     public bool ShowEnglish { get; set; }
+
+    /// <summary>
+    /// Compatible native windows only: show the quick-toggle button on this surface's supported
+    /// game windows when the master quick-toggle switch is on.
+    /// </summary>
+    public bool ShowQuickToggle { get; set; } = true;
 }
 
 /// <summary>Describes one expandable component group and its ordered leaf surfaces.</summary>
