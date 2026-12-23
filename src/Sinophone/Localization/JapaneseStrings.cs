@@ -217,6 +217,21 @@ internal static class JapaneseStrings
         UseDefaultColorsAll = "すべてのコンポーネントに既定の色を使う",
         ResetAll = "すべての設定をリセット",
 
+        SectionQuickToggle = "クイック切替ボタン",
+        QuickToggleEnable = "ゲームウィンドウにクイック切替ボタンを表示",
+        QuickToggleEnableHint =
+            "対応する互換ネイティブウィンドウに小さな切替ボタンを付け、" +
+            "保存済みの設定を変えずに中国語と英語を一時的に切り替えられます。",
+        QuickTogglePositionLabel = "ボタンの位置",
+        QuickToggleBottomRight = "右下",
+        QuickToggleBottomLeft = "左下",
+        QuickToggleTopRight = "右上",
+        QuickToggleTopLeft = "左上",
+        QuickToggleTooltipToEnglish = "{0} を英語に切り替え（一時的）",
+        QuickToggleTooltipToChinese = "{0} を中国語に戻す",
+        QuickTogglePausedCount = "{0} 件のコンポーネントを一時的に英語表示にしています。",
+        QuickToggleResumeAll = "すべて再開",
+
         TabTalk = "会話",
         TabSubtitles = "字幕",
         TabChatBubbles = "チャットバブル",

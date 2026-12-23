@@ -211,6 +211,19 @@ public sealed class InterfaceStrings
     public required string UseDefaultColorsAll { get; init; }
     public required string ResetAll { get; init; }
 
+    public required string SectionQuickToggle { get; init; }
+    public required string QuickToggleEnable { get; init; }
+    public required string QuickToggleEnableHint { get; init; }
+    public required string QuickTogglePositionLabel { get; init; }
+    public required string QuickToggleBottomRight { get; init; }
+    public required string QuickToggleBottomLeft { get; init; }
+    public required string QuickToggleTopRight { get; init; }
+    public required string QuickToggleTopLeft { get; init; }
+    public required string QuickToggleTooltipToEnglish { get; init; }
+    public required string QuickToggleTooltipToChinese { get; init; }
+    public required string QuickTogglePausedCount { get; init; }
+    public required string QuickToggleResumeAll { get; init; }
+
     public required string TabTalk { get; init; }
     public required string TabSubtitles { get; init; }
     public required string TabChatBubbles { get; init; }

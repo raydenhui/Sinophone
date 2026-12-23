@@ -53,6 +53,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private readonly NativePageService _nativePageService;
     private readonly NativeFontCheckPreview _nativeFontPreview;
     private readonly Action _openFirstRun;
+    private readonly Action _resumeAllQuickToggles;
     private readonly FileDialogManager _fileDialog = new();
     private readonly ComponentGroupUiState _groupUiState = new();
     private readonly Func<TranslationSurface, DisplayMode> _effectiveUiMode;
@@ -68,6 +69,8 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private bool _profileStatusIsError;
     private int _renamingProfileSlot = -1;
     private string _renameProfileBuffer = string.Empty;
+    private (string Format, int Count) _quickTogglePausedCacheKey;
+    private string _cachedQuickTogglePausedText = string.Empty;
 
     private InterfaceStrings Text => _text.Strings;
 #if SINOPHONE_TESTING
@@ -101,6 +104,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         NativePageService nativePageService,
         NativeFontCheckPreview nativeFontPreview,
         Action openFirstRun,
+        Action resumeAllQuickToggles,
         NativeTextProbe nativeProbe,
         TalkContextProbe talkContextProbe,
         IdentityProbe identityProbe,
@@ -108,7 +112,8 @@ public sealed partial class ConfigWindow : Window, IDisposable
         HarnessHost? harnessHost,
         IObjectTable objectTable)
         : this(configuration, text, fontManager, applySettings, applyGamePages, statusText,
-            dataSourceText, aboutText, fontReplacement, nativePageService, nativeFontPreview, openFirstRun)
+            dataSourceText, aboutText, fontReplacement, nativePageService, nativeFontPreview, openFirstRun,
+            resumeAllQuickToggles)
     {
         _nativeProbe = nativeProbe;
         _talkContextProbe = talkContextProbe;
@@ -131,7 +136,8 @@ public sealed partial class ConfigWindow : Window, IDisposable
         FontReplacementService fontReplacement,
         NativePageService nativePageService,
         NativeFontCheckPreview nativeFontPreview,
-        Action openFirstRun)
+        Action openFirstRun,
+        Action resumeAllQuickToggles)
         : base("Sinophone###SinophoneConfig", ImGuiWindowFlags.NoCollapse)
     {
         _configuration = configuration;
@@ -146,6 +152,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         _nativePageService = nativePageService;
         _nativeFontPreview = nativeFontPreview;
         _openFirstRun = openFirstRun;
+        _resumeAllQuickToggles = resumeAllQuickToggles;
         _effectiveUiMode = EffectiveUiMode;
 
         Size = new Vector2(860f, 680f);
@@ -406,6 +413,83 @@ public sealed partial class ConfigWindow : Window, IDisposable
                 ImGui.EndCombo();
             }
         }, FontAwesomeIcon.Sync);
+
+        ImGui.Spacing();
+
+        DrawCard("generalQuickToggle", text.SectionQuickToggle, () =>
+        {
+            Checkbox(text.QuickToggleEnable, _configuration.ShowQuickToggleButton,
+                v => _configuration.ShowQuickToggleButton = v);
+            ImGui.PushStyleColor(ImGuiCol.Text, MutedTextColor);
+            ImGui.TextWrapped(text.QuickToggleEnableHint);
+            ImGui.PopStyleColor();
+            ImGui.Spacing();
+
+            ImGui.BeginDisabled(!_configuration.ShowQuickToggleButton);
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(text.QuickTogglePositionLabel);
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(220f);
+            if (ImGui.BeginCombo("##quickToggleCorner", QuickToggleCornerLabel(_configuration.QuickTogglePosition)))
+            {
+                foreach (var corner in QuickToggleCornerOptions)
+                {
+                    var selected = _configuration.QuickTogglePosition == corner;
+                    if (ImGui.Selectable(QuickToggleCornerLabel(corner), selected) && !selected)
+                    {
+                        _configuration.QuickTogglePosition = corner;
+                        ApplySettingsAndInvalidate();
+                    }
+                }
+
+                ImGui.EndCombo();
+            }
+
+            ImGui.EndDisabled();
+
+            if (QuickToggleRuntime.State.AnyPaused)
+            {
+                ImGui.Spacing();
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextColored(
+                    WarningColor,
+                    GetCachedQuickTogglePausedText(text.QuickTogglePausedCount, QuickToggleRuntime.State.PausedCount));
+                ImGui.SameLine();
+                ImGui.PushID("quickToggleResumeAll");
+                if (ImGui.SmallButton(text.QuickToggleResumeAll))
+                    _resumeAllQuickToggles();
+                ImGui.PopID();
+            }
+        }, FontAwesomeIcon.ToggleOn);
+    }
+
+    private static readonly QuickToggleCorner[] QuickToggleCornerOptions =
+    [
+        QuickToggleCorner.BottomRight,
+        QuickToggleCorner.BottomLeft,
+        QuickToggleCorner.TopRight,
+        QuickToggleCorner.TopLeft,
+    ];
+
+    private string QuickToggleCornerLabel(QuickToggleCorner corner)
+        => corner switch
+        {
+            QuickToggleCorner.BottomLeft => Text.QuickToggleBottomLeft,
+            QuickToggleCorner.TopRight => Text.QuickToggleTopRight,
+            QuickToggleCorner.TopLeft => Text.QuickToggleTopLeft,
+            _ => Text.QuickToggleBottomRight,
+        };
+
+    private string GetCachedQuickTogglePausedText(string format, int count)
+    {
+        var key = (format, count);
+        if (key != _quickTogglePausedCacheKey)
+        {
+            _quickTogglePausedCacheKey = key;
+            _cachedQuickTogglePausedText = string.Format(format, count);
+        }
+
+        return _cachedQuickTogglePausedText;
     }
 
     private void DrawConversionOption(ChineseConversion conversion)
@@ -1147,6 +1231,8 @@ public sealed partial class ConfigWindow : Window, IDisposable
         _configuration.CustomFontPath = defaults.CustomFontPath;
         _configuration.ActiveFontPack = defaults.ActiveFontPack;
         _configuration.CheckForDataUpdates = defaults.CheckForDataUpdates;
+        _configuration.ShowQuickToggleButton = defaults.ShowQuickToggleButton;
+        _configuration.QuickTogglePosition = defaults.QuickTogglePosition;
         _groupUiState.OnBulkChange(_configuration, _effectiveUiMode);
         ApplySettingsAndInvalidate();
     }

@@ -224,6 +224,21 @@ internal static class EnglishStrings
         UseDefaultColorsAll = "Use the default colors for every component",
         ResetAll = "Reset all settings",
 
+        SectionQuickToggle = "Quick-toggle button",
+        QuickToggleEnable = "Show quick-toggle button on game windows",
+        QuickToggleEnableHint =
+            "Attaches a small toggle button to supported compatible-native windows so you can " +
+            "switch between Chinese and English temporarily without changing your saved settings.",
+        QuickTogglePositionLabel = "Button corner",
+        QuickToggleBottomRight = "Bottom-right",
+        QuickToggleBottomLeft = "Bottom-left",
+        QuickToggleTopRight = "Top-right",
+        QuickToggleTopLeft = "Top-left",
+        QuickToggleTooltipToEnglish = "Switch {0} to English (temporary)",
+        QuickToggleTooltipToChinese = "Switch {0} back to Chinese",
+        QuickTogglePausedCount = "{0} component(s) temporarily paused in English.",
+        QuickToggleResumeAll = "Resume all",
+
         TabTalk = "Talk",
         TabSubtitles = "Subtitles",
         TabChatBubbles = "Chat bubbles",

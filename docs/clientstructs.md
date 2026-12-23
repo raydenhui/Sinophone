@@ -313,7 +313,16 @@ Verified against `ffxiv_dx11.exe` strings and Lumina EXH schemas (Used in `Handl
 - **Dynamic node scanning:** Walks `DrawNodeSwapper.CollectTextNodes(addon, includeListRenderers: true, includeNestedListRenderers: true, skipEditableInputs: true)` with zero hardcoded ULD node ids, tracks list/tab/selection changes via `CheckPeriodicFingerprint(..., includeListRenderers: true, includeNestedListRenderers: true)`, keeps `maxWrapExtraHeight: 0` so scrollable panes preserve scrollbar geometry, and restores original English bytes on hide, close, disable, or dispose.
 - **Lookup priority:** `CodexLookup` (11 EXD sheets including `MYCWarResultNotebook` raw slots `1`/`2` only, skipping protected slot `0` `NameJP`; pairs conditional Chinese branches with English branches when counts match; unique ellipsis-prefix matching for truncated list titles) -> `DutyLookup.TryResolveDutyNameByEnglish` (for `WeeklyBingo` and `RelicNoteBook`), `MapLookup.TryResolvePlaceNameByEnglish`, and `QuestLookup.TryResolveLeveNameByEnglish` (for `RelicNoteBook`) -> `MenuLookup.TryResolveMenuLabel` (static `Addon` chrome such as window title, tabs, and buttons).
 
-### 4.14 Available but not used
+### 4.14 Quick-toggle window anchors (`QuickToggleOverlay`)
+
+Verified against `FFXIVClientStructs 7.58.1.9564` and `Dalamud.dll` (Used in `UI/QuickToggleOverlay.cs`):
+
+- **Single-pass visibility scan:** Walks `RaptureAtkUnitManager.Instance()->DepthLayers` (`0..12`) once per frame on `UiBuilder.Draw` before `WindowSystem.Draw`. Readiness checks `IsReady`, `LoadState == AtkUnitBaseLoadState.FullyLoaded`, `VisibilityState` (`Show` set, `Hide` clear), `Alpha > 0`, and `UiFlagsHideCount == 0`.
+- **Bounds and occlusion:** Reads `addon->GetWindowBounds(&bounds)` when `WindowNode != null`, else `addon->GetRootBounds(&bounds)`. Scales bounds from `AtkStage.Instance()->ScreenSize` into viewport-local coordinates (`QuickToggleAnchorLayout.ConvertGameBoundsToViewportLocal`). Higher `DepthLayer` or higher `DrawOrderIndex` on the same layer occludes lower buttons, skipping self, `HostId`, `ParentId`, and `AddonCursor`.
+- **Addon-specific guards:** Skips addons with `NumBlockingAddons != 0`, skips `CharacterInspect` while `AgentInspect.Instance()->IsBuddyInspect` is true, skips `ChatLogPanel_1..3` while `((AddonChatLogPanel*)addon)->IsResizing` is true, and limits `JournalDetail` to standalone or `GuildLeve`-hosted instances.
+- **Pooled `WindowSystem` pills:** Uses 16 pooled `Window` instances pinned by `addon->Id` with `InhibitAtkCollision = true` and `ForceMainWindow = true`. Because `ForceMainWindow` is true, `Window.Position` takes viewport-local coordinates only; adding `MainViewport.Pos` shifts the button twice. In controller mode, the ImGui pill is mouse-clicked and does not join gamepad D-pad focus.
+
+### 4.15 Available but not used
 
 These exist in the installed assembly and may answer a future need. Check each field before use;
 none of them is covered by a test today.
