@@ -336,6 +336,8 @@ public sealed unsafe class QuestHandler : IDisposable
 
         var surfaceLookup = _getLookup();
         var questLookup = surfaceLookup?.Quests;
+        var mapLookup = surfaceLookup?.Maps;
+        var menuLookup = surfaceLookup?.Menus;
         var store = _getStore();
         if (questLookup is null && store is null)
             return;
@@ -378,7 +380,7 @@ public sealed unsafe class QuestHandler : IDisposable
         }
         else if (string.Equals(addonName, QuestTextPolicy.JournalAddon, StringComparison.Ordinal))
         {
-            TranslateJournalCore(_swapper, addon, questLookup, translateTitles, showEnglish);
+            TranslateJournalCore(_swapper, addon, questLookup, translateTitles, showEnglish, mapLookup, menuLookup, store);
             _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
         else if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
@@ -397,7 +399,8 @@ public sealed unsafe class QuestHandler : IDisposable
                 playerName,
                 out var hasPendingScripts,
                 _log,
-                secondaryQuestId);
+                secondaryQuestId,
+                menuLookup);
             _journalDetailScriptVersion.RecordScan(questLookup, versionBeforeScan, hasPendingScripts);
             _lastJournalDetailSignature = ComputeJournalDetailSignature(detailAddon);
             _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: false);
@@ -579,8 +582,20 @@ public sealed unsafe class QuestHandler : IDisposable
         AtkUnitBase* addon,
         QuestLookup lookup,
         bool translateTitles,
-        bool showEnglish)
-        => TranslateQuestTitleListCore(swapper, QuestTextPolicy.JournalAddon, addon, lookup, translateTitles, showEnglish);
+        bool showEnglish,
+        MapLookup? mapLookup = null,
+        MenuLookup? menuLookup = null,
+        TranslationStore? store = null)
+        => TranslateQuestTitleListCore(
+            swapper,
+            QuestTextPolicy.JournalAddon,
+            addon,
+            lookup,
+            translateTitles,
+            showEnglish,
+            mapLookup,
+            menuLookup,
+            store);
 
     private static bool TranslateQuestTitleListCore(
         DrawNodeSwapper swapper,
@@ -588,13 +603,16 @@ public sealed unsafe class QuestHandler : IDisposable
         AtkUnitBase* addon,
         QuestLookup lookup,
         bool translateTitles,
-        bool showEnglish)
+        bool showEnglish,
+        MapLookup? mapLookup = null,
+        MenuLookup? menuLookup = null,
+        TranslationStore? store = null)
     {
         if (addon is null || !translateTitles)
             return false;
 
         swapper.BindAddon(addonName, addon);
-        var nodes = swapper.CollectTextNodes(addon);
+        var nodes = swapper.CollectTextNodes(addon, skipEditableInputs: true);
         swapper.CollectComponentListRendererNodes(addon, nodes);
         swapper.PruneToCollectedNodes(addonName);
 
@@ -625,6 +643,10 @@ public sealed unsafe class QuestHandler : IDisposable
                             return QuestTextPolicy.FormatQuestTitle(lCn, matchedLeveEn, showEnglish);
                         if (lookup.TryResolveJournalLabel(core, out var labelCn))
                             return labelCn;
+                        if (mapLookup is not null && mapLookup.TryResolvePlaceNameByEnglish(core, out var placeCn))
+                            return placeCn;
+                        if (QuestTextPolicy.TryResolveJournalChromeLabel(core, menuLookup, store, out var chromeCn))
+                            return chromeCn;
                         return null;
                     },
                     out var translated)
@@ -648,7 +670,8 @@ public sealed unsafe class QuestHandler : IDisposable
         bool showEnglish,
         string? playerName,
         PluginLog? log = null,
-        uint secondarySelectedQuestId = 0)
+        uint secondarySelectedQuestId = 0,
+        MenuLookup? menuLookup = null)
         => TranslateJournalDetailCore(
             swapper,
             addon,
@@ -661,7 +684,8 @@ public sealed unsafe class QuestHandler : IDisposable
             playerName,
             out _,
             log,
-            secondarySelectedQuestId);
+            secondarySelectedQuestId,
+            menuLookup);
 
     internal static bool TranslateJournalDetailCore(
         DrawNodeSwapper swapper,
@@ -675,7 +699,8 @@ public sealed unsafe class QuestHandler : IDisposable
         string? playerName,
         out bool hasPendingScripts,
         PluginLog? log = null,
-        uint secondarySelectedQuestId = 0)
+        uint secondarySelectedQuestId = 0,
+        MenuLookup? menuLookup = null)
     {
         hasPendingScripts = false;
         if (addon is null)
@@ -739,10 +764,19 @@ public sealed unsafe class QuestHandler : IDisposable
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            if (node == titleNode
-                || !IsNodeVisible(node)
-                || (excludedButtons is not null && excludedButtons.Contains(address)))
+            if (node == titleNode || !IsNodeVisible(node))
+                continue;
+
+            if (excludedButtons is not null && excludedButtons.Contains(address))
             {
+                var btnText = ReadNodePlainText(node);
+                if (QuestTextPolicy.TryResolveJournalChromeLabel(btnText, menuLookup, store, out var btnCn)
+                    && SwapPreservingRowLayout(swapper, QuestTextPolicy.JournalDetailAddon, node, btnCn))
+                {
+                    swappedAny = true;
+                }
+
+                // Never let button labels fall through to TryTranslateDetailBlock.
                 continue;
             }
 
@@ -782,6 +816,12 @@ public sealed unsafe class QuestHandler : IDisposable
                     loggedFitFailure = true;
                     LogDetailFitFailure(log, QuestTextPolicy.JournalDetailAddon, node, fitMode, translatedDetail.Length);
                 }
+            }
+            else if (!nodePending
+                     && QuestTextPolicy.TryResolveJournalChromeLabel(text, menuLookup, store, out var headingCn)
+                     && SwapPreservingRowLayout(swapper, QuestTextPolicy.JournalDetailAddon, node, headingCn))
+            {
+                swappedAny = true;
             }
         }
 

@@ -151,7 +151,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Quest names (`Quests`)
 - **Description:** Quest titles, journal categories, MSQ guide names, and recommendations headings.
 - **Game UI covered:**
-  - *Compatible native:* `_ToDoList`, `Journal`, quest/leve-hosted `JournalDetail`, `JournalAccept`, `JournalResult`, `ScenarioTree` (MSQ Guide HUD), and `RecommendList` (Recommendations) via `QuestHandler` (`Quest`, `Leve` names, `JournalCategory`, `JournalGenre`, `JournalSection`).
+  - *Compatible native:* `_ToDoList`, `Journal`, quest/leve-hosted `JournalDetail`, `JournalAccept`, `JournalResult`, `ScenarioTree` (MSQ Guide HUD), and `RecommendList` (Recommendations) via `QuestHandler` (`Quest`, `Leve` names, `JournalCategory`, `JournalGenre`, `JournalSection`, `PlaceName` region headers, and static `Addon` journal chrome).
   - *Full native:* Replaces `Quest` (name col 0; internal script columns `1, 50..149` protected), `CompleteJournal`, `CompleteJournalCategory`, `JournalCategory`, `JournalGenre`, and `JournalSection`. (`CompleteJournal` stays on `Quests` because VFXEditor reads it directly.)
   - *Overlay:* Not supported.
 - **What changes when enabled:** Quest titles and journal headings display in Chinese. In Compatible native, `JournalAccept` and `JournalResult` **restore English on `PostDraw`** for quest plugins; `_ToDoList`, `Journal`, quest-hosted `JournalDetail`, `ScenarioTree`, and `RecommendList` use persistent display swaps while keeping `Quest` EXD bytes English.
@@ -161,7 +161,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### Journal & objectives (`QuestDetails`)
 - **Description:** Quest journal summaries, step objectives, and todo-list instructions.
 - **Game UI covered:**
-  - *Compatible native:* `_ToDoList` (including duty/Cosmic objectives from `InstanceContentTextData`, `MassivePcContentTextData`, `PublicContentTextData`, and `WKSMissionText`), `Journal`, quest/leve-hosted `JournalDetail`, `JournalAccept`, and `JournalResult` via `QuestHandler` (`quest/*` `_TODO_`/`_SEQ_` scripts, `Leve` descriptions, and duty objectives).
+  - *Compatible native:* `_ToDoList` (including duty/Cosmic objectives from `InstanceContentTextData`, `MassivePcContentTextData`, `PublicContentTextData`, and `WKSMissionText`), `Journal`, quest/leve-hosted `JournalDetail` (including static `Addon` section headings and buttons; `JournalAccept`/`JournalResult` buttons stay English), `JournalAccept`, and `JournalResult` via `QuestHandler` (`quest/*` `_TODO_`/`_SEQ_` scripts, `Leve` descriptions, and duty objectives).
   - *Full native:* Replaces `ContentTodo`, `MassivePcContentTodo`, `QuestCustomTodo`, `WKSMissionToDo` (zero-string reference sheets skipped when stringless), `GimmickBill`, and `Quest | Ui` rows of `quest/`/`story/`/`opening/` scripts.
   - *Overlay:* Not supported.
 - **What changes when enabled:** Quest step instructions and journal paragraphs appear in Chinese. In Compatible native, `JournalAccept` and `JournalResult` **restore English on `PostDraw`**; quest scripts stay English in game memory for automation plugins.

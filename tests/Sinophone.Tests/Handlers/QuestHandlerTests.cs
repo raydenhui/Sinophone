@@ -2348,4 +2348,324 @@ public sealed class QuestHandlerAsyncTests
             Assert.Equal("• 採集星海樣本 2/5", QuestHandlerTests.ReadNodeText(cosmicObj));
         }
     }
+
+    [Fact]
+    public void MenuLookup_TryResolveAddonLabel_OnlyResolvesAddonSheetLabels()
+    {
+        var menuLookup = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+            {
+                ["Addon"] = new()
+                {
+                    [450u] = [Encoding.UTF8.GetBytes("日誌")],
+                    [543u] = [Encoding.UTF8.GetBytes("概要")],
+                },
+                ["ClassJob"] = new()
+                {
+                    [19u] = [Encoding.UTF8.GetBytes("騎士"), Encoding.UTF8.GetBytes("騎士"), Encoding.UTF8.GetBytes("騎士")],
+                },
+            },
+            englishAddons: [(450u, "Journal", false), (543u, "Description", false)],
+            englishClassJobs: [(19u, "paladin", "paladin")]);
+
+        Assert.True(menuLookup.TryResolveAddonLabel("Journal", out var journalCn));
+        Assert.Equal("日誌", journalCn);
+        Assert.True(menuLookup.TryResolveAddonLabel("Description", out var descCn));
+        Assert.Equal("概要", descCn);
+        Assert.False(menuLookup.TryResolveAddonLabel("Paladin", out _));
+        Assert.False(menuLookup.TryResolveAddonLabel("paladin", out _));
+    }
+
+    [Fact]
+    public void Journal_AllocatedAtkNodes_TranslatesRegionHeadersAndAddonChromeWhileSkippingCountersAndInputs()
+    {
+        var questLookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(67_784u, "Storming the Hull", "HeaVny102_02248")],
+            englishJournalSections: [(8u, "Levequests")],
+            primaryRawSheets: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+            {
+                ["Quest"] = new()
+                {
+                    [67_784u] = [Encoding.UTF8.GetBytes("驚濤駭浪破艦島"), Encoding.UTF8.GetBytes("HeaVny102_02248")],
+                },
+                ["JournalSection"] = new()
+                {
+                    [8u] = [Encoding.UTF8.GetBytes("理符")],
+                },
+            });
+
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishPlaces:
+            [
+                (27u, "Limsa Lominsa", "Limsa Lominsa"),
+                (2284u, "The Interdimensional Rift", "The Interdimensional Rift"),
+                (67u, "Mor Dhona", "Mor Dhona"),
+                (2100u, "The Sea of Clouds", "The Sea of Clouds"),
+                (3709u, "Thavnair", "Thavnair"),
+                (3706u, "Old Sharlayan", "Old Sharlayan"),
+            ],
+            primaryRawSheets: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+            {
+                ["PlaceName"] = new()
+                {
+                    [27u] = [Encoding.UTF8.GetBytes("利姆薩·羅敏薩")],
+                    [2284u] = [Encoding.UTF8.GetBytes("次元夾縫")],
+                    [67u] = [Encoding.UTF8.GetBytes("摩杜納")],
+                    [2100u] = [Encoding.UTF8.GetBytes("阿巴拉提亞雲海")],
+                    [3709u] = [Encoding.UTF8.GetBytes("薩維奈島")],
+                    [3706u] = [Encoding.UTF8.GetBytes("舊薩雷安")],
+                },
+            });
+
+        var menuLookup = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+            {
+                ["Addon"] = new()
+                {
+                    [450u] = [Encoding.UTF8.GetBytes("日誌")],
+                    [452u] = [Encoding.UTF8.GetBytes("進行中")],
+                    [453u] = [Encoding.UTF8.GetBytes("已完成")],
+                    [454u] = [Encoding.UTF8.GetBytes("任務")],
+                    [455u] = [Encoding.UTF8.GetBytes("理符任務")],
+                    [456u] = [Encoding.UTF8.GetBytes("受理限額")],
+                },
+            },
+            englishAddons:
+            [
+                (450u, "Journal", false),
+                (452u, "Current", false),
+                (453u, "Complete", false),
+                (454u, "Quests", false),
+                (455u, "Levequests", false),
+                (456u, "Allowances", false),
+            ]);
+
+        using var harness = new QuestHandlerTests();
+        var swapper = harness.CreateSwapper();
+
+        unsafe
+        {
+            var journal = harness.Alloc<AtkUnitBase>();
+            var root = harness.Alloc<AtkResNode>();
+            journal->RootNode = root;
+
+            var title = harness.AllocTextNode("Journal", width: 120, height: 22);
+            var current = harness.AllocTextNode("Current", width: 120, height: 22);
+            var complete = harness.AllocTextNode("Complete", width: 120, height: 22);
+            var quests = harness.AllocTextNode("Quests", width: 120, height: 22);
+            var leves = harness.AllocTextNode("Levequests", width: 120, height: 22);
+            var allowances = harness.AllocTextNode("Allowances", width: 120, height: 22);
+            var questTitle = harness.AllocTextNode("Storming the Hull", width: 220, height: 22);
+            var place1 = harness.AllocTextNode("Limsa Lominsa", width: 220, height: 22);
+            var place2 = harness.AllocTextNode("The Interdimensional Rift", width: 220, height: 22);
+            var place3 = harness.AllocTextNode("Mor Dhona", width: 220, height: 22);
+            var place4 = harness.AllocTextNode("The Sea of Clouds", width: 220, height: 22);
+            var place5 = harness.AllocTextNode("Thavnair", width: 220, height: 22);
+            var place6 = harness.AllocTextNode("Old Sharlayan", width: 220, height: 22);
+            var counter1 = harness.AllocTextNode("5/30", width: 60, height: 22);
+            var counter2 = harness.AllocTextNode("1/16", width: 60, height: 22);
+            var counter3 = harness.AllocTextNode("36", width: 60, height: 22);
+
+            // Editable search input box on Complete tab must be skipped.
+            var inputCompNode = harness.Alloc<AtkComponentNode>();
+            inputCompNode->AtkResNode.Type = (NodeType)1001;
+            inputCompNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+            var inputComp = harness.Alloc<AtkComponentBase>();
+            var inputInfo = harness.Alloc<AtkUldComponentInfo>();
+            inputInfo->ComponentType = ComponentType.TextInput;
+            inputComp->UldManager.Objects = (AtkUldObjectInfo*)inputInfo;
+            inputComp->UldManager.ObjectCount = 1;
+            var inputText = harness.AllocTextNode("Journal", width: 160, height: 22);
+            inputComp->UldManager.RootNode = (AtkResNode*)inputText;
+            inputCompNode->Component = inputComp;
+
+            AtkResNode*[] chain =
+            [
+                (AtkResNode*)title, (AtkResNode*)current, (AtkResNode*)complete,
+                (AtkResNode*)quests, (AtkResNode*)leves, (AtkResNode*)allowances,
+                (AtkResNode*)questTitle, (AtkResNode*)place1, (AtkResNode*)place2,
+                (AtkResNode*)place3, (AtkResNode*)place4, (AtkResNode*)place5,
+                (AtkResNode*)place6, (AtkResNode*)counter1, (AtkResNode*)counter2,
+                (AtkResNode*)counter3, (AtkResNode*)inputCompNode,
+            ];
+            root->ChildNode = chain[0];
+            for (var i = 0; i < chain.Length - 1; i++)
+                chain[i]->NextSiblingNode = chain[i + 1];
+
+            Assert.True(QuestHandler.TranslateJournalCore(
+                swapper,
+                journal,
+                questLookup,
+                translateTitles: true,
+                showEnglish: false,
+                mapLookup: mapLookup,
+                menuLookup: menuLookup));
+
+            Assert.Equal("日誌", QuestHandlerTests.ReadNodeText(title));
+            Assert.Equal("進行中", QuestHandlerTests.ReadNodeText(current));
+            Assert.Equal("已完成", QuestHandlerTests.ReadNodeText(complete));
+            Assert.Equal("任務", QuestHandlerTests.ReadNodeText(quests));
+            // JournalSection wins over Addon for Levequests.
+            Assert.Equal("理符", QuestHandlerTests.ReadNodeText(leves));
+            Assert.Equal("受理限額", QuestHandlerTests.ReadNodeText(allowances));
+            Assert.Equal("驚濤駭浪破艦島", QuestHandlerTests.ReadNodeText(questTitle));
+            Assert.Equal("利姆薩·羅敏薩", QuestHandlerTests.ReadNodeText(place1));
+            Assert.Equal("次元夾縫", QuestHandlerTests.ReadNodeText(place2));
+            Assert.Equal("摩杜納", QuestHandlerTests.ReadNodeText(place3));
+            Assert.Equal("阿巴拉提亞雲海", QuestHandlerTests.ReadNodeText(place4));
+            Assert.Equal("薩維奈島", QuestHandlerTests.ReadNodeText(place5));
+            Assert.Equal("舊薩雷安", QuestHandlerTests.ReadNodeText(place6));
+            Assert.Equal("5/30", QuestHandlerTests.ReadNodeText(counter1));
+            Assert.Equal("1/16", QuestHandlerTests.ReadNodeText(counter2));
+            Assert.Equal("36", QuestHandlerTests.ReadNodeText(counter3));
+            Assert.Equal("Journal", QuestHandlerTests.ReadNodeText(inputText));
+        }
+    }
+
+    [Fact]
+    public void JournalDetail_AllocatedAtkNodes_TranslatesSectionHeadingsAndButtonsViaAddonChromeOnly()
+    {
+        var questExh = NativeTestData.BuildExh(8, [0, 4], [(65_536, 100)], 1);
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 10)], 1);
+        var questFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = questExh,
+            ["exd/Quest_65536_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (65_537u, NativeTestData.BuildPayload(8, [0, 4], "初出茅廬", "ManFst001_00001"), 0),
+            ]),
+            ["exd/quest/000/ManFst001_00001.exh"] = scriptExh,
+            ["exd/quest/000/ManFst001_00001_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_SEQ_00", "巴德龍想為你介紹利姆薩·羅敏薩。"), 0),
+            ]),
+            ["exd/quest/000/ManFst001_00001_0_en.exd"] = NativeTestData.BuildExd(
+            [
+                (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_MANFST001_00001_SEQ_00", "Baderon wishes to introduce you to Limsa Lominsa."), 0),
+            ]),
+        };
+        using var questSource = new NativeRawPageSource(p => questFiles.GetValueOrDefault(p), "tc");
+        var questLookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests: [(65_537u, "Close to Home", "ManFst001_00001")],
+            primaryRawSheets: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+            {
+                ["Quest"] = questSource.ReadSheetStrings("Quest")!,
+            },
+            readPrimarySheet: questSource.ReadSheetStrings,
+            readClientFile: p => questFiles.GetValueOrDefault(p));
+        questLookup.LoadScriptsSynchronously = true;
+
+        var menuLookup = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRawSheets: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+            {
+                ["Addon"] = new()
+                {
+                    [462u] = [Encoding.UTF8.GetBytes("目的")],
+                    [467u] = [Encoding.UTF8.GetBytes("地圖")],
+                    [469u] = [Encoding.UTF8.GetBytes("放棄")],
+                    [476u] = [Encoding.UTF8.GetBytes("履歷摘要")],
+                    [543u] = [Encoding.UTF8.GetBytes("概要")],
+                },
+            },
+            englishAddons:
+            [
+                (462u, "Objectives", false),
+                (467u, "Map", false),
+                (469u, "Abandon", false),
+                (476u, "Summary", false),
+                (543u, "Description", false),
+            ]);
+
+        // Put a conflicting dialogue entry in TranslationStore for "Map" to confirm buttons
+        // never fall through to TryTranslateDetailBlock.
+        var storeArtifact = new TranslationArtifact
+        {
+            Language = "TC",
+            GameVersion = "7.4",
+            Sheets = new()
+            {
+                ["DefaultTalk"] = new()
+                {
+                    ["1"] = new() { ["Text"] = ["錯誤對話"] },
+                },
+            },
+        };
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, storeArtifact, null),
+            [new FakeSheetDescriptor("DefaultTalk", "Text", false, new Dictionary<uint, string[]> { [1] = ["Map"] })],
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+
+        using var harness = new QuestHandlerTests();
+        var swapper = harness.CreateSwapper();
+
+        unsafe
+        {
+            var detail = harness.Alloc<AddonJournalDetail>();
+            var root = harness.Alloc<AtkResNode>();
+            detail->AtkUnitBase.RootNode = root;
+
+            var titleNode = harness.AllocTextNode("Close to Home", width: 220, height: 22);
+            var bodyNode = harness.AllocTextNode("Baderon wishes to introduce you to Limsa Lominsa.", width: 280, height: 48,
+                flags: TextFlags.MultiLine | TextFlags.WordWrap);
+            var descHeading = harness.AllocTextNode("Description", width: 120, height: 22);
+            var objHeading = harness.AllocTextNode("Objectives", width: 120, height: 22);
+            var sumHeading = harness.AllocTextNode("Summary", width: 120, height: 22);
+            var gilNode = harness.AllocTextNode("5000", width: 80, height: 22);
+
+            var mapBtn = harness.Alloc<AtkComponentButton>();
+            var mapBtnText = harness.AllocTextNode("Map", width: 100, height: 22);
+            mapBtn->ButtonTextNode = mapBtnText;
+            var abandonBtn = harness.Alloc<AtkComponentButton>();
+            var abandonBtnText = harness.AllocTextNode("Abandon", width: 100, height: 22);
+            abandonBtn->ButtonTextNode = abandonBtnText;
+
+            detail->DutyNameTextNode = titleNode;
+            detail->AcceptMapButton = mapBtn;
+            detail->AbandonDeclineButton = abandonBtn;
+
+            AtkResNode*[] chain =
+            [
+                (AtkResNode*)titleNode, (AtkResNode*)bodyNode, (AtkResNode*)descHeading,
+                (AtkResNode*)objHeading, (AtkResNode*)sumHeading, (AtkResNode*)gilNode,
+                (AtkResNode*)mapBtnText, (AtkResNode*)abandonBtnText,
+            ];
+            root->ChildNode = chain[0];
+            for (var i = 0; i < chain.Length - 1; i++)
+                chain[i]->NextSiblingNode = chain[i + 1];
+
+            Assert.True(QuestHandler.TranslateJournalDetailCore(
+                swapper,
+                detail,
+                selectedQuestId: 65_537u,
+                questLookup,
+                store,
+                translateTitles: true,
+                translateDetails: true,
+                showEnglish: false,
+                playerName: null,
+                menuLookup: menuLookup));
+
+            Assert.Equal("初出茅廬", QuestHandlerTests.ReadNodeText(titleNode));
+            Assert.Equal("巴德龍想為你介紹利姆薩·羅敏薩。", QuestHandlerTests.ReadNodeText(bodyNode));
+            Assert.Equal("概要", QuestHandlerTests.ReadNodeText(descHeading));
+            Assert.Equal("目的", QuestHandlerTests.ReadNodeText(objHeading));
+            Assert.Equal("履歷摘要", QuestHandlerTests.ReadNodeText(sumHeading));
+            Assert.Equal("地圖", QuestHandlerTests.ReadNodeText(mapBtnText));
+            Assert.Equal("放棄", QuestHandlerTests.ReadNodeText(abandonBtnText));
+            Assert.Equal("5000", QuestHandlerTests.ReadNodeText(gilNode));
+        }
+    }
 }
