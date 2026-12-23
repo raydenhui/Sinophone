@@ -159,4 +159,16 @@ public static class QuickToggleAnchorLayout
 
         return false;
     }
+
+    /// <summary>
+    /// Returns true when <paramref name="rect"/> covers nearly the entire viewport (at least 95% of
+    /// both width and height), such as transparent screen-wide HUD or filter containers that should
+    /// not occlude window-attached quick-toggle buttons.
+    /// </summary>
+    public static bool IsFullscreenOverlay(in QuickToggleRect rect, float viewportWidth, float viewportHeight)
+        => rect.IsValid
+           && viewportWidth > 0f
+           && viewportHeight > 0f
+           && rect.Width >= viewportWidth * 0.95f
+           && rect.Height >= viewportHeight * 0.95f;
 }

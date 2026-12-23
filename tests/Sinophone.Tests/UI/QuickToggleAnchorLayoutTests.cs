@@ -348,4 +348,35 @@ public sealed class QuickToggleAnchorLayoutTests
         Assert.False(invalidButton.IsValid);
         Assert.False(QuickToggleAnchorLayout.IsOccluded(in invalidButton, fullCover));
     }
+
+    [Fact]
+    public void IsFullscreenOverlay_DetectsScreenWideOverlaysAndAllowsNormalWindows()
+    {
+        // Full viewport and 95% boundary -> true.
+        var exactViewport = new QuickToggleRect(0f, 0f, ViewportWidth, ViewportHeight);
+        Assert.True(QuickToggleAnchorLayout.IsFullscreenOverlay(in exactViewport, ViewportWidth, ViewportHeight));
+
+        var boundaryOverlay = new QuickToggleRect(
+            0f,
+            0f,
+            ViewportWidth * 0.95f,
+            ViewportHeight * 0.95f);
+        Assert.True(QuickToggleAnchorLayout.IsFullscreenOverlay(in boundaryOverlay, ViewportWidth, ViewportHeight));
+
+        // Large normal window (80% viewport) and wide/short HUD strip -> false.
+        var largeWindow = new QuickToggleRect(100f, 50f, 100f + ViewportWidth * 0.80f, 50f + ViewportHeight * 0.80f);
+        Assert.False(QuickToggleAnchorLayout.IsFullscreenOverlay(in largeWindow, ViewportWidth, ViewportHeight));
+
+        var wideBar = new QuickToggleRect(0f, 1000f, ViewportWidth, ViewportHeight);
+        Assert.False(QuickToggleAnchorLayout.IsFullscreenOverlay(in wideBar, ViewportWidth, ViewportHeight));
+
+        var tallPanel = new QuickToggleRect(0f, 0f, 400f, ViewportHeight);
+        Assert.False(QuickToggleAnchorLayout.IsFullscreenOverlay(in tallPanel, ViewportWidth, ViewportHeight));
+
+        // Invalid rects and non-positive viewport dimensions -> false.
+        var invalidRect = new QuickToggleRect(100f, 100f, 100f, 500f);
+        Assert.False(QuickToggleAnchorLayout.IsFullscreenOverlay(in invalidRect, ViewportWidth, ViewportHeight));
+        Assert.False(QuickToggleAnchorLayout.IsFullscreenOverlay(in exactViewport, 0f, ViewportHeight));
+        Assert.False(QuickToggleAnchorLayout.IsFullscreenOverlay(in exactViewport, ViewportWidth, -1f));
+    }
 }

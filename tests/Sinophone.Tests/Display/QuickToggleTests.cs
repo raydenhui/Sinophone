@@ -243,6 +243,7 @@ public sealed class QuickToggleTests : IDisposable
     [InlineData("ActionMenu", new[] { TranslationSurface.Actions })]
     [InlineData("AOZNotebook", new[] { TranslationSurface.Actions, TranslationSurface.ActionDescriptions })]
     [InlineData("ConfigSystem", new[] { TranslationSurface.Menus })]
+    [InlineData("SystemMenu", new[] { TranslationSurface.Menus })]
     [InlineData("Character", new[] { TranslationSurface.Menus, TranslationSurface.CollectibleNames })]
     [InlineData("CharacterInspect", new[] { TranslationSurface.Menus, TranslationSurface.CollectibleNames })]
     [InlineData("Journal", new[] { TranslationSurface.Quests, TranslationSurface.QuestDetails })]

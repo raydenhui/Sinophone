@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
-using Bounds = FFXIVClientStructs.FFXIV.Common.Math.Bounds;
 using Sinophone.Display;
 
 namespace Sinophone.UI;
@@ -14,8 +13,8 @@ namespace Sinophone.UI;
 public sealed unsafe class QuickToggleOverlay
 {
     private const int PoolSize = 16;
-    private const int MaxDepthLayers = 13;
     private const int MaxTrackedCandidates = 64;
+    private const int MaxParentHops = 16;
 
     private static readonly byte[] AddonCursorNameUtf8 = "AddonCursor"u8.ToArray();
     private static readonly byte[] GuildLeveNameUtf8 = "GuildLeve"u8.ToArray();
@@ -80,77 +79,75 @@ public sealed unsafe class QuickToggleOverlay
             return;
         }
 
-        var atkModule = RaptureAtkModule.Instance();
-        if (atkModule is null || !atkModule->IsUiVisible || !atkModule->EnableUiDraw)
+        try
         {
-            DeactivateAllSlots();
-            return;
-        }
+            var atkModule = RaptureAtkModule.Instance();
+            if (atkModule is null || !atkModule->IsUiVisible)
+            {
+                DeactivateAllSlots();
+                return;
+            }
 
-        var unitManager = RaptureAtkUnitManager.Instance();
-        if (unitManager is null || unitManager->IsEditingHudLayout || unitManager->IsUiFading)
-        {
-            DeactivateAllSlots();
-            return;
-        }
+            var unitManager = RaptureAtkUnitManager.Instance();
+            if (unitManager is null || unitManager->IsEditingHudLayout || unitManager->IsUiFading)
+            {
+                DeactivateAllSlots();
+                return;
+            }
 
-        var viewport = ImGuiHelpers.MainViewport;
-        var viewportW = viewport.Size.X;
-        var viewportH = viewport.Size.Y;
-        if (viewportW <= 0f || viewportH <= 0f)
-        {
-            DeactivateAllSlots();
-            return;
-        }
+            var viewport = ImGuiHelpers.MainViewport;
+            var viewportW = viewport.Size.X;
+            var viewportH = viewport.Size.Y;
+            if (viewportW <= 0f || viewportH <= 0f)
+            {
+                DeactivateAllSlots();
+                return;
+            }
 
-        var stage = AtkStage.Instance();
-        var screenW = stage is not null && stage->ScreenSize.Width > 0 ? (float)stage->ScreenSize.Width : viewportW;
-        var screenH = stage is not null && stage->ScreenSize.Height > 0 ? (float)stage->ScreenSize.Height : viewportH;
+            var stage = AtkStage.Instance();
+            var screenW = stage is not null && stage->ScreenSize.Width > 0 ? (float)stage->ScreenSize.Width : viewportW;
+            var screenH = stage is not null && stage->ScreenSize.Height > 0 ? (float)stage->ScreenSize.Height : viewportH;
 
-        _fontManager.EnsureCjkUiFont();
-        var buttonSize = GetCachedButtonSize();
+            _fontManager.EnsureCjkUiFont();
+            var buttonSize = GetCachedButtonSize();
 
-        _occluders.Clear();
-        _candidates.Clear();
-        _visibleCandidates.Clear();
+            _occluders.Clear();
+            _candidates.Clear();
+            _visibleCandidates.Clear();
 
-        var layers = unitManager->DepthLayers;
-        var layerCount = Math.Min(layers.Length, MaxDepthLayers);
-        var cursorAddon = (AtkUnitBase*)unitManager->AddonCursor;
-        var corner = _configuration.QuickTogglePosition;
-        var runtimeState = QuickToggleRuntime.State;
+            var cursorAddon = (AtkUnitBase*)unitManager->AddonCursor;
+            var operationGuideAddon = (AtkUnitBase*)unitManager->AddonOperationGuide;
+            var filterAddon = (AtkUnitBase*)unitManager->AddonFilter;
+            var filterSystemAddon = (AtkUnitBase*)unitManager->AddonFilterSystem;
+            var dragDropAddon = (AtkUnitBase*)unitManager->AddonDragDrop;
+            var corner = _configuration.QuickTogglePosition;
+            var runtimeState = QuickToggleRuntime.State;
 
-        for (var layerIndex = 0; layerIndex < layerCount; layerIndex++)
-        {
-            ref var list = ref layers[layerIndex];
-            var entries = list.Entries;
-            var count = Math.Min((int)list.Count, entries.Length);
+            ref var loaded = ref unitManager->AtkUnitManager.AllLoadedUnitsList;
+            var entries = loaded.Entries;
+            var count = Math.Min((int)loaded.Count, entries.Length);
 
             for (var i = 0; i < count; i++)
             {
                 var addon = entries[i].Value;
                 if (addon is null
                     || !addon->IsReady
-                    || addon->LoadState != AtkUnitBaseLoadState.FullyLoaded
                     || (addon->VisibilityState & AtkUnitBaseVisibilityState.Show) == 0
-                    || (addon->VisibilityState & AtkUnitBaseVisibilityState.Hide) != 0
-                    || addon->Alpha == 0
-                    || addon->UiFlagsHideCount != 0)
+                    || addon->RootNode is null
+                    || !addon->RootNode->IsVisible()
+                    || addon->Scale <= 0f)
                 {
                     continue;
                 }
 
-                Bounds bounds;
-                if (addon->WindowNode is not null)
-                    addon->GetWindowBounds(&bounds);
-                else
-                    addon->GetRootBounds(&bounds);
+                if (!TryGetAddonBounds(addon, out var minX, out var minY, out var maxX, out var maxY))
+                    continue;
 
                 var rect = QuickToggleAnchorLayout.ConvertGameBoundsToViewportLocal(
-                    bounds.Pos1.X,
-                    bounds.Pos1.Y,
-                    bounds.Pos2.X,
-                    bounds.Pos2.Y,
+                    minX,
+                    minY,
+                    maxX,
+                    maxY,
                     screenW,
                     screenH,
                     viewportW,
@@ -160,22 +157,28 @@ public sealed unsafe class QuickToggleOverlay
                     continue;
 
                 var nameBytes = TrimNullTerminated(addon->Name);
+                var depthLayer = (byte)addon->DepthLayer;
 
-                if (addon != cursorAddon && !nameBytes.SequenceEqual(AddonCursorNameUtf8))
+                if (addon->WindowNode is not null
+                    && addon->WindowNode->AtkResNode.IsVisible()
+                    && addon != cursorAddon
+                    && addon != operationGuideAddon
+                    && addon != filterAddon
+                    && addon != filterSystemAddon
+                    && addon != dragDropAddon
+                    && !nameBytes.SequenceEqual(AddonCursorNameUtf8)
+                    && !QuickToggleAnchorLayout.IsFullscreenOverlay(in rect, viewportW, viewportH))
                 {
                     _occluders.Add(new OccluderInfo(
                         rect,
                         addon->Id,
                         addon->HostId,
                         addon->ParentId,
-                        (byte)layerIndex,
+                        depthLayer,
                         addon->DrawOrderIndex));
                 }
 
                 if (!QuickTogglePolicy.TryFindAddon(nameBytes, out var entry))
-                    continue;
-
-                if (addon->NumBlockingAddons != 0)
                     continue;
 
                 if (entry.RequiresStandaloneOrGuildLeveJournalDetail && !AllowJournalDetail(addon, unitManager))
@@ -206,26 +209,114 @@ public sealed unsafe class QuickToggleOverlay
 
                 _candidates.Add(new ActiveCandidate(
                     addon->Id,
-                    (byte)layerIndex,
+                    depthLayer,
                     addon->DrawOrderIndex,
                     placement,
                     entry,
                     windowState));
             }
-        }
 
-        for (var i = 0; i < _candidates.Count; i++)
+            for (var i = 0; i < _candidates.Count; i++)
+            {
+                var candidate = _candidates[i];
+                var buttonRect = candidate.Placement.ToRect(buttonSize.X, buttonSize.Y);
+                if (IsOccludedByHigherAddon(in buttonRect, candidate.AddonId, candidate.DepthLayer, candidate.DrawOrderIndex))
+                    continue;
+
+                if (_visibleCandidates.Count < MaxTrackedCandidates)
+                    _visibleCandidates.Add(candidate);
+            }
+
+            AssignSlots(buttonSize);
+        }
+        catch
         {
-            var candidate = _candidates[i];
-            var buttonRect = candidate.Placement.ToRect(buttonSize.X, buttonSize.Y);
-            if (IsOccludedByHigherAddon(in buttonRect, candidate.AddonId, candidate.DepthLayer, candidate.DrawOrderIndex))
-                continue;
+            DeactivateAllSlots();
+        }
+    }
 
-            if (_visibleCandidates.Count < MaxTrackedCandidates)
-                _visibleCandidates.Add(candidate);
+    private static bool TryGetAddonBounds(
+        AtkUnitBase* addon,
+        out float minX,
+        out float minY,
+        out float maxX,
+        out float maxY)
+    {
+        var windowNode = addon->WindowNode;
+        var targetNode = windowNode is not null
+                         && windowNode->AtkResNode.IsVisible()
+                         && windowNode->AtkResNode.Width > 0
+                         && windowNode->AtkResNode.Height > 0
+            ? &windowNode->AtkResNode
+            : addon->RootNode;
+
+        var pos = GetNodePosition(targetNode, addon->RootNode, out var reachedRoot);
+        var scale = GetNodeScale(targetNode);
+
+        if (!reachedRoot)
+        {
+            pos *= addon->Scale;
+            pos += new Vector2(addon->X, addon->Y);
+        }
+        else if (targetNode == addon->RootNode && pos.X == 0f && pos.Y == 0f && (addon->X != 0 || addon->Y != 0))
+        {
+            pos = new Vector2(addon->X, addon->Y);
         }
 
-        AssignSlots(buttonSize);
+        var sx = scale.X > 0f ? scale.X : addon->Scale;
+        var sy = scale.Y > 0f ? scale.Y : addon->Scale;
+        var width = targetNode->Width * sx;
+        var height = targetNode->Height * sy;
+
+        if (width <= 0f || height <= 0f)
+        {
+            pos = new Vector2(addon->X, addon->Y);
+            width = addon->GetScaledWidth(true);
+            height = addon->GetScaledHeight(true);
+        }
+
+        minX = pos.X;
+        minY = pos.Y;
+        maxX = pos.X + width;
+        maxY = pos.Y + height;
+        return width > 0f && height > 0f;
+    }
+
+    private static Vector2 GetNodePosition(AtkResNode* node, AtkResNode* rootNode, out bool reachedRoot)
+    {
+        var pos = new Vector2(node->X, node->Y);
+        var cur = node;
+        reachedRoot = cur == rootNode;
+        var hops = 0;
+
+        while (cur->ParentNode is not null && hops < MaxParentHops)
+        {
+            var parent = cur->ParentNode;
+            pos *= new Vector2(parent->ScaleX, parent->ScaleY);
+            pos += new Vector2(parent->X, parent->Y);
+            cur = parent;
+            if (cur == rootNode)
+                reachedRoot = true;
+            hops++;
+        }
+
+        return pos;
+    }
+
+    private static Vector2 GetNodeScale(AtkResNode* node)
+    {
+        var scale = new Vector2(node->ScaleX, node->ScaleY);
+        var cur = node;
+        var hops = 0;
+
+        while (cur->ParentNode is not null && hops < MaxParentHops)
+        {
+            cur = cur->ParentNode;
+            scale *= new Vector2(cur->ScaleX, cur->ScaleY);
+            hops++;
+        }
+
+        return scale;
     }
 
     private bool AllowJournalDetail(AtkUnitBase* addon, RaptureAtkUnitManager* unitManager)
@@ -409,7 +500,7 @@ public sealed unsafe class QuickToggleOverlay
     [ExcludeFromCodeCoverage]
     private sealed class QuickToggleButtonWindow : Window
     {
-        private const float RestingAlpha = 0.50f;
+        private const float RestingAlpha = 0.72f;
         private const float HoveredAlpha = 1.00f;
         private const string LabelChinese = "中###qtBtn";
         private const string LabelChineseFallback = "ZH###qtBtn";
