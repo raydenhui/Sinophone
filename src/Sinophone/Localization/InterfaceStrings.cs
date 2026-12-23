@@ -223,6 +223,12 @@ public sealed class InterfaceStrings
     public required string QuickToggleTooltipToChinese { get; init; }
     public required string QuickTogglePausedCount { get; init; }
     public required string QuickToggleResumeAll { get; init; }
+    public required string QuickToggleColumn { get; init; }
+    public required string ActiveModeTooltip { get; init; }
+    public required string PendingRestartBadge { get; init; }
+    public required string PendingRestartTooltip { get; init; }
+    public required string GroupPendingRestartTooltip { get; init; }
+    public required string ModePausedEnglish { get; init; }
 
     public required string TabTalk { get; init; }
     public required string TabSubtitles { get; init; }

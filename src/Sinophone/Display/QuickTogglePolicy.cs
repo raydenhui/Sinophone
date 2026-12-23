@@ -114,9 +114,14 @@ public static class QuickTogglePolicy
     ];
 
     private static readonly QuickToggleAddonEntry[]?[] EntriesByLength = BuildEntriesByLength(SupportedAddonEntries);
+    private static readonly ulong SupportedSurfaceMask = BuildSupportedSurfaceMask(SupportedAddonEntries);
 
     /// <summary>Persistent game addons that can display a quick-toggle button.</summary>
     public static readonly IReadOnlyList<QuickToggleAddonEntry> SupportedAddons = SupportedAddonEntries;
+
+    /// <summary>True when <paramref name="surface"/> has at least one persistent window that can host a quick-toggle button.</summary>
+    public static bool SupportsQuickToggle(TranslationSurface surface)
+        => (SupportedSurfaceMask & QuickToggleState.SurfaceMask(surface)) != 0UL;
 
     /// <summary>
     /// Zero-allocation lookup of a supported addon entry by its raw UTF-8 name bytes.
@@ -164,13 +169,15 @@ public static class QuickTogglePolicy
 
     /// <summary>
     /// True when <paramref name="surface"/> can be toggled right now (plugin and button enabled,
-    /// not overridden by <see cref="Configuration.PageAllSheets"/>, and resolved to
-    /// <see cref="DisplayMode.InGameText"/>).
+    /// per-surface quick-toggle enabled, not overridden by <see cref="Configuration.PageAllSheets"/>,
+    /// and active runtime mode resolved to <see cref="DisplayMode.InGameText"/>).
     /// </summary>
     public static bool IsSurfaceEligible(Configuration configuration, TranslationSurface surface)
         => configuration.Enabled
            && configuration.ShowQuickToggleButton
            && !configuration.PageAllSheets
+           && SupportsQuickToggle(surface)
+           && configuration.SurfaceSettingsFor(surface).ShowQuickToggle
            && NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, surface) == DisplayMode.InGameText;
 
     /// <summary>
@@ -201,6 +208,19 @@ public static class QuickTogglePolicy
     /// <summary>True when a settings change requires clearing all temporary quick-toggle pauses.</summary>
     internal static bool ShouldClearAll(SettingsChanges changes)
         => changes.PluginDisabled || changes.QuickToggleDisabled;
+
+    private static ulong BuildSupportedSurfaceMask(QuickToggleAddonEntry[] entries)
+    {
+        ulong mask = 0UL;
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var surfaces = entries[i].Surfaces;
+            for (var j = 0; j < surfaces.Length; j++)
+                mask |= QuickToggleState.SurfaceMask(surfaces[j]);
+        }
+
+        return mask;
+    }
 
     private static QuickToggleAddonEntry[]?[] BuildEntriesByLength(QuickToggleAddonEntry[] entries)
     {

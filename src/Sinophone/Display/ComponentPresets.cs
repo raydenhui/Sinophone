@@ -343,6 +343,117 @@ public static class ComponentPresets
         return true;
     }
 
+    /// <summary>True when at least one child of <paramref name="group"/> supports the quick-toggle button.</summary>
+    public static bool GroupSupportsQuickToggle(SurfaceGroup group)
+    {
+        foreach (var child in SurfaceRegistry.ChildrenOf(group))
+        {
+            if (QuickTogglePolicy.SupportsQuickToggle(child.Surface))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>True when at least one child of <paramref name="group"/> can currently edit quick-toggle.</summary>
+    public static bool GroupCanShowQuickToggle(
+        Configuration configuration,
+        SurfaceGroup group,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+        => AnyCanShowQuickToggle(configuration, SurfaceRegistry.ChildrenOf(group), effectiveMode);
+
+    public static bool AnyCanShowQuickToggle(
+        Configuration configuration,
+        IReadOnlyList<SurfaceDescriptor> descriptors,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+    {
+        foreach (var descriptor in descriptors)
+        {
+            if (CanShowQuickToggleCore(configuration, descriptor, effectiveMode))
+                return true;
+        }
+
+        return false;
+    }
+
+    public static bool GetGroupShowQuickToggle(
+        Configuration configuration,
+        SurfaceGroup group,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+        => GetShowQuickToggle(configuration, SurfaceRegistry.ChildrenOf(group), effectiveMode);
+
+    public static bool GetShowQuickToggle(
+        Configuration configuration,
+        IReadOnlyList<SurfaceDescriptor> descriptors,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+    {
+        var anyApplicable = false;
+        foreach (var descriptor in descriptors)
+        {
+            if (!CanShowQuickToggleCore(configuration, descriptor, effectiveMode))
+                continue;
+
+            anyApplicable = true;
+            if (!configuration.SurfaceSettingsFor(descriptor.Surface).ShowQuickToggle)
+                return false;
+        }
+
+        return anyApplicable;
+    }
+
+    public static void SetGroupShowQuickToggle(
+        Configuration configuration,
+        SurfaceGroup group,
+        bool showQuickToggle,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+        => SetShowQuickToggle(configuration, SurfaceRegistry.ChildrenOf(group), showQuickToggle, effectiveMode);
+
+    public static void SetShowQuickToggle(
+        Configuration configuration,
+        IReadOnlyList<SurfaceDescriptor> descriptors,
+        bool showQuickToggle,
+        Func<TranslationSurface, DisplayMode>? effectiveMode = null)
+    {
+        foreach (var descriptor in descriptors)
+        {
+            if (CanShowQuickToggleCore(configuration, descriptor, effectiveMode))
+                configuration.SurfaceSettingsFor(descriptor.Surface).ShowQuickToggle = showQuickToggle;
+        }
+    }
+
+    /// <summary>
+    /// True when the per-component quick-toggle checkbox is editable for <paramref name="surface"/>.
+    /// Enabled when the surface supports quick-toggle, the master switch is on, and the surface is
+    /// configured or currently active in Compatible native (<see cref="DisplayMode.InGameText"/>) mode.
+    /// </summary>
+    public static bool CanShowQuickToggle(Configuration configuration, TranslationSurface surface)
+        => CanShowQuickToggleCore(configuration, SurfaceRegistry.For(surface), effectiveMode: null);
+
+    private static bool CanShowQuickToggleCore(
+        Configuration configuration,
+        SurfaceDescriptor descriptor,
+        Func<TranslationSurface, DisplayMode>? effectiveMode)
+    {
+        if (!QuickTogglePolicy.SupportsQuickToggle(descriptor.Surface)
+            || !configuration.Enabled
+            || !configuration.ShowQuickToggleButton
+            || configuration.PageAllSheets)
+        {
+            return false;
+        }
+
+        if (IsSupersededInUi(configuration, descriptor.Surface, effectiveMode))
+            return false;
+
+        var mode = effectiveMode is not null
+            ? effectiveMode(descriptor.Surface)
+            : EffectiveUiMode(configuration, descriptor.Surface);
+        if (mode == DisplayMode.InGameText)
+            return true;
+
+        return NativeUi.NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, descriptor.Surface) == DisplayMode.InGameText;
+    }
+
     /// <summary>
     /// Returns the preset whose effective surface configuration matches <paramref name="configuration"/>,
     /// or <see langword="null"/> when the user has customized modes or disabled translation.

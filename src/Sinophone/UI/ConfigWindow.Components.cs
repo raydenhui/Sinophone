@@ -8,10 +8,13 @@ public sealed partial class ConfigWindow
     private const float LeafTextIndent = 24f;
     private const float ChildTextIndent = 38f;
     private const float ChildGuideLineOffset = 18f;
+    private const float StatusDotRadius = 3.5f;
+    private const float StatusDotSpacing = 12f;
 
     private static readonly Vector4 CategoryHeaderBg = new(0.20f, 0.22f, 0.27f, 0.55f);
     private static readonly Vector4 ChildRowBg = new(0.14f, 0.16f, 0.20f, 0.35f);
     private static readonly Vector4 ChildGuideLineColor = new(0.45f, 0.48f, 0.55f, 0.35f);
+    private static readonly Vector4 OverlayDotColor = new(0.68f, 0.56f, 0.92f, 1f);
 
     private static readonly SurfaceCategory[] OrderedCategories =
     [
@@ -22,14 +25,19 @@ public sealed partial class ConfigWindow
 
     private static readonly string[] CategoryBulkModeIds = BuildEnumIds<SurfaceCategory>("###", "BulkMode");
     private static readonly string[] CategoryShowEnglishIds = BuildEnumIds<SurfaceCategory>("###", "AllShowEnglish");
+    private static readonly string[] CategoryQuickToggleIds = BuildEnumIds<SurfaceCategory>("###", "AllQuickToggle");
     private static readonly string[] GroupToggleIds = BuildEnumIds<SurfaceGroup>("###groupToggle_", string.Empty);
     private static readonly string[] GroupModeIds = BuildEnumIds<SurfaceGroup>("###group_", "Mode");
     private static readonly string[] GroupShowEnglishIds = BuildEnumIds<SurfaceGroup>("###group_", "ShowEnglish");
+    private static readonly string[] GroupQuickToggleIds = BuildEnumIds<SurfaceGroup>("###group_", "QuickToggle");
     private static readonly string[] SurfaceModeIds = BuildEnumIds<TranslationSurface>("###", "Mode");
     private static readonly string[] SurfaceShowEnglishIds = BuildEnumIds<TranslationSurface>("###", "ShowEnglish");
+    private static readonly string[] SurfaceQuickToggleIds = BuildEnumIds<TranslationSurface>("###", "QuickToggle");
     private static readonly string[] PresetIds = BuildEnumIds<ComponentPreset>("preset_", string.Empty);
     private static readonly string[] CustomSlotIds = BuildCustomSlotIds();
     private const string RenameProfilePopupId = "###renameCustomProfilePopup";
+    private string? _cachedRestartBadgeSource;
+    private string _cachedRestartBadgeText = string.Empty;
 
     private static string[] BuildCustomSlotIds()
     {
@@ -417,11 +425,58 @@ public sealed partial class ConfigWindow
             ? saved.Name
             : string.Format(text.CustomProfileSlotDefault, slot + 1);
 
+    private void DrawQuickToggleToolbar()
+    {
+        var text = Text;
+        Checkbox(text.QuickToggleEnable, _configuration.ShowQuickToggleButton,
+            v => _configuration.ShowQuickToggleButton = v);
+        HelpMarker(text.QuickToggleEnableHint);
+
+        ImGui.SameLine(0f, 16f);
+        ImGui.BeginDisabled(!_configuration.ShowQuickToggleButton);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(text.QuickTogglePositionLabel);
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(150f);
+        if (ImGui.BeginCombo("##quickToggleCorner", QuickToggleCornerLabel(_configuration.QuickTogglePosition)))
+        {
+            foreach (var corner in QuickToggleCornerOptions)
+            {
+                var selected = _configuration.QuickTogglePosition == corner;
+                if (ImGui.Selectable(QuickToggleCornerLabel(corner), selected) && !selected)
+                {
+                    _configuration.QuickTogglePosition = corner;
+                    ApplySettingsAndInvalidate();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.EndDisabled();
+
+        if (QuickToggleRuntime.State.AnyPaused)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(
+                WarningColor,
+                GetCachedQuickTogglePausedText(text.QuickTogglePausedCount, QuickToggleRuntime.State.PausedCount));
+            ImGui.SameLine();
+            ImGui.PushID("quickToggleResumeAll");
+            if (ImGui.SmallButton(text.QuickToggleResumeAll))
+                _resumeAllQuickToggles();
+            ImGui.PopID();
+        }
+    }
+
     private void DrawComponentsTable()
     {
         var text = Text;
-        const float modeColumnWidth = 250f;
-        const float showEnglishColumnWidth = 90f;
+        var showQuickToggleColumn = _configuration.ShowQuickToggleButton;
+        var columnCount = showQuickToggleColumn ? 4 : 3;
+        var modeColumnWidth = showQuickToggleColumn ? 230f : 250f;
+        var showEnglishColumnWidth = showQuickToggleColumn ? 80f : 90f;
+        const float quickToggleColumnWidth = 80f;
 
         ImGui.AlignTextToFramePadding();
         ImGui.TextDisabled(text.ComponentCoverageGuideHint);
@@ -432,7 +487,10 @@ public sealed partial class ConfigWindow
         ImGui.PopID();
         ImGui.Spacing();
 
-        if (!ImGui.BeginTable("###componentsTable", 3,
+        DrawQuickToggleToolbar();
+        ImGui.Spacing();
+
+        if (!ImGui.BeginTable("###componentsTable", columnCount,
                 ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
         {
             return;
@@ -441,6 +499,8 @@ public sealed partial class ConfigWindow
         ImGui.TableSetupColumn(string.Empty, ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn(text.SectionMode, ImGuiTableColumnFlags.WidthFixed, modeColumnWidth);
         ImGui.TableSetupColumn(text.ShowEnglishColumn, ImGuiTableColumnFlags.WidthFixed, showEnglishColumnWidth);
+        if (showQuickToggleColumn)
+            ImGui.TableSetupColumn(text.QuickToggleColumn, ImGuiTableColumnFlags.WidthFixed, quickToggleColumnWidth);
         ImGui.TableHeadersRow();
 
         var categoryHeaderColor = ImGui.GetColorU32(CategoryHeaderBg);
@@ -453,6 +513,7 @@ public sealed partial class ConfigWindow
         {
             var descriptors = SurfaceRegistry.InCategory(category);
             var hasBulkShowEnglish = CountShowEnglishSupported(descriptors) > 1;
+            var hasBulkQuickToggle = showQuickToggleColumn && CountQuickToggleSupported(descriptors) > 1;
 
             ImGui.TableNextRow();
             ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, categoryHeaderColor);
@@ -482,17 +543,44 @@ public sealed partial class ConfigWindow
                 ImGui.EndDisabled();
             }
 
+            if (showQuickToggleColumn)
+            {
+                ImGui.TableNextColumn();
+                if (hasBulkQuickToggle)
+                {
+                    var anyApplicable = ComponentPresets.AnyCanShowQuickToggle(_configuration, descriptors);
+                    var allQuickToggle = anyApplicable && ComponentPresets.GetShowQuickToggle(_configuration, descriptors);
+
+                    ImGui.BeginDisabled(!anyApplicable);
+                    var showQuickToggle = allQuickToggle;
+                    if (ImGui.Checkbox(CategoryQuickToggleIds[(int)category], ref showQuickToggle))
+                    {
+                        ComponentPresets.SetShowQuickToggle(_configuration, descriptors, showQuickToggle);
+                        ApplySettingsAndInvalidate();
+                    }
+
+                    ImGui.EndDisabled();
+                }
+            }
+
             foreach (var item in SurfaceRegistry.DisplayItemsInCategory(category))
             {
                 if (item.IsGroup)
                 {
-                    DrawComponentGroupRows(item.Group, childRowBgColor, childGuideColor, cellPaddingY, frameHeight);
+                    DrawComponentGroupRows(
+                        item.Group,
+                        showQuickToggleColumn,
+                        childRowBgColor,
+                        childGuideColor,
+                        cellPaddingY,
+                        frameHeight);
                 }
                 else if (item.Leaf is { } leaf)
                 {
                     DrawSurfaceRow(
                         SurfaceRegistry.For(leaf),
                         isChild: false,
+                        showQuickToggleColumn,
                         childRowBgColor,
                         childGuideColor,
                         cellPaddingY,
@@ -506,6 +594,7 @@ public sealed partial class ConfigWindow
 
     private void DrawComponentGroupRows(
         SurfaceGroup group,
+        bool showQuickToggleColumn,
         uint childRowBgColor,
         uint childGuideColor,
         float cellPaddingY,
@@ -515,6 +604,7 @@ public sealed partial class ConfigWindow
         var expanded = _groupUiState.IsExpanded(group, _configuration, _effectiveUiMode);
         var currentMode = ComponentPresets.GetGroupMode(_configuration, group, _effectiveUiMode);
         var allOverriddenByAllSheets = _configuration.PageAllSheets && AllChildrenSupportPage(children);
+        var anyPendingRestart = HasAnyPendingRestart(children);
 
         ImGui.TableNextRow();
 
@@ -525,6 +615,7 @@ public sealed partial class ConfigWindow
             false,
             ImGuiSelectableFlags.None,
             new Vector2(0f, frameHeight));
+        var rowHovered = ImGui.IsItemHovered();
         var rectMin = ImGui.GetItemRectMin();
         var rectMax = ImGui.GetItemRectMax();
         var nextCursor = ImGui.GetCursorScreenPos();
@@ -537,10 +628,21 @@ public sealed partial class ConfigWindow
             ImGui.TextColored(MutedTextColor, chevron.ToIconString());
         }
 
+        var groupLabel = GroupLabel(group);
         var labelY = rectMin.Y + (rectMax.Y - rectMin.Y - ImGui.GetTextLineHeight()) * 0.5f;
         ImGui.SetCursorScreenPos(new Vector2(startPos.X + LeafTextIndent, labelY));
-        ImGui.TextUnformatted(GroupLabel(group));
+        ImGui.TextUnformatted(groupLabel);
+        if (anyPendingRestart)
+        {
+            var labelWidth = ImGui.CalcTextSize(groupLabel).X;
+            ImGui.SetCursorScreenPos(new Vector2(startPos.X + LeafTextIndent + labelWidth + 6f, labelY));
+            ImGui.TextColored(WarningColor, GetCachedRestartBadgeText(Text.PendingRestartBadge));
+        }
+
         ImGui.SetCursorScreenPos(nextCursor);
+
+        if (anyPendingRestart && rowHovered)
+            UiTheme.DrawWrappedTooltip(Text.GroupPendingRestartTooltip, 320f);
 
         if (clicked)
         {
@@ -608,6 +710,24 @@ public sealed partial class ConfigWindow
             ImGui.EndDisabled();
         }
 
+        if (showQuickToggleColumn)
+        {
+            ImGui.TableNextColumn();
+            if (ComponentPresets.GroupSupportsQuickToggle(group))
+            {
+                var canQuickToggle = ComponentPresets.GroupCanShowQuickToggle(_configuration, group, _effectiveUiMode);
+                var showQuickToggle = canQuickToggle && ComponentPresets.GetGroupShowQuickToggle(_configuration, group, _effectiveUiMode);
+                ImGui.BeginDisabled(!canQuickToggle);
+                if (ImGui.Checkbox(GroupQuickToggleIds[(int)group], ref showQuickToggle))
+                {
+                    ComponentPresets.SetGroupShowQuickToggle(_configuration, group, showQuickToggle, _effectiveUiMode);
+                    ApplySettingsAndInvalidate();
+                }
+
+                ImGui.EndDisabled();
+            }
+        }
+
         if (expanded)
         {
             foreach (var child in children)
@@ -615,6 +735,7 @@ public sealed partial class ConfigWindow
                 DrawSurfaceRow(
                     child,
                     isChild: true,
+                    showQuickToggleColumn,
                     childRowBgColor,
                     childGuideColor,
                     cellPaddingY,
@@ -626,6 +747,7 @@ public sealed partial class ConfigWindow
     private void DrawSurfaceRow(
         SurfaceDescriptor descriptor,
         bool isChild,
+        bool showQuickToggleColumn,
         uint childRowBgColor,
         uint childGuideColor,
         float cellPaddingY,
@@ -636,6 +758,7 @@ public sealed partial class ConfigWindow
         var overriddenByAllSheets = _configuration.PageAllSheets && descriptor.SupportsPage;
         var supersededByPage = ComponentPresets.IsSupersededInUi(_configuration, surface);
         var modeDisabled = overriddenByAllSheets || supersededByPage;
+        var status = NativeUiPolicy.GetSurfaceStatus(_configuration, surface);
 
         ImGui.TableNextRow();
         if (isChild)
@@ -658,7 +781,30 @@ public sealed partial class ConfigWindow
         var indent = isChild ? ChildTextIndent : LeafTextIndent;
         ImGui.Indent(indent);
         ImGui.AlignTextToFramePadding();
+        var dotPos = ImGui.GetCursorScreenPos();
+        var lineHeight = ImGui.GetTextLineHeight();
+        var dotCenter = new Vector2(dotPos.X + StatusDotRadius, dotPos.Y + lineHeight * 0.5f);
+        ImGui.GetWindowDrawList().AddCircleFilled(
+            dotCenter,
+            StatusDotRadius,
+            ImGui.GetColorU32(ActiveStatusColor(status)));
+        ImGui.Dummy(new Vector2(StatusDotSpacing, lineHeight));
+        var dotHovered = ImGui.IsItemHovered();
+        ImGui.SameLine(0f, 0f);
+        ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted(SurfaceLabel(surface));
+        var labelHovered = ImGui.IsItemHovered();
+        var badgeHovered = false;
+        if (status.PendingRestart)
+        {
+            ImGui.SameLine(0f, 6f);
+            ImGui.TextColored(WarningColor, GetCachedRestartBadgeText(Text.PendingRestartBadge));
+            badgeHovered = ImGui.IsItemHovered();
+        }
+
+        if (dotHovered || labelHovered || badgeHovered)
+            DrawSurfaceStatusTooltip(status);
+
         ImGui.Unindent(indent);
 
         ImGui.TableNextColumn();
@@ -687,6 +833,24 @@ public sealed partial class ConfigWindow
                 && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
                 ImGui.SetTooltip(Text.ShowSpeakerNameHint);
+            }
+        }
+
+        if (showQuickToggleColumn)
+        {
+            ImGui.TableNextColumn();
+            if (QuickTogglePolicy.SupportsQuickToggle(surface))
+            {
+                var canQuickToggle = ComponentPresets.CanShowQuickToggle(_configuration, surface);
+                ImGui.BeginDisabled(!canQuickToggle);
+                var showQuickToggle = preference.ShowQuickToggle;
+                if (ImGui.Checkbox(SurfaceQuickToggleIds[(int)surface], ref showQuickToggle))
+                {
+                    preference.ShowQuickToggle = showQuickToggle;
+                    ApplySettingsAndInvalidate();
+                }
+
+                ImGui.EndDisabled();
             }
         }
     }
@@ -805,6 +969,91 @@ public sealed partial class ConfigWindow
         }
 
         return count;
+    }
+
+    private static int CountQuickToggleSupported(IReadOnlyList<SurfaceDescriptor> descriptors)
+    {
+        var count = 0;
+        foreach (var descriptor in descriptors)
+        {
+            if (QuickTogglePolicy.SupportsQuickToggle(descriptor.Surface))
+                count++;
+        }
+
+        return count;
+    }
+
+    private bool HasAnyPendingRestart(IReadOnlyList<SurfaceDescriptor> children)
+    {
+        foreach (var child in children)
+        {
+            if (NativeUiPolicy.GetSurfaceStatus(_configuration, child.Surface).PendingRestart)
+                return true;
+        }
+
+        return false;
+    }
+
+    private string GetCachedRestartBadgeText(string badge)
+    {
+        if (!ReferenceEquals(badge, _cachedRestartBadgeSource))
+        {
+            _cachedRestartBadgeSource = badge;
+            _cachedRestartBadgeText = string.Concat("[", badge, "]");
+        }
+
+        return _cachedRestartBadgeText;
+    }
+
+    private static Vector4 ActiveStatusColor(NativeUiPolicy.SurfaceRuntimeStatus status)
+    {
+        if (status.IsQuickTogglePaused)
+            return WarningColor;
+
+        if (status.IsSupersededActive)
+            return ActiveGreenColor;
+
+        return status.ActiveMode switch
+        {
+            DisplayMode.NativePage => ActiveGreenColor,
+            DisplayMode.InGameText => AccentButtonHoverBg,
+            DisplayMode.Overlay => OverlayDotColor,
+            _ => MutedTextColor,
+        };
+    }
+
+    private string ActiveStatusLabel(NativeUiPolicy.SurfaceRuntimeStatus status)
+    {
+        if (status.IsQuickTogglePaused)
+            return Text.ModePausedEnglish;
+
+        if (status.IsSupersededActive)
+            return Text.ModeCoveredByFullNative;
+
+        return ModeLabel(status.ActiveMode);
+    }
+
+    private string ConfiguredStatusLabel(NativeUiPolicy.SurfaceRuntimeStatus status)
+        => status.IsSupersededConfigured
+            ? Text.ModeCoveredByFullNative
+            : ModeLabel(status.ConfiguredMode);
+
+    private void DrawSurfaceStatusTooltip(NativeUiPolicy.SurfaceRuntimeStatus status)
+    {
+        if (status.PendingRestart)
+        {
+            UiTheme.DrawWrappedTooltip(
+                string.Format(
+                    Text.PendingRestartTooltip,
+                    ActiveStatusLabel(status),
+                    ConfiguredStatusLabel(status)),
+                340f);
+            return;
+        }
+
+        UiTheme.DrawWrappedTooltip(
+            string.Format(Text.ActiveModeTooltip, ActiveStatusLabel(status)),
+            320f);
     }
 
     private static bool AllChildrenSupportPage(IReadOnlyList<SurfaceDescriptor> children)

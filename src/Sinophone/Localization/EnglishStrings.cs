@@ -16,7 +16,7 @@ internal static class EnglishStrings
         NativeRebuildCache = "Rebuild cache",
         NativeClear = "Clear prepared pages",
         NativePendingChangesHint =
-            "Game page settings changed. Click Apply game pages to switch unloaded sheets and refresh UI handlers.",
+            "Game page settings changed. Click Apply game pages to prepare the updated page cache for the next game restart.",
         NativeStatus = "Status",
         NativeRestart = "Restart the game to apply new settings.",
         NativeSummary = "{0} sheet(s), {1} page(s).",
@@ -238,6 +238,12 @@ internal static class EnglishStrings
         QuickToggleTooltipToChinese = "Switch {0} back to Chinese",
         QuickTogglePausedCount = "{0} component(s) temporarily paused in English.",
         QuickToggleResumeAll = "Resume all",
+        QuickToggleColumn = "Quick toggle",
+        ActiveModeTooltip = "Active now: {0}",
+        PendingRestartBadge = "Restart",
+        PendingRestartTooltip = "Active now: {0}\nAfter restart: {1}",
+        GroupPendingRestartTooltip = "One or more items in this group require a game restart to apply.",
+        ModePausedEnglish = "Paused (EN)",
 
         TabTalk = "Talk",
         TabSubtitles = "Subtitles",
