@@ -71,6 +71,7 @@ public static class QuickTogglePolicy
         new("AOZNotebook", [TranslationSurface.Actions, TranslationSurface.ActionDescriptions]),
 
         // Menus
+        new("SystemMenu", [TranslationSurface.Menus]),
         new("ConfigSystem", [TranslationSurface.Menus]),
         new("ConfigCharacter", [TranslationSurface.Menus]),
         new("ConfigKeybind", [TranslationSurface.Menus]),
