@@ -122,7 +122,7 @@ internal static partial class SelectionPromptText
         if ((context.Row is not null || context.ScriptRow is not null || context.ScriptKeys is { Count: > 0 })
             && store.TryGetDialogueById(text, in context, out var idDialogue, trace))
         {
-            var isRawAddon = context.Row is { Sheet: "Addon" } && AddonIndex.HasRuntimeParameters(idDialogue);
+            var isRawAddon = context.Row is { Sheet: "Addon" or "Error" or "Lobby" } && AddonIndex.HasRuntimeParameters(idDialogue);
             var resolvedById = ResolveAddonText(idDialogue, plainText, store: store);
             if (isRawAddon)
                 resolvedById = ChineseConverter.Convert(resolvedById, conversion);

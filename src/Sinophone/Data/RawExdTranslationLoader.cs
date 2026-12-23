@@ -56,6 +56,8 @@ public static class RawExdTranslationLoader
         new("AnimaWeaponFUITalkParam", [new("Prologue", [0]), new("Epilogue", [1])]),
         new("FateEvent", [new("Text", [0, 1, 2, 3, 4, 5, 6, 7])]),
         new("Addon", [new("Text", [0])], IsAddon: true),
+        new("Error", [new("Unknown0", [0])], IsAddon: true),
+        new("Lobby", [new("Text", [0])], IsAddon: true),
         new("WarpLogic", [new("Question", [11]), new("ResponseYes", [12]), new("ResponseNo", [13])]),
         new("CustomTalk", [new("MainOption", [31]), new("SubOption", [32])]),
         new("TopicSelect", [new("Name", [0])]),
@@ -183,6 +185,16 @@ public static class RawExdTranslationLoader
         return artifact;
     }
 
+    /// <summary>
+    /// Returns the <see cref="TranslationArtifact.AddonTemplates"/> key for a prompt sheet row.
+    /// <c>Addon</c> keeps bare row IDs for backwards compatibility while other prompt sheets
+    /// (<c>Error</c>, <c>Lobby</c>) prefix the sheet name so row IDs never collide.
+    /// </summary>
+    internal static string AddonTemplateKey(string sheetName, string rowKey)
+        => string.Equals(sheetName, "Addon", StringComparison.Ordinal)
+            ? rowKey
+            : $"{sheetName}:{rowKey}";
+
     private static void LoadConfiguredSheets(
         Func<string, Dictionary<uint, byte[][]>?> readLocalizedSheet,
         TranslationArtifact artifact)
@@ -223,7 +235,7 @@ public static class RawExdTranslationLoader
                         {
                             var macroTemplate = SeStringTextConverter.ToAddonMacroTemplate(rawBytes);
                             if (macroTemplate is not null)
-                                artifact.AddonTemplates[rowKey] = macroTemplate;
+                                artifact.AddonTemplates[AddonTemplateKey(spec.SheetName, rowKey)] = macroTemplate;
                         }
                     }
 

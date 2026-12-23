@@ -44,7 +44,7 @@ public sealed partial class TranslationStore
             }
 
             var isNameSheet = descriptor.IsNameSheet;
-            var isAddon = string.Equals(descriptor.Name, "Addon", StringComparison.Ordinal);
+            var isPromptSheet = IsPromptTemplateSheet(descriptor.Name);
             // Keep ENpcResident.Title under its own sheet key so titles never overwrite
             // ENpcResident.Singular row-id lookups or pollute the reverse speaker map.
             var nameSheetKey = isNameSheet
@@ -88,7 +88,7 @@ public sealed partial class TranslationStore
                 for (var i = 0; i < slotCount; i++)
                 {
                     var rawChinese = chineseSlots[i];
-                    var isParameterizedAddon = isAddon && !isNameSheet && AddonIndex.HasRuntimeParameters(rawChinese);
+                    var isParameterizedAddon = isPromptSheet && !isNameSheet && AddonIndex.HasRuntimeParameters(rawChinese);
 
                     var display = isParameterizedAddon ? rawChinese : PrepareDisplay(rawChinese);
                     if (display.Length == 0)
@@ -102,7 +102,7 @@ public sealed partial class TranslationStore
                     if (rowSlots is not null && string.IsNullOrEmpty(rowSlots[i]))
                         rowSlots[i] = display;
 
-                    var macroTemplate = isAddon ? MacroTemplateFor(artifact, rowId) : null;
+                    var macroTemplate = isPromptSheet ? MacroTemplateFor(artifact, descriptor.Name, rowId) : null;
                     var variants = englishSlots[i];
                     for (var v = 0; v < variants.Count; v++)
                     {
@@ -159,7 +159,7 @@ public sealed partial class TranslationStore
                         if (!isNameSheet)
                             _dialogue.AddBranchNeutral(key, display);
 
-                        if (isAddon && !isNameSheet)
+                        if (isPromptSheet && !isNameSheet)
                         {
                             _addon.AddLabel(key, display);
 
@@ -172,7 +172,7 @@ public sealed partial class TranslationStore
                             }
                         }
 
-                        if (isAddon)
+                        if (isPromptSheet)
                         {
                             _addon.AddPromptVariants(
                                 variants[v],
@@ -376,9 +376,16 @@ public sealed partial class TranslationStore
         _dialogue.AddBranchNeutral(key, display);
     }
 
-    /// <summary>The converted macro string the artifact stored for one Addon row.</summary>
-    private static string? MacroTemplateFor(TranslationArtifact artifact, uint rowId)
-        => artifact.AddonTemplates.TryGetValue(rowId.ToString(), out var macro) ? macro : null;
+    private static bool IsPromptTemplateSheet(string sheetName)
+        => sheetName is "Addon" or "Error" or "Lobby";
+
+    /// <summary>The converted macro string the artifact stored for one prompt sheet row.</summary>
+    private static string? MacroTemplateFor(TranslationArtifact artifact, string sheetName, uint rowId)
+        => artifact.AddonTemplates.TryGetValue(
+            RawExdTranslationLoader.AddonTemplateKey(sheetName, rowId.ToString()),
+            out var macro)
+            ? macro
+            : null;
 
     private void RegisterStyle(string display, string rawText)
     {

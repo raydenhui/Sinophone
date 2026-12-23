@@ -1262,6 +1262,115 @@ public class SelectionCoverageTests
             => throw new NotImplementedException();
     }
 
+    [Fact]
+    public void TranslationStore_ResolvesErrorAndLobbyTitleScreenPromptsWithoutAddonCollision()
+    {
+        var artifact = new TranslationArtifact
+        {
+            Language = "TC",
+            GameVersion = "2026.11.25",
+            Sheets = new()
+            {
+                ["Addon"] = new()
+                {
+                    ["25"] = new() { ["Text"] = ["Addon取消"] },
+                },
+                ["Error"] = new()
+                {
+                    ["13206"] = new()
+                    {
+                        ["Unknown0"] = ["當前伺服器忙碌中，需要排隊進行登錄，請耐心等待。\n（當前排隊人數：<Format(IntegerParameter(1),FF022C)/>人）"],
+                    },
+                },
+                ["Lobby"] = new()
+                {
+                    ["25"] = new() { ["Text"] = ["要以<Highlight>StringParameter(1)</Highlight>登入嗎？"] },
+                    ["1800"] = new() { ["Text"] = ["確定要取消登入嗎？"] },
+                    ["9999"] = new() { ["Text"] = ["Lobby覆蓋測試"] },
+                },
+            },
+            AddonTemplates = new()
+            {
+                ["25"] = "Addon取消",
+                ["Error:13206"] = "當前伺服器忙碌中，需要排隊進行登錄，請耐心等待。<br>（當前排隊人數：<kilo(lnum1,\\,)>人）",
+                ["Lobby:25"] = "要以<string(lstr1)>登入嗎？",
+            },
+        };
+
+        ISheetDescriptor[] descriptors =
+        [
+            new FakeParameterizedSheetDescriptor("Addon", "Text", false,
+                new Dictionary<uint, string[]> { [25] = ["Cancel"] },
+                new()),
+            new FakeParameterizedSheetDescriptor("Error", "Unknown0", false,
+                new Dictionary<uint, string[]> { [13206] = ["The server is currently congested.\nPlayers in queue: 0."] },
+                new() { [13206] = new AddonParameterTemplate($"The server is currently congested. Players in queue: {Wildcard}.", [1]) }),
+            new FakeParameterizedSheetDescriptor("Lobby", "Text", false,
+                new Dictionary<uint, string[]>
+                {
+                    [25] = ["Log in with ?"],
+                    [1800] = ["Are you certain you wish to leave the queue?"],
+                    [9999] = ["Cancel"],
+                },
+                new() { [25] = new AddonParameterTemplate($"Log in with {Wildcard}?", [1]) }),
+        ];
+
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, artifact, null),
+            descriptors,
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+        Assert.NotNull(store);
+
+        Assert.True(SelectionPromptText.TryTranslate(
+            store!, "The server is currently congested.\nPlayers in queue: 11.", out var queue11));
+        Assert.Equal("當前伺服器忙碌中，需要排隊進行登錄，請耐心等待。\n（當前排隊人數：11人）", queue11);
+
+        Assert.True(SelectionPromptText.TryTranslate(
+            store!, "The server is currently congested.\nPlayers in queue: 1,234.", out var queue1234));
+        Assert.Equal("當前伺服器忙碌中，需要排隊進行登錄，請耐心等待。\n（當前排隊人數：1,234人）", queue1234);
+
+        Assert.True(SelectionPromptText.TryTranslate(
+            store!, "Log in with Nedyar Sol?", out var loginPrompt));
+        Assert.Equal("要以Nedyar Sol登入嗎？", loginPrompt);
+
+        Assert.True(SelectionPromptText.TryTranslate(
+            store!, "Are you certain you wish to leave the queue?", out var leaveQueue));
+        Assert.Equal("確定要取消登入嗎？", leaveQueue);
+
+        // Addon keeps priority over Lobby on shared short labels.
+        Assert.True(SelectionPromptText.TryTranslate(store!, "Cancel", out var cancel));
+        Assert.Equal("Addon取消", cancel);
+    }
+
+    private sealed class FakeParameterizedSheetDescriptor(
+        string name,
+        string fieldName,
+        bool isNameSheet,
+        Dictionary<uint, string[]> rows,
+        Dictionary<uint, AddonParameterTemplate> templates)
+        : ISheetDescriptor, IParameterizedTemplateDescriptor
+    {
+        public string Name { get; } = name;
+        public string FieldName { get; } = fieldName;
+        public bool IsNameSheet { get; } = isNameSheet;
+
+        public bool TryExtract(uint rowId, out IReadOnlyList<IReadOnlyList<string>> texts)
+        {
+            if (rows.TryGetValue(rowId, out var slots) && slots.Length > 0)
+            {
+                texts = slots.Select(static s => (IReadOnlyList<string>)[s]).ToArray();
+                return true;
+            }
+
+            texts = [];
+            return false;
+        }
+
+        public bool TryBuildTemplate(uint rowId, out AddonParameterTemplate template)
+            => templates.TryGetValue(rowId, out template!);
+    }
+
     private static TranslationStore BuildStore(
         Dictionary<string, Dictionary<string, Dictionary<string, string[]>>> sheets,
         IReadOnlyList<ISheetDescriptor> descriptors)

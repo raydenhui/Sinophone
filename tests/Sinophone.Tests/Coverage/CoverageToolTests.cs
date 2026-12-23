@@ -216,7 +216,9 @@ public class CoverageToolTests
         var page = Sources.SheetsForScope("page").ToHashSet(StringComparer.Ordinal);
         var all = Sources.SheetsForScope("all").ToHashSet(StringComparer.Ordinal);
 
-        Assert.Equal(57, store.Count);
+        Assert.Equal(59, store.Count);
+        Assert.Contains("Error", store);
+        Assert.Contains("Lobby", store);
         Assert.True(inGame.IsSupersetOf(store));
         Assert.Contains("ConfigKey", inGame);
         Assert.Contains("LogFilter", inGame);
