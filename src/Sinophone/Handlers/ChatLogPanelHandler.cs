@@ -160,7 +160,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
 
     private void OnLogMessage(ILogMessage message)
     {
-        if (_disposed || !ChatLogTextPolicy.IsChatLogInGameText(_configuration))
+        if (_disposed || !ChatLogTextPolicy.ShouldObserveChatLog(_configuration))
             return;
 
         // Read-only observation: never mutate message or set IsHandled.
@@ -173,7 +173,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
 
     private void OnChatMessage(IHandleableChatMessage message)
     {
-        if (_disposed || !ChatLogTextPolicy.IsChatLogInGameText(_configuration))
+        if (_disposed || !ChatLogTextPolicy.ShouldObserveChatLog(_configuration))
             return;
 
         // Read-only observation: NEVER cast to IMutableChatMessage or set IsHandled.
@@ -218,7 +218,7 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         string? englishMessage,
         string? chineseMessage)
     {
-        if (_disposed || !ChatLogTextPolicy.IsChatLogInGameText(_configuration))
+        if (_disposed || !ChatLogTextPolicy.ShouldObserveChatLog(_configuration))
             return;
 
         RecordStoryLinePair(_cache, englishSender, chineseSender, englishMessage, chineseMessage);

@@ -32,6 +32,15 @@ public enum InterfaceLanguage
     Japanese = 4,
 }
 
+/// <summary>Corner where the quick-toggle overlay button attaches to a supported game window.</summary>
+public enum QuickToggleCorner
+{
+    BottomRight = 0,
+    BottomLeft = 1,
+    TopRight = 2,
+    TopLeft = 3,
+}
+
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
@@ -99,6 +108,15 @@ public sealed class Configuration : IPluginConfiguration
     /// a second replacement from mixing two font sets.
     /// </summary>
     public bool PenumbraSuppliesFonts { get; set; }
+
+    /// <summary>
+    /// Show a small toggle button on supported compatible-native game windows to switch
+    /// between Chinese and English temporarily without changing saved settings.
+    /// </summary>
+    public bool ShowQuickToggleButton { get; set; }
+
+    /// <summary>Corner where the quick-toggle button attaches to a supported game window.</summary>
+    public QuickToggleCorner QuickTogglePosition { get; set; } = QuickToggleCorner.BottomRight;
 
     /// <summary>Saved preference for the Talk surface.</summary>
     public SurfacePreference TalkSettings { get; set; } = new() { Mode = DisplayMode.Overlay, ShowEnglish = true };
@@ -272,6 +290,8 @@ public sealed class Configuration : IPluginConfiguration
         PortraitSettings ??= new() { Mode = DisplayMode.Off };
         GoldSaucerSettings ??= new() { Mode = DisplayMode.Off };
         OtherSettings ??= new() { Mode = DisplayMode.Off };
+        if (!Enum.IsDefined(QuickTogglePosition))
+            QuickTogglePosition = QuickToggleCorner.BottomRight;
         ComponentProfiles.NormalizeSlots(this);
     }
 

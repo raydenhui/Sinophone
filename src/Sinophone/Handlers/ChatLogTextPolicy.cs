@@ -27,6 +27,14 @@ internal static class ChatLogTextPolicy
            && NativeUiPolicy.IsInGameText(configuration, TranslationSurface.ChatLog);
 
     /// <summary>
+    /// True when <c>ChatLog</c> is configured for compatible-native (<c>InGameText</c>) mode,
+    /// including while temporarily paused by quick-toggle so incoming lines stay cached for resume.
+    /// </summary>
+    public static bool ShouldObserveChatLog(Configuration configuration)
+        => configuration.Enabled
+           && NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.ChatLog) == DisplayMode.InGameText;
+
+    /// <summary>
     /// True for any player-authored, GM, or echo/debug chat channel that must NEVER be translated.
     /// </summary>
     public static bool IsExcludedChannel(XivChatType kind)

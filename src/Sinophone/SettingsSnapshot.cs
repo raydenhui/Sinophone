@@ -31,6 +31,7 @@ internal readonly record struct SettingsSnapshot(
     bool PageSensitiveSheets,
     bool PageAllSheets,
     bool NativeUiEnabled,
+    bool ShowQuickToggleButton,
     SurfaceSnapshot[] Surfaces)
 {
     private static readonly Dictionary<TranslationSurface, int> SurfaceIndex = BuildSurfaceIndex();
@@ -63,6 +64,7 @@ internal readonly record struct SettingsSnapshot(
             configuration.PageSensitiveSheets,
             configuration.PageAllSheets,
             configuration.NativeUiEnabled,
+            configuration.ShowQuickToggleButton,
             surfaces);
     }
 
@@ -165,7 +167,8 @@ internal readonly record struct SettingsSnapshot(
             SelectionSettingsChanged: SelectionSettingsChanged(previous),
             PluginDisabled: previous.Enabled && !Enabled,
             PluginPowerChanged: Enabled != previous.Enabled,
-            FontPackChanged: PathChanged(ActiveFontPack, previous.ActiveFontPack));
+            FontPackChanged: PathChanged(ActiveFontPack, previous.ActiveFontPack),
+            QuickToggleDisabled: previous.ShowQuickToggleButton && !ShowQuickToggleButton);
     }
 
     private bool ModeChanged(SettingsSnapshot previous, TranslationSurface surface)
@@ -254,4 +257,5 @@ internal readonly record struct SettingsChanges(
     bool SelectionSettingsChanged,
     bool PluginDisabled,
     bool PluginPowerChanged,
-    bool FontPackChanged);
+    bool FontPackChanged,
+    bool QuickToggleDisabled);

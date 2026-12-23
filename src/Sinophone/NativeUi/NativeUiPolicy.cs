@@ -45,15 +45,18 @@ public static partial class NativeUiPolicy
     public static TranslationSurface? SurfaceFor(NativeComponent component)
         => SurfaceByComponent.TryGetValue(component, out var surface) ? surface : null;
 
-    /// <summary>Resolve the active mode for a surface. Page availability comes from the hook.</summary>
-    public static DisplayMode ModeFor(Configuration configuration, TranslationSurface surface)
+    /// <summary>
+    /// Resolve the active mode for a surface, ignoring any temporary quick-toggle pause.
+    /// Page availability comes from the hook.
+    /// </summary>
+    public static DisplayMode ModeForIgnoringQuickToggle(Configuration configuration, TranslationSurface surface)
     {
         var descriptor = SurfaceRegistry.For(surface);
         var pageServed = descriptor.PageComponent is { } component
                          && NativeUiRuntime.Serving
                          && NativeUiRuntime.IsServed(component);
         var supersededByPage = descriptor.SupersededByPageSurface is { } pageSurface
-                               && ModeFor(configuration, pageSurface) == DisplayMode.NativePage;
+                               && ModeForIgnoringQuickToggle(configuration, pageSurface) == DisplayMode.NativePage;
 
         // Font availability is gated by the first-run check and the native-mode warning in
         // settings. The resolver keeps the parameter so a future live probe can use it.
@@ -64,6 +67,20 @@ public static partial class NativeUiPolicy
             fontAvailable: true,
             automationPluginInstalled: false,
             supersededByPage: supersededByPage).Mode;
+    }
+
+    /// <summary>Resolve the active mode for a surface. Page availability comes from the hook.</summary>
+    public static DisplayMode ModeFor(Configuration configuration, TranslationSurface surface)
+    {
+        var mode = ModeForIgnoringQuickToggle(configuration, surface);
+        if (mode == DisplayMode.InGameText
+            && configuration.ShowQuickToggleButton
+            && QuickToggleRuntime.IsPaused(surface))
+        {
+            return DisplayMode.Off;
+        }
+
+        return mode;
     }
 
     public static bool IsSurfaceEnabled(Configuration configuration, TranslationSurface surface)
