@@ -213,6 +213,35 @@ public sealed partial class NativePageService
         var key = result.Key.Length == 0 ? BuildKey(rules, envKey) : result.Key;
         var pool = new NativePagePool(EnvironmentDirectory(envKey));
 
+        if (_sessionLocked)
+        {
+            // Keep live startup routes untouched for this session; the prepared cache on disk will
+            // be picked up by InstallEarly() on the next game restart.
+            _applyState.MarkServing(key);
+            NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, Path.GetFileName(pool.Root));
+            var requiresRestart = !string.Equals(key, _startupServingKey, StringComparison.Ordinal);
+            Volatile.Write(ref _restartPending, requiresRestart);
+            _log.Info(
+                "Native pages: prepared {Sheets} sheet(s), {Pages} page(s) for next restart (requiresRestart={Restart}).",
+                result.Sheets,
+                result.Pages,
+                requiresRestart);
+
+            SetStatus(Status with
+            {
+                Preparing = false,
+                Serving = NativeUiRuntime.Serving,
+                Sheets = result.Sheets,
+                Pages = result.Pages,
+                Message = requiresRestart
+                    ? "Game pages prepared. Restart the game to apply."
+                    : "Game pages are active.",
+                Error = result.Error.Length == 0 ? null : result.Error,
+                CachePath = pool.Root,
+            });
+            return;
+        }
+
         if (!Enable(key, pool, result.Manifest, result.Routes, rules))
             return;
 
@@ -287,6 +316,8 @@ public sealed partial class NativePageService
 
         _servingManifest = manifest;
         _applyState.MarkServing(key);
+        if (isStartup)
+            _startupServingKey = key;
 
         NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, Path.GetFileName(pool.Root));
 

@@ -75,6 +75,8 @@ public sealed partial class NativePageService : IDisposable
     private string? _cachedGameVersion;
     private bool _disposed;
     private bool _restartPending;
+    private bool _sessionLocked;
+    private string _startupServingKey = string.Empty;
 
     public NativePageService(
         Configuration configuration,
@@ -110,14 +112,23 @@ public sealed partial class NativePageService : IDisposable
 
     public NativePageStatus Status => Volatile.Read(ref _status);
 
-    /// <summary>True after a page-relevant setting was applied and a game restart will refresh cached sheets.</summary>
-    public bool RestartPending => Volatile.Read(ref _restartPending);
+    /// <summary>True when a page-relevant setting differs from the running session and requires a game restart.</summary>
+    public bool RestartPending
+        => Volatile.Read(ref _restartPending)
+           || NativeUiPolicy.AnySurfacePendingRestart(_configuration);
 
-    /// <summary>True when page settings were edited and are waiting for Apply game pages.</summary>
+    /// <summary>True when page settings were edited and are waiting for Apply game pages (prepare for restart).</summary>
     public bool HasPendingChanges
         => _applyState.HasPendingChanges(
             _applyState.DesiredKey,
             _configuration.Enabled && (_configuration.NativeUiEnabled || _configuration.PageAllSheets));
+
+    /// <summary>
+    /// Locks live page routing to the startup state. Later edits still prepare updated page caches
+    /// on disk for the next launch without swapping live routes or flushing EXD caches mid-session.
+    /// </summary>
+    public void LockSession()
+        => _sessionLocked = true;
 
     /// <summary>Raised on runtime route swaps so handlers can refresh displayed text.</summary>
     public event Action? RoutesApplied;
@@ -153,6 +164,19 @@ public sealed partial class NativePageService : IDisposable
         {
             _applyState.SetDesiredKey(string.Empty);
             _applyState.MarkSettingsChanged(false, false);
+            if (_sessionLocked && NativeUiRuntime.Serving)
+            {
+                CancelPreparation();
+                _keyDirty = false;
+                SetStatus(Status with
+                {
+                    Preparing = false,
+                    Serving = true,
+                    Message = "Game pages will turn off after restart.",
+                });
+                return;
+            }
+
             Stop("Native pages are off.");
             return;
         }
@@ -217,6 +241,19 @@ public sealed partial class NativePageService : IDisposable
             if (_applyState.AwaitingManualApply && _applyState.ServingKey.Length > 0)
                 return;
 
+            if (_sessionLocked && NativeUiRuntime.Serving)
+            {
+                CancelPreparation();
+                _applyState.MarkServing(string.Empty);
+                SetStatus(Status with
+                {
+                    Preparing = false,
+                    Serving = true,
+                    Message = "Game pages will turn off after restart.",
+                });
+                return;
+            }
+
             _applyState.MarkSettingsChanged(false, false);
             Stop("No native component is enabled.");
             return;
@@ -243,8 +280,11 @@ public sealed partial class NativePageService : IDisposable
             }
         }
 
-        if (_hook is not null && string.Equals(_applyState.ServingKey, key, StringComparison.Ordinal))
+        if ((_hook is not null || _sessionLocked)
+            && string.Equals(_applyState.ServingKey, key, StringComparison.Ordinal))
+        {
             return;
+        }
 
         if (DateTime.UtcNow < _nextPrepareAttempt)
         {
@@ -424,7 +464,7 @@ public sealed partial class NativePageService : IDisposable
         _attemptedKey = string.Empty;
         _lastKey = string.Empty;
         CancelPreparation();
-        PauseServing();
+        PauseServing(flushRingBuffer: !_sessionLocked);
 
         try
         {
@@ -443,7 +483,7 @@ public sealed partial class NativePageService : IDisposable
     {
         _applyState.DisableAutoPrepare();
         CancelPreparation();
-        PauseServing();
+        PauseServing(flushRingBuffer: !_sessionLocked);
         try
         {
             if (Directory.Exists(_cacheRoot))

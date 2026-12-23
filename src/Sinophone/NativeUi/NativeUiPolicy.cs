@@ -45,9 +45,43 @@ public static partial class NativeUiPolicy
     public static TranslationSurface? SurfaceFor(NativeComponent component)
         => SurfaceByComponent.TryGetValue(component, out var surface) ? surface : null;
 
+    /// <summary>Snapshot of a surface's active runtime mode versus its saved configuration.</summary>
+    public readonly record struct SurfaceRuntimeStatus(
+        DisplayMode ActiveMode,
+        DisplayMode ConfiguredMode,
+        bool PendingRestart,
+        bool IsSupersededActive,
+        bool IsSupersededConfigured,
+        bool IsQuickTogglePaused);
+
+    /// <summary>
+    /// The target mode saved in <paramref name="configuration"/> for <paramref name="surface"/>
+    /// (what will take effect after restart for <see cref="DisplayMode.NativePage"/> changes).
+    /// </summary>
+    public static DisplayMode ConfiguredModeFor(Configuration configuration, TranslationSurface surface)
+    {
+        if (!configuration.Enabled)
+            return DisplayMode.Off;
+
+        var descriptor = SurfaceRegistry.For(surface);
+        var pagesAllowed = configuration.NativeUiEnabled || configuration.PageAllSheets;
+        var supersededConfigured = descriptor.SupersededByPageSurface is { } pageSurface
+                                   && ConfiguredModeFor(configuration, pageSurface) == DisplayMode.NativePage;
+
+        return DisplayModeResolver.Resolve(
+            configuration,
+            surface,
+            pageServed: descriptor.SupportsPage && pagesAllowed,
+            fontAvailable: true,
+            automationPluginInstalled: false,
+            supersededByPage: supersededConfigured).Mode;
+    }
+
     /// <summary>
     /// Resolve the active mode for a surface, ignoring any temporary quick-toggle pause.
-    /// Page availability comes from the hook.
+    /// When <see cref="NativeUiRuntime.SessionLocked"/> is true, transitions between
+    /// <see cref="DisplayMode.NativePage"/> and non-page modes stay locked to the running game
+    /// session until restart.
     /// </summary>
     public static DisplayMode ModeForIgnoringQuickToggle(Configuration configuration, TranslationSurface surface)
     {
@@ -55,6 +89,27 @@ public static partial class NativeUiPolicy
         var pageServed = descriptor.PageComponent is { } component
                          && NativeUiRuntime.Serving
                          && NativeUiRuntime.IsServed(component);
+
+        if (NativeUiRuntime.SessionLocked)
+        {
+            // Startup NativePage sheets remain in FFXIV memory until restart, so keep the surface
+            // locked to NativePage for the rest of this session.
+            if (pageServed)
+                return DisplayMode.NativePage;
+
+            if (descriptor.SupersededByPageSurface is { } lockedPageSurface
+                && ModeForIgnoringQuickToggle(configuration, lockedPageSurface) == DisplayMode.NativePage)
+            {
+                return DisplayMode.Off;
+            }
+
+            var configured = ConfiguredModeFor(configuration, surface);
+            if (configured == DisplayMode.NativePage)
+                return NativeUiRuntime.GetLastNonPageMode(surface);
+
+            return configured;
+        }
+
         var supersededByPage = descriptor.SupersededByPageSurface is { } pageSurface
                                && ModeForIgnoringQuickToggle(configuration, pageSurface) == DisplayMode.NativePage;
 
@@ -67,6 +122,48 @@ public static partial class NativeUiPolicy
             fontAvailable: true,
             automationPluginInstalled: false,
             supersededByPage: supersededByPage).Mode;
+    }
+
+    /// <summary>
+    /// Returns the currently applied runtime mode, the configured/next-restart mode, and whether
+    /// a game restart is needed for <paramref name="surface"/>.
+    /// </summary>
+    public static SurfaceRuntimeStatus GetSurfaceStatus(Configuration configuration, TranslationSurface surface)
+    {
+        var descriptor = SurfaceRegistry.For(surface);
+        var active = ModeForIgnoringQuickToggle(configuration, surface);
+        var configured = ConfiguredModeFor(configuration, surface);
+
+        var supersededActive = descriptor.SupersededByPageSurface is { } pageSurface
+                               && ModeForIgnoringQuickToggle(configuration, pageSurface) == DisplayMode.NativePage;
+        var supersededConfigured = descriptor.SupersededByPageSurface is { } cfgPageSurface
+                                   && ConfiguredModeFor(configuration, cfgPageSurface) == DisplayMode.NativePage;
+
+        var pendingRestart = active != configured || supersededActive != supersededConfigured;
+        var isQuickTogglePaused = configuration.Enabled
+                                  && active == DisplayMode.InGameText
+                                  && configuration.ShowQuickToggleButton
+                                  && QuickToggleRuntime.IsPaused(surface);
+
+        return new SurfaceRuntimeStatus(
+            ActiveMode: active,
+            ConfiguredMode: configured,
+            PendingRestart: pendingRestart,
+            IsSupersededActive: supersededActive,
+            IsSupersededConfigured: supersededConfigured,
+            IsQuickTogglePaused: isQuickTogglePaused);
+    }
+
+    /// <summary>True when at least one surface has a pending restart transition.</summary>
+    public static bool AnySurfacePendingRestart(Configuration configuration)
+    {
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            if (GetSurfaceStatus(configuration, descriptor.Surface).PendingRestart)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>Resolve the active mode for a surface. Page availability comes from the hook.</summary>

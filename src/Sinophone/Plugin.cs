@@ -206,6 +206,8 @@ public sealed class Plugin : IDalamudPlugin
         // First: the game reads Excel pages during boot, before a later constructor step or the
         // first tick. The font pack extraction below can take long enough to miss those reads.
         _nativePageService.InstallEarly();
+        _nativePageService.LockSession();
+        NativeUiRuntime.BeginSession(_configuration);
 
         _failures = CreateFailureRecorder();
         _fontReplacement = new FontReplacementService(
@@ -1498,6 +1500,8 @@ public sealed class Plugin : IDalamudPlugin
         var changes = current.Diff(_settings);
         _settings = current;
 
+        NativeUiRuntime.SyncNonPageModes(_configuration);
+
         var quickToggleClearedMask = QuickTogglePolicy.ShouldClearAll(changes)
             ? QuickToggleRuntime.State.Clear()
             : QuickToggleRuntime.State.PruneIneligible(s => QuickTogglePolicy.IsSurfaceEligible(_configuration, s));
@@ -1506,6 +1510,7 @@ public sealed class Plugin : IDalamudPlugin
             _log.Debug(
                 "Cleared ineligible quick-toggle pauses after settings change (mask=0x{ClearedMask:X}).",
                 quickToggleClearedMask);
+            RefreshHandlersForQuickToggleMask(quickToggleClearedMask);
         }
 
         if (changes.PageSettingsChanged)
@@ -1660,6 +1665,7 @@ public sealed class Plugin : IDalamudPlugin
 
         _nativePageService.RoutesApplied -= OnNativePagesRoutesApplied;
         _nativePageService.Dispose();
+        NativeUiRuntime.Reset();
         _nativeRawStore.Dispose();
 #if SINOPHONE_TESTING
         _nativeProbe.Dispose();
