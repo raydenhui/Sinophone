@@ -979,17 +979,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         // NativePage+InGameText mode), never overwrite node 19 with the wrong action's description.
         if (titleByIdHasText && titleCandidate is null)
         {
-            var chineseOnlyName = lookup.TryResolveHoveredAction(
-                detailKind,
-                actionId,
-                baseActionId,
-                englishPrimary ?? englishSecondary,
-                showEnglish: false,
-                out var cnOnly,
-                playerContext)
-                ? cnOnly.FormattedName
-                : null;
-            if (!MatchesAnyTitle(titleByIdText, resolved.FormattedName, chineseOnlyName))
+            if (!MatchesAnyTitle(titleByIdText, resolved.FormattedName, resolved.ChineseName))
                 return ActionDetailScanOutcome.StaleOrPending;
         }
 

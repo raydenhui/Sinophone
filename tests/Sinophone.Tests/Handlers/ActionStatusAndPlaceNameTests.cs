@@ -1040,6 +1040,84 @@ public class ActionStatusAndPlaceNameTests
         Assert.True(luminaLookup.TryResolveHoveredAction(DetailKind.Action, 101, 0, "Dynamic Skill", false, out var staticBranch, pld50));
         Assert.NotNull(staticBranch.EncodedDescriptionUtf8);
         Assert.Equal("對目標發動攻擊。純靜態威力100", Encoding.UTF8.GetString(staticBranch.EncodedDescriptionUtf8!, 0, staticBranch.EncodedDescriptionUtf8!.Length - 1));
+
+        // Cached evaluation returns the exact same byte[] instance; ChineseName and includeDescription work.
+        Assert.True(luminaLookup.TryResolveHoveredAction(DetailKind.Action, 100, 0, "Test Skill", true, out var cachedRes, drg80));
+        Assert.Same(escapedRes.EncodedDescriptionUtf8, cachedRes.EncodedDescriptionUtf8);
+        Assert.Equal("測試技", cachedRes.ChineseName);
+        Assert.Equal("測試技 (Test Skill)", cachedRes.FormattedName);
+
+        Assert.True(luminaLookup.TryResolveHoveredAction(DetailKind.Action, 100, 0, "Test Skill", true, out var nameOnly, drg80, includeDescription: false));
+        Assert.Null(nameOnly.EncodedDescriptionUtf8);
+        Assert.Equal("測試技", nameOnly.ChineseName);
+    }
+
+    [Fact]
+    public void ActionDescriptionEvaluator_AndResolveRawDesc_SupportPureSwitchTwoArgIfAndSymmetricOperands()
+    {
+        var drg90 = new PlayerParameterContext(ClassJobId: 22, ActualLevel: 90, EffectiveLevel: 90);
+        var pld50 = new PlayerParameterContext(ClassJobId: 19, ActualLevel: 50, EffectiveLevel: 45);
+
+        // Symmetric XML operands + param-vs-param.
+        Assert.Equal("滿級", ActionDescriptionEvaluator.TryEvaluate("<If(LessThanOrEqualTo(90,PlayerParameter(72)))>滿級<Else/>未滿</If>", drg90));
+        Assert.Equal("未滿", ActionDescriptionEvaluator.TryEvaluate("<If(LessThanOrEqualTo(90,PlayerParameter(72)))>滿級<Else/>未滿</If>", pld50));
+        Assert.Equal("同級", ActionDescriptionEvaluator.TryEvaluate("<If(Equal(PlayerParameter(69),PlayerParameter(72)))>同級<Else/>同步</If>", drg90));
+        Assert.Equal("同步", ActionDescriptionEvaluator.TryEvaluate("<If(Equal(PlayerParameter(69),PlayerParameter(72)))>同級<Else/>同步</If>", pld50));
+
+        // Symmetric Lumina operands + 2-arg <if> + 1-based <switch>.
+        Assert.Equal("滿級", ActionDescriptionEvaluator.TryEvaluateAuto("<if([90<=gnum72],滿級,未滿)>", drg90));
+        Assert.Equal("未滿", ActionDescriptionEvaluator.TryEvaluateAuto("<if([90<=gnum72],滿級,未滿)>", pld50));
+        Assert.Equal("同級", ActionDescriptionEvaluator.TryEvaluateAuto("<if([gnum69==gnum72],同級,同步)>", drg90));
+        Assert.Equal("同步", ActionDescriptionEvaluator.TryEvaluateAuto("<if([gnum69==gnum72],同級,同步)>", pld50));
+        Assert.Equal("附加效果", ActionDescriptionEvaluator.TryEvaluateAuto("<if([gnum72>=80],附加效果)>", drg90));
+        Assert.Equal("", ActionDescriptionEvaluator.TryEvaluateAuto("<if([gnum72>=80],附加效果)>", pld50));
+        Assert.Equal("第一項", ActionDescriptionEvaluator.TryEvaluateAuto("<switch(1,第一項,第二項)>", drg90));
+        Assert.Equal("第二項", ActionDescriptionEvaluator.TryEvaluateAuto("<switch(2,第一項,第二項)>", drg90));
+        Assert.Null(ActionDescriptionEvaluator.TryEvaluateAuto("<switch(3,第一項,第二項)>", drg90));
+
+        // Pure top-level <if> and <switch> SeStrings (ExtractText() == "") survive ResolveRawDesc.
+        // Also verify Perform prefers slot 1 (Instrument) over slot 0.
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Action"] = new()
+            {
+                [200] = [Utf8("純條件技")],
+                [201] = [Utf8("純切換技")],
+            },
+            ["ActionTransient"] = new()
+            {
+                [200] = [MacroBytes("<if([90<=gnum72],威力300,威力200)>")],
+                [201] = [MacroBytes("<switch(gnum69,一,二)>")],
+            },
+            ["Perform"] = new()
+            {
+                [10] = [Utf8("舊欄位名稱"), Utf8("大提琴")],
+                [11] = [Utf8("備援口琴"), Utf8("011harmonica")],
+            },
+        };
+
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [(200, "Pure If"), (201, "Pure Switch")],
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(
+                Performs: [(10, "Cello", "010cello"), (11, "Harmonica", "011harmonica")],
+                PrimaryRawSheets: rawSheets));
+
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.Action, 200, 0, "Pure If", false, out var pureIfRes, drg90));
+        Assert.NotNull(pureIfRes.EncodedDescriptionUtf8);
+        Assert.Equal("威力300", Encoding.UTF8.GetString(pureIfRes.EncodedDescriptionUtf8!, 0, pureIfRes.EncodedDescriptionUtf8!.Length - 1));
+
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.Action, 201, 0, "Pure Switch", false, out var pureSwitchRes, new PlayerParameterContext(22, 2, 2)));
+        Assert.NotNull(pureSwitchRes.EncodedDescriptionUtf8);
+        Assert.Equal("二", Encoding.UTF8.GetString(pureSwitchRes.EncodedDescriptionUtf8!, 0, pureSwitchRes.EncodedDescriptionUtf8!.Length - 1));
+
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.Perform, 10, 0, "Cello", false, out var cello));
+        Assert.Equal("大提琴", cello.FormattedName);
+
+        Assert.True(lookup.TryResolveHoveredAction(DetailKind.Perform, 11, 0, "Harmonica", false, out var harmonica));
+        Assert.Equal("備援口琴", harmonica.FormattedName);
     }
 
     [Fact]

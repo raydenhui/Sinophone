@@ -80,7 +80,6 @@ internal sealed class InGameTextEvaluator
         "HousingAethernet",
         "Weather",
         "ExVersion",
-        "FishingSpot",
         "GatheringPointName",
         "Town",
         "Addon",

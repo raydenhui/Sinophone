@@ -1303,4 +1303,58 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
 
     private static string ReadNodeText(AtkTextNode* node)
         => AtkNodeFixture.ReadNodeText(node);
+
+    [Fact]
+    public void LogMessageTemplate_TryResolve_BacktracksOnRepeatedLiteralsAndEnforcesStepLimit()
+    {
+        var template = LogMessageTemplate.Compile(
+            [
+                new TemplatePart(true, "p1"),
+                new TemplatePart(false, " - "),
+                new TemplatePart(true, "p2"),
+                new TemplatePart(false, "!"),
+            ],
+            [
+                new TemplatePart(true, "p1"),
+                new TemplatePart(false, "："),
+                new TemplatePart(true, "p2"),
+                new TemplatePart(false, "！"),
+            ]);
+
+        Assert.True(template.TryResolve("Alpha - Beta - Gamma!", out var resolved));
+        Assert.Equal("Alpha：Beta - Gamma！", resolved);
+
+        var repeat = LogMessageTemplate.Compile(
+            [
+                new TemplatePart(true, "p1"),
+                new TemplatePart(false, ":"),
+                new TemplatePart(true, "p2"),
+                new TemplatePart(false, ":"),
+                new TemplatePart(true, "p1"),
+            ],
+            [
+                new TemplatePart(true, "p1"),
+                new TemplatePart(false, "="),
+                new TemplatePart(true, "p2"),
+            ]);
+
+        // Greedy matching would bind p1="a", p2="b:a", failing the final p1 check; backtracking binds p1="a:b", p2="c".
+        Assert.True(repeat.TryResolve("a:b:c:a:b", out var repeatResolved));
+        Assert.Equal("a:b=c", repeatResolved);
+
+        // Input with many repeated separators exceeding MaxBacktrackSteps fails cleanly.
+        var bomb = LogMessageTemplate.Compile(
+            [
+                new TemplatePart(true, "a"),
+                new TemplatePart(false, "x"),
+                new TemplatePart(true, "b"),
+                new TemplatePart(false, "x"),
+                new TemplatePart(true, "c"),
+                new TemplatePart(false, "x"),
+                new TemplatePart(true, "a"),
+                new TemplatePart(false, "Z"),
+            ],
+            [new TemplatePart(true, "a")]);
+        Assert.False(bomb.TryResolve(new string('x', 40) + "Q" + new string('x', 40) + "Z", out _));
+    }
 }

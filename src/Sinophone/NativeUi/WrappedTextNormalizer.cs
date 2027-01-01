@@ -19,6 +19,9 @@ internal static class WrappedTextNormalizer
         if (string.IsNullOrWhiteSpace(text))
             return string.Empty;
 
+        if (!NeedsNormalization(text))
+            return text;
+
         var trimmed = text.Trim();
         var sb = new StringBuilder(trimmed.Length);
         var lastWasSpace = false;
@@ -56,7 +59,36 @@ internal static class WrappedTextNormalizer
             lastWasSpace = false;
         }
 
-        return sb.ToString().Trim();
+        while (sb.Length > 0 && sb[^1] == ' ')
+            sb.Length--;
+
+        return sb.ToString();
+    }
+
+    private static bool NeedsNormalization(string text)
+    {
+        if (char.IsWhiteSpace(text[0]) || char.IsWhiteSpace(text[^1]))
+            return true;
+
+        var prevSpace = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == ' ')
+            {
+                if (prevSpace)
+                    return true;
+                prevSpace = true;
+                continue;
+            }
+
+            if (c is '\r' or '\n' or '\u00A0' || char.IsWhiteSpace(c))
+                return true;
+
+            prevSpace = false;
+        }
+
+        return false;
     }
 
     /// <summary>

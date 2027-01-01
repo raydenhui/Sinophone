@@ -335,7 +335,7 @@ public sealed class MenuLookup
         IndexSingleColumnSheet("LogFilter", englishLogFilters, 0, filterMacros: true);
         IndexSingleColumnSheet("LogKind", englishLogKinds, 0, filterMacros: true);
 
-        // Strictly static, non-parameterized Addon rows only; never shadows domain sheets.
+        // Strictly static, non-parameterized Addon rows only; domain sheets still take priority in TryResolveMenuLabel.
         var addonLabelCount = 0;
         if (englishAddons is not null)
         {
@@ -350,9 +350,6 @@ public sealed class MenuLookup
 
                 var key = NormalizeKey(enText);
                 if (key.Length <= 1 || RawLookupHelpers.IsPureNumericOrSymbol(key))
-                    continue;
-
-                if (domainExactMap.ContainsKey(key) || domainCaseInsensitiveMap.ContainsKey(key))
                     continue;
 
                 if (addonMap.TryAdd(key, cn))

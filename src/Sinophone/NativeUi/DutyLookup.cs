@@ -1,9 +1,10 @@
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Lumina.Excel.Sheets;
 using Lumina.Text.Payloads;
 using Lumina.Text.ReadOnly;
 using Sinophone.Data;
-using Sinophone.Handlers;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -19,8 +20,34 @@ namespace Sinophone.NativeUi;
 /// IDs, supporting OpenCC conversion and primary-to-fallback variant filling automatically across
 /// future patches.
 /// </remarks>
-public sealed class DutyLookup
+public sealed partial class DutyLookup
 {
+    /// <summary>
+    /// Internal placeholder standing in for CN <c>ContentRoulette</c> <c>&lt;SetResetTime&gt;&lt;If(...)&gt;</c>
+    /// daily reset-hour macros until substituted from the live English/client reset time.
+    /// </summary>
+    internal const string ResetHourPlaceholder = "{SINOPHONE_RESET_HOUR}";
+
+    [GeneratedRegex(
+        @"resets at\s+(?:(?<h12>1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?<meridiem>[ap])\.m\.|(?<h24>[01]?\d|2[0-3]):[0-5]\d)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EnResetTimeRegex();
+
+    [GeneratedRegex(
+        @"\bum\s+(?<h24>2[0-4]|[01]?\d)(?::[0-5]\d)?\s*Uhr\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DeResetTimeRegex();
+
+    [GeneratedRegex(
+        @"(?<!\p{L})à\s+(?<h24>2[0-4]|[01]?\d)(?:\s*h(?:\s*[0-5]\d)?|:[0-5]\d)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FrResetTimeRegex();
+
+    [GeneratedRegex(
+        @"(?<prefix>(?:地球時間|毎日|リセット)[^\r\n。]{0,20}?)(?<h24>2[0-4]|[01]?\d)(?:時|:[0-5]\d)",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex JaResetTimeRegex();
+
     private static readonly IReadOnlyDictionary<uint, string> EmptyUintMap = new Dictionary<uint, string>();
     private static readonly IReadOnlyDictionary<uint, string[]> EmptyUintArrayMap = new Dictionary<uint, string[]>();
     private static readonly IReadOnlyDictionary<string, string> EmptyStringMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -201,7 +228,7 @@ public sealed class DutyLookup
 
         foreach (var variant in variants)
         {
-            if (DutyTextPolicy.MatchesSelectedDescription(nodeText, variant))
+            if (MatchesSelectedDescription(nodeText, variant))
                 return true;
         }
 
@@ -282,7 +309,7 @@ public sealed class DutyLookup
 
     public bool TryResolveRouletteDescriptionByEnglish(string? englishDesc, out string chineseDesc)
     {
-        var normalized = DutyTextPolicy.NormalizeDescriptionForMatch(englishDesc);
+        var normalized = NormalizeDescriptionForMatch(englishDesc);
         if (normalized.Length == 0)
         {
             chineseDesc = string.Empty;
@@ -291,16 +318,17 @@ public sealed class DutyLookup
 
         if (_rouletteDescByEnglish.TryGetValue(normalized, out var found))
         {
-            chineseDesc = DutyTextPolicy.ApplyRouletteResetHour(found, englishDesc);
+            chineseDesc = ApplyRouletteResetHour(found, englishDesc);
             return true;
         }
 
-        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishDesc, NormalizeKey(englishDesc), out var softKey))
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(englishDesc, out var softKey))
         {
-            var normalizedSoft = DutyTextPolicy.NormalizeDescriptionForMatch(softKey);
-            if (_rouletteDescByEnglish.TryGetValue(normalizedSoft, out found))
+            var normalizedSoft = StripResetTime(softKey);
+            if (!string.Equals(normalizedSoft, normalized, StringComparison.Ordinal)
+                && _rouletteDescByEnglish.TryGetValue(normalizedSoft, out found))
             {
-                chineseDesc = DutyTextPolicy.ApplyRouletteResetHour(found, englishDesc);
+                chineseDesc = ApplyRouletteResetHour(found, englishDesc);
                 return true;
             }
         }
@@ -319,7 +347,7 @@ public sealed class DutyLookup
         if (rouletteId == 0 || !_rouletteEnglishDescById.TryGetValue(rouletteId, out var expectedEn))
             return true;
 
-        return DutyTextPolicy.MatchesExpectedDescription(nodeText, expectedEn);
+        return MatchesExpectedDescription(nodeText, expectedEn);
     }
 
     public bool TryResolveContentsNoteNameByEnglish(string? englishName, out string chineseName)
@@ -704,7 +732,7 @@ public sealed class DutyLookup
 
                 if (!string.IsNullOrWhiteSpace(enDesc))
                 {
-                    var descKey = DutyTextPolicy.NormalizeDescriptionForMatch(enDesc);
+                    var descKey = NormalizeDescriptionForMatch(enDesc);
                     if (descKey.Length > 0)
                     {
                         rouletteEnglishDescById.TryAdd(id, descKey);
@@ -797,12 +825,193 @@ public sealed class DutyLookup
             deepDungeonNameByEnglish);
     }
 
+    /// <summary>
+    /// Checks whether a visible Duty Finder / <c>JournalDetail</c> text node holds the currently
+    /// selected duty's description reported by <c>AgentContentsFinder.InterfaceSub.Description</c>
+    /// or <c>AgentRaidFinder.InterfaceSub.Description</c>, avoiding hardcoded ULD node IDs.
+    /// </summary>
+    internal static bool MatchesSelectedDescription(string? nodeText, string? agentDescription)
+    {
+        var normalizedNode = NormalizeKey(nodeText);
+        var normalizedAgent = NormalizeKey(agentDescription);
+        if (normalizedNode.Length == 0 || normalizedAgent.Length == 0)
+            return false;
+
+        if (string.Equals(normalizedNode, normalizedAgent, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(nodeText, normalizedNode, out var softHyphenNode)
+               && string.Equals(softHyphenNode, normalizedAgent, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Normalizes a duty or roulette description for EXD lookup matching by collapsing wraps and
+    /// stripping runtime-evaluated daily reset times across EN/DE/FR/JA client descriptions
+    /// so live <c>ContentRoulette</c> nodes match macro-stripped EXD rows.
+    /// </summary>
+    internal static string NormalizeDescriptionForMatch(string? text)
+    {
+        var normalized = NormalizeKey(text);
+        return normalized.Length == 0 ? string.Empty : StripResetTime(normalized);
+    }
+
+    /// <summary>
+    /// Checks whether a live description node matches an EXD description, tolerating both
+    /// soft-hyphen wraps and runtime-evaluated <c>ContentRoulette</c> daily reset times.
+    /// </summary>
+    internal static bool MatchesExpectedDescription(string? nodeText, string? expectedExdDescription)
+    {
+        var normalizedExpected = NormalizeDescriptionForMatch(expectedExdDescription);
+        if (normalizedExpected.Length == 0)
+            return false;
+
+        var normalizedNode = NormalizeDescriptionForMatch(nodeText);
+        if (normalizedNode.Length == 0)
+            return false;
+
+        if (string.Equals(normalizedNode, normalizedExpected, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(nodeText, out var softNode))
+            return string.Equals(StripResetTime(softNode), normalizedExpected, StringComparison.OrdinalIgnoreCase);
+
+        return false;
+    }
+
+    /// <summary>
+    /// Extracts the 24-hour daily reset hour (0..23) from a live <c>ContentRoulette</c>
+    /// description in EN, DE, FR, or JA (mapping <c>24</c> midnight to <c>0</c>).
+    /// </summary>
+    internal static bool TryExtractResetHour24(string? clientText, out int hour24)
+    {
+        hour24 = 0;
+        if (string.IsNullOrWhiteSpace(clientText))
+            return false;
+
+        var normalized = NormalizeKey(clientText);
+        if (normalized.Contains("resets at", StringComparison.OrdinalIgnoreCase))
+        {
+            var match = EnResetTimeRegex().Match(normalized);
+            if (match.Success)
+            {
+                var h12Group = match.Groups["h12"];
+                if (h12Group.Success
+                    && int.TryParse(h12Group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var h12))
+                {
+                    var isPm = match.Groups["meridiem"].ValueSpan[0] is 'p' or 'P';
+                    hour24 = isPm
+                        ? (h12 == 12 ? 12 : h12 + 12)
+                        : (h12 == 12 ? 0 : h12);
+                    return true;
+                }
+
+                if (TryParseHour24(match.Groups["h24"], out hour24))
+                    return true;
+            }
+        }
+
+        if (normalized.Contains("um ", StringComparison.OrdinalIgnoreCase)
+            && normalized.Contains("Uhr", StringComparison.OrdinalIgnoreCase))
+        {
+            var match = DeResetTimeRegex().Match(normalized);
+            if (match.Success && TryParseHour24(match.Groups["h24"], out hour24))
+                return true;
+        }
+
+        if ((normalized.Contains("à ", StringComparison.OrdinalIgnoreCase))
+            && (normalized.Contains('h') || normalized.Contains('H') || normalized.Contains(':')))
+        {
+            var match = FrResetTimeRegex().Match(normalized);
+            if (match.Success && TryParseHour24(match.Groups["h24"], out hour24))
+                return true;
+        }
+
+        if (HasJapaneseResetHint(normalized))
+        {
+            var match = JaResetTimeRegex().Match(normalized);
+            if (match.Success && TryParseHour24(match.Groups["h24"], out hour24))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Substitutes <see cref="ResetHourPlaceholder"/> in CN <c>ContentRoulette</c> descriptions
+    /// using the 24-hour reset time read from the live client description (or local equivalent of
+    /// FFXIV's 15:00 UTC daily reset when unavailable) so the placeholder never leaks to the UI.
+    /// </summary>
+    internal static string ApplyRouletteResetHour(
+        string chineseDesc,
+        string? liveClientDesc,
+        int? fallbackHour24 = null)
+    {
+        if (string.IsNullOrEmpty(chineseDesc)
+            || !chineseDesc.Contains(ResetHourPlaceholder, StringComparison.Ordinal))
+        {
+            return chineseDesc;
+        }
+
+        if (!TryExtractResetHour24(liveClientDesc, out var hour24))
+        {
+            hour24 = fallbackHour24
+                     ?? new DateTimeOffset(DateTime.UtcNow.Date.AddHours(15), TimeSpan.Zero).ToLocalTime().Hour;
+        }
+
+        return chineseDesc.Replace(
+            ResetHourPlaceholder,
+            hour24.ToString(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    private static string StripResetTime(string normalized)
+    {
+        if (normalized.Contains("resets at", StringComparison.OrdinalIgnoreCase))
+            normalized = EnResetTimeRegex().Replace(normalized, "resets at");
+
+        if (normalized.Contains("um ", StringComparison.OrdinalIgnoreCase)
+            && normalized.Contains("Uhr", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = DeResetTimeRegex().Replace(normalized, "um Uhr");
+        }
+
+        if (normalized.Contains("à ", StringComparison.OrdinalIgnoreCase)
+            && (normalized.Contains('h') || normalized.Contains('H') || normalized.Contains(':')))
+        {
+            normalized = FrResetTimeRegex().Replace(normalized, "à h");
+        }
+
+        if (HasJapaneseResetHint(normalized))
+            normalized = JaResetTimeRegex().Replace(normalized, "${prefix}時");
+
+        return normalized;
+    }
+
+    private static bool HasJapaneseResetHint(string text)
+        => text.Contains("地球時間", StringComparison.Ordinal)
+           || text.Contains("毎日", StringComparison.Ordinal)
+           || text.Contains("リセット", StringComparison.Ordinal);
+
+    private static bool TryParseHour24(Group group, out int hour24)
+    {
+        if (group.Success
+            && int.TryParse(group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+            && parsed is >= 0 and <= 24)
+        {
+            hour24 = parsed == 24 ? 0 : parsed;
+            return true;
+        }
+
+        hour24 = 0;
+        return false;
+    }
+
     internal static string ExtractCleanText(ReadOnlySpan<byte> seStringBytes)
         => RawLookupHelpers.DecodeDisplayText(seStringBytes);
 
     /// <summary>
     /// Converts raw <c>ContentRoulette</c> description bytes to clean text while preserving CN
-    /// <c>&lt;SetResetTime&gt;&lt;If(t_hour,...)&gt;</c> macros as <see cref="DutyTextPolicy.ResetHourPlaceholder"/>
+    /// <c>&lt;SetResetTime&gt;&lt;If(t_hour,...)&gt;</c> macros as <see cref="ResetHourPlaceholder"/>
     /// instead of stripping or hardcoding them to hour 1.
     /// </summary>
     internal static string ExtractCleanRouletteDescription(ReadOnlySpan<byte> seStringBytes)
@@ -832,7 +1041,7 @@ public sealed class DutyLookup
             {
                 if (pendingResetTime)
                 {
-                    builder.Append(DutyTextPolicy.ResetHourPlaceholder);
+                    builder.Append(ResetHourPlaceholder);
                     pendingResetTime = false;
                 }
 
@@ -851,7 +1060,7 @@ public sealed class DutyLookup
 
             if (pendingResetTime && payload.MacroCode is MacroCode.If or MacroCode.Switch)
             {
-                builder.Append(DutyTextPolicy.ResetHourPlaceholder);
+                builder.Append(ResetHourPlaceholder);
                 pendingResetTime = false;
                 continue;
             }
@@ -878,7 +1087,7 @@ public sealed class DutyLookup
         }
 
         if (pendingResetTime)
-            builder.Append(DutyTextPolicy.ResetHourPlaceholder);
+            builder.Append(ResetHourPlaceholder);
 
         var clean = MacroNormalizer.CleanForDisplay(builder.ToString()).Trim();
         return clean.Contains('\u00A0') ? clean.Replace('\u00A0', ' ') : clean;

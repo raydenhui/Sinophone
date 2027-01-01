@@ -609,7 +609,6 @@ public static class SurfaceCoverageCatalog
                 "Town",
                 "Weather",
                 "ExVersion",
-                "FishingSpot",
                 "GatheringPointName",
             ],
             RequiresPostDrawRestore: true,

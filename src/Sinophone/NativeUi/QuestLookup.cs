@@ -614,7 +614,8 @@ public sealed class QuestLookup : IDisposable
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? primaryRawSheets,
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>>? fallbackRawSheets,
         ChineseVariant primaryVariant,
-        ChineseConversion conversion)
+        ChineseConversion conversion,
+        PluginLog? log = null)
     {
         var questRows = ExcelSheetReader.ReadTwoCol<Quest>(
             dataManager,
@@ -656,7 +657,8 @@ public sealed class QuestLookup : IDisposable
             instanceContentTextData,
             massivePcContentTextData,
             publicContentTextData,
-            wksMissionText);
+            wksMissionText,
+            log);
     }
 
     public static QuestLookup Build(
@@ -679,7 +681,8 @@ public sealed class QuestLookup : IDisposable
         IReadOnlyList<(uint Id, string Text)>? englishInstanceContentTextData = null,
         IReadOnlyList<(uint Id, string Text)>? englishMassivePcContentTextData = null,
         IReadOnlyList<(uint Id, string Text)>? englishPublicContentTextData = null,
-        IReadOnlyList<(uint Id, string Text)>? englishWksMissionText = null)
+        IReadOnlyList<(uint Id, string Text)>? englishWksMissionText = null,
+        PluginLog? log = null)
     {
         var fallbackConversion = TextLanguageHelpers.FallbackConversionFor(primaryVariant);
 
@@ -852,10 +855,16 @@ public sealed class QuestLookup : IDisposable
             if (rows is null || rows.Count == 0)
                 return;
 
+            Exception? primaryErr = null;
             var primarySheetMap = primaryRawSheets?.GetValueOrDefault(sheet)
-                                  ?? QuestScriptCache.TryReadSheet(readPrimarySheet, sheet, out _);
+                                  ?? QuestScriptCache.TryReadSheet(readPrimarySheet, sheet, out _, out primaryErr);
+            if (primaryErr is not null)
+                log?.Debug(primaryErr, "QuestLookup failed reading primary sheet {Sheet}", sheet);
+            Exception? fallbackErr = null;
             var fallbackSheetMap = fallbackRawSheets?.GetValueOrDefault(sheet)
-                                   ?? QuestScriptCache.TryReadSheet(readFallbackSheet, sheet, out _);
+                                   ?? QuestScriptCache.TryReadSheet(readFallbackSheet, sheet, out _, out fallbackErr);
+            if (fallbackErr is not null)
+                log?.Debug(fallbackErr, "QuestLookup failed reading fallback sheet {Sheet}", sheet);
             if (primarySheetMap is null && fallbackSheetMap is null)
                 return;
 
@@ -914,7 +923,8 @@ public sealed class QuestLookup : IDisposable
             clientLanguageSuffix,
             fallbackConversion,
             conversion,
-            maxCachedScripts);
+            maxCachedScripts,
+            log);
 
         return new QuestLookup(
             questNameById,
@@ -948,6 +958,7 @@ public sealed class QuestLookup : IDisposable
 
         var wordCount = 0;
         var letterCount = 0;
+        var hasCjkOrKana = false;
         var inWord = false;
         var wordHasLetter = false;
 
@@ -968,14 +979,22 @@ public sealed class QuestLookup : IDisposable
             {
                 letterCount++;
                 wordHasLetter = true;
+                if (c >= '\u3040')
+                    hasCjkOrKana = true;
             }
         }
 
         if (inWord && wordHasLetter)
             wordCount++;
 
-        var lastChar = normalizedKey[^1];
-        var hasSentencePunctuation = lastChar is '.' or '!' or '?' or '…' or '。' or '！' or '？';
+        var end = normalizedKey.Length - 1;
+        while (end >= 0 && normalizedKey[end] is '"' or '\'' or '”' or '’' or '」' or '』' or '》' or '】' or ')' or '）')
+            end--;
+
+        var hasSentencePunctuation = end >= 0 && normalizedKey[end] is '.' or '!' or '?' or '…' or '。' or '！' or '？';
+        if (hasCjkOrKana)
+            return hasSentencePunctuation ? letterCount >= 6 : letterCount >= 12;
+
         if (hasSentencePunctuation)
             return wordCount >= 2 && letterCount >= 6;
 

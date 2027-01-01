@@ -15,6 +15,7 @@ internal sealed class QuestScriptCache : IDisposable
     internal const int DefaultMaxCachedQuestScripts = 64;
     internal const int MaxConcurrentScriptLoads = 2;
     internal const long DefaultFailedScriptRetryCooldownMs = 5_000;
+    private const int MaxLoggedErrors = 16;
 
     private readonly IReadOnlyDictionary<uint, string> _questScriptIdById;
     private readonly Func<string, Dictionary<uint, byte[][]>?>? _readPrimarySheet;
@@ -26,6 +27,7 @@ internal sealed class QuestScriptCache : IDisposable
     private readonly ChineseConversion _fallbackConversion;
     private readonly ChineseConversion _outputConversion;
     private readonly int _maxCachedScripts;
+    private readonly PluginLog? _log;
 
     private readonly object _cacheGate = new();
     private readonly object _clientFileGate = new();
@@ -37,6 +39,7 @@ internal sealed class QuestScriptCache : IDisposable
     private readonly List<Task> _workerTasks = [];
     private readonly Dictionary<uint, long> _failedScriptRetryUntilMs = [];
     private int _activeWorkers;
+    private int _loggedErrorCount;
     private bool _batchCompletedAny;
     private bool _disposed;
     private long _scriptLoadVersion;
@@ -51,7 +54,8 @@ internal sealed class QuestScriptCache : IDisposable
         string clientLanguageSuffix,
         ChineseConversion fallbackConversion,
         ChineseConversion outputConversion,
-        int maxCachedScripts)
+        int maxCachedScripts,
+        PluginLog? log = null)
     {
         _questScriptIdById = questScriptIdById;
         _readPrimarySheet = readPrimarySheet;
@@ -63,6 +67,7 @@ internal sealed class QuestScriptCache : IDisposable
         _fallbackConversion = fallbackConversion;
         _outputConversion = outputConversion;
         _maxCachedScripts = Math.Max(1, maxCachedScripts);
+        _log = log;
     }
 
     public long ScriptLoadVersion => Volatile.Read(ref _scriptLoadVersion);
@@ -161,8 +166,9 @@ internal sealed class QuestScriptCache : IDisposable
         {
             return QuestScriptTable.Empty;
         }
-        catch
+        catch (Exception ex)
         {
+            LogRateLimited(ex, "QuestScriptCache sync load failed for quest {QuestRowId}", normalizedQuestRowId);
             result = new LoadScriptResult(QuestScriptTable.Empty, Cacheable: false);
         }
 
@@ -212,6 +218,12 @@ internal sealed class QuestScriptCache : IDisposable
         {
             _disposeCts.Dispose();
         }
+    }
+
+    private void LogRateLimited(Exception ex, string messageTemplate, params object[] args)
+    {
+        if (_log is { } log && Interlocked.Increment(ref _loggedErrorCount) <= MaxLoggedErrors)
+            log.Debug(ex, messageTemplate, args);
     }
 
     private bool CanLoadQuestScript(uint normalizedQuestRowId)
@@ -283,9 +295,10 @@ internal sealed class QuestScriptCache : IDisposable
             {
                 result = new LoadScriptResult(QuestScriptTable.Empty, Cacheable: false);
             }
-            catch
+            catch (Exception ex)
             {
                 // Disposed raw sources or unreadable files must never crash a background worker or leak _inFlightScripts.
+                LogRateLimited(ex, "QuestScriptCache worker load failed for quest {QuestRowId}", nextQuestRowId);
                 result = new LoadScriptResult(QuestScriptTable.Empty, Cacheable: false);
             }
 
@@ -382,7 +395,9 @@ internal sealed class QuestScriptCache : IDisposable
         if (clientRows.Count == 0)
             return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: true);
 
-        var primaryRows = TryReadSheet(_readPrimarySheet, sheetPath, out var primaryFaulted);
+        var primaryRows = TryReadSheet(_readPrimarySheet, sheetPath, out var primaryFaulted, out var primaryErr);
+        if (primaryErr is not null)
+            LogRateLimited(primaryErr, "QuestScriptCache failed reading primary sheet {SheetPath}", sheetPath);
         cancellationToken.ThrowIfCancellationRequested();
         var primaryDisposed = primaryRows is null && (_isPrimaryDisposed?.Invoke() ?? false);
         var primaryByKey = BuildScriptKeyIndex(primaryRows);
@@ -395,7 +410,9 @@ internal sealed class QuestScriptCache : IDisposable
 
         if (primaryRows is null)
         {
-            fallbackRows = TryReadSheet(_readFallbackSheet, sheetPath, out fallbackFaulted);
+            fallbackRows = TryReadSheet(_readFallbackSheet, sheetPath, out fallbackFaulted, out var fallbackErr);
+            if (fallbackErr is not null)
+                LogRateLimited(fallbackErr, "QuestScriptCache failed reading fallback sheet {SheetPath}", sheetPath);
             cancellationToken.ThrowIfCancellationRequested();
             fallbackDisposed = fallbackRows is null && (_isFallbackDisposed?.Invoke() ?? false);
             fallbackLoaded = true;
@@ -419,7 +436,9 @@ internal sealed class QuestScriptCache : IDisposable
                 if (!fallbackLoaded)
                 {
                     fallbackLoaded = true;
-                    fallbackRows = TryReadSheet(_readFallbackSheet, sheetPath, out fallbackFaulted);
+                    fallbackRows = TryReadSheet(_readFallbackSheet, sheetPath, out fallbackFaulted, out var fallbackErr);
+                    if (fallbackErr is not null)
+                        LogRateLimited(fallbackErr, "QuestScriptCache failed reading fallback sheet {SheetPath}", sheetPath);
                     fallbackDisposed = fallbackRows is null && (_isFallbackDisposed?.Invoke() ?? false);
                     fallbackByKey = BuildScriptKeyIndex(fallbackRows);
                 }
@@ -476,12 +495,12 @@ internal sealed class QuestScriptCache : IDisposable
                     if (normEn.Length > 0)
                         byEnglish.TryAdd(normEn, cleanCn);
                 }
-            }
 
-            if (MacroNormalizer.HasPlayerNameParameter(rawEn)
-                || MacroNormalizer.HasPlayerNameParameter(rawCn))
-            {
-                AddPlayerNamePairs(rawPairs, rawEn, rawCn);
+                if (MacroNormalizer.HasPlayerNameParameter(rawEn)
+                    || MacroNormalizer.HasPlayerNameParameter(rawCn))
+                {
+                    AddPlayerNamePairs(rawPairs, rawEn, rawCn);
+                }
             }
         }
 
@@ -640,8 +659,9 @@ internal sealed class QuestScriptCache : IDisposable
         {
             exhBytes = ReadClientFileLocked($"exd/{sheetPath}.exh");
         }
-        catch
+        catch (Exception ex)
         {
+            LogRateLimited(ex, "QuestScriptCache failed reading client EXH for {SheetPath}", sheetPath);
             faulted = true;
             return result;
         }
@@ -654,8 +674,9 @@ internal sealed class QuestScriptCache : IDisposable
         {
             schema = ExhSchema.Parse(exhBytes);
         }
-        catch (NativeFormatException)
+        catch (NativeFormatException ex)
         {
+            LogRateLimited(ex, "QuestScriptCache failed parsing client EXH for {SheetPath}", sheetPath);
             return result;
         }
 
@@ -674,8 +695,9 @@ internal sealed class QuestScriptCache : IDisposable
                 pageBytes = ReadClientFileLocked($"exd/{sheetPath}_{page.StartId}_{_clientLanguageSuffix}.exd")
                             ?? ReadClientFileLocked($"exd/{sheetPath}_{page.StartId}.exd");
             }
-            catch
+            catch (Exception ex)
             {
+                LogRateLimited(ex, "QuestScriptCache failed reading client EXD page {StartId} for {SheetPath}", page.StartId, sheetPath);
                 faulted = true;
                 return [];
             }
@@ -688,8 +710,9 @@ internal sealed class QuestScriptCache : IDisposable
             {
                 exd = ExdFile.Parse(pageBytes);
             }
-            catch (NativeFormatException)
+            catch (NativeFormatException ex)
             {
+                LogRateLimited(ex, "QuestScriptCache failed parsing client EXD page {StartId} for {SheetPath}", page.StartId, sheetPath);
                 continue;
             }
 
@@ -719,8 +742,16 @@ internal sealed class QuestScriptCache : IDisposable
         Func<string, Dictionary<uint, byte[][]>?>? reader,
         string sheetPath,
         out bool faulted)
+        => TryReadSheet(reader, sheetPath, out faulted, out _);
+
+    internal static Dictionary<uint, byte[][]>? TryReadSheet(
+        Func<string, Dictionary<uint, byte[][]>?>? reader,
+        string sheetPath,
+        out bool faulted,
+        out Exception? error)
     {
         faulted = false;
+        error = null;
         if (reader is null)
             return null;
 
@@ -728,9 +759,10 @@ internal sealed class QuestScriptCache : IDisposable
         {
             return reader(sheetPath);
         }
-        catch
+        catch (Exception ex)
         {
             faulted = true;
+            error = ex;
             return null;
         }
     }
@@ -746,6 +778,12 @@ internal sealed class QuestScriptTable(
     Dictionary<string, string> byEnglish,
     List<(string RawEnglish, string RawChinese)> playerNamePairs)
 {
+    private sealed record ExpandedPlayerSnapshot(
+        string PlayerName,
+        Dictionary<string, string> ExpandedByEnglish);
+
+    private ExpandedPlayerSnapshot? _expandedSnapshot;
+
     public static QuestScriptTable Empty { get; } = new(
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
         []);
@@ -776,19 +814,27 @@ internal sealed class QuestScriptTable(
 
         if (!string.IsNullOrWhiteSpace(playerName) && playerNamePairs.Count > 0)
         {
-            foreach (var (rawEn, rawCn) in playerNamePairs)
+            var snapshot = Volatile.Read(ref _expandedSnapshot);
+            if (snapshot is null || !string.Equals(snapshot.PlayerName, playerName, StringComparison.Ordinal))
             {
-                var expandedEn = WrappedTextNormalizer.NormalizeKey(MacroNormalizer.CleanForDisplay(rawEn, null, playerName));
-                if (!string.Equals(expandedEn, normalizedEnglish, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                var expandedCn = QuestScriptCache.NormalizeDisplayText(MacroNormalizer.CleanForDisplay(rawCn, null, playerName));
-                if (!string.IsNullOrWhiteSpace(expandedCn))
+                var expanded = new Dictionary<string, string>(playerNamePairs.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var (rawEn, rawCn) in playerNamePairs)
                 {
-                    chinese = expandedCn;
-                    return true;
+                    var expandedEn = WrappedTextNormalizer.NormalizeKey(MacroNormalizer.CleanForDisplay(rawEn, null, playerName));
+                    if (expandedEn.Length == 0)
+                        continue;
+
+                    var expandedCn = QuestScriptCache.NormalizeDisplayText(MacroNormalizer.CleanForDisplay(rawCn, null, playerName));
+                    if (!string.IsNullOrWhiteSpace(expandedCn))
+                        expanded.TryAdd(expandedEn, expandedCn);
                 }
+
+                snapshot = new ExpandedPlayerSnapshot(playerName, expanded);
+                Volatile.Write(ref _expandedSnapshot, snapshot);
             }
+
+            if (snapshot.ExpandedByEnglish.TryGetValue(normalizedEnglish, out chinese!))
+                return true;
         }
 
         chinese = string.Empty;

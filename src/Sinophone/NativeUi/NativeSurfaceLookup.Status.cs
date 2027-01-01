@@ -71,10 +71,23 @@ public sealed partial class NativeSurfaceLookup
         out string? englishTitle)
     {
         var hasCandidates = _statusCandidatesByEnglish.Count > 0 || _statusCandidatesByChinese.Count > 0;
+        string normRest = string.Empty;
+        var hasSoftHyphenRest = false;
+        string softHyphenRest = string.Empty;
         if (hasCandidates)
         {
+            normRest = WrappedTextNormalizer.NormalizeKey(rest);
+            if (normRest.Length == 0)
+            {
+                entry = default;
+                englishTitle = null;
+                return false;
+            }
+
+            hasSoftHyphenRest = WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rest, normRest, out softHyphenRest);
+
             if (_statusCandidatesByEnglish.TryGetValue(title, out var enCandidates)
-                && TrySelectStatusCandidate(enCandidates, rest, requiredChineseName: null, out entry))
+                && TrySelectStatusCandidate(enCandidates, normRest, hasSoftHyphenRest, softHyphenRest, requiredChineseName: null, out entry))
             {
                 englishTitle = string.Equals(title, entry.ChineseName, StringComparison.Ordinal)
                     ? null
@@ -83,7 +96,7 @@ public sealed partial class NativeSurfaceLookup
             }
 
             if (_statusCandidatesByChinese.TryGetValue(title, out var cnCandidates)
-                && TrySelectStatusCandidate(cnCandidates, rest, requiredChineseName: null, out entry))
+                && TrySelectStatusCandidate(cnCandidates, normRest, hasSoftHyphenRest, softHyphenRest, requiredChineseName: null, out entry))
             {
                 englishTitle = null;
                 return true;
@@ -128,7 +141,7 @@ public sealed partial class NativeSurfaceLookup
                     if (hasCandidates)
                     {
                         if (_statusCandidatesByEnglish.TryGetValue(suffix, out var byEnglishCandidates)
-                            && TrySelectStatusCandidate(byEnglishCandidates, rest, requiredChineseName: prefix, out var byEnglish))
+                            && TrySelectStatusCandidate(byEnglishCandidates, normRest, hasSoftHyphenRest, softHyphenRest, requiredChineseName: prefix, out var byEnglish))
                         {
                             entry = byEnglish;
                             englishTitle = suffix;
@@ -137,7 +150,7 @@ public sealed partial class NativeSurfaceLookup
 
                         if (_statusCandidatesByChinese.TryGetValue(prefix, out var byChineseCandidates)
                             && ContainsCjk(prefix)
-                            && TrySelectStatusCandidate(byChineseCandidates, rest, requiredChineseName: null, out var byChinese))
+                            && TrySelectStatusCandidate(byChineseCandidates, normRest, hasSoftHyphenRest, softHyphenRest, requiredChineseName: null, out var byChinese))
                         {
                             hasChineseFallback = true;
                             fallbackEntry = byChinese;
@@ -184,16 +197,13 @@ public sealed partial class NativeSurfaceLookup
 
     private static bool TrySelectStatusCandidate(
         StatusCandidate[] candidates,
-        string rest,
+        string normRest,
+        bool hasSoftHyphenRest,
+        string softHyphenRest,
         string? requiredChineseName,
         out StatusLookupEntry entry)
     {
         entry = default;
-        var normRest = WrappedTextNormalizer.NormalizeKey(rest);
-        if (normRest.Length == 0)
-            return false;
-
-        var hasSoftHyphenRest = WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(rest, normRest, out var softHyphenRest);
         var hasMatch = false;
         StatusLookupEntry bestMatch = default;
 
