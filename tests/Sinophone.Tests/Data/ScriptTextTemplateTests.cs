@@ -208,4 +208,20 @@ public class ScriptTextTemplateTests
 
         Assert.Equal($"Until {ScriptTextTemplate.Wildcard}", template);
     }
+
+    [Fact]
+    public void Build_KeepsBaseTextForRubyMacro()
+    {
+        var builder = new Lumina.Text.SeStringBuilder();
+        builder.Append("Hello ");
+        builder.BeginMacro(Lumina.Text.Payloads.MacroCode.Ruby);
+        builder.AppendStringExpression("漢字");
+        builder.AppendStringExpression("かんじ");
+        builder.EndMacro();
+        builder.Append("!");
+
+        var template = ScriptTextTemplate.Build(builder.ToReadOnlySeString().AsSpan());
+
+        Assert.Equal("Hello 漢字!", template);
+    }
 }

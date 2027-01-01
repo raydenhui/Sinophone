@@ -71,4 +71,50 @@ public class PlayerConditionEvaluatorTests
     {
         Assert.Equal(expected, PlayerConditionEvaluator.Evaluate(condition, isFemale, 0, 0));
     }
+
+    [Theory]
+    [InlineData("Equal(PlayerParameter(52),0)", 1u, 0, true)]
+    [InlineData("Equal(PlayerParameter(52),0)", 1u, 3, false)]
+    [InlineData("Equal(PlayerParameter(52),0)", 2u, 5, true)]
+    [InlineData("Equal(0,PlayerParameter(52))", 2u, 5, true)]
+    [InlineData("NotEqual(PlayerParameter(52),0)", 1u, 0, false)]
+    [InlineData("NotEqual(PlayerParameter(52),0)", 1u, 3, true)]
+    [InlineData("NotEqual(PlayerParameter(52),0)", 2u, 5, false)]
+    [InlineData("GreaterThan(PlayerParameter(52),5)", 1u, 5, false)]
+    [InlineData("GreaterThan(PlayerParameter(52),5)", 1u, 6, true)]
+    [InlineData("GreaterThan(5,PlayerParameter(52))", 1u, 4, true)]
+    [InlineData("GreaterThanOrEqual(PlayerParameter(52),9)", 1u, 1, false)]
+    [InlineData("GreaterThanOrEqual(PlayerParameter(52),9)", 1u, 9, true)]
+    [InlineData("GreaterThanOrEqual(9,PlayerParameter(52))", 1u, 8, true)]
+    [InlineData("LessThan(PlayerParameter(52),9)", 1u, 8, true)]
+    [InlineData("LessThan(PlayerParameter(52),9)", 1u, 9, false)]
+    [InlineData("LessThan(9,PlayerParameter(52))", 1u, 10, true)]
+    [InlineData("LessThanOrEqual(PlayerParameter(52),9)", 1u, 9, true)]
+    [InlineData("LessThanOrEqual(PlayerParameter(52),9)", 1u, 10, false)]
+    [InlineData("LessThanOrEqual(9,PlayerParameter(52))", 1u, 10, true)]
+    public void Evaluate_HandlesAllSixGrandCompanyOperatorsAndSymmetry(
+        string condition,
+        uint companyRow,
+        int rank,
+        bool expected)
+        => Assert.Equal(expected, PlayerConditionEvaluator.Evaluate(condition, false, companyRow, rank));
+
+    [Fact]
+    public void Evaluate_ReturnsNull_ForUnrecognizedGrandCompanyExpression()
+    {
+        Assert.Null(PlayerConditionEvaluator.Evaluate("UnknownOp(PlayerParameter(52),1)", false, 1u, 5));
+        Assert.Null(PlayerConditionEvaluator.Evaluate("GreaterThan(PlayerParameter(52),abc)", false, 1u, 5));
+    }
+
+    [Fact]
+    public void CreateConditionEvaluator_ReturnsNullWhenPlayerStateNotLoaded()
+    {
+        var unloaded = Plugin.CreateConditionEvaluator(loaded: false, isFemale: false, grandCompanyRowId: 1u, grandCompanyRank: 9);
+        Assert.Null(unloaded("PlayerParameter(4)"));
+        Assert.Null(unloaded("GreaterThan(PlayerParameter(52),0)"));
+
+        var loaded = Plugin.CreateConditionEvaluator(loaded: true, isFemale: true, grandCompanyRowId: 1u, grandCompanyRank: 9);
+        Assert.True(loaded("PlayerParameter(4)"));
+        Assert.True(loaded("GreaterThan(PlayerParameter(52),5)"));
+    }
 }

@@ -23,7 +23,7 @@ public sealed partial class TranslationStore
     /// threw the cache away after every plugin update and every dev reload, and a full reindex
     /// costs about 20 seconds.
     /// </remarks>
-    public const int IndexFormatVersion = 24;
+    public const int IndexFormatVersion = 25;
 
     /// <summary>
     /// Name sheets indexed specifically for selection options and Addon <c>&lt;Sheet(...)&gt;</c>
@@ -1194,8 +1194,10 @@ public sealed partial class TranslationStore
         if (key.Length == 0 || !_dialogue.TryGetAlias(key, out var alias))
             return false;
 
+        if (!TryResolveDisplay(alias.Chinese, out chineseName))
+            return false;
+
         englishName = alias.English;
-        chineseName = alias.Chinese;
         return chineseName.Length > 0;
     }
 
@@ -1217,7 +1219,7 @@ public sealed partial class TranslationStore
     /// </summary>
     private bool TryResolveRowSlotDisplay(string sheet, string stored, out string display)
     {
-        if (string.Equals(sheet, "Addon", StringComparison.Ordinal)
+        if (IsPromptTemplateSheet(sheet)
             && AddonIndex.HasRuntimeParameters(stored))
         {
             display = ResolveSheetMacros(stored);

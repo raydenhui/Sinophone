@@ -404,4 +404,19 @@ public class MacroNormalizerTests
     [InlineData("\r\n(-Pattin-)Hi", "Pattin")]
     public void ExtractSpeakerPrefix_TrimsLeadingWhitespaceBeforeSlicing(string input, string expected)
         => Assert.Equal(expected, MacroNormalizer.ExtractSpeakerPrefix(input));
+
+    [Fact]
+    public void NormalizeKey_PreservesLiteralLessThanBeforeMacro()
+    {
+        Assert.Equal(
+            "HP < 50% alert",
+            MacroNormalizer.NormalizeKey("HP < 50% <Highlight>alert</Highlight>"));
+    }
+
+    [Fact]
+    public void CleanForDisplay_DoesNotSwallowAcrossMismatchedTaggedPayloads()
+    {
+        var actual = MacroNormalizer.CleanForDisplay("<UIForeground>abc<UIGlow>123</UIGlow>後文");
+        Assert.Equal("abc後文", actual);
+    }
 }

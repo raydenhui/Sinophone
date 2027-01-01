@@ -1101,15 +1101,22 @@ public sealed class Plugin : IDalamudPlugin
     /// left out: it changes on every build and would force a full reindex.
     /// </summary>
     private string BuildStoreCacheKey()
-        => StoreCacheKey.Build(
-            _configuration.Variant,
+    {
+        var primary = _configuration.Variant;
+        var fallback = primary == ChineseVariant.Traditional
+            ? ChineseVariant.Simplified
+            : ChineseVariant.Traditional;
+
+        return StoreCacheKey.Build(
+            primary,
             _configuration.UseFallbackVariant,
             _configuration.Conversion,
             TranslationStore.IndexFormatVersion,
             _gameDataVersion,
             DataManager.Language,
-            _nativeRawStore.SourceIdentity(ChineseVariant.Simplified),
-            _nativeRawStore.SourceIdentity(ChineseVariant.Traditional));
+            _nativeRawStore.SourceIdentity(primary),
+            _configuration.UseFallbackVariant ? _nativeRawStore.SourceIdentity(fallback) : string.Empty);
+    }
 
     /// <summary>
     /// Turns the failure recorder on for a dev plugin. Every other build gets null,
@@ -1341,6 +1348,15 @@ public sealed class Plugin : IDalamudPlugin
         return ObjectTable?.LocalPlayer?.Name.TextValue ?? string.Empty;
     }
 
+    internal static Func<string, bool?> CreateConditionEvaluator(
+        bool loaded,
+        bool isFemale,
+        uint grandCompanyRowId,
+        int grandCompanyRank)
+        => loaded
+            ? condition => PlayerConditionEvaluator.Evaluate(condition, isFemale, grandCompanyRowId, grandCompanyRank)
+            : static _ => null;
+
     /// <summary>
     /// The display resolver for the index build. The build runs on a worker task,
     /// so the player state it may need is read once here and captured.
@@ -1355,12 +1371,10 @@ public sealed class Plugin : IDalamudPlugin
             : 0;
         var characterName = loaded ? PlayerState.CharacterName : null;
         var conversion = _configuration.Conversion;
+        var evaluate = CreateConditionEvaluator(loaded, isFemale, companyRowId, companyRank);
 
         return text => ChineseConverter.Convert(
-            MacroNormalizer.CleanForDisplay(
-                text,
-                condition => PlayerConditionEvaluator.Evaluate(condition, isFemale, companyRowId, companyRank),
-                characterName),
+            MacroNormalizer.CleanForDisplay(text, evaluate, characterName),
             conversion);
     }
 

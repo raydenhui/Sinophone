@@ -22,18 +22,8 @@ internal sealed class NameIndex
         "EObjName",
     ];
 
-    private static readonly string[] ExcludedAliasSheets =
-    [
-        "Item",
-        "EventItem",
-        "MKDLore",
-        "ENpcResident",
-        "SnipeTalkName",
-        "BNpcName",
-        "EObjName",
-    ];
-
     private readonly Dictionary<string, string> _byText = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _speakerAliases = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<string, string>> _bySheetText = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Sheet, uint RowId), string> _byRow = new();
     private Dictionary<string, string>? _englishByChinese;
@@ -76,7 +66,9 @@ internal sealed class NameIndex
     /// <summary>Adds a speaker alias, which never has a rival row to prefer over.</summary>
     public void AddIfMissing(string key, string display)
     {
-        if (_byText.TryAdd(key, display))
+        var addedText = _byText.TryAdd(key, display);
+        var addedAlias = _speakerAliases.TryAdd(key, display);
+        if (addedText || addedAlias)
             Volatile.Write(ref _englishByChinese, null);
     }
 
@@ -129,34 +121,13 @@ internal sealed class NameIndex
                 AddReverseCandidate(map, tierKeys, english, chinese);
         }
 
-        var excludedMaps = new List<Dictionary<string, string>>(ExcludedAliasSheets.Length);
-        foreach (var sheet in ExcludedAliasSheets)
-        {
-            if (_bySheetText.TryGetValue(sheet, out var excluded) && excluded.Count > 0)
-                excludedMaps.Add(excluded);
-        }
-
+        // Only pure script speaker aliases sit after the priority speaker sheets so
+        // Treasure, ENpcResident.Title, Item, and other non-speaker sheets never pollute lookup.
         tierKeys.Clear();
-        foreach (var (english, chinese) in _byText)
-        {
-            if (IsInAnyMap(excludedMaps, english))
-                continue;
-
+        foreach (var (english, chinese) in _speakerAliases)
             AddReverseCandidate(map, tierKeys, english, chinese);
-        }
 
         return map;
-    }
-
-    private static bool IsInAnyMap(List<Dictionary<string, string>> maps, string key)
-    {
-        for (var i = 0; i < maps.Count; i++)
-        {
-            if (maps[i].ContainsKey(key))
-                return true;
-        }
-
-        return false;
     }
 
     private static void AddReverseCandidate(
@@ -167,8 +138,13 @@ internal sealed class NameIndex
     {
         var trimmedChinese = chinese.Trim();
         var trimmedEnglish = english.Trim();
-        if (trimmedChinese.Length == 0 || trimmedEnglish.Length == 0 || IsMask(trimmedChinese))
+        if (trimmedChinese.Length == 0
+            || trimmedEnglish.Length == 0
+            || IsMask(trimmedChinese)
+            || trimmedChinese.Contains('<'))
+        {
             return;
+        }
 
         if (!map.TryGetValue(trimmedChinese, out var existing))
         {
@@ -245,6 +221,7 @@ internal sealed class NameIndex
     public void WriteTo(BinaryWriter writer)
     {
         IndexCacheFormat.WriteStrings(writer, _byText);
+        IndexCacheFormat.WriteStrings(writer, _speakerAliases);
 
         writer.Write(_bySheetText.Count);
         foreach (var (sheet, map) in _bySheetText)
@@ -262,26 +239,27 @@ internal sealed class NameIndex
         }
     }
 
-    public void ReadFrom(BinaryReader reader)
+    public void ReadFrom(BinaryReader reader, Dictionary<string, string>? internPool = null)
     {
         Volatile.Write(ref _englishByChinese, null);
         IndexCacheFormat.ReadStrings(reader, _byText);
+        IndexCacheFormat.ReadStrings(reader, _speakerAliases);
 
-        var sheetCount = reader.ReadInt32();
+        var sheetCount = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxSmallCollection, minBytesPerItem: 5);
         _bySheetText.EnsureCapacity(_bySheetText.Count + sheetCount);
         for (var i = 0; i < sheetCount; i++)
         {
-            var sheet = reader.ReadString();
+            var sheet = IndexCacheFormat.ReadInternedString(reader, internPool);
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             IndexCacheFormat.ReadStrings(reader, map);
             _bySheetText[sheet] = map;
         }
 
-        var count = reader.ReadInt32();
+        var count = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 6);
         _byRow.EnsureCapacity(_byRow.Count + count);
         for (var i = 0; i < count; i++)
-            _byRow.Add((reader.ReadString(), reader.ReadUInt32()), reader.ReadString());
-
-        PrepareEnglishSpeakerLookup();
+            _byRow.Add(
+                (IndexCacheFormat.ReadInternedString(reader, internPool), reader.ReadUInt32()),
+                IndexCacheFormat.ReadInternedString(reader, internPool));
     }
 }

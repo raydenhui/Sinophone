@@ -640,7 +640,6 @@ public class ScriptIndexTests
             writer.Write(0); // _byKey
             writer.Write(0); // _englishByKey
             writer.Write(0); // _rowByKey
-            writer.Write(0); // _sheetByKey
             writer.Write(0); // _textByRow
             writer.Write(0); // _sceneByEnglish
             writer.Write(0); // _sceneConflicts

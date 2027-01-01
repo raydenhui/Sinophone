@@ -48,6 +48,29 @@ public static partial class ScriptTextTemplate
     public static string Build(ReadOnlySeStringSpan span)
     {
         var builder = new StringBuilder();
+        AppendSpan(span, builder, depth: 0);
+
+        // Reuse the same whitespace and invisible-character rules as a lookup key.
+        var template = MacroNormalizer.NormalizeKey(builder.ToString());
+
+        // Dynamic macros often leave a space before the punctuation that follows
+        // them ("Greetings,󠀠 ."), while the game draws the name without that space.
+        template = SpaceBeforePunctuation().Replace(template, "$1");
+
+        // The script dump prefixes some lines with a speaker hint such as
+        // "(-Voidsent Children-)". The game draws that name in the speaker node,
+        // not in the dialogue text, so it must not be part of the template.
+        template = SpeakerPrefix().Replace(template, string.Empty);
+
+        // The dumps use "Player" or "Player Player" where the game inserts the
+        // real character name. Treat the placeholder as one dynamic span.
+        return PlayerPlaceholder().Replace(template, WildcardString);
+    }
+
+    private static void AppendSpan(ReadOnlySeStringSpan span, StringBuilder builder, int depth)
+    {
+        if (depth > 8)
+            return;
 
         foreach (var payload in span)
         {
@@ -62,6 +85,14 @@ public static partial class ScriptTextTemplate
 
             switch (payload.MacroCode)
             {
+                case MacroCode.Ruby:
+                    if (payload.TryGetExpression(out var baseText, out _)
+                        && baseText.TryGetString(out var baseSpan))
+                    {
+                        AppendSpan(baseSpan, builder, depth + 1);
+                    }
+                    break;
+
                 // Dynamic conditionals, player names, runtime values, and sheet lookups can change
                 // between players or calls and must be allowed to become arbitrary text.
                 case MacroCode.If:
@@ -111,22 +142,6 @@ public static partial class ScriptTextTemplate
                 // of these when it normalizes the template.
             }
         }
-
-        // Reuse the same whitespace and invisible-character rules as a lookup key.
-        var template = MacroNormalizer.NormalizeKey(builder.ToString());
-
-        // Dynamic macros often leave a space before the punctuation that follows
-        // them ("Greetings,󠀠 ."), while the game draws the name without that space.
-        template = SpaceBeforePunctuation().Replace(template, "$1");
-
-        // The script dump prefixes some lines with a speaker hint such as
-        // "(-Voidsent Children-)". The game draws that name in the speaker node,
-        // not in the dialogue text, so it must not be part of the template.
-        template = SpeakerPrefix().Replace(template, string.Empty);
-
-        // The dumps use "Player" or "Player Player" where the game inserts the
-        // real character name. Treat the placeholder as one dynamic span.
-        return PlayerPlaceholder().Replace(template, WildcardString);
     }
 
     /// <summary>

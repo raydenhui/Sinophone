@@ -17,6 +17,20 @@ internal static class AddonParameterTemplateFactory
 
         var builder = new StringBuilder();
         var indices = new List<int>();
+        AppendSpan(span, builder, indices, depth: 0);
+
+        var result = MacroNormalizer.NormalizeKey(builder.ToString());
+        if (result.Length == 0 || indices.Count == 0)
+            return false;
+
+        template = new AddonParameterTemplate(result, indices.ToArray());
+        return true;
+    }
+
+    private static void AppendSpan(ReadOnlySeStringSpan span, StringBuilder builder, List<int> indices, int depth)
+    {
+        if (depth > 8)
+            return;
 
         foreach (var payload in span)
         {
@@ -31,6 +45,14 @@ internal static class AddonParameterTemplateFactory
 
             switch (payload.MacroCode)
             {
+                case MacroCode.Ruby:
+                    if (payload.TryGetExpression(out var baseText, out _)
+                        && baseText.TryGetString(out var baseSpan))
+                    {
+                        AppendSpan(baseSpan, builder, indices, depth + 1);
+                    }
+                    break;
+
                 // Every macro that renders a value. Format and ZeroPaddedValue in the
                 // Chinese dumps parse as Digit. Head and its siblings draw the
                 // expression they wrap, such as a class name. Time draws nothing but
@@ -42,6 +64,7 @@ internal static class AddonParameterTemplateFactory
                 case MacroCode.Sec:
                 case MacroCode.Time:
                 case MacroCode.Float:
+                case MacroCode.Fixed:
                 case MacroCode.Digit:
                 case MacroCode.Ordinal:
                 case MacroCode.String:
@@ -86,13 +109,6 @@ internal static class AddonParameterTemplateFactory
                     break;
             }
         }
-
-        var result = MacroNormalizer.NormalizeKey(builder.ToString());
-        if (result.Length == 0 || indices.Count == 0)
-            return false;
-
-        template = new AddonParameterTemplate(result, indices.ToArray());
-        return true;
     }
 
     private static bool TryGetParameterIndex(ReadOnlySePayloadSpan payload, out int index)
