@@ -2402,6 +2402,19 @@ public class TranslationStoreTests
         Assert.Contains(withoutNameLog.Entries, e => e.Message.Contains("no player name", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("冒険者の皆さA今日は", "冒険者の皆さB明日は", true)]
+    [InlineData("冒険者の皆AA今日は", "冒険者の皆BB明日は", false)]
+    [InlineData("今日はA冒険者の皆さ", "明日はB冒険者の皆さ", true)]
+    [InlineData("今日はAA冒険者の皆", "明日はBB冒険者の皆", false)]
+    [InlineData("Hello friend, welcome", "Hello friend! goodbye", true)]
+    [InlineData("Hello frien, welcome", "Hello frien! goodbye", false)]
+    [InlineData("beginXood morning!", "startYood morning!", true)]
+    [InlineData("beginXod morning!", "startYod morning!", false)]
+    [InlineData("Hello!冒険者", "Hello!abcdef", false)]
+    public void IsCloseEnough_UsesSixCharThresholdForCjkAndTwelveForLatin(string a, string b, bool expected)
+        => Assert.Equal(expected, TranslationStore.IsCloseEnough(a, b));
+
     private static FailureRecorder NewRecorder(out string root)
     {
         root = Path.Combine(Path.GetTempPath(), "sinophone-trace-" + Guid.NewGuid().ToString("N"));

@@ -183,8 +183,12 @@ public class FontPackCoverageTests
                 Assert.Equal(2, renderer);
                 Assert.Equal(expectedFontName, element.GetProperty("lookup").GetProperty("name").GetString());
                 Assert.Equal(FontFileKind.TextTable, kind);
+                Assert.Contains(ranges, static r => r.Start <= 0x3400 && r.End >= 0x4DBF);
                 Assert.Contains(ranges, static r => r.Start <= 0x4E00 && r.End >= 0x9FFF);
+                Assert.Contains(ranges, static r => r.Start <= 0xF900 && r.End >= 0xFAFF);
+                Assert.Contains(ranges, static r => r.Start <= 0xFFE0 && r.End >= 0xFFE6);
                 Assert.DoesNotContain(ranges, static r => r.Start <= '9' && r.End >= '0');
+                Assert.DoesNotContain(ranges, static r => r.Start <= 0xE0FF && r.End >= 0xE000);
                 hasDirectWriteCjk = true;
             }
 
