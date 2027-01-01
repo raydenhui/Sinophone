@@ -38,25 +38,157 @@ public readonly struct PluginLog
     public bool IsEnabled => IsCategoryEnabled || SinophoneLogFile.IsEnabled;
 
     /// <summary>Per-event detail. Hidden when the group is off.</summary>
+    public void Debug(string messageTemplate)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, []);
+        if (IsCategoryEnabled)
+            _log.Debug(messageTemplate);
+    }
+
+    /// <summary>Per-event detail. Hidden when the group is off.</summary>
+    public void Debug<T0>(string messageTemplate, T0 arg0)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, [arg0!]);
+        if (IsCategoryEnabled)
+            _log.Debug(messageTemplate, arg0!);
+    }
+
+    /// <summary>Per-event detail. Hidden when the group is off.</summary>
+    public void Debug<T0, T1>(string messageTemplate, T0 arg0, T1 arg1)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, [arg0!, arg1!]);
+        if (IsCategoryEnabled)
+            _log.Debug(messageTemplate, arg0!, arg1!);
+    }
+
+    /// <summary>Per-event detail. Hidden when the group is off.</summary>
+    public void Debug<T0, T1, T2>(string messageTemplate, T0 arg0, T1 arg1, T2 arg2)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, [arg0!, arg1!, arg2!]);
+        if (IsCategoryEnabled)
+            _log.Debug(messageTemplate, arg0!, arg1!, arg2!);
+    }
+
+    /// <summary>Per-event detail. Hidden when the group is off.</summary>
     public void Debug(string messageTemplate, params object[] propertyValues)
     {
-        SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, propertyValues);
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, propertyValues);
         if (IsCategoryEnabled)
             _log.Debug(messageTemplate, propertyValues);
     }
 
     /// <summary>Per-event detail. Hidden when the group is off.</summary>
+    public void Debug(Exception? exception, string messageTemplate)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, [], exception);
+        if (IsCategoryEnabled)
+            _log.Debug(exception, messageTemplate);
+    }
+
+    /// <summary>Per-event detail. Hidden when the group is off.</summary>
+    public void Debug<T0>(Exception? exception, string messageTemplate, T0 arg0)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, [arg0!], exception);
+        if (IsCategoryEnabled)
+            _log.Debug(exception, messageTemplate, arg0!);
+    }
+
+    /// <summary>Per-event detail. Hidden when the group is off.</summary>
     public void Debug(Exception? exception, string messageTemplate, params object[] propertyValues)
     {
-        SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, propertyValues, exception);
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "DEBUG", messageTemplate, propertyValues, exception);
         if (IsCategoryEnabled)
             _log.Debug(exception, messageTemplate, propertyValues);
     }
 
     /// <summary>Once-per-load detail. Hidden when the group is off.</summary>
+    public void Info(string messageTemplate)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "INFO", messageTemplate, []);
+        if (IsCategoryEnabled)
+            _log.Info(messageTemplate);
+    }
+
+    /// <summary>Once-per-load detail. Hidden when the group is off.</summary>
+    public void Info<T0>(string messageTemplate, T0 arg0)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "INFO", messageTemplate, [arg0!]);
+        if (IsCategoryEnabled)
+            _log.Info(messageTemplate, arg0!);
+    }
+
+    /// <summary>Once-per-load detail. Hidden when the group is off.</summary>
+    public void Info<T0, T1>(string messageTemplate, T0 arg0, T1 arg1)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "INFO", messageTemplate, [arg0!, arg1!]);
+        if (IsCategoryEnabled)
+            _log.Info(messageTemplate, arg0!, arg1!);
+    }
+
+    /// <summary>Once-per-load detail. Hidden when the group is off.</summary>
+    public void Info<T0, T1, T2>(string messageTemplate, T0 arg0, T1 arg1, T2 arg2)
+    {
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "INFO", messageTemplate, [arg0!, arg1!, arg2!]);
+        if (IsCategoryEnabled)
+            _log.Info(messageTemplate, arg0!, arg1!, arg2!);
+    }
+
+    /// <summary>Once-per-load detail. Hidden when the group is off.</summary>
     public void Info(string messageTemplate, params object[] propertyValues)
     {
-        SinophoneLogFile.Write(_category, "INFO", messageTemplate, propertyValues);
+        if (!IsEnabled)
+            return;
+
+        if (SinophoneLogFile.IsEnabled)
+            SinophoneLogFile.Write(_category, "INFO", messageTemplate, propertyValues);
         if (IsCategoryEnabled)
             _log.Info(messageTemplate, propertyValues);
     }

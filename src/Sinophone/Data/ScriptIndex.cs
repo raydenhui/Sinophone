@@ -234,8 +234,8 @@ internal sealed class ScriptIndex
             trace?.Step("text.ambiguous", "hit", "one candidate");
             stored = narrowed[0].Display;
             log.Debug(
-                "Dialogue matched one of {Count} script lines that share a key, by speaker {Speaker}: {Keys}.",
-                candidates.Count, speakerName ?? string.Empty, Describe(narrowed[0]));
+                "Dialogue matched one of {Count} script lines that share a key, by script hints: {Keys}.",
+                candidates.Count, Describe(narrowed[0]));
             return true;
         }
 

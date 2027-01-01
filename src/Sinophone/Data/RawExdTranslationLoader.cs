@@ -96,7 +96,7 @@ public static class RawExdTranslationLoader
         IDataManager dataManager,
         string primaryVersion,
         string fallbackVersion,
-        IPluginLog? log = null)
+        PluginLog? log = null)
     {
         var primarySuffix = TextLanguageHelpers.RawLanguageSuffix(variant);
         var fallbackSuffix = TextLanguageHelpers.RawLanguageSuffix(TextLanguageHelpers.OppositeVariant(variant));
@@ -123,7 +123,7 @@ public static class RawExdTranslationLoader
         IDataManager dataManager,
         string primaryVersion,
         string fallbackVersion,
-        IPluginLog? log = null)
+        PluginLog? log = null)
     {
         if (primary is null && (!useFallbackVariant || fallback is null))
             return null;
@@ -154,7 +154,7 @@ public static class RawExdTranslationLoader
         string clientLanguageSuffix,
         string languageTag,
         string version,
-        IPluginLog? log = null)
+        PluginLog? log = null)
         => BuildArtifact(
             rawSource.ListSheets(),
             rawSource.ReadSheetStrings,
@@ -171,7 +171,7 @@ public static class RawExdTranslationLoader
         string clientLanguageSuffix,
         string languageTag,
         string version,
-        IPluginLog? log = null)
+        PluginLog? log = null)
     {
         var artifact = new TranslationArtifact
         {
@@ -261,7 +261,7 @@ public static class RawExdTranslationLoader
         Func<string, byte[]?> readClientFile,
         string clientLanguageSuffix,
         TranslationArtifact artifact,
-        IPluginLog? log)
+        PluginLog? log)
     {
         foreach (var sheet in sheets)
         {
@@ -272,35 +272,38 @@ public static class RawExdTranslationLoader
             if (localizedRows is null || localizedRows.Count == 0)
                 continue;
 
-            var clientRows = ReadClientScriptSheet(sheet, readClientFile, clientLanguageSuffix);
+            var isQuestSheet = IsQuestSheet(sheet);
+            var clientRows = ReadClientScriptSheet(sheet, readClientFile, clientLanguageSuffix, isQuestSheet);
             if (clientRows.ByKey.Count == 0 && clientRows.ByRowId.Count == 0)
                 continue;
 
-            var isQuestSheet = IsQuestSheet(sheet);
             var localizedKeys = new HashSet<string>(localizedRows.Count, StringComparer.Ordinal);
-            foreach (var localizedCells in localizedRows.Values)
-            {
-                if (localizedCells.Length < 2 || localizedCells[0].Length == 0)
-                    continue;
-
-                var candidateKey = Encoding.UTF8.GetString(localizedCells[0]);
-                if (!string.IsNullOrWhiteSpace(candidateKey))
-                    localizedKeys.Add(candidateKey);
-            }
-
+            var candidates = new List<(uint RowId, string ScriptKey, byte[] TextBytes)>(localizedRows.Count);
             foreach (var (rowId, cells) in localizedRows)
             {
-                if (cells.Length < 2)
+                if (cells.Length < 2 || cells[0].Length == 0)
                     continue;
 
                 var scriptKey = Encoding.UTF8.GetString(cells[0]);
                 if (string.IsNullOrWhiteSpace(scriptKey))
                     continue;
 
+                // Keep every localized key (even skipped quest keys) so row-id fallback never
+                // hijacks shifted rows from another script entry.
+                localizedKeys.Add(scriptKey);
+
                 if (isQuestSheet && IsQuestSkippedKey(scriptKey))
                     continue;
 
-                var localizedText = SeStringTextConverter.ToStoreText(cells[1]);
+                if (cells[1].Length == 0)
+                    continue;
+
+                candidates.Add((rowId, scriptKey, cells[1]));
+            }
+
+            foreach (var (rowId, scriptKey, textBytes) in candidates)
+            {
+                var localizedText = SeStringTextConverter.ToStoreText(textBytes);
                 if (string.IsNullOrWhiteSpace(localizedText))
                     continue;
 
@@ -349,7 +352,8 @@ public static class RawExdTranslationLoader
     private static ClientScriptRows ReadClientScriptSheet(
         string sheet,
         Func<string, byte[]?> readClientFile,
-        string clientLanguageSuffix)
+        string clientLanguageSuffix,
+        bool isQuestSheet)
     {
         var byKey = new Dictionary<string, ClientScriptRow>(StringComparer.Ordinal);
         var byRowId = new Dictionary<uint, ClientScriptRow>();
@@ -396,12 +400,14 @@ public static class RawExdTranslationLoader
                 if (row.SubRowCount != 1 || row.Payload.Length < schema.FixedSize)
                     continue;
 
+                var hasKey = ExdRowReader.TryReadStringCell(row.Payload, schema.FixedSize, keyOffset, out var keySpan);
+                if (isQuestSheet && hasKey && keySpan.Length > 0 && IsQuestSkippedKeyUtf8(keySpan))
+                    continue;
+
                 if (!ExdRowReader.TryReadStringCell(row.Payload, schema.FixedSize, textOffset, out var textSpan))
                     continue;
 
-                var clientKey = ExdRowReader.TryReadStringCell(row.Payload, schema.FixedSize, keyOffset, out var keySpan)
-                    ? Encoding.UTF8.GetString(keySpan)
-                    : string.Empty;
+                var clientKey = hasKey ? Encoding.UTF8.GetString(keySpan) : string.Empty;
                 var clientRow = new ClientScriptRow(row.Key, clientKey, textSpan.ToArray());
                 byRowId[row.Key] = clientRow;
                 if (clientKey.Length > 0)
@@ -463,4 +469,11 @@ public static class RawExdTranslationLoader
 
         return false;
     }
+
+    private static bool IsQuestSkippedKeyUtf8(ReadOnlySpan<byte> keyUtf8)
+        => keyUtf8.IndexOf("_SEQ_"u8) >= 0
+           || keyUtf8.IndexOf("_TODO_"u8) >= 0
+           || keyUtf8.IndexOf("_DUMMYTODO_"u8) >= 0
+           || keyUtf8.IndexOf("_SAYTODO_"u8) >= 0
+           || keyUtf8.IndexOf("_QIB_TODO"u8) >= 0;
 }

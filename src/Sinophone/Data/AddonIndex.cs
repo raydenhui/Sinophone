@@ -134,8 +134,7 @@ internal sealed partial class AddonIndex
         var cursor = CreateCursor(key);
         while (cursor.TryNext(out var template))
         {
-            if (!ScriptTextTemplate.CanIdentify(template.Template)
-                || !ScriptTextTemplate.TryMatchParts(template.Parts, key, out var captures))
+            if (!ScriptTextTemplate.TryMatchParts(template.Parts, key, out var captures))
             {
                 continue;
             }
@@ -161,17 +160,17 @@ internal sealed partial class AddonIndex
     /// </summary>
     public bool HasPromptLike(string key, int prefixLength)
     {
-        if (key.Length < prefixLength)
+        if (prefixLength <= 0 || key.Length < prefixLength)
             return false;
 
         EnsureBuckets();
         if (!_prefixBuckets.TryGetValue(key[0], out var bucket))
             return false;
 
-        var prefix = key[..prefixLength];
+        var prefix = key.AsSpan(0, prefixLength);
         foreach (var template in bucket)
         {
-            if (template.Template.StartsWith(prefix, StringComparison.Ordinal))
+            if (template.Template.AsSpan().StartsWith(prefix, StringComparison.Ordinal))
                 return true;
         }
 
@@ -341,6 +340,9 @@ internal sealed partial class AddonIndex
 
     private void AddTemplate(string template, string chinese, int[]? indices, string? macro)
     {
+        if (!ScriptTextTemplate.CanIdentify(template))
+            return;
+
         if (_templateKeys.Add((template, chinese)))
         {
             _templates.Add(CreateTemplate(template, chinese, indices, macro));
@@ -506,6 +508,9 @@ internal sealed partial class AddonIndex
         for (var i = 0; i < count; i++)
         {
             var template = ReadTemplate(reader);
+            if (!ScriptTextTemplate.CanIdentify(template.Template))
+                continue;
+
             _templates.Add(template);
             _templateKeys.Add((template.Template, template.Chinese));
         }

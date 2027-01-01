@@ -27,9 +27,24 @@ public interface ISheetDescriptor
 /// Optional descriptor support for Addon rows whose raw SeString keeps the
 /// IntegerParameter / StringParameter macro indices.
 /// </summary>
-public interface IParameterizedTemplateDescriptor
+public interface IParameterizedTemplateDescriptor : ISheetDescriptor
 {
     bool TryBuildTemplate(uint rowId, out AddonParameterTemplate template);
+
+    bool TryExtractWithTemplate(
+        uint rowId,
+        out IReadOnlyList<IReadOnlyList<string>> texts,
+        out AddonParameterTemplate? template)
+    {
+        template = null;
+        if (!TryExtract(rowId, out texts))
+            return false;
+
+        if (TryBuildTemplate(rowId, out var built))
+            template = built;
+
+        return true;
+    }
 }
 
 public sealed record AddonParameterTemplate(string Template, int[] ParameterIndices);
@@ -96,6 +111,35 @@ public sealed class SheetDescriptor<T> : ISheetDescriptor, IParameterizedTemplat
             return false;
 
         texts = extracted;
+        return true;
+    }
+
+    public bool TryExtractWithTemplate(
+        uint rowId,
+        out IReadOnlyList<IReadOnlyList<string>> texts,
+        out AddonParameterTemplate? template)
+    {
+        texts = Array.Empty<IReadOnlyList<string>>();
+        template = null;
+
+        if (_sheet is null)
+            return false;
+
+        var row = _sheet.GetRowOrDefault(rowId);
+        if (row is null)
+            return false;
+
+        var extracted = _extract(row.Value);
+        if (extracted.Count == 0)
+            return false;
+
+        texts = extracted;
+        if (_templateSource is not null
+            && AddonParameterTemplateFactory.TryBuild(_templateSource(row.Value).AsSpan(), out var built))
+        {
+            template = built;
+        }
+
         return true;
     }
 }

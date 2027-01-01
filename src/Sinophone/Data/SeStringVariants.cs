@@ -29,7 +29,13 @@ public static class SeStringVariants
 
     private static List<string> ExtractBranches(ReadOnlySeStringSpan span)
     {
-        var variants = new List<string> { string.Empty };
+        if (span.Data.IsEmpty)
+            return [string.Empty];
+
+        if (span.Data.IndexOfAny((byte)0x00, (byte)0x02) < 0)
+            return [Encoding.UTF8.GetString(span.Data)];
+
+        var variants = new List<StringBuilder> { new(span.Data.Length) };
 
         foreach (var payload in span)
         {
@@ -100,7 +106,11 @@ public static class SeStringVariants
             AppendText(variants, MacroText(payload));
         }
 
-        return variants;
+        var strings = new List<string>(variants.Count);
+        for (var i = 0; i < variants.Count; i++)
+            strings.Add(variants[i].ToString());
+
+        return strings;
     }
 
     private static List<string>? ExtractIfBranches(ReadOnlySePayloadSpan payload)
@@ -124,9 +134,15 @@ public static class SeStringVariants
         return null;
     }
 
-    private static List<string> Combine(List<string> prefixes, List<string> branches)
+    private static List<StringBuilder> Combine(List<StringBuilder> prefixes, List<string> branches)
     {
-        var result = new List<string>(Math.Min(prefixes.Count * branches.Count, MaxVariants));
+        if (branches.Count == 1)
+        {
+            AppendText(prefixes, branches[0]);
+            return prefixes;
+        }
+
+        var result = new List<StringBuilder>(Math.Min(prefixes.Count * branches.Count, MaxVariants));
 
         foreach (var prefix in prefixes)
         {
@@ -135,20 +151,20 @@ public static class SeStringVariants
                 if (result.Count >= MaxVariants)
                     return result;
 
-                result.Add(prefix + branch);
+                result.Add(new StringBuilder(prefix.Length + branch.Length).Append(prefix).Append(branch));
             }
         }
 
         return result;
     }
 
-    private static void AppendText(List<string> variants, string text)
+    private static void AppendText(List<StringBuilder> variants, string text)
     {
         if (text.Length == 0)
             return;
 
         for (var i = 0; i < variants.Count; i++)
-            variants[i] += text;
+            variants[i].Append(text);
     }
 
     private static string MacroText(ReadOnlySePayloadSpan payload)

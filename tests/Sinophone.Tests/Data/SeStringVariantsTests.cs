@@ -201,4 +201,28 @@ public class SeStringVariantsTests
             NativeTestData.MacroBytes("Hire <string(lstr1)>?"));
         Assert.Equal(new[] { "Hire ?" }, SeStringVariants.Extract(localString));
     }
+
+    [Fact]
+    public void Extract_PlainFastPathAndMixedBuilderPathMatchExpectedOutput()
+    {
+        Assert.Equal([string.Empty], SeStringVariants.Extract(new ReadOnlySeString(Array.Empty<byte>())));
+        Assert.Equal(["Plain ASCII."], SeStringVariants.Extract(new ReadOnlySeString(Encoding.UTF8.GetBytes("Plain ASCII."))));
+        Assert.Equal(["純文字範例。"], SeStringVariants.Extract(new ReadOnlySeString(Encoding.UTF8.GetBytes("純文字範例。"))));
+
+        var builder = new Lumina.Text.SeStringBuilder();
+        builder.Append("Hello ");
+        builder.BeginMacro(MacroCode.Ruby);
+        builder.AppendStringExpression("光");
+        builder.AppendStringExpression("ひかり");
+        builder.EndMacro();
+        builder.Append(" ");
+        builder.BeginMacro(MacroCode.If);
+        builder.AppendIntExpression(1);
+        builder.AppendStringExpression("friend");
+        builder.AppendStringExpression("foe");
+        builder.EndMacro();
+        builder.Append("!");
+
+        Assert.Equal(["Hello 光 friend!", "Hello 光 foe!"], SeStringVariants.Extract(builder.ToReadOnlySeString()));
+    }
 }

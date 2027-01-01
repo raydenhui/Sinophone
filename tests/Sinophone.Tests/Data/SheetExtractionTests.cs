@@ -211,4 +211,114 @@ public class SheetExtractionTests
             return false;
         }
     }
+
+    [Fact]
+    public void Extract_YieldsAfterCollectRowsWhenBudgetIsZero()
+    {
+        var primary = new TranslationArtifact
+        {
+            Language = "TC",
+            Sheets =
+            {
+                ["DefaultTalk"] = new()
+                {
+                    ["1"] = new() { ["Text"] = ["一"] },
+                    ["2"] = new() { ["Text"] = ["二"] },
+                },
+            },
+        };
+
+        var extractedIds = new List<uint>();
+        var descriptor = new CountingParameterizedDescriptor(
+            "DefaultTalk",
+            "Text",
+            new Dictionary<uint, string[]> { [1] = ["One"], [2] = ["Two"] },
+            templates: null,
+            extractedIds);
+
+        var extraction = new SheetExtraction(
+            new ParsedArtifacts(ChineseVariant.Traditional, primary, fallback: null),
+            [descriptor]);
+
+        // First slice plans the sheet's row ids and yields before extracting any row.
+        extraction.Extract(TimeSpan.Zero);
+        Assert.Empty(extractedIds);
+        Assert.False(extraction.IsComplete);
+
+        extraction.Extract(TimeSpan.Zero);
+        Assert.Equal([1u], extractedIds);
+        Assert.False(extraction.IsComplete);
+
+        extraction.Extract(TimeSpan.Zero);
+        Assert.Equal([1u, 2u], extractedIds);
+        Assert.True(extraction.IsComplete);
+    }
+
+    [Fact]
+    public void Extract_UsesCombinedTryExtractWithTemplateWithoutSeparateTryBuildTemplate()
+    {
+        var primary = new TranslationArtifact
+        {
+            Language = "TC",
+            Sheets =
+            {
+                ["Addon"] = new()
+                {
+                    ["10"] = new() { ["Text"] = ["支付IntegerParameter(1)金幣？"] },
+                },
+            },
+        };
+        var expected = new AddonParameterTemplate($"Pay {ScriptTextTemplate.Wildcard} gil?", [1]);
+        var descriptor = new TrackingCombinedDescriptor("Addon", "Text", expected);
+
+        var extraction = new SheetExtraction(
+            new ParsedArtifacts(ChineseVariant.Traditional, primary, fallback: null),
+            [descriptor]);
+
+        extraction.Extract(TimeSpan.MaxValue);
+
+        Assert.Equal(1, descriptor.CombinedCalls);
+        Assert.Equal(0, descriptor.SeparateExtractCalls);
+        Assert.Equal(0, descriptor.SeparateTemplateCalls);
+        Assert.True(extraction.TryGet("Addon", "Text", 10, out var row));
+        Assert.Equal(expected, row.ParameterTemplate);
+    }
+
+    private sealed class TrackingCombinedDescriptor(
+        string name,
+        string fieldName,
+        AddonParameterTemplate template) : IParameterizedTemplateDescriptor
+    {
+        public string Name => name;
+        public string FieldName => fieldName;
+        public bool IsNameSheet => false;
+        public int CombinedCalls { get; private set; }
+        public int SeparateExtractCalls { get; private set; }
+        public int SeparateTemplateCalls { get; private set; }
+
+        public bool TryExtract(uint rowId, out IReadOnlyList<IReadOnlyList<string>> texts)
+        {
+            SeparateExtractCalls++;
+            texts = [["Pay 0 gil?"]];
+            return true;
+        }
+
+        public bool TryBuildTemplate(uint rowId, out AddonParameterTemplate built)
+        {
+            SeparateTemplateCalls++;
+            built = template;
+            return true;
+        }
+
+        public bool TryExtractWithTemplate(
+            uint rowId,
+            out IReadOnlyList<IReadOnlyList<string>> texts,
+            out AddonParameterTemplate? built)
+        {
+            CombinedCalls++;
+            texts = [["Pay 0 gil?"]];
+            built = template;
+            return true;
+        }
+    }
 }

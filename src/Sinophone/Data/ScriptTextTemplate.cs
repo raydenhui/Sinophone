@@ -308,14 +308,17 @@ public static partial class ScriptTextTemplate
             return true;
         }
 
-        var result = new string[parts.Length - 1];
+        var captureCount = parts.Length - 1;
+        Span<int> starts = captureCount <= 16 ? stackalloc int[captureCount] : new int[captureCount];
+        Span<int> lengths = captureCount <= 16 ? stackalloc int[captureCount] : new int[captureCount];
 
         for (var i = 1; i < parts.Length - 1; i++)
         {
             var part = parts[i];
             if (part.Length == 0)
             {
-                result[i - 1] = string.Empty;
+                starts[i - 1] = 0;
+                lengths[i - 1] = 0;
                 continue;
             }
 
@@ -326,11 +329,21 @@ public static partial class ScriptTextTemplate
             if (found < 0)
                 return false;
 
-            result[i - 1] = textKey[position..found];
+            starts[i - 1] = position;
+            lengths[i - 1] = found - position;
             position = found + part.Length;
         }
 
-        result[^1] = textKey[position..end];
+        if (end < position)
+            return false;
+
+        starts[captureCount - 1] = position;
+        lengths[captureCount - 1] = end - position;
+
+        var result = new string[captureCount];
+        for (var i = 0; i < captureCount; i++)
+            result[i] = lengths[i] == 0 ? string.Empty : textKey.Substring(starts[i], lengths[i]);
+
         captures = result;
         return true;
     }

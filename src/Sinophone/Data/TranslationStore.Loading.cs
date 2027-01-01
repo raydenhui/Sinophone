@@ -44,17 +44,18 @@ public sealed partial class TranslationStore
         Func<ChineseVariant, Stream?> openResource,
         Func<ChineseVariant, Stream?>? fallbackResource = null)
     {
+        var dataLog = new PluginLog(log, configuration, LogCategory.Data);
         var stopwatch = Stopwatch.StartNew();
         var parsed = ParseArtifacts(
             configuration.Variant,
             configuration.UseFallbackVariant,
             openResource,
-            log,
+            dataLog,
             fallbackResource);
 
         if (parsed is not null)
         {
-            new PluginLog(log, configuration, LogCategory.Data).Debug(
+            dataLog.Debug(
                 "Parsed {Variant} artifacts in {Elapsed} ms.",
                 configuration.Variant, stopwatch.ElapsedMilliseconds);
         }
@@ -106,7 +107,10 @@ public sealed partial class TranslationStore
         Func<string?>? playerName = null,
         Configuration? configuration = null)
     {
-        var parsed = ParseArtifacts(variant, useFallback, openResource, log, fallbackResource);
+        var dataLog = configuration is null
+            ? new PluginLog(log)
+            : new PluginLog(log, configuration, LogCategory.Data);
+        var parsed = ParseArtifacts(variant, useFallback, openResource, dataLog, fallbackResource);
         if (parsed is null)
             return null;
 
@@ -248,7 +252,7 @@ public sealed partial class TranslationStore
         ChineseVariant variant,
         bool useFallback,
         Func<ChineseVariant, Stream?> openResource,
-        IPluginLog log,
+        PluginLog log,
         Func<ChineseVariant, Stream?>? fallbackResource)
     {
         var primary = LoadArtifact(variant, openResource, fallbackResource, log);
@@ -274,7 +278,7 @@ public sealed partial class TranslationStore
         ChineseVariant variant,
         Func<ChineseVariant, Stream?> openResource,
         Func<ChineseVariant, Stream?>? fallbackResource,
-        IPluginLog log)
+        PluginLog log)
     {
         var artifact = TryLoadArtifact(variant, openResource, log);
 
@@ -288,7 +292,7 @@ public sealed partial class TranslationStore
     private static TranslationArtifact? TryLoadArtifact(
         ChineseVariant variant,
         Func<ChineseVariant, Stream?> openResource,
-        IPluginLog log)
+        PluginLog log)
     {
         try
         {

@@ -2370,6 +2370,38 @@ public class TranslationStoreTests
         Assert.Equal("女稱呼", femaleGlobalAlias);
     }
 
+    [Fact]
+    public void TrySelectRowSlot_LogsNoPlayerNameOnlyWhenPlayerNameIsEmpty()
+    {
+        var rowDescriptor = new FakeSheetDescriptor(
+            SheetName,
+            FieldName,
+            isNameSheet: false,
+            new Dictionary<uint, string[]> { [7] = ["Hello there.", "Goodbye."] });
+        var artifact = new TranslationArtifact
+        {
+            Language = "TC",
+            Sheets =
+            {
+                [SheetName] = new()
+                {
+                    ["7"] = new() { [FieldName] = ["你好。", "再見。"] },
+                },
+            },
+        };
+        var context = new DialogueContext(new DialogueRowId(SheetName, 7, FieldName));
+
+        var withNameLog = new FakePluginLog();
+        var storeWithName = BuildStore([rowDescriptor], artifact, playerName: () => "Alice Rivers", log: withNameLog);
+        Assert.True(storeWithName.TryGetDialogue("Hello there.", in context, out _));
+        Assert.DoesNotContain(withNameLog.Entries, e => e.Message.Contains("no player name", StringComparison.Ordinal));
+
+        var withoutNameLog = new FakePluginLog();
+        var storeWithoutName = BuildStore([rowDescriptor], artifact, playerName: () => "   ", log: withoutNameLog);
+        Assert.True(storeWithoutName.TryGetDialogue("Hello there.", in context, out _));
+        Assert.Contains(withoutNameLog.Entries, e => e.Message.Contains("no player name", StringComparison.Ordinal));
+    }
+
     private static FailureRecorder NewRecorder(out string root)
     {
         root = Path.Combine(Path.GetTempPath(), "sinophone-trace-" + Guid.NewGuid().ToString("N"));

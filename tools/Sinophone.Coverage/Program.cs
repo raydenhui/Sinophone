@@ -144,7 +144,7 @@ try
             options.Language,
             isCn ? "CN" : "TC",
             gameVersion,
-            log);
+            new PluginLog(log));
 
         var descriptors = new List<ISheetDescriptor>();
         foreach (var (sheet, field, enColumn, isName) in Sources.Descriptors())

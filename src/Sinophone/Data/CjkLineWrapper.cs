@@ -14,7 +14,7 @@ namespace Sinophone.Data;
 internal static class CjkLineWrapper
 {
     /// <summary>Marks that must not start a line.</summary>
-    private const string NoLineStart = "。，、．；：？！）］｝」』】〉》”’…";
+    private const string NoLineStart = "。，、．；：？！）］｝」』】〉》”’…—～・.,!?;:)]}";
 
     /// <summary>Marks that must not end a line.</summary>
     private const string NoLineEnd = "（［｛「『【〈《“‘";
@@ -53,14 +53,20 @@ internal static class CjkLineWrapper
     {
         var lines = new List<string>(4);
         var start = 0;
+        var paragraphWidth = -1;
+        var lastLineWidth = 0;
 
         while (start < paragraph.Length)
         {
             var remaining = paragraph[start..];
+            var remainingWidth = measureWidth(remaining);
+            if (start == 0)
+                paragraphWidth = remainingWidth;
 
-            if (measureWidth(remaining) <= maxWidth)
+            if (remainingWidth <= maxWidth)
             {
                 lines.Add(remaining);
+                lastLineWidth = remainingWidth;
                 break;
             }
 
@@ -71,7 +77,8 @@ internal static class CjkLineWrapper
             start += fit;
         }
 
-        BalanceLastLines(lines, maxWidth, measureWidth);
+        var knownCombinedWidth = lines.Count == 2 ? paragraphWidth : -1;
+        BalanceLastLines(lines, maxWidth, lastLineWidth, knownCombinedWidth, measureWidth);
 
         for (var index = 0; index < lines.Count; index++)
         {
@@ -82,28 +89,54 @@ internal static class CjkLineWrapper
         }
     }
 
+    private static int NextCharBoundary(string text, int index)
+        => index + 1 < text.Length && char.IsSurrogatePair(text, index) ? index + 2 : index + 1;
+
+    private static int PrevCharBoundary(string text, int index)
+        => index >= 2 && char.IsSurrogatePair(text, index - 2) ? index - 2 : index - 1;
+
+    private static bool IsValidBalanceCut(string text, int cut)
+        => cut > 0
+           && cut < text.Length
+           && !char.IsLowSurrogate(text[cut])
+           && !NoLineStart.Contains(text[cut])
+           && !NoLineEnd.Contains(text[cut - 1]);
+
     /// <summary>
     /// Longest prefix of <paramref name="text"/> that fits. Binary search keeps the number of
     /// game measurements small: a line of 50 characters costs about six.
     /// </summary>
     private static int LongestFittingPrefix(string text, int maxWidth, Func<string, int> measureWidth)
     {
-        var low = 1;
-        var high = text.Length - 1;
-        var fit = 1;
+        var minFit = NextCharBoundary(text, 0);
+        if (minFit >= text.Length)
+            return text.Length;
+
+        var low = minFit;
+        var high = PrevCharBoundary(text, text.Length);
+        var fit = minFit;
 
         while (low <= high)
         {
             var middle = (low + high) / 2;
+            if (char.IsLowSurrogate(text[middle]))
+            {
+                if (middle - 1 >= low)
+                    middle--;
+                else if (middle + 1 <= high)
+                    middle++;
+                else
+                    break;
+            }
 
             if (measureWidth(text[..middle]) <= maxWidth)
             {
                 fit = middle;
-                low = middle + 1;
+                low = NextCharBoundary(text, middle);
             }
             else
             {
-                high = middle - 1;
+                high = PrevCharBoundary(text, middle);
             }
         }
 
@@ -117,16 +150,18 @@ internal static class CjkLineWrapper
     /// </summary>
     private static int KeepMarksWithTheirCharacter(string text, int fit)
     {
-        // Pull the break backward so no line starts with a closing mark and no line ends with an
-        // opening mark (keeping opening marks on the next line without exceeding maxWidth).
-        while (fit > 1
-               && ((fit < text.Length && NoLineStart.Contains(text[fit]))
+        var minFit = NextCharBoundary(text, 0);
+        // Pull the break backward so no line starts with a closing mark, splits a surrogate pair,
+        // or ends with an opening mark (keeping opening marks on the next line without exceeding maxWidth).
+        while (fit > minFit
+               && (char.IsLowSurrogate(text[fit])
+                   || (fit < text.Length && NoLineStart.Contains(text[fit]))
                    || NoLineEnd.Contains(text[fit - 1])))
         {
-            fit--;
+            fit = PrevCharBoundary(text, fit);
         }
 
-        return Math.Clamp(fit, 1, text.Length);
+        return Math.Clamp(fit, minFit, text.Length);
     }
 
     /// <summary>
@@ -134,38 +169,116 @@ internal static class CjkLineWrapper
     /// keeps one character and its mark looks like a mistake, so the two lines are split near
     /// their middle instead, as long as both still fit.
     /// </summary>
-    private static void BalanceLastLines(List<string> lines, int maxWidth, Func<string, int> measureWidth)
+    private static void BalanceLastLines(
+        List<string> lines,
+        int maxWidth,
+        int lastLineWidth,
+        int knownCombinedWidth,
+        Func<string, int> measureWidth)
     {
         if (lines.Count < 2)
             return;
 
         // A last line at a quarter of the width or more reads as intentional.
-        if (measureWidth(lines[^1]) * 4 >= maxWidth)
+        if (lastLineWidth * 4 >= maxWidth)
             return;
 
         var combined = lines[^2] + lines[^1];
+        var minCut = NextCharBoundary(combined, 0);
+        var maxCut = PrevCharBoundary(combined, combined.Length);
+        if (minCut > maxCut)
+            return;
+
+        var totalWidth = knownCombinedWidth >= 0 ? knownCombinedWidth : measureWidth(combined);
+        var low = minCut;
+        var high = maxCut;
+        var crossover = maxCut + 1;
+        var crossoverFirst = -1;
+        var cachedCut = -1;
+        var cachedFirst = -1;
+
+        while (low <= high)
+        {
+            var middle = (low + high) / 2;
+            if (char.IsLowSurrogate(combined[middle]))
+            {
+                if (middle - 1 >= low)
+                    middle--;
+                else if (middle + 1 <= high)
+                    middle++;
+                else
+                    break;
+            }
+
+            var first = measureWidth(combined[..middle]);
+            if (first * 2 >= totalWidth)
+            {
+                crossover = middle;
+                crossoverFirst = first;
+                high = PrevCharBoundary(combined, middle);
+            }
+            else
+            {
+                cachedCut = middle;
+                cachedFirst = first;
+                low = NextCharBoundary(combined, middle);
+            }
+        }
+
+        var rightCut = -1;
+        for (var cut = crossover; cut <= maxCut; cut = NextCharBoundary(combined, cut))
+        {
+            if (IsValidBalanceCut(combined, cut))
+            {
+                rightCut = cut;
+                break;
+            }
+        }
+
+        var leftStart = crossover <= maxCut ? PrevCharBoundary(combined, crossover) : maxCut;
+        var leftCut = -1;
+        for (var cut = leftStart; cut >= minCut; cut = PrevCharBoundary(combined, cut))
+        {
+            if (IsValidBalanceCut(combined, cut))
+            {
+                leftCut = cut;
+                break;
+            }
+        }
+
         var best = 0;
         var bestDifference = int.MaxValue;
 
-        for (var cut = 1; cut < combined.Length; cut++)
+        if (rightCut > 0)
         {
-            if (NoLineStart.Contains(combined[cut]) || NoLineEnd.Contains(combined[cut - 1]))
-                continue;
+            var first = rightCut == crossover ? crossoverFirst : measureWidth(combined[..rightCut]);
+            if (first <= maxWidth)
+            {
+                var second = measureWidth(combined[rightCut..]);
+                if (second <= maxWidth)
+                {
+                    best = rightCut;
+                    bestDifference = Math.Abs(first - second);
+                }
+            }
+        }
 
-            var first = measureWidth(combined[..cut]);
-            if (first > maxWidth)
-                break;
-
-            var second = measureWidth(combined[cut..]);
-            if (second > maxWidth)
-                continue;
-
-            var difference = Math.Abs(first - second);
-            if (difference >= bestDifference)
-                continue;
-
-            best = cut;
-            bestDifference = difference;
+        if (bestDifference != 0 && leftCut > 0)
+        {
+            var first = leftCut == cachedCut ? cachedFirst : measureWidth(combined[..leftCut]);
+            if (first <= maxWidth)
+            {
+                var second = measureWidth(combined[leftCut..]);
+                if (second <= maxWidth)
+                {
+                    var difference = Math.Abs(first - second);
+                    if (difference <= bestDifference)
+                    {
+                        best = leftCut;
+                        bestDifference = difference;
+                    }
+                }
+            }
         }
 
         if (best == 0)

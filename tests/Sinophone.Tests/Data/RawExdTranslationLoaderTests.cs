@@ -112,6 +112,60 @@ public class RawExdTranslationLoaderTests
     }
 
     [Fact]
+    public void BuildArtifact_SkippedQuestKeyStillBlocksRowIdHijackAndRespectsDataLogCategory()
+    {
+        var exh = NativeTestData.BuildExh(8, [0, 4], [(1, 8)], 1);
+        var exd = NativeTestData.BuildExd(
+        [
+            (1u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_Q_002_SEQ_10", "Skipped objective"), 0),
+        ]);
+        var questRows = new Dictionary<uint, byte[][]>
+        {
+            // Localized sheet has a skipped _SEQ_ key and a shifted NPC key at rowId 1.
+            [1] = [Utf8("TEXT_Q_002_NPC_99"), Utf8("不該錯配的台詞")],
+            [2] = [Utf8("TEXT_Q_002_SEQ_10"), Utf8("任務步驟")],
+            [3] = [Utf8("TEXT_Q_002_TODO_20"), Utf8("任務目標")],
+        };
+
+        var disabledSink = new FakePluginLog();
+        var artifact = RawExdTranslationLoader.BuildArtifact(
+            ["quest/000/Example_00002"],
+            sheet => sheet == "quest/000/Example_00002" ? questRows : null,
+            path => path switch
+            {
+                "exd/quest/000/Example_00002.exh" => exh,
+                "exd/quest/000/Example_00002_1_en.exd" => exd,
+                _ => null,
+            },
+            "en",
+            "TC",
+            "2026.11.05",
+            new PluginLog(disabledSink, new Configuration { LogData = false }, LogCategory.Data));
+
+        Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_002_NPC_99"));
+        Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_002_SEQ_10"));
+        Assert.False(artifact.Scripts.ContainsKey("TEXT_Q_002_TODO_20"));
+        Assert.Empty(disabledSink.Entries);
+
+        var enabledSink = new FakePluginLog();
+        RawExdTranslationLoader.BuildArtifact(
+            ["quest/000/Example_00002"],
+            sheet => sheet == "quest/000/Example_00002" ? questRows : null,
+            path => path switch
+            {
+                "exd/quest/000/Example_00002.exh" => exh,
+                "exd/quest/000/Example_00002_1_en.exd" => exd,
+                _ => null,
+            },
+            "en",
+            "TC",
+            "2026.11.05",
+            new PluginLog(enabledSink, new Configuration { LogData = true }, LogCategory.Data));
+
+        Assert.Contains(enabledSink.Entries, e => e.Message.Contains("raw EXDs", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void BuildArtifact_StoresLiveClientRowIdAndDoesNotMisPairShiftedRowIdFallback()
     {
         var exh = NativeTestData.BuildExh(8, [0, 4], [(5, 2)], 1);

@@ -224,4 +224,26 @@ public class ScriptTextTemplateTests
 
         Assert.Equal("Hello 漢字!", template);
     }
+
+    [Fact]
+    public void TryMatchParts_HandlesMultiWildcardMissesAndMoreThanSixteenWildcards()
+    {
+        var threeParts = $"Start {ScriptTextTemplate.Wildcard} mid {ScriptTextTemplate.Wildcard} end {ScriptTextTemplate.Wildcard}.".Split(ScriptTextTemplate.Wildcard);
+        Assert.False(ScriptTextTemplate.TryMatchParts(threeParts, "Start A wrong B end C.", out var missCaptures));
+        Assert.Empty(missCaptures);
+        Assert.False(ScriptTextTemplate.TryMatchParts(threeParts, "Start A mid B end C!", out _));
+        Assert.True(ScriptTextTemplate.TryMatchParts(threeParts, "Start alpha mid beta end gamma.", out var hitCaptures));
+        Assert.Equal(["alpha", "beta", "gamma"], hitCaptures);
+
+        // 18 wildcards exercises the heap fallback path (> 16 stackalloc threshold).
+        const int wildcards = 18;
+        var template = string.Join(ScriptTextTemplate.WildcardString, Enumerable.Range(0, wildcards + 1).Select(i => $"T{i}:"));
+        var expected = Enumerable.Range(0, wildcards).Select(i => $"v{i}").ToArray();
+        var live = string.Concat(Enumerable.Range(0, wildcards).Select(i => $"T{i}:{expected[i]}")) + $"T{wildcards}:";
+        var parts = template.Split(ScriptTextTemplate.Wildcard);
+
+        Assert.True(ScriptTextTemplate.TryMatchParts(parts, live, out var manyCaptures));
+        Assert.Equal(expected, manyCaptures);
+        Assert.False(ScriptTextTemplate.TryMatchParts(parts, live.Replace("T10:", "X10:"), out _));
+    }
 }

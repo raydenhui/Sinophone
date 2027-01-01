@@ -279,8 +279,10 @@ public sealed partial class TranslationStore
     /// family name never corrupts unrelated words when only the full name appeared in the line.
     /// </summary>
     private IReadOnlyList<string> PlayerNamePlaceholderKeys(string key)
+        => PlayerNamePlaceholderKeys(key, _playerName?.Invoke()?.Trim());
+
+    private IReadOnlyList<string> PlayerNamePlaceholderKeys(string key, string? fullName)
     {
-        var fullName = _playerName?.Invoke()?.Trim();
         if (string.IsNullOrEmpty(fullName)
             || !MacroNormalizer.TrySplitPlayerName(fullName, out var firstName, out var lastName))
         {
@@ -872,13 +874,14 @@ public sealed partial class TranslationStore
         // The sheet writes "Player" where the game inserts the character's name, so the live line
         // never equals the sheet's wording. Put the placeholder back before comparing, or every row
         // that names the player looks like a slot that does not match.
-        var nameKeys = PlayerNamePlaceholderKeys(key);
-        if (nameKeys.Count == 0)
+        var playerName = _playerName?.Invoke()?.Trim();
+        var nameKeys = PlayerNamePlaceholderKeys(key, playerName);
+        if (string.IsNullOrEmpty(playerName))
         {
             _log.Debug(
-                "Row {Sheet} {RowId}: the slot compare had no player name to put back ({Name}), " +
+                "Row {Sheet} {RowId}: the slot compare had no player name to put back (<empty>), " +
                 "so the sheet's Player placeholder could not match.",
-                row.Sheet, row.RowId, DescribePlayerName());
+                row.Sheet, row.RowId);
         }
 
         compared = true;

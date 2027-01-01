@@ -138,6 +138,9 @@ public class AddonIndexTests
         Assert.True(index.HasPromptLike("Commence battle for something else", 8));
         Assert.False(index.HasPromptLike("Commen", 8));
         Assert.False(index.HasPromptLike("Return to the estate", 8));
+        Assert.False(index.HasPromptLike(string.Empty, 0));
+        Assert.False(index.HasPromptLike("Commence battle", 0));
+        Assert.False(index.HasPromptLike("Commence battle", -1));
     }
 
     [Fact]
