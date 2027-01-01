@@ -3,7 +3,6 @@ using Lumina.Excel;
 using Lumina.Text.Payloads;
 using Lumina.Text.ReadOnly;
 using Sinophone.Data;
-using Sinophone.Handlers;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -181,15 +180,150 @@ internal static class RawLookupHelpers
         }
     }
 
+    private static readonly byte[] NewLineMacroBytes = [0x02, (byte)MacroCode.NewLine, 0x01, 0x03];
+
     public static string DecodeCleanText(ReadOnlySpan<byte> convertedBytes)
     {
         if (convertedBytes.IsEmpty)
             return string.Empty;
 
-        var plain = SeStringNodeText.DecodeSeStringPlainText(convertedBytes);
+        var plain = DecodeSeStringPlainText(convertedBytes);
         return plain.Replace("\r\n", "\n", StringComparison.Ordinal)
                     .Replace('\r', '\n')
                     .Trim();
+    }
+
+    public static string DecodeSeStringPlainText(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.IsEmpty)
+            return string.Empty;
+
+        if (!bytes.Contains((byte)0x02) || !NativeSeString.TryValidate(bytes, out _))
+        {
+            var plain = Encoding.UTF8.GetString(bytes);
+            return plain.Contains('\u00A0') ? plain.Replace('\u00A0', ' ') : plain;
+        }
+
+        var builder = new StringBuilder(bytes.Length);
+        AppendPlainText(builder, new ReadOnlySeStringSpan(bytes));
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// Encodes a plain string containing <c>\r\n</c>, <c>\r</c>, or <c>\n</c> as a null-terminated
+    /// byte buffer where every line break is binary SeString <c>NewLine</c> (<c>02 10 01 03</c>).
+    /// </summary>
+    public static byte[] EncodeSeStringWithNewLines(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return [0];
+
+        var byteCount = MeasureTranslatedSeStringBytes(text);
+        var output = new byte[byteCount + 1];
+        WriteTranslatedSeStringBytes(text, output);
+        return output;
+    }
+
+    /// <summary>
+    /// Measures the UTF-8 byte length of <paramref name="text"/> with every <c>\r\n</c>,
+    /// <c>\r</c>, or <c>\n</c> counted as a 4-byte binary SeString <c>NewLine</c> macro.
+    /// </summary>
+    public static int MeasureTranslatedSeStringBytes(string text)
+    {
+        if (text.IndexOfAny(['\r', '\n']) < 0)
+            return Encoding.UTF8.GetByteCount(text);
+
+        var bytes = 0;
+        var pos = 0;
+        while (pos < text.Length)
+        {
+            var nlRel = text.AsSpan(pos).IndexOfAny('\r', '\n');
+            var segEnd = nlRel < 0 ? text.Length : pos + nlRel;
+            if (segEnd > pos)
+                bytes += Encoding.UTF8.GetByteCount(text.AsSpan(pos, segEnd - pos));
+
+            if (segEnd >= text.Length)
+                break;
+
+            bytes += NewLineMacroBytes.Length;
+            pos = text[segEnd] == '\r' && segEnd + 1 < text.Length && text[segEnd + 1] == '\n'
+                ? segEnd + 2
+                : segEnd + 1;
+        }
+
+        return bytes;
+    }
+
+    /// <summary>
+    /// Writes <paramref name="text"/> into <paramref name="destination"/>, encoding every
+    /// <c>\r\n</c>, <c>\r</c>, or <c>\n</c> as binary SeString <c>NewLine</c> (<c>02 10 01 03</c>).
+    /// </summary>
+    public static int WriteTranslatedSeStringBytes(string text, Span<byte> destination)
+    {
+        if (text.IndexOfAny(['\r', '\n']) < 0)
+            return Encoding.UTF8.GetBytes(text, destination);
+
+        var cursor = 0;
+        var pos = 0;
+        while (pos < text.Length)
+        {
+            var nlRel = text.AsSpan(pos).IndexOfAny('\r', '\n');
+            var segEnd = nlRel < 0 ? text.Length : pos + nlRel;
+            if (segEnd > pos)
+                cursor += Encoding.UTF8.GetBytes(text.AsSpan(pos, segEnd - pos), destination[cursor..]);
+
+            if (segEnd >= text.Length)
+                break;
+
+            NewLineMacroBytes.CopyTo(destination[cursor..]);
+            cursor += NewLineMacroBytes.Length;
+            pos = text[segEnd] == '\r' && segEnd + 1 < text.Length && text[segEnd + 1] == '\n'
+                ? segEnd + 2
+                : segEnd + 1;
+        }
+
+        return cursor;
+    }
+
+    private static void AppendPlainText(StringBuilder builder, ReadOnlySeStringSpan span)
+    {
+        foreach (var payload in span)
+        {
+            if (payload.Type == ReadOnlySePayloadType.Text)
+            {
+                if (payload.Body.IsEmpty)
+                    continue;
+
+                var chunk = Encoding.UTF8.GetString(payload.Body);
+                builder.Append(chunk.Contains('\u00A0') ? chunk.Replace('\u00A0', ' ') : chunk);
+                continue;
+            }
+
+            if (payload.Type != ReadOnlySePayloadType.Macro)
+                continue;
+
+            switch (payload.MacroCode)
+            {
+                case MacroCode.NewLine:
+                    builder.Append('\n');
+                    break;
+                case MacroCode.Hyphen:
+                    builder.Append('-');
+                    break;
+                case MacroCode.NonBreakingSpace:
+                    builder.Append(' ');
+                    break;
+                case MacroCode.SoftHyphen:
+                    break;
+                case MacroCode.Ruby:
+                    if (payload.TryGetExpression(out var baseText, out _)
+                        && baseText.TryGetString(out var nested))
+                    {
+                        AppendPlainText(builder, nested);
+                    }
+                    break;
+            }
+        }
     }
 
     public static string DecodeDisplayText(ReadOnlySpan<byte> seStringBytes)

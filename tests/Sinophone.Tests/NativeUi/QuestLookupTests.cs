@@ -1607,4 +1607,34 @@ public class QuestLookupTests
         QuestLookup.Empty.Dispose();
         QuestLookup.Empty.Dispose();
     }
+
+    [Theory]
+    [InlineData("前往森之都與會長對話。", true)]
+    [InlineData("準備好了！", false)]
+    [InlineData("沒有標點符號但長度超過十二個字元的敘述", true)]
+    [InlineData("簡短標題", false)]
+    [InlineData("「前往森之都與會長對話。」", true)]
+    [InlineData("\"Speak with him.\"", true)]
+    [InlineData("Complete", false)]
+    public void IsEligibleForDialogueFallback_HandlesCjkKanaAndTrailingDelimiters(string text, bool expected)
+    {
+        Assert.Equal(expected, QuestLookup.IsEligibleForDialogueFallback(text));
+    }
+
+    [Fact]
+    public void QuestScriptTable_CachesExpandedPlayerSnapshotAndRefreshesWhenPlayerChanges()
+    {
+        var table = new QuestScriptTable(
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            [("Speak with ObjectParameter(1).", "與ObjectParameter(1)對話。")]);
+
+        Assert.True(table.TryResolve("Speak with Alpha.", "Alpha", out var cnAlpha1));
+        Assert.Equal("與Alpha對話。", cnAlpha1);
+        Assert.True(table.TryResolve("Speak with Alpha.", "Alpha", out var cnAlpha2));
+        Assert.Same(cnAlpha1, cnAlpha2);
+
+        Assert.False(table.TryResolve("Speak with Alpha.", "Beta", out _));
+        Assert.True(table.TryResolve("Speak with Beta.", "Beta", out var cnBeta));
+        Assert.Equal("與Beta對話。", cnBeta);
+    }
 }

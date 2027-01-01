@@ -726,13 +726,16 @@ internal sealed class LogMessageTemplate
         return new LogMessageTemplate(compiledEn, compiledCn, slotMap.Count);
     }
 
+    private const int MaxBacktrackSteps = 64;
+    private const int StackSlotLimit = 16;
+
     public bool TryResolve(string renderedEnglish, out string chinese)
     {
         chinese = string.Empty;
-        if (string.IsNullOrEmpty(renderedEnglish))
+        if (string.IsNullOrEmpty(renderedEnglish) || _englishParts.Length == 0)
             return false;
 
-        // Check anchored leading/trailing literals before allocating capture storage.
+        // Check anchored leading/trailing literals before capturing slots.
         var first = _englishParts[0];
         if (!first.IsPlaceholder
             && !renderedEnglish.StartsWith(first.Literal, StringComparison.Ordinal))
@@ -747,61 +750,16 @@ internal sealed class LogMessageTemplate
             return false;
         }
 
-        var captures = new string?[_slotCount];
-        var pos = 0;
+        Span<Range> captures = _slotCount <= StackSlotLimit
+            ? stackalloc Range[_slotCount]
+            : new Range[_slotCount];
+        Span<bool> hasCapture = _slotCount <= StackSlotLimit
+            ? stackalloc bool[_slotCount]
+            : new bool[_slotCount];
 
-        for (var i = 0; i < _englishParts.Length; i++)
-        {
-            var part = _englishParts[i];
-            if (!part.IsPlaceholder)
-            {
-                if (!renderedEnglish.AsSpan(pos).StartsWith(part.Literal.AsSpan(), StringComparison.Ordinal))
-                    return false;
-
-                pos += part.Literal.Length;
-                continue;
-            }
-
-            if (i == _englishParts.Length - 1)
-            {
-                var captured = renderedEnglish[pos..];
-                if (captured.Length == 0 || !RecordCapture(captures, part.SlotIndex, captured))
-                    return false;
-
-                pos = renderedEnglish.Length;
-                continue;
-            }
-
-            var nextLiteral = _englishParts[i + 1];
-            if (nextLiteral.IsPlaceholder)
-                return false;
-
-            var searchStart = pos + 1;
-            if (searchStart >= renderedEnglish.Length)
-                return false;
-
-            int nextIndex;
-            if (i + 1 == _englishParts.Length - 1)
-            {
-                nextIndex = renderedEnglish.Length - nextLiteral.Literal.Length;
-                if (nextIndex < searchStart)
-                    return false;
-            }
-            else
-            {
-                nextIndex = renderedEnglish.IndexOf(nextLiteral.Literal, searchStart, StringComparison.Ordinal);
-                if (nextIndex < searchStart)
-                    return false;
-            }
-
-            var value = renderedEnglish[pos..nextIndex];
-            if (value.Length == 0 || !RecordCapture(captures, part.SlotIndex, value))
-                return false;
-
-            pos = nextIndex;
-        }
-
-        if (pos != renderedEnglish.Length)
+        var input = renderedEnglish.AsSpan();
+        var steps = 0;
+        if (!MatchPart(input, _englishParts, partIdx: 0, pos: 0, captures, hasCapture, ref steps))
             return false;
 
         var sb = new StringBuilder(renderedEnglish.Length + 16);
@@ -809,11 +767,10 @@ internal sealed class LogMessageTemplate
         {
             if (part.IsPlaceholder)
             {
-                var value = captures[part.SlotIndex];
-                if (value is null)
+                if (!hasCapture[part.SlotIndex])
                     return false;
 
-                sb.Append(value);
+                sb.Append(input[captures[part.SlotIndex]]);
             }
             else
             {
@@ -829,13 +786,111 @@ internal sealed class LogMessageTemplate
         return true;
     }
 
-    private static bool RecordCapture(string?[] captures, int slotIndex, string value)
+    private static bool MatchPart(
+        ReadOnlySpan<char> input,
+        CompiledTemplatePart[] parts,
+        int partIdx,
+        int pos,
+        Span<Range> captures,
+        Span<bool> hasCapture,
+        ref int steps)
     {
-        var existing = captures[slotIndex];
-        if (existing is not null)
-            return string.Equals(existing, value, StringComparison.Ordinal);
+        if (partIdx == parts.Length)
+            return pos == input.Length;
 
-        captures[slotIndex] = value;
-        return true;
+        var part = parts[partIdx];
+        if (!part.IsPlaceholder)
+        {
+            var lit = part.Literal.AsSpan();
+            if (!input[pos..].StartsWith(lit, StringComparison.Ordinal))
+                return false;
+
+            return MatchPart(input, parts, partIdx + 1, pos + lit.Length, captures, hasCapture, ref steps);
+        }
+
+        var slot = part.SlotIndex;
+        var hadCapture = hasCapture[slot];
+        var prevRange = hadCapture ? captures[slot] : default;
+
+        if (partIdx == parts.Length - 1)
+        {
+            if (pos >= input.Length)
+                return false;
+
+            var value = input[pos..];
+            if (hadCapture)
+                return input[prevRange].SequenceEqual(value);
+
+            hasCapture[slot] = true;
+            captures[slot] = pos..input.Length;
+            return true;
+        }
+
+        var nextLiteral = parts[partIdx + 1];
+        if (nextLiteral.IsPlaceholder)
+            return false;
+
+        var litSpan = nextLiteral.Literal.AsSpan();
+        var searchStart = pos + 1;
+        if (searchStart >= input.Length)
+            return false;
+
+        if (partIdx + 1 == parts.Length - 1)
+        {
+            var nextIndex = input.Length - litSpan.Length;
+            if (nextIndex < searchStart)
+                return false;
+
+            var value = input[pos..nextIndex];
+            if (hadCapture)
+                return input[prevRange].SequenceEqual(value);
+
+            hasCapture[slot] = true;
+            captures[slot] = pos..nextIndex;
+            return true;
+        }
+
+        var maxStart = input.Length - litSpan.Length;
+        var searchFrom = searchStart;
+        var prevLen = hadCapture ? input[prevRange].Length : 0;
+        while (searchFrom <= maxStart)
+        {
+            var rel = input[searchFrom..].IndexOf(litSpan, StringComparison.Ordinal);
+            if (rel < 0)
+                return false;
+
+            var nextIndex = searchFrom + rel;
+            var candidate = input[pos..nextIndex];
+            if (hadCapture)
+            {
+                if (candidate.Length > prevLen)
+                    return false;
+
+                if (input[prevRange].SequenceEqual(candidate))
+                {
+                    if (++steps > MaxBacktrackSteps)
+                        return false;
+
+                    if (MatchPart(input, parts, partIdx + 2, nextIndex + litSpan.Length, captures, hasCapture, ref steps))
+                        return true;
+                }
+            }
+            else
+            {
+                if (++steps > MaxBacktrackSteps)
+                    return false;
+
+                hasCapture[slot] = true;
+                captures[slot] = pos..nextIndex;
+                if (MatchPart(input, parts, partIdx + 2, nextIndex + litSpan.Length, captures, hasCapture, ref steps))
+                    return true;
+
+                hasCapture[slot] = false;
+            }
+
+            searchFrom = nextIndex + 1;
+        }
+
+        return false;
     }
 }

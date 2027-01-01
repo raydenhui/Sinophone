@@ -10,7 +10,8 @@ namespace Sinophone.NativeUi;
 
 public readonly record struct ActionTooltipResult(
     string FormattedName,
-    byte[]? EncodedDescriptionUtf8);
+    byte[]? EncodedDescriptionUtf8,
+    string? ChineseName = null);
 
 public readonly record struct StatusLookupEntry(
     string ChineseName,
@@ -48,6 +49,11 @@ public sealed record NativeSurfaceExtraSheets(
 /// </summary>
 public sealed partial class NativeSurfaceLookup : IDisposable
 {
+    private const int DescCacheCapacity = 16;
+    private const int MaxLoggedEncodeErrors = 16;
+    private const int ItemDescScope = -1;
+    private const int EventItemDescScope = -2;
+
     private static readonly IReadOnlyDictionary<uint, string> EmptyUintMap = new Dictionary<uint, string>();
 
     private static readonly IReadOnlyDictionary<uint, DescSource> EmptyDescMap = new Dictionary<uint, DescSource>();
@@ -57,6 +63,9 @@ public sealed partial class NativeSurfaceLookup : IDisposable
 
     private static readonly IReadOnlyDictionary<string, string> EmptyIgnoreCaseMap =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    private readonly record struct DescCacheKey(int Scope, uint Id, PlayerParameterContext PlayerContext);
+    private readonly record struct DescCacheEntry(DescCacheKey Key, byte[] EncodedUtf8);
 
     internal readonly record struct DescSource(
         string? LuminaTemplate,
@@ -76,6 +85,12 @@ public sealed partial class NativeSurfaceLookup : IDisposable
     private readonly IReadOnlyDictionary<uint, DescSource> _itemDescById;
     private readonly IReadOnlyDictionary<uint, DescSource> _eventItemDescById;
     private readonly IReadOnlyDictionary<string, string> _actionDescByEnglish;
+    private readonly PluginLog? _log;
+    private readonly object _descCacheGate = new();
+    private readonly DescCacheEntry[] _descCache = new DescCacheEntry[DescCacheCapacity];
+    private int _descCacheCursor;
+    private int _descCacheCount;
+    private int _loggedEncodeErrorCount;
 
     public NativeSurfaceLookup(
         IReadOnlyDictionary<uint, string> actionById,
@@ -137,7 +152,8 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         ChatLogLookup? chatLog = null,
         IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByEnglish = null,
         IReadOnlyDictionary<string, StatusCandidate[]>? statusCandidatesByChinese = null,
-        IReadOnlyDictionary<string, string>? actionDescByEnglish = null)
+        IReadOnlyDictionary<string, string>? actionDescByEnglish = null,
+        PluginLog? log = null)
     {
         ActionById = actionById;
         ActionDescById = actionDescById;
@@ -165,6 +181,7 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         _itemDescById = itemDescById ?? EmptyDescMap;
         _eventItemDescById = eventItemDescById ?? EmptyDescMap;
         _actionDescByEnglish = actionDescByEnglish ?? EmptyIgnoreCaseMap;
+        _log = log;
         Quests = quests ?? QuestLookup.Empty;
         Duties = duties ?? DutyLookup.Empty;
         Maps = maps ?? MapLookup.FromPlaceNamesOnly(placeNameByText);
@@ -233,8 +250,9 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         if (rowId == 0)
             return false;
 
-        var map = string.Equals(sheet, "EventItem", StringComparison.Ordinal)
-                  || string.Equals(sheet, "EventItemHelp", StringComparison.Ordinal)
+        var isEventItem = string.Equals(sheet, "EventItem", StringComparison.Ordinal)
+                          || string.Equals(sheet, "EventItemHelp", StringComparison.Ordinal);
+        var map = isEventItem
             ? _eventItemDescById
             : string.Equals(sheet, "Item", StringComparison.Ordinal)
                 ? _itemDescById
@@ -242,7 +260,8 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         if (map is null || !map.TryGetValue(rowId, out var descSource) || descSource == default)
             return false;
 
-        return TryEncodeDescSource(descSource, playerContext, out encodedDescriptionUtf8);
+        var scope = isEventItem ? EventItemDescScope : ItemDescScope;
+        return TryEncodeDescSource(descSource, scope, rowId, playerContext, out encodedDescriptionUtf8);
     }
 
     public static string FormatBilingual(string chinese, string? english, bool showEnglish)
@@ -264,7 +283,8 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         string? englishName,
         bool showEnglish,
         out ActionTooltipResult result,
-        PlayerParameterContext playerContext = default)
+        PlayerParameterContext playerContext = default,
+        bool includeDescription = true)
     {
         result = default;
         if (actionId == 0 && baseActionId == 0 && string.IsNullOrWhiteSpace(englishName))
@@ -272,32 +292,52 @@ public sealed partial class NativeSurfaceLookup : IDisposable
 
         string? chineseName = null;
         DescSource descSource = default;
+        DetailKind matchedDescKind = default;
+        uint matchedDescId = 0;
 
         switch (kind)
         {
             case DetailKind.Action:
             case DetailKind.PhantomAction:
-                if (TryGetFirst(ActionById, actionId, baseActionId, out chineseName))
-                    TryGetFirstDesc(DetailKind.Action, actionId, baseActionId, out descSource);
+                if (TryGetFirst(ActionById, actionId, baseActionId, out chineseName) && includeDescription)
+                {
+                    if (TryGetFirstDesc(DetailKind.Action, actionId, baseActionId, out descSource, out matchedDescId))
+                        matchedDescKind = DetailKind.Action;
+                }
                 break;
             case DetailKind.GeneralAction:
                 // GeneralAction puts its own row id in BaseActionId (e.g. Sprint = 4) and the linked Action in ActionId (3).
                 if (TryGetFirst(GeneralActionById, baseActionId, actionId, out chineseName))
-                    TryGetFirstDesc(DetailKind.GeneralAction, baseActionId, actionId, out descSource);
+                {
+                    if (includeDescription && TryGetFirstDesc(DetailKind.GeneralAction, baseActionId, actionId, out descSource, out matchedDescId))
+                        matchedDescKind = DetailKind.GeneralAction;
+                }
                 else if (actionId != 0 && ActionById.TryGetValue(actionId, out chineseName))
-                    TryGetFirstDesc(DetailKind.Action, actionId, 0, out descSource);
+                {
+                    if (includeDescription && TryGetFirstDesc(DetailKind.Action, actionId, 0, out descSource, out matchedDescId))
+                        matchedDescKind = DetailKind.Action;
+                }
                 break;
             case DetailKind.Trait:
-                if (TryGetFirst(TraitById, actionId, baseActionId, out chineseName))
-                    TryGetFirstDesc(DetailKind.Trait, actionId, baseActionId, out descSource);
+                if (TryGetFirst(TraitById, actionId, baseActionId, out chineseName) && includeDescription)
+                {
+                    if (TryGetFirstDesc(DetailKind.Trait, actionId, baseActionId, out descSource, out matchedDescId))
+                        matchedDescKind = DetailKind.Trait;
+                }
                 break;
             case DetailKind.MainCommand:
-                if (TryGetFirst(MainCommandById, actionId, baseActionId, out chineseName))
-                    TryGetFirstDesc(DetailKind.MainCommand, actionId, baseActionId, out descSource);
+                if (TryGetFirst(MainCommandById, actionId, baseActionId, out chineseName) && includeDescription)
+                {
+                    if (TryGetFirstDesc(DetailKind.MainCommand, actionId, baseActionId, out descSource, out matchedDescId))
+                        matchedDescKind = DetailKind.MainCommand;
+                }
                 break;
             case DetailKind.PetOrder:
-                if (TryGetFirst(PetActionById, actionId, baseActionId, out chineseName))
-                    TryGetFirstDesc(DetailKind.PetOrder, actionId, baseActionId, out descSource);
+                if (TryGetFirst(PetActionById, actionId, baseActionId, out chineseName) && includeDescription)
+                {
+                    if (TryGetFirstDesc(DetailKind.PetOrder, actionId, baseActionId, out descSource, out matchedDescId))
+                        matchedDescKind = DetailKind.PetOrder;
+                }
                 break;
             case DetailKind.BuddyOrder:
             case DetailKind.BuddyAction:
@@ -311,16 +351,18 @@ public sealed partial class NativeSurfaceLookup : IDisposable
             case DetailKind.MKDTrait:
                 var normalizedKind = kind == DetailKind.BuddyOrder ? DetailKind.BuddyAction : kind;
                 if (_extraNamesByKind.TryGetValue(normalizedKind, out var kindNames)
-                    && TryGetFirst(kindNames, actionId, baseActionId, out chineseName))
+                    && TryGetFirst(kindNames, actionId, baseActionId, out chineseName)
+                    && includeDescription
+                    && TryGetFirstDesc(normalizedKind, actionId, baseActionId, out descSource, out matchedDescId))
                 {
-                    TryGetFirstDesc(normalizedKind, actionId, baseActionId, out descSource);
+                    matchedDescKind = normalizedKind;
                 }
                 break;
             case DetailKind.Companion:
             case DetailKind.Mount:
             case DetailKind.Ornament:
                 return TryResolveCollectibleHoveredAction(
-                    kind, actionId, baseActionId, englishName, showEnglish, out result);
+                    kind, actionId, baseActionId, englishName, showEnglish, includeDescription, out result);
             default:
                 return false;
         }
@@ -332,12 +374,17 @@ public sealed partial class NativeSurfaceLookup : IDisposable
             return false;
 
         byte[]? encodedDesc = null;
-        if (descSource != default && TryEncodeDescSource(descSource, playerContext, out var bytes))
+        if (includeDescription
+            && descSource != default
+            && TryEncodeDescSource(descSource, ScopeForKind(matchedDescKind), matchedDescId, playerContext, out var bytes))
+        {
             encodedDesc = bytes;
+        }
 
         result = new ActionTooltipResult(
             FormatBilingual(chineseName, englishName, showEnglish),
-            encodedDesc);
+            encodedDesc,
+            chineseName);
         return true;
     }
 
@@ -485,6 +532,7 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         uint baseActionId,
         string? englishName,
         bool showEnglish,
+        bool includeDescription,
         out ActionTooltipResult result)
     {
         result = default;
@@ -512,7 +560,7 @@ public sealed partial class NativeSurfaceLookup : IDisposable
                     chineseName = cCnByEn;
                 }
 
-                if (matchedId != 0 && Collectibles.TryResolveCompanionDetailById(matchedId, out var cDetail))
+                if (includeDescription && matchedId != 0 && Collectibles.TryResolveCompanionDetailById(matchedId, out var cDetail))
                 {
                     chineseDesc = !string.IsNullOrWhiteSpace(cDetail.Description)
                         ? cDetail.Description
@@ -539,7 +587,7 @@ public sealed partial class NativeSurfaceLookup : IDisposable
                     chineseName = mCnByEn;
                 }
 
-                if (matchedId != 0 && Collectibles.TryResolveMountDetailById(matchedId, out var mDetail))
+                if (includeDescription && matchedId != 0 && Collectibles.TryResolveMountDetailById(matchedId, out var mDetail))
                 {
                     chineseDesc = !string.IsNullOrWhiteSpace(mDetail.Description)
                         ? mDetail.Description
@@ -573,7 +621,7 @@ public sealed partial class NativeSurfaceLookup : IDisposable
             return false;
 
         byte[]? encodedDesc = null;
-        if (!string.IsNullOrWhiteSpace(chineseDesc))
+        if (includeDescription && !string.IsNullOrWhiteSpace(chineseDesc))
         {
             var trimmedDesc = chineseDesc.Trim();
             var byteCount = Encoding.UTF8.GetByteCount(trimmedDesc);
@@ -583,12 +631,18 @@ public sealed partial class NativeSurfaceLookup : IDisposable
 
         result = new ActionTooltipResult(
             FormatBilingual(chineseName, englishName, showEnglish),
-            encodedDesc);
+            encodedDesc,
+            chineseName);
         return true;
     }
 
-    private static bool TryEncodeDescSource(
+    private static int ScopeForKind(DetailKind kind)
+        => (int)kind;
+
+    private bool TryEncodeDescSource(
         DescSource descSource,
+        int scope,
+        uint id,
         PlayerParameterContext playerContext,
         out byte[] encoded)
     {
@@ -600,9 +654,30 @@ public sealed partial class NativeSurfaceLookup : IDisposable
 
         if (descSource.LuminaTemplate is { } lumina)
         {
+            var key = new DescCacheKey(scope, id, playerContext);
+            lock (_descCacheGate)
+            {
+                for (var i = 0; i < _descCacheCount; i++)
+                {
+                    if (_descCache[i].Key == key)
+                    {
+                        encoded = _descCache[i].EncodedUtf8;
+                        return true;
+                    }
+                }
+            }
+
             var evaluated = ActionDescriptionEvaluator.TryEvaluateAuto(lumina, playerContext);
             if (!string.IsNullOrWhiteSpace(evaluated) && TryEncodeLuminaMacro(evaluated, out var bytes))
             {
+                lock (_descCacheGate)
+                {
+                    _descCache[_descCacheCursor] = new DescCacheEntry(key, bytes);
+                    _descCacheCursor = (_descCacheCursor + 1) % DescCacheCapacity;
+                    if (_descCacheCount < DescCacheCapacity)
+                        _descCacheCount++;
+                }
+
                 encoded = bytes;
                 return true;
             }
@@ -616,22 +691,30 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         DetailKind kind,
         uint primaryId,
         uint secondaryId,
-        out DescSource desc)
+        out DescSource desc,
+        out uint matchedId)
     {
         if (_descSourcesByKind.TryGetValue(kind, out var map))
         {
             if (primaryId != 0 && map.TryGetValue(primaryId, out desc) && desc != default)
+            {
+                matchedId = primaryId;
                 return true;
+            }
 
             if (secondaryId != 0 && secondaryId != primaryId && map.TryGetValue(secondaryId, out desc) && desc != default)
+            {
+                matchedId = secondaryId;
                 return true;
+            }
         }
 
         desc = default;
+        matchedId = 0;
         return false;
     }
 
-    private static bool TryEncodeLuminaMacro(string macroString, out byte[] nullTerminated)
+    private bool TryEncodeLuminaMacro(string macroString, out byte[] nullTerminated)
     {
         nullTerminated = [];
         try
@@ -651,8 +734,10 @@ public sealed partial class NativeSurfaceLookup : IDisposable
             Buffer.BlockCopy(data, 0, nullTerminated, 0, data.Length);
             return true;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            if (_log is { } log && Interlocked.Increment(ref _loggedEncodeErrorCount) <= MaxLoggedEncodeErrors)
+                log.Debug(ex, "NativeSurfaceLookup failed encoding Lumina macro string");
             return false;
         }
     }

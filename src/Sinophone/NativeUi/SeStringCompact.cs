@@ -52,6 +52,24 @@ public static class SeStringCompact
         return false;
     }
 
+    public static bool HasIfOrSwitchMacro(ReadOnlySpan<byte> utf8Bytes)
+    {
+        var span = TrimTrailingNull(utf8Bytes);
+        if (span.IsEmpty || !NativeSeString.TryValidate(span, out _))
+            return false;
+
+        foreach (var payload in new ReadOnlySeStringSpan(span))
+        {
+            if (payload.Type == ReadOnlySePayloadType.Macro
+                && payload.MacroCode is MacroCode.If or MacroCode.Switch)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Collapses line breaks (<see cref="MacroCode.NewLine"/> and literal CR/LF) into full-width spaces
     /// while keeping all other SeString macro payloads intact. Always returns a null-terminated buffer.

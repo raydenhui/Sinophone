@@ -515,7 +515,43 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         Assert.Equal("騎士", paladin);
         Assert.True(lookup.TryResolveMenuLabel("General Settings", out var general));
         Assert.Equal("一般設定", general);
-        Assert.Equal(1, lookup.AddonLabelCount);
+        Assert.Equal(4, lookup.AddonLabelCount);
+        Assert.True(lookup.TryResolveAddonLabel("Paladin", out var addonPaladin));
+        Assert.Equal("通用騎士", addonPaladin);
+    }
+
+    [Fact]
+    public void MenuLookup_MainCommandCollisions_StayAccessibleViaTryResolveAddonLabel()
+    {
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["MainCommand"] = new()
+            {
+                [10u] = [Encoding.UTF8.GetBytes("任務日誌")],
+                [11u] = [Encoding.UTF8.GetBytes("大地圖")],
+            },
+            ["Addon"] = new()
+            {
+                [450u] = [Encoding.UTF8.GetBytes("日誌")],
+                [451u] = [Encoding.UTF8.GetBytes("地圖")],
+            },
+        };
+
+        var lookup = MenuLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishMainCommands: [(10u, "Journal"), (11u, "Map")],
+            englishAddons: [(450u, "Journal", false), (451u, "Map", false)]);
+
+        Assert.True(lookup.TryResolveMenuLabel("Journal", out var menuJournal));
+        Assert.Equal("任務日誌", menuJournal);
+        Assert.True(lookup.TryResolveMenuLabel("Map", out var menuMap));
+        Assert.Equal("大地圖", menuMap);
+        Assert.True(lookup.TryResolveAddonLabel("Journal", out var addonJournal));
+        Assert.Equal("日誌", addonJournal);
+        Assert.True(lookup.TryResolveAddonLabel("Map", out var addonMap));
+        Assert.Equal("地圖", addonMap);
     }
 
     [Fact]

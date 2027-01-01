@@ -1717,4 +1717,37 @@ public sealed class MapHandlerGatingTests : IDisposable
         config.Enabled = false;
         Assert.False(MapTextPolicy.IsMapInGameText(config));
     }
+
+    [Fact]
+    public void MapLookup_FishingSpotWithZeroPlaceId_DoesNotUseAlertColumnAsPlaceName()
+    {
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["PlaceName"] = new()
+            {
+                [203u] = [System.Text.Encoding.UTF8.GetBytes("鹽灘")],
+            },
+            ["FishingSpot"] = new()
+            {
+                [30u] = [System.Text.Encoding.UTF8.GetBytes("感受到魚群騷動！")],
+                [31u] = [System.Text.Encoding.UTF8.GetBytes("感受到大魚騷動！")],
+            },
+        };
+
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishPlaces: [(203u, "The Salt Strand", "Salt Strand")],
+            englishFishingSpots:
+            [
+                (30u, 203u, "The Salt Strand"),
+                (31u, 0u, "Unknown Spot"),
+            ]);
+
+        Assert.True(mapLookup.TryResolveFishingSpotById(30u, out var linkedName));
+        Assert.Equal("鹽灘", linkedName);
+        Assert.False(mapLookup.TryResolveFishingSpotById(31u, out _));
+        Assert.False(mapLookup.PlaceNameByEnglish.ContainsKey("Unknown Spot"));
+    }
 }

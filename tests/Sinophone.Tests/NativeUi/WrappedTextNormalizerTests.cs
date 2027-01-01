@@ -66,4 +66,11 @@ public sealed class WrappedTextNormalizerTests
         Assert.False(WrappedTextNormalizer.TryNormalizeWithoutSoftHyphenWraps(raw, "crossworld", out var same));
         Assert.Equal(string.Empty, same);
     }
+
+    [Fact]
+    public void NormalizeKey_ReturnsSameInstanceWhenAlreadyNormalized()
+    {
+        var input = new string("Already clean text.".ToCharArray());
+        Assert.Same(input, WrappedTextNormalizer.NormalizeKey(input));
+    }
 }

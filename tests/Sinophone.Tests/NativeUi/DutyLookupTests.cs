@@ -524,4 +524,38 @@ public class DutyLookupTests
         Assert.Equal("沒有任何一位冒險者能夠單憑一己之力擊敗蠻神。", herCn);
         Assert.Equal("沒有任何一位冒險者能夠單憑一己之力擊敗蠻神。", hisCn);
     }
+
+    [Theory]
+    [InlineData("Belohnungen werden täglich um 16:00 Uhr (Erdzeit) zurückgesetzt.", true, 16)]
+    [InlineData("Belohnungen werden täglich um 24 Uhr (Erdzeit) zurückgesetzt.", true, 0)]
+    [InlineData("La récompense est réinitialisée chaque jour à 16 h (heure terrestre).", true, 16)]
+    [InlineData("La récompense est réinitialisée chaque jour à 24 h 00 (heure terrestre).", true, 0)]
+    [InlineData("La récompense est réinitialisée chaque jour à 7:00 (heure terrestre).", true, 7)]
+    [InlineData("毎日23時にリセットされます。", true, 23)]
+    [InlineData("報酬取得権は地球時間24時にリセットされます。", true, 0)]
+    [InlineData("リセット0:00", true, 0)]
+    [InlineData("No reset timestamp here.", false, 0)]
+    public void TryExtractResetHour24_ParsesLocalizedDeFrJaResetTimes(string text, bool expectedMatch, int expectedHour)
+    {
+        Assert.Equal(expectedMatch, DutyLookup.TryExtractResetHour24(text, out var hour));
+        if (expectedMatch)
+            Assert.Equal(expectedHour, hour);
+    }
+
+    [Fact]
+    public void MatchesExpectedDescription_HandlesSoftHyphenWithResetTimeAndLocalizedTimes()
+    {
+        Assert.True(DutyLookup.MatchesExpectedDescription(
+            "A dun-\rgeon resets at 11 p.m. each day.",
+            "A dungeon resets at  each day."));
+        Assert.True(DutyLookup.MatchesExpectedDescription(
+            "Belohnung um 16:00 Uhr zurückgesetzt.",
+            "Belohnung um 23 Uhr zurückgesetzt."));
+        Assert.True(DutyLookup.MatchesExpectedDescription(
+            "Réinitialisation à 16 h.",
+            "Réinitialisation à 23:00."));
+        Assert.True(DutyLookup.MatchesExpectedDescription(
+            "毎日23時にリセットされます。",
+            "毎日15時にリセットされます。"));
+    }
 }

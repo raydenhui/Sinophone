@@ -691,8 +691,6 @@ public sealed class MapLookup
                 string? cn = null;
                 if (placeId != 0 && placeNameById.TryGetValue(placeId, out var cnPlace))
                     cn = cnPlace;
-                else if (placeId == 0)
-                    cn = ResolveCellText("FishingSpot", id, 0);
 
                 if (cn is null)
                     continue;
