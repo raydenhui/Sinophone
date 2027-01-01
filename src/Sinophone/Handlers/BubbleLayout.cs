@@ -134,7 +134,10 @@ internal readonly record struct BubbleLayout(
     /// <summary>Puts the background and the bubble's res node back to the sizes the game gave them.</summary>
     public unsafe void Restore()
     {
-        if (NineGrid != 0 && (AtkNineGridNode*)NineGrid is var nineGrid && nineGrid is not null)
+        if (NineGrid != 0
+            && (AtkNineGridNode*)NineGrid is var nineGrid
+            && nineGrid is not null
+            && nineGrid->AtkResNode.Type == NodeType.NineGrid)
         {
             nineGrid->AtkResNode.Width = Clamp(BackgroundWidth);
             nineGrid->AtkResNode.Height = Clamp(BackgroundHeight);

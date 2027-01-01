@@ -649,8 +649,7 @@ internal sealed partial class TalkEventReader
                     continue;
 
                 var luaKey = ReadLuaKey(handler, eventId.ContentId);
-                SelectionEventSurfaces.TryGetRow(eventId.Id, (int)eventId.ContentId, eventId.EntryId, out var row);
-                result.Add(new SelectionSelectorOption(i, row.Sheet.Length > 0 ? row : null, luaKey));
+                result.Add(new SelectionSelectorOption(i, MapSelectionOptionRow(eventId.Id, (int)eventId.ContentId, eventId.EntryId), luaKey));
             }
         }
         catch (Exception ex)
@@ -660,6 +659,11 @@ internal sealed partial class TalkEventReader
 
         return result;
     }
+
+    internal static DialogueRowId? MapSelectionOptionRow(uint eventId, int contentId, ushort entryId)
+        => SelectionEventSurfaces.TryGetRow(eventId, contentId, entryId, out var row)
+            ? row
+            : null;
 
     /// <summary>
     /// True for event handler content kinds whose struct derives from <see cref="LuaEventHandler"/>

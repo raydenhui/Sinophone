@@ -363,6 +363,7 @@ public sealed class Plugin : IDalamudPlugin
             _failures);
         _chatBubbleHandler = new ChatBubbleHandler(
             AddonLifecycle,
+            GameGui,
             GameInteropProvider,
             Log,
             _configuration,

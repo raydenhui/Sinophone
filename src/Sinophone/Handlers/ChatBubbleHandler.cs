@@ -31,6 +31,7 @@ public sealed class ChatBubbleHandler : IDisposable
     private const string AddonName = "_MiniTalk";
 
     private readonly IAddonLifecycle _addonLifecycle;
+    private readonly IGameGui _gameGui;
     private readonly IGameInteropProvider _interop;
     private readonly PluginLog _log;
     private readonly Configuration _configuration;
@@ -53,6 +54,7 @@ public sealed class ChatBubbleHandler : IDisposable
     private readonly RecentBubbleTexts _recentYells = new();
 
     private Hook<OpenBalloonDelegate>? _openBalloonHook;
+    private nint _addonAddress;
     private bool _disposed;
 
     private unsafe delegate void OpenBalloonDelegate(
@@ -68,6 +70,7 @@ public sealed class ChatBubbleHandler : IDisposable
 
     public ChatBubbleHandler(
         IAddonLifecycle addonLifecycle,
+        IGameGui gameGui,
         IGameInteropProvider interop,
         IPluginLog log,
         Configuration configuration,
@@ -77,6 +80,7 @@ public sealed class ChatBubbleHandler : IDisposable
         FailureRecorder? failures = null)
     {
         _addonLifecycle = addonLifecycle;
+        _gameGui = gameGui;
         _interop = interop;
         _log = new PluginLog(log, configuration, LogCategory.Dialogue);
         _configuration = configuration;
@@ -102,6 +106,7 @@ public sealed class ChatBubbleHandler : IDisposable
         _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, AddonName, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PreDraw, AddonName, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PostHide, AddonName, _onAddonEvent);
+        _addonLifecycle.RegisterListener(AddonEvent.PostClose, AddonName, _onAddonEvent);
         _addonLifecycle.RegisterListener(AddonEvent.PreFinalize, AddonName, _onAddonEvent);
 
         InstallOpenBalloonHook();
@@ -289,8 +294,9 @@ public sealed class ChatBubbleHandler : IDisposable
 
         switch (eventType)
         {
+            case AddonEvent.PostClose:
             case AddonEvent.PreFinalize:
-                // The addon is going away, so its nodes may already be freed. Drop the
+                // The addon is closing or going away, so its nodes may already be freed. Drop the
                 // saved text without writing it.
                 ForgetAll();
                 return;
@@ -333,6 +339,8 @@ public sealed class ChatBubbleHandler : IDisposable
         var addon = args.GetAddonPointer<AtkUnitBase>();
         if (addon is null)
             return;
+
+        _addonAddress = (nint)addon;
 
         foreach (var entry in ((AddonMiniTalk*)addon)->TalkBubbles)
         {
@@ -413,7 +421,7 @@ public sealed class ChatBubbleHandler : IDisposable
 
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
 
-            if (!_nativeWriter.WriteAt(AddonName, address, chinese))
+            if (!_nativeWriter.WriteAt(AddonName, address, chinese, addonAddress: (nint)addon))
                 continue;
 
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
@@ -454,6 +462,14 @@ public sealed class ChatBubbleHandler : IDisposable
     /// <summary>Puts the game's own bubble text and sizes back.</summary>
     public unsafe void RestoreAll()
     {
+        var liveAddon = _gameGui.GetAddonByName<AtkUnitBase>(AddonName, 1);
+        if (_addonAddress == 0 || liveAddon is null || (nint)liveAddon != _addonAddress)
+        {
+            ForgetAll();
+            _nativeWriter.ForgetAddon(AddonName);
+            return;
+        }
+
         if (_nodes.Count == 0)
         {
             _nativeWriter.RestoreAddon(AddonName);
@@ -472,6 +488,7 @@ public sealed class ChatBubbleHandler : IDisposable
         }
 
         _nodes.Clear();
+        _addonAddress = 0;
         _nativeWriter.RestoreAddon(AddonName);
     }
 
@@ -485,6 +502,7 @@ public sealed class ChatBubbleHandler : IDisposable
         }
 
         _nodes.Clear();
+        _addonAddress = 0;
     }
 
     public void Dispose()
@@ -497,6 +515,7 @@ public sealed class ChatBubbleHandler : IDisposable
         _addonLifecycle.UnregisterListener(AddonEvent.PostRefresh, AddonName, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PreDraw, AddonName, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PostHide, AddonName, _onAddonEvent);
+        _addonLifecycle.UnregisterListener(AddonEvent.PostClose, AddonName, _onAddonEvent);
         _addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, AddonName, _onAddonEvent);
 
         _openBalloonHook?.Dispose();

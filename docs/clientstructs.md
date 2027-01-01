@@ -36,7 +36,7 @@ at the right moment.
 | Surface | Hook | Address or slot | Callback shape | File |
 | --- | --- | --- | --- | --- |
 | `Talk`, `TalkSubtitle` pre-layout | `AtkUnitBase.VirtualTable->OnSetup` and `->OnRefresh` | Per addon class; the pointer is read from the live addon | `void(AtkUnitBase*, uint count, AtkValue*)`, refresh returns `bool` | `Handlers/TalkHandler.cs:155` |
-| Battle talk | `UIModule` vtable | indices **198** (`ShowBattleTalk`), **199** (`ShowBattleTalkImage`), **201** (`ShowBattleTalkSound`) | see below | `Handlers/BattleTalkHandler.cs:39` |
+| Battle talk | `UIModule.VirtualTable` | typed `ShowBattleTalk`, `ShowBattleTalkImage`, `ShowBattleTalkSound` | see below | `Handlers/BattleTalkHandler.cs` |
 | Yell chat bubble | `NpcYellBalloon.MemberFunctionPointers.OpenBalloon` | named function pointer | see below | `Handlers/ChatBubbleHandler.cs:105` |
 | Game font | `ResourceManager.GetResourceSync` / `GetResourceAsync` | `MemberFunctionPointers` in `FFXIVClientStructs` | swaps path & CRC32 hash before handle creation | `Fonts/FontReplacementService.cs` |
 | Game font | `ReadSqPack` | signature `40 56 41 56 48 83 EC ?? 0F BE 02` | `byte(nint, SeFileDescriptor*, int, bool)` | `Fonts/FontReplacementService.cs:36` |
@@ -66,9 +66,9 @@ void OpenBalloon(NpcYellBalloon* balloon, CStringPointer text, float playTime, b
 
 Notes:
 
-- The vtable indices for battle talk are game-version dependent. They are kept
-  as named constants with a comment; if a patch breaks them, re-find the function, do not add a
-  retry loop.
+- Battle talk hooks read typed function pointers directly from `UIModule.Instance()->VirtualTable`
+  (`ShowBattleTalk`, `ShowBattleTalkImage`, `ShowBattleTalkSound`) instead of hardcoded vtable
+  indices, so ClientStructs updates catch moved slots at build time.
 - `Talk` and `TalkSubtitle` have **separate** vtable entries. A hook placed for one does not serve
   the other, so the handler installs a pair per addon. The callback closes over the addon name,
   because the vtable entry is shared by every instance of that addon class.

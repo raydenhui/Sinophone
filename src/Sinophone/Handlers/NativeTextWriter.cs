@@ -47,6 +47,7 @@ public sealed unsafe class NativeTextWriter
     private readonly ResizeNodeDelegate _resizeNode;
     private readonly ResolveNodeDelegate _resolveNode;
     private readonly ResolvePanelHeightDelegate _resolvePanelHeight;
+    private readonly Func<string, nint, bool> _isAddonAlive;
     private readonly Dictionary<(string Addon, uint NodeId), SavedText> _saved = [];
     private readonly Dictionary<(string Addon, nint Address), SavedText> _savedAt = [];
     private readonly List<(string Addon, uint NodeId)> _idKeyScratch = [];
@@ -68,6 +69,7 @@ public sealed unsafe class NativeTextWriter
         _resizeNode = static node => node->ResizeNodeForCurrentText();
         _resolveNode = ResolveLiveNode;
         _resolvePanelHeight = ResolveLivePanelHeight;
+        _isAddonAlive = IsLiveAddonAlive;
     }
 
     internal NativeTextWriter(
@@ -76,13 +78,15 @@ public sealed unsafe class NativeTextWriter
         SetStringNodeTextDelegate setText,
         ResizeNodeDelegate resizeNode,
         ResolveNodeDelegate resolveNode,
-        ResolvePanelHeightDelegate? resolvePanelHeight = null)
+        ResolvePanelHeightDelegate? resolvePanelHeight = null,
+        Func<string, nint, bool>? isAddonAlive = null)
     {
         _log = new PluginLog(log, configuration, LogCategory.NativeText);
         _setText = setText;
         _resizeNode = resizeNode;
         _resolveNode = resolveNode;
         _resolvePanelHeight = resolvePanelHeight ?? (static _ => (ushort)0);
+        _isAddonAlive = isAddonAlive ?? (static (_, _) => true);
     }
 
     /// <summary>Number of nodes currently holding text this writer put there.</summary>
@@ -356,13 +360,13 @@ public sealed unsafe class NativeTextWriter
     /// Writes into one exact text node. Selection dialogs can have several nodes with
     /// the same node id, so writing by id can change the wrong node.
     /// </summary>
-    public bool WriteAt(string addonName, nint address, string? text, bool allowEmpty = false)
+    public bool WriteAt(string addonName, nint address, string? text, bool allowEmpty = false, nint addonAddress = 0)
     {
         if (text is null || (!allowEmpty && string.IsNullOrWhiteSpace(text)))
             return false;
 
         var node = (AtkTextNode*)address;
-        if (node is null)
+        if (node is null || node->AtkResNode.Type != NodeType.Text)
             return false;
 
         var key = (addonName, address);
@@ -381,7 +385,7 @@ public sealed unsafe class NativeTextWriter
             // size afterwards. Keep an original so RestoreAt can put those back.
             _savedAt[key] = new SavedText(current, text, writtenUtf8, currentSpan.ToArray(), default,
                 node->TextColor, node->EdgeColor, node->TextFlags, node->Width, node->Height,
-                node->FontSize, node->LineSpacing);
+                node->FontSize, node->LineSpacing, AddonAddress: addonAddress);
             return true;
         }
 
@@ -398,10 +402,10 @@ public sealed unsafe class NativeTextWriter
         var appliedUtf8 = node->NodeText.AsSpan().ToArray();
 
         _savedAt[key] = isOurText
-            ? saved with { Written = text, WrittenUtf8 = writtenUtf8, AppliedUtf8 = appliedUtf8, Reapplied = false }
+            ? saved with { Written = text, WrittenUtf8 = writtenUtf8, AppliedUtf8 = appliedUtf8, Reapplied = false, AddonAddress = addonAddress != 0 ? addonAddress : saved.AddonAddress }
             : new SavedText(current, text, writtenUtf8, appliedUtf8, default,
                 originalTextColor, originalEdgeColor, originalFlags, originalWidth, originalHeight,
-                originalFontSize, originalLineSpacing);
+                originalFontSize, originalLineSpacing, AddonAddress: addonAddress);
 
         _log.Debug("Native text: wrote {Length} chars into {Addon} node {NodeId} at {Address:X}.",
             text.Length, addonName, node->NodeId, address);
@@ -425,8 +429,13 @@ public sealed unsafe class NativeTextWriter
         if (!_savedAt.TryGetValue((addonName, address), out var saved))
             return false;
 
+        if (!_isAddonAlive(addonName, saved.AddonAddress))
+            return false;
+
         var node = (AtkTextNode*)address;
-        return node is not null && node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8);
+        return node is not null
+               && node->AtkResNode.Type == NodeType.Text
+               && node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8);
     }
 
     /// <summary>Clears an exact node if it still holds our text.</summary>
@@ -436,8 +445,11 @@ public sealed unsafe class NativeTextWriter
         if (!_savedAt.Remove(key, out var saved))
             return false;
 
+        if (!_isAddonAlive(addonName, saved.AddonAddress))
+            return false;
+
         var node = (AtkTextNode*)address;
-        if (node is null)
+        if (node is null || node->AtkResNode.Type != NodeType.Text)
             return false;
 
         if (!node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8))
@@ -457,8 +469,11 @@ public sealed unsafe class NativeTextWriter
         if (!_savedAt.TryGetValue(key, out var saved))
             return false;
 
+        if (!_isAddonAlive(addonName, saved.AddonAddress))
+            return false;
+
         var node = (AtkTextNode*)address;
-        if (node is null)
+        if (node is null || node->AtkResNode.Type != NodeType.Text)
             return false;
 
         if (node->NodeText.AsSpan().SequenceEqual(saved.AppliedUtf8))
@@ -690,8 +705,11 @@ public sealed unsafe class NativeTextWriter
         if (!_savedAt.Remove(key, out var saved))
             return;
 
+        if (!_isAddonAlive(addonName, saved.AddonAddress))
+            return;
+
         var node = (AtkTextNode*)address;
-        if (node is null)
+        if (node is null || node->AtkResNode.Type != NodeType.Text)
             return;
 
         node->TextColor = saved.OriginalTextColor;
@@ -714,6 +732,15 @@ public sealed unsafe class NativeTextWriter
 
     private AtkTextNode* GetNode(string addonName, uint nodeId)
         => _resolveNode(addonName, nodeId);
+
+    private bool IsLiveAddonAlive(string addonName, nint addonAddress)
+    {
+        if (_gameGui is null)
+            return false;
+
+        var addon = _gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+        return addon is not null && (addonAddress == 0 || (nint)addon == addonAddress);
+    }
 
     private AtkTextNode* ResolveLiveNode(string addonName, uint nodeId)
     {
@@ -798,5 +825,6 @@ public sealed unsafe class NativeTextWriter
         bool Reapplied = false,
         byte? FitFontSize = null,
         byte? FitLineSpacing = null,
-        ushort? FitWidth = null);
+        ushort? FitWidth = null,
+        nint AddonAddress = 0);
 }
