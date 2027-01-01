@@ -50,12 +50,36 @@ public sealed class TalkContextProbe : IDisposable
             _addonLifecycle.RegisterListener(AddonEvent.PostSetup, addon, _onAddonEvent);
             _addonLifecycle.RegisterListener(AddonEvent.PostRefresh, addon, _onAddonEvent);
         }
-
-        InstallYieldHook();
     }
 
-    /// <summary>When false, the listener and the yield hook stay installed but do no work.</summary>
-    public bool Enabled { get; set; }
+    private bool _enabled;
+
+    /// <summary>When false, the listener does no work and the yield hook stays disabled.</summary>
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            if (_enabled == value)
+                return;
+
+            _enabled = value;
+            if (_disposed)
+                return;
+
+            if (value)
+            {
+                if (_yieldHook is null)
+                    InstallYieldHook();
+                else
+                    _yieldHook.Enable();
+            }
+            else
+            {
+                _yieldHook?.Disable();
+            }
+        }
+    }
 
     /// <summary>The number of yields kept for the next log.</summary>
     public int YieldCount => _yields.Count;
@@ -316,6 +340,9 @@ public sealed class TalkContextProbe : IDisposable
     /// </summary>
     private unsafe void LogAddon(AddonArgs args)
     {
+        if (!string.Equals(args.AddonName, "Talk", StringComparison.Ordinal))
+            return;
+
         try
         {
             var addon = args.GetAddonPointer<AtkUnitBase>();
