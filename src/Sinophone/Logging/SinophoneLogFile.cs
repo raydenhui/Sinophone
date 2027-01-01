@@ -1,5 +1,5 @@
+using System.Globalization;
 using System.Threading.Channels;
-using System.Text.RegularExpressions;
 
 namespace Sinophone;
 
@@ -13,7 +13,6 @@ namespace Sinophone;
 /// </remarks>
 internal static class SinophoneLogFile
 {
-    private static readonly Regex Placeholder = new(@"\{[^}]+\}", RegexOptions.Compiled);
     private static readonly object Gate = new();
 
     private static Channel<LogEntry>? _channel;
@@ -46,7 +45,7 @@ internal static class SinophoneLogFile
                 FullMode = BoundedChannelFullMode.DropWrite,
                 SingleReader = true,
                 SingleWriter = false,
-                AllowSynchronousContinuations = true,
+                AllowSynchronousContinuations = false,
             });
             Volatile.Write(ref _channel, channel);
             // Run the single session writer on a dedicated thread so ThreadPool pressure never
@@ -57,10 +56,12 @@ internal static class SinophoneLogFile
                     try
                     {
                         writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [SYSTEM] {header}");
+                        writer.Flush();
                         while (channel.Reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult())
                         {
                             while (channel.Reader.TryRead(out var entry))
                                 writer.WriteLine(entry.Format());
+                            writer.Flush();
                         }
                     }
                     finally
@@ -99,7 +100,7 @@ internal static class SinophoneLogFile
 
         var message = Format(template, values);
         if (exception is not null)
-            message += $" | {exception.GetType().Name}: {exception.Message}";
+            message += $" | {exception}";
 
         channel.Writer.TryWrite(new LogEntry(DateTime.Now, category, level, message));
     }
@@ -113,12 +114,62 @@ internal static class SinophoneLogFile
 
     internal static string Format(string template, object[] values)
     {
-        if (values.Length == 0)
+        if (values.Length == 0 || !template.Contains('{'))
             return template;
 
-        var index = 0;
-        return Placeholder.Replace(template, match =>
-            index < values.Length ? values[index++]?.ToString() ?? string.Empty : match.Value);
+        var span = template.AsSpan();
+        var builder = new StringBuilder(template.Length + values.Length * 8);
+        var position = 0;
+        var valueIndex = 0;
+
+        while (position < span.Length)
+        {
+            var open = span[position..].IndexOf('{');
+            if (open < 0)
+            {
+                builder.Append(span[position..]);
+                break;
+            }
+
+            builder.Append(span.Slice(position, open));
+            position += open;
+
+            var closeRel = span[(position + 1)..].IndexOf('}');
+            if (closeRel < 0)
+            {
+                builder.Append(span[position..]);
+                break;
+            }
+
+            var tokenSpan = span.Slice(position, closeRel + 2);
+            var inner = span.Slice(position + 1, closeRel);
+            if (inner.IsEmpty || valueIndex >= values.Length)
+            {
+                builder.Append(tokenSpan);
+            }
+            else
+            {
+                var value = values[valueIndex++];
+                var colon = inner.IndexOf(':');
+                if (colon >= 0 && value is IFormattable formattable)
+                {
+                    var fmt = inner[(colon + 1)..].ToString();
+                    builder.Append(formattable.ToString(fmt, CultureInfo.InvariantCulture));
+                }
+                else if (value is IFormattable invariantValue)
+                {
+                    builder.Append(invariantValue.ToString(null, CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    builder.Append(value?.ToString() ?? string.Empty);
+                }
+            }
+
+            position += closeRel + 2;
+        }
+
+        return builder.ToString();
     }
 
     private static void StopLocked()

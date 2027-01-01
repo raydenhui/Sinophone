@@ -77,10 +77,71 @@ public class SinophoneLogFileTests : IDisposable
         Assert.False(SinophoneLogFile.IsEnabled);
         var textA = File.ReadAllText(pathA);
         Assert.Contains("session A", textA);
-        Assert.Contains("[Data] [ERROR] Failed load | InvalidOperationException: boom", textA);
+        Assert.Contains("[Data] [ERROR] Failed load | System.InvalidOperationException: boom", textA);
 
         var textB = File.ReadAllText(pathB);
         Assert.Contains("session B", textB);
         Assert.Contains("[Plugin] [INFO] second", textB);
+    }
+
+    [Fact]
+    public async Task StartAndWrite_FlushHeaderAndEntriesBeforeStop()
+    {
+        var path = SinophoneLogFile.Start(_directory, "live header");
+        SinophoneLogFile.Write(LogCategory.Plugin, "INFO", "flushed line {N}", [42]);
+
+        string content = string.Empty;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(path))
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(stream);
+                content = reader.ReadToEnd();
+                if (content.Contains("live header", StringComparison.Ordinal)
+                    && content.Contains("flushed line 42", StringComparison.Ordinal))
+                {
+                    break;
+                }
+            }
+
+            await Task.Delay(15);
+        }
+
+        Assert.Contains("live header", content);
+        Assert.Contains("[Plugin] [INFO] flushed line 42", content);
+        SinophoneLogFile.Stop();
+    }
+
+    [Theory]
+    [InlineData("Addr {Address:X}", new object[] { 0x2A }, "Addr 2A")]
+    [InlineData("Val {Amount:F2}", new object[] { 1.5 }, "Val 1.50")]
+    [InlineData("Empty {} {X}", new object[] { "ok" }, "Empty {} ok")]
+    [InlineData("Unclosed {A", new object[] { "ok" }, "Unclosed {A")]
+    public void Format_SupportsSpecifiersAndPreservesEdgeBraces(string template, object[] values, string expected)
+        => Assert.Equal(expected, SinophoneLogFile.Format(template, values));
+
+    [Fact]
+    public void Write_FormatsFullExceptionWithInnerExceptionAndStackTrace()
+    {
+        Exception captured;
+        try
+        {
+            throw new InvalidOperationException("outer failure", new ArgumentException("inner cause"));
+        }
+        catch (Exception ex)
+        {
+            captured = ex;
+        }
+
+        var path = SinophoneLogFile.Start(_directory, "exc session");
+        SinophoneLogFile.Write(LogCategory.Data, "ERROR", "Crash", [], captured);
+        SinophoneLogFile.Stop();
+
+        var text = File.ReadAllText(path);
+        Assert.Contains("System.InvalidOperationException: outer failure", text);
+        Assert.Contains("System.ArgumentException: inner cause", text);
+        Assert.Contains(nameof(Write_FormatsFullExceptionWithInnerExceptionAndStackTrace), text);
     }
 }
