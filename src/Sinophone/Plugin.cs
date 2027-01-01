@@ -47,6 +47,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly FirstRunWindow _firstRunWindow;
     private readonly ConfigWindow _configWindow;
     private readonly QuickToggleOverlay _quickToggleOverlay;
+    private readonly EventYieldReader _eventYieldReader;
     private readonly TalkHandler _talkHandler;
     private readonly SelectionDialogHandler _selectionDialogHandler;
     private readonly ChatBubbleHandler _chatBubbleHandler;
@@ -378,6 +379,7 @@ public sealed class Plugin : IDalamudPlugin
         if (_devLogPath.Length > 0)
             _log.Info("Dev log file: {Path}", _devLogPath);
 
+        _eventYieldReader = new EventYieldReader(GameInteropProvider, _configuration, Log);
         _talkHandler = new TalkHandler(
             AddonLifecycle,
             Log,
@@ -390,7 +392,8 @@ public sealed class Plugin : IDalamudPlugin
             _overlay,
             _nativeTextWriter,
             _chatLogRestorer,
-            _failures);
+            _failures,
+            _eventYieldReader);
         _selectionDialogHandler = new SelectionDialogHandler(
             AddonLifecycle,
             GameGui,
@@ -1970,6 +1973,7 @@ public sealed class Plugin : IDalamudPlugin
         _battleTalkHandler.Dispose();
         _selectionDialogHandler.Dispose();
         _talkHandler.Dispose();
+        _eventYieldReader.Dispose();
         _namePlateNameWriter.Dispose();
         _itemNameHandler.Dispose();
         _actionStatusHandler.Dispose();

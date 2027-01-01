@@ -40,6 +40,7 @@ public sealed class TalkHandler : IDisposable
     private readonly NativeTextWriter _nativeWriter;
     private readonly ChatLogRestorer _chatLogRestorer;
     private readonly TalkEventReader _eventReader;
+    private readonly EventYieldReader? _eventYieldReader;
     private readonly ITargetManager _targetManager;
     private readonly FailureRecorder? _failures;
 
@@ -93,7 +94,8 @@ public sealed class TalkHandler : IDisposable
         OverlayWindow overlay,
         NativeTextWriter nativeWriter,
         ChatLogRestorer chatLogRestorer,
-        FailureRecorder? failures = null)
+        FailureRecorder? failures = null,
+        EventYieldReader? eventYieldReader = null)
     {
         _addonLifecycle = addonLifecycle;
         _interop = interop;
@@ -106,7 +108,8 @@ public sealed class TalkHandler : IDisposable
         _nativeWriter = nativeWriter;
         _chatLogRestorer = chatLogRestorer;
         _failures = failures;
-        _eventReader = new TalkEventReader(log, configuration, LogCategory.Dialogue, dataManager);
+        _eventYieldReader = eventYieldReader;
+        _eventReader = new TalkEventReader(log, configuration, LogCategory.Dialogue, dataManager, eventYieldReader);
         _onAddonEvent = (type, args) =>
         {
             try
@@ -395,12 +398,12 @@ public sealed class TalkHandler : IDisposable
         // another value that is not a name.
         var englishName = isSubtitle ? null : ReadStringValue(values, NameValueIndex, count);
 
-        // A cutscene subtitle is a VOICEMAN script line, and the live cutscene task names the
-        // scene while it plays, so a subtitle reads the same context a Talk line does.
-        var context = ReadTalkContext(store, addonName, englishText);
-
         var trace = BeginTrace(addonName, englishText, englishName);
         trace?.Input("path", isNativePageFallback ? "native-page-fallback" : "native");
+
+        // A cutscene subtitle is a VOICEMAN script line, and the live cutscene task names the
+        // scene while it plays, so a subtitle reads the same context a Talk line does.
+        var context = ReadTalkContext(store, addonName, englishText, trace);
         DescribeContext(trace, context);
 
         var content = Resolve(
@@ -743,6 +746,10 @@ public sealed class TalkHandler : IDisposable
             _dialogScenes.Remove(addonName);
         }
 
+        // Clear captured yields only when Talk closes; a yield packet arrives before Setup runs.
+        if (eventType is AddonEvent.PostClose or AddonEvent.PreFinalize)
+            _eventYieldReader?.Clear();
+
         if (eventType == AddonEvent.PreFinalize)
         {
             if (_valueHooks.Remove(addonName, out var finalizedHooks))
@@ -863,10 +870,9 @@ public sealed class TalkHandler : IDisposable
             eventType, addonName, englishText?.Length ?? 0, !string.IsNullOrWhiteSpace(englishName),
             englishText ?? "(null)");
 
-        var context = ReadTalkContext(store, addonName, englishText);
-
         var trace = BeginTrace(addonName, englishText, englishName);
         trace?.Input("path", "overlay");
+        var context = ReadTalkContext(store, addonName, englishText, trace);
         DescribeContext(trace, context);
 
         var content = Resolve(store, _configuration, englishText, englishName, context, integerParameters, trace);
@@ -1075,7 +1081,11 @@ public sealed class TalkHandler : IDisposable
     /// Reads the context for one Talk line. The stand's unlock state is read only when the line
     /// has a stand greeting variant, because no other line can use it.
     /// </summary>
-    private DialogueContext ReadTalkContext(TranslationStore store, string addonName, string? englishText)
+    private DialogueContext ReadTalkContext(
+        TranslationStore store,
+        string addonName,
+        string? englishText,
+        FailureTrace? trace = null)
         => WithRememberedScene(
             store,
             addonName,
@@ -1084,7 +1094,8 @@ public sealed class TalkHandler : IDisposable
                 englishText,
                 _targetManager.Target?.Address ?? 0,
                 scanAllLuaTexts: true,
-                readChocoboTaxiStandState: store.HasChocoboTaxiStandVariant(englishText)));
+                readChocoboTaxiStandState: store.HasChocoboTaxiStandVariant(englishText),
+                trace: trace));
 
     /// <summary>
     /// Qualifies a line with the cutscene scene. The live task wins when it is readable. Otherwise

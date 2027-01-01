@@ -61,6 +61,7 @@ src/Sinophone/
     SeStringNodeText.cs   Shared SeString byte encoding, newline conversion, and clean plain-text decoding.
     TalkHandler.cs        Watches the Talk and TalkSubtitle addons. Reads text. Feeds the overlay.
     TalkEventReader.cs    Reads the active event row and Lua text keys for Talk.
+    EventYieldReader.cs   Hooks HandleEventYieldPacket to prioritize LuaTexts[yieldId] for Talk.
     NativeTextWriter.cs   Writes Chinese into a game text node for native text mode.
     AtkTextMeasure.cs     Measures a text node with a null-terminated UTF-8 string.
     ChatBubbleHandler.cs  Watches _MiniTalk. Translates yells and default balloons in place.
@@ -236,7 +237,11 @@ scene filter. `TalkEventSurfaces` maps an event content id to a sheet row; curre
 that is `DefaultTalk`, `GuildleveAssignmentTalk`, `CraftLeveTalk`, `GimmickTalk`,
 `GimmickBill`, and `GoldSaucerTalk`. A row is used only when exactly one active handler
 maps to one, so an ambiguous scene does not guess. Quest and custom talk lines get
-candidate script keys from `LuaEventHandler.LuaTexts`. `DefaultTalk` row ids are packed
+candidate script keys from `LuaEventHandler.LuaTexts`. When `EventYieldReader` holds a fresh
+yield from `PacketDispatcher.HandleEventYieldPacket` for that handler's event id and scene,
+`TalkEventReader.ApplyYieldPriority` checks `LuaTexts[yieldId]` first and prepends the verified
+key and row id ahead of value-matched candidates (failing open on any mismatch, stale TTL, or
+pure-wildcard template). `DefaultTalk` row ids are packed
 as `(content << 16) | entry`, so use `EventId.Id`, not `EntryId`; the other mapped sheets
 use `EntryId` as their row id.
 
