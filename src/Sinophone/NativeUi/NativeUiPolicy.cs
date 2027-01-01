@@ -110,6 +110,9 @@ public static partial class NativeUiPolicy
             return configured;
         }
 
+        if (!configuration.Enabled)
+            return DisplayMode.Off;
+
         var supersededByPage = descriptor.SupersededByPageSurface is { } pageSurface
                                && ModeForIgnoringQuickToggle(configuration, pageSurface) == DisplayMode.NativePage;
 

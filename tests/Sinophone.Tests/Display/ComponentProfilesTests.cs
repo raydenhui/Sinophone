@@ -305,4 +305,92 @@ public sealed class ComponentProfilesTests : IDisposable
         Assert.Equal(1, restored.CustomProfiles[0].Slot);
         Assert.Equal("Story Updated", restored.CustomProfiles[0].Name);
     }
+
+    [Fact]
+    public void SanitizeName_StripsControlCharsDoubleHashesAndProtectsSurrogatePairs()
+    {
+        Assert.Equal("MyProfilehidden", ComponentProfiles.SanitizeName("My\0\n\tProfile##hidden"));
+        Assert.Equal("AB", ComponentProfiles.SanitizeName("A####B"));
+        Assert.Equal("A#B", ComponentProfiles.SanitizeName("A###B"));
+
+        var withSurrogateAtBoundary = new string('a', ComponentProfiles.MaxProfileNameLength - 1) + "😀";
+        var sanitized = ComponentProfiles.SanitizeName(withSurrogateAtBoundary);
+        Assert.True(sanitized.Length <= ComponentProfiles.MaxProfileNameLength);
+        Assert.False(char.IsHighSurrogate(sanitized[^1]));
+        Assert.Equal(new string('a', ComponentProfiles.MaxProfileNameLength - 1), sanitized);
+    }
+
+    [Fact]
+    public void CaptureFrom_IgnoresPageAllSheets_AndAlignsAutoPrecedence()
+    {
+        var config = new Configuration
+        {
+            NativeUiEnabled = true,
+            PageAllSheets = true,
+        };
+        config.TalkSettings.Mode = DisplayMode.InGameText;
+        config.DutySettings.Mode = DisplayMode.Auto;
+
+        var profileNativeOn = ComponentProfiles.CaptureFrom(config, 0);
+        Assert.Equal(DisplayMode.InGameText, profileNativeOn.Surfaces[nameof(TranslationSurface.Talk)].Mode);
+        Assert.Equal(DisplayMode.NativePage, profileNativeOn.Surfaces[nameof(TranslationSurface.Duties)].Mode);
+
+        config.NativeUiEnabled = false;
+        var profileNativeOff = ComponentProfiles.CaptureFrom(config, 1);
+        Assert.Equal(DisplayMode.InGameText, profileNativeOff.Surfaces[nameof(TranslationSurface.Duties)].Mode);
+    }
+
+    [Fact]
+    public void ImportJson_HandlesCaseInsensitiveSurfaceKeys()
+    {
+        const string json = """
+            {
+              "formatVersion": 1,
+              "translation": {
+                "variant": "Simplified"
+              },
+              "current": {
+                "nativeUiEnabled": true,
+                "surfaces": {
+                  "talk": { "mode": "InGameText", "showEnglish": true }
+                }
+              }
+            }
+            """;
+
+        var config = new Configuration();
+        var result = ComponentProfiles.ImportJson(json, config);
+
+        Assert.True(result.Success);
+        Assert.Equal(DisplayMode.InGameText, config.TalkSettings.Mode);
+        Assert.True(config.TalkSettings.ShowEnglish);
+    }
+
+    [Fact]
+    public void ExportToFile_And_ImportFromFile_HandleUtf8BomEmptyAndAtomicWrite()
+    {
+        var source = new Configuration();
+        ComponentPresets.Apply(source, ComponentPreset.PluginSafe);
+
+        var exportPath = Path.Combine(_tempDir, "profile-export.json");
+        var exportResult = ComponentProfiles.ExportToFile(exportPath, source);
+        Assert.True(exportResult.Success);
+        Assert.True(File.Exists(exportPath));
+        Assert.Empty(Directory.GetFiles(_tempDir, "*.tmp"));
+
+        var bomPath = Path.Combine(_tempDir, "profile-bom.json");
+        var jsonBytes = File.ReadAllBytes(exportPath);
+        var preamble = System.Text.Encoding.UTF8.GetPreamble();
+        byte[] withBom = [.. preamble, .. jsonBytes];
+        File.WriteAllBytes(bomPath, withBom);
+
+        var imported = new Configuration();
+        var bomResult = ComponentProfiles.ImportFromFile(bomPath, imported);
+        Assert.True(bomResult.Success);
+
+        var emptyPath = Path.Combine(_tempDir, "empty.json");
+        File.WriteAllBytes(emptyPath, []);
+        var emptyResult = ComponentProfiles.ImportFromFile(emptyPath, new Configuration());
+        Assert.Equal(ProfileTransferError.EmptyFile, emptyResult.Error);
+    }
 }

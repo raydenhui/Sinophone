@@ -555,4 +555,8 @@ public class ComponentPresetsTests
         config.Enabled = false;
         Assert.False(ComponentPresets.GroupCanShowEnglish(config, SurfaceGroup.Items));
     }
+
+    [Fact]
+    public void DefaultShowEnglishFor_IncludesOtherItemNames()
+        => Assert.True(ComponentPresets.DefaultShowEnglishFor(TranslationSurface.OtherItemNames));
 }

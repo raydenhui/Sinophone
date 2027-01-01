@@ -126,7 +126,7 @@ public sealed class NamePlateNameWriter : IDisposable
         INamePlateUpdateContext context,
         IReadOnlyList<INamePlateUpdateHandler> handlers)
     {
-        if (!_enabled)
+        if (!_enabled || !_configuration.Enabled)
             return;
 
         var nameplatesEnabled = NativeUiPolicy.IsInGameText(_configuration, TranslationSurface.Nameplates);

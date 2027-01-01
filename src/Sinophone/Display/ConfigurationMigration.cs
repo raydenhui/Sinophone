@@ -205,6 +205,8 @@ internal static class ConfigurationMigration
 
     public static void MigrateToV6(Configuration configuration)
     {
+        configuration.NormalizeSurfaceSettings();
+
         // TalkSettings.ShowEnglish was unused in v5 and defaulted to false. Restore the
         // pre-0.6.0 default of showing the English speaker name alongside Chinese once,
         // unless the user chose Full Chinese with bilingual names off. Check only the v5
@@ -349,10 +351,9 @@ internal static class ConfigurationMigration
 
         foreach (var surface in V5Surfaces)
         {
-            var mode = ComponentPresets.IsSupersededInUi(configuration, surface)
-                ? DisplayMode.NativePage
-                : ComponentPresets.EffectiveUiMode(configuration, surface);
-            if (mode != DisplayMode.NativePage)
+            var isNative = ComponentPresets.IsSupersededInUi(configuration, surface)
+                           || IsNativePageOrAuto(configuration.SurfaceSettingsFor(surface).Mode, configuration.NativeUiEnabled);
+            if (!isNative)
                 return false;
         }
 

@@ -837,4 +837,23 @@ public class ConfigurationMigrationTests
         Assert.True(configuration.NameplateSettings.ShowEnglish);
         Assert.True(configuration.ItemNameSettings.ShowEnglish);
     }
+
+    [Fact]
+    public void MigrateToV6_NormalizesNullSurfaceSettings_AndIgnoresPageAllSheetsWhenDetectingFullChinese()
+    {
+        var config = new Configuration
+        {
+            Version = 5,
+            NativeUiEnabled = true,
+            PageAllSheets = true,
+            ShowSpeakerName = true,
+            TalkSettings = null!,
+        };
+        config.QuestSettings.Mode = DisplayMode.InGameText;
+
+        ConfigurationMigration.MigrateToV6(config);
+
+        Assert.NotNull(config.TalkSettings);
+        Assert.True(config.TalkSettings.ShowEnglish);
+    }
 }
