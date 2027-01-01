@@ -75,4 +75,27 @@ public class AddonParameterTemplateFactoryTests
             template.Template, "Reset retainer class. (Carpenter: Lv. 50)", out var captures));
         Assert.Equal(new[] { "Carpenter", "50" }, captures);
     }
+
+    [Fact]
+    public void TryBuild_KeepsBaseTextForRubyAndAddsWildcardForFixed()
+    {
+        var builder = new SeStringBuilder();
+        builder.BeginMacro(MacroCode.Ruby);
+        builder.AppendStringExpression("時間");
+        builder.AppendStringExpression("じかん");
+        builder.EndMacro();
+        builder.Append(": ");
+        builder.BeginMacro(MacroCode.Fixed);
+        builder.AppendLocalNumberExpression(1);
+        builder.AppendIntExpression(2);
+        builder.EndMacro();
+        builder.Append("s");
+
+        var text = builder.ToReadOnlySeString();
+
+        Assert.True(AddonParameterTemplateFactory.TryBuild(text.AsSpan(), out var template));
+        Assert.Equal(new[] { 1 }, template.ParameterIndices);
+        Assert.True(ScriptTextTemplate.TryMatch(template.Template, "時間: 12.50s", out var captures));
+        Assert.Equal(new[] { "12.50" }, captures);
+    }
 }

@@ -820,9 +820,6 @@ internal sealed class ScriptIndex
             writer.Write(rowId);
         }
 
-        // Write 0 for the retired _sheetByKey map so the binary cache stays wire-compatible.
-        writer.Write(0);
-
         writer.Write(_textByRow.Count);
         foreach (var ((sheet, rowId), text) in _textByRow)
         {
@@ -868,37 +865,34 @@ internal sealed class ScriptIndex
         }
     }
 
-    public void ReadFrom(BinaryReader reader)
+    public void ReadFrom(BinaryReader reader, Dictionary<string, string>? internPool = null)
     {
-        IndexCacheFormat.ReadStrings(reader, _byKey);
-        IndexCacheFormat.ReadStrings(reader, _englishByKey);
+        IndexCacheFormat.ReadStrings(reader, _byKey, internPool, internPool);
+        IndexCacheFormat.ReadStrings(reader, _englishByKey, internPool);
 
-        var rows = reader.ReadInt32();
+        var rows = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 5);
         _rowByKey.EnsureCapacity(_rowByKey.Count + rows);
         for (var i = 0; i < rows; i++)
-            _rowByKey.Add(reader.ReadString(), reader.ReadUInt32());
+            _rowByKey.Add(IndexCacheFormat.ReadInternedString(reader, internPool), reader.ReadUInt32());
 
-        // Drain legacy _sheetByKey entries if reading an older cache file.
-        var sheets = reader.ReadInt32();
-        for (var i = 0; i < sheets; i++)
-        {
-            _ = reader.ReadString();
-            _ = reader.ReadString();
-        }
-
-        var texts = reader.ReadInt32();
+        var texts = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 6);
         _textByRow.EnsureCapacity(_textByRow.Count + texts);
         for (var i = 0; i < texts; i++)
-            _textByRow.Add((reader.ReadString(), reader.ReadUInt32()), reader.ReadString());
+        {
+            var sheet = IndexCacheFormat.ReadInternedString(reader, internPool);
+            var rowId = reader.ReadUInt32();
+            var text = IndexCacheFormat.ReadInternedString(reader, internPool);
+            _textByRow.Add((sheet, rowId), text);
+        }
 
-        var scenes = reader.ReadInt32();
+        var scenes = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 5);
         _sceneByEnglish.EnsureCapacity(_sceneByEnglish.Count + scenes);
         for (var i = 0; i < scenes; i++)
             _sceneByEnglish.Add(reader.ReadString(), reader.ReadUInt32());
 
         IndexCacheFormat.ReadStringSet(reader, _sceneConflicts);
 
-        var templates = reader.ReadInt32();
+        var templates = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 2);
         _templates.EnsureCapacity(_templates.Count + templates);
         _templateKeys.EnsureCapacity(_templateKeys.Count + templates);
         for (var i = 0; i < templates; i++)
@@ -908,25 +902,27 @@ internal sealed class ScriptIndex
             AddTemplate(template, chinese);
         }
 
-        var ambiguous = reader.ReadInt32();
+        var ambiguous = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 5);
         _ambiguous.EnsureCapacity(_ambiguous.Count + ambiguous);
         for (var i = 0; i < ambiguous; i++)
         {
             var key = reader.ReadString();
-            var count = reader.ReadInt32();
+            var count = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxSubItems, minBytesPerItem: 9);
             var candidates = new List<ScriptCandidate>(count);
 
             for (var j = 0; j < count; j++)
             {
-                var display = reader.ReadString();
+                var display = IndexCacheFormat.ReadInternedString(reader, internPool);
 
-                var tokens = new string[reader.ReadInt32()];
+                var tokenCount = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxSubItems, minBytesPerItem: 1);
+                var tokens = new string[tokenCount];
                 for (var t = 0; t < tokens.Length; t++)
-                    tokens[t] = reader.ReadString();
+                    tokens[t] = IndexCacheFormat.ReadInternedString(reader, internPool);
 
-                var dumpKeys = new string[reader.ReadInt32()];
+                var dumpKeyCount = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxSubItems, minBytesPerItem: 1);
+                var dumpKeys = new string[dumpKeyCount];
                 for (var k = 0; k < dumpKeys.Length; k++)
-                    dumpKeys[k] = reader.ReadString();
+                    dumpKeys[k] = IndexCacheFormat.ReadInternedString(reader, internPool);
 
                 candidates.Add(new ScriptCandidate(display, tokens, dumpKeys));
             }

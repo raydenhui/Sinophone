@@ -21,7 +21,9 @@ public sealed partial class TranslationStore
     /// Bumped when the shape or meaning of the index changes, so an old cache is
     /// rebuilt instead of read.
     /// </summary>
-    private const int CacheFormatVersion = 10;
+    internal const int CacheFormatVersion = 11;
+
+    private static readonly TimeSpan StaleTempFileMaxAge = TimeSpan.FromMinutes(5);
 
     private static ReadOnlySpan<byte> CacheMagic => "SNPHIDX1"u8;
 
@@ -51,7 +53,12 @@ public sealed partial class TranslationStore
 
         try
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
+            using var file = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read | FileShare.Delete,
+                1 << 20);
             using var reader = new BinaryReader(file, Encoding.UTF8, leaveOpen: true);
 
             if (!reader.ReadBytes(CacheMagic.Length).AsSpan().SequenceEqual(CacheMagic)
@@ -67,7 +74,14 @@ public sealed partial class TranslationStore
                 return false;
             }
 
-            var primaryVariant = (ChineseVariant)reader.ReadInt32();
+            var rawVariant = reader.ReadInt32();
+            if (!Enum.IsDefined(typeof(ChineseVariant), rawVariant))
+            {
+                log.Warning("Ignoring an index cache with an invalid variant value ({Variant}).", rawVariant);
+                return false;
+            }
+
+            var primaryVariant = (ChineseVariant)rawVariant;
             var usedFallback = reader.ReadBoolean();
 
             var result = new TranslationStore(
@@ -79,7 +93,17 @@ public sealed partial class TranslationStore
                 playerName,
                 log);
 
-            result.ReadCacheBody(reader);
+            var internPool = new Dictionary<string, string>(StringComparer.Ordinal);
+            result.ReadCacheBody(reader, internPool);
+
+            if (file.Position != file.Length)
+            {
+                log.Warning(
+                    "Ignoring an index cache with trailing bytes ({Position} != {Length}).",
+                    file.Position,
+                    file.Length);
+                return false;
+            }
 
             stopwatch.Stop();
             log.Debug(
@@ -120,12 +144,40 @@ public sealed partial class TranslationStore
             }
 
             File.Move(temporary, path, overwrite: true);
+            PruneStaleTemporaryFiles(path, StaleTempFileMaxAge);
             log.Debug("Saved the index cache to {Path}.", path);
         }
         catch (Exception ex)
         {
             log.Warning(ex, "Could not save the index cache.");
             TryDeleteCache(temporary);
+        }
+    }
+
+    internal static void PruneStaleTemporaryFiles(string cachePath, TimeSpan maxAge)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(cachePath);
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return;
+
+            var cutoffUtc = DateTime.UtcNow - maxAge;
+            var pattern = Path.GetFileName(cachePath) + ".*.tmp";
+            foreach (var stalePath in Directory.EnumerateFiles(directory, pattern))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(stalePath) <= cutoffUtc)
+                        File.Delete(stalePath);
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+        catch (Exception)
+        {
         }
     }
 
@@ -175,14 +227,14 @@ public sealed partial class TranslationStore
         }
     }
 
-    private void ReadCacheBody(BinaryReader reader)
+    private void ReadCacheBody(BinaryReader reader, Dictionary<string, string>? internPool = null)
     {
-        _dialogue.ReadFrom(reader);
-        _names.ReadFrom(reader);
-        _addon.ReadFrom(reader);
-        _scripts.ReadFrom(reader);
+        _dialogue.ReadFrom(reader, internPool);
+        _names.ReadFrom(reader, internPool);
+        _addon.ReadFrom(reader, internPool);
+        _scripts.ReadFrom(reader, internPool);
 
-        var count = reader.ReadInt32();
+        var count = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 3);
         _styleLookup.EnsureCapacity(_styleLookup.Count + count);
         for (var i = 0; i < count; i++)
         {
@@ -192,14 +244,15 @@ public sealed partial class TranslationStore
             _styleLookup.Add(key, new UiTextStyle(foreground, glow));
         }
 
-        count = reader.ReadInt32();
+        count = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 10);
         _rowLookup.EnsureCapacity(_rowLookup.Count + count);
         for (var i = 0; i < count; i++)
         {
-            var sheet = reader.ReadString();
+            var sheet = IndexCacheFormat.ReadInternedString(reader, internPool);
             var rowId = reader.ReadUInt32();
-            var field = reader.ReadString();
-            var slots = new string[reader.ReadInt32()];
+            var field = IndexCacheFormat.ReadInternedString(reader, internPool);
+            var slotCount = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxRowSlots, minBytesPerItem: 1);
+            var slots = new string[slotCount];
 
             for (var j = 0; j < slots.Length; j++)
                 slots[j] = reader.ReadBoolean() ? reader.ReadString() : null!;

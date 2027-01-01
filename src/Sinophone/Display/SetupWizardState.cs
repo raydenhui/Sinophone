@@ -30,7 +30,7 @@ public sealed class SetupWizardState
 
     public ChineseVariant Variant { get; private set; } = ChineseVariant.Traditional;
 
-    public bool UseFallbackVariant { get; set; } = true;
+    public bool UseFallbackVariant { get; set; } = false;
 
     public ChineseConversion Conversion { get; set; } = ChineseConversion.None;
 

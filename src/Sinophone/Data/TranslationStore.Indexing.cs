@@ -214,7 +214,7 @@ public sealed partial class TranslationStore
             var englishAlias = MacroNormalizer.ExtractSpeakerPrefix(entry.English);
             var chineseAlias = MacroNormalizer.ExtractSpeakerPrefix(entry.Text);
             var resolvedAliasText = englishAlias.Length > 0 && chineseAlias.Length > 0
-                ? _indexResolver(chineseAlias)
+                ? PrepareDisplay(chineseAlias)
                 : string.Empty;
             if (resolvedAliasText.Length > 0
                 && !string.Equals(englishAlias, "Player", StringComparison.OrdinalIgnoreCase)

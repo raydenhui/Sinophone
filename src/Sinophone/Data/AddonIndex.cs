@@ -496,11 +496,11 @@ internal sealed partial class AddonIndex
         }
     }
 
-    public void ReadFrom(BinaryReader reader)
+    public void ReadFrom(BinaryReader reader, Dictionary<string, string>? internPool = null)
     {
-        IndexCacheFormat.ReadStrings(reader, _labels);
+        IndexCacheFormat.ReadStrings(reader, _labels, internValues: internPool);
 
-        var count = reader.ReadInt32();
+        var count = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 7);
         _templates.EnsureCapacity(_templates.Count + count);
         _templateKeys.EnsureCapacity(_templateKeys.Count + count);
         for (var i = 0; i < count; i++)
@@ -510,12 +510,12 @@ internal sealed partial class AddonIndex
             _templateKeys.Add((template.Template, template.Chinese));
         }
 
-        var exactCount = reader.ReadInt32();
+        var exactCount = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 5);
         _parameterizedExact.EnsureCapacity(_parameterizedExact.Count + exactCount);
         for (var i = 0; i < exactCount; i++)
         {
             var key = reader.ReadString();
-            var listCount = reader.ReadInt32();
+            var listCount = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxSubItems, minBytesPerItem: 7);
             var list = new List<AddonTemplate>(listCount);
             for (var j = 0; j < listCount; j++)
                 list.Add(ReadTemplate(reader));
@@ -553,8 +553,18 @@ internal sealed partial class AddonIndex
         var length = reader.ReadInt32();
 
         int[]? indices = null;
+        if (length < -1 || length > IndexCacheFormat.MaxSubItems)
+            throw new InvalidDataException($"Addon template parameter count {length} is out of bounds.");
+
         if (length >= 0)
         {
+            if (reader.BaseStream.CanSeek)
+            {
+                var remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+                if ((long)length * sizeof(int) > remaining)
+                    throw new InvalidDataException($"Addon template parameter count {length} exceeds remaining stream length ({remaining}).");
+            }
+
             indices = new int[length];
             for (var j = 0; j < length; j++)
                 indices[j] = reader.ReadInt32();

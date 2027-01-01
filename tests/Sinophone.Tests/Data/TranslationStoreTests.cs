@@ -2313,6 +2313,63 @@ public class TranslationStoreTests
         Assert.Equal("盜賊撤退了！", fateCn);
     }
 
+    [Fact]
+    public void TryGetDialogue_ByRowId_PreservesRuntimeParametersForErrorAndLobbySheets()
+    {
+        var errorSheet = new FakeSheetDescriptor("Error", "Text", false, new Dictionary<uint, string[]>
+        {
+            [10] = ["Unable to execute action."],
+        });
+        var lobbySheet = new FakeSheetDescriptor("Lobby", "Text", false, new Dictionary<uint, string[]>
+        {
+            [20] = ["Entering world."],
+        });
+        var artifact = BuildArtifact(
+            "TC",
+            ("Error", "Text", 10, "無法執行。錯誤碼：IntegerParameter(1)。"),
+            ("Lobby", "Text", 20, "正在登入世界：StringParameter(1)。"));
+
+        var store = BuildStore([errorSheet, lobbySheet], artifact);
+
+        var errorContext = new DialogueContext(new DialogueRowId("Error", 10, "Text"));
+        Assert.True(store.TryGetDialogue("Unable to execute action.", in errorContext, out var errorCn));
+        Assert.Contains("IntegerParameter(1)", errorCn);
+
+        var lobbyContext = new DialogueContext(new DialogueRowId("Lobby", 20, "Text"));
+        Assert.True(store.TryGetDialogue("Entering world.", in lobbyContext, out var lobbyCn));
+        Assert.Contains("StringParameter(1)", lobbyCn);
+    }
+
+    [Fact]
+    public void Index_DefersConditionalSpeakerAlias_AndResolvesDynamicallyPerLookup()
+    {
+        var isFemale = false;
+        var scripts = ScriptsWithKeys(
+            ("TEXT_ALIAS_COND_001", "(-Title-)Hello.", "(-<If(PlayerParameter(4))>女稱呼<Else/>男稱呼</If>-)你好。"));
+
+        var store = BuildStore(
+            [],
+            BuildArtifact("TC", scripts),
+            displayResolver: s => MacroNormalizer.CleanForDisplay(
+                s,
+                cond => PlayerConditionEvaluator.Evaluate(cond, isFemale, 0, 0)),
+            indexResolver: s => s.Contains("If(", StringComparison.Ordinal)
+                ? throw new InvalidOperationException("Conditional alias must not resolve eagerly at index time.")
+                : s);
+
+        Assert.True(store.TryGetLineSpeakerAlias("Hello.", out var englishAlias, out var maleLineAlias));
+        Assert.Equal("Title", englishAlias);
+        Assert.Equal("男稱呼", maleLineAlias);
+        Assert.True(store.TryGetName("Title", out var maleGlobalAlias));
+        Assert.Equal("男稱呼", maleGlobalAlias);
+
+        isFemale = true;
+        Assert.True(store.TryGetLineSpeakerAlias("Hello.", out _, out var femaleLineAlias));
+        Assert.Equal("女稱呼", femaleLineAlias);
+        Assert.True(store.TryGetName("Title", out var femaleGlobalAlias));
+        Assert.Equal("女稱呼", femaleGlobalAlias);
+    }
+
     private static FailureRecorder NewRecorder(out string root)
     {
         root = Path.Combine(Path.GetTempPath(), "sinophone-trace-" + Guid.NewGuid().ToString("N"));

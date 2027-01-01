@@ -108,6 +108,7 @@ public class NameIndexTests
     public void CacheRoundTrip_RestoresBothLookups()
     {
         var index = new NameIndex();
+        index.AddSheetText("ENpcResident", "Skywatcher", "眺望者");
         index.AddText("Skywatcher", "眺望者");
         index.AddIfMissing("All", "所有人");
         index.AddRow("BNpcName", 10416, "斯特拉");
@@ -119,9 +120,12 @@ public class NameIndexTests
         Assert.Equal("眺望者", name);
         Assert.True(copy.TryGetRow("BNpcName", 10416, out var rowName));
         Assert.Equal("斯特拉", rowName);
-        Assert.True(copy.HasEnglishSpeakerLookup);
+        Assert.False(copy.HasEnglishSpeakerLookup);
         Assert.True(copy.TryGetEnglishSpeakerName("眺望者", out var englishSpeaker));
         Assert.Equal("Skywatcher", englishSpeaker);
+        Assert.True(copy.TryGetEnglishSpeakerName("所有人", out var aliasSpeaker));
+        Assert.Equal("All", aliasSpeaker);
+        Assert.True(copy.HasEnglishSpeakerLookup);
     }
 
     [Fact]
@@ -131,7 +135,12 @@ public class NameIndexTests
         index.AddSheetText("ENpcResident", "skywatcher", "眺望者");
         index.AddSheetText("Item", "potion", "治療藥");
         index.AddText("potion", "治療藥");
+        index.AddSheetText("Treasure", "coffer", "寶箱");
+        index.AddText("coffer", "寶箱");
+        index.AddSheetText("ENpcResident.Title", "merchant", "商人");
+        index.AddText("merchant", "商人");
         index.AddIfMissing("Distant Echo", "遠方的回音");
+        index.AddIfMissing("Dynamic Alias", "<If(PlayerParameter(4))>女稱呼<Else/>男稱呼</If>");
 
         Assert.False(index.HasEnglishSpeakerLookup);
 
@@ -143,9 +152,12 @@ public class NameIndexTests
         Assert.True(index.TryGetEnglishSpeakerName("遠方的回音", out var alias));
         Assert.Equal("Distant Echo", alias);
         Assert.False(index.TryGetEnglishSpeakerName("治療藥", out _));
+        Assert.False(index.TryGetEnglishSpeakerName("寶箱", out _));
+        Assert.False(index.TryGetEnglishSpeakerName("商人", out _));
+        Assert.False(index.TryGetEnglishSpeakerName("<If(PlayerParameter(4))>女稱呼<Else/>男稱呼</If>", out _));
 
-        // Direct edits in tests still invalidate the reverse lookup and fall back lazily.
-        index.AddText("Alphinaud", "阿爾菲諾");
+        // Direct edits invalidate the reverse lookup and rebuild lazily on next lookup.
+        index.AddSheetText("ENpcResident", "Alphinaud", "阿爾菲諾");
         Assert.False(index.HasEnglishSpeakerLookup);
         Assert.True(index.TryGetEnglishSpeakerName("阿爾菲諾", out var lazy));
         Assert.Equal("Alphinaud", lazy);

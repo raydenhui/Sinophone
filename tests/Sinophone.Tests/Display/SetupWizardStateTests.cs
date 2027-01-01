@@ -180,4 +180,8 @@ public class SetupWizardStateTests
         Assert.True(config.TalkSettings.ShowEnglish);
         Assert.True(config.ItemNameSettings.ShowEnglish);
     }
+
+    [Fact]
+    public void DefaultUseFallbackVariant_IsFalse()
+        => Assert.False(new SetupWizardState().UseFallbackVariant);
 }

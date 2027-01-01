@@ -224,19 +224,19 @@ internal sealed class DialogueTextIndex
         writer.Write(_scriptEntryCount);
     }
 
-    public void ReadFrom(BinaryReader reader)
+    public void ReadFrom(BinaryReader reader, Dictionary<string, string>? internPool = null)
     {
-        IndexCacheFormat.ReadStrings(reader, _text);
+        IndexCacheFormat.ReadStrings(reader, _text, internValues: internPool);
         IndexCacheFormat.ReadStringSet(reader, _sheetKeys);
-        IndexCacheFormat.ReadStrings(reader, _branchNeutral);
+        IndexCacheFormat.ReadStrings(reader, _branchNeutral, internValues: internPool);
         IndexCacheFormat.ReadStringSet(reader, _ambiguousBranchKeys);
 
-        var chocoboKeys = reader.ReadInt32();
+        var chocoboKeys = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxSmallCollection, minBytesPerItem: 5);
         _chocoboBranchNeutral.EnsureCapacity(_chocoboBranchNeutral.Count + chocoboKeys);
         for (var i = 0; i < chocoboKeys; i++)
         {
             var neutral = reader.ReadString();
-            var families = reader.ReadInt32();
+            var families = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxSubItems, minBytesPerItem: 5);
             var byFamily = new Dictionary<uint, string>(families);
             for (var j = 0; j < families; j++)
                 byFamily[reader.ReadUInt32()] = reader.ReadString();
@@ -244,11 +244,19 @@ internal sealed class DialogueTextIndex
             _chocoboBranchNeutral[neutral] = byFamily;
         }
 
-        var aliases = reader.ReadInt32();
+        var aliases = IndexCacheFormat.ReadCount(reader, IndexCacheFormat.MaxEntries, minBytesPerItem: 3);
         _aliases.EnsureCapacity(_aliases.Count + aliases);
         for (var i = 0; i < aliases; i++)
-            _aliases.Add(reader.ReadString(), new SpeakerAlias(reader.ReadString(), reader.ReadString()));
+            _aliases.Add(
+                reader.ReadString(),
+                new SpeakerAlias(
+                    IndexCacheFormat.ReadInternedString(reader, internPool),
+                    IndexCacheFormat.ReadInternedString(reader, internPool)));
 
-        _scriptEntryCount = reader.ReadInt32();
+        var scriptEntryCount = reader.ReadInt32();
+        if (scriptEntryCount < 0)
+            throw new InvalidDataException($"DialogueTextIndex script entry count {scriptEntryCount} cannot be negative.");
+
+        _scriptEntryCount = scriptEntryCount;
     }
 }

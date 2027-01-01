@@ -20,7 +20,7 @@ public static partial class MacroNormalizer
     /// dumps could not name. The whole pair must go, or characters such as 0262 show in
     /// the line.
     /// </summary>
-    [GeneratedRegex(@"<(?:UIForeground|UIGlow|Unknown[0-9A-Fa-f]{2})>.*?</(?:UIForeground|UIGlow|Unknown[0-9A-Fa-f]{2})>",
+    [GeneratedRegex(@"<(UIForeground|UIGlow|Unknown[0-9A-Fa-f]{2})>.*?</\1>",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex TaggedPayloadPattern();
 
@@ -30,7 +30,7 @@ public static partial class MacroNormalizer
     [GeneratedRegex(@"IntegerParameter\((\d+)\)", RegexOptions.CultureInvariant)]
     private static partial Regex IntegerParameterPattern();
 
-    [GeneratedRegex(@"^\s*\(-[^)]*-\)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*\(-[^\r\n]*?-\)", RegexOptions.CultureInvariant)]
     private static partial Regex SpeakerPrefixPattern();
 
     /// <summary>
@@ -69,6 +69,14 @@ public static partial class MacroNormalizer
             {
                 builder.Append(text, open, text.Length - open);
                 break;
+            }
+
+            var nextOpen = text.IndexOf('<', open + 1);
+            if (nextOpen >= 0 && nextOpen < close)
+            {
+                builder.Append(text, open, nextOpen - open);
+                index = nextOpen;
+                continue;
             }
 
             if (IsSoundMarker(text.AsSpan(open + 1, close - open - 1)))

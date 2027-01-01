@@ -50,24 +50,128 @@ public static partial class PlayerConditionEvaluator
             if (!compact.Contains(token, StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            if (compact.Equals(token, StringComparison.OrdinalIgnoreCase))
+                return grandCompanyRowId == expectedRow;
+
+            if (!TryParseComparison(compact, token, out var op, out var threshold))
+                return null;
+
             if (grandCompanyRowId != expectedRow)
-                return false;
-
-            if (compact.StartsWith("GreaterThan(", StringComparison.OrdinalIgnoreCase)
-                && compact.EndsWith(",0)", StringComparison.Ordinal))
             {
-                return grandCompanyRank > 0;
+                // Preserve non-member suppression (e.g. LessThan(PP(53),127) stays false)
+                // so unrelated Grand Company branches do not repeat the player's name.
+                return op == ComparisonOp.Equal && threshold == 0;
             }
 
-            if (compact.StartsWith("LessThan(", StringComparison.OrdinalIgnoreCase)
-                && compact.EndsWith(",127)", StringComparison.Ordinal))
+            return op switch
             {
-                return grandCompanyRank < 127;
-            }
-
-            return true;
+                ComparisonOp.Equal => grandCompanyRank == threshold,
+                ComparisonOp.NotEqual => grandCompanyRank != threshold,
+                ComparisonOp.GreaterThan => grandCompanyRank > threshold,
+                ComparisonOp.GreaterThanOrEqual => grandCompanyRank >= threshold,
+                ComparisonOp.LessThan => grandCompanyRank < threshold,
+                ComparisonOp.LessThanOrEqual => grandCompanyRank <= threshold,
+                _ => null,
+            };
         }
 
         return null;
+    }
+
+    private static bool TryParseComparison(
+        string compact,
+        string token,
+        out ComparisonOp op,
+        out int threshold)
+    {
+        op = default;
+        threshold = 0;
+
+        var openParen = compact.IndexOf('(');
+        if (openParen <= 0 || !compact.EndsWith(')'))
+            return false;
+
+        var opName = compact.AsSpan(0, openParen);
+        if (!TryParseOperator(opName, out op))
+            return false;
+
+        var args = compact.AsSpan(openParen + 1, compact.Length - openParen - 2);
+        var comma = args.IndexOf(',');
+        if (comma <= 0 || comma != args.LastIndexOf(','))
+            return false;
+
+        var left = args[..comma];
+        var right = args[(comma + 1)..];
+
+        if (left.Equals(token, StringComparison.OrdinalIgnoreCase))
+            return int.TryParse(right, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out threshold);
+
+        if (right.Equals(token, StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(left, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out threshold))
+        {
+            op = op switch
+            {
+                ComparisonOp.GreaterThan => ComparisonOp.LessThan,
+                ComparisonOp.GreaterThanOrEqual => ComparisonOp.LessThanOrEqual,
+                ComparisonOp.LessThan => ComparisonOp.GreaterThan,
+                ComparisonOp.LessThanOrEqual => ComparisonOp.GreaterThanOrEqual,
+                _ => op,
+            };
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseOperator(ReadOnlySpan<char> name, out ComparisonOp op)
+    {
+        if (name.Equals("Equal", StringComparison.OrdinalIgnoreCase))
+        {
+            op = ComparisonOp.Equal;
+            return true;
+        }
+
+        if (name.Equals("NotEqual", StringComparison.OrdinalIgnoreCase))
+        {
+            op = ComparisonOp.NotEqual;
+            return true;
+        }
+
+        if (name.Equals("GreaterThan", StringComparison.OrdinalIgnoreCase))
+        {
+            op = ComparisonOp.GreaterThan;
+            return true;
+        }
+
+        if (name.Equals("GreaterThanOrEqual", StringComparison.OrdinalIgnoreCase))
+        {
+            op = ComparisonOp.GreaterThanOrEqual;
+            return true;
+        }
+
+        if (name.Equals("LessThan", StringComparison.OrdinalIgnoreCase))
+        {
+            op = ComparisonOp.LessThan;
+            return true;
+        }
+
+        if (name.Equals("LessThanOrEqual", StringComparison.OrdinalIgnoreCase))
+        {
+            op = ComparisonOp.LessThanOrEqual;
+            return true;
+        }
+
+        op = default;
+        return false;
+    }
+
+    private enum ComparisonOp
+    {
+        Equal,
+        NotEqual,
+        GreaterThan,
+        GreaterThanOrEqual,
+        LessThan,
+        LessThanOrEqual,
     }
 }

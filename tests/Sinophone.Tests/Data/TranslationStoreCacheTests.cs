@@ -115,7 +115,7 @@ public class TranslationStoreCacheTests : IDisposable
         using (var bw = new BinaryWriter(File.Create(path), Encoding.UTF8))
         {
             bw.Write("SNPHIDX1"u8);
-            bw.Write(10);
+            bw.Write(TranslationStore.CacheFormatVersion);
             bw.Write("k");
             bw.Write((int)ChineseVariant.Traditional);
             bw.Write(false);
@@ -161,5 +161,90 @@ public class TranslationStoreCacheTests : IDisposable
         Assert.Equal(["one", "two"], set.OrderBy(static s => s).ToArray());
         Assert.Null(missing);
         Assert.Equal((ushort)0x0223, present);
+    }
+
+    [Theory]
+    [InlineData(int.MaxValue, (int)ChineseVariant.Traditional, false)]
+    [InlineData(0, 999, false)]
+    public void TryLoadCache_RejectsHugeCountAndInvalidVariantWithoutOom(int firstCount, int rawVariant, bool appendTrailing)
+    {
+        var path = _temp.Combine($"corrupt-{firstCount}-{rawVariant}-{appendTrailing}.bin");
+        var fakeLog = new FakePluginLog();
+        var log = new PluginLog(fakeLog, new Configuration(), LogCategory.Data);
+
+        using (var bw = new BinaryWriter(File.Create(path), Encoding.UTF8))
+        {
+            bw.Write("SNPHIDX1"u8);
+            bw.Write(TranslationStore.CacheFormatVersion);
+            bw.Write("k");
+            bw.Write(rawVariant);
+            bw.Write(false);
+            bw.Write(firstCount);
+        }
+
+        var ok = TranslationStore.TryLoadCache(path, "k", [], log, static s => s, null, out var loaded);
+
+        Assert.False(ok);
+        Assert.Null(loaded);
+        Assert.Contains(fakeLog.Entries, static e => e.Level == Serilog.Events.LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public void TryLoadCache_RejectsTrailingBytesAfterEof()
+    {
+        var path = _temp.Combine("trailing.bin");
+        var fakeLog = new FakePluginLog();
+        var log = new PluginLog(fakeLog, new Configuration(), LogCategory.Data);
+        var store = ArtifactTestBuilder.BuildSingleLineStore("DefaultTalk", 1, "Hi", "你好");
+        TranslationStore.SaveCache(path, "k", store, log);
+
+        using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write))
+            stream.WriteByte(0x7F);
+
+        var ok = TranslationStore.TryLoadCache(path, "k", [], log, static s => s, null, out var loaded);
+
+        Assert.False(ok);
+        Assert.Null(loaded);
+        Assert.Contains(fakeLog.Entries, static e => e.Level == Serilog.Events.LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public void PruneStaleTemporaryFiles_DeletesOnlyOldTmpFiles()
+    {
+        var cachePath = _temp.Combine(TranslationStore.CacheFileName);
+        var stalePath = cachePath + ".stale.tmp";
+        var freshPath = cachePath + ".fresh.tmp";
+        File.WriteAllBytes(stalePath, [1]);
+        File.WriteAllBytes(freshPath, [2]);
+        File.SetLastWriteTimeUtc(stalePath, DateTime.UtcNow - TimeSpan.FromMinutes(10));
+        File.SetLastWriteTimeUtc(freshPath, DateTime.UtcNow);
+
+        TranslationStore.PruneStaleTemporaryFiles(cachePath, TimeSpan.FromMinutes(5));
+
+        Assert.False(File.Exists(stalePath));
+        Assert.True(File.Exists(freshPath));
+    }
+
+    [Fact]
+    public void ReadInternedString_ReturnsSameReferenceForRepeatedStrings()
+    {
+        using var ms = new MemoryStream();
+        using (var writer = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write("ENpcResident");
+            writer.Write("ENpcResident");
+            writer.Write("Item");
+        }
+
+        ms.Position = 0;
+        using var reader = new BinaryReader(ms, Encoding.UTF8);
+        var pool = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        var first = IndexCacheFormat.ReadInternedString(reader, pool);
+        var second = IndexCacheFormat.ReadInternedString(reader, pool);
+        var third = IndexCacheFormat.ReadInternedString(reader, pool);
+
+        Assert.True(ReferenceEquals(first, second));
+        Assert.Equal("Item", third);
     }
 }

@@ -29,7 +29,7 @@
     <Version>0.6.5.0</Version>
     <AssemblyVersion>0.6.5.0</AssemblyVersion>
     <FileVersion>0.6.5.0</FileVersion>
-    <Description>Displays the official Simplified or Traditional Chinese translation of FFXIV dialogue in an overlay, alongside the English original.</Description>
+    <Description>Shows the official Simplified (CN) or Traditional (TC) Chinese localization of FFXIV across story dialogue, cutscene subtitles, battle talk, chat bubbles, selection dialogs, quests, nameplates, item tooltips, actions, maps, and game UI. Supports Overlay, plugin-safe Compatible native, and Full native modes, plus one-click built-in CJK font hot-reload. Data comes from official CN/TC game files and works on English, Japanese, German, and French clients.</Description>
     <Company>raydenhui</Company>
     <Copyright>raydenhui 2026</Copyright>
     <PackageProjectUrl>https://github.com/raydenhui/Sinophone</PackageProjectUrl>
