@@ -413,4 +413,73 @@ public class FontReplacementServiceTests : IDisposable
 
     private static string WriteValidPack(string path, string name)
         => FontPackTestBuilder.WriteValidPack(path, name);
+
+    [Fact]
+    public void ApplyAndReload_YieldsAndRestoresOriginalEvenWhenPenumbraIsActive()
+    {
+        var config = new Configuration { Enabled = true, PenumbraSuppliesFonts = false };
+        var reloadCalls = 0;
+        using var service = new FontReplacementService(
+            config,
+            _root,
+            new FakePluginLog(),
+            penumbraSuppliesFonts: () => true,
+            runOnFrameworkThread: action =>
+            {
+                action();
+                return true;
+            },
+            evaluateReloadGuard: () => FontReloadGuardResult.PenumbraActive,
+            performFontReload: () => reloadCalls++);
+
+        var pack = service.Import(WriteValidPack(Path.Combine(_root, "PackA.ttmp2"), "Pack A")).Pack!;
+        var folder = service.Packs.GetFolder(pack.Id)!;
+        service.MarkPackAppliedForTests(pack.Id, FontPackFiles.LocalPathsForFolder(folder));
+        service.MarkFontServedForTests();
+
+        Assert.False(service.ApplyAndReload(enabled: true));
+        Assert.Equal(1, reloadCalls);
+        Assert.True(config.PenumbraSuppliesFonts);
+        Assert.Equal(0, service.GetSessionStats().ActiveRoutes);
+        Assert.Contains("Penumbra", service.Status);
+    }
+
+    [Fact]
+    public void WatchPenumbra_ThrottlesProbesTo500Ms_AndSetsRestartStatusWhenFontWasServed()
+    {
+        var now = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var probes = 0;
+        var registered = false;
+        var config = new Configuration { Enabled = true, PenumbraSuppliesFonts = false };
+        using var service = new FontReplacementService(
+            config,
+            _root,
+            new FakePluginLog(),
+            penumbraRegistered: () =>
+            {
+                probes++;
+                return registered;
+            },
+            penumbraSuppliesFonts: () => true,
+            utcNow: () => now);
+
+        service.MarkFontServedForTests();
+        service.StartWatchingPenumbraForTests(requested: true);
+
+        service.WatchPenumbra();
+        Assert.Equal(1, probes);
+
+        // Within 500ms throttle window -> must not probe again.
+        now = now.AddMilliseconds(250);
+        service.WatchPenumbra();
+        Assert.Equal(1, probes);
+
+        // Past 500ms with Penumbra registered -> sets restart-needed status since fonts were already served.
+        registered = true;
+        now = now.AddMilliseconds(300);
+        service.WatchPenumbra();
+        Assert.Equal(2, probes);
+        Assert.True(config.PenumbraSuppliesFonts);
+        Assert.Contains("Restart", service.Status, StringComparison.OrdinalIgnoreCase);
+    }
 }

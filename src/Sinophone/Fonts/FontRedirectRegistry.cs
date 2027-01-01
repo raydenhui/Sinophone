@@ -101,6 +101,49 @@ internal sealed unsafe class FontRedirectRegistry : IDisposable
     public void ClearActiveRoutes()
         => Interlocked.Exchange(ref _activeByGamePath, EmptyRoutes);
 
+    internal static bool HasFontExtensionBytes(ReadOnlySpan<byte> raw)
+    {
+        var nul = raw.IndexOf((byte)0);
+        if (nul >= 0)
+            raw = raw[..nul];
+
+        if (raw.Length < 4)
+            return false;
+
+        var b0 = raw[^4];
+        var b1 = (byte)(raw[^3] | 0x20);
+        var b2 = (byte)(raw[^2] | 0x20);
+        var b3 = (byte)(raw[^1] | 0x20);
+        return b0 == (byte)'.'
+               && ((b1 == (byte)'f' && b2 == (byte)'d' && b3 == (byte)'t')
+                   || (b1 == (byte)'t' && b2 == (byte)'e' && b3 == (byte)'x'));
+    }
+
+    internal static bool IsFontGamePathBytes(ReadOnlySpan<byte> raw)
+    {
+        var nul = raw.IndexOf((byte)0);
+        if (nul >= 0)
+            raw = raw[..nul];
+
+        ReadOnlySpan<byte> prefix = "common/font/"u8;
+        if (raw.Length < prefix.Length + 4)
+            return false;
+
+        for (var i = 0; i < prefix.Length; i++)
+        {
+            var b = raw[i];
+            if (b == (byte)'\\')
+                b = (byte)'/';
+            else if (b is >= (byte)'A' and <= (byte)'Z')
+                b = (byte)(b | 0x20);
+
+            if (b != prefix[i])
+                return false;
+        }
+
+        return HasFontExtensionBytes(raw);
+    }
+
     public bool TryRedirect(ref byte* path, bool isPartialRead, out uint redirectedHash)
     {
         redirectedHash = 0;
@@ -112,7 +155,7 @@ internal sealed unsafe class FontRedirectRegistry : IDisposable
             return false;
 
         var span = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(path);
-        if (span.IsEmpty)
+        if (!IsFontGamePathBytes(span))
             return false;
 
         var gamePath = Encoding.UTF8.GetString(span);
@@ -127,7 +170,11 @@ internal sealed unsafe class FontRedirectRegistry : IDisposable
     public bool TryResolveLocalPath(ResourceHandle* handle, out FontReplacementService.FontEntry? entry)
     {
         entry = null;
-        if (Volatile.Read(ref _disposed) != 0)
+        if (handle is null || Volatile.Read(ref _disposed) != 0)
+            return false;
+
+        var rawBytes = handle->FileName.AsSpan();
+        if (!HasFontExtensionBytes(rawBytes))
             return false;
 
         var handlePath = FontReplacementService.ReadGamePath(handle);

@@ -516,4 +516,19 @@ public class FontRedirectRegistryTests
         stdString->Capacity = (ulong)(capacity - 1);
         return ptr;
     }
+
+    [Fact]
+    public void ByteLevelFastReject_MatchesFontPathsAndExtensionsWithoutAllocations()
+    {
+        Assert.True(FontRedirectRegistry.IsFontGamePathBytes("common/font/axis_12.fdt"u8));
+        Assert.True(FontRedirectRegistry.IsFontGamePathBytes("COMMON\\FONT\\FONT1.TEX\0garbage"u8));
+        Assert.False(FontRedirectRegistry.IsFontGamePathBytes("chara/human/c0101/obj/body/b0001.tex"u8));
+        Assert.False(FontRedirectRegistry.IsFontGamePathBytes("common/font/readme.txt"u8));
+        Assert.False(FontRedirectRegistry.IsFontGamePathBytes("\0common/font/axis_12.fdt"u8));
+
+        Assert.True(FontRedirectRegistry.HasFontExtensionBytes("C:/packs/font1.TEX\0extra"u8));
+        Assert.True(FontRedirectRegistry.HasFontExtensionBytes("C:/packs/axis_12.fdt"u8));
+        Assert.False(FontRedirectRegistry.HasFontExtensionBytes("C:/packs/texture.dds"u8));
+        Assert.False(FontRedirectRegistry.HasFontExtensionBytes(".fd"u8));
+    }
 }

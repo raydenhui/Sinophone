@@ -85,6 +85,9 @@ public static class FontPackFiles
         if (!normalized.StartsWith("common/font/", StringComparison.Ordinal))
             return false;
 
+        if (normalized.AsSpan("common/font/".Length).IndexOf('/') >= 0)
+            return false;
+
         if (normalized.EndsWith("_lobby.fdt", StringComparison.Ordinal))
             return true;
 

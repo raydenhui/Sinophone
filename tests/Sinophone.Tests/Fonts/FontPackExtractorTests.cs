@@ -510,4 +510,21 @@ public class FontPackExtractorTests : IDisposable
     }
 
     private static Stream ToStream(string text) => new MemoryStream(Encoding.UTF8.GetBytes(text));
+
+    [Fact]
+    public void IsWithinDataBounds_RejectsOverflowingOffsetPlusSize()
+    {
+        Assert.True(FontPackExtractor.IsWithinDataBounds(10, 20, 30));
+        Assert.False(FontPackExtractor.IsWithinDataBounds(long.MaxValue - 5, 10, 100));
+        Assert.False(FontPackExtractor.IsWithinDataBounds(10, long.MaxValue, 100));
+        Assert.False(FontPackExtractor.IsWithinDataBounds(-1, 10, 100));
+        Assert.False(FontPackExtractor.IsWithinDataBounds(10, 0, 100));
+    }
+
+    [Fact]
+    public void CopyToMemory_ThrowsWhenEntryExceedsMaxBytesCap()
+    {
+        using var input = new MemoryStream(new byte[32]);
+        Assert.Throws<InvalidDataException>(() => FontPackExtractor.CopyToMemory(input, maxBytes: 16));
+    }
 }

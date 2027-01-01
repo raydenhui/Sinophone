@@ -132,4 +132,11 @@ public class FontPackFilesTests
         Assert.True(FontPackFiles.FitsDescriptor(new string('a', 259)));
         Assert.False(FontPackFiles.FitsDescriptor(new string('a', 260)));
     }
+
+    [Theory]
+    [InlineData("common/font/sub/axis_12_lobby.fdt")]
+    [InlineData(@"common\font\nested\font1.tex")]
+    [InlineData("common/font/a/b/font_lobby1.tex")]
+    public void IsSupported_RejectsNestedSubdirectories(string path)
+        => Assert.False(FontPackFiles.IsSupported(path));
 }

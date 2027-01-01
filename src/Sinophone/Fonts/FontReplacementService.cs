@@ -116,9 +116,13 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     // The load-time Penumbra check runs before Penumbra registers its IPC. Until that window
     // closes, a second font replacement can turn up and mix its files with ours, which renders
     // some text as the missing-glyph mark.
+    private readonly Func<DateTime> _utcNow;
     private bool _watchingPenumbra;
     private DateTime _penumbraWatchUntil;
+    private DateTime _nextPenumbraProbeUtc;
+    private bool _penumbraNotInstalled;
     private bool _servedAnyFont;
+    private string _status = "The built-in font replacement is off.";
 
     public FontReplacementService(
         Configuration configuration,
@@ -139,6 +143,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         _log = new PluginLog(log, configuration, LogCategory.NativeText);
         _onFontReloaded = onFontReloaded;
         _saveConfiguration = () => _pluginInterface.SavePluginConfig(_configuration);
+        _utcNow = static () => DateTime.UtcNow;
         _packs = new FontPackStore(pluginInterface.GetPluginConfigDirectory());
         _legacyStagingDirectory = Path.Combine(pluginInterface.GetPluginConfigDirectory(), FontDirectoryName);
     }
@@ -154,7 +159,8 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         Func<bool>? installHooks = null,
         Func<Action, bool>? runOnFrameworkThread = null,
         Func<FontReloadGuardResult>? evaluateReloadGuard = null,
-        Action? performFontReload = null)
+        Action? performFontReload = null,
+        Func<DateTime>? utcNow = null)
     {
         _configuration = configuration;
         _pluginInterface = null!;
@@ -171,6 +177,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         _runOnFrameworkThreadOverride = runOnFrameworkThread;
         _evaluateReloadGuardOverride = evaluateReloadGuard;
         _performFontReloadOverride = performFontReload;
+        _utcNow = utcNow ?? (static () => DateTime.UtcNow);
         _packs = new FontPackStore(pluginConfigDirectory);
         _legacyStagingDirectory = Path.Combine(pluginConfigDirectory, FontDirectoryName);
     }
@@ -178,20 +185,23 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     internal void MarkPackAppliedForTests(string packId, IReadOnlyDictionary<string, string> localPaths)
     {
         _registry.Activate(packId, localPaths);
-        _activePackId = packId;
-        _appliedPackId = packId;
+        Volatile.Write(ref _activePackId, packId);
+        Volatile.Write(ref _appliedPackId, packId);
         _cachedExistenceVersion = -1;
     }
+
+    internal void MarkFontServedForTests()
+        => Volatile.Write(ref _servedAnyFont, true);
 
     internal void StartWatchingPenumbraForTests(bool requested = true)
     {
         _requested = requested;
-        _watchingPenumbra = true;
-        _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
+        _penumbraNotInstalled = false;
+        ArmPenumbraWatch(force: true);
     }
 
     /// <summary>What the settings show. Kept short so it fits beside the pack list.</summary>
-    public string Status { get; private set; } = "The built-in font replacement is off.";
+    public string Status => Volatile.Read(ref _status);
 
     /// <summary>True while the file reader hooks are installed.</summary>
     public bool IsActive => _readSqPackHook is not null;
@@ -210,7 +220,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
                 _configuration.Enabled,
                 _configuration.PenumbraSuppliesFonts,
                 selected,
-                _appliedPackId,
+                Volatile.Read(ref _appliedPackId),
                 exists);
         }
     }
@@ -242,7 +252,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     {
         var normalized = packId?.Trim() ?? string.Empty;
         return normalized.Length > 0
-               && string.Equals(_appliedPackId, normalized, StringComparison.Ordinal)
+               && string.Equals(Volatile.Read(ref _appliedPackId), normalized, StringComparison.Ordinal)
                && _registry.ActiveCount > 0;
     }
 
@@ -269,8 +279,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         if (enabled && _configuration.PenumbraSuppliesFonts)
         {
             ClearActiveRouting("Penumbra already replaces the game font. The built-in font is off.");
-            _watchingPenumbra = true;
-            _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
+            ArmPenumbraWatch();
             return;
         }
 
@@ -289,22 +298,47 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         ApplyCurrent();
     }
 
+    private void ArmPenumbraWatch(bool force = false)
+    {
+        if (!force && _penumbraNotInstalled)
+            return;
+
+        _watchingPenumbra = true;
+        _penumbraWatchUntil = _utcNow().AddSeconds(45);
+        _nextPenumbraProbeUtc = DateTime.MinValue;
+    }
+
     /// <summary>
     /// Called every frame while the plugin is loaded. Penumbra registers after this plugin, so the
     /// check in <see cref="ApplyCurrent"/> can miss and leave two font replacements on the same
     /// files. A missed request mixes two atlases and glyph tables, and some text then draws as the
-    /// missing-glyph mark. As soon as Penumbra answers, this backs off for the rest of the session
-    /// and remembers it for the next start.
+    /// missing-glyph mark. Probes are throttled to 500 ms and stop re-arming if Penumbra is absent.
     /// </summary>
     public void WatchPenumbra()
     {
         if (IsDisposed || !_watchingPenumbra)
             return;
 
-        if (!PenumbraRegistered() && DateTime.UtcNow < _penumbraWatchUntil)
+        var now = _utcNow();
+        if (now < _nextPenumbraProbeUtc)
             return;
 
-        _watchingPenumbra = false;
+        _nextPenumbraProbeUtc = now.AddMilliseconds(500);
+
+        if (!PenumbraRegistered())
+        {
+            if (now < _penumbraWatchUntil)
+                return;
+
+            _watchingPenumbra = false;
+            _penumbraNotInstalled = true;
+        }
+        else
+        {
+            _watchingPenumbra = false;
+            _penumbraNotInstalled = false;
+        }
+
         var supplies = PenumbraSuppliesFonts();
         if (supplies == _configuration.PenumbraSuppliesFonts)
             return;
@@ -323,8 +357,10 @@ public sealed unsafe partial class FontReplacementService : IDisposable
 
         // Only step aside when nothing of ours reached the atlas. Once a font file is loaded, the
         // two sets cannot be separated again without a restart.
-        if (!_servedAnyFont)
+        if (!Volatile.Read(ref _servedAnyFont))
             ClearActiveRouting("Penumbra already replaces the game font. The built-in font is off.");
+        else
+            SetStatus("Penumbra also replaces the game font. Restart the game to avoid mixed font glyphs.");
     }
 
     private bool PenumbraRegistered()
@@ -366,9 +402,10 @@ public sealed unsafe partial class FontReplacementService : IDisposable
 
         _requested = enabled;
         _cachedExistenceVersion = -1;
+        var applied = Volatile.Read(ref _appliedPackId);
         if (!enabled)
         {
-            SetStatus(_appliedPackId.Length > 0
+            SetStatus(applied.Length > 0
                 ? "Plugin disabled. Click Apply & reload font to restore the original font."
                 : "The built-in font replacement is off.");
             return;
@@ -377,7 +414,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         var id = ActivePackId;
         if (id.Length == 0)
         {
-            SetStatus(_appliedPackId.Length > 0
+            SetStatus(applied.Length > 0
                 ? "Original font selected. Click Apply & reload font to restore it."
                 : "The game's original font is selected.");
             return;
@@ -390,7 +427,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
             return;
         }
 
-        if (string.Equals(id, _appliedPackId, StringComparison.Ordinal))
+        if (string.Equals(id, applied, StringComparison.Ordinal))
         {
             SetStatus($"Active: {name}.");
             return;
@@ -547,11 +584,10 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         var redirectPaths = FontPackFiles.WithLobbyFallback(localPaths!, out var aliasedLobby);
         var count = _registry.Activate(id, redirectPaths);
         _loggedRedirects.Clear();
-        _activePackId = id;
-        _appliedPackId = id;
-        _watchingPenumbra = true;
-        _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
-        Status = $"Active: {count} files from {name}.";
+        Volatile.Write(ref _activePackId, id);
+        Volatile.Write(ref _appliedPackId, id);
+        ArmPenumbraWatch();
+        SetStatus($"Active: {count} files from {name}.");
         _log.Info("Font pack active at startup: {Status}", Status);
         LogPackDetails(name!, localPaths!, count, aliasedLobby);
     }
@@ -648,14 +684,14 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     internal FontSessionStats GetSessionStats()
         => new(
             ActivePackId,
-            _appliedPackId,
+            Volatile.Read(ref _appliedPackId),
             IsActive,
             IsReloading,
             _registry.ActiveCount,
             _registry.SessionRootedPathCount,
             _registry.SessionTextureCrcCount,
             _registry.AllocatedPointerCount,
-            _servedAnyFont);
+            Volatile.Read(ref _servedAnyFont));
 
     internal readonly record struct FontSessionStats(
         string ActivePackId,
@@ -672,17 +708,17 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     private void ClearActiveRouting(string status)
     {
         _registry.ClearActiveRoutes();
-        _appliedPackId = string.Empty;
-        _activePackId = string.Empty;
+        Volatile.Write(ref _appliedPackId, string.Empty);
+        Volatile.Write(ref _activePackId, string.Empty);
         SetStatus(status);
     }
 
     private void SetStatus(string status)
     {
-        if (!string.Equals(Status, status, StringComparison.Ordinal))
+        if (!string.Equals(Volatile.Read(ref _status), status, StringComparison.Ordinal))
             _log.Debug("Font: {Status}", status);
 
-        Status = status;
+        Volatile.Write(ref _status, status);
     }
 
     /// <summary>
@@ -790,8 +826,8 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         foreach (var deferredId in _registry.DrainDeferredRemovals())
             _packs.Remove(deferredId);
 
-        _appliedPackId = string.Empty;
-        _activePackId = string.Empty;
+        Volatile.Write(ref _appliedPackId, string.Empty);
+        Volatile.Write(ref _activePackId, string.Empty);
         SetStatus("The built-in font replacement is off.");
     }
 
