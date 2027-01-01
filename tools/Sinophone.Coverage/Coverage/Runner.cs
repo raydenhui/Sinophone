@@ -37,6 +37,7 @@ internal sealed class Tally
     public int Total;
     public int Resolved;
     public int ResolvedById;
+    public int ResolvedShowEnglish;
     public int Unresolved;
     public int NoChinese;
     public int Exact;

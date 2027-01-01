@@ -104,6 +104,16 @@ public sealed class NativeProtection
         => !string.IsNullOrEmpty(sheetName)
            && (IsBlockedSheet(sheetName) || _columns.ContainsKey(sheetName));
 
+    /// <summary>Enumerates every configured protected (sheet, EXH column index) entry.</summary>
+    public IEnumerable<(string Sheet, int ColumnIndex)> EnumerateProtectedColumns()
+    {
+        foreach (var (sheet, columns) in _columns)
+        {
+            foreach (var columnIndex in columns)
+                yield return (sheet, columnIndex);
+        }
+    }
+
     /// <summary>
     /// Returns the string-column slot indices (<c>0..StringColumns.Length - 1</c>) allowed for
     /// <paramref name="sheetName"/> after removing protected columns and intersecting with

@@ -130,6 +130,7 @@ internal sealed class NativePageEvaluator
         }
 
         ValidateRawSheetSpecsAgainstSchemas(allWarnings);
+        ValidateProtectionColumnsAgainstSchemas(allWarnings);
 
         return new NativePageEvaluationResult(bySurface, allWarnings);
     }
@@ -376,6 +377,24 @@ internal sealed class NativePageEvaluator
         }
     }
 
+    private void ValidateProtectionColumnsAgainstSchemas(List<SchemaWarning> allWarnings)
+    {
+        foreach (var (sheet, columnIndex) in NativeProtection.Default.EnumerateProtectedColumns())
+        {
+            if (!_primary.TryGetSchema(sheet, out var schema))
+                continue;
+
+            if (!schema.HasColumnIndex(columnIndex))
+            {
+                allWarnings.Add(new SchemaWarning(
+                    "NativeProtection",
+                    sheet,
+                    "ProtectedColumnNotString",
+                    $"Protected EXH column {columnIndex} is not a string column in EXH ({schema.StringColumns.Length} string slot(s), {schema.Columns.Length} total column(s))."));
+            }
+        }
+    }
+
     /// <summary>
     /// Detects the PR #390 bug class (such as <c>ConfigKey</c> slot 0 internal ASCII <c>Label</c>
     /// vs slot 1 localized <c>Text</c>): flags any writable/mapped slot whose non-empty rows are
@@ -459,14 +478,10 @@ internal sealed class NativePageEvaluator
 
     internal static bool ContainsHan(string text)
     {
-        foreach (var ch in text)
+        foreach (var rune in text.EnumerateRunes())
         {
-            if ((ch >= '\u4E00' && ch <= '\u9FFF')
-                || (ch >= '\u3400' && ch <= '\u4DBF')
-                || (ch >= '\uF900' && ch <= '\uFAFF'))
-            {
+            if (NativeTextScript.IsHan(rune.Value))
                 return true;
-            }
         }
 
         return false;
@@ -492,29 +507,8 @@ internal sealed class NativePageEvaluator
         return hasLetter;
     }
 
-    private static string DecodePlainText(byte[] rawBytes)
-    {
-        if (rawBytes.Length == 0)
-            return string.Empty;
-
-        var buffer = new List<byte>(rawBytes.Length);
-        for (var i = 0; i < rawBytes.Length; i++)
-        {
-            var b = rawBytes[i];
-            if (b == 0x02 && i + 2 < rawBytes.Length)
-            {
-                var lengthByte = rawBytes[i + 2];
-                var payloadLen = lengthByte >= 1 ? lengthByte - 1 : 0;
-                i += 2 + payloadLen;
-                continue;
-            }
-
-            if (b != 0x00 && b != 0x03)
-                buffer.Add(b);
-        }
-
-        return buffer.Count == 0 ? string.Empty : Encoding.UTF8.GetString(buffer.ToArray());
-    }
+    internal static string DecodePlainText(byte[] rawBytes)
+        => RawLookupHelpers.DecodeSeStringPlainText(rawBytes);
 
     private static Configuration SingleComponentPageConfig(TranslationSurface surface)
     {

@@ -723,6 +723,7 @@ internal static class Report
                                 inGame.Translatable,
                                 inGame.Resolved,
                                 inGame.ResolvedById,
+                                inGame.ResolvedShowEnglish,
                                 inGame.Unresolved,
                                 inGame.Exact,
                                 inGame.ExactTotal,
@@ -777,6 +778,7 @@ internal static class Report
                     staticAudit.TotalStaticSheetRules,
                     ErrorCount = staticAudit.Errors.Count,
                 },
+                SchemaWarningCount = nativePage?.AllWarnings.Count ?? 0,
                 NativePage = nativePage?.BySurface.ToDictionary(
                     static kv => kv.Key.ToString(),
                     static kv => new
@@ -793,6 +795,7 @@ internal static class Report
                         kv.Value.Translatable,
                         kv.Value.Resolved,
                         kv.Value.ResolvedById,
+                        kv.Value.ResolvedShowEnglish,
                         kv.Value.Exact,
                         kv.Value.ExactById,
                     }),
@@ -819,7 +822,8 @@ internal static class Report
 
     /// <summary>
     /// Compares a two-mode run against a v1 or v2 baseline. Fails on static audit errors,
-    /// NativePage cell regressions, InGameText regressions, or legacy component regressions.
+    /// StaticAudit drops, SchemaWarningCount increases, NativePage cell regressions,
+    /// InGameText regressions, or legacy component regressions.
     /// </summary>
     public static int GateV2(
         string baselinePath,
@@ -836,6 +840,25 @@ internal static class Report
         {
             Console.Error.WriteLine($"GATE static-audit: {staticAudit.Errors.Count} static invariant error(s).");
             failures += staticAudit.Errors.Count;
+        }
+
+        if (root.TryGetProperty("StaticAudit", out var auditElem)
+            && auditElem.ValueKind == JsonValueKind.Object)
+        {
+            CheckAuditMinimum(auditElem, "TotalSurfaces", staticAudit.Surfaces.Count, ref failures);
+            CheckAuditMinimum(auditElem, "TotalPageComponents", staticAudit.TotalPageComponents, ref failures);
+            CheckAuditMinimum(auditElem, "TotalInGameTextSurfaces", staticAudit.TotalInGameTextSurfaces, ref failures);
+            CheckAuditMinimum(auditElem, "TotalOverlaySurfaces", staticAudit.TotalOverlaySurfaces, ref failures);
+            CheckAuditMinimum(auditElem, "TotalSupersededSurfaces", staticAudit.TotalSupersededSurfaces, ref failures);
+            CheckAuditMinimum(auditElem, "TotalStaticSheetRules", staticAudit.TotalStaticSheetRules, ref failures);
+        }
+
+        if (nativePage is not null
+            && root.TryGetProperty("SchemaWarningCount", out var warnElem)
+            && nativePage.AllWarnings.Count > warnElem.GetInt32())
+        {
+            Console.Error.WriteLine($"GATE SchemaWarningCount: {nativePage.AllWarnings.Count:N0}, baseline {warnElem.GetInt32():N0}.");
+            failures++;
         }
 
         if (root.TryGetProperty("NativePage", out var nativePageElem)
@@ -881,6 +904,11 @@ internal static class Report
                     Console.Error.WriteLine($"GATE InGameText.{entry.Name}: resolved {tally.Resolved:N0}, baseline {before:N0}.");
                     failures++;
                 }
+
+                CheckOptionalMinimum(entry.Value, "ResolvedById", tally.ResolvedById, $"InGameText.{entry.Name}", ref failures);
+                CheckOptionalMinimum(entry.Value, "ResolvedShowEnglish", tally.ResolvedShowEnglish, $"InGameText.{entry.Name}", ref failures);
+                CheckOptionalMinimum(entry.Value, "Exact", tally.Exact, $"InGameText.{entry.Name}", ref failures);
+                CheckOptionalMinimum(entry.Value, "ExactById", tally.ExactById, $"InGameText.{entry.Name}", ref failures);
             }
         }
 
@@ -893,6 +921,24 @@ internal static class Report
         }
 
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void CheckAuditMinimum(JsonElement auditElem, string property, int actual, ref int failures)
+    {
+        if (auditElem.TryGetProperty(property, out var expectedElem) && actual < expectedElem.GetInt32())
+        {
+            Console.Error.WriteLine($"GATE StaticAudit.{property}: {actual:N0}, baseline {expectedElem.GetInt32():N0}.");
+            failures++;
+        }
+    }
+
+    private static void CheckOptionalMinimum(JsonElement entry, string property, int actual, string scope, ref int failures)
+    {
+        if (entry.TryGetProperty(property, out var expectedElem) && actual < expectedElem.GetInt32())
+        {
+            Console.Error.WriteLine($"GATE {scope}.{property}: {actual:N0}, baseline {expectedElem.GetInt32():N0}.");
+            failures++;
+        }
     }
 
     internal static string BuildModeTag(bool page, bool inGame, bool overlay)

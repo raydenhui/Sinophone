@@ -285,4 +285,115 @@ public class CoverageToolTests
                 Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public void NativePageEvaluator_DecodePlainTextAndContainsHan_HandlePackedUIntAndAstralCJK()
+    {
+        // SeString macro with 220-byte payload (> 0xCE, so encoded as 0xF0 0xDC), followed by UTF-8 "abc".
+        var raw = new List<byte> { 0x02, 0x08 };
+        Assert.True(Sinophone.Native.NativeSeString.TryWritePackedUInt(raw, 220));
+        for (var i = 0; i < 220; i++)
+            raw.Add((byte)'X');
+        raw.Add(0x03);
+        raw.AddRange("abc"u8);
+        Assert.Equal("abc", NativePageEvaluator.DecodePlainText(raw.ToArray()));
+
+        // CJK Unified Ideographs Extension B (U+20000) surrogate pair.
+        Assert.True(NativePageEvaluator.ContainsHan("\U00020000"));
+        Assert.False(NativePageEvaluator.ContainsHan("English 123"));
+    }
+
+    [Fact]
+    public void Options_Parse_ValidatesVariantAndReadsGameSqPack()
+    {
+        Assert.Throws<ArgumentException>(() => Coverage::Options.Parse(["--variant", "jp"]));
+        var opts = Coverage::Options.Parse(["--variant", "cn", "--game-sqpack", "/tmp/sqpack"]);
+        Assert.Equal("cn", opts.Variant);
+        Assert.Equal("/tmp/sqpack", opts.GameSqPackDirectory);
+    }
+
+    [Fact]
+    public void Report_GateV2_CatchesStaticAuditSchemaWarningsAndOptionalInGameRegressions()
+    {
+        var audit = StaticAuditor.Run();
+        var nativePage = new NativePageEvaluationResult([], []);
+        var inGame = new Dictionary<Sinophone.Display.TranslationSurface, Tally>
+        {
+            [Sinophone.Display.TranslationSurface.Actions] = new()
+            {
+                Total = 10,
+                Resolved = 8,
+                ResolvedById = 8,
+                ResolvedShowEnglish = 7,
+                Exact = 6,
+                ExactById = 6,
+            },
+        };
+
+        var baselinePath = WriteBaseline($$"""
+            {
+              "FormatVersion": 2,
+              "StaticAudit": {
+                "TotalSurfaces": {{audit.Surfaces.Count}},
+                "TotalPageComponents": {{audit.TotalPageComponents}},
+                "TotalInGameTextSurfaces": {{audit.TotalInGameTextSurfaces}},
+                "TotalOverlaySurfaces": {{audit.TotalOverlaySurfaces}},
+                "TotalSupersededSurfaces": {{audit.TotalSupersededSurfaces}},
+                "TotalStaticSheetRules": {{audit.TotalStaticSheetRules + 1}}
+              },
+              "SchemaWarningCount": 0,
+              "InGameText": {
+                "Actions": { "Resolved": 8, "ResolvedById": 8, "ResolvedShowEnglish": 7, "Exact": 6, "ExactById": 6 }
+              }
+            }
+            """);
+
+        try
+        {
+            // StaticAudit.TotalStaticSheetRules drop fails GateV2.
+            Assert.Equal(1, Report.GateV2(baselinePath, audit, nativePage, inGame, null));
+
+            // Matching StaticAudit with increased SchemaWarningCount fails GateV2.
+            File.WriteAllText(baselinePath, $$"""
+                {
+                  "FormatVersion": 2,
+                  "StaticAudit": {
+                    "TotalSurfaces": {{audit.Surfaces.Count}},
+                    "TotalStaticSheetRules": {{audit.TotalStaticSheetRules}}
+                  },
+                  "SchemaWarningCount": 0,
+                  "InGameText": {
+                    "Actions": { "Resolved": 8, "ResolvedById": 8, "ResolvedShowEnglish": 7, "Exact": 6, "ExactById": 6 }
+                  }
+                }
+                """);
+            var warnPage = new NativePageEvaluationResult([], [new SchemaWarning("S", "Sh", "K", "D")]);
+            Assert.Equal(1, Report.GateV2(baselinePath, audit, warnPage, inGame, null));
+
+            // Regress ResolvedShowEnglish / Exact / ExactById individually.
+            var dropShowEn = new Dictionary<Sinophone.Display.TranslationSurface, Tally>
+            {
+                [Sinophone.Display.TranslationSurface.Actions] = new() { Resolved = 8, ResolvedById = 8, ResolvedShowEnglish = 6, Exact = 6, ExactById = 6 },
+            };
+            Assert.Equal(1, Report.GateV2(baselinePath, audit, nativePage, dropShowEn, null));
+
+            var dropExact = new Dictionary<Sinophone.Display.TranslationSurface, Tally>
+            {
+                [Sinophone.Display.TranslationSurface.Actions] = new() { Resolved = 8, ResolvedById = 8, ResolvedShowEnglish = 7, Exact = 5, ExactById = 6 },
+            };
+            Assert.Equal(1, Report.GateV2(baselinePath, audit, nativePage, dropExact, null));
+
+            var dropExactById = new Dictionary<Sinophone.Display.TranslationSurface, Tally>
+            {
+                [Sinophone.Display.TranslationSurface.Actions] = new() { Resolved = 8, ResolvedById = 8, ResolvedShowEnglish = 7, Exact = 6, ExactById = 5 },
+            };
+            Assert.Equal(1, Report.GateV2(baselinePath, audit, nativePage, dropExactById, null));
+
+            Assert.Equal(0, Report.GateV2(baselinePath, audit, nativePage, inGame, null));
+        }
+        finally
+        {
+            File.Delete(baselinePath);
+        }
+    }
 }

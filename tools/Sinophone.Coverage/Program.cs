@@ -82,14 +82,39 @@ if (runInGame)
             var url = $"{options.DumpBaseUrl}/csv/{options.Language}/{Uri.EscapeDataString(name)}";
             Console.WriteLine($"downloading {name} …");
 
-            try
+            var downloaded = false;
+            Exception? lastError = null;
+            for (var attempt = 1; attempt <= 3; attempt++)
             {
-                var bytes = await http.GetByteArrayAsync(url);
-                await File.WriteAllBytesAsync(path, bytes);
+                var tempPath = $"{path}.tmp.{Guid.NewGuid():N}";
+                try
+                {
+                    var bytes = await http.GetByteArrayAsync(url);
+                    await File.WriteAllBytesAsync(tempPath, bytes);
+                    File.Move(tempPath, path, overwrite: true);
+                    downloaded = true;
+                    break;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+                {
+                    lastError = ex;
+                    if (File.Exists(tempPath))
+                        File.Delete(tempPath);
+
+                    if (attempt < 3)
+                        await Task.Delay(attempt == 1 ? 500 : 1500);
+                }
+                catch
+                {
+                    if (File.Exists(tempPath))
+                        File.Delete(tempPath);
+                    throw;
+                }
             }
-            catch (HttpRequestException ex)
+
+            if (!downloaded)
             {
-                Console.Error.WriteLine($"could not download {url}: {ex.Message}");
+                Console.Error.WriteLine($"could not download {url}: {lastError?.Message}");
                 return 2;
             }
         }
@@ -110,6 +135,13 @@ var fallbackSuffix = isCn ? "tc" : "chs";
 var versionFile = Path.Combine(rawRoot, "version.txt");
 var gameVersion = File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : string.Empty;
 
+if (options.GameSqPackDirectory is not null
+    && !File.Exists(Path.Combine(options.GameSqPackDirectory, "ffxiv", "0a0000.win32.index")))
+{
+    Console.Error.WriteLine($"No game SqPack at {options.GameSqPackDirectory}. Pass a folder containing ffxiv/0a0000.win32.index.");
+    return 2;
+}
+
 using var rawSource = new NativeRawPageSource(sqpackDirectory, rawSuffix);
 var primaryReader = new RawPageSourceAdapter(rawSource);
 
@@ -120,8 +152,12 @@ var fallbackSqPackDir = options.FallbackDataDirectory is not null
 if (File.Exists(Path.Combine(fallbackSqPackDir, "ffxiv", "0a0000.win32.index")))
     fallbackSource = new NativeRawPageSource(fallbackSqPackDir, fallbackSuffix);
 
+Lumina.GameData? gameData = null;
 try
 {
+    if (options.GameSqPackDirectory is not null)
+        gameData = new Lumina.GameData(options.GameSqPackDirectory, new Lumina.LuminaOptions { CacheFileResources = false });
+
     var fallbackReader = fallbackSource is not null ? new RawPageSourceAdapter(fallbackSource) : null;
     var staticAudit = StaticAuditor.Run();
 
@@ -138,9 +174,12 @@ try
 
     if (runInGame)
     {
+        Func<string, byte[]?> readClientFile = gameData is not null
+            ? path => gameData.GetFile(path)?.Data
+            : static _ => null;
         var artifact = RawExdTranslationLoader.BuildArtifact(
             rawSource,
-            _ => null,
+            readClientFile,
             options.Language,
             isCn ? "CN" : "TC",
             gameVersion,
@@ -252,6 +291,7 @@ try
 }
 finally
 {
+    gameData?.Dispose();
     fallbackSource?.Dispose();
 }
 
@@ -260,6 +300,8 @@ internal sealed class Options
     public string DataDirectory { get; private set; } = DefaultDataDirectory();
 
     public string? FallbackDataDirectory { get; private set; }
+
+    public string? GameSqPackDirectory { get; private set; }
 
     public string? EnDirectory { get; private set; }
 
@@ -320,6 +362,9 @@ internal sealed class Options
                 case "--fallback-data":
                     options.FallbackDataDirectory = Next(args, ref i);
                     break;
+                case "--game-sqpack":
+                    options.GameSqPackDirectory = Next(args, ref i);
+                    break;
                 case "--en":
                     options.EnDirectory = Next(args, ref i);
                     break;
@@ -361,6 +406,9 @@ internal sealed class Options
             }
         }
 
+        if (options.Variant is not ("tc" or "cn"))
+            throw new ArgumentException($"--variant must be tc or cn, not {options.Variant}.");
+
         if (options.Language is not ("en" or "ja" or "de" or "fr"))
             throw new ArgumentException($"--language must be en, ja, de, or fr, not {options.Language}.");
 
@@ -394,6 +442,7 @@ internal sealed class Options
             --mode <both|page|in-game> evaluation mode when --data is provided (default: both)
             --data <dir>               folder with native/raw/<variant>/sqpack
             --fallback-data <dir>      optional fallback variant raw folder
+            --game-sqpack <dir>        optional live game sqpack folder for script pairing
             --language <code>          client language: en, ja, de, or fr (default: en)
             --en <dir>                 folder with the dump CSVs (default: <data>/<language>-csv)
             --out <dir>                report folder (default: <data>/coverage)
