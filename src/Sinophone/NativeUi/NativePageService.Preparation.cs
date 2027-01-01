@@ -1,5 +1,6 @@
 using Sinophone.Data;
 using Sinophone.Display;
+using Sinophone.Fonts;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -104,7 +105,8 @@ public sealed partial class NativePageService
         CancellationToken token)
     {
         var pool = new NativePagePool(EnvironmentDirectory(envKey));
-        if (pool.TryLoadManifest(key, FormatVersion, out var existingManifest, out var existingRoutes, verifyFiles: true))
+        if (pool.TryLoadManifest(key, FormatVersion, out var existingManifest, out var existingRoutes, verifyFiles: true)
+            && AllRoutesFitDescriptor(existingRoutes))
         {
             return new PrepareResult(
                 envKey,
@@ -241,6 +243,16 @@ public sealed partial class NativePageService
                     .Select(page => $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd")
                     .ToList();
                 var targetCache = pool.CacheFor(bucket);
+                if (!ValidateCachePathsFitDescriptor(targetCache, rulePaths, out _))
+                {
+                    var reason = $"{rule.Sheet}: local cache path exceeds {FontPackFiles.MaxLocalPathLength - 1} characters";
+                    handledSheets.Add(rule.Sheet);
+                    skipped.Add(reason);
+                    poolIndex.Skipped[entryKey] = reason;
+                    indexDirty = true;
+                    continue;
+                }
+
                 var bilingualSlots = mode == NativePageTextMode.Bilingual ? rule.BilingualSlotSet() : null;
 
                 ExhSchema? sourceSchema = null;
@@ -503,7 +515,8 @@ public sealed partial class NativePageService
                 return true;
             }
 
-            if (pool.HasAllPages(bucket, cached.Pages))
+            if (pool.HasAllPages(bucket, cached.Pages)
+                && ValidateCachePathsFitDescriptor(pool.CacheFor(bucket), cached.Pages, out _))
             {
                 foreach (var path in cached.Pages)
                     written[path] = (sheetName, bucket);
@@ -526,6 +539,35 @@ public sealed partial class NativePageService
         }
 
         return false;
+    }
+
+    internal static bool ValidateCachePathsFitDescriptor(
+        NativePageCache cache,
+        IEnumerable<string> gamePaths,
+        out string? offendingPath)
+    {
+        foreach (var gamePath in gamePaths)
+        {
+            if (!cache.TryResolve(gamePath, out var localPath) || !FontPackFiles.FitsDescriptor(localPath))
+            {
+                offendingPath = gamePath;
+                return false;
+            }
+        }
+
+        offendingPath = null;
+        return true;
+    }
+
+    internal static bool AllRoutesFitDescriptor(IReadOnlyDictionary<string, string> routes)
+    {
+        foreach (var localPath in routes.Values)
+        {
+            if (!FontPackFiles.FitsDescriptor(localPath))
+                return false;
+        }
+
+        return true;
     }
 
     private static void RecordEmptyPoolSheet(
@@ -585,7 +627,8 @@ public sealed partial class NativePageService
         resolvedRoutes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         return pool.SaveManifest(key, manifest)
                && pool.TryLoadManifest(key, formatVersion, out _, out resolvedRoutes, verifyFiles: false)
-               && resolvedRoutes.Count > 0;
+               && resolvedRoutes.Count > 0
+               && AllRoutesFitDescriptor(resolvedRoutes);
     }
 
     internal static bool ShouldReportIncompletePageSet(int builtPages, int skippedBeforeRule, int skippedAfterRule)
@@ -870,6 +913,18 @@ public sealed partial class NativePageService
             return false;
         }
 
+        var suffix = schema.PageSuffix(language);
+        var candidatePaths = schema.Pages.Select(page => $"exd/{name}_{page.StartId}{suffix}.exd");
+        if (!ValidateCachePathsFitDescriptor(cache, candidatePaths, out _))
+        {
+            var reason = $"{name}: local cache path exceeds {FontPackFiles.MaxLocalPathLength - 1} characters";
+            handledSheets.Add(name);
+            skipped.Add(reason);
+            poolIndex.Skipped[entryKey] = reason;
+            indexDirty = true;
+            return false;
+        }
+
         var skippedBefore = skipped.Count;
         var (builtPages, anyChanged, noMatchingRows, writtenPaths) = BuildAndWriteRawPages(
             name,
@@ -938,7 +993,7 @@ public sealed partial class NativePageService
 
     /// <summary>
     /// Combines primary/fallback raw EXD bytes with optional OpenCC conversion, live-page fill,
-    /// row/cell filtering or slot filtering, and optional bilingual formatting.
+    /// row/cell filtering or slot filtering, and optional bilingual formatting in a single pass.
     /// </summary>
     internal static RawPageBuildOutcome BuildRawPage(
         string pagePath,
@@ -955,6 +1010,9 @@ public sealed partial class NativePageService
         RowFilterMode rowFilterMode = RowFilterMode.ScriptKey,
         IReadOnlySet<int>? allowedStringSlots = null)
     {
+        var isRowFiltered = rowFilter != ScriptRowFilter.All;
+        var isSlotRestricted = allowedStringSlots is not null;
+
         if (allowedStringSlots is { Count: 0 })
         {
             if (gameBytes is null)
@@ -966,164 +1024,70 @@ public sealed partial class NativePageService
             return new RawPageBuildOutcome(gameBytes, Changed: false, Failed: false, 0, 0);
         }
 
-        byte[]? data = null;
-        if (primaryRawBytes is not null)
-        {
-            data = primaryRawBytes;
-            if (convertOutput is not null)
-            {
-                var outConverted = ExdPageBuilder.ConvertRawPage(data, schema, convertOutput);
-                if (outConverted.Error is null)
-                    data = outConverted.Data;
-            }
-
-            if (fallbackRawBytes is not null)
-            {
-                var mergedFb = ExdPageBuilder.MergeFallbackRaw(data, fallbackRawBytes, schema, convertFallback);
-                if (mergedFb.Error is null)
-                    data = mergedFb.Data;
-            }
-        }
-        else if (fallbackRawBytes is not null)
-        {
-            if (convertFallback is not null)
-            {
-                var converted = ExdPageBuilder.ConvertRawPage(fallbackRawBytes, schema, convertFallback);
-                data = converted.Error is null ? converted.Data : fallbackRawBytes;
-            }
-            else
-            {
-                data = fallbackRawBytes;
-            }
-        }
-
-        if (data is null)
+        if (primaryRawBytes is null && fallbackRawBytes is null)
             return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
 
-        var filledCells = 0;
-        var addedRows = 0;
-        var pageChanged = true;
-
-        if (rowFilter != ScriptRowFilter.All)
+        if ((isRowFiltered || isSlotRestricted) && gameBytes is null)
         {
-            if (gameBytes is null)
-            {
-                skipped.Add($"{pagePath}: live page missing");
-                return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
-            }
-
-            NativePageBuildResult filtered;
-            string label;
-            switch (rowFilterMode)
-            {
-                case RowFilterMode.ChoiceColumns:
-                    filtered = ExdPageBuilder.FilterChoiceRows(data, gameBytes, schema, rowFilter, page);
-                    label = "choice";
-                    break;
-
-                case RowFilterMode.NpcYellOutput:
-                    filtered = ExdPageBuilder.FilterNpcYellRows(
-                        data,
-                        gameBytes,
-                        schema,
-                        rowFilter,
-                        page,
-                        allowedStringSlots);
-                    label = "npc-yell";
-                    break;
-
-                case RowFilterMode.FateEventWidget:
-                    filtered = ExdPageBuilder.FilterFateEventCells(
-                        data,
-                        gameBytes,
-                        schema,
-                        rowFilter,
-                        page,
-                        allowedStringSlots);
-                    label = "fate-event";
-                    break;
-
-                default:
-                    filtered = ExdPageBuilder.FilterScriptRows(data, gameBytes, schema, rowFilter, page);
-                    label = "script";
-                    break;
-            }
-
-            if (filtered.Error is not null)
-            {
-                skipped.Add($"{pagePath}: {label} row filter failed: {filtered.Error}");
-                return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
-            }
-
-            if (!filtered.Changed)
-            {
-                return new RawPageBuildOutcome(
-                    filtered.Data,
-                    Changed: false,
-                    Failed: false,
-                    FilledCells: 0,
-                    AddedRows: filtered.AddedRows);
-            }
-
-            data = filtered.Data;
-            pageChanged = true;
-            addedRows = filtered.AddedRows;
+            skipped.Add($"{pagePath}: live page missing");
+            return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
         }
-        else if (allowedStringSlots is not null)
+
+        var result = ExdPageBuilder.BuildPage(
+            gameBytes ?? [],
+            primaryRawBytes ?? [],
+            fallbackRawBytes ?? [],
+            schema,
+            new ExdPageBuildOptions(
+                ExpectedPage: page,
+                ConvertOutput: convertOutput,
+                ConvertFallback: convertFallback,
+                AllowedStringSlots: allowedStringSlots,
+                BilingualStringSlots: gameBytes is not null ? bilingualSlots : null,
+                RowFilter: rowFilter,
+                RowFilterMode: rowFilterMode,
+                MatchByScriptKey: false));
+
+        if (result.Error is not null)
         {
-            if (gameBytes is null)
+            if (!isRowFiltered && !isSlotRestricted && gameBytes is not null && result.Data.Length > 0)
             {
-                skipped.Add($"{pagePath}: live page missing");
-                return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
+                skipped.Add($"{pagePath}: live rows kept: {result.Error}");
+                if (bilingualSlots is { Count: > 0 })
+                    skipped.Add($"{pagePath}: bilingual skipped: {result.Error}");
+
+                return new RawPageBuildOutcome(result.Data, Changed: true, Failed: false, 0, 0);
             }
 
-            var merged = ExdPageBuilder.MergeSelectedSlots(data, gameBytes, schema, allowedStringSlots, page);
-            if (merged.Error is not null)
+            if (isRowFiltered)
             {
-                skipped.Add($"{pagePath}: slot filter failed: {merged.Error}");
-                return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
+                var label = rowFilterMode switch
+                {
+                    RowFilterMode.ChoiceColumns => "choice",
+                    RowFilterMode.NpcYellOutput => "npc-yell",
+                    RowFilterMode.FateEventWidget => "fate-event",
+                    _ => "script",
+                };
+                skipped.Add($"{pagePath}: {label} row filter failed: {result.Error}");
             }
-
-            data = merged.Data;
-            pageChanged = merged.Changed;
-            addedRows = merged.AddedRows;
-        }
-        else if (gameBytes is not null)
-        {
-            var filled = ExdPageBuilder.FillEmptyCells(data, gameBytes, schema, page);
-            if (filled.Error is not null)
+            else if (isSlotRestricted)
             {
-                skipped.Add($"{pagePath}: live rows kept: {filled.Error}");
+                skipped.Add($"{pagePath}: slot filter failed: {result.Error}");
             }
             else
             {
-                data = filled.Data;
-                filledCells = filled.PatchedCells;
-                addedRows = filled.AddedRows;
+                skipped.Add($"{pagePath}: {result.Error}");
             }
+
+            return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
         }
 
-        if (bilingualSlots is { Count: > 0 } && gameBytes is not null)
-        {
-            var effectiveBilingualSlots = allowedStringSlots is null
-                ? bilingualSlots
-                : IntersectSlots(bilingualSlots, allowedStringSlots);
-            if (effectiveBilingualSlots.Count > 0)
-            {
-                var combined = ExdPageBuilder.BuildBilingualFromRaw(data, gameBytes, schema, effectiveBilingualSlots, page);
-                if (combined.Error is null)
-                {
-                    data = combined.Data;
-                    pageChanged |= combined.Changed;
-                }
-                else
-                {
-                    skipped.Add($"{pagePath}: bilingual skipped: {combined.Error}");
-                }
-            }
-        }
-
-        return new RawPageBuildOutcome(data, pageChanged, Failed: false, filledCells, addedRows);
+        return new RawPageBuildOutcome(
+            result.Data,
+            result.Changed,
+            Failed: false,
+            result.LiveFilledCells,
+            result.AddedRows);
     }
 
     /// <summary>

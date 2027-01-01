@@ -28,8 +28,19 @@ public static class NativeSheetCatalog
         "warp",
     ];
 
+    private static readonly string[] ScriptRootPrefixes = ScriptRoots
+        .Select(static root => root + "/")
+        .ToArray();
+
     /// <summary>True for a script page such as <c>quest/006/ClsAlc350_00647</c>.</summary>
     public static bool IsScriptSheet(string sheet)
-        => ScriptRoots.Any(root =>
-            sheet.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase));
+    {
+        foreach (var prefix in ScriptRootPrefixes)
+        {
+            if (sheet.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
 }

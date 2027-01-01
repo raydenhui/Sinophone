@@ -28,14 +28,20 @@ public static class FontPackExtractor
     /// that holds the files, such as an unpacked mod.
     /// </summary>
     public static FontPackResult Extract(string sourcePath, string destinationDirectory)
+        => Extract(sourcePath, destinationDirectory, validatePathDirectory: null);
+
+    internal static FontPackResult Extract(
+        string sourcePath,
+        string destinationDirectory,
+        string? validatePathDirectory)
     {
         try
         {
             if (Directory.Exists(sourcePath))
-                return ExtractFolder(sourcePath, destinationDirectory);
+                return ExtractFolder(sourcePath, destinationDirectory, validatePathDirectory);
 
             if (File.Exists(sourcePath))
-                return ExtractTtmp2(sourcePath, destinationDirectory);
+                return ExtractTtmp2(sourcePath, destinationDirectory, validatePathDirectory);
 
             return FontPackResult.Failure($"The font pack path does not exist: {sourcePath}");
         }
@@ -45,7 +51,10 @@ public static class FontPackExtractor
         }
     }
 
-    private static FontPackResult ExtractTtmp2(string packPath, string destinationDirectory)
+    private static FontPackResult ExtractTtmp2(
+        string packPath,
+        string destinationDirectory,
+        string? validatePathDirectory)
     {
         using var archive = ZipFile.OpenRead(packPath);
         var manifest = FindEntry(archive, ManifestEntryName);
@@ -120,7 +129,7 @@ public static class FontPackExtractor
             localPaths[gamePath] = Path.GetFullPath(target);
         }
 
-        return Validate(localPaths);
+        return Validate(localPaths, validatePathDirectory);
     }
 
     internal const long MaxDataEntryBytes = 512L * 1024 * 1024;
@@ -177,7 +186,10 @@ public static class FontPackExtractor
         }
     }
 
-    private static FontPackResult ExtractFolder(string folder, string destinationDirectory)
+    private static FontPackResult ExtractFolder(
+        string folder,
+        string destinationDirectory,
+        string? validatePathDirectory)
     {
         var filesByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
@@ -210,7 +222,7 @@ public static class FontPackExtractor
             localPaths[gamePath] = Path.GetFullPath(target);
         }
 
-        return Validate(localPaths);
+        return Validate(localPaths, validatePathDirectory);
     }
 
     /// <summary>
@@ -336,14 +348,19 @@ public static class FontPackExtractor
             : null;
     }
 
-    private static FontPackResult Validate(Dictionary<string, string> localPaths)
+    private static FontPackResult Validate(
+        Dictionary<string, string> localPaths,
+        string? validatePathDirectory)
     {
         foreach (var (gamePath, localPath) in localPaths)
         {
             if (!File.Exists(localPath))
                 return FontPackResult.Failure($"The font file for {gamePath} could not be written: {localPath}");
 
-            if (!FontPackFiles.FitsDescriptor(localPath))
+            var pathToCheck = validatePathDirectory is null
+                ? localPath
+                : Path.GetFullPath(Path.Combine(validatePathDirectory, FontPackFiles.NameOf(gamePath)));
+            if (!FontPackFiles.FitsDescriptor(pathToCheck))
             {
                 return FontPackResult.Failure(
                     "The plugin folder path is too long for the game's file name buffer. " +

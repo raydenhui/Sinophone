@@ -26,9 +26,23 @@ public sealed class NativePageBuildResult
     /// <summary>Rows the raw page lacked and the live page supplied.</summary>
     public int AddedRows { get; init; }
 
+    /// <summary>Empty raw cells filled from the live page.</summary>
+    public int LiveFilledCells { get; init; }
+
     /// <summary>Set when the page was returned unchanged because something did not fit.</summary>
     public string? Error { get; init; }
 }
+
+/// <summary>Options for <see cref="ExdPageBuilder.BuildPage"/>.</summary>
+public sealed record ExdPageBuildOptions(
+    ExhPage? ExpectedPage = null,
+    Func<string, string>? ConvertOutput = null,
+    Func<string, string>? ConvertFallback = null,
+    IReadOnlySet<int>? AllowedStringSlots = null,
+    IReadOnlySet<int>? BilingualStringSlots = null,
+    ScriptRowFilter RowFilter = ScriptRowFilter.All,
+    RowFilterMode RowFilterMode = RowFilterMode.ScriptKey,
+    bool MatchByScriptKey = false);
 
 /// <summary>
 /// Replaces the string cells of one EXD page with localized text.
@@ -65,6 +79,8 @@ public static partial class ExdPageBuilder
             // English row; a CN/TC-only row the live client does not have is dropped so the
             // merged page always matches the live client's row table.
             var rows = new List<ExdRow>(game.Rows.Count);
+            var fixedScratch = new byte[schema.FixedSize];
+            var targetPool = new List<byte>(256);
             var filled = 0;
             var added = 0;
             var replaced = 0;
@@ -93,7 +109,7 @@ public static partial class ExdPageBuilder
                     continue;
                 }
 
-                rows.Add(FillRow(rawRow, gameRow, schema, ref filled));
+                rows.Add(FillRow(rawRow, gameRow, schema, fixedScratch, targetPool, ref filled));
             }
 
             var dropped = raw.Rows.Count > game.Rows.Count - added;
@@ -109,7 +125,8 @@ public static partial class ExdPageBuilder
                 patched: filled,
                 kept: 0,
                 skipped: 0,
-                added: added);
+                added: added,
+                liveFilled: filled);
         }
         catch (Exception ex) when (IsFormatFailure(ex))
         {
@@ -140,11 +157,11 @@ public static partial class ExdPageBuilder
             schema,
             expectedPage,
             "The slot-filtered page",
-            (ExdRow gameRow, ExdRow rawRow, ref int patched) =>
-                MergeRowSlots(gameRow, rawRow, schema, allowedStringSlots, ref patched));
+            (ExdRow gameRow, ExdRow rawRow, byte[] fixedScratch, List<byte> targetPool, ref int patched) =>
+                MergeRowSlots(gameRow, rawRow, schema, allowedStringSlots, fixedScratch, targetPool, ref patched));
     }
 
-    private delegate ExdRow RowMergeFunc(ExdRow gameRow, ExdRow rawRow, ref int patched);
+    private delegate ExdRow RowMergeFunc(ExdRow gameRow, ExdRow rawRow, byte[] fixedScratch, List<byte> targetPool, ref int patched);
 
     private static NativePageBuildResult TransformLiveRowsWithRaw(
         ReadOnlySpan<byte> rawPage,
@@ -162,6 +179,8 @@ public static partial class ExdPageBuilder
             var rawRowsById = IndexRowsById(raw.Rows);
 
             var rows = new List<ExdRow>(game.Rows.Count);
+            var fixedScratch = new byte[schema.FixedSize];
+            var targetPool = new List<byte>(256);
             var patched = 0;
             var kept = 0;
             var added = 0;
@@ -191,7 +210,7 @@ public static partial class ExdPageBuilder
                     continue;
                 }
 
-                var mergedRow = mergeRow(gameRow, rawRow, ref patched);
+                var mergedRow = mergeRow(gameRow, rawRow, fixedScratch, targetPool, ref patched);
                 if (ReferenceEquals(mergedRow, gameRow))
                     kept++;
 
@@ -222,21 +241,24 @@ public static partial class ExdPageBuilder
         ExdRow row,
         ExdRow source,
         ExhSchema schema,
+        byte[] fixedScratch,
+        List<byte> targetPool,
         ref int filled)
     {
         if (row.Payload.Length < schema.FixedSize || source.Payload.Length < schema.FixedSize)
             return row;
 
-        var fixedPart = row.Payload.AsSpan(0, schema.FixedSize).ToArray();
+        var rowFixed = row.Payload.AsSpan(0, schema.FixedSize);
+        rowFixed.CopyTo(fixedScratch);
         var sourceFixed = source.Payload.AsSpan(0, schema.FixedSize);
         var pool = row.Payload.AsSpan(schema.FixedSize);
         var sourcePool = source.Payload.AsSpan(schema.FixedSize);
-        var targetPool = new List<byte>(pool.Length);
+        targetPool.Clear();
         var changed = false;
 
         foreach (var column in schema.StringColumns)
         {
-            var text = ExdRowReader.ReadStringCell(fixedPart, pool, column.Offset, row.Key);
+            var text = ExdRowReader.ReadStringCell(rowFixed, pool, column.Offset, row.Key);
             if (text.IsEmpty
                 && ExdRowReader.TryReadNonEmptyCell(sourceFixed, sourcePool, column.Offset, out var sourceText))
             {
@@ -245,10 +267,10 @@ public static partial class ExdPageBuilder
                 filled++;
             }
 
-            WritePoolCell(fixedPart, targetPool, column.Offset, text);
+            WritePoolCell(fixedScratch, targetPool, column.Offset, text);
         }
 
-        return changed ? BuildRow(row, fixedPart, targetPool) : row;
+        return changed ? BuildRow(row, fixedScratch, targetPool) : row;
     }
 
     private static ExdRow MergeRowSlots(
@@ -256,20 +278,23 @@ public static partial class ExdPageBuilder
         ExdRow rawRow,
         ExhSchema schema,
         IReadOnlySet<int>? allowedStringSlots,
+        byte[] fixedScratch,
+        List<byte> targetPool,
         ref int patched,
         int firstPatchedSlot = 0)
     {
-        var fixedPart = gameRow.Payload.AsSpan(0, schema.FixedSize).ToArray();
+        var gameFixed = gameRow.Payload.AsSpan(0, schema.FixedSize);
+        gameFixed.CopyTo(fixedScratch);
         var gamePool = gameRow.Payload.AsSpan(schema.FixedSize);
         var rawFixed = rawRow.Payload.AsSpan(0, schema.FixedSize);
         var rawPool = rawRow.Payload.AsSpan(schema.FixedSize);
-        var targetPool = new List<byte>(Math.Max(gamePool.Length, rawPool.Length));
+        targetPool.Clear();
         var rowChanged = false;
 
         for (var slot = 0; slot < schema.StringColumns.Length; slot++)
         {
             var column = schema.StringColumns[slot];
-            var gameCell = ExdRowReader.ReadStringCell(fixedPart, gamePool, column.Offset, gameRow.Key);
+            var gameCell = ExdRowReader.ReadStringCell(gameFixed, gamePool, column.Offset, gameRow.Key);
             var chosen = gameCell;
 
             if (slot >= firstPatchedSlot && (allowedStringSlots is null || allowedStringSlots.Contains(slot)))
@@ -283,10 +308,10 @@ public static partial class ExdPageBuilder
                 }
             }
 
-            WritePoolCell(fixedPart, targetPool, column.Offset, chosen);
+            WritePoolCell(fixedScratch, targetPool, column.Offset, chosen);
         }
 
-        return rowChanged ? BuildRow(gameRow, fixedPart, targetPool) : gameRow;
+        return rowChanged ? BuildRow(gameRow, fixedScratch, targetPool) : gameRow;
     }
 
     private static void WritePoolCell(
@@ -325,7 +350,8 @@ public static partial class ExdPageBuilder
         int patched,
         int kept,
         int skipped,
-        int added)
+        int added,
+        int liveFilled = 0)
     {
         if (expectedPage is { } expected
             && gameRows is not null
@@ -349,6 +375,7 @@ public static partial class ExdPageBuilder
             KeptCells = kept,
             SkippedCells = skipped,
             AddedRows = added,
+            LiveFilledCells = liveFilled,
         };
     }
 

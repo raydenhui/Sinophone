@@ -140,7 +140,7 @@ public sealed class NativePageCache
         }
     }
 
-    private bool TryResolve(string gamePath, out string path)
+    public bool TryResolve(string gamePath, out string path)
         => TryResolveUnderRoot(_root, gamePath, out path);
 
     internal static bool TryResolveUnderRoot(string root, string relativePath, out string fullPath)

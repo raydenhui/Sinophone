@@ -1601,4 +1601,26 @@ public class ScriptRowFilterTests : IDisposable
         var end = slice.IndexOf((byte)0);
         return end < 0 ? slice.ToArray() : slice[..end].ToArray();
     }
+
+    [Fact]
+    public void BucketFor_MasksExtraBitsBeforeCheckingAll()
+        => Assert.Equal(NativePagePool.BucketChinese, ScriptRowClassifier.BucketFor((ScriptRowFilter)0xFF));
+
+    [Theory]
+    [InlineData("TEXT_Q_001_YES_EXCHANGE_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_NO_RETURN_01", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_YES_01_DISMOUNT", ScriptRowFilter.Selection)]
+    [InlineData("TEXT_Q_001_YES_TALK_EXCHANGE_01", ScriptRowFilter.Dialogue)]
+    [InlineData("TEXT_Q_001_YES_000_01", ScriptRowFilter.Dialogue)]
+    public void Classify_PromotesDeferredYesNoWhenContextAppearsLater(string key, ScriptRowFilter expected)
+        => Assert.Equal(expected, ScriptRowClassifier.Classify(key));
+
+    [Theory]
+    [InlineData("quest/006/ClsAlc350_00647", true)]
+    [InlineData("CUT_SCENE/060/VoiceMan_06005", true)]
+    [InlineData("Item", false)]
+    [InlineData("quest", false)]
+    [InlineData("questlog/foo", false)]
+    public void NativeSheetCatalog_IsScriptSheet_MatchesPrefixWithSlash(string sheet, bool expected)
+        => Assert.Equal(expected, NativeSheetCatalog.IsScriptSheet(sheet));
 }

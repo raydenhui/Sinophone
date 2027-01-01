@@ -137,12 +137,30 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
                 catch { }
             }
 
-            if (localPath is null || localPath.Length >= FontPackFiles.MaxLocalPathLength)
+            if (localPath is null)
             {
                 try
                 {
                     if (_loggedMisses.TryAdd(gamePath, 0))
                         _log.Debug("Native pages: no page for {Path}", gamePath);
+                }
+                catch { }
+
+                return hook.Original(fileHandler, descriptor, priority, isSync);
+            }
+
+            if (!FontPackFiles.FitsDescriptor(localPath))
+            {
+                try
+                {
+                    if (_loggedMisses.TryAdd("len:" + gamePath, 0))
+                    {
+                        _log.Warning(
+                            "Native pages: local path for {Path} is {Length} characters (limit {Limit}); keeping the game's file.",
+                            gamePath,
+                            localPath.Length,
+                            FontPackFiles.MaxLocalPathLength - 1);
+                    }
                 }
                 catch { }
 

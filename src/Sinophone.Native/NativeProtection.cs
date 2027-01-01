@@ -11,14 +11,17 @@ public sealed class NativeProtection
 {
     private readonly HashSet<string> _sheets;
     private readonly Dictionary<string, HashSet<int>> _columns;
+    private readonly bool _blockUnlistedTextCommandSheets;
 
     public NativeProtection(
         IEnumerable<string>? protectedSheets = null,
-        IReadOnlyDictionary<string, IEnumerable<int>>? protectedColumns = null)
+        IReadOnlyDictionary<string, IEnumerable<int>>? protectedColumns = null,
+        bool blockUnlistedTextCommandSheets = false)
     {
         _sheets = new HashSet<string>(
             protectedSheets ?? DefaultSheets,
             StringComparer.OrdinalIgnoreCase);
+        _blockUnlistedTextCommandSheets = blockUnlistedTextCommandSheets;
 
         _columns = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
         if (protectedColumns is null)
@@ -78,7 +81,8 @@ public sealed class NativeProtection
 
     public static NativeProtection Default { get; } = new(
         protectedSheets: DefaultSheets,
-        protectedColumns: DefaultColumns);
+        protectedColumns: DefaultColumns,
+        blockUnlistedTextCommandSheets: true);
 
     public bool IsProtected(string sheet, int columnIndex)
         => IsBlockedSheet(sheet)
@@ -88,7 +92,8 @@ public sealed class NativeProtection
     public bool IsBlockedSheet(string sheetName)
         => !string.IsNullOrEmpty(sheetName)
            && (_sheets.Contains(sheetName)
-               || (sheetName.StartsWith("TextCommand", StringComparison.OrdinalIgnoreCase)
+               || (_blockUnlistedTextCommandSheets
+                   && sheetName.StartsWith("TextCommand", StringComparison.OrdinalIgnoreCase)
                    && !string.Equals(sheetName, "TextCommand", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>Alias for <see cref="IsBlockedSheet"/> kept for compatibility.</summary>
