@@ -30,6 +30,18 @@ public static class NativeTextScript
         return IsProbablyUntranslated(text.AsSpan());
     }
 
+    /// <summary>True when the span contains any Hiragana, Katakana, or halfwidth kana character.</summary>
+    public static bool HasKana(ReadOnlySpan<char> text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (IsKana(rune.Value))
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// True when plain text has no Han characters, or has kana mixed in. Avoids UTF-8 round-trips
     /// when callers already hold decoded strings.
@@ -322,7 +334,7 @@ public static class NativeTextScript
             return false;
 
         var marker = data[pos];
-        if (marker is >= 0x01 and <= 0xCF or >= 0xD0 and <= 0xDF or 0xEC)
+        if (marker is >= 0x01 and <= 0xCF or >= 0xD8 and <= 0xDF or 0xEC)
         {
             pos++;
             return true;
@@ -390,7 +402,12 @@ public static class NativeTextScript
         => macroCode is MacroIf or MacroSwitch or MacroIfPcGender or MacroIfPcName or MacroIfSelf or MacroRuby;
 
     private static int FirstTextExpressionIndex(byte macroCode)
-        => macroCode is MacroIf or MacroSwitch ? 1 : 0;
+        => macroCode switch
+        {
+            MacroIf or MacroSwitch => 1,
+            MacroIfPcName => 2,
+            _ => 0,
+        };
 
     private static void AppendSpan(List<byte> output, ReadOnlySpan<byte> bytes)
         => ExdRowReader.AppendSpan(output, bytes);

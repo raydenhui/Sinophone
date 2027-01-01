@@ -143,6 +143,9 @@ public class SeStringTextConverterTests
 
         // Sheet with only 2 arguments defaults the column index to 0.
         Assert.Equal("<Sheet(Item,10,0)/>", SeStringTextConverter.ToStoreText(BytesFromMacro("<sheet(Item,10)>")));
+
+        // SheetSub preserves all four arguments distinctly from Sheet.
+        Assert.Equal("<SheetSub(Quest,10,2,3)/>", SeStringTextConverter.ToStoreText(BytesFromMacro("<sheetsub(Quest,10,2,3)>")));
     }
 
     [Theory]

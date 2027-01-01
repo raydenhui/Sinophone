@@ -41,7 +41,7 @@ public static class ExdRowReader
         out ReadOnlySpan<byte> cell)
     {
         cell = default;
-        if (columnOffset < 0 || columnOffset + 4 > fixedSize || fixedSize > payload.Length)
+        if (columnOffset < 0 || fixedSize < 0 || fixedSize > payload.Length || columnOffset > fixedSize - 4)
             return false;
 
         var pointer = BigEndian.UInt32(payload, columnOffset);
@@ -72,7 +72,7 @@ public static class ExdRowReader
         out ReadOnlySpan<byte> cell)
     {
         cell = default;
-        if (columnOffset < 0 || columnOffset + 4 > rowFixed.Length)
+        if (columnOffset < 0 || columnOffset > rowFixed.Length - 4)
             return false;
 
         var pointer = BigEndian.UInt32(rowFixed, columnOffset);

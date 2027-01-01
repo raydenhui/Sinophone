@@ -367,9 +367,18 @@ public static partial class ExdPageBuilder
 
         // Dense pages have rows.Count == page.RowCount; sparse pages (such as Addon) carry fewer
         // rows within [StartId, StartId + RowCount). Require every key to stay within the EXH
-        // page window and match the live game page's row count.
+        // page window in strictly ascending order and match the live game page's row count.
         var maxKey = (ulong)page.StartId + page.RowCount - 1;
-        return rows[0].Key >= page.StartId && rows[^1].Key <= maxKey;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var key = rows[i].Key;
+            if (key < page.StartId || key > maxKey)
+                return false;
+            if (i > 0 && key <= rows[i - 1].Key)
+                return false;
+        }
+
+        return true;
     }
 
     private static bool IsFormatFailure(Exception ex)

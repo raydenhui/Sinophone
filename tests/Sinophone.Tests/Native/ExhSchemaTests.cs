@@ -145,4 +145,35 @@ public class ExhSchemaTests
         Assert.Equal((ushort)0, oobKind);
         Assert.Equal(0, oobOffset);
     }
+
+    [Fact]
+    public void ParseReadsVariantFromByte17IgnoringUnknownByte16()
+    {
+        var data = NativeTestData.BuildExh(8, [0], [(1, 1)], 1);
+        data[16] = 0x5A; // Unknown1 byte
+        data[17] = 0x02; // Variant byte (SubRow)
+
+        var schema = ExhSchema.Parse(data);
+        Assert.Equal(2, schema.Variant);
+    }
+
+    [Fact]
+    public void ParseRejectsHugeTableCountsWithoutOverflow()
+    {
+        var data = new byte[32];
+        data[0] = (byte)'E';
+        data[1] = (byte)'X';
+        data[2] = (byte)'H';
+        data[3] = (byte)'F';
+        data[4] = 0;
+        data[5] = 3;
+        data[8] = 0xFF;
+        data[9] = 0xFF;
+        data[10] = 0xFF;
+        data[11] = 0xFF;
+        data[12] = 0xFF;
+        data[13] = 0xFF;
+
+        Assert.Throws<NativeFormatException>(() => ExhSchema.Parse(data));
+    }
 }

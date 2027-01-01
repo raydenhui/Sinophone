@@ -1650,4 +1650,28 @@ public sealed unsafe class ActionStatusHandlerCoreTests : IDisposable
         => _atk.WriteRawNodeText(node, utf8NullTerminated);
 
     private T* Alloc<T>() where T : unmanaged => _atk.Alloc<T>();
+
+    [Fact]
+    public void SeStringCompact_HasDynamicMacro_UsesBenignAllowlist_AndCollapseNewLinesKeepsText()
+    {
+        // Dynamic macros must return true even outside the old 6-item denylist.
+        Assert.True(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.Switch, 0x02, 0x01, 0x03]));
+        Assert.True(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.Link, 0x02, 0x01, 0x03]));
+        Assert.True(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.Kilo, 0x02, 0x01, 0x03]));
+        Assert.True(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.SetTime, 0x02, 0x01, 0x03]));
+        Assert.True(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.Num, 0x02, 0x01, 0x03]));
+
+        // Benign formatting and static display macros return false.
+        Assert.False(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.NewLine, 0x01, 0x03]));
+        Assert.False(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.Icon, 0x02, 0x01, 0x03]));
+        Assert.False(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.Icon2, 0x02, 0x01, 0x03]));
+        Assert.False(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.Color, 0x02, 0x01, 0x03]));
+        Assert.False(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.EdgeColor, 0x02, 0x01, 0x03]));
+        Assert.False(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.Ruby, 0x02, 0x01, 0x03]));
+        Assert.False(SeStringCompact.HasDynamicMacro([0x02, (byte)Lumina.Text.Payloads.MacroCode.Scale, 0x02, 0x01, 0x03]));
+
+        // CollapseNewLines fast path leaves text without CR/LF unchanged (null-terminated).
+        byte[] plain = [.. System.Text.Encoding.UTF8.GetBytes("無換行說明文字"), 0];
+        Assert.Equal(plain, SeStringCompact.CollapseNewLines(plain));
+    }
 }
