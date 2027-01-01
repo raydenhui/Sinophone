@@ -15,7 +15,7 @@ See the [Component Coverage Reference](docs/component-coverage.md) for the exact
 
 Each component can use one of three display modes (or pick from 4 quick presets):
 
-- **Full native**: replaces the game's own data pages for the widest coverage and speed. Needs a Chinese game font. Click **Apply game pages** to switch unloaded and lazy-loaded sheets right away; a game restart updates sheets already loaded at startup.
+- **Full native**: replaces the game's own data pages for the widest coverage and speed. Needs a Chinese game font. Click **Apply game pages** to prepare updated pages, then restart the game to apply them.
 - **Compatible native**: writes Chinese into the game's own windows on draw without modifying game data, so other plugins still read the original text. Needs a Chinese game font.
 - **Overlay**: draws Chinese in Sinophone's own windows using a Windows font. Needs no game font setup.
 
@@ -63,7 +63,7 @@ If you prefer a different `.ttmp2` Chinese font pack:
 - **Overlay** and **Compatible native** (**Plugin-safe** and **Story-focused** presets) keep plugin-sensitive game data unchanged so other Dalamud plugins still read the game's original text.
 - **Full native** (**Full Chinese** preset) replaces the game's sheet pages directly for full UI and story coverage. Other plugins that read those sheets will see Chinese text.
 
-You can switch presets or set modes per group or per component at any time in `/sinophone` → **Components** (see [Component Coverage Reference](docs/component-coverage.md) for exact per-component coverage and plugin-safety notes). When you change **Full native** page settings, click **Apply game pages** (shown when changes are pending) to apply unloaded and lazy-loaded sheets right away; restart the game to refresh sheets already loaded at startup.
+You can switch presets or set modes per group or per component at any time in `/sinophone` → **Components** (see [Component Coverage Reference](docs/component-coverage.md) for exact per-component coverage and plugin-safety notes). When you change **Full native** page settings, click **Apply game pages** (shown when changes are pending) to prepare updated pages on disk, then restart the game to apply them.
 
 ## Game language support
 

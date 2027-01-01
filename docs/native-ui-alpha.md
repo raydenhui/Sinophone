@@ -240,13 +240,12 @@ collision-free bucket directory:
 This keeps slot-filtered and bilingual builds from colliding in `b` or `z`. Switching components or
 toggling **Use native pages** stages pending changes behind **Apply game pages** (shown only when
 pending changes exist, and hidden again if reverted back). Clicking **Apply game pages** reuses
-already-built sheets from the pool, builds only newly enabled sheets, swaps active routes
-atomically, flushes affected unpinned lazy-loaded (`RingBuffer`) EXD sheet caches via
-`ExdCacheReloader`, and raises `RoutesApplied` so plugin-managed handlers refresh. Startup-loaded
-`HashTable` sheets (`Addon`, `Action`, `ENpcResident`, `PlaceName`, `Quest`, etc.) still require a
-game restart (`ExdModule::ChangeLanguage` crashes mid-world; see
-[docs/clientstructs.md](clientstructs.md)). Pressing **Rebuild cache** explicitly clears and
-rebuilds the active environment pool.
+already-built sheets from the pool, builds only newly enabled sheets, and leaves live startup routes
+locked for the current session; `InstallEarly` picks up the prepared cache on the next game restart
+(never call `ExdModule::ChangeLanguage` mid-world; see [docs/clientstructs.md](clientstructs.md)).
+`ExdCacheReloader` remains available for on-demand unpinned `RingBuffer` cache flushing in the dev
+Testing tab and `ExdCacheProbe`. Pressing **Rebuild cache** explicitly clears and rebuilds the
+active environment pool.
 
 The product cache is in `NativePageService` under `native/pages`. The development probe uses a
 separate directory under `native/probe`, so a probe never changes a user's display.
@@ -365,7 +364,7 @@ The alpha still has deliberate gaps:
 - The data workflow publishes the ixion manifest on the `data` release. `NativeRawDataStore`
   downloads the CN/TC archives into `native/raw`; the **Data** section also has a download button.
   There is no native pack.
-- The page cache is prepared ahead of time; clicking **Apply game pages** flushes unpinned lazy-loaded `RingBuffer` sheets live, while startup-loaded `HashTable` sheets still need a restart.
+- The page cache is prepared ahead of time; clicking **Apply game pages** builds the cache for the next restart while keeping startup-served pages locked for the current session.
 - ULD/layout work is not done. A long Chinese line can overflow a window laid out for English.
 - A sheet absent from the CN/TC dump or a macro the converter does not know stays English.
 
@@ -435,8 +434,7 @@ losslessly into the 8 newly split components without silently turning `NativeUiE
 
 `NativeUiPolicy.ModeFor` is the runtime decision, and the page service asks `PageRequested` before
 preparing a rule. When `PageAllSheets` is on, it overrides every per-surface mode. Pending game-page
-edits show **Apply game pages** and a notice when settings switch a surface into or out of game
-pages, while startup-loaded `HashTable` sheets still note that a restart refreshes cached sheets. The first-run window
+edits show **Apply game pages** and a notice that a game restart applies the prepared pages. The first-run window
 applies one of the four presets; `/sinophone setup` and the General-section button reopen it.
 
 ## Phase A gate (historical)
@@ -501,7 +499,7 @@ src/Sinophone/NativeUi/
   GameFileRedirectHook.cs    persistent game file reader redirect
   GameFileRedirectResolver.cs lock-free atomically swapped route table
   ExdCacheFlushPolicy.cs     RingBuffer vs HashTable EXD cache flush rules
-  ExdCacheReloader.cs        framework-thread RingBuffer EXD cache reloader
+  ExdCacheReloader.cs        on-demand RingBuffer EXD cache reloader (dev Testing tab / probe)
 src/Sinophone/UI/ConfigWindow.NativeUi.cs      game-pages controls and details
 src/Sinophone/Diagnostics/NativePageProbe.cs   dev-only build and serve probe
 src/Sinophone/Diagnostics/ExdCacheProbe.cs     read-only EXD & font cache probe

@@ -94,7 +94,7 @@ Notes:
 | `RaptureAtkModule.Instance()->ShowTextGimmickHint` | Live native FFXIV Chinese font check window (`_TextGimmickHint`) during setup and settings | `UI/NativeFontCheckPreview.cs` |
 | `AtkModule` vtable slot `43` (`ReloadFonts`) | Hot-reload game font atlases on the framework thread | `Fonts/FontReplacementService.cs` |
 | `ResourceManager` `ResourceGraph`, `ExdModule.GetSheetByName`, `AtkStage.AtkFontManager` | Read-only live EXD & font cache inspection | `Diagnostics/ExdCacheProbe.cs` |
-| `RingBufferExcelPageRowResolver.Clear` (`vfunc 5`) | Clear unpinned lazy-loaded EXD row caches (`RowCapacity > 0`) on runtime route swaps | `NativeUi/ExdCacheReloader.cs` |
+| `RingBufferExcelPageRowResolver.Clear` (`vfunc 5`) | Clear unpinned lazy-loaded EXD row caches (`RowCapacity > 0`) on demand in the dev Testing tab and `ExdCacheProbe` | `NativeUi/ExdCacheReloader.cs` |
 | `AddonArgs.GetAddonPointer<AtkUnitBase>()` | Reach the addon inside a lifecycle event | several |
 
 `IChatGui.ChatMessage` hands `IHandleableChatMessage`; cast to `IMutableChatMessage` to replace

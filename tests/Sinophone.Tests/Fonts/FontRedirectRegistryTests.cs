@@ -469,15 +469,16 @@ public class FontRedirectRegistryTests
                     Assert.True(registry.TryResolveLocalPath(&handle, out var resolvedLocal));
                     Assert.Equal(redirectedLocal, resolvedLocal!.Value.RootedPath);
 
-                    var descriptor = new FontReplacementService.SeFileDescriptor
+                    var descriptor = new FFXIVClientStructs.FFXIV.Client.System.File.FileDescriptor
                     {
                         FileMode = FileMode.LoadSqPackResource,
                         ResourceHandle = &handle,
                     };
-                    FontReplacementService.WriteUnpackedPath(&descriptor, resolvedLocal.Value.WindowsPath, interfaceChars, interfaceCharLength);
+                    Sinophone.NativeUi.FileDescriptorRedirect.WriteUnpackedPath(
+                        &descriptor, resolvedLocal.Value.WindowsPath, interfaceChars, interfaceCharLength);
 
                     Assert.Equal(FileMode.LoadUnpackedResource, descriptor.FileMode);
-                    Assert.Equal(resolvedLocal.Value.WindowsPath, new string(descriptor.FilePath));
+                    Assert.Equal(resolvedLocal.Value.WindowsPath, descriptor.FilePathString);
                     Assert.Equal(resolvedLocal.Value.WindowsPath, new string((char*)((byte*)descriptor.FileInterface + 0x21)));
                 }
                 finally

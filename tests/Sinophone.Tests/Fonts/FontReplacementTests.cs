@@ -1,8 +1,11 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 using Sinophone.Fonts;
+using Sinophone.NativeUi;
 using ClientFileDescriptor = FFXIVClientStructs.FFXIV.Client.System.File.FileDescriptor;
+using ClientFileInterface = FFXIVClientStructs.FFXIV.Client.System.File.FileInterface;
 using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 
 namespace Sinophone.Tests;
@@ -19,25 +22,32 @@ public class FontReplacementTests
         => Assert.Equal(expected, FontReplacementService.IsReplacedPath(gamePath, resolved));
 
     [Fact]
-    public unsafe void SeFileDescriptor_LayoutMatchesClientStructsFileDescriptor()
+    public unsafe void FileDescriptorRedirect_MatchesClientStructsLayoutAndPathLength()
     {
-        Assert.Equal(sizeof(ClientFileDescriptor), sizeof(FontReplacementService.SeFileDescriptor));
+        Assert.Equal(FontPackFiles.MaxLocalPathLength, FileDescriptorRedirect.FilePathLength);
 
-        FontReplacementService.SeFileDescriptor descriptor = default;
+        ClientFileDescriptor descriptor = default;
         var baseAddress = (byte*)&descriptor;
 
-        Assert.Equal(
-            Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.FileMode)).ToInt32(),
-            (int)((byte*)&descriptor.FileMode - baseAddress));
-        Assert.Equal(
-            Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.FileInterface)).ToInt32(),
-            (int)((byte*)&descriptor.FileInterface - baseAddress));
-        Assert.Equal(
-            Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.ResourceHandle)).ToInt32(),
-            (int)((byte*)&descriptor.ResourceHandle - baseAddress));
-        Assert.Equal(
-            Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.Next)).ToInt32() + IntPtr.Size,
-            (int)((byte*)descriptor.FilePath - baseAddress));
+        Assert.Equal(0x0, Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.FileMode)).ToInt32());
+        Assert.Equal(0x30, Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.FileInterface)).ToInt32());
+        Assert.Equal(0x50, Marshal.OffsetOf<ClientFileDescriptor>(nameof(ClientFileDescriptor.ResourceHandle)).ToInt32());
+        fixed (char* pathPtr = descriptor.FilePath)
+            Assert.Equal(0x70, (int)((byte*)pathPtr - baseAddress));
+        Assert.Equal(FileDescriptorRedirect.FilePathLength, descriptor.FilePath.Length);
+    }
+
+    [Fact]
+    public void FontReloadVTableIndex_MatchesAtkModuleGetAddonStatusCanary()
+    {
+        var method = typeof(FFXIVClientStructs.FFXIV.Component.GUI.AtkModule).GetMethod(
+            nameof(FFXIVClientStructs.FFXIV.Component.GUI.AtkModule.GetAddonStatus),
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        var attr = method!.GetCustomAttribute<InteropGenerator.Runtime.Attributes.VirtualFunctionAttribute>();
+        Assert.NotNull(attr);
+        Assert.Equal((uint)(FontReplacementService.FontReloadVTableIndex + 1), attr!.Index);
     }
 
     [Fact]
@@ -116,18 +126,18 @@ public class FontReplacementTests
     public unsafe void WriteUnpackedPath_WritesDescriptorAndCallerInterfaceBuffer()
     {
         const string localPath = @"C:\fonts\axis_12.fdt";
-        var descriptor = new FontReplacementService.SeFileDescriptor
+        var descriptor = new ClientFileDescriptor
         {
             FileMode = FileMode.LoadSqPackResource,
         };
         var interfaceCharLength = 0x11 + FontPackFiles.MaxLocalPathLength + 1;
         var interfaceChars = stackalloc char[interfaceCharLength];
 
-        FontReplacementService.WriteUnpackedPath(&descriptor, localPath, interfaceChars, interfaceCharLength);
+        FileDescriptorRedirect.WriteUnpackedPath(&descriptor, localPath, interfaceChars, interfaceCharLength);
 
         Assert.Equal(FileMode.LoadUnpackedResource, descriptor.FileMode);
         Assert.Equal((nint)((byte*)interfaceChars + 1), (nint)descriptor.FileInterface);
-        Assert.Equal(localPath, new string(descriptor.FilePath, 0, localPath.Length));
+        Assert.Equal(localPath, descriptor.FilePathString);
         Assert.Equal('\0', descriptor.FilePath[localPath.Length]);
 
         var writtenInterfacePath = new string((char*)((byte*)descriptor.FileInterface + 0x21), 0, localPath.Length);
@@ -142,22 +152,22 @@ public class FontReplacementTests
         // path at FileInterface + 0x21. An interface placed inside the descriptor, at FilePath -
         // 0x21, put that write on the resource handle at +0x50 and corrupted its pointer.
         const string localPath = @"C:\fonts\axis_12.fdt";
-        var descriptor = new FontReplacementService.SeFileDescriptor
+        var descriptor = new ClientFileDescriptor
         {
             FileMode = FileMode.LoadSqPackResource,
             ResourceHandle = (ResourceHandle*)0x1122334455667788,
         };
-        var interfaceChars = stackalloc char[FontReplacementService.InterfaceCharLength];
+        var interfaceChars = stackalloc char[FileDescriptorRedirect.InterfaceCharLength];
 
-        FontReplacementService.WriteUnpackedPath(
-            &descriptor, localPath, interfaceChars, FontReplacementService.InterfaceCharLength);
+        FileDescriptorRedirect.WriteUnpackedPath(
+            &descriptor, localPath, interfaceChars, FileDescriptorRedirect.InterfaceCharLength);
 
         var descriptorStart = (byte*)&descriptor;
-        var descriptorEnd = descriptorStart + sizeof(FontReplacementService.SeFileDescriptor);
+        var descriptorEnd = descriptorStart + sizeof(ClientFileDescriptor);
         var interfacePointer = (byte*)descriptor.FileInterface;
 
         Assert.True(interfacePointer >= (byte*)interfaceChars);
-        Assert.True(interfacePointer + 8 < (byte*)interfaceChars + sizeof(char) * FontReplacementService.InterfaceCharLength);
+        Assert.True(interfacePointer + 8 < (byte*)interfaceChars + sizeof(char) * FileDescriptorRedirect.InterfaceCharLength);
         Assert.True(interfacePointer < descriptorStart || interfacePointer >= descriptorEnd);
 
         // The size write the game does must not reach the handle.
@@ -169,28 +179,28 @@ public class FontReplacementTests
     public unsafe void CaptureAndRestoreDescriptor_PutsEveryFieldBackWithoutThrowing()
     {
         const string original = "common/font/axis_12.fdt";
-        var descriptor = new FontReplacementService.SeFileDescriptor
+        var descriptor = new ClientFileDescriptor
         {
             FileMode = FileMode.LoadSqPackResource,
-            FileInterface = (void*)0x1234,
+            FileInterface = (ClientFileInterface*)0x1234,
         };
-        original.AsSpan().CopyTo(new Span<char>(descriptor.FilePath, FontPackFiles.MaxLocalPathLength));
+        original.AsSpan().CopyTo(descriptor.FilePath);
 
         // One char more than the buffer, like the bug that crashed the file thread: the restore
         // must copy only the buffer's length and never throw.
         Span<char> saved = stackalloc char[FontPackFiles.MaxLocalPathLength + 1];
-        FontReplacementService.CaptureDescriptor(&descriptor, out var mode, out var iface, saved);
+        FileDescriptorRedirect.CaptureDescriptor(&descriptor, out var mode, out var iface, saved);
 
         var interfaceCharLength = 0x11 + FontPackFiles.MaxLocalPathLength + 1;
         var interfaceChars = stackalloc char[interfaceCharLength];
-        FontReplacementService.WriteUnpackedPath(&descriptor, @"C:\fonts\axis_12.fdt", interfaceChars, interfaceCharLength);
-        Assert.Equal(@"C:\fonts\axis_12.fdt", new string(descriptor.FilePath));
+        FileDescriptorRedirect.WriteUnpackedPath(&descriptor, @"C:\fonts\axis_12.fdt", interfaceChars, interfaceCharLength);
+        Assert.Equal(@"C:\fonts\axis_12.fdt", descriptor.FilePathString);
 
-        FontReplacementService.RestoreDescriptor(&descriptor, mode, iface, saved);
+        FileDescriptorRedirect.RestoreDescriptor(&descriptor, mode, iface, saved);
 
         Assert.Equal(FileMode.LoadSqPackResource, descriptor.FileMode);
         Assert.Equal((nint)0x1234, (nint)descriptor.FileInterface);
-        Assert.Equal(original, new string(descriptor.FilePath));
+        Assert.Equal(original, descriptor.FilePathString);
         Assert.Equal('\0', descriptor.FilePath[original.Length]);
     }
 
@@ -199,14 +209,14 @@ public class FontReplacementTests
     {
         const string longPath = @"C:\fonts\very_long_previous_font_path_name_trumpgothic_184.fdt";
         const string shortPath = @"C:\f\a.fdt";
-        FontReplacementService.SeFileDescriptor descriptor = default;
+        ClientFileDescriptor descriptor = default;
         var interfaceCharLength = 0x11 + FontPackFiles.MaxLocalPathLength + 1;
         var interfaceChars = stackalloc char[interfaceCharLength];
 
-        FontReplacementService.WriteUnpackedPath(&descriptor, longPath, interfaceChars, interfaceCharLength);
-        FontReplacementService.WriteUnpackedPath(&descriptor, shortPath, interfaceChars, interfaceCharLength);
+        FileDescriptorRedirect.WriteUnpackedPath(&descriptor, longPath, interfaceChars, interfaceCharLength);
+        FileDescriptorRedirect.WriteUnpackedPath(&descriptor, shortPath, interfaceChars, interfaceCharLength);
 
-        Assert.Equal(shortPath, new string(descriptor.FilePath));
+        Assert.Equal(shortPath, descriptor.FilePathString);
         for (var i = shortPath.Length; i < FontPackFiles.MaxLocalPathLength; i++)
             Assert.Equal('\0', descriptor.FilePath[i]);
 

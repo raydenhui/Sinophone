@@ -8,7 +8,7 @@ Open `/sinophone` → **Components** to pick a preset or adjust any category, gr
 
 Each component supports a subset of four display modes:
 
-- **Full native (`NativePage`)**: Replaces the game's `.exd` sheet pages in memory via `GameFileRedirectHook`. Widest coverage and fastest rendering. Requires a CJK game font. Clicking **Apply game pages** updates unloaded and lazy-loaded (`RingBuffer`) sheets immediately; startup-loaded (`HashTable`) sheets refresh after a game restart. Other plugins reading those Excel sheets see Chinese text.
+- **Full native (`NativePage`)**: Replaces the game's `.exd` sheet pages in memory via `GameFileRedirectHook`. Widest coverage and fastest rendering. Requires a CJK game font. Clicking **Apply game pages** prepares updated pages on disk; live routes stay locked for the session and refresh after a game restart. Other plugins reading those Excel sheets see Chinese text.
 - **Compatible native (`InGameText`)**: Translates text inside the game's own UI windows on draw while leaving every Excel sheet untouched. Requires a CJK game font. Plugins reading Excel sheets always see English. On plugin-sensitive windows (selection dialogs, quest accept/result, Party Finder, Teleport, shops, and loot roll), Sinophone swaps text on `PreDraw` and restores the exact original English bytes on `PostDraw`.
 - **Overlay (`Overlay`)**: Draws Chinese in Sinophone's own ImGui windows (`OverlayWindow` or `ItemNameWindow`) using a Windows font. Needs no game font setup and touches neither game data nor game UI nodes.
 - **Off (`Off`)**: Leaves the surface untouched.

@@ -1,6 +1,5 @@
 using Sinophone.Data;
 using Sinophone.Display;
-using Sinophone.Fonts;
 using Sinophone.Native;
 
 namespace Sinophone.NativeUi;
@@ -245,7 +244,7 @@ public sealed partial class NativePageService
                 var targetCache = pool.CacheFor(bucket);
                 if (!ValidateCachePathsFitDescriptor(targetCache, rulePaths, out _))
                 {
-                    var reason = $"{rule.Sheet}: local cache path exceeds {FontPackFiles.MaxLocalPathLength - 1} characters";
+                    var reason = $"{rule.Sheet}: local cache path exceeds {FileDescriptorRedirect.FilePathLength - 1} characters";
                     handledSheets.Add(rule.Sheet);
                     skipped.Add(reason);
                     poolIndex.Skipped[entryKey] = reason;
@@ -548,7 +547,7 @@ public sealed partial class NativePageService
     {
         foreach (var gamePath in gamePaths)
         {
-            if (!cache.TryResolve(gamePath, out var localPath) || !FontPackFiles.FitsDescriptor(localPath))
+            if (!cache.TryResolve(gamePath, out var localPath) || !FileDescriptorRedirect.FitsDescriptor(localPath))
             {
                 offendingPath = gamePath;
                 return false;
@@ -563,7 +562,7 @@ public sealed partial class NativePageService
     {
         foreach (var localPath in routes.Values)
         {
-            if (!FontPackFiles.FitsDescriptor(localPath))
+            if (!FileDescriptorRedirect.FitsDescriptor(localPath))
                 return false;
         }
 
@@ -917,7 +916,7 @@ public sealed partial class NativePageService
         var candidatePaths = schema.Pages.Select(page => $"exd/{name}_{page.StartId}{suffix}.exd");
         if (!ValidateCachePathsFitDescriptor(cache, candidatePaths, out _))
         {
-            var reason = $"{name}: local cache path exceeds {FontPackFiles.MaxLocalPathLength - 1} characters";
+            var reason = $"{name}: local cache path exceeds {FileDescriptorRedirect.FilePathLength - 1} characters";
             handledSheets.Add(name);
             skipped.Add(reason);
             poolIndex.Skipped[entryKey] = reason;

@@ -88,4 +88,17 @@ public unsafe class ExdCacheReloaderTests
         n1.RowWrapper.RefCount = 1;
         Assert.Equal(1, ExdCacheReloader.CountPinnedRingBufferRows(&fullUnpinned));
     }
+
+    [Fact]
+    public void ExcelSheetRowCapacityOffset_MatchesClientStructsCachedAllocatedRowCount()
+    {
+        var field = typeof(FFXIVClientStructs.FFXIV.Common.Component.Excel.ExcelSheet).GetField(
+            "CachedAllocatedRowCount",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        Assert.NotNull(field);
+        var offset = field!.GetCustomAttributes(typeof(System.Runtime.InteropServices.FieldOffsetAttribute), false)
+            .Cast<System.Runtime.InteropServices.FieldOffsetAttribute>()
+            .Single();
+        Assert.Equal(ExdCacheReloader.ExcelSheetRowCapacityOffset, offset.Value);
+    }
 }

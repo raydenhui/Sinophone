@@ -49,14 +49,8 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     // rebuilds font atlases on the framework thread.
     internal const int FontReloadVTableIndex = 43;
 
-    private const int FileInterfaceOffset = 0x30;
-    private const int ResourceHandleOffset = 0x50;
-    private const int FilePathOffset = 0x70;
-    private const int FilePathLength = FontPackFiles.MaxLocalPathLength;
-    private const int FileInterfaceCharOffset = 0x11;
-
     /// <summary>Characters a caller's interface buffer needs for <c>WriteUnpackedPath</c>.</summary>
-    internal const int InterfaceCharLength = FileInterfaceCharOffset + FilePathLength + 1;
+    internal const int InterfaceCharLength = FileDescriptorRedirect.InterfaceCharLength;
 
     private const string FontDirectoryName = "fonts";
 
@@ -791,18 +785,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     }
 
     internal static bool WaitForZero(ref int counter, TimeSpan timeout)
-    {
-        var start = System.Diagnostics.Stopwatch.GetTimestamp();
-        while (Volatile.Read(ref counter) > 0)
-        {
-            if (System.Diagnostics.Stopwatch.GetElapsedTime(start) >= timeout)
-                return false;
-
-            Thread.Sleep(1);
-        }
-
-        return true;
-    }
+        => FileDescriptorRedirect.WaitForZero(ref counter, timeout);
 
     public void Dispose()
     {
