@@ -732,6 +732,22 @@ public class NativePageServiceHelpersTests
         Assert.False(errorLogged.Failed);
         Assert.Contains(skipped, static s => s.Contains("live rows kept:", StringComparison.Ordinal));
         Assert.Contains(skipped, static s => s.Contains("bilingual skipped:", StringComparison.Ordinal));
+
+        // 5. CN primary + S2T output conversion + TC fallback (convertFallback: null) keeps TC fallback verbatim.
+        var cnPrimary = NativeTestData.BuildExd([(100u, NativeTestData.BuildPayload(12, [0, 4], "简体", ""), 0)]);
+        var tcFallback = NativeTestData.BuildExd([(100u, NativeTestData.BuildPayload(12, [0, 4], "繁體", "皇后在台前宣布"), 0)]);
+        var merged = NativePageService.BuildRawPage(
+            "exd/Item_100_en.exd", schema, schema.Pages[0],
+            cnPrimary, tcFallback, live, convertFallback: null, convertOutput: ToTc, bilingualSlots: null, ScriptRowFilter.All, skipped);
+        Assert.False(merged.Failed);
+        Assert.Equal("簡體", NativeTestData.ReadString(merged.Data, 100, 12, 0));
+        Assert.Equal("皇后在台前宣布", NativeTestData.ReadString(merged.Data, 100, 12, 4));
+
+        var fbOnlyNullConv = NativePageService.BuildRawPage(
+            "exd/Item_100_en.exd", schema, schema.Pages[0],
+            primaryRawBytes: null, fallbackRawBytes: tcFallback, live, convertFallback: null, convertOutput: ToTc, bilingualSlots: null, ScriptRowFilter.All, skipped);
+        Assert.False(fbOnlyNullConv.Failed);
+        Assert.Equal("皇后在台前宣布", NativeTestData.ReadString(fbOnlyNullConv.Data, 100, 12, 4));
     }
 
     [Fact]

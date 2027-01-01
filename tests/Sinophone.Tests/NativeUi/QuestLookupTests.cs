@@ -1439,4 +1439,56 @@ public class QuestLookupTests
         Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Speak with Nedyar of Sol.", null, out var chinese, playerName: "Nedyar Sol"));
         Assert.Equal("與Sol家的Nedyar對話。", chinese);
     }
+
+    [Fact]
+    public async Task TryResolveQuestDetailLine_PreservesTraditionalFallbackWithoutLossyRoundTrip_WhenPrimaryIsSimplifiedWithS2T()
+    {
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 10)], 1);
+        var clientScript = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_FALLBACK_00001_TODO_00", "Meet before the dais."), 0),
+        ]);
+        var cnPrimary = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_FALLBACK_00001_TODO_00", ""), 0),
+        ]);
+        var tcFallback = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_FALLBACK_00001_TODO_00", "在台前宣布。"), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Fallback_00001.exh"] = scriptExh,
+            ["exd/quest/000/Fallback_00001_0_en.exd"] = clientScript,
+        };
+        var cnFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Fallback_00001.exh"] = scriptExh,
+            ["exd/quest/000/Fallback_00001_0_chs.exd"] = cnPrimary,
+        };
+        var tcFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Fallback_00001.exh"] = scriptExh,
+            ["exd/quest/000/Fallback_00001_0_tc.exd"] = tcFallback,
+        };
+
+        using var cnSource = new NativeRawPageSource(p => cnFiles.GetValueOrDefault(p), "chs");
+        using var tcSource = new NativeRawPageSource(p => tcFiles.GetValueOrDefault(p), "tc");
+
+        var lookup = QuestLookup.Build(
+            primaryVariant: ChineseVariant.Simplified,
+            conversion: ChineseConversion.SimplifiedToTraditional,
+            englishQuests: [(65_537u, "Fallback Quest", "Fallback_00001")],
+            readPrimarySheet: sheet => cnSource.ReadSheetStrings(sheet),
+            readFallbackSheet: sheet => tcSource.ReadSheetStrings(sheet),
+            readClientFile: p => clientFiles.GetValueOrDefault(p),
+            clientLanguageSuffix: "en");
+
+        Assert.False(lookup.TryResolveQuestDetailLine(65_537u, "Meet before the dais.", null, out _));
+        await lookup.WaitForPendingScriptsAsync();
+
+        Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Meet before the dais.", null, out var chinese));
+        Assert.Equal("在台前宣布。", chinese);
+    }
 }

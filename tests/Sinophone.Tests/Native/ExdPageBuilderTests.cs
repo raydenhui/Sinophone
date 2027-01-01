@@ -424,6 +424,56 @@ public class ExdPageBuilderTests
         Assert.Equal(primary, corrupt.Data);
     }
 
+    [Fact]
+    public void MergeFallbackRaw_WithNullConverter_KeepsFallbackBytesVerbatim()
+    {
+        var schema = Schema();
+        var primary = NativeTestData.BuildExd([
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "中文", ""), 0),
+        ]);
+        var fallback = NativeTestData.BuildExd([
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "繁體", "皇后在台前"), 0),
+            (11u, NativeTestData.BuildPayload(12, [0, 4], "宣布", "台前"), 0),
+        ]);
+
+        var merged = ExdPageBuilder.MergeFallbackRaw(primary, fallback, schema, convertFallback: null);
+        Assert.Null(merged.Error);
+        Assert.True(merged.Changed);
+        Assert.Equal("皇后在台前", NativeTestData.ReadString(merged.Data, 10, 12, 4));
+        Assert.Equal("宣布", NativeTestData.ReadString(merged.Data, 11, 12, 0));
+        Assert.Equal("台前", NativeTestData.ReadString(merged.Data, 11, 12, 4));
+    }
+
+    [Fact]
+    public void PatchFromRawStrings_DoesNotRunConvertOutputOnFallbackCells()
+    {
+        var schema = Schema();
+        var page = NativeTestData.BuildExd([
+            (10u, NativeTestData.BuildPayload(12, [0, 4], "Primary", "Fallback"), 0),
+        ]);
+        var primary = NativeTestData.BuildRawStrings(new Dictionary<uint, string[]>
+        {
+            [10] = ["简体", ""],
+        });
+        var fallback = NativeTestData.BuildRawStrings(new Dictionary<uint, string[]>
+        {
+            [10] = ["ignore", "台前"],
+        });
+
+        var result = ExdPageBuilder.PatchFromRawStrings(
+            page,
+            schema,
+            primary,
+            fallback,
+            convertFallback: null,
+            convertOutput: static s => s.Replace("简", "簡").Replace("体", "體").Replace("台", "臺"));
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        Assert.Equal("簡體", NativeTestData.ReadString(result.Data, 10, 12, 0));
+        Assert.Equal("台前", NativeTestData.ReadString(result.Data, 10, 12, 4));
+    }
+
     // MergeSelectedSlots
 
     [Fact]

@@ -57,12 +57,10 @@ internal static class RawLookupHelpers
         if (rawCell is null)
             return false;
 
-        var bytes = rawCell;
-        if (fromFallback && fallbackConversion != ChineseConversion.None)
-            bytes = ConvertRawBytes(bytes, fallbackConversion);
-
-        if (outputConversion != ChineseConversion.None)
-            bytes = ConvertRawBytes(bytes, outputConversion);
+        var conversion = TextLanguageHelpers.EffectiveConversion(fromFallback, fallbackConversion, outputConversion);
+        var bytes = conversion != ChineseConversion.None
+            ? ConvertRawBytes(rawCell, conversion)
+            : rawCell;
 
         if (bytes.Length == 0 || !NativeSeString.TryValidate(bytes, out _))
             return false;

@@ -189,6 +189,48 @@ public class ItemDescriptionLookupTests
         Assert.Contains(ChineseConverter.Convert("強化裝備用的藥水。", ChineseConversion.TraditionalToSimplified), text);
     }
 
+    [Fact]
+    public void Build_PreservesTraditionalFallbackWithoutLossyRoundTrip_WhenPrimaryIsSimplifiedWithS2T()
+    {
+        var itemExh = NativeTestData.BuildExh(16, [0, 4, 8, 12], [(0, 100)], 1);
+        var cnPage = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(16, [0, 4, 8, 12], "简体", "简体", "", "简体"), 0),
+        ]);
+        var tcFallbackPage = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(16, [0, 4, 8, 12], "繁體", "繁體", "皇后在台前宣布。", "繁體"), 0),
+        ]);
+
+        var cnFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Item.exh"] = itemExh,
+            ["exd/Item_0_chs.exd"] = cnPage,
+        };
+        var tcFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Item.exh"] = itemExh,
+            ["exd/Item_0_tc.exd"] = tcFallbackPage,
+        };
+        using var cnSource = new NativeRawPageSource(path => cnFiles.GetValueOrDefault(path), "chs");
+        using var tcSource = new NativeRawPageSource(path => tcFiles.GetValueOrDefault(path), "tc");
+
+        var lookup = NativeSurfaceLookup.Build(
+            primaryVariant: ChineseVariant.Simplified,
+            conversion: ChineseConversion.SimplifiedToTraditional,
+            englishActions: [],
+            englishTraits: [],
+            englishCommands: [],
+            englishStatuses: [],
+            englishPlaces: [],
+            extras: new NativeSurfaceExtraSheets(
+                PrimaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(cnSource),
+                FallbackRawSheets: NativeSurfaceLookup.ReadRawActionSheets(tcSource)));
+
+        Assert.True(lookup.TryResolveItemDescription(10ul, out var bytes));
+        Assert.Equal("皇后在台前宣布。", DecodeNullTerminated(bytes));
+    }
+
     private static string DecodeNullTerminated(byte[] bytes)
     {
         Assert.True(bytes.Length > 1 && bytes[^1] == 0);

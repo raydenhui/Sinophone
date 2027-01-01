@@ -486,12 +486,10 @@ internal sealed class QuestScriptCache
             return false;
         }
 
-        var bytes = rawCell;
-        if (fromFallback && _fallbackConversion != ChineseConversion.None)
-            bytes = RawLookupHelpers.ConvertRawBytes(bytes, _fallbackConversion);
-
-        if (_outputConversion != ChineseConversion.None)
-            bytes = RawLookupHelpers.ConvertRawBytes(bytes, _outputConversion);
+        var conversion = TextLanguageHelpers.EffectiveConversion(fromFallback, _fallbackConversion, _outputConversion);
+        var bytes = conversion != ChineseConversion.None
+            ? RawLookupHelpers.ConvertRawBytes(rawCell, conversion)
+            : rawCell;
 
         if (bytes.Length == 0 || !NativeSeString.TryValidate(bytes, out _))
             return false;
