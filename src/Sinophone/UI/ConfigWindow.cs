@@ -208,8 +208,9 @@ public sealed partial class ConfigWindow : Window, IDisposable
 
         _fileDialog.Draw();
 
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4f);
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 5f);
+        var scale = ImGuiHelpers.GlobalScale;
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4f * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 5f * scale);
         try
         {
             DrawSidebar();
@@ -225,7 +226,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private void DrawSidebar()
     {
         var text = Text;
-        if (!ImGui.BeginChild("###sinophoneSidebar", new Vector2(SidebarWidth, 0f), true))
+        if (!ImGui.BeginChild("###sinophoneSidebar", new Vector2(UiTheme.ScaledSidebarWidth, 0f), true))
         {
             ImGui.EndChild();
             return;
@@ -256,7 +257,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
 #endif
 
         // Anchor variant label and quick setup button to the bottom of the sidebar.
-        var footerHeight = ImGui.GetFrameHeightWithSpacing() * 2f + 12f;
+        var footerHeight = ImGui.GetFrameHeightWithSpacing() * 2f + 12f * ImGuiHelpers.GlobalScale;
         var remaining = ImGui.GetContentRegionAvail().Y - footerHeight;
         if (remaining > 0f)
             ImGui.Dummy(new Vector2(0f, remaining));
@@ -343,7 +344,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(text.InterfaceLanguageLabel);
             ImGui.SameLine();
-            ImGui.SetNextItemWidth(220f);
+            ImGui.SetNextItemWidth(220f * ImGuiHelpers.GlobalScale);
             if (ImGui.BeginCombo("##interfaceLanguage", LanguageName(_configuration.InterfaceLanguage)))
             {
                 foreach (var option in InterfaceLanguageOptions)
@@ -371,7 +372,8 @@ public sealed partial class ConfigWindow : Window, IDisposable
             ImGui.Spacing();
 
             if (ImGui.RadioButton(text.VariantTraditional,
-                    _configuration.Variant == ChineseVariant.Traditional))
+                    _configuration.Variant == ChineseVariant.Traditional)
+                && _configuration.Variant != ChineseVariant.Traditional)
             {
                 _configuration.Variant = ChineseVariant.Traditional;
                 _applySettings();
@@ -380,7 +382,8 @@ public sealed partial class ConfigWindow : Window, IDisposable
             HelpMarker(text.VariantTraditionalHint);
 
             if (ImGui.RadioButton(text.VariantSimplified,
-                    _configuration.Variant == ChineseVariant.Simplified))
+                    _configuration.Variant == ChineseVariant.Simplified)
+                && _configuration.Variant != ChineseVariant.Simplified)
             {
                 _configuration.Variant = ChineseVariant.Simplified;
                 _applySettings();
@@ -402,7 +405,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
             ImGui.Spacing();
 
             var currentLabel = ConversionLabel(_configuration.Conversion);
-            ImGui.SetNextItemWidth(260f);
+            ImGui.SetNextItemWidth(260f * ImGuiHelpers.GlobalScale);
             if (ImGui.BeginCombo("##scriptConversion", currentLabel))
             {
                 DrawConversionOption(ChineseConversion.None);
@@ -458,17 +461,18 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private void DrawAppearanceSettings()
     {
         var text = Text;
+        var scale = ImGuiHelpers.GlobalScale;
 
         DrawCard("appearanceFontOverlay", text.SectionFontOverlay, () =>
         {
-            ImGui.SetNextItemWidth(240f);
+            ImGui.SetNextItemWidth(240f * scale);
             var fontSize = _configuration.FontSize;
             if (ImGui.SliderFloat(text.FontSize, ref fontSize, 12f, 42f, "%.0f px"))
                 _configuration.FontSize = fontSize;
             if (ImGui.IsItemDeactivatedAfterEdit())
                 ApplySettingsAndInvalidate();
 
-            ImGui.SetNextItemWidth(240f);
+            ImGui.SetNextItemWidth(240f * scale);
             SliderFloat(text.OverlayOpacityDefault, _configuration.OverlayOpacity, 0f, 1f, "%.2f",
                 v => _configuration.OverlayOpacity = v);
 
@@ -486,15 +490,15 @@ public sealed partial class ConfigWindow : Window, IDisposable
 
         DrawCard("appearanceColors", text.SectionColors, () =>
         {
-            ImGui.SetNextItemWidth(260f);
+            ImGui.SetNextItemWidth(260f * scale);
             ColorEdit(text.ColorNpcName, _configuration.SpeakerNameColor,
                 v => _configuration.SpeakerNameColor = v);
 
-            ImGui.SetNextItemWidth(260f);
+            ImGui.SetNextItemWidth(260f * scale);
             ColorEdit(text.ColorTranslatedText, _configuration.TranslatedTextColor,
                 v => _configuration.TranslatedTextColor = v);
 
-            ImGui.SetNextItemWidth(260f);
+            ImGui.SetNextItemWidth(260f * scale);
             ColorEdit(text.ColorOriginalText, _configuration.OriginalTextColor,
                 v => _configuration.OriginalTextColor = v);
 
@@ -619,12 +623,13 @@ public sealed partial class ConfigWindow : Window, IDisposable
                     ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             {
                 ImGui.TableSetupColumn("Pack", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("Action", ImGuiTableColumnFlags.WidthFixed, 96f);
+                ImGui.TableSetupColumn("Action", ImGuiTableColumnFlags.WidthFixed, 96f * ImGuiHelpers.GlobalScale);
 
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 ImGui.PushID("fontPackOriginal");
-                if (ImGui.RadioButton(text.UseOriginalFont, shown.Length == 0))
+                var usingOriginal = shown.Length == 0;
+                if (ImGui.RadioButton(text.UseOriginalFont, usingOriginal) && !usingOriginal)
                     SelectFontPack(string.Empty);
                 ImGui.PopID();
                 ImGui.TableNextColumn();
@@ -634,7 +639,8 @@ public sealed partial class ConfigWindow : Window, IDisposable
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
                     ImGui.PushID(pack.Id);
-                    if (ImGui.RadioButton(pack.Name, shown == pack.Id))
+                    var packSelected = shown == pack.Id;
+                    if (ImGui.RadioButton(pack.Name, packSelected) && !packSelected)
                         SelectFontPack(pack.Id);
 
                     ImGui.TableNextColumn();
@@ -865,7 +871,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
                 return;
             }
 
-            ImGui.TableSetupColumn("Group", ImGuiTableColumnFlags.WidthFixed, 190f);
+            ImGui.TableSetupColumn("Group", ImGuiTableColumnFlags.WidthFixed, 190f * ImGuiHelpers.GlobalScale);
             ImGui.TableSetupColumn("Details", ImGuiTableColumnFlags.WidthStretch);
 
             LogGroupRow(text.LogDialogue, _configuration.LogDialogue,
@@ -1039,6 +1045,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
     {
         // The interface language is left alone: it is not a translation setting, and resetting
         // it would change the window language under the button that was just clicked.
+        // CustomProfiles are preserved so resetting settings does not wipe saved user profiles.
         var defaults = new Configuration();
         _configuration.Enabled = defaults.Enabled;
         _configuration.Variant = defaults.Variant;
@@ -1088,6 +1095,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         _configuration.LogItemNames = defaults.LogItemNames;
         _configuration.LogData = defaults.LogData;
         _configuration.LogDiagnostics = defaults.LogDiagnostics;
+        _configuration.LogFailureFiles = defaults.LogFailureFiles;
         _configuration.FontSize = defaults.FontSize;
         _configuration.OverlayWidth = defaults.OverlayWidth;
         _configuration.OverlayOffsetX = defaults.OverlayOffsetX;

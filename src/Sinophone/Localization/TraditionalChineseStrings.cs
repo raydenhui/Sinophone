@@ -19,7 +19,7 @@ internal static class TraditionalChineseStrings
         NativeStatus = "狀態",
         NativeRestart = "請重新啟動遊戲以套用新設定。",
         NativeSummary = "{0} 個表格，{1} 個頁面。",
-        NativeRawHint = "使用 ixion 發布的官方簡中/繁中用戶端遊戲資料，用於懸浮窗、相容模式與原生頁面。",
+        NativeRawHint = "使用 ixion 發布的官方簡中/繁中用戶端遊戲資料，用於覆蓋視窗、相容原生與完全原生頁面。",
         NativeRawClear = "刪除原始 EXD 頁面",
 
         PageAllSheets = "替換所有表格（中文客戶端測試）",
@@ -138,19 +138,19 @@ internal static class TraditionalChineseStrings
         SetupFontReferenceLabel = "參考樣本（遊戲視窗中應清晰顯示漢字，而不是 \"=\" 或方框）：",
         SetupFontShowNative = "顯示遊戲內測試視窗",
         SetupFontTestNative = "在遊戲視窗中測試字型",
-        SetupFontLoginRequired = "請先登入角色以顯示遊戲內原生測試視窗，或參考下方的自動字型偵測結果。",
+        SetupFontLoginRequired = "請先登入角色以顯示遊戲內原生測試視窗；若您已確認目前遊戲字型是否支援中文，也可以直接選擇下方選項。",
         SetupFontQuestion = "你能在剛剛彈出的 FFXIV 原生視窗中清楚看到中文嗎？",
         SetupFontYes = "可以 — 中文顯示清晰正常",
         SetupFontYesHint = "遊戲中已啟用支援中文的字型模組或 Sinophone 字型包。",
         SetupFontNo = "看不到 — 顯示為 \"=\" 或方框（安裝內建中文字型）",
         SetupFontNoHint = "自動下載並啟用 Sinophone 思源黑體字型包，或匯入本機 .ttmp2 字型包。",
-        SetupFontOverlay = "暫不替換遊戲字型 — 僅使用懸浮視窗模式",
-        SetupFontOverlayHint = "僅透過 Sinophone 獨立懸浮視窗顯示中文，不更動遊戲原有字型。",
+        SetupFontOverlay = "暫不替換遊戲字型 — 僅使用覆蓋視窗模式",
+        SetupFontOverlayHint = "僅透過 Sinophone 獨立覆蓋視窗顯示中文，不更動遊戲原有字型。",
         SetupFontInstallTitle = "安裝並啟用內建遊戲字型替換",
         SetupFontDownloadButton = "下載並啟用 Sinophone 中文字型包",
-        SetupFontReadyPending = "字型包已就緒（{0}），重啟遊戲後生效。",
+        SetupFontReadyPending = "字型包已就緒（{0}）。點一下「套用並重載字型」立即載入，或重新啟動遊戲。",
         SetupFontPenumbraHint = "目前已偵測到 Penumbra 正在替換字型，插件內建字型替換將保持關閉。",
-        SetupFontNextBlockedHint = "請先完成字型包下載或匯入，或改選上方的「僅使用懸浮視窗模式」。",
+        SetupFontNextBlockedHint = "請先完成字型包下載或匯入，或改選上方的「僅使用覆蓋視窗模式」。",
         SetupSourceDataNote = "完成設定後，插件會自動於背景下載並載入來自 ixion 的官方遊戲翻譯資料。",
         SetupBadgeRecommended = "建議",
         SetupBadgeNoRestart = "無需重啟",
@@ -167,7 +167,7 @@ internal static class TraditionalChineseStrings
         SetupSummaryBilingualOn = "雙語：中文 (English)",
         SetupSummaryBilingualOff = "僅顯示中文",
         SetupSummaryFontExisting = "使用目前遊戲字型（已確認支援中文）",
-        SetupSummaryFontOverlay = "僅懸浮視窗（保留遊戲原字型）",
+        SetupSummaryFontOverlay = "僅覆蓋視窗（保留遊戲原字型）",
         SetupSummaryRestartNote = "套用並關閉精靈後請重新啟動遊戲，以載入新字型包或全原生遊戲頁面。",
 
         TabAppearance = "外觀",
@@ -213,7 +213,6 @@ internal static class TraditionalChineseStrings
         UseDefaultColorsAll = "所有組件使用預設顏色",
         ResetAll = "重設所有設定",
 
-        SectionQuickToggle = "快速切換按鈕",
         QuickToggleEnable = "在遊戲視窗上顯示快速切換按鈕",
         QuickToggleEnableHint = "在支援的相容原生視窗上附上小型切換按鈕，方便暫時在中英文之間切換，不需更改已儲存的設定。",
         QuickTogglePositionLabel = "按鈕角落",
@@ -225,7 +224,7 @@ internal static class TraditionalChineseStrings
         QuickToggleTooltipToChinese = "將 {0} 切回中文",
         QuickTogglePausedCount = "{0} 個組件已暫停翻譯（顯示英文）。",
         QuickToggleResumeAll = "全部恢復",
-        QuickToggleColumn = "快捷切換",
+        QuickToggleColumn = "快速切換",
         ActiveModeTooltip = "目前生效：{0}",
         PendingRestartBadge = "需重啟",
         PendingRestartTooltip = "目前生效：{0}\n重啟遊戲後：{1}",
@@ -250,9 +249,9 @@ internal static class TraditionalChineseStrings
             "遊戲字型由所有原生介面與遊戲其他部分共用。",
         SectionFontPacks = "已新增的字型包",
         FontPackHint =
-            "可新增適用於國際服的 .ttmp2 字型包，或直接下載上方的 Sinophone 中文字型。" +
+            "可新增適用於國際服的 .ttmp2 字型包，或直接下載下方的 Sinophone 中文字型。" +
             "新增的字型包會複製到插件資料夾，下載的 .ttmp2 可以刪除。" +
-            "遊戲會在下次啟動時讀取選取的字型包。插件不附帶字型資料。",
+            "選取字型包後，請點一下上方的「套用並重載字型」立即載入，或重新啟動遊戲。插件不附帶字型資料。",
         UseOriginalFont = "使用遊戲原字型",
         AddFontPack = "新增 .ttmp2 字型包",
         AddingFontPack = "正在新增字型包...",
@@ -261,7 +260,7 @@ internal static class TraditionalChineseStrings
         DownloadCjkFont = "下載 Sinophone 中文字型",
         DownloadingCjkFont = "正在下載字型包...",
         CjkFontHint =
-            "Sinophone 中文字型包基於 Source Han Sans 製作，採用 SIL 開放字型授權。\n" +
+            "Sinophone 中文字型包基於 Source Han Sans 製作，採用 SIL 開放字型授權。" +
             "它涵蓋對話、視窗標題、分頁標籤、名稱和提示文字。" +
             "字型包下載一次後會像其他字型包一樣供選取。",
         CjkFontLicense = "字型授權（SIL OFL）",
@@ -304,7 +303,7 @@ internal static class TraditionalChineseStrings
         DataDownloadBoth = "下載兩種語言版本",
         DataDownloadBothHint =
             "關閉時只下載所選的版本。" +
-            "回退僅在另一個版本已在磁碟上時使用它。",
+            "後備僅在另一個版本已在磁碟上時使用它。",
         Cancel = "取消",
         DownloadUpdate = "下載更新",
         DownloadOrUpdate = "下載 / 更新資料",

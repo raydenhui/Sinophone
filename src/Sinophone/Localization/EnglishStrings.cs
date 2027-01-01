@@ -142,7 +142,7 @@ internal static class EnglishStrings
         SetupFontReferenceLabel = "Reference (must show Chinese characters, not \"=\" or boxes):",
         SetupFontShowNative = "Show FFXIV preview window",
         SetupFontTestNative = "Test in game window",
-        SetupFontLoginRequired = "Log in with a character to display the live FFXIV banner window, or use the automatic font check result below.",
+        SetupFontLoginRequired = "Log in with a character to display the live FFXIV banner window, or choose an option below if you already know whether your game font supports Chinese.",
         SetupFontQuestion = "Can you read the Chinese text clearly in the FFXIV window?",
         SetupFontYes = "Yes — Chinese displays clearly",
         SetupFontYesHint = "A Chinese font mod or Sinophone font pack is already active in FFXIV.",
@@ -152,7 +152,7 @@ internal static class EnglishStrings
         SetupFontOverlayHint = "Draws Chinese in Sinophone's own windows without touching FFXIV's game font.",
         SetupFontInstallTitle = "Install & activate game font replacement",
         SetupFontDownloadButton = "Download & activate Sinophone CJK font",
-        SetupFontReadyPending = "Font pack installed ({0}). It will take effect after you restart the game.",
+        SetupFontReadyPending = "Font pack installed ({0}). Click Apply & reload font to load it now, or restart the game.",
         SetupFontPenumbraHint = "Penumbra is currently supplying fonts. Sinophone's built-in font replacement stays off.",
         SetupFontNextBlockedHint = "Download or import a font pack first, or choose Overlay mode above to continue.",
         SetupSourceDataNote = "Official game translation data from ixion downloads automatically in the background once setup finishes.",
@@ -224,7 +224,6 @@ internal static class EnglishStrings
         UseDefaultColorsAll = "Use the default colors for every component",
         ResetAll = "Reset all settings",
 
-        SectionQuickToggle = "Quick-toggle button",
         QuickToggleEnable = "Show quick-toggle button on game windows",
         QuickToggleEnableHint =
             "Attaches a small toggle button to supported compatible-native windows so you can " +
@@ -263,9 +262,10 @@ internal static class EnglishStrings
             "every native surface and by the rest of the game.",
         SectionFontPacks = "Added font packs",
         FontPackHint =
-            "Add a global-client .ttmp2 font pack, or download the Sinophone CJK font above. " +
+            "Add a global-client .ttmp2 font pack, or download the Sinophone CJK font below. " +
             "An added pack is copied into the plugin folder, so the downloaded .ttmp2 can be " +
-            "deleted. The game reads the selected pack on its next start. The plugin ships no font data.",
+            "deleted. After selecting a pack, click Apply & reload font above or restart the " +
+            "game. The plugin ships no font data.",
         UseOriginalFont = "Use the game's original font",
         AddFontPack = "Add a .ttmp2 font pack",
         AddingFontPack = "Adding the font pack...",

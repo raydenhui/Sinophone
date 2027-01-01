@@ -35,9 +35,13 @@ public sealed partial class ConfigWindow
     private static readonly string[] SurfaceQuickToggleIds = BuildEnumIds<TranslationSurface>("###", "QuickToggle");
     private static readonly string[] PresetIds = BuildEnumIds<ComponentPreset>("preset_", string.Empty);
     private static readonly string[] CustomSlotIds = BuildCustomSlotIds();
+    private static readonly string PenIcon = FontAwesomeIcon.Pen.ToIconString();
+    private static readonly string TrashIcon = FontAwesomeIcon.Trash.ToIconString();
     private const string RenameProfilePopupId = "###renameCustomProfilePopup";
     private string? _cachedRestartBadgeSource;
     private string _cachedRestartBadgeText = string.Empty;
+    private InterfaceStrings? _cachedTalkSubtitleHeaderSource;
+    private string _cachedTalkSubtitleHeader = string.Empty;
 
     private static string[] BuildCustomSlotIds()
     {
@@ -85,6 +89,17 @@ public sealed partial class ConfigWindow
         return _cachedActiveCustomSlot;
     }
 
+    private string GetCachedTalkSubtitleHeader(InterfaceStrings text)
+    {
+        if (!ReferenceEquals(text, _cachedTalkSubtitleHeaderSource))
+        {
+            _cachedTalkSubtitleHeaderSource = text;
+            _cachedTalkSubtitleHeader = string.Concat(text.TabTalk, " / ", text.TabSubtitles);
+        }
+
+        return _cachedTalkSubtitleHeader;
+    }
+
     private void DrawComponentsContent()
     {
         var text = Text;
@@ -103,20 +118,29 @@ public sealed partial class ConfigWindow
         var itemMode = EffectiveUiMode(TranslationSurface.Items);
 
         ImGui.Spacing();
-        if (ImGui.CollapsingHeader($"{text.TabTalk} / {text.TabSubtitles}###talkSubtitleOptions"))
+        ImGui.PushID("talkSubtitleOptions");
+        var talkOpen = ImGui.CollapsingHeader(GetCachedTalkSubtitleHeader(text));
+        ImGui.PopID();
+        if (talkOpen)
             DrawTalkAndSubtitleOptions(talkMode, subtitleMode);
 
-        if (selectionMode == DisplayMode.InGameText
-            && ImGui.CollapsingHeader($"{text.TabSelection}###selectionOptions"))
+        if (selectionMode == DisplayMode.InGameText)
         {
-            DrawSelectionOptions();
+            ImGui.PushID("selectionOptions");
+            var selectionOpen = ImGui.CollapsingHeader(text.TabSelection);
+            ImGui.PopID();
+            if (selectionOpen)
+                DrawSelectionOptions();
         }
 
         if (itemMode == DisplayMode.Overlay
-            && !ComponentPresets.IsSupersededInUi(_configuration, TranslationSurface.Items)
-            && ImGui.CollapsingHeader($"{text.TabItemName}###itemOverlayOptions"))
+            && !ComponentPresets.IsSupersededInUi(_configuration, TranslationSurface.Items))
         {
-            DrawItemNameOverlayAppearance();
+            ImGui.PushID("itemOverlayOptions");
+            var itemOpen = ImGui.CollapsingHeader(text.TabItemName);
+            ImGui.PopID();
+            if (itemOpen)
+                DrawItemNameOverlayAppearance();
         }
     }
 
@@ -190,6 +214,7 @@ public sealed partial class ConfigWindow
         {
             var iconButtonWidth = ImGui.GetFrameHeight();
             var itemSpacingX = ImGui.GetStyle().ItemSpacing.X;
+            var minSaveWidth = 44f * ImGuiHelpers.GlobalScale;
 
             ImGui.TableNextRow();
             for (var slot = 0; slot < ComponentProfiles.SlotCount; slot++)
@@ -205,7 +230,9 @@ public sealed partial class ConfigWindow
                 if (saved is null)
                 {
                     ImGui.BeginDisabled();
-                    ImGui.Button($"{label}###load", new Vector2(-1f, 0f));
+                    ImGui.PushID("load");
+                    ImGui.Button(label, new Vector2(-1f, 0f));
+                    ImGui.PopID();
                     ImGui.EndDisabled();
 
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
@@ -213,9 +240,11 @@ public sealed partial class ConfigWindow
                 }
                 else
                 {
+                    ImGui.PushID("load");
                     var loadClicked = isActive
-                        ? UiTheme.DrawAccentButton($"{label}###load", new Vector2(-1f, 0f))
-                        : ImGui.Button($"{label}###load", new Vector2(-1f, 0f));
+                        ? UiTheme.DrawAccentButton(label, new Vector2(-1f, 0f))
+                        : ImGui.Button(label, new Vector2(-1f, 0f));
+                    ImGui.PopID();
 
                     if (loadClicked && ComponentProfiles.TryLoadSlot(_configuration, slot))
                     {
@@ -240,8 +269,11 @@ public sealed partial class ConfigWindow
                 }
 
                 // Bottom row: Save + Rename + Clear.
-                var saveWidth = Math.Max(44f, ImGui.GetContentRegionAvail().X - iconButtonWidth * 2f - itemSpacingX * 2f);
-                if (ImGui.Button($"{text.CustomProfileSave}###save", new Vector2(saveWidth, 0f)))
+                var saveWidth = Math.Max(minSaveWidth, ImGui.GetContentRegionAvail().X - iconButtonWidth * 2f - itemSpacingX * 2f);
+                ImGui.PushID("save");
+                var saveClicked = ImGui.Button(text.CustomProfileSave, new Vector2(saveWidth, 0f));
+                ImGui.PopID();
+                if (saveClicked)
                 {
                     var updated = ComponentProfiles.SaveSlot(_configuration, slot);
                     var updatedLabel = CustomSlotDisplayName(text, slot, updated);
@@ -258,7 +290,9 @@ public sealed partial class ConfigWindow
                 bool renameClicked;
                 using (_fontManager.IconFixedHandle.Push())
                 {
-                    renameClicked = ImGui.Button($"{FontAwesomeIcon.Pen.ToIconString()}###rename", new Vector2(iconButtonWidth, 0f));
+                    ImGui.PushID("rename");
+                    renameClicked = ImGui.Button(PenIcon, new Vector2(iconButtonWidth, 0f));
+                    ImGui.PopID();
                 }
 
                 if (renameClicked && saved is not null)
@@ -275,7 +309,9 @@ public sealed partial class ConfigWindow
                 bool clearClicked;
                 using (_fontManager.IconFixedHandle.Push())
                 {
-                    clearClicked = ImGui.Button($"{FontAwesomeIcon.Trash.ToIconString()}###clear", new Vector2(iconButtonWidth, 0f));
+                    ImGui.PushID("clear");
+                    clearClicked = ImGui.Button(TrashIcon, new Vector2(iconButtonWidth, 0f));
+                    ImGui.PopID();
                 }
 
                 if (clearClicked && ComponentProfiles.ClearSlot(_configuration, slot))
@@ -308,7 +344,7 @@ public sealed partial class ConfigWindow
 
         var text = Text;
         ImGui.TextUnformatted(text.CustomProfileRename);
-        ImGui.SetNextItemWidth(240f);
+        ImGui.SetNextItemWidth(240f * ImGuiHelpers.GlobalScale);
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
         var submitted = ImGui.InputTextWithHint(
@@ -318,7 +354,10 @@ public sealed partial class ConfigWindow
             ComponentProfiles.MaxProfileNameLength * 4,
             ImGuiInputTextFlags.EnterReturnsTrue);
 
-        if (submitted || UiTheme.DrawAccentButton($"{text.CustomProfileRenameApply}###renameApply"))
+        ImGui.PushID("renameApply");
+        var applyClicked = UiTheme.DrawAccentButton(text.CustomProfileRenameApply);
+        ImGui.PopID();
+        if (submitted || applyClicked)
         {
             if (_renamingProfileSlot >= 0 && ComponentProfiles.RenameSlot(_configuration, _renamingProfileSlot, _renameProfileBuffer))
                 ApplySettingsAndInvalidate();
@@ -328,7 +367,10 @@ public sealed partial class ConfigWindow
         }
 
         ImGui.SameLine();
-        if (ImGui.Button($"{text.CustomProfileRenameCancel}###renameCancel"))
+        ImGui.PushID("renameCancel");
+        var cancelClicked = ImGui.Button(text.CustomProfileRenameCancel);
+        ImGui.PopID();
+        if (cancelClicked)
         {
             _renamingProfileSlot = -1;
             ImGui.CloseCurrentPopup();
@@ -341,7 +383,10 @@ public sealed partial class ConfigWindow
     {
         var text = Text;
 
-        if (ImGui.Button($"{text.ProfileExportButton}###exportProfiles"))
+        ImGui.PushID("exportProfiles");
+        var exportClicked = ImGui.Button(text.ProfileExportButton);
+        ImGui.PopID();
+        if (exportClicked)
         {
             _fileDialog.SaveFileDialog(
                 text.ProfileExportDialogTitle,
@@ -362,7 +407,10 @@ public sealed partial class ConfigWindow
             UiTheme.DrawWrappedTooltip(text.ProfileExportHint, 360f);
 
         ImGui.SameLine();
-        if (ImGui.Button($"{text.ProfileImportButton}###importProfiles"))
+        ImGui.PushID("importProfiles");
+        var importClicked = ImGui.Button(text.ProfileImportButton);
+        ImGui.PopID();
+        if (importClicked)
         {
             _fileDialog.OpenFileDialog(
                 text.ProfileImportDialogTitle,
@@ -428,16 +476,17 @@ public sealed partial class ConfigWindow
     private void DrawQuickToggleToolbar()
     {
         var text = Text;
+        var scale = ImGuiHelpers.GlobalScale;
         Checkbox(text.QuickToggleEnable, _configuration.ShowQuickToggleButton,
             v => _configuration.ShowQuickToggleButton = v);
         HelpMarker(text.QuickToggleEnableHint);
 
-        ImGui.SameLine(0f, 16f);
+        ImGui.SameLine(0f, 16f * scale);
         ImGui.BeginDisabled(!_configuration.ShowQuickToggleButton);
         ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted(text.QuickTogglePositionLabel);
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(150f);
+        ImGui.SetNextItemWidth(150f * scale);
         if (ImGui.BeginCombo("##quickToggleCorner", QuickToggleCornerLabel(_configuration.QuickTogglePosition)))
         {
             foreach (var corner in QuickToggleCornerOptions)
@@ -472,11 +521,12 @@ public sealed partial class ConfigWindow
     private void DrawComponentsTable()
     {
         var text = Text;
+        var scale = ImGuiHelpers.GlobalScale;
         var showQuickToggleColumn = _configuration.ShowQuickToggleButton;
         var columnCount = showQuickToggleColumn ? 4 : 3;
-        var modeColumnWidth = showQuickToggleColumn ? 230f : 250f;
-        var showEnglishColumnWidth = showQuickToggleColumn ? 80f : 90f;
-        const float quickToggleColumnWidth = 80f;
+        var modeColumnWidth = (showQuickToggleColumn ? 230f : 250f) * scale;
+        var showEnglishColumnWidth = (showQuickToggleColumn ? 80f : 90f) * scale;
+        var quickToggleColumnWidth = 80f * scale;
 
         ImGui.AlignTextToFramePadding();
         ImGui.TextDisabled(text.ComponentCoverageGuideHint);
@@ -620,22 +670,24 @@ public sealed partial class ConfigWindow
         var rectMax = ImGui.GetItemRectMax();
         var nextCursor = ImGui.GetCursorScreenPos();
 
+        var scale = ImGuiHelpers.GlobalScale;
         var chevron = expanded ? FontAwesomeIcon.ChevronDown : FontAwesomeIcon.ChevronRight;
         using (_fontManager.IconFixedHandle.Push())
         {
             var iconY = rectMin.Y + (rectMax.Y - rectMin.Y - ImGui.GetTextLineHeight()) * 0.5f;
-            ImGui.SetCursorScreenPos(new Vector2(startPos.X + 4f, iconY));
+            ImGui.SetCursorScreenPos(new Vector2(startPos.X + 4f * scale, iconY));
             ImGui.TextColored(MutedTextColor, chevron.ToIconString());
         }
 
         var groupLabel = GroupLabel(group);
         var labelY = rectMin.Y + (rectMax.Y - rectMin.Y - ImGui.GetTextLineHeight()) * 0.5f;
-        ImGui.SetCursorScreenPos(new Vector2(startPos.X + LeafTextIndent, labelY));
+        var scaledLeafIndent = LeafTextIndent * scale;
+        ImGui.SetCursorScreenPos(new Vector2(startPos.X + scaledLeafIndent, labelY));
         ImGui.TextUnformatted(groupLabel);
         if (anyPendingRestart)
         {
             var labelWidth = ImGui.CalcTextSize(groupLabel).X;
-            ImGui.SetCursorScreenPos(new Vector2(startPos.X + LeafTextIndent + labelWidth + 6f, labelY));
+            ImGui.SetCursorScreenPos(new Vector2(startPos.X + scaledLeafIndent + labelWidth + 6f * scale, labelY));
             ImGui.TextColored(WarningColor, GetCachedRestartBadgeText(Text.PendingRestartBadge));
         }
 
@@ -753,6 +805,7 @@ public sealed partial class ConfigWindow
         float cellPaddingY,
         float frameHeight)
     {
+        var scale = ImGuiHelpers.GlobalScale;
         var surface = descriptor.Surface;
         var preference = _configuration.SurfaceSettingsFor(surface);
         var overriddenByAllSheets = _configuration.PageAllSheets && descriptor.SupportsPage;
@@ -768,27 +821,28 @@ public sealed partial class ConfigWindow
         if (isChild)
         {
             var cellStart = ImGui.GetCursorScreenPos();
-            var guideX = cellStart.X + ChildGuideLineOffset;
+            var guideX = cellStart.X + ChildGuideLineOffset * scale;
             var lineTop = cellStart.Y - cellPaddingY;
             var lineBottom = cellStart.Y + frameHeight + cellPaddingY;
             ImGui.GetWindowDrawList().AddLine(
                 new Vector2(guideX, lineTop),
                 new Vector2(guideX, lineBottom),
                 childGuideColor,
-                1f);
+                MathF.Max(1f, scale));
         }
 
-        var indent = isChild ? ChildTextIndent : LeafTextIndent;
+        var indent = (isChild ? ChildTextIndent : LeafTextIndent) * scale;
         ImGui.Indent(indent);
         ImGui.AlignTextToFramePadding();
         var dotPos = ImGui.GetCursorScreenPos();
         var lineHeight = ImGui.GetTextLineHeight();
-        var dotCenter = new Vector2(dotPos.X + StatusDotRadius, dotPos.Y + lineHeight * 0.5f);
+        var dotRadius = StatusDotRadius * scale;
+        var dotCenter = new Vector2(dotPos.X + dotRadius, dotPos.Y + lineHeight * 0.5f);
         ImGui.GetWindowDrawList().AddCircleFilled(
             dotCenter,
-            StatusDotRadius,
+            dotRadius,
             ImGui.GetColorU32(ActiveStatusColor(status)));
-        ImGui.Dummy(new Vector2(StatusDotSpacing, lineHeight));
+        ImGui.Dummy(new Vector2(StatusDotSpacing * scale, lineHeight));
         var dotHovered = ImGui.IsItemHovered();
         ImGui.SameLine(0f, 0f);
         ImGui.AlignTextToFramePadding();
@@ -797,7 +851,7 @@ public sealed partial class ConfigWindow
         var badgeHovered = false;
         if (status.PendingRestart)
         {
-            ImGui.SameLine(0f, 6f);
+            ImGui.SameLine(0f, 6f * scale);
             ImGui.TextColored(WarningColor, GetCachedRestartBadgeText(Text.PendingRestartBadge));
             badgeHovered = ImGui.IsItemHovered();
         }
@@ -899,12 +953,18 @@ public sealed partial class ConfigWindow
                 value => _configuration.Clickthrough = value);
             Checkbox(text.AnchorOverlayBottom, _configuration.AnchorOverlayBottom,
                 value => _configuration.AnchorOverlayBottom = value);
-            SliderFloat($"{text.OverlayWidth}###talkWidth", _configuration.OverlayWidth, 280f, 1200f, "%.0f",
+            ImGui.PushID("talkWidth");
+            SliderFloat(text.OverlayWidth, _configuration.OverlayWidth, 280f, 1200f, "%.0f",
                 value => _configuration.OverlayWidth = value);
-            SliderFloat($"{text.OverlayOffsetX}###overlayOffsetX", _configuration.OverlayOffsetX, -500f, 500f, "%.0f",
+            ImGui.PopID();
+            ImGui.PushID("overlayOffsetX");
+            SliderFloat(text.OverlayOffsetX, _configuration.OverlayOffsetX, -500f, 500f, "%.0f",
                 value => _configuration.OverlayOffsetX = value);
-            SliderFloat($"{text.OffsetFromBottom}###offsetFromBottom", _configuration.OffsetFromBottom, 50f, 600f, "%.0f",
+            ImGui.PopID();
+            ImGui.PushID("offsetFromBottom");
+            SliderFloat(text.OffsetFromBottom, _configuration.OffsetFromBottom, 50f, 600f, "%.0f",
                 value => _configuration.OffsetFromBottom = value);
+            ImGui.PopID();
             if (ImGui.Button(text.ResetTalkLayout))
                 ResetTalkLayout();
         }
@@ -912,12 +972,18 @@ public sealed partial class ConfigWindow
         if (subtitleMode == DisplayMode.Overlay)
         {
             Section(text.TabSubtitles);
-            SliderFloat($"{text.OverlayWidth}###subtitleWidth", _configuration.SubtitleOverlayWidth,
+            ImGui.PushID("subtitleWidth");
+            SliderFloat(text.OverlayWidth, _configuration.SubtitleOverlayWidth,
                 280f, 1200f, "%.0f", value => _configuration.SubtitleOverlayWidth = value);
-            SliderFloat($"{text.OverlayOffsetX}###subtitleOffsetX", _configuration.SubtitleOverlayOffsetX,
+            ImGui.PopID();
+            ImGui.PushID("subtitleOffsetX");
+            SliderFloat(text.OverlayOffsetX, _configuration.SubtitleOverlayOffsetX,
                 -500f, 500f, "%.0f", value => _configuration.SubtitleOverlayOffsetX = value);
-            SliderFloat($"{text.OffsetFromBottom}###subtitleOffsetFromBottom", _configuration.SubtitleOffsetFromBottom,
+            ImGui.PopID();
+            ImGui.PushID("subtitleOffsetFromBottom");
+            SliderFloat(text.OffsetFromBottom, _configuration.SubtitleOffsetFromBottom,
                 20f, 400f, "%.0f", value => _configuration.SubtitleOffsetFromBottom = value);
+            ImGui.PopID();
             if (ImGui.Button(text.ResetSubtitleLayout))
                 ResetSubtitleLayout();
         }
@@ -948,12 +1014,18 @@ public sealed partial class ConfigWindow
         if (_configuration.ItemNameUseGlobalAppearance)
             return;
 
-        ColorEdit($"{text.ColorTranslatedName}###itemNameColor", _configuration.ItemNameColor,
+        ImGui.PushID("itemNameColor");
+        ColorEdit(text.ColorTranslatedName, _configuration.ItemNameColor,
             value => _configuration.ItemNameColor = value);
-        ColorEdit($"{text.ColorEnglishName}###itemNameOriginalColor", _configuration.ItemNameOriginalColor,
+        ImGui.PopID();
+        ImGui.PushID("itemNameOriginalColor");
+        ColorEdit(text.ColorEnglishName, _configuration.ItemNameOriginalColor,
             value => _configuration.ItemNameOriginalColor = value);
-        SliderFloat($"{text.BackgroundOpacity}###itemNameOpacity", _configuration.ItemNameOpacity,
+        ImGui.PopID();
+        ImGui.PushID("itemNameOpacity");
+        SliderFloat(text.BackgroundOpacity, _configuration.ItemNameOpacity,
             0f, 1f, "%.2f", value => _configuration.ItemNameOpacity = value);
+        ImGui.PopID();
     }
 
     private DisplayMode EffectiveUiMode(TranslationSurface surface)

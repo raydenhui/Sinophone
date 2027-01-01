@@ -40,6 +40,16 @@ public sealed class QuickToggleAnchorLayoutTests
         Assert.Equal(new QuickToggleRect(150f, 300f, 750f, 900f), hiDpi);
     }
 
+    [Fact]
+    public void CompareZOrderDescending_RanksHigherDepthThenHigherDrawOrderFirst()
+    {
+        Assert.True(QuickToggleAnchorLayout.CompareZOrderDescending(5, 1, 3, 99) < 0);
+        Assert.True(QuickToggleAnchorLayout.CompareZOrderDescending(3, 99, 5, 1) > 0);
+        Assert.True(QuickToggleAnchorLayout.CompareZOrderDescending(4, 10, 4, 2) < 0);
+        Assert.True(QuickToggleAnchorLayout.CompareZOrderDescending(4, 2, 4, 10) > 0);
+        Assert.Equal(0, QuickToggleAnchorLayout.CompareZOrderDescending(4, 10, 4, 10));
+    }
+
     [Theory]
     [InlineData(0f, 1080f, 2880f, 1620f, 1f, 1.5f)]
     [InlineData(-1920f, 1080f, 2880f, 1620f, 1f, 1.5f)]

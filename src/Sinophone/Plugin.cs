@@ -153,6 +153,12 @@ public sealed class Plugin : IDalamudPlugin
     private bool _dataSourceCacheValid;
     private (ChineseVariant Variant, bool DownloadBoth, InterfaceLanguage Language, string PrimaryVersion, string FallbackVersion, bool IsBusy, string RawStatus) _dataSourceCacheKey;
     private string _cachedDataSourceText = string.Empty;
+    private bool _aboutCacheValid;
+    private InterfaceLanguage _aboutCacheLanguage;
+    private string _cachedAboutText = string.Empty;
+    private bool _statusCacheValid;
+    private (TranslationStore? Store, InterfaceLanguage Language, string? FontPath, bool UsingSystemFont) _statusCacheKey;
+    private string _cachedStatusText = string.Empty;
 
     private static void ObserveDroppedTask(Task? task)
     {
@@ -357,7 +363,8 @@ public sealed class Plugin : IDalamudPlugin
             _fontManager,
             GameGui,
             PluginInterface.UiBuilder,
-            OnQuickToggleMaskChanged);
+            OnQuickToggleMaskChanged,
+            Log);
 
         _windowSystem.AddWindow(_overlay);
         _windowSystem.AddWindow(_itemNameWindow);
@@ -564,6 +571,21 @@ public sealed class Plugin : IDalamudPlugin
                 _firstRunWindow.Open();
                 break;
 
+            case CommandAction.Pause:
+                PauseAllQuickToggles();
+                break;
+
+            case CommandAction.Resume:
+                ResumeAllQuickToggles();
+                break;
+
+            case CommandAction.QuickToggle:
+                if (QuickToggleRuntime.State.AnyPaused)
+                    ResumeAllQuickToggles();
+                else
+                    PauseAllQuickToggles();
+                break;
+
 #if SINOPHONE_TESTING
             case CommandAction.NativeTest:
                 _nativeProbe.Write();
@@ -588,9 +610,9 @@ public sealed class Plugin : IDalamudPlugin
     /// </summary>
     internal const string UsageText =
 #if SINOPHONE_TESTING
-        "[Sinophone] Usage: /sinophone [update|status|setup|native|native restore]";
+        "[Sinophone] Usage: /sinophone [update|status|setup|pause|resume|qt|native|native restore]";
 #else
-        "[Sinophone] Usage: /sinophone [update|status|setup]";
+        "[Sinophone] Usage: /sinophone [update|status|setup|pause|resume|qt]";
 #endif
 
     internal enum CommandAction
@@ -599,6 +621,9 @@ public sealed class Plugin : IDalamudPlugin
         Update,
         Status,
         Setup,
+        Pause,
+        Resume,
+        QuickToggle,
 #if SINOPHONE_TESTING
         NativeTest,
         NativeRestore,
@@ -616,6 +641,9 @@ public sealed class Plugin : IDalamudPlugin
             "update" => CommandAction.Update,
             "status" => CommandAction.Status,
             "setup" => CommandAction.Setup,
+            "pause" => CommandAction.Pause,
+            "resume" => CommandAction.Resume,
+            "qt" => CommandAction.QuickToggle,
 #if SINOPHONE_TESTING
             "native" => CommandAction.NativeTest,
             "native restore" => CommandAction.NativeRestore,
@@ -653,41 +681,63 @@ public sealed class Plugin : IDalamudPlugin
 
     private string BuildAboutText()
     {
+        var language = _interfaceText.Language;
+        if (_aboutCacheValid && _aboutCacheLanguage == language)
+            return _cachedAboutText;
+
         var manifest = PluginInterface.Manifest;
         var assemblyVersion = manifest.AssemblyVersion;
         var version = assemblyVersion.ToString(assemblyVersion.Build >= 0 ? 3 : 2);
         var author = string.IsNullOrWhiteSpace(manifest.Author) ? "raydenhui" : manifest.Author;
 
-        return string.Format(_interfaceText.Strings.AboutText, version, author);
+        _cachedAboutText = string.Format(_interfaceText.Strings.AboutText, version, author);
+        _aboutCacheLanguage = language;
+        _aboutCacheValid = true;
+        return _cachedAboutText;
     }
 
     private string BuildStatusText()
     {
-        var text = _interfaceText.Strings;
-
         var store = Volatile.Read(ref _store);
-        if (store is null)
-            return text.StatusNoData;
-
+        var language = _interfaceText.Language;
         var font = _fontManager.ActiveFontPath;
-        var fontText = font is null
-            ? text.StatusFontMissing
-            : string.Format(text.StatusFont, font) +
-              (_fontManager.UsingSystemFont ? text.StatusSystemFontSuffix : string.Empty);
+        var usingSystemFont = _fontManager.UsingSystemFont;
+        var key = (store, language, font, usingSystemFont);
+        if (_statusCacheValid && key == _statusCacheKey)
+            return _cachedStatusText;
 
-        var variant = store.PrimaryVariant == ChineseVariant.Traditional
-            ? text.StatusVariantTraditional
-            : text.StatusVariantSimplified;
+        var text = _interfaceText.Strings;
+        string result;
+        if (store is null)
+        {
+            result = text.StatusNoData;
+        }
+        else
+        {
+            var fontText = font is null
+                ? text.StatusFontMissing
+                : string.Format(text.StatusFont, font) +
+                  (usingSystemFont ? text.StatusSystemFontSuffix : string.Empty);
 
-        if (store.UsedFallback)
-            variant += text.StatusFallbackSuffix;
+            var variant = store.PrimaryVariant == ChineseVariant.Traditional
+                ? text.StatusVariantTraditional
+                : text.StatusVariantSimplified;
 
-        return string.Format(
-            text.StatusSummary,
-            variant,
-            store.TextEntryCount,
-            store.NameEntryCount,
-            fontText);
+            if (store.UsedFallback)
+                variant += text.StatusFallbackSuffix;
+
+            result = string.Format(
+                text.StatusSummary,
+                variant,
+                store.TextEntryCount,
+                store.NameEntryCount,
+                fontText);
+        }
+
+        _statusCacheKey = key;
+        _cachedStatusText = result;
+        _statusCacheValid = true;
+        return result;
     }
 
     private string BuildDataSourceText()
@@ -1568,6 +1618,36 @@ public sealed class Plugin : IDalamudPlugin
             QuickToggleRuntime.State.PausedCount);
 
         RefreshHandlersForQuickToggleMask(changedMask);
+    }
+
+    internal static ulong CollectEligibleQuickToggleMask(Configuration configuration)
+    {
+        if (!configuration.Enabled || configuration.PageAllSheets)
+            return 0UL;
+
+        var mask = 0UL;
+        foreach (var descriptor in SurfaceRegistry.All)
+        {
+            if (QuickTogglePolicy.IsSurfaceEligible(configuration, descriptor.Surface))
+                mask |= QuickToggleState.SurfaceMask(descriptor.Surface);
+        }
+
+        return mask;
+    }
+
+    private void PauseAllQuickToggles()
+    {
+        if (_disposed)
+            return;
+
+        var eligibleMask = CollectEligibleQuickToggleMask(_configuration);
+        var toPause = eligibleMask & ~QuickToggleRuntime.State.PausedMask;
+        if (toPause == 0UL)
+            return;
+
+        QuickToggleRuntime.State.ToggleMask(toPause);
+        _log.Debug("Paused all eligible quick-toggle surfaces (mask=0x{PausedMask:X}).", toPause);
+        RefreshHandlersForQuickToggleMask(toPause);
     }
 
     private void ResumeAllQuickToggles()

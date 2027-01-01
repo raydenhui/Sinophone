@@ -89,6 +89,30 @@ public class InterfaceStringsTests
             Assert.Equal(group.Length, group.Distinct(StringComparer.Ordinal).Count());
     }
 
+    [Theory]
+    [MemberData(nameof(Languages))]
+    public void CjkFontHint_HasNoStrayNewlines(InterfaceLanguage language)
+        => Assert.DoesNotContain('\n', InterfaceStrings.For(language).CjkFontHint);
+
+    [Fact]
+    public void DeadSectionQuickToggle_IsRemovedAndTerminologyIsConsistent()
+    {
+        Assert.Null(typeof(InterfaceStrings).GetProperty("SectionQuickToggle"));
+
+        var tc = InterfaceStrings.For(InterfaceLanguage.TraditionalChinese);
+        var sc = InterfaceStrings.For(InterfaceLanguage.SimplifiedChinese);
+        foreach (var prop in typeof(InterfaceStrings).GetProperties())
+        {
+            var tcValue = (string)prop.GetValue(tc)!;
+            Assert.DoesNotContain("懸浮視窗", tcValue);
+            Assert.DoesNotContain("快捷切換", tcValue);
+
+            var scValue = (string)prop.GetValue(sc)!;
+            Assert.DoesNotContain("悬浮窗", scValue);
+            Assert.DoesNotContain("快捷切换", scValue);
+        }
+    }
+
     private static HashSet<int> Placeholders(string text)
         => Regex.Matches(text, @"\{(\d+)")
             .Select(static match => int.Parse(match.Groups[1].Value))

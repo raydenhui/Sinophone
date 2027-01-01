@@ -211,7 +211,6 @@ public sealed class InterfaceStrings
     public required string UseDefaultColorsAll { get; init; }
     public required string ResetAll { get; init; }
 
-    public required string SectionQuickToggle { get; init; }
     public required string QuickToggleEnable { get; init; }
     public required string QuickToggleEnableHint { get; init; }
     public required string QuickTogglePositionLabel { get; init; }

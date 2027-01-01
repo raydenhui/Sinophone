@@ -21,6 +21,8 @@ internal static class UiTheme
 
     public const float SidebarWidth = 194f;
 
+    public static float ScaledSidebarWidth => SidebarWidth * ImGuiHelpers.GlobalScale;
+
     public static void DrawCard(
         FontManager fontManager,
         string id,
@@ -48,7 +50,7 @@ internal static class UiTheme
                     ImGui.TextColored(SectionColor, cardIcon.ToIconString());
                 }
 
-                ImGui.SameLine(0f, 8f);
+                ImGui.SameLine(0f, 8f * ImGuiHelpers.GlobalScale);
             }
 
             ImGui.TextColored(SectionColor, title);
@@ -70,12 +72,13 @@ internal static class UiTheme
     {
         var drawList = ImGui.GetWindowDrawList();
         var cursor = ImGui.GetCursorScreenPos();
-        var radius = 4.5f;
+        var scale = ImGuiHelpers.GlobalScale;
+        var radius = 4.5f * scale;
         var center = new Vector2(cursor.X + radius, cursor.Y + ImGui.GetTextLineHeight() * 0.5f);
         drawList.AddCircleFilled(center, radius, ImGui.GetColorU32(color));
 
-        ImGui.Dummy(new Vector2(radius * 2f + 2f, ImGui.GetTextLineHeight()));
-        ImGui.SameLine(0f, 4f);
+        ImGui.Dummy(new Vector2(radius * 2f + 2f * scale, ImGui.GetTextLineHeight()));
+        ImGui.SameLine(0f, 4f * scale);
         ImGui.TextColored(color, label);
     }
 
@@ -105,7 +108,7 @@ internal static class UiTheme
                 ImGui.TextColored(color, icon.ToIconString());
             }
 
-            ImGui.SameLine(0f, 8f);
+            ImGui.SameLine(0f, 8f * ImGuiHelpers.GlobalScale);
             ImGui.PushStyleColor(ImGuiCol.Text, color);
             ImGui.TextWrapped(message);
             ImGui.PopStyleColor();
@@ -121,7 +124,7 @@ internal static class UiTheme
     public static void DrawWrappedTooltip(string text, float wrapWidth = 380f)
     {
         ImGui.BeginTooltip();
-        ImGui.PushTextWrapPos(wrapWidth);
+        ImGui.PushTextWrapPos(wrapWidth * ImGuiHelpers.GlobalScale);
         ImGui.TextUnformatted(text);
         ImGui.PopTextWrapPos();
         ImGui.EndTooltip();
@@ -149,8 +152,9 @@ internal static class UiTheme
         bool selected,
         Vector4? iconColorOverride = null)
     {
+        var scale = ImGuiHelpers.GlobalScale;
         var startPos = ImGui.GetCursorScreenPos();
-        var rowHeight = ImGui.GetFrameHeight() + 2f;
+        var rowHeight = ImGui.GetFrameHeight() + 2f * scale;
 
         if (selected)
             ImGui.PushStyleColor(ImGuiCol.Header, SidebarNavActiveBg);
@@ -169,12 +173,12 @@ internal static class UiTheme
         using (fontManager.IconFixedHandle.Push())
         {
             var iconY = rectMin.Y + (rectMax.Y - rectMin.Y - ImGui.GetTextLineHeight()) * 0.5f;
-            ImGui.SetCursorScreenPos(new Vector2(startPos.X + 4f, iconY));
+            ImGui.SetCursorScreenPos(new Vector2(startPos.X + 4f * scale, iconY));
             ImGui.TextColored(iconColorOverride ?? (selected ? SectionColor : MutedTextColor), icon.ToIconString());
         }
 
         var labelY = rectMin.Y + (rectMax.Y - rectMin.Y - ImGui.GetTextLineHeight()) * 0.5f;
-        ImGui.SetCursorScreenPos(new Vector2(startPos.X + 30f, labelY));
+        ImGui.SetCursorScreenPos(new Vector2(startPos.X + 30f * scale, labelY));
         ImGui.TextUnformatted(label);
 
         ImGui.SetCursorScreenPos(nextCursor);

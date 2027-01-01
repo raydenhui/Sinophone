@@ -132,4 +132,54 @@ public class UiWindowPolicyTests
         Assert.Equal(1920f - winSize.X, bottomRight.X);
         Assert.Equal(1080f - winSize.Y, bottomRight.Y);
     }
+
+    [Fact]
+    public void FirstRunWindow_ComputeFooterLayout_ScalesButtonWidthAndGap()
+    {
+        var wide = FirstRunWindow.ComputeFooterLayout(
+            contentMinX: 16f,
+            contentMaxX: 800f,
+            backButtonRightX: 220f,
+            hasBackButton: true,
+            showBlockedHint: false,
+            scale: 2.0f);
+        Assert.Equal(800f - 148f * 2.0f, wide.ActionX);
+        Assert.True(wide.ActionOnSameLine);
+
+        // With scale 2.0, gap = 24f; 800 - 296 = 504 <= 485 + 24 (509), so drops to next row.
+        var narrow = FirstRunWindow.ComputeFooterLayout(
+            contentMinX: 16f,
+            contentMaxX: 800f,
+            backButtonRightX: 485f,
+            hasBackButton: true,
+            showBlockedHint: true,
+            scale: 2.0f);
+        Assert.Equal(800f - 148f * 2.0f, narrow.ActionX);
+        Assert.False(narrow.ActionOnSameLine);
+        Assert.True(narrow.ShowBlockedHintRow);
+    }
+
+    [Fact]
+    public void HarnessTabState_ManagesTargetsAndStartMessages()
+    {
+        var state = new HarnessTabState { TargetIndex = 5 };
+        Assert.Equal(default, state.SelectedTarget);
+
+        state.SetTargets(
+        [
+            new Sinophone.Diagnostics.HarnessBubbleTarget("Alphinaud", 1, "NPC"),
+            new Sinophone.Diagnostics.HarnessBubbleTarget("Alisaie", 2, "NPC"),
+        ]);
+        Assert.Equal(1, state.TargetIndex);
+        Assert.Equal(["Alphinaud (NPC)", "Alisaie (NPC)"], state.TargetLabels);
+        Assert.Equal("Alisaie", state.SelectedTarget.Name);
+
+        Assert.True(HarnessTabState.CanStart(alreadyRunning: false, caseCount: 3));
+        Assert.False(HarnessTabState.CanStart(alreadyRunning: true, caseCount: 3));
+        Assert.False(HarnessTabState.CanStart(alreadyRunning: false, caseCount: 0));
+        Assert.Contains("3 case(s)", HarnessTabState.StartResult(started: true, alreadyRunning: false, caseCount: 3));
+        Assert.Contains("already in flight", HarnessTabState.StartResult(started: false, alreadyRunning: true, caseCount: 3));
+        Assert.Contains("No cases", HarnessTabState.StartResult(started: false, alreadyRunning: false, caseCount: 0));
+        Assert.Contains("Could not start", HarnessTabState.StartResult(started: false, alreadyRunning: false, caseCount: 2));
+    }
 }
