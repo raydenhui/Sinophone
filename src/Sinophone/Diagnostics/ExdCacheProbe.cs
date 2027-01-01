@@ -1,8 +1,10 @@
+#if SINOPHONE_TESTING
 using FFXIVClientStructs.FFXIV.Client.System.Resource;
 using FFXIVClientStructs.FFXIV.Component.Excel;
 using Sinophone.Fonts;
 using Sinophone.NativeUi;
 using ClientFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
+#endif
 
 namespace Sinophone.Diagnostics;
 
@@ -56,10 +58,13 @@ public sealed record ExdCacheProbeReport(
 /// <summary>
 /// Read-only diagnostic snapshot of live EXD caches (<c>ResourceManager</c> handles and
 /// <c>ExdModule</c> sheets) and <c>AtkFontManager</c> state for the developer Testing tab.
+/// Live capture methods are compiled only when <c>SINOPHONE_TESTING</c> is set.
 /// </summary>
-public static unsafe class ExdCacheProbe
+public static class ExdCacheProbe
 {
+#if SINOPHONE_TESTING
     private const int MaxHandlesToScan = 10_000;
+#endif
 
     public static readonly IReadOnlyList<string> DefaultProbeSheets =
     [
@@ -140,13 +145,15 @@ public static unsafe class ExdCacheProbe
             error);
     }
 
-    public static ExdCacheProbeReport CaptureLive(FontReplacementService? fontService, string? customSheet = null)
+#if SINOPHONE_TESTING
+    public static unsafe ExdCacheProbeReport CaptureLive(FontReplacementService? fontService, string? customSheet = null)
     {
         var handles = CaptureExdHandles();
         var sheets = CaptureSheets(BuildProbeSheetList(customSheet));
         var fontManager = CaptureFontManager(fontService);
         return new ExdCacheProbeReport(DateTime.UtcNow, handles, sheets, fontManager);
     }
+#endif
 
     public static string FormatReport(ExdCacheProbeReport report)
     {
@@ -214,7 +221,8 @@ public static unsafe class ExdCacheProbe
         return sb.ToString().TrimEnd();
     }
 
-    private static ExdHandleSummary CaptureExdHandles()
+#if SINOPHONE_TESTING
+    private static unsafe ExdHandleSummary CaptureExdHandles()
     {
         try
         {
@@ -274,7 +282,7 @@ public static unsafe class ExdCacheProbe
         }
     }
 
-    private static IReadOnlyList<ExdSheetProbeEntry> CaptureSheets(IReadOnlyList<string> sheetNames)
+    private static unsafe IReadOnlyList<ExdSheetProbeEntry> CaptureSheets(IReadOnlyList<string> sheetNames)
     {
         var results = new List<ExdSheetProbeEntry>(sheetNames.Count);
         try
@@ -329,7 +337,7 @@ public static unsafe class ExdCacheProbe
         return results;
     }
 
-    private static FontManagerProbeSnapshot CaptureFontManager(FontReplacementService? fontService)
+    private static unsafe FontManagerProbeSnapshot CaptureFontManager(FontReplacementService? fontService)
     {
         var stats = fontService?.GetSessionStats() ?? default;
         try
@@ -415,4 +423,5 @@ public static unsafe class ExdCacheProbe
                 ex.Message);
         }
     }
+#endif
 }

@@ -127,8 +127,12 @@ src/Sinophone/
     QuickToggleOverlay.cs Pooled WindowSystem pill buttons attached to supported compatible-native game windows.
     FirstRunWindow.cs     5-step setup wizard matching ConfigWindow, paired with NativeFontCheckPreview.
     NativeFontCheckPreview.cs Displays the live _TextGimmickHint FFXIV banner with Chinese text for game-font checks.
-    ConfigWindow.cs       Settings window: sidebar navigation shell, cards, General, Game font, Appearance, Data, Logs, and Status sections.
-    ConfigWindow.Components.cs  Presets & custom profiles card (Custom 1–4, JSON export/import), expandable component-group mode table, and surface options.
+    SurfaceLabels.cs      Canonical localized labels for categories, groups, surfaces, and display modes.
+    ConfigWindow.cs       Settings window: sidebar navigation shell, cards, General, and Appearance sections.
+    ConfigWindow.GameFont.cs    Game font guide, pack selector, download, and import cards.
+    ConfigWindow.DataAndLogs.cs Data, Logs, and Status tabs.
+    ConfigWindow.Profiles.cs    Presets, custom profiles (Custom 1–4), import/export, and quick-toggle toolbar.
+    ConfigWindow.Components.cs  Expandable component-group mode table and surface options.
     ConfigWindow.NativeUi.cs    Game-pages card (Components) and raw-source card (Data).
     ConfigWindow.Testing.cs     The dev-only testing view and its run controls.
     FontManager.cs        CJK font loading and font atlas rebuilds.
@@ -318,13 +322,12 @@ defines `SINOPHONE_TESTING` and Dalamud loaded the plugin as a dev plugin.
 
 - **Always compiled:** `HarnessCase`, `HarnessSettle`, `HarnessAssertions`, `HarnessMeasurement`,
   `HarnessLineTracker`, `HarnessRun`, `HarnessSession`, `HarnessReport`, `HarnessCatalog`,
-  `HarnessBubbleTarget`, `HarnessNamePlateSelection`, `HarnessBuild`, and `UI/HarnessTabState`.
-  These carry no game types, so `Test.ps1` covers them against a Release build. Put every rule
-  here, not in the draw code.
+  `HarnessBubbleTarget`, `HarnessBuild`, `ExdCacheProbe` pure helpers/report formatting, and
+  `UI/HarnessTabState`. These carry no game types, so `Test.ps1` covers them against a Release
+  build. Put every rule here, not in the draw code.
 - **`SINOPHONE_TESTING` only:** `HarnessHost`, the surface drivers, `TalkHarnessSurface`,
-  `ChatBubbleHarness`, and `HarnessCapture`. A release DLL holds none of it.
-- **Release-safe diagnostic:** `GlyphProbe` and `ExdCacheProbe` are compiled in release, but only the dev testing tab
-  and the harnesses call them.
+  `ChatBubbleHarness`, `HarnessCapture`, `GlyphProbe`, and `ExdCacheProbe.CaptureLive`. A release
+  DLL holds none of it.
 - **Probes:** `NativeTextProbe` and `TalkContextProbe`, on their own sub-tabs.
 - **Failure recording:** `FailureCase`, `FailureTrace`, and `FailureRecorder` are always compiled;
   only `Plugin.CreateFailureRecorder` is inside `SINOPHONE_TESTING`, so a release build never

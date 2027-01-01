@@ -729,7 +729,7 @@ public sealed unsafe class QuickToggleOverlay
                 if (!QuickToggleState.ContainsSurface(eligibleMask, surface))
                     continue;
 
-                var label = SurfaceLabel(text, surface);
+                var label = SurfaceLabels.SurfaceLabel(text, surface);
                 if (first is null)
                 {
                     first = label;
@@ -744,52 +744,5 @@ public sealed unsafe class QuickToggleOverlay
 
             return builder?.ToString() ?? first ?? string.Empty;
         }
-
-        private static string SurfaceLabel(InterfaceStrings text, TranslationSurface surface)
-            => surface switch
-            {
-                TranslationSurface.Talk => text.TabTalk,
-                TranslationSurface.Subtitle => text.TabSubtitles,
-                TranslationSurface.ChatBubbles => text.TabChatBubbles,
-                TranslationSurface.BattleTalk => text.TabBattleTalk,
-                TranslationSurface.Selection => text.TabSelection,
-                TranslationSurface.Quests => text.SurfaceQuestNames,
-                TranslationSurface.QuestDetails => text.SurfaceQuestDetails,
-                TranslationSurface.CodexAndNotes => text.SurfaceCodexAndNotes,
-                TranslationSurface.OverworldActivities => text.SurfaceOverworldActivities,
-                TranslationSurface.Nameplates => text.SurfaceNameplates,
-                TranslationSurface.Interactables => text.SurfaceInteractables,
-                TranslationSurface.MinionsAndPets => text.SurfaceMinionsAndPets,
-                TranslationSurface.CollectibleNames => text.SurfaceCollectibleNames,
-                TranslationSurface.Items => text.SurfaceItemNames,
-                TranslationSurface.OtherItemNames => text.SurfaceOtherItemNames,
-                TranslationSurface.ItemDescriptions => text.SurfaceItemDescriptions,
-                TranslationSurface.ItemCategories => text.SurfaceItemCategories,
-                TranslationSurface.Shops => text.SurfaceShops,
-                TranslationSurface.CraftingLogs => text.SurfaceCraftingLogs,
-                TranslationSurface.Actions => text.SurfaceActionNames,
-                TranslationSurface.ActionDescriptions => text.SurfaceActionDescriptions,
-                TranslationSurface.ActionExtraSystems => text.SurfaceActionExtraSystems,
-                TranslationSurface.StatusNames => text.SurfaceStatusNames,
-                TranslationSurface.StatusDescriptions => text.SurfaceStatusDescriptions,
-                TranslationSurface.Map => text.NativeMap,
-                TranslationSurface.MapExtras => text.SurfaceMapExtras,
-                TranslationSurface.Voyages => text.SurfaceVoyages,
-                TranslationSurface.Menus => text.NativeMenus,
-                TranslationSurface.OtherMenus => text.SurfaceOtherMenus,
-                TranslationSurface.Guides => text.SurfaceGuides,
-                TranslationSurface.Duties => text.SurfaceDutyNames,
-                TranslationSurface.DutyDescriptions => text.SurfaceDutyDescriptions,
-                TranslationSurface.DutyExtraDetails => text.SurfaceDutyExtraDetails,
-                TranslationSurface.Achievements => text.SurfaceAchievements,
-                TranslationSurface.ChatLog => text.SurfaceChatLog,
-                TranslationSurface.CombatAndLinkedChatLog => text.SurfaceCombatAndLinkedChatLog,
-                TranslationSurface.Social => text.SurfaceSocial,
-                TranslationSurface.Housing => text.SurfaceHousing,
-                TranslationSurface.Portraits => text.SurfacePortraits,
-                TranslationSurface.GoldSaucer => text.SurfaceGoldSaucer,
-                TranslationSurface.Others => text.SurfaceOthers,
-                _ => surface.ToString(),
-            };
     }
 }

@@ -1,3 +1,4 @@
+#if SINOPHONE_TESTING
 using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace Sinophone.Diagnostics;
@@ -108,3 +109,4 @@ public static unsafe class GlyphProbe
         }
     }
 }
+#endif

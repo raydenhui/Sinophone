@@ -31,14 +31,16 @@ public class HarnessBuildTests
     [InlineData("Sinophone.Diagnostics.TalkContextProbe")]
     [InlineData("Sinophone.Diagnostics.ChatBubbleHarness")]
     [InlineData("Sinophone.Diagnostics.HarnessHost")]
+    [InlineData("Sinophone.Diagnostics.GlyphProbe")]
     public void EngineCode_IsPresent_ExactlyWhenTheSwitchIsSet(string typeName)
         => Assert.Equal(HarnessBuild.IsTesting, Assembly.GetType(typeName) is not null);
 
     [Fact]
-    public void GlyphProbe_And_ExdCacheProbe_AreAlwaysPresent()
+    public void ExdCacheProbe_CoreIsAlwaysPresent_AndLiveCaptureFollowsTestingSwitch()
     {
-        Assert.NotNull(Assembly.GetType("Sinophone.Diagnostics.GlyphProbe"));
-        Assert.NotNull(Assembly.GetType("Sinophone.Diagnostics.ExdCacheProbe"));
+        var probeType = Assembly.GetType("Sinophone.Diagnostics.ExdCacheProbe");
+        Assert.NotNull(probeType);
+        Assert.Equal(HarnessBuild.IsTesting, probeType.GetMethod("CaptureLive") is not null);
     }
 
     [Fact]
