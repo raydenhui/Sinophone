@@ -93,7 +93,7 @@ public sealed unsafe class DutyHandler : IDisposable
         Configuration configuration,
         Func<string, nint> getLiveAddon)
     {
-        if (!DutyTextPolicy.IsAnyDutyInGameText(configuration))
+        if (!DutyTextPolicy.IsAnyDutyInGameText(configuration) && !DutyTextPolicy.IsMapInGameText(configuration))
         {
             foreach (var addonName in AddonNames)
                 swapper.ClearAddon(addonName, (AtkUnitBase*)getLiveAddon(addonName));
@@ -340,13 +340,18 @@ public sealed unsafe class DutyHandler : IDisposable
             return;
 
         var surfaceLookup = _getLookup();
-        var dutyLookup = surfaceLookup?.Duties;
+        if (surfaceLookup is null)
+            return;
+
+        var isLfgDetail = string.Equals(addonName, DutyTextPolicy.LookingForGroupDetailAddon, StringComparison.Ordinal);
+        var dutyLookup = surfaceLookup.Duties ?? (isLfgDetail ? DutyLookup.Empty : null);
         if (dutyLookup is null)
             return;
 
         var translateNames = DutyTextPolicy.IsDutyNameInGameText(_configuration);
         var translateDescriptions = DutyTextPolicy.IsDutyDescriptionInGameText(_configuration);
-        if (!translateNames && !translateDescriptions)
+        var translateLocationPlace = isLfgDetail && DutyTextPolicy.IsMapInGameText(_configuration);
+        if (!translateNames && !translateDescriptions && !translateLocationPlace)
         {
             _swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: true);
             return;
@@ -496,7 +501,6 @@ public sealed unsafe class DutyHandler : IDisposable
             var detailAddon = (AddonLookingForGroupDetail*)addon;
             var lastViewedDutyId = ReadLastViewedLfgDutyId();
             _lastLfgDetailSignature = ComputeLfgDetailSignature(detailAddon);
-            var translateLocationPlace = DutyTextPolicy.IsMapInGameText(_configuration);
             var mapShowEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Map).ShowEnglish;
             TranslateLookingForGroupDetailCore(
                 _swapper,
@@ -1107,7 +1111,7 @@ public sealed unsafe class DutyHandler : IDisposable
         bool translateLocationPlace,
         bool mapShowEnglish)
     {
-        if (addon is null || !translateNames)
+        if (addon is null || (!translateNames && !translateLocationPlace))
             return false;
 
         var unitBase = &addon->AtkUnitBase;
@@ -1150,7 +1154,7 @@ public sealed unsafe class DutyHandler : IDisposable
 
         var swappedAny = false;
 
-        if (IsNodeVisible(dutyNode))
+        if (translateNames && IsNodeVisible(dutyNode))
         {
             var text = SeStringNodeText.ReadNodePlainText(dutyNode);
             if (!string.IsNullOrWhiteSpace(text)
@@ -1174,7 +1178,8 @@ public sealed unsafe class DutyHandler : IDisposable
             {
                 string? translatedLocation = null;
 
-                if (DutyTextPolicy.TryTranslateWithAffixes(
+                if (translateNames
+                    && DutyTextPolicy.TryTranslateWithAffixes(
                         locText,
                         core => ResolveDutyOrCategoryForDisplay(core, includeContentsNote: false, lookup, showEnglish),
                         out var dutyLoc))

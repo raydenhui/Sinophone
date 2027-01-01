@@ -115,6 +115,22 @@ internal static class QuestTextPolicy
         return (prefix, core, suffix);
     }
 
+    internal delegate string? TranslateTextWithState<TState>(ref TState state, string text)
+        where TState : allows ref struct;
+
+    internal delegate bool ShouldAbortWithState<TState>(ref TState state)
+        where TState : allows ref struct;
+
+    private readonly record struct DelegateTranslateState(
+        Func<string, string?> Translate,
+        Func<bool>? ShouldAbort);
+
+    private static string? InvokeDelegateTranslate(ref DelegateTranslateState state, string text)
+        => state.Translate(text);
+
+    private static bool InvokeDelegateAbort(ref DelegateTranslateState state)
+        => state.ShouldAbort?.Invoke() == true;
+
     /// <summary>
     /// Attempts to translate a single line while preserving any runtime prefix/suffix affixes.
     /// Tries the full trimmed string first so titles naturally containing digits or parentheses
@@ -125,6 +141,23 @@ internal static class QuestTextPolicy
         Func<string, string?> translateCore,
         out string translated,
         Func<bool>? shouldAbort = null)
+    {
+        var state = new DelegateTranslateState(translateCore, shouldAbort);
+        return TryTranslateWithAffixes(
+            input,
+            ref state,
+            static (ref s, text) => InvokeDelegateTranslate(ref s, text),
+            out translated,
+            shouldAbort is not null ? static (ref s) => InvokeDelegateAbort(ref s) : null);
+    }
+
+    internal static bool TryTranslateWithAffixes<TState>(
+        string input,
+        ref TState state,
+        TranslateTextWithState<TState> translateCore,
+        out string translated,
+        ShouldAbortWithState<TState>? shouldAbort = null)
+        where TState : allows ref struct
     {
         translated = string.Empty;
         if (string.IsNullOrWhiteSpace(input))
@@ -139,7 +172,7 @@ internal static class QuestTextPolicy
             trailWs--;
 
         var fullCore = input[leadWs..trailWs];
-        var direct = translateCore(fullCore);
+        var direct = translateCore(ref state, fullCore);
         if (!string.IsNullOrEmpty(direct))
         {
             translated = leadWs == 0 && trailWs == input.Length
@@ -148,14 +181,14 @@ internal static class QuestTextPolicy
             return true;
         }
 
-        if (shouldAbort?.Invoke() == true)
+        if (shouldAbort is not null && shouldAbort(ref state))
             return false;
 
         var (prefix, core, suffix) = SplitAffixes(input);
         if (core.Length == 0 || string.Equals(core, fullCore, StringComparison.Ordinal))
             return false;
 
-        var mapped = translateCore(core);
+        var mapped = translateCore(ref state, core);
         if (string.IsNullOrEmpty(mapped))
             return false;
 
@@ -178,17 +211,34 @@ internal static class QuestTextPolicy
         out string translated,
         Func<bool>? shouldAbort = null)
     {
-        if (TryTranslateWithAffixes(input, translateLine, out translated, shouldAbort))
+        var state = new DelegateTranslateState(translateLine, shouldAbort);
+        return TryTranslateMultiLine(
+            input,
+            ref state,
+            static (ref s, text) => InvokeDelegateTranslate(ref s, text),
+            out translated,
+            shouldAbort is not null ? static (ref s) => InvokeDelegateAbort(ref s) : null);
+    }
+
+    internal static bool TryTranslateMultiLine<TState>(
+        string input,
+        ref TState state,
+        TranslateTextWithState<TState> translateLine,
+        out string translated,
+        ShouldAbortWithState<TState>? shouldAbort = null)
+        where TState : allows ref struct
+    {
+        if (TryTranslateWithAffixes(input, ref state, translateLine, out translated, shouldAbort))
             return true;
 
-        if (shouldAbort?.Invoke() == true || input.IndexOfAny(['\r', '\n']) < 0)
+        if ((shouldAbort is not null && shouldAbort(ref state)) || input.IndexOfAny(['\r', '\n']) < 0)
             return false;
 
         var paragraphs = SplitParagraphs(input);
         if (paragraphs.Count > 1)
-            return TryTranslateParagraphs(paragraphs, translateLine, out translated, shouldAbort);
+            return TryTranslateParagraphs(paragraphs, ref state, translateLine, out translated, shouldAbort);
 
-        return TryTranslateByLine(input, translateLine, out translated, shouldAbort);
+        return TryTranslateByLine(input, ref state, translateLine, out translated, shouldAbort);
     }
 
     private readonly record struct ParagraphSegment(string Text, int FollowingBreakCount);
@@ -253,11 +303,13 @@ internal static class QuestTextPolicy
         return paragraphs;
     }
 
-    private static bool TryTranslateParagraphs(
+    private static bool TryTranslateParagraphs<TState>(
         List<ParagraphSegment> paragraphs,
-        Func<string, string?> translateLine,
+        ref TState state,
+        TranslateTextWithState<TState> translateLine,
         out string translated,
-        Func<bool>? shouldAbort)
+        ShouldAbortWithState<TState>? shouldAbort)
+        where TState : allows ref struct
     {
         var builder = new StringBuilder();
         var anyTranslated = false;
@@ -265,7 +317,7 @@ internal static class QuestTextPolicy
 
         while (i < paragraphs.Count)
         {
-            if (shouldAbort?.Invoke() == true)
+            if (shouldAbort is not null && shouldAbort(ref state))
             {
                 translated = string.Empty;
                 return false;
@@ -280,7 +332,7 @@ internal static class QuestTextPolicy
                 continue;
             }
 
-            if (TryTranslateWithAffixes(current.Text, translateLine, out var singleTranslated, shouldAbort))
+            if (TryTranslateWithAffixes(current.Text, ref state, translateLine, out var singleTranslated, shouldAbort))
             {
                 builder.Append(singleTranslated);
                 AppendNewLines(builder, current.FollowingBreakCount);
@@ -289,7 +341,7 @@ internal static class QuestTextPolicy
                 continue;
             }
 
-            if (shouldAbort?.Invoke() == true)
+            if (shouldAbort is not null && shouldAbort(ref state))
             {
                 translated = string.Empty;
                 return false;
@@ -311,7 +363,7 @@ internal static class QuestTextPolicy
                     if (i == 0 && spanLen == paragraphs.Count)
                         continue;
 
-                    if (TryTranslateWithAffixes(spanBuilder.ToString(), translateLine, out var spanTranslated, shouldAbort))
+                    if (TryTranslateWithAffixes(spanBuilder.ToString(), ref state, translateLine, out var spanTranslated, shouldAbort))
                     {
                         builder.Append(spanTranslated);
                         AppendNewLines(builder, next.FollowingBreakCount);
@@ -321,7 +373,7 @@ internal static class QuestTextPolicy
                         break;
                     }
 
-                    if (shouldAbort?.Invoke() == true)
+                    if (shouldAbort is not null && shouldAbort(ref state))
                     {
                         translated = string.Empty;
                         return false;
@@ -333,7 +385,7 @@ internal static class QuestTextPolicy
                 continue;
 
             if (current.Text.IndexOfAny(['\r', '\n']) >= 0
-                && TryTranslateByLine(current.Text, translateLine, out var lineTranslated, shouldAbort))
+                && TryTranslateByLine(current.Text, ref state, translateLine, out var lineTranslated, shouldAbort))
             {
                 builder.Append(lineTranslated);
                 anyTranslated = true;
@@ -357,18 +409,20 @@ internal static class QuestTextPolicy
         return true;
     }
 
-    private static bool TryTranslateByLine(
+    private static bool TryTranslateByLine<TState>(
         string input,
-        Func<string, string?> translateLine,
+        ref TState state,
+        TranslateTextWithState<TState> translateLine,
         out string translated,
-        Func<bool>? shouldAbort)
+        ShouldAbortWithState<TState>? shouldAbort)
+        where TState : allows ref struct
     {
         var builder = new StringBuilder(input.Length);
         var anyTranslated = false;
         var pos = 0;
         while (pos < input.Length)
         {
-            if (shouldAbort?.Invoke() == true)
+            if (shouldAbort is not null && shouldAbort(ref state))
             {
                 translated = string.Empty;
                 return false;
@@ -378,12 +432,12 @@ internal static class QuestTextPolicy
             var lineEnd = nl < 0 ? input.Length : nl;
             var line = input[pos..lineEnd];
 
-            if (!string.IsNullOrWhiteSpace(line) && TryTranslateWithAffixes(line, translateLine, out var lineTranslated, shouldAbort))
+            if (!string.IsNullOrWhiteSpace(line) && TryTranslateWithAffixes(line, ref state, translateLine, out var lineTranslated, shouldAbort))
             {
                 builder.Append(lineTranslated);
                 anyTranslated = true;
             }
-            else if (shouldAbort?.Invoke() == true)
+            else if (shouldAbort is not null && shouldAbort(ref state))
             {
                 translated = string.Empty;
                 return false;

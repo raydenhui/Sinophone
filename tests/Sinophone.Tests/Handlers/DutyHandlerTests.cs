@@ -1398,11 +1398,22 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         var jdRaid = Alloc<AtkUnitBase>();
         jdRaid->ParentId = 102;
 
+        var jdGuildLeve = Alloc<AtkUnitBase>();
+        jdGuildLeve->HostId = 104;
+
         Assert.Equal(JournalDetailOwner.ContentsFinder, JournalDetailHost.ResolveOwnerCore(jdDuty, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
         Assert.True(JournalDetailHost.IsDutyOwned(JournalDetailOwner.ContentsFinder));
+        Assert.False(JournalDetailHost.IsQuestOrLeveOwned(JournalDetailOwner.ContentsFinder));
 
-        Assert.Equal(JournalDetailOwner.QuestOrLeve, JournalDetailHost.ResolveOwnerCore(jdQuest, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
-        Assert.False(JournalDetailHost.IsDutyOwned(JournalDetailOwner.QuestOrLeve));
+        Assert.Equal(JournalDetailOwner.Journal, JournalDetailHost.ResolveOwnerCore(jdQuest, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
+        Assert.False(JournalDetailHost.IsDutyOwned(JournalDetailOwner.Journal));
+        Assert.True(JournalDetailHost.IsQuestOrLeveOwned(JournalDetailOwner.Journal));
+        Assert.Equal(JournalDetailHost.JournalDetailAddon, JournalDetailHost.QuestSwapperKeyFor(JournalDetailOwner.Journal));
+
+        Assert.Equal(JournalDetailOwner.GuildLeve, JournalDetailHost.ResolveOwnerCore(jdGuildLeve, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
+        Assert.False(JournalDetailHost.IsDutyOwned(JournalDetailOwner.GuildLeve));
+        Assert.True(JournalDetailHost.IsQuestOrLeveOwned(JournalDetailOwner.GuildLeve));
+        Assert.Equal(JournalDetailHost.GuildLeveJournalDetailSwapperKey, JournalDetailHost.QuestSwapperKeyFor(JournalDetailOwner.GuildLeve));
 
         Assert.Equal(JournalDetailOwner.RaidFinder, JournalDetailHost.ResolveOwnerCore(jdRaid, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
         Assert.True(JournalDetailHost.IsDutyOwned(JournalDetailOwner.RaidFinder));
@@ -1410,15 +1421,52 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         // When HostId/ParentId are unset and only RaidFinder is visible, fallback resolves RaidFinder.
         cf->AtkUnitBase.IsVisible = false;
         journal->IsVisible = false;
+        guildLeve->IsVisible = false;
         rf->AtkUnitBase.IsVisible = true;
         var jdFallback = Alloc<AtkUnitBase>();
         Assert.Equal(JournalDetailOwner.RaidFinder, JournalDetailHost.ResolveOwnerCore(jdFallback, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
+
+        // When only GuildLeve is visible and HostId/ParentId are unset, fallback resolves GuildLeve.
+        rf->AtkUnitBase.IsVisible = false;
+        guildLeve->IsVisible = true;
+        Assert.Equal(JournalDetailOwner.GuildLeve, JournalDetailHost.ResolveOwnerCore(jdFallback, &cf->AtkUnitBase, &rf->AtkUnitBase, journal, guildLeve));
 
         // DrawNodeSwapper.IsBoundTo distinguishes the two simultaneous JournalDetail pointers.
         var swapper = CreateSwapper();
         swapper.BindAddon(DutyTextPolicy.JournalDetailAddon, jdDuty);
         Assert.True(swapper.IsBoundTo(DutyTextPolicy.JournalDetailAddon, jdDuty));
         Assert.False(swapper.IsBoundTo(DutyTextPolicy.JournalDetailAddon, jdQuest));
+    }
+
+    [Fact]
+    public void LookingForGroupDetail_MapOnly_TranslatesLocationOnly()
+    {
+        var (surfaceLookup, dutyLookup) = CreateSampleLookups();
+        var swapper = CreateSwapper();
+
+        var detailAddon = Alloc<AddonLookingForGroupDetail>();
+        var root = Alloc<AtkResNode>();
+        var dutyNode = AllocTextNode("Sastasha", width: 240, height: 22);
+        var locationNode = AllocTextNode("Limsa Lominsa Lower Decks", width: 280, height: 22);
+        detailAddon->AtkUnitBase.RootNode = root;
+        root->ChildNode = (AtkResNode*)dutyNode;
+        dutyNode->AtkResNode.NextSiblingNode = (AtkResNode*)locationNode;
+        detailAddon->DutyNameTextNode = dutyNode;
+        detailAddon->LocationTextNode = locationNode;
+
+        Assert.True(DutyHandler.TranslateLookingForGroupDetailCore(
+            swapper,
+            detailAddon,
+            lastViewedDutyId: 4u,
+            dutyLookup,
+            surfaceLookup,
+            translateNames: false,
+            showEnglish: false,
+            translateLocationPlace: true,
+            mapShowEnglish: false));
+
+        Assert.Equal("Sastasha", ReadNodeText(dutyNode));
+        Assert.Equal("利姆薩·羅敏薩下層甲板", ReadNodeText(locationNode));
     }
 
     private static byte[] BuildSingleColRawPayload(byte[] col0)
@@ -1654,5 +1702,28 @@ public sealed class DutyHandlerGatingTests : IDisposable
         config.DutyDescriptionSettings.Mode = DisplayMode.InGameText;
         config.Enabled = false;
         Assert.False(DutyTextPolicy.IsAnyDutyInGameText(config));
+    }
+
+    [Fact]
+    public void LookingForGroupDetail_MapOnly_IsAddonEnabledAndRefreshCoreMarksDirty()
+    {
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        config.DutySettings.Mode = DisplayMode.Off;
+        config.DutyDescriptionSettings.Mode = DisplayMode.Off;
+        config.MapSettings.Mode = DisplayMode.InGameText;
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+
+        Assert.True(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.LookingForGroupDetailAddon));
+        Assert.False(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.LookingForGroupAddon));
+        Assert.False(DutyTextPolicy.IsAddonEnabled(config, DutyTextPolicy.ContentsFinderAddon));
+
+        Assert.False(DutyTextPolicy.IsAnyDutyInGameText(config));
+        Assert.True(DutyTextPolicy.IsMapInGameText(config));
+
+        var swapper = new DrawNodeSwapper();
+        DutyHandler.RefreshCore(swapper, config, static _ => 0);
+
+        Assert.True(swapper.IsDirty(DutyTextPolicy.LookingForGroupDetailAddon));
     }
 }

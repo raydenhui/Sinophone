@@ -43,10 +43,11 @@ internal static class DutyTextPolicy
 
     /// <summary>
     /// True when <paramref name="addonName"/> has at least one active compatible-native surface.
-    /// <c>RaidFinder</c>, <c>ContentsFinderConfirm</c>, <c>ContentsFinderStatus</c>,
-    /// <c>LookingForGroup</c>, and <c>LookingForGroupDetail</c> only display duty names (never
-    /// duty descriptions; <c>RaidFinder</c>'s description lives in its embedded <c>JournalDetail</c>),
-    /// so they stay idle when only <c>DutyDescriptions</c> is enabled.
+    /// <c>RaidFinder</c>, <c>ContentsFinderConfirm</c>, <c>ContentsFinderStatus</c>, and
+    /// <c>LookingForGroup</c> only display duty names (never duty descriptions; <c>RaidFinder</c>'s
+    /// description lives in its embedded <c>JournalDetail</c>), so they stay idle when only
+    /// <c>DutyDescriptions</c> is enabled. <c>LookingForGroupDetail</c> also translates place names
+    /// when <c>Map</c> is active.
     /// </summary>
     public static bool IsAddonEnabled(Configuration configuration, string addonName)
         => addonName switch
@@ -58,8 +59,8 @@ internal static class DutyTextPolicy
             RaidFinderAddon
                 or ContentsFinderConfirmAddon
                 or ContentsFinderStatusAddon
-                or LookingForGroupAddon
-                or LookingForGroupDetailAddon => IsDutyNameInGameText(configuration),
+                or LookingForGroupAddon => IsDutyNameInGameText(configuration),
+            LookingForGroupDetailAddon => IsDutyNameInGameText(configuration) || IsMapInGameText(configuration),
             _ => false,
         };
 
@@ -112,6 +113,12 @@ internal static class DutyTextPolicy
 
     public static bool TryExtractResetHour24(string? englishText, out int hour24)
         => DutyLookup.TryExtractResetHour24(englishText, out hour24);
+
+    public static bool TryExtractResetTime24(string? englishText, out int hour24, out int minute)
+        => DutyLookup.TryExtractResetTime24(englishText, out hour24, out minute);
+
+    public static bool TryExtractResetTime24(string? englishText, out string formattedTime24)
+        => DutyLookup.TryExtractResetTime24(englishText, out formattedTime24);
 
     public static string ApplyRouletteResetHour(
         string chineseDesc,

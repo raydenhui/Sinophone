@@ -13,7 +13,8 @@ internal enum JournalDetailOwner
     None,
     ContentsFinder,
     RaidFinder,
-    QuestOrLeve,
+    Journal,
+    GuildLeve,
 }
 
 /// <summary>
@@ -24,6 +25,7 @@ internal enum JournalDetailOwner
 internal static unsafe class JournalDetailHost
 {
     public const string JournalDetailAddon = "JournalDetail";
+    public const string GuildLeveJournalDetailSwapperKey = "JournalDetail#GuildLeve";
     public const string ContentsFinderAddon = "ContentsFinder";
     public const string RaidFinderAddon = "RaidFinder";
     public const string JournalAddon = "Journal";
@@ -34,6 +36,12 @@ internal static unsafe class JournalDetailHost
 
     public static bool IsDutyOwned(JournalDetailOwner owner)
         => owner is JournalDetailOwner.ContentsFinder or JournalDetailOwner.RaidFinder;
+
+    public static bool IsQuestOrLeveOwned(JournalDetailOwner owner)
+        => owner is JournalDetailOwner.Journal or JournalDetailOwner.GuildLeve;
+
+    public static string QuestSwapperKeyFor(JournalDetailOwner owner)
+        => owner == JournalDetailOwner.GuildLeve ? GuildLeveJournalDetailSwapperKey : JournalDetailAddon;
 
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
     public static JournalDetailOwner ResolveOwner(AtkUnitBase* journalDetail, IGameGui gameGui)
@@ -71,6 +79,36 @@ internal static unsafe class JournalDetailHost
         return null;
     }
 
+    /// <summary>
+    /// Scans live <c>JournalDetail</c> addon instances (indices 1..4) and returns the instance
+    /// mapped to <paramref name="swapperKey"/> (<see cref="GuildLeveJournalDetailSwapperKey"/> or
+    /// <see cref="JournalDetailAddon"/> for Journal and standalone instances).
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
+    public static AtkUnitBase* FindQuestJournalDetail(IGameGui gameGui, string swapperKey)
+    {
+        var wantGuildLeve = string.Equals(swapperKey, GuildLeveJournalDetailSwapperKey, StringComparison.Ordinal);
+        for (var index = 1; index <= MaxJournalDetailInstances; index++)
+        {
+            var candidate = (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(JournalDetailAddon, index);
+            if (candidate is null)
+                continue;
+
+            var owner = ResolveOwner(candidate, gameGui);
+            if (wantGuildLeve)
+            {
+                if (owner == JournalDetailOwner.GuildLeve)
+                    return candidate;
+            }
+            else if (!IsDutyOwned(owner) && owner != JournalDetailOwner.GuildLeve)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
     internal static JournalDetailOwner ResolveOwnerCore(
         AtkUnitBase* journalDetail,
         AtkUnitBase* contentsFinder,
@@ -103,25 +141,30 @@ internal static unsafe class JournalDetailHost
                 return JournalDetailOwner.ContentsFinder;
             if (MatchesAddonId(raidFinder, hostId, parentId))
                 return JournalDetailOwner.RaidFinder;
-            if (MatchesAddonId(journal, hostId, parentId) || MatchesAddonId(guildLeve, hostId, parentId))
-                return JournalDetailOwner.QuestOrLeve;
+            if (MatchesAddonId(journal, hostId, parentId))
+                return JournalDetailOwner.Journal;
+            if (MatchesAddonId(guildLeve, hostId, parentId))
+                return JournalDetailOwner.GuildLeve;
         }
 
         // 3. Fallback when HostId/ParentId/ChildAddons are unset: disambiguate by visible host.
         var cfVisible = contentsFinder is not null && contentsFinder->IsVisible;
         var rfVisible = raidFinder is not null && raidFinder->IsVisible;
-        var questHostVisible = (journal is not null && journal->IsVisible)
-                               || (guildLeve is not null && guildLeve->IsVisible);
+        var journalVisible = journal is not null && journal->IsVisible;
+        var guildLeveVisible = guildLeve is not null && guildLeve->IsVisible;
 
-        if (!questHostVisible)
+        if (!journalVisible && !guildLeveVisible)
         {
             if (cfVisible)
                 return JournalDetailOwner.ContentsFinder;
             if (rfVisible)
                 return JournalDetailOwner.RaidFinder;
+            return JournalDetailOwner.None;
         }
 
-        return questHostVisible ? JournalDetailOwner.QuestOrLeve : JournalDetailOwner.None;
+        return guildLeveVisible && !journalVisible
+            ? JournalDetailOwner.GuildLeve
+            : JournalDetailOwner.Journal;
     }
 
     private static bool MatchesAddonId(AtkUnitBase* host, ushort hostId, ushort parentId)
