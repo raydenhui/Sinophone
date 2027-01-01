@@ -1038,14 +1038,14 @@ public class NativePageServiceHelpersTests
     {
         var queue = new NativePagePoolQueue();
         var events = new List<string>();
-        var gate = new ManualResetEventSlim(false);
+        var releaseA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var enteredA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // Task A simulates a cancelled Prepare whose finally writes pool.SaveIndex before yielding.
-        var taskA = queue.Enqueue(() =>
+        var taskA = queue.EnqueueAsync(async () =>
         {
             enteredA.SetResult();
-            gate.Wait(TimeSpan.FromSeconds(5));
+            await releaseA.Task.ConfigureAwait(false);
             try
             {
                 events.Add("A-body");
@@ -1064,7 +1064,7 @@ public class NativePageServiceHelpersTests
         // Task B simulates StartPreparation() queued immediately after Clear().
         var taskB = queue.Enqueue(() => events.Add("B-prepare"));
 
-        gate.Set();
+        releaseA.SetResult();
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await taskA);
         await Task.WhenAll(taskC, taskB).WaitAsync(TimeSpan.FromSeconds(5));
 

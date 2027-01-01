@@ -705,6 +705,16 @@ internal sealed class NativePagePoolQueue
         });
 
     public Task<T> Enqueue<T>(Func<T> work)
+        => EnqueueAsync(() => Task.FromResult(work()));
+
+    public Task EnqueueAsync(Func<Task> work)
+        => EnqueueAsync(async () =>
+        {
+            await work().ConfigureAwait(false);
+            return true;
+        });
+
+    public Task<T> EnqueueAsync<T>(Func<Task<T>> work)
     {
         lock (_gate)
         {
@@ -720,7 +730,7 @@ internal sealed class NativePagePoolQueue
                     // Absorb predecessor faults so the FIFO chain never breaks or leaks unobserved exceptions.
                 }
 
-                return work();
+                return await work().ConfigureAwait(false);
             }, CancellationToken.None);
 
             _tail = next;
