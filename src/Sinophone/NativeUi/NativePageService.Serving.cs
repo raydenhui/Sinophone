@@ -212,53 +212,31 @@ public sealed partial class NativePageService
         var key = result.Key.Length == 0 ? BuildKey(rules, envKey) : result.Key;
         var pool = new NativePagePool(EnvironmentDirectory(envKey));
 
-        if (_sessionLocked)
-        {
-            // Keep live startup routes untouched for this session; the prepared cache on disk will
-            // be picked up by InstallEarly() on the next game restart.
-            _applyState.MarkServing(key);
-            var protectedStartupDir = NativeUiRuntime.Serving && _startupPoolDirectoryName.Length > 0
-                ? _startupPoolDirectoryName
-                : null;
-            var keepDir = Path.GetFileName(pool.Root);
-            _poolQueue.Enqueue(() => NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, keepDir, protectedStartupDir));
-            var requiresRestart = ComputeRequiresRestart(_rebuiltSinceStartup, key, _startupServingKey);
-            Volatile.Write(ref _restartPending, requiresRestart);
-            _log.Info(
-                "Native pages: prepared {Sheets} sheet(s), {Pages} page(s) for next restart (requiresRestart={Restart}).",
-                result.Sheets,
-                result.Pages,
-                requiresRestart);
-
-            SetStatus(Status with
-            {
-                Preparing = false,
-                Serving = NativeUiRuntime.Serving,
-                Sheets = result.Sheets,
-                Pages = result.Pages,
-                Message = requiresRestart
-                    ? "Game pages prepared. Restart the game to apply."
-                    : "Game pages are active.",
-                Error = result.Error.Length == 0 ? null : result.Error,
-                CachePath = pool.Root,
-            });
-            return;
-        }
-
-        if (!Enable(key, pool, result.Manifest, result.Routes, rules))
-            return;
-
-        _log.Info("Native pages: prepared {Sheets} sheet(s), {Pages} page(s).", result.Sheets, result.Pages);
+        // Keep live startup routes untouched for this session; the prepared cache on disk will
+        // be picked up by InstallEarly() on the next game restart.
+        _applyState.MarkServing(key);
+        var protectedStartupDir = NativeUiRuntime.Serving && _startupPoolDirectoryName.Length > 0
+            ? _startupPoolDirectoryName
+            : null;
+        var keepDir = Path.GetFileName(pool.Root);
+        _poolQueue.Enqueue(() => NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, keepDir, protectedStartupDir));
+        var requiresRestart = ComputeRequiresRestart(_rebuiltSinceStartup, key, _startupServingKey);
+        Volatile.Write(ref _restartPending, requiresRestart);
+        _log.Info(
+            "Native pages: prepared {Sheets} sheet(s), {Pages} page(s) for next restart (requiresRestart={Restart}).",
+            result.Sheets,
+            result.Pages,
+            requiresRestart);
 
         SetStatus(Status with
         {
             Preparing = false,
-            Serving = _hook is not null,
+            Serving = NativeUiRuntime.Serving,
             Sheets = result.Sheets,
             Pages = result.Pages,
-            Message = _hook is not null
-                ? "Game pages are active."
-                : "Game pages are prepared, but the file reader could not be hooked.",
+            Message = requiresRestart
+                ? "Game pages prepared. Restart the game to apply."
+                : "Game pages are active.",
             Error = result.Error.Length == 0 ? null : result.Error,
             CachePath = pool.Root,
         });
@@ -269,11 +247,8 @@ public sealed partial class NativePageService
         NativePagePool pool,
         ActivePageManifest manifest,
         Dictionary<string, string> routes,
-        IReadOnlyList<NativeSheetRule> rules,
-        bool isStartup = false)
+        IReadOnlyList<NativeSheetRule> rules)
     {
-        var previousRoutes = _resolver.Snapshot();
-
         if (_hook is not null && string.Equals(_applyState.ServingKey, key, StringComparison.Ordinal))
         {
             _resolver.Update(routes);
@@ -292,8 +267,8 @@ public sealed partial class NativePageService
                 _resolver.Resolve,
                 path =>
                 {
-                    if (_loggedReads.TryAdd(path, 0))
-                        _log.Info("Native pages: game read {Path}", path);
+                    if (GameFileRedirectHook.TryRecordBounded(_loggedReads, path, MaxLoggedReads))
+                        _log.Debug("Native pages: game read {Path}", path);
                 });
 
             if (!hook.Install(out var error))
@@ -319,11 +294,8 @@ public sealed partial class NativePageService
 
         _servingManifest = manifest;
         _applyState.MarkServing(key);
-        if (isStartup)
-        {
-            _startupServingKey = key;
-            _startupPoolDirectoryName = Path.GetFileName(pool.Root);
-        }
+        _startupServingKey = key;
+        _startupPoolDirectoryName = Path.GetFileName(pool.Root);
 
         var keepDir = Path.GetFileName(pool.Root);
         _poolQueue.Enqueue(() => NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, keepDir));
@@ -333,16 +305,6 @@ public sealed partial class NativePageService
         NativeUiRuntime.Serving = true;
         _log.Info("Native pages: serving components {Components}.", string.Join(", ", served));
         PublishStatus(rules, pool, serving: true);
-
-        if (!isStartup)
-        {
-            _loggedReads.Clear();
-            _hook?.ClearLoggedMisses();
-            var changedSheets = ExdCacheFlushPolicy.ComputeChangedSheets(previousRoutes, _resolver.Snapshot());
-            FlushChangedSheetsAndTrackRestart(changedSheets);
-            RoutesApplied?.Invoke();
-        }
-
         return true;
     }
 
@@ -423,42 +385,13 @@ public sealed partial class NativePageService
         }
     }
 
-    private void PauseServing(bool flushRingBuffer = true)
+    private void PauseServing()
     {
-        var previousRoutes = _resolver.Snapshot();
         NativeUiRuntime.Serving = false;
         NativeUiRuntime.SetServed(null);
         _resolver.Clear();
         _applyState.PauseServing();
         _servingManifest = null;
-
-        if (flushRingBuffer && previousRoutes.Count > 0 && !_disposed)
-        {
-            _loggedReads.Clear();
-            _hook?.ClearLoggedMisses();
-            var changedSheets = ExdCacheFlushPolicy.ComputeChangedSheets(previousRoutes, null);
-            FlushChangedSheetsAndTrackRestart(changedSheets);
-            RoutesApplied?.Invoke();
-        }
-    }
-
-    private void FlushChangedSheetsAndTrackRestart(IReadOnlyList<string> changedSheets)
-    {
-        if (changedSheets.Count == 0)
-            return;
-
-        _ = _exdReloader.FlushRingBufferSheetsAsync(changedSheets).ContinueWith(
-            task =>
-            {
-                if (_disposed)
-                    return;
-
-                if (task.IsFaulted || task.IsCanceled || ExdCacheFlushPolicy.RequiresRestart(task.Result))
-                    Volatile.Write(ref _restartPending, true);
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
     }
 
     private void RefreshDesiredKey(bool enabled)
@@ -489,7 +422,7 @@ public sealed partial class NativePageService
 
     private void DisposeHook()
     {
-        PauseServing(flushRingBuffer: false);
+        PauseServing();
         _hook?.Dispose();
         _hook = null;
     }

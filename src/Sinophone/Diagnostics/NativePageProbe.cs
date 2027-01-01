@@ -5,7 +5,10 @@ using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 using Sinophone.Fonts;
 using Sinophone.Native;
+using Sinophone.NativeUi;
 
+using ClientFileDescriptor = FFXIVClientStructs.FFXIV.Client.System.File.FileDescriptor;
+using FileInterface = FFXIVClientStructs.FFXIV.Client.System.File.FileInterface;
 using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 
 namespace Sinophone.Diagnostics;
@@ -26,11 +29,6 @@ public sealed unsafe class NativePageProbe : IDisposable
     // FFXIVClientStructs names this FileThread.ReadSqPack. It sees archive reads, including pages
     // that never pass the DoFileJob dispatcher, and can redirect none of them.
     private const string ArchiveReadSignature = "44 88 4C 24 ?? 44 89 44 24 ?? 53 56";
-
-    private const int FileInterfaceOffset = 0x30;
-    private const int ResourceHandleOffset = 0x50;
-    private const int FilePathOffset = 0x70;
-    private const int FilePathLength = FontPackFiles.MaxLocalPathLength;
 
     private readonly IDataManager _dataManager;
     private readonly IDalamudPluginInterface _pluginInterface;
@@ -231,7 +229,7 @@ public sealed unsafe class NativePageProbe : IDisposable
         }
     }
 
-    private byte OnReadSqPack(nint fileHandler, SeFileDescriptor* descriptor, int priority, bool isSync)
+    private byte OnReadSqPack(nint fileHandler, ClientFileDescriptor* descriptor, int priority, bool isSync)
     {
         var hook = _readSqPackHook;
         if (hook is null)
@@ -262,7 +260,7 @@ public sealed unsafe class NativePageProbe : IDisposable
             {
                 if (_serve
                     && _cache.TryGetPath(gamePath, out var candidate)
-                    && candidate.Length < FilePathLength)
+                    && FileDescriptorRedirect.FitsDescriptor(candidate))
                 {
                     localPath = candidate;
                 }
@@ -274,9 +272,9 @@ public sealed unsafe class NativePageProbe : IDisposable
 
             if (localPath is not null && descriptor is not null)
             {
-                var interfaceCharLength = FontReplacementService.InterfaceCharLength;
+                var interfaceCharLength = FileDescriptorRedirect.InterfaceCharLength;
                 var interfaceChars = stackalloc char[interfaceCharLength];
-                Span<char> originalPath = stackalloc char[FilePathLength];
+                Span<char> originalPath = stackalloc char[FileDescriptorRedirect.FilePathLength];
                 CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
 
                 byte result = 0;
@@ -315,37 +313,25 @@ public sealed unsafe class NativePageProbe : IDisposable
     /// stack buffer lives for the read that follows.
     /// </summary>
     private static void WriteUnpackedPath(
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         string localPath,
         char* interfaceChars,
         int interfaceCharLength)
-        => FontReplacementService.WriteUnpackedPath(
-            (FontReplacementService.SeFileDescriptor*)descriptor,
-            localPath,
-            interfaceChars,
-            interfaceCharLength);
+        => FileDescriptorRedirect.WriteUnpackedPath(descriptor, localPath, interfaceChars, interfaceCharLength);
 
     internal static void CaptureDescriptor(
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         out FileMode fileMode,
-        out void* fileInterface,
+        out FileInterface* fileInterface,
         Span<char> path)
-        => FontReplacementService.CaptureDescriptor(
-            (FontReplacementService.SeFileDescriptor*)descriptor,
-            out fileMode,
-            out fileInterface,
-            path);
+        => FileDescriptorRedirect.CaptureDescriptor(descriptor, out fileMode, out fileInterface, path);
 
     internal static void RestoreDescriptor(
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         FileMode fileMode,
-        void* fileInterface,
+        FileInterface* fileInterface,
         ReadOnlySpan<char> path)
-        => FontReplacementService.RestoreDescriptor(
-            (FontReplacementService.SeFileDescriptor*)descriptor,
-            fileMode,
-            fileInterface,
-            path);
+        => FileDescriptorRedirect.RestoreDescriptor(descriptor, fileMode, fileInterface, path);
 
     private static string LanguageSuffix(ClientLanguage language)
         => language switch
@@ -389,7 +375,7 @@ public sealed unsafe class NativePageProbe : IDisposable
         }
     }
 
-    private byte OnArchiveRead(nint thread, SeFileDescriptor* descriptor, int priority, bool isSync)
+    private byte OnArchiveRead(nint thread, ClientFileDescriptor* descriptor, int priority, bool isSync)
     {
         var hook = _archiveReadHook;
         if (hook is null)
@@ -429,27 +415,15 @@ public sealed unsafe class NativePageProbe : IDisposable
 
     private delegate byte ReadSqPackDelegate(
         nint fileHandler,
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         int priority,
         bool isSync);
 
     private delegate byte ArchiveReadDelegate(
         nint thread,
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         int priority,
         bool isSync);
-
-    [StructLayout(LayoutKind.Explicit, Size = 0x278)]
-    internal struct SeFileDescriptor
-    {
-        [FieldOffset(0x00)] public FileMode FileMode;
-
-        [FieldOffset(FileInterfaceOffset)] public void* FileInterface;
-
-        [FieldOffset(ResourceHandleOffset)] public ResourceHandle* ResourceHandle;
-
-        [FieldOffset(FilePathOffset)] public fixed char FilePath[FilePathLength];
-    }
 }
 
 #endif

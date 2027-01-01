@@ -35,6 +35,7 @@ public sealed partial class NativePageService : IDisposable
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
     private const int FormatVersion = 22;
+    private const int MaxLoggedReads = 2048;
 
     internal readonly record struct EarlyInstallState(
         bool KeyDirty,
@@ -141,9 +142,6 @@ public sealed partial class NativePageService : IDisposable
     /// </summary>
     public void LockSession()
         => _sessionLocked = true;
-
-    /// <summary>Raised on runtime route swaps so handlers can refresh displayed text.</summary>
-    public event Action? RoutesApplied;
 
     public NativeRawDataStore RawStore => _rawStore;
 
@@ -369,7 +367,7 @@ public sealed partial class NativePageService : IDisposable
         var manifestLoaded = pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes, verifyFiles: false)
                              && AllRoutesFitDescriptor(routes);
         var hookEnabled = manifestLoaded
-                          && Enable(key, pool, manifest, routes, rules, isStartup: true);
+                          && Enable(key, pool, manifest, routes, rules);
 
         var earlyState = ComputeEarlyInstallState(key, rawVersion, fallbackRawVersion, manifestLoaded, hookEnabled);
         _keyDirty = earlyState.KeyDirty;
@@ -528,7 +526,7 @@ public sealed partial class NativePageService : IDisposable
             return;
         }
 
-        PauseServing(flushRingBuffer: !_sessionLocked);
+        PauseServing();
 
         _poolQueue.Enqueue(() =>
         {
@@ -594,7 +592,7 @@ public sealed partial class NativePageService : IDisposable
             return;
         }
 
-        PauseServing(flushRingBuffer: !_sessionLocked);
+        PauseServing();
         _poolQueue.Enqueue(() =>
         {
             try

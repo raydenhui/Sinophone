@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
-using Sinophone.Fonts;
+using ClientFileDescriptor = FFXIVClientStructs.FFXIV.Client.System.File.FileDescriptor;
 using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 
 
@@ -25,6 +25,8 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
     // sees archives only; redirecting here lets the game's own loose-file branch parse the page.
     private const string ReadSqPackSignature = "40 56 41 56 48 83 EC ?? 0F BE 02";
 
+    internal const int MaxLoggedMisses = 2048;
+
     private readonly IGameInteropProvider _interop;
     private readonly ISigScanner _sigScanner;
     private readonly PluginLog _log;
@@ -37,6 +39,9 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
     private int _disposed;
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    internal static bool TryRecordBounded(ConcurrentDictionary<string, byte> map, string key, int maxEntries)
+        => map.Count < maxEntries && map.TryAdd(key, 0);
 
     public GameFileRedirectHook(
         IGameInteropProvider interop,
@@ -85,7 +90,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
         }
     }
 
-    private byte OnReadSqPack(nint fileHandler, FontReplacementService.SeFileDescriptor* descriptor, int priority, bool isSync)
+    private byte OnReadSqPack(nint fileHandler, ClientFileDescriptor* descriptor, int priority, bool isSync)
     {
         var hook = _hook;
         if (hook is null)
@@ -141,7 +146,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             {
                 try
                 {
-                    if (_loggedMisses.TryAdd(gamePath, 0))
+                    if (TryRecordBounded(_loggedMisses, gamePath, MaxLoggedMisses))
                         _log.Debug("Native pages: no page for {Path}", gamePath);
                 }
                 catch { }
@@ -149,17 +154,17 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
                 return hook.Original(fileHandler, descriptor, priority, isSync);
             }
 
-            if (!FontPackFiles.FitsDescriptor(localPath))
+            if (!FileDescriptorRedirect.FitsDescriptor(localPath))
             {
                 try
                 {
-                    if (_loggedMisses.TryAdd("len:" + gamePath, 0))
+                    if (TryRecordBounded(_loggedMisses, "len:" + gamePath, MaxLoggedMisses))
                     {
                         _log.Warning(
                             "Native pages: local path for {Path} is {Length} characters (limit {Limit}); keeping the game's file.",
                             gamePath,
                             localPath.Length,
-                            FontPackFiles.MaxLocalPathLength - 1);
+                            FileDescriptorRedirect.FilePathLength - 1);
                     }
                 }
                 catch { }
@@ -175,7 +180,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             {
                 try
                 {
-                    if (_loggedMisses.TryAdd("mode:" + gamePath, 0))
+                    if (TryRecordBounded(_loggedMisses, "mode:" + gamePath, MaxLoggedMisses))
                     {
                         _log.Debug(
                             "Native pages: {Path} already asks for a loose file; the game keeps this read.",
@@ -191,10 +196,10 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             // loaded size at FileInterface + 8. Both must land in a buffer of ours: at
             // FilePath - 0x21 the second write would land on the resource handle at +0x50 and corrupt
             // its pointer, which crashed the file thread.
-            var interfaceChars = stackalloc char[FontReplacementService.InterfaceCharLength];
+            var interfaceChars = stackalloc char[FileDescriptorRedirect.InterfaceCharLength];
 
-            Span<char> originalPath = stackalloc char[FontPackFiles.MaxLocalPathLength];
-            FontReplacementService.CaptureDescriptor(
+            Span<char> originalPath = stackalloc char[FileDescriptorRedirect.FilePathLength];
+            FileDescriptorRedirect.CaptureDescriptor(
                 descriptor,
                 out var originalMode,
                 out var originalInterface,
@@ -205,11 +210,11 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             Exception? failure = null;
             try
             {
-                FontReplacementService.WriteUnpackedPath(
+                FileDescriptorRedirect.WriteUnpackedPath(
                     descriptor,
                     localPath,
                     interfaceChars,
-                    FontReplacementService.InterfaceCharLength);
+                    FileDescriptorRedirect.InterfaceCharLength);
 
                 // Log before the read: a crash inside the served read would otherwise leave no record
                 // of which page the file thread was given.
@@ -227,7 +232,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
             {
                 // The descriptor is game memory. Put it back, so a later read of the same descriptor
                 // starts from the game's own mode and path and not from this page's loose-file state.
-                FontReplacementService.RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
+                FileDescriptorRedirect.RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
             }
 
             if (failure is not null && !calledOriginal)
@@ -291,7 +296,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
     private void DisposeHook()
     {
         _hook?.Disable();
-        var drained = FontReplacementService.WaitForZero(ref _inFlightCalls, TimeSpan.FromMilliseconds(350));
+        var drained = FileDescriptorRedirect.WaitForZero(ref _inFlightCalls, TimeSpan.FromMilliseconds(350));
         if (!drained)
             _log.Warning("Native pages: timed out waiting for in-flight file read calls during dispose.");
 
@@ -309,7 +314,7 @@ internal sealed unsafe class GameFileRedirectHook : IDisposable
 
     private delegate byte ReadSqPackDelegate(
         nint fileHandler,
-        FontReplacementService.SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         int priority,
         [MarshalAs(UnmanagedType.U1)] bool isSync);
 }

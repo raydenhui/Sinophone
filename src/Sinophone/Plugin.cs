@@ -214,7 +214,6 @@ public sealed class Plugin : IDalamudPlugin
             Framework,
             _nativeRawStore,
             Log);
-        _nativePageService.RoutesApplied += OnNativePagesRoutesApplied;
 
         // First: the game reads Excel pages during boot, before a later constructor step or the
         // first tick. The font pack extraction below can take long enough to miss those reads.
@@ -1563,25 +1562,9 @@ public sealed class Plugin : IDalamudPlugin
         _overlay.Hide();
     }
 
-    private void OnNativePagesRoutesApplied()
-    {
-        if (_disposed)
-            return;
-
-        // Sync _nativeWasServing now so the same OnTick pass does not run a duplicate cascade on UiBuilder.Draw.
-        _nativeWasServing = NativeUiRuntime.Serving;
-        _ = Framework.RunOnFrameworkThread(() =>
-        {
-            if (_disposed)
-                return;
-
-            RefreshAllHandlersForServingTransition();
-        });
-    }
-
     private void ApplyGamePages()
     {
-        // Route swaps and handler refreshes run once preparation finishes via OnNativePagesRoutesApplied.
+        // Game-page route changes take effect after the next game restart.
         _nativePageService.ApplyPendingChanges();
         _overlay.Hide();
     }
@@ -1793,7 +1776,6 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;
         PluginInterface.UiBuilder.OpenMainUi -= OpenConfigUi;
         CommandManager.RemoveHandler(CommandName);
-        _nativePageService.RoutesApplied -= OnNativePagesRoutesApplied;
 
         // Dispose probes and handlers before tearing down shared stores and native services
         // so no live addon callback or hook can touch released state.

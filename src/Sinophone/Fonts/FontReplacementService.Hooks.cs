@@ -3,8 +3,11 @@ using System.Runtime.InteropServices;
 using FFXIVClientStructs.FFXIV.Client.System.Resource;
 using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 
+using ClientFileDescriptor = FFXIVClientStructs.FFXIV.Client.System.File.FileDescriptor;
+using FileInterface = FFXIVClientStructs.FFXIV.Client.System.File.FileInterface;
 using FileMode = FFXIVClientStructs.FFXIV.Client.System.File.FileMode;
 using LuminaCrc32 = Lumina.Misc.Crc32;
+using Sinophone.NativeUi;
 
 namespace Sinophone.Fonts;
 
@@ -372,7 +375,7 @@ public sealed unsafe partial class FontReplacementService
     /// </summary>
     private byte OnReadSqPack(
         nint fileHandler,
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         int priority,
         [MarshalAs(UnmanagedType.U1)] bool isSync)
     {
@@ -424,7 +427,7 @@ public sealed unsafe partial class FontReplacementService
 
             // The descriptor must not keep a pointer to this frame or the local path, so put the
             // caller's values back before returning, the same way the text writers do.
-            Span<char> originalPath = stackalloc char[FilePathLength];
+            Span<char> originalPath = stackalloc char[FileDescriptorRedirect.FilePathLength];
             CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
 
             byte result = 0;
@@ -491,61 +494,26 @@ public sealed unsafe partial class FontReplacementService
         return path.Length == 0 ? null : path;
     }
 
-    /// <summary>
-    /// Points the descriptor at a file on disk instead of the SqPack. The game reads the wide
-    /// path from <c>FilePath</c> and from <c>FileInterface + 0x21</c>, and writes the loaded size
-    /// at <c>FileInterface + 8</c>. Shifting <c>FileInterface</c> by one byte puts that path on an
-    /// aligned <c>char</c> boundary, and the size lands in the caller's buffer.
-    /// </summary>
-    /// <remarks>
-    /// The interface buffer must be the caller's, not a pointer into the descriptor: the game's
-    /// loose-file branch writes eight bytes at <c>FileInterface + 8</c>, and the descriptor at
-    /// <c>FilePath - 0x21</c> puts that write on the resource handle at <c>+0x50</c>.
-    /// </remarks>
     internal static void WriteUnpackedPath(
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         string localPath,
         char* interfaceChars,
         int interfaceCharLength)
-    {
-        descriptor->FileMode = FileMode.LoadUnpackedResource;
+        => FileDescriptorRedirect.WriteUnpackedPath(descriptor, localPath, interfaceChars, interfaceCharLength);
 
-        // Never let a path that slipped through the length checks throw on the file thread.
-        var path = localPath.AsSpan();
-        var pathBuffer = new Span<char>(descriptor->FilePath, FilePathLength);
-        pathBuffer.Clear();
-        path[..Math.Min(path.Length, FilePathLength - 1)].CopyTo(pathBuffer);
-
-        var interfaceSpan = new Span<char>(interfaceChars, interfaceCharLength);
-        interfaceSpan.Clear();
-        var interfacePath = interfaceSpan[FileInterfaceCharOffset..];
-        path[..Math.Min(path.Length, interfacePath.Length - 1)].CopyTo(interfacePath);
-        descriptor->FileInterface = (byte*)interfaceChars + 1;
-    }
-
-    /// <summary>Remembers the descriptor fields <see cref="WriteUnpackedPath"/> changes.</summary>
     internal static void CaptureDescriptor(
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         out FileMode fileMode,
-        out void* fileInterface,
+        out FileInterface* fileInterface,
         Span<char> path)
-    {
-        fileMode = descriptor->FileMode;
-        fileInterface = descriptor->FileInterface;
-        new ReadOnlySpan<char>(descriptor->FilePath, FilePathLength).CopyTo(path);
-    }
+        => FileDescriptorRedirect.CaptureDescriptor(descriptor, out fileMode, out fileInterface, path);
 
-    /// <summary>Puts back what <see cref="CaptureDescriptor"/> saved.</summary>
     internal static void RestoreDescriptor(
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         FileMode fileMode,
-        void* fileInterface,
+        FileInterface* fileInterface,
         ReadOnlySpan<char> path)
-    {
-        descriptor->FileMode = fileMode;
-        descriptor->FileInterface = fileInterface;
-        path[..FilePathLength].CopyTo(new Span<char>(descriptor->FilePath, FilePathLength));
-    }
+        => FileDescriptorRedirect.RestoreDescriptor(descriptor, fileMode, fileInterface, path);
 
     /// <summary>
     /// The game asks whether a texture's file has a state in its resource state file. A file on
@@ -600,7 +568,7 @@ public sealed unsafe partial class FontReplacementService
     /// After a texture load that failed on purpose, loads the replaced file with the game's own
     /// local texture loader, so the handle ends up with a real texture instead of a failed state.
     /// </summary>
-    private byte OnTextureOnLoad(TextureResourceHandle* handle, SeFileDescriptor* descriptor, byte unknown)
+    private byte OnTextureOnLoad(TextureResourceHandle* handle, ClientFileDescriptor* descriptor, byte unknown)
     {
         var hook = _textureOnLoadHook;
         var loadLocal = _loadTexFileLocal;
@@ -710,13 +678,13 @@ public sealed unsafe partial class FontReplacementService
 
     private delegate byte ReadSqPackDelegate(
         nint fileHandler,
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         int priority,
         [MarshalAs(UnmanagedType.U1)] bool isSync);
 
     private delegate byte ReadFileDelegate(
         nint fileHandler,
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         int priority,
         [MarshalAs(UnmanagedType.U1)] bool isSync);
 
@@ -724,13 +692,13 @@ public sealed unsafe partial class FontReplacementService
 
     private delegate byte TextureOnLoadDelegate(
         TextureResourceHandle* handle,
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         byte unknown);
 
     private delegate byte LoadTexFileLocalDelegate(
         TextureResourceHandle* handle,
         int levelOfDetail,
-        SeFileDescriptor* descriptor,
+        ClientFileDescriptor* descriptor,
         byte unknown);
 
     private delegate void UpdateTexCategoryDelegate(TextureResourceHandle* handle);
@@ -743,22 +711,5 @@ public sealed unsafe partial class FontReplacementService
     internal struct GetResourceParameters
     {
         [FieldOffset(0x14)] public uint SegmentLength;
-    }
-
-    /// <summary>
-    /// The file descriptor the game's file thread reads. Only the fields this service touches are
-    /// named; the offsets match ClientStructs' <c>FileDescriptor</c>.
-    /// </summary>
-    [StructLayout(LayoutKind.Explicit, Size = 0x278)]
-    internal struct SeFileDescriptor
-    {
-        [FieldOffset(0x00)] public FileMode FileMode;
-
-        /// <summary>A pointer to the file interface the game reads the wide path from.</summary>
-        [FieldOffset(FileInterfaceOffset)] public void* FileInterface;
-
-        [FieldOffset(ResourceHandleOffset)] public ResourceHandle* ResourceHandle;
-
-        [FieldOffset(FilePathOffset)] public fixed char FilePath[FilePathLength];
     }
 }

@@ -4,13 +4,14 @@ using ClientFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framewo
 namespace Sinophone.NativeUi;
 
 /// <summary>
-/// Clears safe lazy-loaded (<c>RingBuffer</c>) EXD sheet caches on the framework thread when
-/// game-page routes change at runtime.
+/// Clears safe lazy-loaded (<c>RingBuffer</c>) EXD sheet caches on the framework thread on demand.
+/// Production game pages are restart-locked; this helper is used by the dev Testing tab and
+/// <c>ExdCacheProbe</c>.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 public sealed unsafe class ExdCacheReloader
 {
-    private const int ExcelSheetRowCapacityOffset = 0xA8;
+    internal const int ExcelSheetRowCapacityOffset = 0xA8;
 
     private readonly IFramework _framework;
     private readonly PluginLog _log;

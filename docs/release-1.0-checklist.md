@@ -70,22 +70,22 @@ across `ComponentPresets` (`src/Sinophone/Display/ComponentPresets.cs`).
 
 | Surface | Available modes | Compatibility class | Full Chinese | Plugin-safe (default) | Story only | Overlay only | Font requirement | Full native apply | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `Talk` | Page, InGameText, Overlay, Off | Story | Page | InGameText | Page | Overlay | Native: CJK font; Overlay: none | Lazy `RingBuffer` sheets live via Apply; startup `HashTable` sheets need restart | Verified (overlay, native, pages) |
-| `Subtitle` | Page, InGameText, Overlay, Off | Story | Page | InGameText | Page | Overlay | Native: CJK font; Overlay: none | `RingBuffer` live / `HashTable` restart | Implemented (`#200`); final cutscene spot-check pending |
-| `ChatBubbles` | Page, InGameText, Off | Story | Page | InGameText | Page | Off | CJK font | `RingBuffer` live / `HashTable` restart | Implemented; final spot-check pending |
-| `BattleTalk` | Page, InGameText, Off | Sensitive (story) | Page | InGameText | Page | Off | CJK font | `RingBuffer` live / `HashTable` restart | Implemented; final duty spot-check pending |
-| `Selection` | Page, InGameText, Off | Sensitive | Page | InGameText | Off | Off | CJK font | `Addon` (`HashTable`) needs restart; lazy sheets live | Verified (`#348`/`#349`, `#280`) |
-| `Quests` (`Quests & Journal`) | Page, Off | Sensitive (story) | Page | Off | Page | Off | CJK font | `Quest` (`HashTable`) needs restart; lazy sheets live | Verified in Full native (`#184` closed; Compatible native deferred) |
-| `Nameplates` | Page, InGameText, Off (+ Show English) | Sensitive | Page | InGameText | Off | Off | CJK font | `ENpcResident` (`HashTable`) needs restart; lazy sheets live | Verified (`#280`); final spot-check pending |
-| `Items` | Page, InGameText, Overlay, Off (+ Show English) | Sensitive | Page | InGameText | Off | Overlay | Native: CJK font; Overlay: none | `Item` (`HashTable`) needs restart | Verified (`#280`); final spot-check pending |
-| `Actions` (`Action & status names`) | Page, InGameText, Off (+ Show English) | Sensitive | Page | InGameText | Off | Off | CJK font | `Action`/`Status` (`HashTable`) need restart | Verified (`#280`) |
-| `ActionDescriptions` | Page, InGameText, Off | Non-sensitive | Page | InGameText | Off | Off | CJK font | `RingBuffer` live / `HashTable` restart | Verified (`#280`) |
-| `Map` (`Place names`) | Page, InGameText, Off (+ Show English) | Sensitive | Page | InGameText | Off | Off | CJK font | `PlaceName` (`HashTable`) needs restart | Verified (`#280`) |
-| `Menus` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Startup `HashTable` sheets need restart | Verified (`#300` closed) |
-| `Duties` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Startup `HashTable` sheets need restart | Verified in Full native |
-| `ChatLog` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Startup `HashTable` sheets need restart | Verified in Full native |
-| `Social` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Startup `HashTable` sheets need restart | Verified in Full native |
-| `Others` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | `RingBuffer` live / `HashTable` restart | Verified in Full native |
+| `Talk` | Page, InGameText, Overlay, Off | Story | Page | InGameText | Page | Overlay | Native: CJK font; Overlay: none | Restart required | Verified (overlay, native, pages) |
+| `Subtitle` | Page, InGameText, Overlay, Off | Story | Page | InGameText | Page | Overlay | Native: CJK font; Overlay: none | Restart required | Implemented (`#200`); final cutscene spot-check pending |
+| `ChatBubbles` | Page, InGameText, Off | Story | Page | InGameText | Page | Off | CJK font | Restart required | Implemented; final spot-check pending |
+| `BattleTalk` | Page, InGameText, Off | Sensitive (story) | Page | InGameText | Page | Off | CJK font | Restart required | Implemented; final duty spot-check pending |
+| `Selection` | Page, InGameText, Off | Sensitive | Page | InGameText | Off | Off | CJK font | Restart required | Verified (`#348`/`#349`, `#280`) |
+| `Quests` (`Quests & Journal`) | Page, Off | Sensitive (story) | Page | Off | Page | Off | CJK font | Restart required | Verified in Full native (`#184` closed; Compatible native deferred) |
+| `Nameplates` | Page, InGameText, Off (+ Show English) | Sensitive | Page | InGameText | Off | Off | CJK font | Restart required | Verified (`#280`); final spot-check pending |
+| `Items` | Page, InGameText, Overlay, Off (+ Show English) | Sensitive | Page | InGameText | Off | Overlay | Native: CJK font; Overlay: none | Restart required | Verified (`#280`); final spot-check pending |
+| `Actions` (`Action & status names`) | Page, InGameText, Off (+ Show English) | Sensitive | Page | InGameText | Off | Off | CJK font | Restart required | Verified (`#280`) |
+| `ActionDescriptions` | Page, InGameText, Off | Non-sensitive | Page | InGameText | Off | Off | CJK font | Restart required | Verified (`#280`) |
+| `Map` (`Place names`) | Page, InGameText, Off (+ Show English) | Sensitive | Page | InGameText | Off | Off | CJK font | Restart required | Verified (`#280`) |
+| `Menus` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Restart required | Verified (`#300` closed) |
+| `Duties` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Restart required | Verified in Full native |
+| `ChatLog` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Restart required | Verified in Full native |
+| `Social` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Restart required | Verified in Full native |
+| `Others` | Page, Off | Sensitive | Page | Off | Off | Off | CJK font | Restart required | Verified in Full native |
 
 Note: `Nameplates`, `Items`, `Actions`, and `Map` support **Show English** (`中文 (English)`);
 **Full Chinese** sets `Show English = false` on Names & World surfaces.
@@ -116,8 +116,8 @@ Note: `Nameplates`, `Items`, `Actions`, and `Map` support **Show English** (`中
       presets; the user picks one. The wizard shows a live font preview but does not run an
       automatic font probe.
 - [x] Game-page edits stage behind **Apply game pages** (shown only when pending changes exist),
-      flushing lazy-loaded `RingBuffer` sheets live while keeping the restart notice for
-      startup-loaded `HashTable` sheets; text and overlay changes apply without it.
+      preparing updated pages for the next game restart while keeping live routes locked for the
+      session; text and overlay changes apply without it.
 - [ ] Overlay: position, lock, click-through, width, font size, custom font path, per-component
       appearance overrides.
 - [x] Game font: download the unified Sinophone CJK pack, add a `.ttmp2`, list/select/remove packs,

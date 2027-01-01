@@ -68,7 +68,7 @@ and applies one of four `ComponentPresets`: Plugin-safe (Hybrid: `InGameText` fo
 24 supported components + `NativePage` for 12 Tier-3 safe page-only components + `Off` for 5 Tier-1/2
 sensitive page-only components including `Voyages`), Story-focused (`StoryOnly`: `NativePage` for 6
 story-critical components + `InGameText` for 14 core world/gameplay components + `Off` for 21), Full
-Chinese, or Overlay only; Plugin-safe is the default. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist), swapping routes via `GameFileRedirectResolver`, flushing unpinned lazy-loaded `RingBuffer` EXD caches (`ExdCacheReloader`), and notifying handlers via `RoutesApplied`; `HashTable` sheets loaded at startup still need a game restart (never call `ExdModule::ChangeLanguage` mid-world). With the General section's fallback variant on, `NativeRawDataStore`
+Chinese, or Overlay only; Plugin-safe is the default. Game-page edits stage behind **Apply game pages** (shown only when pending changes exist). Clicking it prepares the cache on disk for the next game restart while keeping live startup routes untouched for this session (`InstallEarly` picks up the new cache at boot; never call `ExdModule::ChangeLanguage` mid-world). `ExdCacheReloader` remains for on-demand `RingBuffer` cache flushing in the dev Testing tab and `ExdCacheProbe`. With the General section's fallback variant on, `NativeRawDataStore`
 downloads both primary and fallback raw EXD archives, and `NativePageService` fills empty or
 non-Han cells from the fallback raw archive, converting fallback text to the selected script with
 OpenCC while leaving SeString macros untouched.

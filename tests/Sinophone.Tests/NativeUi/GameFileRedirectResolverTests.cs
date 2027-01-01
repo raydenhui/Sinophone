@@ -201,4 +201,18 @@ public class GameFileRedirectResolverTests
                 System.Runtime.InteropServices.Marshal.FreeHGlobal(heap);
         }
     }
+
+    [Fact]
+    public void TryRecordBounded_DeduplicatesAndCapsAtMaxEntries()
+    {
+        Assert.Equal(2048, GameFileRedirectHook.MaxLoggedMisses);
+
+        var map = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+        Assert.True(GameFileRedirectHook.TryRecordBounded(map, "exd/Item_0_en.exd", 3));
+        Assert.False(GameFileRedirectHook.TryRecordBounded(map, "EXD/ITEM_0_EN.EXD", 3));
+        Assert.True(GameFileRedirectHook.TryRecordBounded(map, "exd/Action_0_en.exd", 3));
+        Assert.True(GameFileRedirectHook.TryRecordBounded(map, "exd/Status_0_en.exd", 3));
+        Assert.False(GameFileRedirectHook.TryRecordBounded(map, "exd/Quest_0_en.exd", 3));
+        Assert.Equal(3, map.Count);
+    }
 }
