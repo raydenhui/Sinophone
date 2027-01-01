@@ -67,7 +67,10 @@ public sealed class ItemNameWindow : Window
     }
 
     public override bool DrawConditions()
-        => _hasContent && _configuration.Enabled && NativeUiPolicy.IsOverlay(_configuration, TranslationSurface.Items);
+        => _hasContent
+           && _configuration.Enabled
+           && _fontManager.IsReady
+           && NativeUiPolicy.IsOverlay(_configuration, TranslationSurface.Items);
 
     public override void PreDraw()
     {

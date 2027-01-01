@@ -1491,4 +1491,114 @@ public class QuestLookupTests
         Assert.True(lookup.TryResolveQuestDetailLine(65_537u, "Meet before the dais.", null, out var chinese));
         Assert.Equal("在台前宣布。", chinese);
     }
+
+    [Fact]
+    public async Task Dispose_CancelsAndShortCircuitsQuestScriptCache_AndLeavesEmptySafe()
+    {
+        var scriptExh = NativeTestData.BuildExh(8, [0, 4], [(0, 10)], 1);
+        var clientScript = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_DISP_00001_TODO_00", "Check the gate."), 0),
+        ]);
+        var primaryScript = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "TEXT_DISP_00001_TODO_00", "檢查大門。"), 0),
+        ]);
+
+        var clientFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Disp_00001.exh"] = scriptExh,
+            ["exd/quest/000/Disp_00001_0_en.exd"] = clientScript,
+            ["exd/quest/000/Disp_00002.exh"] = scriptExh,
+            ["exd/quest/000/Disp_00002_0_en.exd"] = clientScript,
+        };
+        var primaryFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/quest/000/Disp_00001.exh"] = scriptExh,
+            ["exd/quest/000/Disp_00001_0_tc.exd"] = primaryScript,
+            ["exd/quest/000/Disp_00002.exh"] = scriptExh,
+            ["exd/quest/000/Disp_00002_0_tc.exd"] = primaryScript,
+        };
+
+        using var primarySource = new NativeRawPageSource(p => primaryFiles.GetValueOrDefault(p), "tc");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var gate = new ManualResetEventSlim(false);
+        var activeClientReads = 0;
+        var maxClientReadConcurrency = 0;
+
+        var questLookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_537u, "Dispose Quest 1", "Disp_00001"),
+                (65_538u, "Dispose Quest 2", "Disp_00002"),
+            ],
+            readPrimarySheet: sheet =>
+            {
+                entered.TrySetResult();
+                gate.Wait(TimeSpan.FromSeconds(5));
+                return primarySource.ReadSheetStrings(sheet);
+            },
+            readClientFile: p =>
+            {
+                var cur = Interlocked.Increment(ref activeClientReads);
+                int prev;
+                while (cur > (prev = Volatile.Read(ref maxClientReadConcurrency)))
+                {
+                    if (Interlocked.CompareExchange(ref maxClientReadConcurrency, cur, prev) == prev)
+                        break;
+                }
+
+                try
+                {
+                    Thread.Sleep(15);
+                    return clientFiles.GetValueOrDefault(p);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref activeClientReads);
+                }
+            },
+            clientLanguageSuffix: "en");
+
+        var surfaceLookup = new NativeSurfaceLookup(
+            new Dictionary<uint, string>(),
+            new Dictionary<uint, string>(),
+            new Dictionary<uint, string>(),
+            new Dictionary<uint, string>(),
+            new Dictionary<uint, string>(),
+            new Dictionary<string, string>(),
+            new Dictionary<string, StatusLookupEntry>(),
+            new Dictionary<string, string>(),
+            generalActionById: null,
+            generalActionDescById: null,
+            petActionById: null,
+            petActionDescById: null,
+            extraNamesByKind: null,
+            descSourcesByKind: null,
+            quests: questLookup);
+
+        // Queue both scripts so two workers run concurrently, verify _readClientFile stayed serialized.
+        Assert.False(questLookup.TryResolveQuestDetailLine(65_537u, "Check the gate.", null, out _));
+        Assert.False(questLookup.TryResolveQuestDetailLine(65_538u, "Check the gate.", null, out _));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        surfaceLookup.Dispose();
+        surfaceLookup.Dispose(); // idempotent
+        gate.Set();
+
+        await questLookup.WaitForPendingScriptsAsync();
+        Assert.Equal(0, questLookup.CachedScriptCount);
+        Assert.Equal(0, questLookup.InFlightScriptCount);
+        Assert.Equal(1, Volatile.Read(ref maxClientReadConcurrency));
+
+        // Subsequent requests after Dispose must not enqueue or load.
+        Assert.False(questLookup.TryResolveQuestDetailLine(65_537u, "Check the gate.", null, out _));
+        Assert.Equal(0, questLookup.InFlightScriptCount);
+
+        // Disposing the static Empty singleton is safe and idempotent.
+        QuestLookup.Empty.Dispose();
+        QuestLookup.Empty.Dispose();
+    }
 }

@@ -10,7 +10,7 @@ namespace Sinophone.NativeUi;
 /// (<c>quest/{dir}/{scriptId}</c>). Keeps startup memory flat while loading <c>_TODO_</c> /
 /// <c>_SEQ_</c> quest details asynchronously off the game thread.
 /// </summary>
-internal sealed class QuestScriptCache
+internal sealed class QuestScriptCache : IDisposable
 {
     internal const int DefaultMaxCachedQuestScripts = 64;
     internal const int MaxConcurrentScriptLoads = 2;
@@ -28,6 +28,8 @@ internal sealed class QuestScriptCache
     private readonly int _maxCachedScripts;
 
     private readonly object _cacheGate = new();
+    private readonly object _clientFileGate = new();
+    private readonly CancellationTokenSource _disposeCts = new();
     private readonly Dictionary<uint, LinkedListNode<CachedQuestScript>> _scriptCache = [];
     private readonly LinkedList<CachedQuestScript> _scriptLru = [];
     private readonly HashSet<uint> _inFlightScripts = [];
@@ -36,6 +38,7 @@ internal sealed class QuestScriptCache
     private readonly Dictionary<uint, long> _failedScriptRetryUntilMs = [];
     private int _activeWorkers;
     private bool _batchCompletedAny;
+    private bool _disposed;
     private long _scriptLoadVersion;
 
     public QuestScriptCache(
@@ -109,9 +112,13 @@ internal sealed class QuestScriptCache
     public QuestScriptTable? TryGetOrQueue(uint normalizedQuestRowId, out bool isPending)
     {
         isPending = false;
+        CancellationToken token;
 
         lock (_cacheGate)
         {
+            if (_disposed)
+                return QuestScriptTable.Empty;
+
             if (_scriptCache.TryGetValue(normalizedQuestRowId, out var existing))
             {
                 _scriptLru.Remove(existing);
@@ -141,12 +148,18 @@ internal sealed class QuestScriptCache
 
                 return null;
             }
+
+            token = _disposeCts.Token;
         }
 
         LoadScriptResult result;
         try
         {
-            result = LoadQuestScript(normalizedQuestRowId);
+            result = LoadQuestScript(normalizedQuestRowId, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return QuestScriptTable.Empty;
         }
         catch
         {
@@ -155,6 +168,9 @@ internal sealed class QuestScriptCache
 
         lock (_cacheGate)
         {
+            if (_disposed || token.IsCancellationRequested)
+                return QuestScriptTable.Empty;
+
             if (result.Cacheable)
             {
                 StoreCachedScriptLocked(normalizedQuestRowId, result.Table);
@@ -171,6 +187,33 @@ internal sealed class QuestScriptCache
         return result.Table;
     }
 
+    public void Dispose()
+    {
+        bool shouldCancel;
+        lock (_cacheGate)
+        {
+            shouldCancel = !_disposed;
+            _disposed = true;
+            _pendingQueue.Clear();
+            _inFlightScripts.Clear();
+        }
+
+        if (!shouldCancel)
+            return;
+
+        try
+        {
+            _disposeCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            _disposeCts.Dispose();
+        }
+    }
+
     private bool CanLoadQuestScript(uint normalizedQuestRowId)
         => _readClientFile is not null
            && (_readPrimarySheet is not null || _readFallbackSheet is not null)
@@ -179,8 +222,18 @@ internal sealed class QuestScriptCache
 
     private void EnsureWorkerStartedLocked()
     {
-        if (_activeWorkers >= MaxConcurrentScriptLoads)
+        if (_disposed || _activeWorkers >= MaxConcurrentScriptLoads)
             return;
+
+        CancellationToken token;
+        try
+        {
+            token = _disposeCts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
 
         _activeWorkers++;
         Task? workerTask = null;
@@ -188,7 +241,7 @@ internal sealed class QuestScriptCache
         {
             try
             {
-                DrainScriptQueueWorker();
+                DrainScriptQueueWorker(token);
             }
             finally
             {
@@ -199,17 +252,17 @@ internal sealed class QuestScriptCache
         _workerTasks.Add(workerTask);
     }
 
-    private void DrainScriptQueueWorker()
+    private void DrainScriptQueueWorker(CancellationToken cancellationToken)
     {
         while (true)
         {
             uint nextQuestRowId;
             lock (_cacheGate)
             {
-                if (_pendingQueue.Count == 0)
+                if (_disposed || cancellationToken.IsCancellationRequested || _pendingQueue.Count == 0)
                 {
                     _activeWorkers--;
-                    if (_activeWorkers == 0 && _batchCompletedAny)
+                    if (!_disposed && _activeWorkers == 0 && _batchCompletedAny)
                     {
                         _batchCompletedAny = false;
                         Interlocked.Increment(ref _scriptLoadVersion);
@@ -224,7 +277,11 @@ internal sealed class QuestScriptCache
             LoadScriptResult result;
             try
             {
-                result = LoadQuestScript(nextQuestRowId);
+                result = LoadQuestScript(nextQuestRowId, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                result = new LoadScriptResult(QuestScriptTable.Empty, Cacheable: false);
             }
             catch
             {
@@ -234,6 +291,12 @@ internal sealed class QuestScriptCache
 
             lock (_cacheGate)
             {
+                if (_disposed || cancellationToken.IsCancellationRequested)
+                {
+                    _inFlightScripts.Remove(nextQuestRowId);
+                    continue;
+                }
+
                 if (result.Cacheable)
                 {
                     StoreCachedScriptLocked(nextQuestRowId, result.Table);
@@ -298,8 +361,10 @@ internal sealed class QuestScriptCache
         }
     }
 
-    private LoadScriptResult LoadQuestScript(uint normalizedQuestRowId)
+    private LoadScriptResult LoadQuestScript(uint normalizedQuestRowId, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (_readClientFile is null || (_readPrimarySheet is null && _readFallbackSheet is null))
             return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: true);
 
@@ -310,13 +375,15 @@ internal sealed class QuestScriptCache
         if (sheetPath is null)
             return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: true);
 
-        var clientRows = ReadClientQuestScriptRows(sheetPath, out var clientFaulted);
+        var clientRows = ReadClientQuestScriptRows(sheetPath, cancellationToken, out var clientFaulted);
+        cancellationToken.ThrowIfCancellationRequested();
         if (clientFaulted)
             return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: false);
         if (clientRows.Count == 0)
             return new LoadScriptResult(QuestScriptTable.Empty, Cacheable: true);
 
         var primaryRows = TryReadSheet(_readPrimarySheet, sheetPath, out var primaryFaulted);
+        cancellationToken.ThrowIfCancellationRequested();
         var primaryDisposed = primaryRows is null && (_isPrimaryDisposed?.Invoke() ?? false);
         var primaryByKey = BuildScriptKeyIndex(primaryRows);
 
@@ -329,6 +396,7 @@ internal sealed class QuestScriptCache
         if (primaryRows is null)
         {
             fallbackRows = TryReadSheet(_readFallbackSheet, sheetPath, out fallbackFaulted);
+            cancellationToken.ThrowIfCancellationRequested();
             fallbackDisposed = fallbackRows is null && (_isFallbackDisposed?.Invoke() ?? false);
             fallbackLoaded = true;
             if (fallbackRows is null)
@@ -345,6 +413,7 @@ internal sealed class QuestScriptCache
 
         foreach (var (rowId, key, clientBytes) in clientRows)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!TryResolveScriptCellFromSource(primaryByKey, primaryRows, key, rowId, fromFallback: false, out var cnBytes))
             {
                 if (!fallbackLoaded)
@@ -545,8 +614,18 @@ internal sealed class QuestScriptCache
         return byKey;
     }
 
+    private byte[]? ReadClientFileLocked(string path)
+    {
+        if (_readClientFile is null)
+            return null;
+
+        lock (_clientFileGate)
+            return _readClientFile(path);
+    }
+
     private List<(uint RowId, string Key, byte[] TextBytes)> ReadClientQuestScriptRows(
         string sheetPath,
+        CancellationToken cancellationToken,
         out bool faulted)
     {
         faulted = false;
@@ -554,10 +633,12 @@ internal sealed class QuestScriptCache
         if (_readClientFile is null)
             return result;
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         byte[]? exhBytes;
         try
         {
-            exhBytes = _readClientFile($"exd/{sheetPath}.exh");
+            exhBytes = ReadClientFileLocked($"exd/{sheetPath}.exh");
         }
         catch
         {
@@ -586,11 +667,12 @@ internal sealed class QuestScriptCache
 
         foreach (var page in schema.Pages)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             byte[]? pageBytes;
             try
             {
-                pageBytes = _readClientFile($"exd/{sheetPath}_{page.StartId}_{_clientLanguageSuffix}.exd")
-                            ?? _readClientFile($"exd/{sheetPath}_{page.StartId}.exd");
+                pageBytes = ReadClientFileLocked($"exd/{sheetPath}_{page.StartId}_{_clientLanguageSuffix}.exd")
+                            ?? ReadClientFileLocked($"exd/{sheetPath}_{page.StartId}.exd");
             }
             catch
             {

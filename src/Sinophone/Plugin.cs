@@ -79,12 +79,15 @@ public sealed class Plugin : IDalamudPlugin
 
     private static readonly TimeSpan SurfaceLookupRetryDelay = TimeSpan.FromSeconds(10);
 
+    private readonly CancellationTokenSource _disposeCts = new();
     private TranslationStore? _store;
     private NativeSurfaceLookup? _surfaceLookup;
     private Task<SurfaceLookupBuild>? _pendingSurfaceLookup;
+    private CancellationTokenSource? _surfaceLookupCts;
     private long _surfaceLookupGeneration;
     private DateTime _nextSurfaceLookupRetryUtc;
     private bool _surfaceLookupBuilt;
+    private bool _needsSurfaceLookup;
     private string _surfaceLookupRawVersion = string.Empty;
     private string _surfaceLookupFallbackRawVersion = string.Empty;
     private ChineseVariant _surfaceLookupVariant;
@@ -106,6 +109,10 @@ public sealed class Plugin : IDalamudPlugin
     /// settings change never races an older load into the swap.
     /// </summary>
     private Task<StoreLoadResult>? _pendingParse;
+    private CancellationTokenSource? _storeLoadCts;
+    private long _storeLoadGeneration;
+    private long _pendingParseGeneration;
+    private long _pendingBuildGeneration;
 
     /// <summary>Where the finished index is cached, and the key it was built for.</summary>
     private string _loadCachePath = string.Empty;
@@ -122,9 +129,6 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>The index build, which runs on a worker task once the sheet reads finish.</summary>
     private Task<TranslationStore?>? _pendingBuild;
 
-    /// <summary>A built store waiting for the CJK font atlas to finish building.</summary>
-    private TranslationStore? _storeAwaitingFont;
-
     private bool _disposed;
 
     /// <summary>The settings as they were when work was last applied.</summary>
@@ -132,12 +136,24 @@ public sealed class Plugin : IDalamudPlugin
 
     private bool _announceUpdate;
     private bool _updateWasBusy;
-    private bool _nativeWasServing;
+    private volatile bool _nativeWasServing;
     private string _devLogPath = string.Empty;
     private readonly string _gameDataVersion;
     private bool _dataSourceCacheValid;
     private (ChineseVariant Variant, bool DownloadBoth, InterfaceLanguage Language, string PrimaryVersion, string FallbackVersion, bool IsBusy, string RawStatus) _dataSourceCacheKey;
     private string _cachedDataSourceText = string.Empty;
+
+    private static void ObserveDroppedTask(Task? task)
+    {
+        if (task is null)
+            return;
+
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
 
     public Plugin()
     {
@@ -180,11 +196,7 @@ public sealed class Plugin : IDalamudPlugin
             _log.Debug("Dev build: every component is on.");
         }
 
-        // Every value compared by ApplySettings must start at the saved value. A field left at its
-        // default reads as "changed" on the first settings click and reloads all data, which takes
-        // about 15 seconds. The snapshot is captured in one place so a value cannot be compared
-        // without also being updated.
-        _settings = SettingsSnapshot.Capture(_configuration);
+        QuickToggleRuntime.Reset();
         _gameDataVersion = ReadGameDataVersion();
 
         _nativeRawStore = new NativeRawDataStore(
@@ -225,6 +237,12 @@ public sealed class Plugin : IDalamudPlugin
         if (_fontReplacement.MigrateLegacySelection())
             SaveConfiguration();
 
+        // Every value compared by ApplySettings must start at the saved value (including legacy
+        // font selection migration). A field left at its default reads as "changed" on the first
+        // settings click and reloads all data, which takes about 15 seconds.
+        _settings = SettingsSnapshot.Capture(_configuration);
+        _needsSurfaceLookup = NeedsSurfaceLookup(_configuration);
+
         _fontReplacement.ApplyAtStartup(_configuration.Enabled);
 
         _fontManager = new FontManager(PluginInterface.UiBuilder, _configuration, _interfaceText, _log);
@@ -248,7 +266,7 @@ public sealed class Plugin : IDalamudPlugin
         _namePlateNameWriter = new NamePlateNameWriter(
             NamePlateGui,
             _configuration,
-            () => _store,
+            () => Volatile.Read(ref _store),
             Log,
             _failures,
             () => Volatile.Read(ref _surfaceLookup));
@@ -271,7 +289,7 @@ public sealed class Plugin : IDalamudPlugin
         _harnessHost = PluginInterface.IsDev
             ? new HarnessHost(
                 _configuration,
-                () => _store,
+                () => Volatile.Read(ref _store),
                 GameGui,
                 TextureProvider,
                 TextureReadback,
@@ -346,7 +364,7 @@ public sealed class Plugin : IDalamudPlugin
             TargetManager,
             DataManager,
             _configuration,
-            () => _store,
+            () => Volatile.Read(ref _store),
             _overlay,
             _nativeTextWriter,
             _chatLogRestorer,
@@ -358,7 +376,7 @@ public sealed class Plugin : IDalamudPlugin
             DataManager,
             Log,
             _configuration,
-            () => _store,
+            () => Volatile.Read(ref _store),
             SeStringEvaluator,
             _failures);
         _chatBubbleHandler = new ChatBubbleHandler(
@@ -367,7 +385,7 @@ public sealed class Plugin : IDalamudPlugin
             GameInteropProvider,
             Log,
             _configuration,
-            () => _store,
+            () => Volatile.Read(ref _store),
             _nativeTextWriter,
             _chatLogRestorer,
             _failures);
@@ -376,7 +394,7 @@ public sealed class Plugin : IDalamudPlugin
             GameInteropProvider,
             Log,
             _configuration,
-            () => _store,
+            () => Volatile.Read(ref _store),
             _chatLogRestorer,
             _failures);
         _itemNameHandler = new ItemNameHandler(
@@ -384,7 +402,7 @@ public sealed class Plugin : IDalamudPlugin
             DataManager,
             AddonLifecycle,
             _configuration,
-            () => _store,
+            () => Volatile.Read(ref _store),
             () => Volatile.Read(ref _surfaceLookup),
             _itemNameWindow,
             Log,
@@ -406,7 +424,7 @@ public sealed class Plugin : IDalamudPlugin
             GameGui,
             AddonLifecycle,
             _configuration,
-            () => _store,
+            () => Volatile.Read(ref _store),
             () => Volatile.Read(ref _surfaceLookup),
             CurrentPlayerName,
             Log);
@@ -422,7 +440,7 @@ public sealed class Plugin : IDalamudPlugin
             TargetManager,
             ObjectTable,
             _configuration,
-            () => _store,
+            () => Volatile.Read(ref _store),
             Log,
             _failures,
             () => Volatile.Read(ref _surfaceLookup));
@@ -430,7 +448,7 @@ public sealed class Plugin : IDalamudPlugin
             GameGui,
             AddonLifecycle,
             _configuration,
-            () => _store,
+            () => Volatile.Read(ref _store),
             () => Volatile.Read(ref _surfaceLookup),
             Log);
         _collectibleHandler = new CollectibleHandler(
@@ -632,7 +650,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         var text = _interfaceText.Strings;
 
-        var store = _store;
+        var store = Volatile.Read(ref _store);
         if (store is null)
             return text.StatusNoData;
 
@@ -820,12 +838,39 @@ public sealed class Plugin : IDalamudPlugin
            && utcNow >= retryAfterUtc
            && !isUpToDate;
 
-    private void InvalidateSurfaceLookup()
+    private static void CancelAndDisposeCts(ref CancellationTokenSource? slot)
+    {
+        var old = Interlocked.Exchange(ref slot, null);
+        if (old is null)
+            return;
+
+        try
+        {
+            old.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            old.Dispose();
+        }
+    }
+
+    private void ReleaseSurfaceLookup()
     {
         _surfaceLookupGeneration++;
+        CancelAndDisposeCts(ref _surfaceLookupCts);
+        ObserveDroppedTask(_pendingSurfaceLookup);
+        _pendingSurfaceLookup = null;
         _surfaceLookupBuilt = false;
         _nextSurfaceLookupRetryUtc = DateTime.MinValue;
-        _pendingSurfaceLookup = null;
+        Interlocked.Exchange(ref _surfaceLookup, null)?.Dispose();
+    }
+
+    private void InvalidateSurfaceLookup()
+    {
+        ReleaseSurfaceLookup();
     }
 
     internal static bool NeedsSurfaceLookup(Configuration configuration)
@@ -851,9 +896,24 @@ public sealed class Plugin : IDalamudPlugin
 
     private void AdvanceSurfaceLookup()
     {
+        if (_disposed)
+            return;
+
+        if (!_needsSurfaceLookup)
+        {
+            if (_pendingSurfaceLookup is not null || Volatile.Read(ref _surfaceLookup) is not null || _surfaceLookupBuilt)
+                ReleaseSurfaceLookup();
+            return;
+        }
+
         if (_pendingSurfaceLookup is { IsCompleted: true } pending)
         {
             _pendingSurfaceLookup = null;
+            if (pending.IsCanceled)
+            {
+                return;
+            }
+
             if (pending.IsFaulted)
             {
                 _log.Warning(
@@ -862,19 +922,25 @@ public sealed class Plugin : IDalamudPlugin
                     (int)SurfaceLookupRetryDelay.TotalSeconds);
                 _nextSurfaceLookupRetryUtc = DateTime.UtcNow + SurfaceLookupRetryDelay;
             }
-            else if (pending.IsCompletedSuccessfully
-                     && ShouldAcceptSurfaceLookupResult(pending.Result.Generation, _surfaceLookupGeneration, true))
+            else if (pending.IsCompletedSuccessfully)
             {
                 var built = pending.Result;
-                Volatile.Write(ref _surfaceLookup, built.Lookup);
-                _surfaceLookupRawVersion = built.RawVersion;
-                _surfaceLookupFallbackRawVersion = built.FallbackRawVersion;
-                _surfaceLookupVariant = built.Variant;
-                _surfaceLookupUseFallback = built.UseFallback;
-                _surfaceLookupConversion = built.Conversion;
-                _surfaceLookupBuilt = true;
-                _nextSurfaceLookupRetryUtc = DateTime.MinValue;
-                RefreshSurfaceHandlers(includeLookupOnlyHandlers: true, clearChatCache: true);
+                if (!ShouldAcceptSurfaceLookupResult(built.Generation, _surfaceLookupGeneration, true))
+                {
+                    built.Lookup.Dispose();
+                }
+                else
+                {
+                    Interlocked.Exchange(ref _surfaceLookup, built.Lookup)?.Dispose();
+                    _surfaceLookupRawVersion = built.RawVersion;
+                    _surfaceLookupFallbackRawVersion = built.FallbackRawVersion;
+                    _surfaceLookupVariant = built.Variant;
+                    _surfaceLookupUseFallback = built.UseFallback;
+                    _surfaceLookupConversion = built.Conversion;
+                    _surfaceLookupBuilt = true;
+                    _nextSurfaceLookupRetryUtc = DateTime.MinValue;
+                    RefreshSurfaceHandlers(includeLookupOnlyHandlers: true, clearChatCache: true);
+                }
             }
         }
 
@@ -897,7 +963,7 @@ public sealed class Plugin : IDalamudPlugin
             return;
 
         if (!ShouldStartSurfaceLookup(
-                NeedsSurfaceLookup(_configuration),
+                _needsSurfaceLookup,
                 hasPrimarySource: true,
                 hasPending: false,
                 DateTime.UtcNow,
@@ -909,16 +975,27 @@ public sealed class Plugin : IDalamudPlugin
 
         var dataManager = DataManager;
         var generation = _surfaceLookupGeneration;
+        CancelAndDisposeCts(ref _surfaceLookupCts);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+        _surfaceLookupCts = cts;
+        var token = cts.Token;
         _pendingSurfaceLookup = Task.Run(() =>
         {
+            token.ThrowIfCancellationRequested();
             var lookup = NativeSurfaceLookup.BuildFromDataManager(
                 dataManager,
                 primaryRaw!,
                 fallbackRaw,
                 variant,
                 conversion);
+            if (token.IsCancellationRequested)
+            {
+                lookup.Dispose();
+                token.ThrowIfCancellationRequested();
+            }
+
             return new SurfaceLookupBuild(generation, rawVersion, fallbackRawVersion, variant, useFallback, conversion, lookup);
-        });
+        }, token);
     }
 
     /// <summary>
@@ -927,6 +1004,9 @@ public sealed class Plugin : IDalamudPlugin
     /// </summary>
     private void StartStoreLoad()
     {
+        if (_disposed)
+            return;
+
         var configuration = _configuration;
         var log = Log;
         var dataManager = DataManager;
@@ -950,16 +1030,28 @@ public sealed class Plugin : IDalamudPlugin
         var cacheKey = BuildStoreCacheKey();
         var dialogueLog = new PluginLog(log, configuration, LogCategory.Dialogue);
 
+        var generation = Interlocked.Increment(ref _storeLoadGeneration);
+        CancelAndDisposeCts(ref _storeLoadCts);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+        _storeLoadCts = cts;
+        var token = cts.Token;
+
+        ObserveDroppedTask(_pendingParse);
+        ObserveDroppedTask(_pendingBuild);
+
         _parsedForLoad = null;
         _loadDescriptors = descriptors;
         _loadExtraction = null;
         _pendingBuild = null;
-        _storeAwaitingFont = null;
+        _pendingBuildGeneration = 0;
         _loadCachePath = cachePath;
         _loadCacheKey = cacheKey;
+        _pendingParseGeneration = generation;
 
         _pendingParse = Task.Run(() =>
         {
+            token.ThrowIfCancellationRequested();
+
             // A cache hit skips the raw EXD parse, the sheet reads, and the index
             // build. The live sheets are read only when it misses.
             if (TranslationStore.TryLoadCache(
@@ -971,24 +1063,27 @@ public sealed class Plugin : IDalamudPlugin
                     () => CurrentPlayerName(),
                     out var cached))
             {
+                token.ThrowIfCancellationRequested();
                 return new StoreLoadResult(cached, null);
             }
+
+            token.ThrowIfCancellationRequested();
 
             if (primaryDir is null && fallbackDir is null)
                 return new StoreLoadResult(null, null);
 
-            return new StoreLoadResult(
-                null,
-                RawExdTranslationLoader.LoadFromDirectories(
-                    primaryDir,
-                    fallbackDir,
-                    variant,
-                    useFallback,
-                    dataManager,
-                    primaryVersion,
-                    fallbackVersion,
-                    log));
-        });
+            var parsed = RawExdTranslationLoader.LoadFromDirectories(
+                primaryDir,
+                fallbackDir,
+                variant,
+                useFallback,
+                dataManager,
+                primaryVersion,
+                fallbackVersion,
+                log);
+            token.ThrowIfCancellationRequested();
+            return new StoreLoadResult(null, parsed);
+        }, token);
     }
 
     /// <summary>
@@ -1085,23 +1180,16 @@ public sealed class Plugin : IDalamudPlugin
         if (_disposed)
             return;
 
-        if (_storeAwaitingFont is { } ready)
-        {
-            // Chinese drawn before the atlas is built shows as boxes, so the
-            // store waits for it.
-            if (!_fontManager.IsReady)
-                return;
-
-            _storeAwaitingFont = null;
-            SwapStore(ready);
-        }
-
         if (_pendingParse is { } parse)
         {
             if (!parse.IsCompleted)
                 return;
 
+            var parseGeneration = _pendingParseGeneration;
             _pendingParse = null;
+
+            if (parse.IsCanceled || parseGeneration != Volatile.Read(ref _storeLoadGeneration))
+                return;
 
             if (parse.IsFaulted)
             {
@@ -1114,17 +1202,10 @@ public sealed class Plugin : IDalamudPlugin
             if (result.Cached is { } cached)
             {
                 // The cache holds the finished index, so the sheet reads and the
-                // build are skipped. The store still waits for the font atlas.
+                // build are skipped. Overlay windows gate drawing on font readiness.
                 _parsedForLoad = null;
                 _loadDescriptors = null;
                 _loadExtraction = null;
-
-                if (!_fontManager.IsReady)
-                {
-                    _storeAwaitingFont = cached;
-                    return;
-                }
-
                 SwapStore(cached);
                 return;
             }
@@ -1167,12 +1248,18 @@ public sealed class Plugin : IDalamudPlugin
             var cachePath = _loadCachePath;
             var cacheKey = _loadCacheKey;
             var dataLog = new PluginLog(log, configuration, LogCategory.Data);
+            var buildGeneration = Volatile.Read(ref _storeLoadGeneration);
+            var token = _storeLoadCts?.Token ?? _disposeCts.Token;
+
+            _pendingBuildGeneration = buildGeneration;
 
             // Building touches no game sheet now, so it can run off the game
             // thread. It uses a copy of the player state, but lookups keep the live
             // resolver, so a character switch is still picked up.
             _pendingBuild = Task.Run(() =>
             {
+                token.ThrowIfCancellationRequested();
+
                 var built = TranslationStore.Build(
                     parsed,
                     descriptors,
@@ -1184,23 +1271,31 @@ public sealed class Plugin : IDalamudPlugin
                     configuration,
                     indexResolver);
 
-                // Saving here keeps the disk write off the game thread. The next
-                // start reads this file instead of re-reading the sheets.
-                if (built is not null)
+                // Saving here keeps the disk write off the game thread. Skip writing if
+                // a newer load superseded this one or the plugin is shutting down.
+                if (built is not null
+                    && !token.IsCancellationRequested
+                    && buildGeneration == Volatile.Read(ref _storeLoadGeneration))
+                {
                     TranslationStore.SaveCache(cachePath, cacheKey, built, dataLog);
+                }
 
                 return built;
-            });
+            }, token);
         }
 
         if (!_pendingBuild.IsCompleted)
             return;
 
         var build = _pendingBuild;
+        var completedGeneration = _pendingBuildGeneration;
         _pendingBuild = null;
         _parsedForLoad = null;
         _loadDescriptors = null;
         _loadExtraction = null;
+
+        if (build.IsCanceled || completedGeneration != Volatile.Read(ref _storeLoadGeneration))
+            return;
 
         if (build.IsFaulted)
         {
@@ -1212,20 +1307,16 @@ public sealed class Plugin : IDalamudPlugin
         if (store is null)
             return;
 
-        if (!_fontManager.IsReady)
-        {
-            _log.Debug("Store built; waiting for the CJK font atlas before using it.");
-            _storeAwaitingFont = store;
-            return;
-        }
-
         SwapStore(store);
     }
 
     private void SwapStore(TranslationStore store)
     {
+        if (_disposed)
+            return;
+
         _log.Debug("Translation store is ready; swapped it in.");
-        _store = store;
+        Volatile.Write(ref _store, store);
         _overlay.Hide();
         RefreshSurfaceHandlers(includeLookupOnlyHandlers: false, clearChatCache: false);
     }
@@ -1436,6 +1527,10 @@ public sealed class Plugin : IDalamudPlugin
 
     private void RefreshAllHandlersForServingTransition()
     {
+        _needsSurfaceLookup = NeedsSurfaceLookup(_configuration);
+        if (!_needsSurfaceLookup)
+            ReleaseSurfaceLookup();
+
         var prunedMask = QuickToggleRuntime.State.PruneIneligible(
             s => QuickTogglePolicy.IsSurfaceEligible(_configuration, s));
         if (prunedMask != 0UL)
@@ -1502,6 +1597,9 @@ public sealed class Plugin : IDalamudPlugin
         _settings = current;
 
         NativeUiRuntime.SyncNonPageModes(_configuration);
+        _needsSurfaceLookup = NeedsSurfaceLookup(_configuration);
+        if (!_needsSurfaceLookup)
+            ReleaseSurfaceLookup();
 
         var quickToggleClearedMask = QuickTogglePolicy.ShouldClearAll(changes)
             ? QuickToggleRuntime.State.Clear()
@@ -1511,7 +1609,6 @@ public sealed class Plugin : IDalamudPlugin
             _log.Debug(
                 "Cleared ineligible quick-toggle pauses after settings change (mask=0x{ClearedMask:X}).",
                 quickToggleClearedMask);
-            RefreshHandlersForQuickToggleMask(quickToggleClearedMask);
         }
 
         if (changes.PageSettingsChanged)
@@ -1600,7 +1697,8 @@ public sealed class Plugin : IDalamudPlugin
         if (changes.FontRebuild)
             _fontManager.Rebuild();
 
-        if (changes.TargetRefresh || changes.TargetNameEnglishChanged || changes.PluginDisabled)
+        var refreshedNamePlates = changes.TargetRefresh || changes.TargetNameEnglishChanged || changes.PluginDisabled;
+        if (refreshedNamePlates)
         {
             RefreshNamePlates(namesChanged: true);
             _targetHudHandler.Refresh();
@@ -1640,21 +1738,34 @@ public sealed class Plugin : IDalamudPlugin
             RefreshHandlersForQuickToggleMask(quickToggleClearedMask);
 
         _nativePageService.ApplySettings(changes.PageSettingsChanged);
-        RefreshNamePlates();
+        if (!refreshedNamePlates)
+            RefreshNamePlates();
         SaveConfiguration();
     }
 
     public void Dispose()
     {
-        // Drop a load in flight so it is never built into a disposed plugin.
+        // Drop loads in flight so they never publish into a disposed plugin.
         _disposed = true;
+        try
+        {
+            _disposeCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        CancelAndDisposeCts(ref _storeLoadCts);
+        CancelAndDisposeCts(ref _surfaceLookupCts);
+        ObserveDroppedTask(_pendingParse);
+        ObserveDroppedTask(_pendingBuild);
+        ObserveDroppedTask(_pendingSurfaceLookup);
         _pendingParse = null;
+        _pendingBuild = null;
         _pendingSurfaceLookup = null;
         _parsedForLoad = null;
         _loadExtraction = null;
         _loadDescriptors = null;
-        _pendingBuild = null;
-        _storeAwaitingFont = null;
 
         PluginInterface.UiBuilder.Draw -= _quickToggleOverlay.PrepareFrame;
         PluginInterface.UiBuilder.Draw -= _windowSystem.Draw;
@@ -1662,12 +1773,10 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;
         PluginInterface.UiBuilder.OpenMainUi -= OpenConfigUi;
         CommandManager.RemoveHandler(CommandName);
-        QuickToggleRuntime.Reset();
-
         _nativePageService.RoutesApplied -= OnNativePagesRoutesApplied;
-        _nativePageService.Dispose();
-        NativeUiRuntime.Reset();
-        _nativeRawStore.Dispose();
+
+        // Dispose probes and handlers before tearing down shared stores and native services
+        // so no live addon callback or hook can touch released state.
 #if SINOPHONE_TESTING
         _nativeProbe.Dispose();
         _talkContextProbe.Dispose();
@@ -1692,6 +1801,14 @@ public sealed class Plugin : IDalamudPlugin
         _collectibleHandler.Dispose();
         _codexHandler.Dispose();
         _menuChromeHandler.Dispose();
+
+        Volatile.Write(ref _store, null);
+        Interlocked.Exchange(ref _surfaceLookup, null)?.Dispose();
+        _nativePageService.Dispose();
+        _nativeRawStore.Dispose();
+        QuickToggleRuntime.Reset();
+        NativeUiRuntime.Reset();
+
         _failures?.Dispose();
         _fontReplacement.Dispose();
         _nativeFontPreview.Dispose();
@@ -1699,6 +1816,7 @@ public sealed class Plugin : IDalamudPlugin
         _firstRunWindow.Dispose();
         _windowSystem.RemoveAllWindows();
         _fontManager.Dispose();
+        _disposeCts.Dispose();
         if (_devLogPath.Length > 0)
             _log.Info("Sinophone dev session ending.");
         SinophoneLogFile.Stop();

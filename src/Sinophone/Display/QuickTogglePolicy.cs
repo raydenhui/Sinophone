@@ -88,7 +88,7 @@ public static class QuickTogglePolicy
 
         // Duties
         new("LookingForGroup", [TranslationSurface.Duties]),
-        new("LookingForGroupDetail", [TranslationSurface.Duties]),
+        new("LookingForGroupDetail", [TranslationSurface.Duties, TranslationSurface.Map]),
         new("ContentsFinder", [TranslationSurface.Duties, TranslationSurface.DutyDescriptions]),
         new("RaidFinder", [TranslationSurface.Duties, TranslationSurface.DutyDescriptions]),
         new("ContentsInfo", [TranslationSurface.Duties, TranslationSurface.DutyDescriptions]),
