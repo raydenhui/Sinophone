@@ -22,10 +22,15 @@ public sealed class NativeRawDataStore : IDisposable
     private const string SqPackPrefix = "sqpack/ffxiv/0a0000.win32.";
     private const string VersionEntry = "ffxivgame.ver";
 
+    private static readonly TimeSpan MetadataRequestTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan[] TransientRetryDelays = [TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(1500)];
+
     private readonly Configuration _configuration;
     private readonly string _directory;
     private readonly PluginLog _log;
     private readonly HttpClient _http;
+    private readonly Func<TimeSpan, CancellationToken, Task> _retryDelay;
+    private readonly TimeSpan _metadataTimeout;
     private readonly object _gate = new();
     private readonly object _swapGate = new();
 
@@ -39,7 +44,8 @@ public sealed class NativeRawDataStore : IDisposable
     private NativeRawPageSource? _fallbackSource;
     private string _status = "Translation data (ixion) is not installed.";
     private string? _error;
-    private float _progress;
+    private float _primaryProgress;
+    private float _fallbackProgress;
     private bool _hasUpdate;
     private int _reloadRequested;
     private DateTime _nextLocalCheck;
@@ -52,11 +58,11 @@ public sealed class NativeRawDataStore : IDisposable
     private string _fallbackAutoCheckedVersion = string.Empty;
     private string _fallbackAutoCheckedTarget = string.Empty;
     private bool _autoSuppressed;
-    private ChineseVariant _variant;
+    private int _variant;
     private volatile bool _disposed;
 
     public NativeRawDataStore(Configuration configuration, string pluginConfigDirectory, IPluginLog log)
-        : this(configuration, pluginConfigDirectory, log, httpHandler: null)
+        : this(configuration, pluginConfigDirectory, log, httpHandler: null, retryDelay: null, metadataTimeout: null)
     {
     }
 
@@ -64,18 +70,29 @@ public sealed class NativeRawDataStore : IDisposable
         Configuration configuration,
         string pluginConfigDirectory,
         IPluginLog log,
-        HttpMessageHandler? httpHandler)
+        HttpMessageHandler? httpHandler,
+        Func<TimeSpan, CancellationToken, Task>? retryDelay = null,
+        TimeSpan? metadataTimeout = null)
     {
         _configuration = configuration;
         _directory = Path.Combine(pluginConfigDirectory, "native", "raw");
         _log = new PluginLog(log, configuration, LogCategory.Data);
+        _retryDelay = retryDelay ?? Task.Delay;
+        _metadataTimeout = metadataTimeout ?? MetadataRequestTimeout;
         _http = httpHandler is null
             ? new HttpClient { Timeout = TimeSpan.FromMinutes(5) }
             : new HttpClient(httpHandler, disposeHandler: true) { Timeout = TimeSpan.FromMinutes(5) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Sinophone/native (+https://github.com/raydenhui/Sinophone)");
-        _variant = configuration.Variant;
-        _version = ReadInstalledVersion(_variant);
-        _fallbackVersion = ReadInstalledVersion(OppositeVariant(_variant));
+        var initialVariant = configuration.Variant;
+        Volatile.Write(ref _variant, (int)initialVariant);
+        _version = ReadInstalledVersion(initialVariant);
+        _fallbackVersion = ReadInstalledVersion(OppositeVariant(initialVariant));
+    }
+
+    private ChineseVariant CurrentVariant
+    {
+        get => (ChineseVariant)Volatile.Read(ref _variant);
+        set => Volatile.Write(ref _variant, (int)value);
     }
 
     public NativeRawPageSource? Source => Volatile.Read(ref _source);
@@ -90,7 +107,30 @@ public sealed class NativeRawDataStore : IDisposable
 
     public string? Error => Volatile.Read(ref _error);
 
-    public float Progress => Volatile.Read(ref _progress);
+    public float Progress
+    {
+        get
+        {
+            var primary = Volatile.Read(ref _primaryProgress);
+            if (primary > 0f)
+                return primary;
+
+            lock (_gate)
+            {
+                if (_download is not null)
+                    return primary;
+                if (_fallbackDownload is not null)
+                    return Volatile.Read(ref _fallbackProgress);
+            }
+
+            var fallback = Volatile.Read(ref _fallbackProgress);
+            return fallback > 0f ? fallback : primary;
+        }
+    }
+
+    internal float PrimaryProgress => Volatile.Read(ref _primaryProgress);
+
+    internal float FallbackProgress => Volatile.Read(ref _fallbackProgress);
 
     public bool HasUpdate => Volatile.Read(ref _hasUpdate);
 
@@ -105,7 +145,7 @@ public sealed class NativeRawDataStore : IDisposable
         }
     }
 
-    public string Root => VariantRoot(_variant);
+    public string Root => VariantRoot(CurrentVariant);
 
     public string DirectoryPath => _directory;
 
@@ -123,9 +163,12 @@ public sealed class NativeRawDataStore : IDisposable
     public string VersionFor(ChineseVariant variant) => ReadInstalledVersion(variant);
 
     public bool IsMissingRequiredFile()
-        => !RequiredFilesExist(_variant)
-           || ((_configuration.UseFallbackVariant || _configuration.DownloadBothVariants)
-               && !RequiredFilesExist(OppositeVariant(_variant)));
+    {
+        var variant = CurrentVariant;
+        return !RequiredFilesExist(variant)
+               || ((_configuration.UseFallbackVariant || _configuration.DownloadBothVariants)
+                   && !RequiredFilesExist(OppositeVariant(variant)));
+    }
 
     /// <summary>
     /// Synchronously opens raw EXD SqPack handles already present on disk so startup index loading
@@ -136,27 +179,28 @@ public sealed class NativeRawDataStore : IDisposable
         if (_disposed)
             return;
 
-        if (Source is null && RequiredFilesExist(_variant))
+        var variant = CurrentVariant;
+        if (Source is null && RequiredFilesExist(variant))
         {
-            var ver = ReadInstalledVersion(_variant);
+            var ver = ReadInstalledVersion(variant);
             if (ver.Length > 0)
             {
                 try
                 {
                     var source = new NativeRawPageSource(
-                        Path.Combine(VariantRoot(_variant), "sqpack"),
-                        LanguageSuffix(_variant));
+                        Path.Combine(VariantRoot(variant), "sqpack"),
+                        LanguageSuffix(variant));
                     Volatile.Write(ref _source, source);
                     Volatile.Write(ref _version, ver);
                 }
                 catch (Exception ex)
                 {
-                    _log.Warning(ex, "Failed to open installed {Variant} raw EXDs.", _variant);
+                    _log.Warning(ex, "Failed to open installed {Variant} raw EXDs.", variant);
                 }
             }
         }
 
-        var fallbackVariant = OppositeVariant(_variant);
+        var fallbackVariant = OppositeVariant(variant);
         if (_configuration.UseFallbackVariant && FallbackSource is null && RequiredFilesExist(fallbackVariant))
         {
             var fbVer = ReadInstalledVersion(fallbackVariant);
@@ -216,7 +260,7 @@ public sealed class NativeRawDataStore : IDisposable
 
     /// <summary>True when a compatible raw archive is present on disk, even before async load finishes.</summary>
     public bool IsInstalledReadyFor(string targetVersion)
-        => IsInstalledFor(targetVersion, _variant);
+        => IsInstalledFor(targetVersion, CurrentVariant);
 
     /// <summary>
     /// True when the fallback variant's raw pages are loaded. Every sheet is still checked for
@@ -226,9 +270,12 @@ public sealed class NativeRawDataStore : IDisposable
 
     /// <summary>True when a fallback raw archive is present on disk, even before async load finishes.</summary>
     public bool IsFallbackInstalledReady()
-        => _configuration.UseFallbackVariant
-           && RequiredFilesExist(OppositeVariant(_variant))
-           && ReadInstalledVersion(OppositeVariant(_variant)).Length > 0;
+    {
+        var fallbackVariant = OppositeVariant(CurrentVariant);
+        return _configuration.UseFallbackVariant
+               && RequiredFilesExist(fallbackVariant)
+               && ReadInstalledVersion(fallbackVariant).Length > 0;
+    }
 
     /// <summary>Starts the ixion download. Downloads both variants when fallback or DownloadBothVariants is enabled.</summary>
     public void StartDownload(string targetVersion)
@@ -238,7 +285,7 @@ public sealed class NativeRawDataStore : IDisposable
 
         var effectiveTarget = string.IsNullOrWhiteSpace(targetVersion) ? "latest" : targetVersion;
         _autoSuppressed = false;
-        var primaryVariant = _variant;
+        var primaryVariant = CurrentVariant;
         var fallbackVariant = OppositeVariant(primaryVariant);
         var wantFallback = _configuration.UseFallbackVariant || _configuration.DownloadBothVariants;
 
@@ -248,23 +295,18 @@ public sealed class NativeRawDataStore : IDisposable
             if (_download is null)
             {
                 _error = null;
-                _progress = 0f;
+                Volatile.Write(ref _primaryProgress, 0f);
                 _status = "Downloading ixion translation data...";
                 var installed = Version;
-                _download = Task.Run(() => DownloadAsync(effectiveTarget, latest: true, auto: false, primaryVariant, installed, token), token);
+                _download = Task.Run(() => DownloadAsync(effectiveTarget, latest: true, auto: false, primaryVariant, installed, isFallback: false, token), token);
             }
 
             if (wantFallback && _fallbackDownload is null)
             {
                 _error = null;
-                if (_download is null)
-                {
-                    _progress = 0f;
-                    _status = $"Downloading fallback ixion data ({fallbackVariant})...";
-                }
-
+                Volatile.Write(ref _fallbackProgress, 0f);
                 var fallbackInstalled = FallbackVersion;
-                _fallbackDownload = Task.Run(() => DownloadAsync(effectiveTarget, latest: true, auto: false, fallbackVariant, fallbackInstalled, token), token);
+                _fallbackDownload = Task.Run(() => DownloadAsync(effectiveTarget, latest: true, auto: false, fallbackVariant, fallbackInstalled, isFallback: true, token), token);
             }
         }
     }
@@ -274,7 +316,7 @@ public sealed class NativeRawDataStore : IDisposable
         if (_disposed)
             return;
 
-        var variant = _variant;
+        var variant = CurrentVariant;
         var installed = Version;
         lock (_gate)
         {
@@ -300,7 +342,8 @@ public sealed class NativeRawDataStore : IDisposable
             _checkTask = null;
         }
 
-        Volatile.Write(ref _progress, 0f);
+        Volatile.Write(ref _primaryProgress, 0f);
+        Volatile.Write(ref _fallbackProgress, 0f);
         Volatile.Write(ref _status, "Download cancelled.");
     }
 
@@ -316,6 +359,7 @@ public sealed class NativeRawDataStore : IDisposable
             return;
         }
 
+        var variant = CurrentVariant;
         if (!_configuration.CheckForDataUpdates)
         {
             var primaryLoaded = Source is not null;
@@ -328,9 +372,9 @@ public sealed class NativeRawDataStore : IDisposable
                 return;
 
             _nextMissingFileCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-            if (!primaryLoaded && !RequiredFilesExist(_variant))
+            if (!primaryLoaded && !RequiredFilesExist(variant))
                 EnsureVariantAutomaticUpdate(targetVersion, isFallback: false);
-            if (wantFallback && !fallbackLoaded && !RequiredFilesExist(OppositeVariant(_variant)))
+            if (wantFallback && !fallbackLoaded && !RequiredFilesExist(OppositeVariant(variant)))
                 EnsureVariantAutomaticUpdate(targetVersion, isFallback: true);
             return;
         }
@@ -342,7 +386,8 @@ public sealed class NativeRawDataStore : IDisposable
 
     private void EnsureVariantAutomaticUpdate(string targetVersion, bool isFallback)
     {
-        var variant = isFallback ? OppositeVariant(_variant) : _variant;
+        var current = CurrentVariant;
+        var variant = isFallback ? OppositeVariant(current) : current;
         var installed = isFallback ? FallbackVersion : Version;
         var checkedVersion = isFallback ? _fallbackAutoCheckedVersion : _autoCheckedVersion;
         var checkedTarget = isFallback ? _fallbackAutoCheckedTarget : _autoCheckedTarget;
@@ -380,9 +425,13 @@ public sealed class NativeRawDataStore : IDisposable
                 _autoAttemptedForTarget = attempt;
 
             _error = null;
+            if (isFallback)
+                Volatile.Write(ref _fallbackProgress, 0f);
+            else
+                Volatile.Write(ref _primaryProgress, 0f);
+
             if (!isFallback || _download is null)
             {
-                _progress = 0f;
                 _status = isFallback
                     ? $"Checking the latest fallback raw EXD ({variant})..."
                     : $"Checking the latest raw EXD for target {targetVersion}...";
@@ -396,7 +445,7 @@ public sealed class NativeRawDataStore : IDisposable
                 targetVersion);
 
             var token = EnsureCts().Token;
-            var task = Task.Run(() => DownloadAsync(targetVersion, latest: true, auto: true, variant, installed, token), token);
+            var task = Task.Run(() => DownloadAsync(targetVersion, latest: true, auto: true, variant, installed, isFallback, token), token);
             if (isFallback)
                 _fallbackDownload = task;
             else
@@ -416,13 +465,15 @@ public sealed class NativeRawDataStore : IDisposable
         if (_disposed)
             return;
 
-        if (_variant != _configuration.Variant)
+        var variant = CurrentVariant;
+        if (variant != _configuration.Variant)
         {
-            _variant = _configuration.Variant;
-            DisposeSource();
-            DisposeFallbackSource();
-            _version = ReadInstalledVersion(_variant);
-            _fallbackVersion = ReadInstalledVersion(OppositeVariant(_variant));
+            variant = _configuration.Variant;
+            CurrentVariant = variant;
+            DisposeSourceAsync();
+            DisposeFallbackSourceAsync();
+            _version = ReadInstalledVersion(variant);
+            _fallbackVersion = ReadInstalledVersion(OppositeVariant(variant));
             _autoAttemptedForTarget = string.Empty;
             _autoCheckedVersion = string.Empty;
             _autoCheckedTarget = string.Empty;
@@ -437,7 +488,7 @@ public sealed class NativeRawDataStore : IDisposable
 
         if (!_configuration.UseFallbackVariant && FallbackSource is not null)
         {
-            DisposeFallbackSource();
+            DisposeFallbackSourceAsync();
             Volatile.Write(ref _fallbackVersion, string.Empty);
             _nextFallbackLocalCheck = DateTime.MinValue;
             _nextMissingFileCheck = DateTime.MinValue;
@@ -461,13 +512,13 @@ public sealed class NativeRawDataStore : IDisposable
             {
                 result = _download.IsCompletedSuccessfully
                     ? _download.Result
-                    : new RawLoad(null, string.Empty, _download.Exception?.GetBaseException().Message ?? "download failed") { Variant = _variant };
+                    : new RawLoad(null, string.Empty, _download.Exception?.GetBaseException().Message ?? "download failed") { Variant = variant };
                 _download = null;
             }
 
             if (_fallbackDownload is { IsCompleted: true })
             {
-                var fbVariant = OppositeVariant(_variant);
+                var fbVariant = OppositeVariant(variant);
                 fallbackResult = _fallbackDownload.IsCompletedSuccessfully
                     ? _fallbackDownload.Result
                     : new RawLoad(null, string.Empty, _fallbackDownload.Exception?.GetBaseException().Message ?? "download failed") { Variant = fbVariant };
@@ -495,15 +546,15 @@ public sealed class NativeRawDataStore : IDisposable
         }
 
         // A variant switch during the download must not install the old variant's pages.
-        if (result is not null && result.Variant != _variant)
+        if (result is not null && result.Variant != variant)
         {
-            result.Source?.Dispose();
+            DisposeAsync(result.Source);
             result = null;
         }
 
-        if (fallbackResult is not null && (fallbackResult.Variant != OppositeVariant(_variant) || !_configuration.UseFallbackVariant))
+        if (fallbackResult is not null && (fallbackResult.Variant != OppositeVariant(variant) || !_configuration.UseFallbackVariant))
         {
-            fallbackResult.Source?.Dispose();
+            DisposeAsync(fallbackResult.Source);
             fallbackResult = null;
         }
 
@@ -518,14 +569,14 @@ public sealed class NativeRawDataStore : IDisposable
         if (Source is null && DateTime.UtcNow >= _nextLocalCheck)
         {
             _nextLocalCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-            if (RequiredFilesExist(_variant) && ReadInstalledVersion(_variant).Length > 0)
-                StartLocalLoad(_variant, isFallback: false);
+            if (RequiredFilesExist(variant) && ReadInstalledVersion(variant).Length > 0)
+                StartLocalLoad(variant, isFallback: false);
         }
 
         if (_configuration.UseFallbackVariant && FallbackSource is null && DateTime.UtcNow >= _nextFallbackLocalCheck)
         {
             _nextFallbackLocalCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-            var fallbackVariant = OppositeVariant(_variant);
+            var fallbackVariant = OppositeVariant(variant);
             if (RequiredFilesExist(fallbackVariant) && ReadInstalledVersion(fallbackVariant).Length > 0)
                 StartLocalLoad(fallbackVariant, isFallback: true);
         }
@@ -533,7 +584,7 @@ public sealed class NativeRawDataStore : IDisposable
 
     private void ApplyPrimaryResult(RawLoad result, string targetVersion)
     {
-        _progress = 1f;
+        Volatile.Write(ref _primaryProgress, 1f);
         if (result.NoChange)
         {
             _error = null;
@@ -564,7 +615,7 @@ public sealed class NativeRawDataStore : IDisposable
             return;
         }
 
-        DisposeSource();
+        DisposeSourceAsync();
         Volatile.Write(ref _source, result.Source);
         Volatile.Write(ref _version, result.Version);
         Volatile.Write(ref _error, null);
@@ -582,6 +633,7 @@ public sealed class NativeRawDataStore : IDisposable
 
     private void ApplyFallbackResult(RawLoad result, string targetVersion)
     {
+        Volatile.Write(ref _fallbackProgress, 1f);
         if (result.NoChange)
         {
             _fallbackAutoAttemptedForTarget = targetVersion + "|" + result.Version;
@@ -601,7 +653,7 @@ public sealed class NativeRawDataStore : IDisposable
             return;
         }
 
-        DisposeFallbackSource();
+        DisposeFallbackSourceAsync();
         Volatile.Write(ref _fallbackSource, result.Source);
         Volatile.Write(ref _fallbackVersion, result.Version);
         if (!result.LocalOnly)
@@ -647,8 +699,9 @@ public sealed class NativeRawDataStore : IDisposable
     public void Clear()
     {
         _autoSuppressed = true;
-        DisposeSource();
-        DisposeFallbackSource();
+        Cancel();
+        DisposeSourceAsync();
+        DisposeFallbackSourceAsync();
         if (!NativePagePool.MoveAsideAndDeleteAsync(_directory))
         {
             _error = "Raw EXD files are in use and could not be removed.";
@@ -714,6 +767,7 @@ public sealed class NativeRawDataStore : IDisposable
         bool auto,
         ChineseVariant variant,
         string installedVersion,
+        bool isFallback,
         CancellationToken cancellationToken)
     {
         var tokenId = Guid.NewGuid().ToString("N");
@@ -741,7 +795,7 @@ public sealed class NativeRawDataStore : IDisposable
                        HttpCompletionOption.ResponseHeadersRead,
                        cancellationToken).ConfigureAwait(false))
             {
-                response.EnsureSuccessStatusCode();
+                EnsureSuccessOrRateLimitMessage(response);
                 var totalBytes = response.Content.Headers.ContentLength ?? -1L;
                 await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
                 await using var output = File.Create(temporaryZip);
@@ -754,7 +808,13 @@ public sealed class NativeRawDataStore : IDisposable
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                     readTotal += read;
                     if (totalBytes > 0)
-                        Volatile.Write(ref _progress, Math.Clamp((float)readTotal / totalBytes, 0f, 0.95f));
+                    {
+                        var fraction = Math.Clamp((float)readTotal / totalBytes, 0f, 0.95f);
+                        if (isFallback)
+                            Volatile.Write(ref _fallbackProgress, fraction);
+                        else
+                            Volatile.Write(ref _primaryProgress, fraction);
+                    }
                 }
             }
 
@@ -785,6 +845,8 @@ public sealed class NativeRawDataStore : IDisposable
                 var releasedRole = ReleaseLiveSourceFor(variant);
 
                 var movedExisting = false;
+                var swapSucceeded = false;
+                var rollbackSucceeded = false;
                 if (Directory.Exists(root))
                 {
                     Directory.Move(root, backup);
@@ -809,9 +871,10 @@ public sealed class NativeRawDataStore : IDisposable
                     if (cancellationToken.IsCancellationRequested || _disposed)
                     {
                         source.Dispose();
-                        return new RawLoad(null, string.Empty, "Download cancelled.") { Auto = auto, Variant = variant };
+                        throw new OperationCanceledException("Download cancelled.", cancellationToken);
                     }
 
+                    swapSucceeded = true;
                     return new RawLoad(source, sourceVersion, string.Empty) { Variant = variant };
                 }
                 catch
@@ -823,20 +886,37 @@ public sealed class NativeRawDataStore : IDisposable
                         try
                         {
                             Directory.Move(backup, root);
+                            rollbackSucceeded = true;
                         }
-                        catch (IOException)
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                         {
+                            _log.Warning(
+                                ex,
+                                "Raw EXD: swap and rollback failed; backup directory preserved at {BackupPath}.",
+                                backup);
                         }
                     }
 
-                    if (releasedRole != ReleasedSourceRole.None && !_disposed)
+                    if (releasedRole != ReleasedSourceRole.None && !_disposed && (!movedExisting || rollbackSucceeded))
                         TryReopenReleasedSource(variant, releasedRole);
 
                     throw;
                 }
                 finally
                 {
-                    TryDeleteDirectory(backup);
+                    if (movedExisting)
+                    {
+                        if (swapSucceeded || rollbackSucceeded)
+                        {
+                            TryDeleteDirectory(backup);
+                        }
+                        else if (Directory.Exists(backup))
+                        {
+                            _log.Warning(
+                                "Raw EXD: keeping backup directory at {BackupPath} because swap did not complete safely.",
+                                backup);
+                        }
+                    }
                 }
             }
         }
@@ -889,11 +969,15 @@ public sealed class NativeRawDataStore : IDisposable
 
         try
         {
-            using var response = await _http.GetAsync(ReleaseApi, cancellationToken).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            using var response = await GetMetadataWithRetriesAsync(ReleaseApi, cancellationToken).ConfigureAwait(false);
+            EnsureSuccessOrRateLimitMessage(response);
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             var parsed = ParseGitHubReleasesAsset(stream, targetVersion, latest, variant);
             return parsed ?? manifestAsset;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception) when (manifestAsset is not null)
         {
@@ -905,17 +989,65 @@ public sealed class NativeRawDataStore : IDisposable
     {
         try
         {
-            using var response = await _http.GetAsync(ManifestUrl, cancellationToken).ConfigureAwait(false);
+            using var response = await GetMetadataWithRetriesAsync(ManifestUrl, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 return null;
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             return ParseManifestAsset(stream, variant);
         }
-        catch (Exception)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Raw EXD: manifest lookup failed; falling back to GitHub releases API.");
             return null;
         }
+    }
+
+    private async Task<HttpResponseMessage> GetMetadataWithRetriesAsync(string url, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(_metadataTimeout);
+
+            try
+            {
+                var response = await _http.GetAsync(url, timeoutCts.Token).ConfigureAwait(false);
+                if ((int)response.StatusCode >= 500 && attempt < TransientRetryDelays.Length)
+                {
+                    response.Dispose();
+                    await _retryDelay(TransientRetryDelays[attempt], cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                return response;
+            }
+            catch (HttpRequestException) when (attempt < TransientRetryDelays.Length)
+            {
+                await _retryDelay(TransientRetryDelays[attempt], cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && attempt < TransientRetryDelays.Length)
+            {
+                await _retryDelay(TransientRetryDelays[attempt], cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static void EnsureSuccessOrRateLimitMessage(HttpResponseMessage response)
+    {
+        if (response.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests)
+        {
+            throw new HttpRequestException(
+                $"GitHub rate limit reached (HTTP {(int)response.StatusCode}). Please wait and try again later.",
+                inner: null,
+                statusCode: response.StatusCode);
+        }
+
+        response.EnsureSuccessStatusCode();
     }
 
     internal static RawAsset? ParseGitHubReleasesAsset(
@@ -986,7 +1118,7 @@ public sealed class NativeRawDataStore : IDisposable
     {
         Directory.CreateDirectory(directory);
         using var archive = ZipFile.OpenRead(zipPath);
-        var found = 0;
+        var extractedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? version = null;
 
         foreach (var entry in archive.Entries)
@@ -1005,17 +1137,19 @@ public sealed class NativeRawDataStore : IDisposable
             if (fileName is not ("0a0000.win32.dat0" or "0a0000.win32.index" or "0a0000.win32.index2"))
                 continue;
 
+            if (!extractedNames.Add(fileName))
+                throw new InvalidDataException($"ixion archive contains duplicate SqPack entry: {fileName}.");
+
             var target = Path.Combine(directory, "sqpack", "ffxiv", fileName);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             entry.ExtractToFile(target, overwrite: true);
-            found++;
         }
 
         if (string.IsNullOrWhiteSpace(version))
             throw new InvalidDataException("ixion archive has no ffxivgame.ver.");
 
-        if (found != 3)
-            throw new InvalidDataException($"ixion archive is missing the Excel SqPack files ({found}/3).");
+        if (extractedNames.Count != 3)
+            throw new InvalidDataException($"ixion archive is missing the Excel SqPack files ({extractedNames.Count}/3).");
 
         return version;
     }
@@ -1030,7 +1164,7 @@ public sealed class NativeRawDataStore : IDisposable
 
     private bool RequiredFilesExist(ChineseVariant? variant = null)
     {
-        var directory = Path.Combine(VariantRoot(variant ?? _variant), "sqpack", "ffxiv");
+        var directory = Path.Combine(VariantRoot(variant ?? CurrentVariant), "sqpack", "ffxiv");
         return File.Exists(Path.Combine(directory, "0a0000.win32.dat0"))
                && File.Exists(Path.Combine(directory, "0a0000.win32.index"))
                && File.Exists(Path.Combine(directory, "0a0000.win32.index2"));
@@ -1070,9 +1204,33 @@ public sealed class NativeRawDataStore : IDisposable
         source?.Dispose();
     }
 
+    private void DisposeSourceAsync()
+        => DisposeAsync(Interlocked.Exchange(ref _source, null));
+
+    private void DisposeFallbackSourceAsync()
+        => DisposeAsync(Interlocked.Exchange(ref _fallbackSource, null));
+
+    private static void DisposeAsync(NativeRawPageSource? source)
+    {
+        if (source is null)
+            return;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                source.Dispose();
+            }
+            catch
+            {
+            }
+        });
+    }
+
     private ReleasedSourceRole ReleaseLiveSourceFor(ChineseVariant variant)
     {
-        if (variant == _variant)
+        var current = CurrentVariant;
+        if (variant == current)
         {
             var previous = Interlocked.Exchange(ref _source, null);
             if (previous is null)
@@ -1082,7 +1240,7 @@ public sealed class NativeRawDataStore : IDisposable
             return ReleasedSourceRole.Primary;
         }
 
-        if (variant == OppositeVariant(_variant))
+        if (variant == OppositeVariant(current))
         {
             var previous = Interlocked.Exchange(ref _fallbackSource, null);
             if (previous is null)
@@ -1110,16 +1268,17 @@ public sealed class NativeRawDataStore : IDisposable
                 return;
             }
 
+            var current = CurrentVariant;
             if (role == ReleasedSourceRole.Primary)
             {
-                if (variant != _variant || Interlocked.CompareExchange(ref _source, reopened, null) is not null)
+                if (variant != current || Interlocked.CompareExchange(ref _source, reopened, null) is not null)
                     reopened.Dispose();
                 else if (_disposed)
                     DisposeSource();
             }
             else if (role == ReleasedSourceRole.Fallback)
             {
-                if (variant != OppositeVariant(_variant) || Interlocked.CompareExchange(ref _fallbackSource, reopened, null) is not null)
+                if (variant != OppositeVariant(current) || Interlocked.CompareExchange(ref _fallbackSource, reopened, null) is not null)
                     reopened.Dispose();
                 else if (_disposed)
                     DisposeFallbackSource();
@@ -1142,27 +1301,29 @@ public sealed class NativeRawDataStore : IDisposable
         Fallback,
     }
 
-    private static void TryDelete(string path)
+    private void TryDelete(string path)
     {
         try
         {
             if (File.Exists(path))
                 File.Delete(path);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            _log.Debug(ex, "Raw EXD: could not delete temporary file {Path}.", path);
         }
     }
 
-    private static void TryDeleteDirectory(string path)
+    private void TryDeleteDirectory(string path)
     {
         try
         {
             if (Directory.Exists(path))
                 Directory.Delete(path, recursive: true);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            _log.Debug(ex, "Raw EXD: could not delete directory {Path}.", path);
         }
     }
 

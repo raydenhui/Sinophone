@@ -598,4 +598,182 @@ public class NativeRawDataStoreTests : IDisposable
         File.WriteAllBytes(Path.Combine(ffxiv, "0a0000.win32.index"), idx);
         File.WriteAllBytes(Path.Combine(ffxiv, "0a0000.win32.index2"), idx2);
     }
+
+    [Fact]
+    public void Extract_RejectsDuplicateSqPackEntries()
+    {
+        Directory.CreateDirectory(_root);
+        var zipPath = Path.Combine(_root, "dup.zip");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            var ver = zip.CreateEntry("ffxivgame.ver");
+            using (var w = new StreamWriter(ver.Open()))
+                w.Write("2026.12.01.0000.0000");
+
+            foreach (var name in new[] { "sqpack/ffxiv/0a0000.win32.index", "sqpack/ffxiv/0a0000.win32.index", "sqpack/ffxiv/0a0000.win32.index2" })
+            {
+                var entry = zip.CreateEntry(name);
+                using var s = entry.Open();
+                s.Write([1, 2, 3]);
+            }
+        }
+
+        var ex = Assert.Throws<InvalidDataException>(() => NativeRawDataStore.Extract(zipPath, Path.Combine(_root, "out-dup")));
+        Assert.Contains("duplicate", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task StartCheck_ManifestCancelDoesNotFallBackToReleasesApi()
+    {
+        var apiCalls = 0;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+
+            if (url.Contains("api.github.com", StringComparison.Ordinal))
+                Interlocked.Increment(ref apiCalls);
+
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        using var store = new NativeRawDataStore(
+            new Configuration { Variant = ChineseVariant.Traditional },
+            _root,
+            new FakePluginLog(),
+            handler,
+            retryDelay: static (_, _) => Task.CompletedTask);
+
+        store.StartCheck("2026.11.05.0000.0000");
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        store.Cancel();
+        await Task.Delay(50);
+
+        Assert.Equal(0, Volatile.Read(ref apiCalls));
+    }
+
+    [Fact]
+    public async Task StartCheck_RateLimit403_SurfacesActionableMessageWithoutRetrying()
+    {
+        var apiCalls = 0;
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+
+            Interlocked.Increment(ref apiCalls);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+        });
+
+        using var store = new NativeRawDataStore(
+            new Configuration { Variant = ChineseVariant.Traditional },
+            _root,
+            new FakePluginLog(),
+            handler,
+            retryDelay: static (_, _) => Task.CompletedTask);
+
+        store.StartCheck("2026.11.05.0000.0000");
+        await PollUntilIdleAsync(store, "2026.11.05.0000.0000");
+
+        Assert.Equal(1, apiCalls);
+        Assert.NotNull(store.Error);
+        Assert.Contains("rate limit", store.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("403", store.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task StartCheck_Transient503_RetriesAndSucceeds()
+    {
+        var attempts = 0;
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+                const string manifest = """
+                    {
+                      "tcVersion": "2026.12.01.0000.0000",
+                      "tcUrl": "https://example.com/userjoy-2026.12.01.0000.0000.zip"
+                    }
+                    """;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(manifest, Encoding.UTF8, "application/json"),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        using var store = new NativeRawDataStore(
+            new Configuration { Variant = ChineseVariant.Traditional },
+            _root,
+            new FakePluginLog(),
+            handler,
+            retryDelay: static (_, _) => Task.CompletedTask);
+
+        store.StartCheck("2026.11.05.0000.0000");
+        await PollUntilIdleAsync(store, "2026.11.05.0000.0000");
+
+        Assert.Equal(2, attempts);
+        Assert.Null(store.Error);
+        Assert.True(store.HasUpdate);
+    }
+
+    [Fact]
+    public async Task StartDownload_TracksPrimaryAndFallbackProgressSeparately()
+    {
+        var zipPath = Path.Combine(_root, "both.zip");
+        CreateValidSqPackZip(zipPath, "2026.12.01.0000.0000", "EXLT,2\nAddon,0\n");
+        var zipBytes = File.ReadAllBytes(zipPath);
+
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+            {
+                const string manifest = """
+                    {
+                      "tcVersion": "2026.12.01.0000.0000",
+                      "tcUrl": "https://example.com/userjoy-2026.12.01.0000.0000.zip",
+                      "cnVersion": "2026.12.01.0000.0000",
+                      "cnUrl": "https://example.com/sdo-2026.12.01.0000.0000.zip"
+                    }
+                    """;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(manifest, Encoding.UTF8, "application/json"),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(zipBytes),
+            });
+        });
+
+        using var store = new NativeRawDataStore(
+            new Configuration { Variant = ChineseVariant.Traditional, UseFallbackVariant = true },
+            _root,
+            new FakePluginLog(),
+            handler,
+            retryDelay: static (_, _) => Task.CompletedTask);
+
+        store.StartDownload("2026.12.01.0000.0000");
+        await PollUntilIdleAsync(store, "2026.12.01.0000.0000");
+
+        Assert.Equal(1f, store.PrimaryProgress);
+        Assert.Equal(1f, store.FallbackProgress);
+        Assert.True(store.IsReady);
+        Assert.True(store.IsFallbackReady());
+    }
 }
