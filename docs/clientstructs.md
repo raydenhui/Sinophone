@@ -453,8 +453,9 @@ lookup keys, not a promise that a key is reachable at runtime.
 - `EventHandler.Info.EventId` identifies the **conversation**, not the line. One `DefaultTalk` row
   covers several `Text` slots and the addon exposes no line cursor. Per-line identity needs the yield
   id, which exists only as a parameter of `ProcessEventYield` /
-  `PacketDispatcher.HandleEventYieldPacket` (Dalamud hooks the latter), so it needs a hook rather
-  than a state read.
+  `PacketDispatcher.HandleEventYieldPacket` (`EventYieldReader` hooks the latter via `HookGuard`
+  and fails open to value matching; live verification of quest, `CustomTalk`, and Chocobo `HELP5`
+  shapes remains a pre-1.0 smoke check).
 - Instanced-content subtitles expose a real row id: `InstanceContentTextClip.ResolvedRowId` with
   `AddonId` for `TalkSubtitle`, plus `ResolvedBNpcNameRowId`.
 - Name rows by object kind: EventNpc `BaseId` is the `ENpcResident` / `ENpcBase` row, EventObj

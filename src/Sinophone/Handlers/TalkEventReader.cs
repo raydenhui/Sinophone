@@ -2,6 +2,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.Interop;
 using EventHandler = FFXIVClientStructs.FFXIV.Client.Game.Event.EventHandler;
+using Sinophone.Diagnostics;
 
 namespace Sinophone.Handlers;
 
@@ -15,6 +16,7 @@ internal sealed partial class TalkEventReader
 {
     private readonly PluginLog _log;
     private readonly IDataManager? _dataManager;
+    private readonly EventYieldReader? _eventYieldReader;
 
     /// <summary>The cutscene sheet indexed for the current path, and its text to row map.</summary>
     private string _cutsceneSheet = string.Empty;
@@ -24,10 +26,12 @@ internal sealed partial class TalkEventReader
         IPluginLog log,
         Configuration configuration,
         LogCategory category,
-        IDataManager? dataManager = null)
+        IDataManager? dataManager = null,
+        EventYieldReader? eventYieldReader = null)
     {
         _log = new PluginLog(log, configuration, category);
         _dataManager = dataManager;
+        _eventYieldReader = eventYieldReader;
     }
 
     /// <summary>
@@ -45,12 +49,16 @@ internal sealed partial class TalkEventReader
         nint targetAddress = 0,
         bool includeHandlerHints = false,
         bool scanAllLuaTexts = false,
-        bool readChocoboTaxiStandState = true)
+        bool readChocoboTaxiStandState = true,
+        FailureTrace? trace = null)
     {
         var framework = EventFramework.Instance();
         if (framework is null)
             return default;
 
+        var yields = _eventYieldReader is { Count: > 0 } && !string.IsNullOrWhiteSpace(englishText)
+            ? _eventYieldReader.Snapshot()
+            : null;
         var handlers = CollectHandlers(framework, readAllLuaTexts: false, englishText, targetAddress);
         var cutscene = ReadActiveCutscene(framework);
         if (handlers.Count == 0)
@@ -93,6 +101,31 @@ internal sealed partial class TalkEventReader
                 handlerHints ??= [];
                 if (!handlerHints.Contains(handler.LuaKey, StringComparer.OrdinalIgnoreCase))
                     handlerHints.Add(handler.LuaKey);
+            }
+        }
+
+        if (yields is not null && !string.IsNullOrWhiteSpace(englishText))
+        {
+            var nowMs = Environment.TickCount64;
+            if (ApplyYieldPriority(
+                    yields,
+                    handlers,
+                    englishText,
+                    nowMs,
+                    scriptKeys,
+                    ref scriptRowIds,
+                    ref scriptTemplates,
+                    out var yieldLine,
+                    out var yieldRecord,
+                    trace))
+            {
+                _log.Debug(
+                    "Talk event: yield resolved event {EventId} scene {Scene} yield {YieldId} -> {Key} row {RowId}.",
+                    yieldRecord.EventId,
+                    yieldRecord.Scene,
+                    yieldRecord.YieldId,
+                    yieldLine.Key,
+                    yieldLine.RowId);
             }
         }
 
@@ -141,6 +174,80 @@ internal sealed partial class TalkEventReader
         return framework is null
             ? context
             : context with { ScriptRow = ReadCutsceneRow(ReadActiveCutscene(framework).Path, englishText) };
+    }
+
+    /// <summary>
+    /// Prepends the verified <c>LuaTexts[yieldId]</c> entry from the newest matching fresh yield
+    /// ahead of value-matched candidates. Returns false and leaves existing candidates untouched
+    /// when no yield matches, keeping the fallback path fail-open.
+    /// </summary>
+    internal static bool ApplyYieldPriority(
+        IReadOnlyList<YieldRecord> yields,
+        IReadOnlyList<TalkHandlerSnapshot> handlers,
+        string? displayedText,
+        long nowMs,
+        List<string> scriptKeys,
+        ref Dictionary<string, uint>? scriptRowIds,
+        ref Dictionary<string, string>? scriptTemplates,
+        out LuaTextLine resolvedLine,
+        out YieldRecord resolvedYield,
+        FailureTrace? trace = null,
+        long maxAgeMs = YieldIdentity.DefaultMaxAgeMs)
+    {
+        resolvedLine = default;
+        resolvedYield = default!;
+
+        if (yields.Count == 0 || handlers.Count == 0 || string.IsNullOrWhiteSpace(displayedText))
+            return false;
+
+        uint firstFallbackEventId = 0;
+        foreach (var handler in handlers)
+        {
+            if (handler.LuaTexts is not { Count: > 0 })
+                continue;
+
+            if (YieldIdentity.TryResolveFromHistory(
+                    yields,
+                    handler.EventId,
+                    handler.Scene,
+                    handler.LuaTexts,
+                    displayedText,
+                    nowMs,
+                    out resolvedLine,
+                    out resolvedYield,
+                    maxAgeMs))
+            {
+                var resolvedKey = resolvedLine.Key;
+                if (resolvedKey.Length == 0)
+                    return false;
+
+                scriptKeys.RemoveAll(k => string.Equals(k, resolvedKey, StringComparison.OrdinalIgnoreCase));
+                scriptKeys.Insert(0, resolvedKey);
+
+                scriptRowIds ??= new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+                scriptRowIds[resolvedKey] = resolvedLine.RowId;
+
+                if (resolvedLine.Template.Length > 0)
+                {
+                    scriptTemplates ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    scriptTemplates[resolvedKey] = resolvedLine.Template;
+                }
+
+                trace?.Step("script.yield", "hit", $"{resolvedKey} row {resolvedLine.RowId}");
+                return true;
+            }
+
+            if (firstFallbackEventId == 0
+                && YieldIdentity.HasFreshYieldForEvent(yields, handler.EventId, nowMs, maxAgeMs))
+            {
+                firstFallbackEventId = handler.EventId;
+            }
+        }
+
+        if (firstFallbackEventId != 0)
+            trace?.Step("script.yield", "fallback", $"event {firstFallbackEventId}");
+
+        return false;
     }
 
     /// <summary>
