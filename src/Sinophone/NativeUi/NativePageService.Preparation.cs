@@ -8,19 +8,54 @@ public sealed partial class NativePageService
 {
     private void StartPreparation(string envKey, string key, IReadOnlyList<NativeSheetRule> rules)
     {
-        if (_prepareTask is not null)
-            return;
+        Configuration configSnapshot;
+        NativeRawPageSource? rawSource;
+        NativeRawPageSource? fallbackRawSource;
+        string poolRoot;
 
-        var configSnapshot = SnapshotPrepareConfiguration(_configuration);
-        var rawSource = _rawStore.Source;
-        var fallbackRawSource = configSnapshot.UseFallbackVariant ? _rawStore.FallbackSource : null;
+        lock (_gate)
+        {
+            if (_disposed || _prepareTask is not null)
+                return;
 
-        var cancellation = new CancellationTokenSource();
-        _prepareCancellation = cancellation;
+            configSnapshot = SnapshotPrepareConfiguration(_configuration);
+            rawSource = _rawStore.Source;
+            fallbackRawSource = configSnapshot.UseFallbackVariant ? _rawStore.FallbackSource : null;
+
+            var cancellation = new CancellationTokenSource();
+            var token = cancellation.Token;
+            _prepareCancellation = cancellation;
+            poolRoot = EnvironmentDirectory(envKey);
+
+            // Enqueue synchronously while holding _gate so any prior Clear/Invalidate completes
+            // strictly before Prepare touches the pool directory.
+            _prepareTask = _poolQueue.Enqueue(() =>
+            {
+                try
+                {
+                    if (_disposed || token.IsCancellationRequested)
+                        return new PrepareResult(envKey, key, 0, 0, "Preparation cancelled.", [], []);
+
+                    return Prepare(envKey, key, rules, configSnapshot, rawSource, fallbackRawSource, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return new PrepareResult(envKey, key, 0, 0, "Preparation cancelled.", [], []);
+                }
+                catch (Exception ex)
+                {
+                    return new PrepareResult(envKey, key, 0, 0, ex.Message, [], []);
+                }
+                finally
+                {
+                    cancellation.Dispose();
+                }
+            });
+        }
+
         // Keep the persistent DoFileJob hook and current routes active while preparing a new config.
         _log.Info("Native pages: preparing {Sheets} sheet(s).", rules.Count);
 
-        var poolRoot = EnvironmentDirectory(envKey);
         SetStatus(new NativePageStatus(
             true,
             true,
@@ -32,18 +67,6 @@ public sealed partial class NativePageService
             _rawStore.Root,
             poolRoot,
             null));
-
-        _prepareTask = Task.Run(() =>
-        {
-            try
-            {
-                return Prepare(envKey, key, rules, configSnapshot, rawSource, fallbackRawSource, cancellation.Token);
-            }
-            catch (Exception ex)
-            {
-                return new PrepareResult(envKey, key, 0, 0, ex.Message, [], []);
-            }
-        }, cancellation.Token);
     }
 
     internal static Configuration SnapshotPrepareConfiguration(Configuration source)
@@ -277,7 +300,8 @@ public sealed partial class NativePageService
                         targetCache,
                         skipped,
                         filterMode,
-                        effectiveAllowedSlots);
+                        effectiveAllowedSlots,
+                        token);
                 }
 
                 if (noMatchingRows)
@@ -847,7 +871,7 @@ public sealed partial class NativePageService
         }
 
         var skippedBefore = skipped.Count;
-        var (builtPages, _, noMatchingRows, writtenPaths) = BuildAndWriteRawPages(
+        var (builtPages, anyChanged, noMatchingRows, writtenPaths) = BuildAndWriteRawPages(
             name,
             schema,
             language,
@@ -891,11 +915,12 @@ public sealed partial class NativePageService
         handledSheets.Add(name);
         servedSheets.Add(name);
         completeSheets.Add(name);
-        changedSheets.Add(name);
+        if (anyChanged)
+            changedSheets.Add(name);
         poolIndex.Sheets[entryKey] = new PoolSheetEntry
         {
             Pages = sheetPaths,
-            Changed = true,
+            Changed = anyChanged,
         };
         poolIndex.Skipped.Remove(entryKey);
         indexDirty = true;
@@ -1243,8 +1268,10 @@ public sealed partial class NativePageService
         NativePageCache cache,
         List<string> skipped,
         RowFilterMode filterMode = RowFilterMode.ScriptKey,
-        IReadOnlySet<int>? allowedStringSlots = null)
+        IReadOnlySet<int>? allowedStringSlots = null,
+        CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         var suffix = targetSchema.PageSuffix(language);
         var isScriptSheet = NativeSheetCatalog.IsScriptSheet(rule.Sheet);
         var allowedSlots = isScriptSheet
@@ -1265,6 +1292,7 @@ public sealed partial class NativePageService
 
         foreach (var page in targetSchema.Pages)
         {
+            token.ThrowIfCancellationRequested();
             var pagePath = $"exd/{rule.Sheet}_{page.StartId}{suffix}.exd";
             var game = _dataManager.GameData.GetFile(pagePath);
             if (game is null)
@@ -1281,8 +1309,8 @@ public sealed partial class NativePageService
 
             if (!loadedRawStrings)
             {
-                primaryByCol = raw?.ReadSheetStringsByColumnIndex(rule.Sheet);
-                fallbackByCol = fallbackRaw?.ReadSheetStringsByColumnIndex(rule.Sheet);
+                primaryByCol = raw?.ReadSheetStringsByColumnIndex(rule.Sheet, token);
+                fallbackByCol = fallbackRaw?.ReadSheetStringsByColumnIndex(rule.Sheet, token);
                 loadedRawStrings = true;
                 if (primaryByCol is null && fallbackByCol is null)
                 {
@@ -1325,6 +1353,7 @@ public sealed partial class NativePageService
 
         foreach (var (path, data) in prepared)
         {
+            token.ThrowIfCancellationRequested();
             if (!cache.Write(path, data))
             {
                 skipped.Add($"{path}: cross-patch write failed");

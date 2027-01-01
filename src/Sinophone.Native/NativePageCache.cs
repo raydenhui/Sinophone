@@ -106,7 +106,19 @@ public sealed class NativePageCache
         if (!Directory.Exists(_root))
             return 0;
 
-        return Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Count();
+        try
+        {
+            return Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories)
+                .Count(static path => !path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return 0;
+        }
     }
 
     /// <summary>Removes the prepared pages. Used by the probe and by a version change.</summary>
@@ -159,6 +171,7 @@ public sealed class NativePageCache
 
     internal static bool WriteAtomicBytes(string destinationPath, ReadOnlySpan<byte> data)
     {
+        string? temporary = null;
         try
         {
             var directory = Path.GetDirectoryName(destinationPath);
@@ -167,41 +180,64 @@ public sealed class NativePageCache
 
             // Preparation can be cancelled and restarted while an old page is still being
             // written, so two writes must not share one temporary file.
-            var temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllBytes(temporary, data);
             File.Move(temporary, destinationPath, overwrite: true);
             return true;
         }
         catch (IOException)
         {
+            TryDeleteTemporary(temporary);
             return false;
         }
         catch (UnauthorizedAccessException)
         {
+            TryDeleteTemporary(temporary);
             return false;
         }
     }
 
     internal static bool WriteAtomicText(string destinationPath, string content)
     {
+        string? temporary = null;
         try
         {
             var directory = Path.GetDirectoryName(destinationPath);
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
-            var temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            temporary = destinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(temporary, content);
             File.Move(temporary, destinationPath, overwrite: true);
             return true;
         }
         catch (IOException)
         {
+            TryDeleteTemporary(temporary);
             return false;
         }
         catch (UnauthorizedAccessException)
         {
+            TryDeleteTemporary(temporary);
             return false;
+        }
+    }
+
+    private static void TryDeleteTemporary(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return;
+
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 }
