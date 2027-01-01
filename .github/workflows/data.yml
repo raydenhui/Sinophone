@@ -33,6 +33,7 @@ jobs:
 
           mkdir -p out published
           curl -fsSL -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/thewakingsands/ixion/releases?per_page=20" \
             -o releases.json
 
