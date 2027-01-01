@@ -33,6 +33,27 @@ public sealed class SelectionDialogHandler : IDisposable
     private const int MaxTreeDepth = 64;
 
     /// <summary>
+    /// Sheet type value indicating an <c>AtkTextNode.TextId</c> points into the <c>Addon</c> sheet.
+    /// </summary>
+    internal const byte AddonTextSheetType = 0;
+
+    /// <summary>
+    /// Converts a text node's raw <c>TextId</c> and <c>SheetType</c> pair into an <c>Addon</c>
+    /// row id when it references the <c>Addon</c> sheet.
+    /// </summary>
+    internal static bool TryResolveNodeAddonRow(uint textId, byte sheetType, out DialogueRowId row)
+    {
+        if (textId > 0 && sheetType == AddonTextSheetType)
+        {
+            row = new DialogueRowId("Addon", textId, "Text");
+            return true;
+        }
+
+        row = default;
+        return false;
+    }
+
+    /// <summary>
     /// The cutscene addon builds its option list after setup. Try again for a short
     /// time on later frames when no text has been observed yet, then stop so an empty
     /// dialog does not walk its tree every frame.
@@ -373,10 +394,32 @@ public sealed class SelectionDialogHandler : IDisposable
             }
 
             var trace = _failures?.Begin("selection", nameof(SelectionDialogHandler), source);
+            if (context.Row is null && TryResolveNodeAddonRow(node->TextId, node->SheetType, out var nodeRow))
+            {
+                var match = store.VerifyRowText(nodeRow, source);
+                if (match == RowTextMatch.Matched)
+                {
+                    context = context with { Row = nodeRow };
+                    trace?.Step("selection.nodeTextId", "hit", $"Addon row {nodeRow.RowId}");
+                }
+                else
+                {
+                    trace?.Step(
+                        "selection.nodeTextId",
+                        match == RowTextMatch.Mismatch ? "mismatch" : "unavailable",
+                        $"Addon row {nodeRow.RowId}");
+                }
+            }
+
             if (trace is not null)
             {
                 trace.Input("addon", addonName);
                 trace.Input("node", nodeId.ToString());
+                if (node->TextId > 0)
+                {
+                    trace.Input("nodeTextId", node->TextId.ToString());
+                    trace.Input("nodeSheetType", node->SheetType.ToString());
+                }
                 if (isNativePageFallback)
                     trace.Input("path", "native-page-fallback");
                 if (context.Row is { } row)

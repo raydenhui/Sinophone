@@ -107,7 +107,8 @@ internal static partial class SelectionPromptText
         out string chinese,
         FailureTrace? trace = null,
         ChineseConversion conversion = ChineseConversion.None,
-        ClientLanguage clientLanguage = ClientLanguage.English)
+        ClientLanguage clientLanguage = ClientLanguage.English,
+        IReadOnlyList<int>? integerParameters = null)
     {
         chinese = string.Empty;
 
@@ -137,7 +138,24 @@ internal static partial class SelectionPromptText
             && store.TryGetDialogueById(text, in context, out var idDialogue, trace))
         {
             var isRawAddon = context.Row is { Sheet: "Addon" or "Error" or "Lobby" } && AddonIndex.HasRuntimeParameters(idDialogue);
-            var resolvedById = ResolveAddonText(idDialogue, plainText, store: store, clientLanguage: clientLanguage);
+            string[]? matchedCaptures = null;
+            int[]? matchedIndices = null;
+            if (isRawAddon
+                && context.Row is { } paramRow
+                && store.TryMatchRowTemplate(paramRow, plainText, out var rowCaptures, out var rowIndices))
+            {
+                matchedCaptures = rowCaptures;
+                matchedIndices = rowIndices;
+            }
+
+            var resolvedById = ResolveAddonText(
+                idDialogue,
+                plainText,
+                matchedCaptures,
+                store,
+                matchedIndices,
+                clientLanguage: clientLanguage,
+                integerParameters: integerParameters);
             if (isRawAddon)
                 resolvedById = ChineseConverter.Convert(resolvedById, conversion);
 
@@ -159,7 +177,8 @@ internal static partial class SelectionPromptText
 
         if (store.TryGetAddonLabel(plainText, out var addonLabel, trace))
         {
-            chinese = ResolveAddonText(addonLabel, plainText, store: store, clientLanguage: clientLanguage);
+            chinese = ResolveAddonText(
+                addonLabel, plainText, store: store, clientLanguage: clientLanguage, integerParameters: integerParameters);
             if (chinese.Length > 0)
             {
                 trace?.Step("dialog.path", "label");
@@ -176,7 +195,8 @@ internal static partial class SelectionPromptText
             // A line found by its text can hold values the dialog does not pass, such as the price
             // in "Pay 2,000 gil?". The same resolve the templates use fills them from the English
             // line, and leaves the prompt English when a value cannot be filled.
-            chinese = ResolveAddonText(chinese, plainText, store: store, clientLanguage: clientLanguage);
+            chinese = ResolveAddonText(
+                chinese, plainText, store: store, clientLanguage: clientLanguage, integerParameters: integerParameters);
             if (chinese.Length > 0)
             {
                 trace?.Step("dialog.path", "dialogue");
@@ -192,7 +212,8 @@ internal static partial class SelectionPromptText
                 plainText,
                 (addonText, captures, parameterIndices, macroTemplate) =>
                 {
-                    var evaluated = EvaluateAddonTemplate(evaluator, macroTemplate, captures, parameterIndices, trace, clientLanguage);
+                    var evaluated = EvaluateAddonTemplate(
+                        evaluator, macroTemplate, captures, parameterIndices, trace, clientLanguage, integerParameters);
                     if (evaluated is not null)
                     {
                         var converted = ChineseConverter.Convert(
@@ -202,7 +223,14 @@ internal static partial class SelectionPromptText
                             return converted;
                     }
 
-                    var resolved = ResolveAddonText(addonText, plainText, captures, store, parameterIndices, clientLanguage: clientLanguage);
+                    var resolved = ResolveAddonText(
+                        addonText,
+                        plainText,
+                        captures,
+                        store,
+                        parameterIndices,
+                        clientLanguage: clientLanguage,
+                        integerParameters: integerParameters);
                     if (resolved.Length == 0)
                         return null;
 
@@ -223,7 +251,8 @@ internal static partial class SelectionPromptText
             var trimmedPlain = MacroNormalizer.CleanForDisplay(trimmed);
             if (store.TryGetDialogue(trimmed, in textContext, null, out var trimmedDialogue, trace))
             {
-                trimmedDialogue = ResolveAddonText(trimmedDialogue, trimmedPlain, store: store, clientLanguage: clientLanguage);
+                trimmedDialogue = ResolveAddonText(
+                    trimmedDialogue, trimmedPlain, store: store, clientLanguage: clientLanguage, integerParameters: integerParameters);
                 if (trimmedDialogue.Length > 0)
                 {
                     trace?.Step("dialog.path", "trimmed", approximate: true);
@@ -236,7 +265,8 @@ internal static partial class SelectionPromptText
                     trimmedPlain,
                     (addonText, captures, parameterIndices, macroTemplate) =>
                     {
-                        var evaluated = EvaluateAddonTemplate(evaluator, macroTemplate, captures, parameterIndices, trace, clientLanguage);
+                        var evaluated = EvaluateAddonTemplate(
+                            evaluator, macroTemplate, captures, parameterIndices, trace, clientLanguage, integerParameters);
                         if (evaluated is not null)
                         {
                             var converted = ChineseConverter.Convert(
@@ -246,7 +276,14 @@ internal static partial class SelectionPromptText
                                 return converted;
                         }
 
-                        var resolved = ResolveAddonText(addonText, trimmedPlain, captures, store, parameterIndices, clientLanguage: clientLanguage);
+                        var resolved = ResolveAddonText(
+                            addonText,
+                            trimmedPlain,
+                            captures,
+                            store,
+                            parameterIndices,
+                            clientLanguage: clientLanguage,
+                            integerParameters: integerParameters);
                         if (resolved.Length == 0)
                             return null;
 
@@ -350,8 +387,9 @@ internal static partial class SelectionPromptText
         IReadOnlyList<string>? values,
         IReadOnlyList<int>? indices,
         FailureTrace? trace = null,
-        ClientLanguage clientLanguage = ClientLanguage.English)
-        => AddonTemplateEvaluator.Evaluate(evaluator, macroTemplate, values, indices, trace, clientLanguage);
+        ClientLanguage clientLanguage = ClientLanguage.English,
+        IReadOnlyList<int>? integerParameters = null)
+        => AddonTemplateEvaluator.Evaluate(evaluator, macroTemplate, values, indices, trace, clientLanguage, integerParameters);
 
     /// <summary>
     /// Fills the parameters in an Addon-sheet prompt from the live client text.
@@ -364,7 +402,8 @@ internal static partial class SelectionPromptText
         TranslationStore? store = null,
         IReadOnlyList<int>? parameterIndices = null,
         DateTime? now = null,
-        ClientLanguage clientLanguage = ClientLanguage.English)
+        ClientLanguage clientLanguage = ClientLanguage.English,
+        IReadOnlyList<int>? integerParameters = null)
     {
         if (!chinese.Contains('<') && !chinese.Contains("Parameter(", StringComparison.Ordinal))
             return MacroNormalizer.CleanForDisplay(PrivateUseCharacterRegex().Replace(chinese, string.Empty));
@@ -406,9 +445,9 @@ internal static partial class SelectionPromptText
             preCondIntMap = BuildRemainingNumberMap(
                 resolved, captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, consumedBySheet, clientLanguage);
             var knownInts = CollectKnownIntegerParameters(
-                captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, remainingBeforeCond, consumedBySheet, clientLanguage);
+                captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, remainingBeforeCond, consumedBySheet, clientLanguage, integerParameters);
             var availableIntParams = CollectAvailableIntParamIndices(
-                captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, remainingBeforeCond, consumedBySheet, clientLanguage);
+                captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, remainingBeforeCond, consumedBySheet, clientLanguage, integerParameters);
             var availableStrParams = CollectAvailableStringParamIndices(captures, parameterIndices, questName);
 
             resolved = ConditionalText.Resolve(
@@ -441,7 +480,7 @@ internal static partial class SelectionPromptText
             if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var index))
                 return match.Value;
 
-            if (TryGetFormattedNumber(index, captures, parameterIndices, numbers, numbersAndWords, remainingIntMap, out var formatted))
+            if (TryGetFormattedNumber(index, captures, parameterIndices, numbers, numbersAndWords, remainingIntMap, integerParameters, out var formatted))
                 return formatted;
 
             missingValue = true;
@@ -491,6 +530,15 @@ internal static partial class SelectionPromptText
         {
             for (var i = 0; i < numbersAndWords.Count; i++)
                 resolved = resolved.Replace($"IntegerParameter({i + 1})", numbersAndWords[i], StringComparison.Ordinal);
+        }
+
+        if (integerParameters is not null && resolved.Contains("IntegerParameter(", StringComparison.Ordinal))
+        {
+            for (var i = 0; i < integerParameters.Count; i++)
+                resolved = resolved.Replace(
+                    $"IntegerParameter({i + 1})",
+                    integerParameters[i].ToString(CultureInfo.InvariantCulture),
+                    StringComparison.Ordinal);
         }
 
         if (resolved.Contains("IntegerParameter(", StringComparison.Ordinal)
@@ -585,6 +633,7 @@ internal static partial class SelectionPromptText
         List<string> numbers,
         List<string> numbersAndWords,
         Dictionary<int, string>? remainingIntMap,
+        IReadOnlyList<int>? integerParameters,
         out string value)
     {
         value = string.Empty;
@@ -623,6 +672,12 @@ internal static partial class SelectionPromptText
         if (numbers.Count == 0 && index <= numbersAndWords.Count)
         {
             value = numbersAndWords[index - 1];
+            return true;
+        }
+
+        if (integerParameters is not null && index <= integerParameters.Count)
+        {
+            value = integerParameters[index - 1].ToString(CultureInfo.InvariantCulture);
             return true;
         }
 
@@ -733,7 +788,8 @@ internal static partial class SelectionPromptText
         List<string> numbersAndWords,
         List<int> remainingIndices,
         HashSet<int> consumedBySheet,
-        ClientLanguage clientLanguage)
+        ClientLanguage clientLanguage,
+        IReadOnlyList<int>? integerParameters)
     {
         var values = new Dictionary<int, int>();
 
@@ -799,6 +855,12 @@ internal static partial class SelectionPromptText
             }
         }
 
+        if (integerParameters is not null)
+        {
+            for (var i = 0; i < integerParameters.Count; i++)
+                values.TryAdd(i + 1, integerParameters[i]);
+        }
+
         return values;
     }
 
@@ -811,7 +873,8 @@ internal static partial class SelectionPromptText
         List<string> numbersAndWords,
         List<int> remainingIndices,
         HashSet<int> consumedBySheet,
-        ClientLanguage clientLanguage)
+        ClientLanguage clientLanguage,
+        IReadOnlyList<int>? integerParameters)
     {
         var available = new HashSet<int>();
         if (parameterIndices is not null && captures is not null)
@@ -844,6 +907,12 @@ internal static partial class SelectionPromptText
         {
             var fallbackCount = numbers.Count > 0 ? numbers.Count : numbersAndWords.Count;
             for (var i = 1; i <= fallbackCount; i++)
+                available.Add(i);
+        }
+
+        if (integerParameters is not null)
+        {
+            for (var i = 1; i <= integerParameters.Count; i++)
                 available.Add(i);
         }
 

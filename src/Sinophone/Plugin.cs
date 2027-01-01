@@ -48,6 +48,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ConfigWindow _configWindow;
     private readonly QuickToggleOverlay _quickToggleOverlay;
     private readonly EventYieldReader _eventYieldReader;
+    private readonly InstanceContentTextClipTracker _instanceContentTextClipTracker;
     private readonly TalkHandler _talkHandler;
     private readonly SelectionDialogHandler _selectionDialogHandler;
     private readonly ChatBubbleHandler _chatBubbleHandler;
@@ -380,6 +381,7 @@ public sealed class Plugin : IDalamudPlugin
             _log.Info("Dev log file: {Path}", _devLogPath);
 
         _eventYieldReader = new EventYieldReader(GameInteropProvider, _configuration, Log);
+        _instanceContentTextClipTracker = new InstanceContentTextClipTracker(GameInteropProvider, _configuration, Log);
         _talkHandler = new TalkHandler(
             AddonLifecycle,
             Log,
@@ -393,7 +395,8 @@ public sealed class Plugin : IDalamudPlugin
             _nativeTextWriter,
             _chatLogRestorer,
             _failures,
-            _eventYieldReader);
+            _eventYieldReader,
+            _instanceContentTextClipTracker);
         _selectionDialogHandler = new SelectionDialogHandler(
             AddonLifecycle,
             GameGui,
@@ -421,7 +424,8 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             () => Volatile.Read(ref _store),
             _chatLogRestorer,
-            _failures);
+            _failures,
+            _instanceContentTextClipTracker);
         _itemNameHandler = new ItemNameHandler(
             GameGui,
             DataManager,
@@ -1974,6 +1978,7 @@ public sealed class Plugin : IDalamudPlugin
         _selectionDialogHandler.Dispose();
         _talkHandler.Dispose();
         _eventYieldReader.Dispose();
+        _instanceContentTextClipTracker.Dispose();
         _namePlateNameWriter.Dispose();
         _itemNameHandler.Dispose();
         _actionStatusHandler.Dispose();

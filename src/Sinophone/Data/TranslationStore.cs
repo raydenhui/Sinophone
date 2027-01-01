@@ -921,6 +921,14 @@ public sealed partial class TranslationStore
             }
         }
 
+        if (slots.Length == 1
+            && !string.IsNullOrEmpty(slots[0])
+            && TryMatchRowTemplate(row, englishText, out _, out _))
+        {
+            selected = 0;
+            return true;
+        }
+
         return false;
     }
 
@@ -1199,7 +1207,41 @@ public sealed partial class TranslationStore
             }
         }
 
+        if (row.Slot <= 0 && TryMatchRowTemplate(row, liveText, out _, out _))
+            return RowTextMatch.Matched;
+
         return RowTextMatch.Mismatch;
+    }
+
+    /// <summary>
+    /// Matches <paramref name="liveText"/> against a parameterized row's SeString template when
+    /// the descriptor supports templates and the template keeps enough literal text to identify
+    /// the row.
+    /// </summary>
+    internal bool TryMatchRowTemplate(
+        DialogueRowId row,
+        string? liveText,
+        out string[] captures,
+        out int[] parameterIndices)
+    {
+        captures = [];
+        parameterIndices = [];
+
+        if (string.IsNullOrWhiteSpace(liveText)
+            || !_descriptorByKey.TryGetValue((row.Sheet, row.Field), out var descriptor)
+            || descriptor is not IParameterizedTemplateDescriptor templateDescriptor
+            || !templateDescriptor.TryBuildTemplate(row.RowId, out var template)
+            || !ScriptTextTemplate.CanIdentify(template.Template))
+        {
+            return false;
+        }
+
+        var key = MacroNormalizer.NormalizeKey(liveText);
+        if (key.Length == 0 || !ScriptTextTemplate.TryMatch(template.Template, key, out captures))
+            return false;
+
+        parameterIndices = template.ParameterIndices;
+        return true;
     }
 
     /// <summary>

@@ -387,6 +387,16 @@ public sealed unsafe class SelectionDialogHandlerTests : IDisposable
             state));
     }
 
+    [Fact]
+    public void TryResolveNodeAddonRow_MatchesOnlyPositiveTextIdWithAddonSheetType()
+    {
+        Assert.True(SelectionDialogHandler.TryResolveNodeAddonRow(1234, SelectionDialogHandler.AddonTextSheetType, out var row));
+        Assert.Equal(new Sinophone.Data.DialogueRowId("Addon", 1234, "Text"), row);
+
+        Assert.False(SelectionDialogHandler.TryResolveNodeAddonRow(0, SelectionDialogHandler.AddonTextSheetType, out _));
+        Assert.False(SelectionDialogHandler.TryResolveNodeAddonRow(1234, 1, out _));
+    }
+
     private AtkTextNode* AllocTextNode(
         string initialText,
         ushort width,

@@ -319,6 +319,7 @@ sequenceDiagram
 5. Reads the scene number from `PlayCutSceneTask.CutscenePath` in `EventSceneModule.TaskManager.Tasks`. A path with no number leaves the scene at 0, because the cutscene row id is not a `VOICEMAN` scene number. Also reads `UIState.IsChocoboTaxiStandUnlocked(standId)` for a stand handler, but only when the line has a stand greeting variant. An ordinary line never reads that game state.
 6. Adds the tracked quest script ids from `UIState.QuestTodoList.Todo.TrackedQuests` as `ScriptKeyHints`. The active handler filter can miss the quest that produced a menu prompt, but the tracked quest still names the family.
 7. When no active Lua handler has the line, scans every handler in `EventHandlerMap` for a `LuaTexts` value that matches and adds those keys as hints. This keeps quest variants separate even when the handler is not in the active set.
+8. For `TalkSubtitle` when no event row or `VoiceMan` sheet row matched, checks `InstanceContentTextClipTracker` (when `IsSubtitle` is true) and then `EventFramework.GetContentDirector()->InstanceContentTexts` for a unique normalized match. Both verify against `TranslationStore.VerifyRowText` and fail open to text lookup.
 
 #### Text handling & fallbacks
 - **Extraction**: Reads `AtkValue[0]` (dialogue) and `AtkValue[1]` (speaker) via `MemoryHelper.ReadSeStringAsString`, plus integer parameters from `AtkValue[2..]` (`Int`/`UInt`) to fill `IntegerParameter(n)` in stored text.
@@ -354,6 +355,7 @@ Covers `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIconString
   2. `addon->UldManager.NodeList`.
   3. Typed addon fields (`SelectYesno`: `PromptText`, `AtkTextNode298`, `YesButton`, `NoButton`, `AtkComponentButton238/260/268/270`, `ConfirmCheckBox`, `AtkComponentHoldButton278/280/288`; `DifficultySelectYesNo`: `PromptText`, `ProceedButton`, `LeaveButton`; `SelectOk`: `PromptText`, `OkButton`; `SelectString`/`SelectIconString`: `PopupMenu.PopupMenu.List` item renderers; `CutSceneSelectString`: `TextLabel` and `OptionList`).
 - For `SelectString` and `SelectIconString`, reads `EventHandlerSelector.Instance()` when `AddonId == addon->Id` and pairs each option's `EventHandler` against `PopupMenu.EntryNames` via `SelectionLayoutPolicy.BuildSelectorRowMap` + `TranslationStore.VerifyRowText` (covering both `CustomTalk.MainOption` and `CustomTalk.SubOption`, handling shifted/filtered menus, and leaving unmatched entries such as `Cancel` unmapped) to attach a verified per-option `DialogueRowId` (`CustomTalk`, `Warp`, `TopicSelect`, `SpecialShop`, `GilShop`, `CollectablesShop`, `FccShop`, `DisposalShop`, `ChocoboTaxiStand`, `Quest`) and `LuaKey` hint.
+- When `context.Row` is still empty and an `AtkTextNode` carries `TextId > 0 && SheetType == 0` (`Addon`), attaches `DialogueRowId("Addon", TextId, "Text")` only when `TranslationStore.VerifyRowText` returns `RowTextMatch.Matched` (including parameterized `AddonParameterTemplate` matching). On parameterized raw `Addon` rows, `SelectionPromptText` extracts captures via `TranslationStore.TryMatchRowTemplate`, and `AddonTemplateEvaluator` / `ResolveAddonText` accept optional `integerParameters` as a fallback only for uncaptured numeric slots.
 - `TalkEventReader` reads `LuaTexts` from all seven verified `LuaEventHandler` subclasses (`Quest`, `CustomTalk`, `GuildLeveAssignment`, `Aetheryte`, `Warp`, `CraftLeveClient`, `ExitRange`), and reads the live cutscene sheet row through `DataManager` for `CutSceneSelectString`.
 - A sheet row that branches on the player's gender ("Ah, Master Player" against "Ah, Mistress Player") is indexed a second time with the gendered nouns collapsed, so the wording the live sheet did not keep still finds the row. The same collapsed index covers script lines.
 - A shared key whose remaining candidates say the same thing once punctuation and space are gone is answered with the first one, because the localisation of one line can differ only in a closing mark (`一定要凱旋。` / `一定要凱旋`). A shared key whose lines differ in words still stays English.
@@ -477,8 +479,8 @@ flowchart TD
     Game["UIModule.ShowBattleTalk / ShowBattleTalkImage / ShowBattleTalkSound"] --> Hook["BattleTalkHandler detour"]
     Hook --> Enabled{"Enabled && BattleTalk mode?"}
     Enabled -- Off or PageAllSheets --> Orig["Call the original with the game's pointers"]
-    Enabled -- InGameText --> Read["Read NpcYell.Instance().YellInfo for a row with ShowBattleTalk"]
-    Read --> Resolve["Resolve (store, config, text, name, context, MessageParams)"]
+    Enabled -- InGameText --> Read["Read NpcYell.Instance().YellInfo, then InstanceContentTextClip, then ContentDirector.InstanceContentTexts"]
+    Read --> Resolve["Resolve (store, config, text, name, context, MessageParams, bNpcNameRowId)"]
     Resolve --> Hit{"Translated?"}
     Hit -- No --> Orig
     Hit -- Yes --> Swap["Allocate UTF-8 Chinese name and text; keep the last 8 buffers"]
@@ -492,11 +494,14 @@ flowchart TD
   199, 201, from `UIModuleInterface`). Each hook body is wrapped in try/catch and calls the original on
   failure, because throwing inside the game's own call is not allowed.
 - **Lookup**: `Resolve` checks `Enabled` and `BattleTalk mode InGameText`, looks the line up by `NpcYell` row id
-  first and by text second, substitutes `MessageParams` through `ResolveIntegerParameters`, and formats
-  the name through `TalkHandler.FormatSpeakerName` when `ShowSpeakerName` is on. `RawExdTranslationLoader`
-  keeps non-TODO `_QIB_` rows in `quest/` (skipping only `_SEQ_`, `_TODO_`, `_DUMMYTODO_`, `_SAYTODO_`,
-  and `_QIB_TODO`), so quest instance battle-talk lines are available to both `InGameText` and `NativePage`
-  fallback lookups.
+  first, then `InstanceContentTextData` row id from `InstanceContentTextClipTracker` (Tier B) or a unique
+  normalized match in `EventFramework.GetContentDirector()->InstanceContentTexts` (Tier A), and by text last.
+  All `InstanceContentTextData` row ids are verified with `TranslationStore.VerifyRowText` and fail open on
+  mismatch. It substitutes `MessageParams` through `ResolveIntegerParameters`, and formats the name using
+  `TryGetNameById("BNpcName", bNpcNameRowId)` when a clip supplied one (otherwise `ResolveSpeakerName`) through
+  `TalkHandler.FormatSpeakerName` when `ShowSpeakerName` is on. `RawExdTranslationLoader` keeps non-TODO
+  `_QIB_` rows in `quest/` (skipping only `_SEQ_`, `_TODO_`, `_DUMMYTODO_`, `_SAYTODO_`, and `_QIB_TODO`),
+  so quest instance battle-talk lines are available to both `InGameText` and `NativePage` fallback lookups.
 - **Native-page mode (`ResolveNativePage`)**: when `BattleTalk` uses `NativePage` mode and
   `PageAllSheets` is off, `BattleTalkHandler` stays active (`IsNativePageMode`). If the body text
   still triggers `NativePageFallbackText.NeedsFallback` (for example from a disabled co-owner sheet or

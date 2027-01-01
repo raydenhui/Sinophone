@@ -638,6 +638,170 @@ public class SelectionPromptTextTests
         }
     }
 
+    [Fact]
+    public void ParameterizedAddonRow_VerifiesTemplateExtractsCapturesAndRejectsWeakTemplates()
+    {
+        var artifact = new TranslationArtifact
+        {
+            Language = "CN",
+            GameVersion = "7.4",
+            Sheets = new()
+            {
+                ["Addon"] = new()
+                {
+                    ["200"] = new() { ["Text"] = ["使用<Sheet(Item,IntegerParameter(1),0)/>并支付<Format(IntegerParameter(2),FF022C)/>金币吗？"] },
+                    ["201"] = new() { ["Text"] = ["无意义"] },
+                },
+                ["Item"] = new()
+                {
+                    ["5"] = new() { ["Name"] = ["以太之药"] },
+                },
+            },
+        };
+
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Simplified, artifact, null),
+            [
+                new ParameterizedAddonDescriptor(
+                    200,
+                    "Use 0 and pay 0 gil?",
+                    "Use " + ScriptTextTemplate.Wildcard + " and pay " + ScriptTextTemplate.Wildcard + " gil?",
+                    [1, 2]),
+                new FakeSheetDescriptor("Item", "Name", true, new Dictionary<uint, string[]>
+                {
+                    [5] = ["Ether"],
+                }),
+            ],
+            ChineseVariant.Simplified,
+            new FakePluginLog());
+        Assert.NotNull(store);
+
+        var row200 = new DialogueRowId("Addon", 200, "Text");
+        Assert.Equal(RowTextMatch.Matched, store!.VerifyRowText(row200, "Use Ether and pay 2,500 gil?"));
+        Assert.Equal(RowTextMatch.Mismatch, store.VerifyRowText(row200, "Completely different prompt."));
+
+        Assert.True(store.TryMatchRowTemplate(row200, "Use Ether and pay 2,500 gil?", out var captures, out var indices));
+        Assert.Equal(["Ether", "2,500"], captures);
+        Assert.Equal([1, 2], indices);
+
+        Assert.True(SelectionPromptText.TryTranslate(
+            store,
+            "Use Ether and pay 2,500 gil?",
+            new DialogueContext(row200),
+            evaluator: null,
+            out var translatedTc,
+            conversion: ChineseConversion.SimplifiedToTraditional));
+        Assert.Equal("使用以太之藥並支付2,500金幣嗎？", translatedTc);
+
+        // Pure-wildcard template fails CanIdentify so it cannot match arbitrary text.
+        var weakStore = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Simplified, artifact, null),
+            [
+                new ParameterizedAddonDescriptor(201, "x", ScriptTextTemplate.Wildcard.ToString(), [1]),
+            ],
+            ChineseVariant.Simplified,
+            new FakePluginLog());
+        Assert.NotNull(weakStore);
+        Assert.Equal(RowTextMatch.Mismatch, weakStore!.VerifyRowText(new DialogueRowId("Addon", 201, "Text"), "Anything at all"));
+    }
+
+    [Fact]
+    public void IntegerParameters_FillMissingNumericSlotsWithoutOverridingTextValues()
+    {
+        var artifact = new TranslationArtifact
+        {
+            Language = "TC",
+            GameVersion = "7.4",
+            Sheets = new()
+            {
+                ["Addon"] = new()
+                {
+                    ["300"] = new() { ["Text"] = ["消費<Format(IntegerParameter(1),FF022C)/>點？"] },
+                },
+            },
+        };
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, artifact, null),
+            [
+                new FakeSheetDescriptor("Addon", "Text", false, new Dictionary<uint, string[]>
+                {
+                    [300] = ["Spend points?"],
+                }),
+            ],
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+        Assert.NotNull(store);
+
+        // Fallback fills IntegerParameter(1) when live text contains no number.
+        Assert.True(SelectionPromptText.TryTranslate(
+            store!,
+            "Spend points?",
+            new DialogueContext(new DialogueRowId("Addon", 300, "Text", 0)),
+            evaluator: null,
+            out var fromFallback,
+            integerParameters: [42]));
+        Assert.Equal("消費42點？", fromFallback);
+
+        // Text-extracted number wins over integerParameters fallback.
+        var fromText = SelectionPromptText.ResolveAddonText(
+            "消費<Format(IntegerParameter(1),FF022C)/>點？",
+            "Spend 99 points?",
+            integerParameters: [42]);
+        Assert.Equal("消費99點？", fromText);
+
+        // AddonTemplateEvaluator falls back to integerParameters only for uncaptured numeric locals.
+        var recording = new RecordingSeStringEvaluator();
+        Assert.NotNull(AddonTemplateEvaluator.Evaluate(
+            recording,
+            "消費<num(lnum1)>點？",
+            values: null,
+            indices: null,
+            integerParameters: [77]));
+        Assert.Equal([77u], recording.LastUInts);
+
+        Assert.NotNull(AddonTemplateEvaluator.Evaluate(
+            recording,
+            "消費<num(lnum1)>點？",
+            values: ["15"],
+            indices: [1],
+            integerParameters: [77]));
+        Assert.Equal([15u], recording.LastUInts);
+    }
+
+    private sealed class RecordingSeStringEvaluator : ISeStringEvaluator
+    {
+        public uint[] LastUInts { get; private set; } = [];
+
+        public ReadOnlySeString Evaluate(
+            ReadOnlySeString seString,
+            Span<SeStringParameter> localParameters = default,
+            ClientLanguage? language = null)
+        {
+            LastUInts = new uint[localParameters.Length];
+            for (var i = 0; i < localParameters.Length; i++)
+                LastUInts[i] = localParameters[i].UIntValue;
+
+            return new ReadOnlySeString(Encoding.UTF8.GetBytes("OK"));
+        }
+
+        public ReadOnlySeString Evaluate(ReadOnlySeStringSpan seString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateMacroString(string macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateMacroString(ReadOnlySpan<byte> macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateFromAddon(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateFromLobby(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public ReadOnlySeString EvaluateFromLogMessage(uint rowId, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public string EvaluateActStr(ActionKind actionKind, uint actionId, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+        public string EvaluateObjStr(ObjectKind objectKind, uint objectId, ClientLanguage? language = null)
+            => throw new NotImplementedException();
+    }
+
     private sealed class ConstantSeStringEvaluator(string result) : ISeStringEvaluator
     {
         public ReadOnlySeString Evaluate(

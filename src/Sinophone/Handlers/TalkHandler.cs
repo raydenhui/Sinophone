@@ -41,6 +41,7 @@ public sealed class TalkHandler : IDisposable
     private readonly ChatLogRestorer _chatLogRestorer;
     private readonly TalkEventReader _eventReader;
     private readonly EventYieldReader? _eventYieldReader;
+    private readonly InstanceContentTextClipTracker? _clipTracker;
     private readonly ITargetManager _targetManager;
     private readonly FailureRecorder? _failures;
 
@@ -95,7 +96,8 @@ public sealed class TalkHandler : IDisposable
         NativeTextWriter nativeWriter,
         ChatLogRestorer chatLogRestorer,
         FailureRecorder? failures = null,
-        EventYieldReader? eventYieldReader = null)
+        EventYieldReader? eventYieldReader = null,
+        InstanceContentTextClipTracker? clipTracker = null)
     {
         _addonLifecycle = addonLifecycle;
         _interop = interop;
@@ -109,6 +111,7 @@ public sealed class TalkHandler : IDisposable
         _chatLogRestorer = chatLogRestorer;
         _failures = failures;
         _eventYieldReader = eventYieldReader;
+        _clipTracker = clipTracker;
         _eventReader = new TalkEventReader(log, configuration, LogCategory.Dialogue, dataManager, eventYieldReader);
         _onAddonEvent = (type, args) =>
         {
@@ -1086,7 +1089,8 @@ public sealed class TalkHandler : IDisposable
         string addonName,
         string? englishText,
         FailureTrace? trace = null)
-        => WithRememberedScene(
+    {
+        var context = WithRememberedScene(
             store,
             addonName,
             englishText,
@@ -1096,6 +1100,61 @@ public sealed class TalkHandler : IDisposable
                 scanAllLuaTexts: true,
                 readChocoboTaxiStandState: store.HasChocoboTaxiStandVariant(englishText),
                 trace: trace));
+
+        if (IsSubtitle(addonName) && context.Row is null && context.ScriptRow is null)
+        {
+            context = ApplySubtitleInstanceContentIdentity(
+                store,
+                englishText,
+                context,
+                _clipTracker?.Current,
+                BattleTalkHandler.TryReadDirectorRow,
+                trace);
+        }
+
+        return context;
+    }
+
+    /// <summary>
+    /// Attaches a verified <c>InstanceContentTextData</c> row id for an instanced
+    /// <c>TalkSubtitle</c> line, checking the active subtitle clip before the content director.
+    /// </summary>
+    internal static DialogueContext ApplySubtitleInstanceContentIdentity(
+        TranslationStore store,
+        string? englishText,
+        DialogueContext context,
+        InstanceContentTextClipSnapshot? clip,
+        Func<string?, DialogueRowId?>? readDirectorRow,
+        FailureTrace? trace = null)
+    {
+        if (context.Row is not null || context.ScriptRow is not null || string.IsNullOrWhiteSpace(englishText))
+            return context;
+
+        if (clip is { HasRow: true, IsSubtitle: true })
+        {
+            var clipRow = new DialogueRowId("InstanceContentTextData", clip.Value.RowId, "Text");
+            if (store.VerifyRowText(clipRow, englishText) != RowTextMatch.Mismatch)
+            {
+                trace?.Step("subtitle.clip", "hit", $"InstanceContentTextData row {clip.Value.RowId}");
+                return context with { Row = clipRow };
+            }
+
+            trace?.Step("subtitle.clip", "mismatch", $"InstanceContentTextData row {clip.Value.RowId}");
+        }
+
+        if (readDirectorRow?.Invoke(englishText) is { } directorRow)
+        {
+            if (store.VerifyRowText(directorRow, englishText) != RowTextMatch.Mismatch)
+            {
+                trace?.Step("subtitle.director", "hit", $"InstanceContentTextData row {directorRow.RowId}");
+                return context with { Row = directorRow };
+            }
+
+            trace?.Step("subtitle.director", "mismatch", $"InstanceContentTextData row {directorRow.RowId}");
+        }
+
+        return context;
+    }
 
     /// <summary>
     /// Qualifies a line with the cutscene scene. The live task wins when it is readable. Otherwise

@@ -1,6 +1,8 @@
 using Sinophone.Display;
 using System.Diagnostics;
 using Dalamud.Hooking;
+using FFXIVClientStructs.FFXIV.Client.Game.Event;
+using FFXIVClientStructs.FFXIV.Client.Game.InstanceContent;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using InteropGenerator.Runtime;
 using Sinophone.Data;
@@ -31,6 +33,9 @@ public sealed class BattleTalkHandler : IDisposable
     /// <summary>How many replaced strings are kept alive. Only one line shows at a time.</summary>
     private const int BuffersKept = 8;
 
+    /// <summary>Upper bound on <c>ContentDirector.InstanceContentTexts</c> entries scanned per line.</summary>
+    internal const int MaxDirectorRows = 256;
+
     // Typed UIModule.VirtualTable fields replace hardcoded indices so ClientStructs updates
     // catch moved slots at build time.
 
@@ -41,6 +46,7 @@ public sealed class BattleTalkHandler : IDisposable
     private readonly Func<TranslationStore?> _getStore;
     private readonly ChatLogRestorer? _chatLogRestorer;
     private readonly FailureRecorder? _failures;
+    private readonly InstanceContentTextClipTracker? _clipTracker;
 
     private readonly NativeCStringRing _buffers = new(BuffersKept);
 
@@ -84,7 +90,8 @@ public sealed class BattleTalkHandler : IDisposable
         Configuration configuration,
         Func<TranslationStore?> getStore,
         ChatLogRestorer? chatLogRestorer = null,
-        FailureRecorder? failures = null)
+        FailureRecorder? failures = null,
+        InstanceContentTextClipTracker? clipTracker = null)
     {
         _addonLifecycle = addonLifecycle;
         _interop = interop;
@@ -93,6 +100,7 @@ public sealed class BattleTalkHandler : IDisposable
         _getStore = getStore;
         _chatLogRestorer = chatLogRestorer;
         _failures = failures;
+        _clipTracker = clipTracker;
 
         InstallHooks();
 
@@ -376,6 +384,14 @@ public sealed class BattleTalkHandler : IDisposable
         }
 
         var trace = _failures?.Begin("battle", nameof(BattleTalkHandler), rawText);
+        context = ApplyInstanceContentIdentity(
+            store,
+            rawText,
+            context,
+            _clipTracker?.Current,
+            TryReadDirectorRow,
+            out var bNpcNameRowId,
+            trace);
         if (trace is not null)
         {
             trace.Input("name", effectiveName);
@@ -386,7 +402,7 @@ public sealed class BattleTalkHandler : IDisposable
             }
         }
 
-        var content = Resolve(store!, _configuration, rawText, effectiveName, context, parameters, trace);
+        var content = Resolve(store!, _configuration, rawText, effectiveName, context, parameters, trace, bNpcNameRowId);
         if (content is null)
         {
             trace?.Finish(FailureOutcome.Miss, "no-translation");
@@ -437,6 +453,7 @@ public sealed class BattleTalkHandler : IDisposable
     {
         var needsFallback = NativePageFallbackText.NeedsFallback(rawText);
         FailureTrace? trace = null;
+        uint bNpcNameRowId = 0;
         if (needsFallback)
         {
             _log.Debug("Battle talk (page mode): line is untranslated; falling back to store lookup.");
@@ -448,6 +465,14 @@ public sealed class BattleTalkHandler : IDisposable
             else
             {
                 trace = _failures?.Begin("battle", nameof(BattleTalkHandler), rawText);
+                context = ApplyInstanceContentIdentity(
+                    store,
+                    rawText,
+                    context,
+                    _clipTracker?.Current,
+                    TryReadDirectorRow,
+                    out bNpcNameRowId,
+                    trace);
                 if (trace is not null)
                 {
                     trace.Input("path", "native-page-fallback");
@@ -470,7 +495,8 @@ public sealed class BattleTalkHandler : IDisposable
             hideSpeakerName,
             context,
             parameters,
-            trace);
+            trace,
+            bNpcNameRowId);
 
         if (needsFallback)
         {
@@ -560,6 +586,142 @@ public sealed class BattleTalkHandler : IDisposable
         => (outputType & GameNpcYell.NpcYellOutputFlags.ShowBattleTalk) != 0;
 
     /// <summary>
+    /// Finds the unique <c>InstanceContentTextData</c> row matching <paramref name="displayedText"/>
+    /// inside a director's rolling text buffer. Fails open when zero or multiple rows match.
+    /// </summary>
+    internal static bool TryResolveDirectorTextRow(
+        uint startRowId,
+        IReadOnlyList<string> texts,
+        string? displayedText,
+        out DialogueRowId row)
+    {
+        row = default;
+        var normalized = MacroNormalizer.NormalizeKey(displayedText);
+        if (normalized.Length == 0)
+            return false;
+
+        var matchedIndex = -1;
+        var count = Math.Min(texts.Count, MaxDirectorRows);
+        for (var i = 0; i < count; i++)
+        {
+            if (!string.Equals(MacroNormalizer.NormalizeKey(texts[i]), normalized, StringComparison.Ordinal))
+                continue;
+
+            if (matchedIndex >= 0)
+                return false;
+
+            matchedIndex = i;
+        }
+
+        if (matchedIndex < 0)
+            return false;
+
+        row = new DialogueRowId("InstanceContentTextData", startRowId + (uint)matchedIndex, "Text");
+        return true;
+    }
+
+    /// <summary>
+    /// Reads the active content director's <c>InstanceContentTexts</c> buffer and returns the
+    /// unique matching <c>InstanceContentTextData</c> row id, or null when unavailable or ambiguous.
+    /// </summary>
+    internal static unsafe DialogueRowId? TryReadDirectorRow(string? displayedText)
+    {
+        try
+        {
+            var normalized = MacroNormalizer.NormalizeKey(displayedText);
+            if (normalized.Length == 0)
+                return null;
+
+            var framework = EventFramework.Instance();
+            if (framework is null)
+                return null;
+
+            var director = framework->GetContentDirector();
+            if (director is null)
+                director = (ContentDirector*)framework->GetInstanceContentDirector();
+            if (director is null)
+                return null;
+
+            var startRowId = director->InstanceContentTextStartRowId;
+            var rowCount = director->InstanceContentTextRowCount;
+            var texts = director->InstanceContentTexts;
+            if (texts is null || rowCount == 0)
+                return null;
+
+            var count = (int)Math.Min(rowCount, (uint)MaxDirectorRows);
+            var matchedIndex = -1;
+            for (var i = 0; i < count; i++)
+            {
+                var span = (texts + i)->AsSpan();
+                if (span.IsEmpty)
+                    continue;
+
+                var decoded = SeStringNodeText.DecodeSeStringPlainText(span);
+                if (!string.Equals(MacroNormalizer.NormalizeKey(decoded), normalized, StringComparison.Ordinal))
+                    continue;
+
+                if (matchedIndex >= 0)
+                    return null;
+
+                matchedIndex = i;
+            }
+
+            return matchedIndex >= 0
+                ? new DialogueRowId("InstanceContentTextData", startRowId + (uint)matchedIndex, "Text")
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Attaches a verified <c>InstanceContentTextData</c> row id (and optional <c>BNpcName</c>
+    /// speaker row id) when no <c>NpcYell</c> row already matched. Checks the active clip first
+    /// (Tier B), then the content director buffer (Tier A), failing open on mismatches.
+    /// </summary>
+    internal static DialogueContext ApplyInstanceContentIdentity(
+        TranslationStore? store,
+        string? rawText,
+        DialogueContext context,
+        InstanceContentTextClipSnapshot? clip,
+        Func<string?, DialogueRowId?>? readDirectorRow,
+        out uint bNpcNameRowId,
+        FailureTrace? trace = null)
+    {
+        bNpcNameRowId = 0;
+        if (context.Row is not null || store is null || string.IsNullOrWhiteSpace(rawText))
+            return context;
+
+        if (clip is { HasRow: true, IsSubtitle: false })
+        {
+            var clipRow = new DialogueRowId("InstanceContentTextData", clip.Value.RowId, "Text");
+            if (store.VerifyRowText(clipRow, rawText) != RowTextMatch.Mismatch)
+            {
+                bNpcNameRowId = clip.Value.BNpcNameRowId;
+                trace?.Step("battle.clip", "hit", $"InstanceContentTextData row {clip.Value.RowId}");
+                return context with { Row = clipRow };
+            }
+
+            trace?.Step("battle.clip", "mismatch", $"InstanceContentTextData row {clip.Value.RowId}");
+        }
+
+        if (readDirectorRow?.Invoke(rawText) is { } directorRow)
+        {
+            if (store.VerifyRowText(directorRow, rawText) != RowTextMatch.Mismatch)
+            {
+                trace?.Step("battle.director", "hit", $"InstanceContentTextData row {directorRow.RowId}");
+                return context with { Row = directorRow };
+            }
+
+            trace?.Step("battle.director", "mismatch", $"InstanceContentTextData row {directorRow.RowId}");
+        }
+
+        return context;
+    }
+
+    /// <summary>
     /// Result of inspecting one battle talk line in <see cref="DisplayMode.NativePage"/> mode.
     /// Either half is null when the game's own pointer should stay untouched.
     /// </summary>
@@ -585,7 +747,8 @@ public sealed class BattleTalkHandler : IDisposable
         bool hideSpeakerName = false,
         DialogueContext context = default,
         IReadOnlyList<int>? integerParameters = null,
-        FailureTrace? trace = null)
+        FailureTrace? trace = null,
+        uint bNpcNameRowId = 0)
     {
         if (!IsNativePageMode(configuration) || string.IsNullOrWhiteSpace(rawText))
             return default;
@@ -594,14 +757,14 @@ public sealed class BattleTalkHandler : IDisposable
         if (!NativePageFallbackText.NeedsFallback(rawText))
         {
             var speakerName = ResolveNativePageSpeakerName(
-                store, configuration, gameName, hideSpeakerName, trace);
+                store, configuration, gameName, hideSpeakerName, trace, bNpcNameRowId);
             return new NativePageResolution(Text: null, SpeakerName: speakerName, IsFallback: false);
         }
 
         if (store is not null)
         {
             var content = ResolveDialogue(
-                store, configuration, rawText, effectiveName, context, integerParameters, trace);
+                store, configuration, rawText, effectiveName, context, integerParameters, trace, bNpcNameRowId);
             if (content is { ChineseText.Length: > 0 } styled)
             {
                 string? speakerName = null;
@@ -615,7 +778,7 @@ public sealed class BattleTalkHandler : IDisposable
         }
 
         var fallbackSpeaker = ResolveNativePageSpeakerName(
-            store, configuration, gameName, hideSpeakerName, trace);
+            store, configuration, gameName, hideSpeakerName, trace, bNpcNameRowId);
         return new NativePageResolution(Text: null, SpeakerName: fallbackSpeaker, IsFallback: true);
     }
 
@@ -628,7 +791,8 @@ public sealed class BattleTalkHandler : IDisposable
         Configuration configuration,
         string? rawName,
         bool hideSpeakerName = false,
-        FailureTrace? trace = null)
+        FailureTrace? trace = null,
+        uint bNpcNameRowId = 0)
     {
         if (string.IsNullOrWhiteSpace(rawName))
             return null;
@@ -640,7 +804,7 @@ public sealed class BattleTalkHandler : IDisposable
         if (store is null)
             return null;
 
-        var desiredName = TalkHandler.ResolveSpeakerName(store, configuration, trimmed, trace);
+        var desiredName = ResolveBattleSpeakerName(store, configuration, trimmed, bNpcNameRowId, trace);
         return string.Equals(desiredName, trimmed, StringComparison.Ordinal)
             ? null
             : desiredName;
@@ -657,7 +821,8 @@ public sealed class BattleTalkHandler : IDisposable
         string? englishName,
         DialogueContext context = default,
         IReadOnlyList<int>? integerParameters = null,
-        FailureTrace? trace = null)
+        FailureTrace? trace = null,
+        uint bNpcNameRowId = 0)
     {
         if (!configuration.Enabled
             || NativeUiPolicy.ModeFor(configuration, TranslationSurface.BattleTalk) != DisplayMode.InGameText)
@@ -665,7 +830,7 @@ public sealed class BattleTalkHandler : IDisposable
             return null;
         }
 
-        return ResolveDialogue(store, configuration, englishText, englishName, context, integerParameters, trace);
+        return ResolveDialogue(store, configuration, englishText, englishName, context, integerParameters, trace, bNpcNameRowId);
     }
 
     private static TalkHandler.OverlayContent? ResolveDialogue(
@@ -675,7 +840,8 @@ public sealed class BattleTalkHandler : IDisposable
         string? englishName,
         DialogueContext context,
         IReadOnlyList<int>? integerParameters,
-        FailureTrace? trace)
+        FailureTrace? trace,
+        uint bNpcNameRowId)
     {
         if (string.IsNullOrWhiteSpace(englishText))
             return null;
@@ -717,12 +883,34 @@ public sealed class BattleTalkHandler : IDisposable
             ? string.Empty
             : hasLineAlias
                 ? TalkHandler.FormatSpeakerName(aliasChinese, aliasEnglish, configuration.TalkSettings.ShowEnglish)
-                : TalkHandler.ResolveSpeakerName(store, configuration, rawSpeakerName, trace);
+                : ResolveBattleSpeakerName(store, configuration, rawSpeakerName, bNpcNameRowId, trace);
 
         var styledText = MacroNormalizer.ResolveIntegerParameters(chineseText, integerParameters);
         return string.IsNullOrWhiteSpace(styledText)
             ? null
             : new TalkHandler.OverlayContent(styledText, speakerName);
+    }
+
+    private static string ResolveBattleSpeakerName(
+        TranslationStore store,
+        Configuration configuration,
+        string? rawSpeakerName,
+        uint bNpcNameRowId,
+        FailureTrace? trace)
+    {
+        if (!configuration.ShowSpeakerName || string.IsNullOrWhiteSpace(rawSpeakerName))
+            return string.Empty;
+
+        var trimmed = rawSpeakerName.Trim();
+        if (bNpcNameRowId > 0
+            && !trimmed.All(static ch => ch is '?' or '？')
+            && !TalkHandler.TrySplitBilingualName(trimmed, out _, out _)
+            && store.TryGetNameById("BNpcName", bNpcNameRowId, out var chineseById, trace))
+        {
+            return TalkHandler.FormatSpeakerName(chineseById, trimmed, configuration.TalkSettings.ShowEnglish);
+        }
+
+        return TalkHandler.ResolveSpeakerName(store, configuration, trimmed, trace);
     }
 
     private bool IsEnabled()
