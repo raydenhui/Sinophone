@@ -122,4 +122,58 @@ public class CjkLineWrapperTests
         Assert.All(lines[..^1], line => Assert.DoesNotContain(line[^1].ToString(), "（「『【〈《“‘"));
         Assert.All(lines[1..], line => Assert.DoesNotContain(line[0].ToString(), "。，、；：？！）」』】〉》”’…—"));
     }
+
+    [Fact]
+    public void Wrap_PreservesSurrogatePairsAcrossWidthsAndKinsoku()
+    {
+        const string text = "\U00020000\U00020001\U00020002。\U00020003\U00020004";
+        foreach (var width in new[] { 1, 2, 3, 4, 5, 6 })
+        {
+            var wrapped = CjkLineWrapper.Wrap(text, width, static s => s.Length);
+            Assert.Equal(text, wrapped.Replace("\n", string.Empty));
+            foreach (var line in wrapped.Split('\n'))
+            {
+                Assert.False(char.IsLowSurrogate(line[0]), $"split surrogate start in '{line}'");
+                Assert.False(char.IsHighSurrogate(line[^1]), $"split surrogate end in '{line}'");
+            }
+        }
+    }
+
+    [Fact]
+    public void Wrap_BalancesLastLinesWithLogarithmicMeasurements()
+    {
+        var calls = 0;
+        var text = new string('一', 60);
+        var wrapped = CjkLineWrapper.Wrap(text, 55, s =>
+        {
+            calls++;
+            return s.Length;
+        });
+
+        var lines = wrapped.Split('\n');
+        Assert.Equal(2, lines.Length);
+        Assert.Equal(30, lines[0].Length);
+        Assert.Equal(30, lines[1].Length);
+        Assert.True(calls <= 16, $"expected <= 16 measure calls, got {calls}");
+    }
+
+    [Theory]
+    [InlineData("一二三四五—六七")]
+    [InlineData("一二三四五～六七")]
+    [InlineData("一二三四五・六七")]
+    [InlineData("一二三四五)六七")]
+    [InlineData("一二三四五]六七")]
+    [InlineData("一二三四五}六七")]
+    [InlineData("一二三四五,六七")]
+    [InlineData("一二三四五.六七")]
+    [InlineData("一二三四五!六七")]
+    [InlineData("一二三四五?六七")]
+    public void Wrap_KeepsExtendedNoLineStartMarksOffLineStarts(string text)
+    {
+        var wrapped = CjkLineWrapper.Wrap(text, 5, Characters);
+        var lines = wrapped.Split('\n');
+
+        Assert.Equal(text, string.Concat(lines));
+        Assert.All(lines[1..], line => Assert.DoesNotContain(line[0], "—～・.,!?;:)]}"));
+    }
 }

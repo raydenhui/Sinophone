@@ -1035,6 +1035,7 @@ public sealed class Plugin : IDalamudPlugin
             TranslationStore.CacheFileName);
         var cacheKey = BuildStoreCacheKey();
         var dialogueLog = new PluginLog(log, configuration, LogCategory.Dialogue);
+        var dataLog = new PluginLog(log, configuration, LogCategory.Data);
 
         var generation = Interlocked.Increment(ref _storeLoadGeneration);
         CancelAndDisposeCts(ref _storeLoadCts);
@@ -1086,7 +1087,7 @@ public sealed class Plugin : IDalamudPlugin
                 dataManager,
                 primaryVersion,
                 fallbackVersion,
-                log);
+                dataLog);
             token.ThrowIfCancellationRequested();
             return new StoreLoadResult(null, parsed);
         }, token);

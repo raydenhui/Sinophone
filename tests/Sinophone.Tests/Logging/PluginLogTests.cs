@@ -78,4 +78,44 @@ public class PluginLogTests
         Assert.Contains(sink.Entries, e => e.Level == LogEventLevel.Debug && e.Message == "detail");
         Assert.Contains(sink.Entries, e => e.Level == LogEventLevel.Information && e.Message == "summary");
     }
+
+    [Fact]
+    public void GenericOverloads_DropWhenDisabled_AndWriteWhenEnabled()
+    {
+        var disabled = new Configuration { LogData = false };
+        var disabledSink = new FakePluginLog();
+        var disabledLog = new PluginLog(disabledSink, disabled, LogCategory.Data);
+
+        disabledLog.Debug("zero");
+        disabledLog.Debug("one {A}", 1);
+        disabledLog.Debug("two {A} {B}", 1, "x");
+        disabledLog.Debug("three {A} {B} {C}", 1, "x", true);
+        disabledLog.Debug(new InvalidOperationException("boom"), "err0");
+        disabledLog.Debug(new InvalidOperationException("boom"), "err1 {A}", 42);
+        disabledLog.Info("izero");
+        disabledLog.Info("ione {A}", 2);
+        disabledLog.Info("itwo {A} {B}", 2, "y");
+        disabledLog.Info("ithree {A} {B} {C}", 2, "y", false);
+        Assert.Empty(disabledSink.Entries);
+
+        var enabledSink = new FakePluginLog();
+        var enabledLog = new PluginLog(enabledSink, new Configuration(), LogCategory.Data);
+        enabledLog.Debug("zero");
+        enabledLog.Debug("{A}", 1);
+        enabledLog.Debug("{A}{B}", 1, "x");
+        enabledLog.Debug("{A}{B}{C}", 1, "x", true);
+        enabledLog.Debug(new InvalidOperationException("boom"), "err0");
+        enabledLog.Debug(new InvalidOperationException("boom"), "{A}", 42);
+        enabledLog.Info("izero");
+        enabledLog.Info("{A}", 2);
+        enabledLog.Info("{A}{B}", 2, "y");
+        enabledLog.Info("{A}{B}{C}", 2, "y", false);
+
+        Assert.Equal(10, enabledSink.Entries.Count);
+        Assert.Equal(2, enabledSink.Exceptions.Count(e => e is InvalidOperationException));
+        Assert.True(enabledSink.Contains(LogEventLevel.Debug, "1"));
+        Assert.True(enabledSink.Contains(LogEventLevel.Debug, "1xtrue"));
+        Assert.True(enabledSink.Contains(LogEventLevel.Debug, "42"));
+        Assert.True(enabledSink.Contains(LogEventLevel.Information, "2yfalse"));
+    }
 }

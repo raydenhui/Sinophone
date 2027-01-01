@@ -34,6 +34,7 @@ internal sealed class SheetExtraction
 
     /// <summary>Row ids of the sheet being read. Built one sheet at a time.</summary>
     private readonly List<uint> _rowsForDescriptor = new();
+    private readonly HashSet<uint> _seen = [];
     private int _descriptorIndex;
     private int _next;
 
@@ -54,7 +55,7 @@ internal sealed class SheetExtraction
     /// </summary>
     public void Extract(TimeSpan budget)
     {
-        var stopwatch = Stopwatch.StartNew();
+        var start = Stopwatch.GetTimestamp();
 
         while (true)
         {
@@ -70,30 +71,31 @@ internal sealed class SheetExtraction
                 CollectRows(_descriptors[_descriptorIndex], _rowsForDescriptor);
                 _descriptorIndex++;
                 _next = 0;
-                continue;
             }
             else
             {
                 return;
             }
 
-            // Check every row. A row can take longer than the whole budget, so a
-            // batch check would let one frame read far past it.
-            if (stopwatch.Elapsed >= budget)
+            // Check every row and after planning a sheet so one frame never runs past the budget.
+            if (Stopwatch.GetElapsedTime(start) >= budget)
                 return;
         }
     }
 
     private void ExtractRow(ISheetDescriptor descriptor, uint rowId)
     {
-        if (!descriptor.TryExtract(rowId, out var englishSlots))
-            return;
-
+        IReadOnlyList<IReadOnlyList<string>> englishSlots;
         AddonParameterTemplate? parameterTemplate = null;
-        if (descriptor is IParameterizedTemplateDescriptor parameterized
-            && parameterized.TryBuildTemplate(rowId, out var built))
+
+        if (descriptor is IParameterizedTemplateDescriptor parameterized)
         {
-            parameterTemplate = built;
+            if (!parameterized.TryExtractWithTemplate(rowId, out englishSlots, out parameterTemplate))
+                return;
+        }
+        else if (!descriptor.TryExtract(rowId, out englishSlots))
+        {
+            return;
         }
 
         _rows[(descriptor.Name, descriptor.FieldName, rowId)] =
@@ -115,9 +117,9 @@ internal sealed class SheetExtraction
     private void CollectRows(ISheetDescriptor descriptor, List<uint> rows)
     {
         rows.Clear();
-        var seen = new HashSet<uint>();
-        AddRows(_parsed.Primary, descriptor, rows, seen);
-        AddRows(_parsed.Fallback, descriptor, rows, seen);
+        _seen.Clear();
+        AddRows(_parsed.Primary, descriptor, rows, _seen);
+        AddRows(_parsed.Fallback, descriptor, rows, _seen);
     }
 
     private static void AddRows(
