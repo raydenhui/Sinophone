@@ -398,6 +398,84 @@ public class NativeRawDataStoreTests : IDisposable
         Assert.Equal("2026.11.25.0000.0000", store.FallbackVersion);
     }
 
+    [Fact]
+    public async Task EnsureAutomaticUpdate_WithAutoUpdateOff_SkipsLoadedSourcesAndBootstrapsMissingFallback()
+    {
+        SeedInstalledSqPack(Path.Combine(_root, "native", "raw", "tc"), "2026.11.05.0000.0000");
+
+        var requests = new List<string>();
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            lock (requests)
+                requests.Add(url);
+
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+            {
+                const string manifest = """
+                    {
+                      "tcVersion": "2026.12.01.0000.0000",
+                      "tcUrl": "https://example.com/userjoy-2026.12.01.0000.0000.zip",
+                      "cnVersion": "2026.12.01.0000.0000",
+                      "cnUrl": "https://example.com/cn-2026.12.01.0000.0000.zip"
+                    }
+                    """;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(manifest, Encoding.UTF8, "application/json"),
+                });
+            }
+
+            if (url.Contains("cn-", StringComparison.Ordinal))
+            {
+                var zipPath = Path.Combine(_root, "cn-bootstrap.zip");
+                CreateValidSqPackZip(zipPath, "2026.12.01.0000.0000", "EXLT,2\nAddon,0\n");
+                var bytes = File.ReadAllBytes(zipPath);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(bytes),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        var config = new Configuration
+        {
+            Variant = ChineseVariant.Traditional,
+            UseFallbackVariant = true,
+            DownloadBothVariants = true,
+            CheckForDataUpdates = false,
+        };
+
+        using var store = new NativeRawDataStore(config, _root, new FakePluginLog(), handler);
+        store.OpenInstalledSync("2026.11.05.0000.0000");
+        Assert.True(store.IsReady);
+        Assert.False(store.IsFallbackReady());
+
+        // Missing fallback still bootstraps even with CheckForDataUpdates = false.
+        store.EnsureAutomaticUpdate("2026.11.05.0000.0000");
+        await PollUntilIdleAsync(store, "2026.11.05.0000.0000");
+
+        Assert.True(store.IsFallbackReady());
+        Assert.Equal("2026.12.01.0000.0000", store.FallbackVersion);
+        lock (requests)
+        {
+            Assert.Contains(requests, static u => u.Contains("cn-", StringComparison.Ordinal));
+            Assert.DoesNotContain(requests, static u => u.Contains("userjoy-", StringComparison.Ordinal));
+        }
+
+        // Once both sources are loaded, repeated calls do nothing and issue no HTTP requests.
+        int countAfterBootstrap;
+        lock (requests)
+            countAfterBootstrap = requests.Count;
+        store.EnsureAutomaticUpdate("2026.11.05.0000.0000");
+        store.EnsureAutomaticUpdate("2026.11.05.0000.0000");
+        Assert.False(store.IsBusy);
+        lock (requests)
+            Assert.Equal(countAfterBootstrap, requests.Count);
+    }
+
     private static async Task PollUntilIdleAsync(NativeRawDataStore store, string targetVersion)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);

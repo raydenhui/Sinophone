@@ -44,6 +44,7 @@ public sealed class NativeRawDataStore : IDisposable
     private int _reloadRequested;
     private DateTime _nextLocalCheck;
     private DateTime _nextFallbackLocalCheck;
+    private DateTime _nextMissingFileCheck;
     private string _autoAttemptedForTarget = string.Empty;
     private string _autoCheckedVersion = string.Empty;
     private string _autoCheckedTarget = string.Empty;
@@ -315,8 +316,24 @@ public sealed class NativeRawDataStore : IDisposable
             return;
         }
 
-        if (!_configuration.CheckForDataUpdates && RequiredFilesExist(_variant))
+        if (!_configuration.CheckForDataUpdates)
+        {
+            var primaryLoaded = Source is not null;
+            var wantFallback = _configuration.UseFallbackVariant || _configuration.DownloadBothVariants;
+            var fallbackLoaded = !wantFallback || FallbackSource is not null;
+            if (primaryLoaded && fallbackLoaded)
+                return;
+
+            if (DateTime.UtcNow < _nextMissingFileCheck)
+                return;
+
+            _nextMissingFileCheck = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            if (!primaryLoaded && !RequiredFilesExist(_variant))
+                EnsureVariantAutomaticUpdate(targetVersion, isFallback: false);
+            if (wantFallback && !fallbackLoaded && !RequiredFilesExist(OppositeVariant(_variant)))
+                EnsureVariantAutomaticUpdate(targetVersion, isFallback: true);
             return;
+        }
 
         EnsureVariantAutomaticUpdate(targetVersion, isFallback: false);
         if (_configuration.UseFallbackVariant || _configuration.DownloadBothVariants)
@@ -414,6 +431,7 @@ public sealed class NativeRawDataStore : IDisposable
             _fallbackAutoCheckedTarget = string.Empty;
             _nextLocalCheck = DateTime.MinValue;
             _nextFallbackLocalCheck = DateTime.MinValue;
+            _nextMissingFileCheck = DateTime.MinValue;
             _status = "Raw EXD source variant changed.";
         }
 
@@ -422,6 +440,7 @@ public sealed class NativeRawDataStore : IDisposable
             DisposeFallbackSource();
             Volatile.Write(ref _fallbackVersion, string.Empty);
             _nextFallbackLocalCheck = DateTime.MinValue;
+            _nextMissingFileCheck = DateTime.MinValue;
             RefreshReadyStatus(targetVersion);
         }
 
@@ -638,6 +657,7 @@ public sealed class NativeRawDataStore : IDisposable
 
         _version = string.Empty;
         _fallbackVersion = string.Empty;
+        _nextMissingFileCheck = DateTime.MinValue;
         _error = null;
         _status = "Raw EXD source removed.";
     }

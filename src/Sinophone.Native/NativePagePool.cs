@@ -374,8 +374,37 @@ public sealed class NativePagePool
         return true;
     }
 
-    public static void PruneOtherEnvironmentsAsync(string cacheRoot, string activeEnvironmentDirectoryName)
-        => _ = Task.Run(() => PruneOtherEnvironments(cacheRoot, activeEnvironmentDirectoryName));
+    /// <summary>
+    /// Removes config route manifests and <c>pool.json</c> while leaving bucket <c>.exd</c> files
+    /// intact so the game's file thread keeps reading live startup pages safely while the next
+    /// preparation rebuilds from scratch.
+    /// </summary>
+    public static void InvalidatePoolMetadata(string poolDirectory)
+    {
+        if (string.IsNullOrEmpty(poolDirectory) || !Directory.Exists(poolDirectory))
+            return;
+
+        MoveAsideAndDeleteAsync(Path.Combine(poolDirectory, "configs"));
+
+        var indexPath = Path.Combine(poolDirectory, "pool.json");
+        try
+        {
+            if (File.Exists(indexPath))
+                File.Delete(indexPath);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    public static void PruneOtherEnvironmentsAsync(
+        string cacheRoot,
+        string activeEnvironmentDirectoryName,
+        string? protectedDirectoryName = null)
+        => _ = Task.Run(() => PruneOtherEnvironments(cacheRoot, activeEnvironmentDirectoryName, protectedDirectoryName));
 
     private static bool DeleteDirectoryQuietly(string directory)
     {
@@ -395,7 +424,10 @@ public sealed class NativePagePool
         }
     }
 
-    public static void PruneOtherEnvironments(string cacheRoot, string activeEnvironmentDirectoryName)
+    public static void PruneOtherEnvironments(
+        string cacheRoot,
+        string activeEnvironmentDirectoryName,
+        string? protectedDirectoryName = null)
     {
         if (!Directory.Exists(cacheRoot))
             return;
@@ -407,6 +439,11 @@ public sealed class NativePagePool
                 var name = Path.GetFileName(directory);
                 if (string.Equals(name, activeEnvironmentDirectoryName, StringComparison.OrdinalIgnoreCase))
                     continue;
+                if (!string.IsNullOrEmpty(protectedDirectoryName)
+                    && string.Equals(name, protectedDirectoryName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
                 try
                 {

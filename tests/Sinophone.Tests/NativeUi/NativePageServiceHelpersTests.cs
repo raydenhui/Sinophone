@@ -1007,4 +1007,13 @@ public class NativePageServiceHelpersTests
         Assert.True(NativePageService.ShouldPreferCrossPatchForPrimary(
             "quest/000/Example_00001", targetItem, trailingTcItem, primaryRawCompatible: false, fallbackRawCompatible: false));
     }
+
+    [Fact]
+    public void ComputeRequiresRestart_PreservesStickyRebuildFlagAndDetectsKeyMismatch()
+    {
+        Assert.False(NativePageService.ComputeRequiresRestart(rebuiltSinceStartup: false, "same", "same"));
+        Assert.True(NativePageService.ComputeRequiresRestart(rebuiltSinceStartup: false, "changed", "same"));
+        Assert.True(NativePageService.ComputeRequiresRestart(rebuiltSinceStartup: true, "same", "same"));
+        Assert.True(NativePageService.ComputeRequiresRestart(rebuiltSinceStartup: true, "changed", "same"));
+    }
 }

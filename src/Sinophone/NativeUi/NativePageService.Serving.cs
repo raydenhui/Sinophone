@@ -171,7 +171,7 @@ public sealed partial class NativePageService
             SetStatus(Status with
             {
                 Preparing = false,
-                Serving = false,
+                Serving = NativeUiRuntime.Serving,
                 Message = "Native pages are off.",
             });
             return;
@@ -201,7 +201,7 @@ public sealed partial class NativePageService
             SetStatus(Status with
             {
                 Preparing = false,
-                Serving = false,
+                Serving = NativeUiRuntime.Serving,
                 Message = "Native page preparation failed.",
                 Error = result.Error.Length == 0 ? "The active native page manifest is missing or incomplete." : result.Error,
             });
@@ -218,8 +218,11 @@ public sealed partial class NativePageService
             // Keep live startup routes untouched for this session; the prepared cache on disk will
             // be picked up by InstallEarly() on the next game restart.
             _applyState.MarkServing(key);
-            NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, Path.GetFileName(pool.Root));
-            var requiresRestart = !string.Equals(key, _startupServingKey, StringComparison.Ordinal);
+            var protectedStartupDir = NativeUiRuntime.Serving && _startupPoolDirectoryName.Length > 0
+                ? _startupPoolDirectoryName
+                : null;
+            NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, Path.GetFileName(pool.Root), protectedStartupDir);
+            var requiresRestart = ComputeRequiresRestart(_rebuiltSinceStartup, key, _startupServingKey);
             Volatile.Write(ref _restartPending, requiresRestart);
             _log.Info(
                 "Native pages: prepared {Sheets} sheet(s), {Pages} page(s) for next restart (requiresRestart={Restart}).",
@@ -317,7 +320,10 @@ public sealed partial class NativePageService
         _servingManifest = manifest;
         _applyState.MarkServing(key);
         if (isStartup)
+        {
             _startupServingKey = key;
+            _startupPoolDirectoryName = Path.GetFileName(pool.Root);
+        }
 
         NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, Path.GetFileName(pool.Root));
 
@@ -359,6 +365,18 @@ public sealed partial class NativePageService
 
     private void Stop(string message)
     {
+        if (_sessionLocked && NativeUiRuntime.Serving)
+        {
+            CancelPreparation();
+            SetStatus(Status with
+            {
+                Preparing = false,
+                Serving = true,
+                Message = message,
+            });
+            return;
+        }
+
         var wasActive = NativeUiRuntime.Serving
                         || _resolver.Count > 0
                         || Status.Serving

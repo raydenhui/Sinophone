@@ -77,6 +77,8 @@ public sealed partial class NativePageService : IDisposable
     private bool _restartPending;
     private bool _sessionLocked;
     private string _startupServingKey = string.Empty;
+    private string _startupPoolDirectoryName = string.Empty;
+    private bool _rebuiltSinceStartup;
 
     public NativePageService(
         Configuration configuration,
@@ -144,11 +146,7 @@ public sealed partial class NativePageService : IDisposable
         if (_disposed)
             return;
 
-        _rawStore.Poll(GameVersion());
         PollPreparation();
-
-        if (_configuration.Enabled)
-            _rawStore.EnsureAutomaticUpdate(GameVersion());
 
         var rawVersion = _rawStore.Source is not null ? _rawStore.Version : string.Empty;
         var fallbackRawVersion = _rawStore.IsFallbackReady() ? _rawStore.FallbackVersion : string.Empty;
@@ -189,6 +187,18 @@ public sealed partial class NativePageService : IDisposable
 
         if (_gubalLoaded)
         {
+            if (_sessionLocked && NativeUiRuntime.Serving)
+            {
+                CancelPreparation();
+                SetStatus(Status with
+                {
+                    Preparing = false,
+                    Serving = true,
+                    Message = "Gubal is loaded. Native pages will stay off after restart so two .exd redirects do not fight.",
+                });
+                return;
+            }
+
             Stop("Gubal is loaded. Native pages stay off so two .exd redirects do not fight.");
             return;
         }
@@ -220,7 +230,7 @@ public sealed partial class NativePageService : IDisposable
                 true,
                 true,
                 false,
-                false,
+                NativeUiRuntime.Serving,
                 0,
                 0,
                 "Loading fallback ixion archive...",
@@ -453,22 +463,62 @@ public sealed partial class NativePageService : IDisposable
         _nextPrepareAttempt = DateTime.MinValue;
     }
 
+    internal static bool ComputeRequiresRestart(
+        bool rebuiltSinceStartup,
+        string preparedKey,
+        string startupServingKey)
+        => rebuiltSinceStartup || !string.Equals(preparedKey, startupServingKey, StringComparison.Ordinal);
+
+    /// <summary>Marks raw data updated so preparation rebuilds without stopping live startup pages.</summary>
+    public void OnRawDataUpdated()
+    {
+        _applyState.ApplyNow();
+        _attemptedKey = string.Empty;
+        _nextPrepareAttempt = DateTime.MinValue;
+        _keyDirty = true;
+    }
+
     /// <summary>Rebuilds the current environment pool from scratch, for example after a pack change.</summary>
     public void RequestPreparation()
     {
         _log.Info("Native pages: rebuild preparation requested; restart pending.");
-        _restartPending = true;
+        Volatile.Write(ref _restartPending, true);
+        _rebuiltSinceStartup = true;
         _applyState.RequestRebuild();
         _keyDirty = true;
         _nextPrepareAttempt = DateTime.MinValue;
         _attemptedKey = string.Empty;
         _lastKey = string.Empty;
         CancelPreparation();
+
+        var envDir = EnvironmentDirectory(BuildEnvironmentKey());
+        if (_sessionLocked && NativeUiRuntime.Serving)
+        {
+            try
+            {
+                if (_startupPoolDirectoryName.Length > 0
+                    && string.Equals(Path.GetFileName(envDir), _startupPoolDirectoryName, StringComparison.OrdinalIgnoreCase))
+                {
+                    NativePagePool.InvalidatePoolMetadata(envDir);
+                }
+                else if (!new NativePagePool(envDir).ClearAsync())
+                {
+                    _log.Warning("Native pages: could not move the old cache aside for removal.");
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "Native pages: could not invalidate the old cache.");
+            }
+
+            return;
+        }
+
         PauseServing(flushRingBuffer: !_sessionLocked);
 
         try
         {
-            var pool = new NativePagePool(EnvironmentDirectory(BuildEnvironmentKey()));
+            var pool = new NativePagePool(envDir);
             if (!pool.ClearAsync())
                 _log.Warning("Native pages: could not move the old cache aside for removal.");
         }
@@ -483,6 +533,46 @@ public sealed partial class NativePageService : IDisposable
     {
         _applyState.DisableAutoPrepare();
         CancelPreparation();
+
+        if (_sessionLocked && NativeUiRuntime.Serving)
+        {
+            Volatile.Write(ref _restartPending, true);
+            _rebuiltSinceStartup = true;
+            try
+            {
+                if (Directory.Exists(_cacheRoot))
+                {
+                    foreach (var directory in Directory.EnumerateDirectories(_cacheRoot).ToArray())
+                    {
+                        if (_startupPoolDirectoryName.Length > 0
+                            && string.Equals(Path.GetFileName(directory), _startupPoolDirectoryName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            NativePagePool.InvalidatePoolMetadata(directory);
+                        }
+                        else
+                        {
+                            NativePagePool.MoveAsideAndDeleteAsync(directory);
+                        }
+                    }
+                }
+
+                _lastKey = string.Empty;
+                _attemptedKey = string.Empty;
+                SetStatus(Status with
+                {
+                    Preparing = false,
+                    Serving = NativeUiRuntime.Serving,
+                    Message = "Native page cache cleared for next restart. Rebuild cache, then restart.",
+                });
+            }
+            catch (Exception ex)
+            {
+                SetStatus(Status with { Error = ex.Message, Message = "The native page cache could not be cleared." });
+            }
+
+            return;
+        }
+
         PauseServing(flushRingBuffer: !_sessionLocked);
         try
         {

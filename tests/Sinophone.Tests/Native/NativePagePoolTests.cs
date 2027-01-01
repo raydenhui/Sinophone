@@ -340,4 +340,58 @@ public sealed class NativePagePoolTests : IDisposable
         static string FormatSet(IReadOnlySet<int>? set)
             => set is null ? "null" : string.Join(",", set.OrderBy(static x => x));
     }
+
+    [Fact]
+    public void PruneOtherEnvironments_PreservesActiveAndProtectedStartupDirectories()
+    {
+        var active = Path.Combine(_root, "p_active");
+        var startup = Path.Combine(_root, "p_startup");
+        var stale = Path.Combine(_root, "p_stale");
+        Directory.CreateDirectory(active);
+        Directory.CreateDirectory(startup);
+        Directory.CreateDirectory(stale);
+
+        NativePagePool.PruneOtherEnvironments(_root, "p_active", "p_startup");
+
+        Assert.True(Directory.Exists(active));
+        Assert.True(Directory.Exists(startup));
+        Assert.False(Directory.Exists(stale));
+    }
+
+    [Fact]
+    public void InvalidatePoolMetadata_RemovesConfigsAndIndexWhileKeepingBucketPages()
+    {
+        var envDir = Path.Combine(_root, "p_startup");
+        var pool = new NativePagePool(envDir);
+        Assert.True(pool.ChineseCache.Write("exd/DefaultTalk_0_en.exd", [1, 2, 3]));
+        Assert.True(pool.BilingualCache.Write("exd/Addon_0_en.exd", [4, 5, 6]));
+
+        var index = new PoolIndex { FormatVersion = 1 };
+        index.Sheets[NativePagePool.EntryKey(NativePagePool.BucketChinese, "DefaultTalk")] = new PoolSheetEntry
+        {
+            Pages = ["exd/DefaultTalk_0_en.exd"],
+            Changed = true,
+        };
+        pool.SaveIndex(index);
+
+        var manifest = new ActivePageManifest
+        {
+            Key = "k1",
+            FormatVersion = 1,
+            Sheets = 1,
+            Pages = 1,
+            Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["exd/DefaultTalk_0_en.exd"] = Path.Combine(pool.ChineseCache.Root, "exd", "DefaultTalk_0_en.exd"),
+            },
+        };
+        pool.SaveManifest("k1", manifest);
+
+        NativePagePool.InvalidatePoolMetadata(envDir);
+
+        Assert.True(File.Exists(Path.Combine(pool.ChineseCache.Root, "exd", "DefaultTalk_0_en.exd")));
+        Assert.True(File.Exists(Path.Combine(pool.BilingualCache.Root, "exd", "Addon_0_en.exd")));
+        Assert.False(pool.TryLoadManifest("k1", 1, out _, out _, verifyFiles: false));
+        Assert.Empty(pool.LoadIndex(1).Sheets);
+    }
 }
