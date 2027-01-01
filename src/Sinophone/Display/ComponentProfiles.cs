@@ -32,7 +32,7 @@ public sealed class CustomComponentProfile
 
     public bool SelectionCutScene { get; set; } = true;
 
-    public Dictionary<string, SurfacePreference> Surfaces { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, SurfacePreference> Surfaces { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Portable language and translation source settings included in an export file.</summary>
@@ -124,13 +124,14 @@ public static class ComponentProfiles
     /// <summary>Captures the current component settings from <paramref name="configuration"/>.</summary>
     public static CustomComponentProfile CaptureFrom(Configuration configuration, int slot, string? name = null)
     {
-        var surfaces = new Dictionary<string, SurfacePreference>(SurfaceRegistry.All.Count, StringComparer.Ordinal);
+        var surfaces = new Dictionary<string, SurfacePreference>(SurfaceRegistry.All.Count, StringComparer.OrdinalIgnoreCase);
         var anyNativePage = false;
 
         foreach (var descriptor in SurfaceRegistry.All)
         {
             var pref = configuration.SurfaceSettingsFor(descriptor.Surface);
-            var mode = SanitizeMode(descriptor, ComponentPresets.EffectiveUiMode(configuration, descriptor.Surface));
+            // Read raw pref.Mode instead of EffectiveUiMode so developer PageAllSheets does not overwrite saved profiles.
+            var mode = SanitizeMode(descriptor, pref.Mode, configuration.NativeUiEnabled);
             if (mode == DisplayMode.NativePage)
                 anyNativePage = true;
 
@@ -269,7 +270,7 @@ public static class ComponentProfiles
             var target = configuration.SurfaceSettingsFor(descriptor.Surface);
             if (TryGetProfileSurface(profile, descriptor.Surface, out var saved))
             {
-                var mode = SanitizeMode(descriptor, saved.Mode);
+                var mode = SanitizeMode(descriptor, saved.Mode, profile.NativeUiEnabled);
                 target.Mode = mode;
                 if (descriptor.SupportsShowEnglish)
                     target.ShowEnglish = saved.ShowEnglish;
@@ -334,6 +335,7 @@ public static class ComponentProfiles
         if (string.IsNullOrWhiteSpace(filePath))
             return new ProfileTransferResult(false, ProfileTransferError.EmptyPath);
 
+        string? temporary = null;
         try
         {
             var targetPath = EnsureJsonExtension(filePath.Trim());
@@ -342,12 +344,30 @@ public static class ComponentProfiles
                 Directory.CreateDirectory(dir);
 
             var json = ExportJson(configuration);
-            File.WriteAllText(targetPath, json, Utf8NoBom);
+            temporary = $"{targetPath}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(temporary, json, Utf8NoBom);
+            File.Move(temporary, targetPath, overwrite: true);
             return new ProfileTransferResult(true, Detail: Path.GetFileName(targetPath));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException)
         {
+            TryDeleteTemporary(temporary);
             return new ProfileTransferResult(false, ProfileTransferError.IoError, ex.Message);
+        }
+    }
+
+    private static void TryDeleteTemporary(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return;
+
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
         }
     }
 
@@ -434,23 +454,36 @@ public static class ComponentProfiles
         try
         {
             var trimmedPath = filePath.Trim();
-            if (!File.Exists(trimmedPath))
-                return new ProfileTransferResult(false, ProfileTransferError.FileNotFound);
+            using var stream = new FileStream(trimmedPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var memory = new MemoryStream();
+            var buffer = new byte[8192];
+            long total = 0;
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                total += read;
+                if (total > MaxImportFileBytes)
+                    return new ProfileTransferResult(false, ProfileTransferError.FileTooLarge);
 
-            var info = new FileInfo(trimmedPath);
-            if (info.Length == 0)
+                memory.Write(buffer, 0, read);
+            }
+
+            if (total == 0)
                 return new ProfileTransferResult(false, ProfileTransferError.EmptyFile);
 
-            if (info.Length > MaxImportFileBytes)
-                return new ProfileTransferResult(false, ProfileTransferError.FileTooLarge);
-
-            var json = File.ReadAllText(trimmedPath, Encoding.UTF8);
+            memory.Position = 0;
+            using var reader = new StreamReader(memory, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var json = reader.ReadToEnd();
             var result = ImportJson(json, configuration);
             return result.Success
                 ? result with { Detail = Path.GetFileName(trimmedPath) }
                 : result;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new ProfileTransferResult(false, ProfileTransferError.FileNotFound, ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException)
         {
             return new ProfileTransferResult(false, ProfileTransferError.IoError, ex.Message);
         }
@@ -482,10 +515,26 @@ public static class ComponentProfiles
         if (string.IsNullOrWhiteSpace(name))
             return string.Empty;
 
-        var trimmed = name.Trim();
-        return trimmed.Length <= MaxProfileNameLength
-            ? trimmed
-            : trimmed[..MaxProfileNameLength].TrimEnd();
+        var builder = new StringBuilder(name.Length);
+        foreach (var ch in name)
+        {
+            if (!char.IsControl(ch))
+                builder.Append(ch);
+        }
+
+        var cleaned = builder.ToString();
+        while (cleaned.Contains("##", StringComparison.Ordinal))
+            cleaned = cleaned.Replace("##", string.Empty, StringComparison.Ordinal);
+
+        cleaned = cleaned.Trim();
+        if (cleaned.Length <= MaxProfileNameLength)
+            return cleaned;
+
+        var end = MaxProfileNameLength;
+        if (char.IsHighSurrogate(cleaned[end - 1]))
+            end--;
+
+        return cleaned[..end].TrimEnd();
     }
 
     private static string EnsureJsonExtension(string path)
@@ -538,14 +587,14 @@ public static class ComponentProfiles
 
     private static CustomComponentProfile SanitizeProfile(CustomComponentProfile raw, int slot)
     {
-        var surfaces = new Dictionary<string, SurfacePreference>(SurfaceRegistry.All.Count, StringComparer.Ordinal);
+        var surfaces = new Dictionary<string, SurfacePreference>(SurfaceRegistry.All.Count, StringComparer.OrdinalIgnoreCase);
         var anyNativePage = false;
 
         foreach (var descriptor in SurfaceRegistry.All)
         {
             if (TryGetProfileSurface(raw, descriptor.Surface, out var saved))
             {
-                var mode = SanitizeMode(descriptor, saved.Mode);
+                var mode = SanitizeMode(descriptor, saved.Mode, raw.NativeUiEnabled);
                 if (mode == DisplayMode.NativePage)
                     anyNativePage = true;
 
@@ -634,13 +683,13 @@ public static class ComponentProfiles
     {
         if (descriptor.SupersededByPageSurface is { } pageSurface
             && TryGetProfileSurface(profile, pageSurface, out var sibling)
-            && SanitizeMode(SurfaceRegistry.For(pageSurface), sibling.Mode) == DisplayMode.NativePage)
+            && SanitizeMode(SurfaceRegistry.For(pageSurface), sibling.Mode, profile.NativeUiEnabled) == DisplayMode.NativePage)
         {
             return DisplayMode.Off;
         }
 
         return TryGetProfileSurface(profile, descriptor.Surface, out var saved)
-            ? SanitizeMode(descriptor, saved.Mode)
+            ? SanitizeMode(descriptor, saved.Mode, profile.NativeUiEnabled)
             : DisplayMode.Off;
     }
 
@@ -649,26 +698,41 @@ public static class ComponentProfiles
         TranslationSurface surface,
         out SurfacePreference preference)
     {
-        if (profile.Surfaces is not null
-            && profile.Surfaces.TryGetValue(surface.ToString(), out var found)
-            && found is not null)
+        if (profile.Surfaces is not null)
         {
-            preference = found;
-            return true;
+            var key = surface.ToString();
+            if (profile.Surfaces.TryGetValue(key, out var found) && found is not null)
+            {
+                preference = found;
+                return true;
+            }
+
+            // Fallback when a caller constructed Surfaces with a case-sensitive comparer.
+            if (!ReferenceEquals(profile.Surfaces.Comparer, StringComparer.OrdinalIgnoreCase))
+            {
+                foreach (var (k, v) in profile.Surfaces)
+                {
+                    if (v is not null && string.Equals(k, key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        preference = v;
+                        return true;
+                    }
+                }
+            }
         }
 
         preference = null!;
         return false;
     }
 
-    private static DisplayMode SanitizeMode(SurfaceDescriptor descriptor, DisplayMode mode)
+    private static DisplayMode SanitizeMode(SurfaceDescriptor descriptor, DisplayMode mode, bool nativeUiEnabled = false)
     {
         if (mode == DisplayMode.Auto)
         {
+            if (descriptor.SupportsPage && nativeUiEnabled)
+                return DisplayMode.NativePage;
             if (descriptor.SupportsInGameText)
                 return DisplayMode.InGameText;
-            if (descriptor.SupportsPage)
-                return DisplayMode.NativePage;
             if (descriptor.SupportsOverlay)
                 return DisplayMode.Overlay;
             return DisplayMode.Off;

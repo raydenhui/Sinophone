@@ -173,9 +173,16 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (_disposed)
             return;
 
-        TryShow(itemId);
-        if (IsItemDescriptionInGameText(_configuration))
-            _swapper.MarkDirty(ItemDetailAddon);
+        HookGuard.Run(
+            _log,
+            "Item hover",
+            (Self: this, ItemId: itemId),
+            static state =>
+            {
+                state.Self.TryShow(state.ItemId);
+                if (IsItemDescriptionInGameText(state.Self._configuration))
+                    state.Self._swapper.MarkDirty(ItemDetailAddon);
+            });
     }
 
     /// <summary>

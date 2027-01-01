@@ -49,6 +49,7 @@ public static class ComponentPresets
             or TranslationSurface.Nameplates
             or TranslationSurface.Interactables
             or TranslationSurface.Items
+            or TranslationSurface.OtherItemNames
             or TranslationSurface.Actions
             or TranslationSurface.StatusNames
             or TranslationSurface.Map;

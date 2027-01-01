@@ -883,4 +883,25 @@ public sealed class QuickToggleTests : IDisposable
         Assert.True(QuickToggleState.ContainsSurface(state.EligibleMask, TranslationSurface.Duties));
         Assert.True(QuickToggleState.ContainsSurface(state.EligibleMask, TranslationSurface.Map));
     }
+
+    [Fact]
+    public void ModeFor_ReturnsOffWhenPluginDisabled_WhenNotSessionLocked()
+    {
+        var config = AllOffConfig(enabled: false, showQuickToggle: true);
+        config.NativeUiEnabled = true;
+        config.PageAllSheets = true;
+        config.TalkSettings.Mode = DisplayMode.InGameText;
+        config.DutySettings.Mode = DisplayMode.NativePage;
+
+        Assert.Equal(DisplayMode.Off, NativeUiPolicy.ModeFor(config, TranslationSurface.Talk));
+        Assert.Equal(DisplayMode.Off, NativeUiPolicy.ModeFor(config, TranslationSurface.Duties));
+    }
+
+    [Fact]
+    public void TranslationSurface_FitsWithin64BitQuickToggleMask()
+    {
+        var values = Enum.GetValues<TranslationSurface>();
+        Assert.True(values.Length <= 64);
+        Assert.All(values, s => Assert.InRange((int)s, 0, 63));
+    }
 }

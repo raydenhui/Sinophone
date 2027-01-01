@@ -66,6 +66,8 @@ public static class DisplayModeResolver
         bool fontAvailable,
         string reason)
     {
+        // Keep NativePage when pageAllowed (including live startup HashTable sheets that remain
+        // in FFXIV memory until restart, #403) instead of falling back mid-session.
         if (pageAllowed && descriptor.SupportsPage)
             return new DisplayDecision(DisplayMode.NativePage, reason + "; page fallback");
 

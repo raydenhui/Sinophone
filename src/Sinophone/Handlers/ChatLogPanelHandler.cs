@@ -221,7 +221,11 @@ public sealed unsafe class ChatLogPanelHandler : IDisposable
         if (_disposed || !ChatLogTextPolicy.ShouldObserveChatLog(_configuration))
             return;
 
-        RecordStoryLinePair(_cache, englishSender, chineseSender, englishMessage, chineseMessage);
+        HookGuard.Run(
+            _log,
+            "Chat log story restore",
+            (Self: this, EnSender: englishSender, CnSender: chineseSender, EnMsg: englishMessage, CnMsg: chineseMessage),
+            static state => RecordStoryLinePair(state.Self._cache, state.EnSender, state.CnSender, state.EnMsg, state.CnMsg));
     }
 
     internal static string ReadCleanSeString(SeString? seString)
