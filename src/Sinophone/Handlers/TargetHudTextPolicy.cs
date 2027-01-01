@@ -329,6 +329,20 @@ internal static class TargetHudTextPolicy
     /// macro envelopes, and reserving column width for trailing duplicate-enemy letters
     /// (<c>" A"</c>..<c>" Z"</c>).
     /// </summary>
+    private readonly ref struct TargetHudSeStringState
+    {
+        public readonly ReadOnlySpan<ResolvedHudCandidate> Candidates;
+        public readonly Func<string, string, bool, string>? FitHeadWithSuffix;
+
+        public TargetHudSeStringState(
+            ReadOnlySpan<ResolvedHudCandidate> candidates,
+            Func<string, string, bool, string>? fitHeadWithSuffix)
+        {
+            Candidates = candidates;
+            FitHeadWithSuffix = fitHeadWithSuffix;
+        }
+    }
+
     public static bool TryTranslateSeString(
         ReadOnlySpan<byte> rawBytes,
         ReadOnlySpan<ResolvedHudCandidate> candidates,
@@ -336,202 +350,68 @@ internal static class TargetHudTextPolicy
         out string displayKey,
         out byte[] translatedUtf8)
     {
-        displayKey = string.Empty;
-        translatedUtf8 = [];
         if (rawBytes.IsEmpty || candidates.IsEmpty)
-            return false;
-
-        if (!SeStringNodeText.HasSeStringMacros(rawBytes) || !NativeSeString.TryValidate(rawBytes, out _))
         {
-            var plainText = SeStringNodeText.DecodeSeStringPlainText(rawBytes);
-            if (!TryMatchBestCandidate(plainText, candidates, out var prefix, out var formatted, out var suffix))
-                return false;
-
-            var head = prefix.Length == 0 ? formatted : string.Concat(prefix, formatted);
-            var hasPua = ContainsPrivateUseGlyph(prefix) || ContainsPrivateUseGlyph(suffix);
-            var finalText = fitHeadWithSuffix is not null
-                ? fitHeadWithSuffix(head, suffix, hasPua)
-                : suffix.Length == 0
-                    ? head
-                    : string.Concat(head, suffix);
-            if (string.IsNullOrEmpty(finalText))
-                return false;
-
-            var output = DrawNodeSwapper.ToNullTerminatedUtf8(finalText);
-            if (output.AsSpan(0, output.Length - 1).SequenceEqual(rawBytes))
-                return false;
-
-            displayKey = finalText;
-            translatedUtf8 = output;
-            return true;
+            displayKey = string.Empty;
+            translatedUtf8 = [];
+            return false;
         }
 
-        var seString = new ReadOnlySeStringSpan(rawBytes);
-        var plainBuilder = new StringBuilder(rawBytes.Length);
-        var hasDecorIcon = false;
-        var hasInteriorIcon = false;
-        var seenIconAfterText = false;
-        var firstTextIndex = -1;
-        var lastTextIndex = -1;
-        var payloadCount = 0;
-
-        foreach (var payload in seString)
-        {
-            var currentIndex = payloadCount++;
-            if (payload.Type == ReadOnlySePayloadType.Macro)
+        var state = new TargetHudSeStringState(candidates, fitHeadWithSuffix);
+        return SeStringNodeText.TryTranslateWithIconFallback(
+            rawBytes,
+            in state,
+            static (in TargetHudSeStringState s, string plainText, bool hasDecorIcon, ref bool _, out string key, out string translated) =>
             {
-                switch (payload.MacroCode)
-                {
-                    case MacroCode.NewLine:
-                        return false;
-                    case MacroCode.Hyphen:
-                        plainBuilder.Append('-');
-                        break;
-                    case MacroCode.NonBreakingSpace:
-                        plainBuilder.Append(' ');
-                        break;
-                    case MacroCode.SoftHyphen:
-                        break;
-                    case MacroCode.Icon:
-                    case MacroCode.Icon2:
-                        hasDecorIcon = true;
-                        if (firstTextIndex >= 0)
-                            seenIconAfterText = true;
-                        break;
-                }
-
-                continue;
-            }
-
-            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-            {
-                var segment = Encoding.UTF8.GetString(payload.Body);
-                if (segment.IndexOfAny(['\r', '\n']) >= 0)
+                key = string.Empty;
+                translated = string.Empty;
+                if (!TryMatchBestCandidate(plainText, s.Candidates, out var prefix, out var formatted, out var suffix))
                     return false;
 
-                if (segment.Contains('\u00A0'))
-                    segment = segment.Replace('\u00A0', ' ');
+                var head = prefix.Length == 0 ? formatted : string.Concat(prefix, formatted);
+                var hasDecor = hasDecorIcon || ContainsPrivateUseGlyph(prefix) || ContainsPrivateUseGlyph(suffix);
+                var finalText = s.FitHeadWithSuffix is not null
+                    ? s.FitHeadWithSuffix(head, suffix, hasDecor)
+                    : suffix.Length == 0
+                        ? head
+                        : string.Concat(head, suffix);
+                if (string.IsNullOrEmpty(finalText))
+                    return false;
 
-                // Ignore trailing whitespace-only text payloads after an icon so they neither mark
-                // an interior icon nor cause BuildWholeSeStringOutput to swallow the icon payload.
-                if (seenIconAfterText && string.IsNullOrWhiteSpace(segment))
-                    continue;
-
-                if (firstTextIndex < 0)
-                    firstTextIndex = currentIndex;
-                else if (seenIconAfterText)
-                    hasInteriorIcon = true;
-
-                lastTextIndex = currentIndex;
-                plainBuilder.Append(segment);
-            }
-        }
-
-        if (firstTextIndex < 0)
-            return false;
-
-        if (!hasInteriorIcon)
-        {
-            var decodedText = plainBuilder.ToString();
-            if (TryMatchBestCandidate(decodedText, candidates, out var sePrefix, out var seFormatted, out var seSuffix))
+                key = finalText;
+                translated = finalText;
+                return true;
+            },
+            static (in TargetHudSeStringState s, string payloadText, bool hasDecorIcon, bool _, out string replaced, out bool payloadHasPua) =>
             {
-                var seHead = sePrefix.Length == 0 ? seFormatted : string.Concat(sePrefix, seFormatted);
-                var seHasDecor = hasDecorIcon || ContainsPrivateUseGlyph(sePrefix) || ContainsPrivateUseGlyph(seSuffix);
-                var seFinalText = fitHeadWithSuffix is not null
-                    ? fitHeadWithSuffix(seHead, seSuffix, seHasDecor)
-                    : seSuffix.Length == 0
-                        ? seHead
-                        : string.Concat(seHead, seSuffix);
-                if (!string.IsNullOrEmpty(seFinalText))
-                {
-                    var seOutput = SeStringNodeText.BuildWholeSeStringOutput(
-                        seString,
-                        firstTextIndex,
-                        lastTextIndex,
-                        seFinalText,
-                        encodeNewLinesAsMacro: false);
-                    if (!seOutput.AsSpan(0, seOutput.Length - 1).SequenceEqual(rawBytes))
-                    {
-                        displayKey = seFinalText;
-                        translatedUtf8 = seOutput;
-                        return true;
-                    }
-                }
-            }
+                replaced = string.Empty;
+                payloadHasPua = false;
+                var normalized = payloadText.Contains('\u00A0') ? payloadText.Replace('\u00A0', ' ') : payloadText;
+                if (!TryMatchBestCandidate(normalized, s.Candidates, out var pPrefix, out var pFormatted, out var pSuffix))
+                    return false;
 
-            return false;
-        }
+                var pHead = pPrefix.Length == 0 ? pFormatted : string.Concat(pPrefix, pFormatted);
+                payloadHasPua = ContainsPrivateUseGlyph(pPrefix) || ContainsPrivateUseGlyph(pSuffix);
+                var pHasDecor = hasDecorIcon || payloadHasPua;
+                var pFinalText = s.FitHeadWithSuffix is not null
+                    ? s.FitHeadWithSuffix(pHead, pSuffix, pHasDecor)
+                    : pSuffix.Length == 0
+                        ? pHead
+                        : string.Concat(pHead, pSuffix);
+                if (string.IsNullOrEmpty(pFinalText) || string.Equals(pFinalText, normalized, StringComparison.Ordinal))
+                    return false;
 
-        // Fall through to per-payload Text replacement when an inline Icon/Icon2 separates text
-        // payloads (for example "[Text 'Lv. 90 '] [Icon] [Text 'Spriggan A']"), preserving every
-        // icon and formatting envelope verbatim.
-        string?[]? replacements = null;
-        var anyTranslated = false;
-        var firstTranslatedKey = string.Empty;
-        var index = 0;
-
-        foreach (var payload in seString)
-        {
-            var currentIndex = index++;
-            if (payload.Type != ReadOnlySePayloadType.Text || payload.Body.IsEmpty)
-                continue;
-
-            var text = Encoding.UTF8.GetString(payload.Body);
-            if (text.Contains('\u00A0'))
-                text = text.Replace('\u00A0', ' ');
-
-            if (!TryMatchBestCandidate(text, candidates, out var pPrefix, out var pFormatted, out var pSuffix))
-                continue;
-
-            var pHead = pPrefix.Length == 0 ? pFormatted : string.Concat(pPrefix, pFormatted);
-            var pHasDecor = hasDecorIcon || ContainsPrivateUseGlyph(pPrefix) || ContainsPrivateUseGlyph(pSuffix);
-            var pFinalText = fitHeadWithSuffix is not null
-                ? fitHeadWithSuffix(pHead, pSuffix, pHasDecor)
-                : pSuffix.Length == 0
-                    ? pHead
-                    : string.Concat(pHead, pSuffix);
-            if (string.IsNullOrEmpty(pFinalText) || string.Equals(pFinalText, text, StringComparison.Ordinal))
-                continue;
-
-            replacements ??= new string?[payloadCount];
-            replacements[currentIndex] = pFinalText;
-            anyTranslated = true;
-            if (firstTranslatedKey.Length == 0)
-                firstTranslatedKey = pFinalText;
-        }
-
-        if (!anyTranslated || replacements is null)
-            return false;
-
-        var perPayloadByteCount = 0;
-        index = 0;
-        foreach (var payload in seString)
-        {
-            perPayloadByteCount += replacements[index] is { } rep
-                ? Encoding.UTF8.GetByteCount(rep)
-                : payload.EnvelopeByteLength;
-            index++;
-        }
-
-        var perPayloadOutput = new byte[perPayloadByteCount + 1];
-        var cursor = 0;
-        index = 0;
-        foreach (var payload in seString)
-        {
-            if (replacements[index] is { } rep)
-                cursor += Encoding.UTF8.GetBytes(rep, perPayloadOutput.AsSpan(cursor));
-            else
-                cursor += payload.WriteEnvelopeTo(perPayloadOutput.AsSpan(cursor));
-
-            index++;
-        }
-
-        if (perPayloadOutput.AsSpan(0, cursor).SequenceEqual(rawBytes))
-            return false;
-
-        displayKey = firstTranslatedKey;
-        translatedUtf8 = perPayloadOutput;
-        return true;
+                replaced = pFinalText;
+                return true;
+            },
+            out displayKey,
+            out translatedUtf8,
+            out _,
+            options: new SeStringNodeText.SeStringTranslationOptions(
+                AllowMultiLine: false,
+                IgnoreTrailingWhitespaceAfterIcon: true,
+                FallbackPerPayloadWithoutInteriorIcon: false,
+                EncodePlainNewLinesAsMacro: false));
     }
 
     private static bool TryMatchBestCandidate(

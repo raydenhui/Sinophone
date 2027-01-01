@@ -49,4 +49,8 @@ public class AtkTextMeasureTests
         Assert.Equal(0, buffer[2]);
         Assert.All(buffer[3..], value => Assert.Equal(0xFF, value));
     }
+
+    [Fact]
+    public unsafe void Measure_ReturnsZeroForNullNode()
+        => Assert.Equal((0, 0), AtkTextMeasure.Measure(null, "test"));
 }

@@ -154,16 +154,18 @@ internal sealed class NativeCStringRing : IDisposable
 
     public NativeCStringRing(int capacity = 8)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         _capacity = capacity;
         _buffers = new Queue<nint>(capacity + 1);
     }
 
     public unsafe CStringPointer Allocate(string text)
     {
-        var bytes = Encoding.UTF8.GetBytes(text);
-        var pointer = Marshal.AllocHGlobal(bytes.Length + 1);
-        Marshal.Copy(bytes, 0, pointer, bytes.Length);
-        Marshal.WriteByte(pointer, bytes.Length, 0);
+        var byteCount = Encoding.UTF8.GetByteCount(text);
+        var pointer = Marshal.AllocHGlobal(byteCount + 1);
+        var destination = new Span<byte>((void*)pointer, byteCount + 1);
+        var written = Encoding.UTF8.GetBytes(text.AsSpan(), destination);
+        destination[written] = 0;
 
         _buffers.Enqueue(pointer);
         while (_buffers.Count > _capacity)

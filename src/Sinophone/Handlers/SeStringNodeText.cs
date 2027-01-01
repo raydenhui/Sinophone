@@ -89,42 +89,112 @@ internal static unsafe class SeStringNodeText
     public static int WriteTranslatedSeStringBytes(string text, Span<byte> destination)
         => RawLookupHelpers.WriteTranslatedSeStringBytes(text, destination);
 
+    internal delegate bool RejectPlainTextDelegate<TState>(in TState state, string plainText)
+        where TState : allows ref struct;
+
+    internal delegate bool TryTranslateWholeSpanDelegate<TState>(
+        in TState state,
+        string plainText,
+        bool hasDecorIcon,
+        ref bool isMultiLine,
+        out string displayKey,
+        out string translated)
+        where TState : allows ref struct;
+
+    internal delegate bool TryTranslatePayloadDelegate<TState>(
+        in TState state,
+        string payloadText,
+        bool hasDecorIcon,
+        bool isMultiLine,
+        out string replaced,
+        out bool payloadHasPua)
+        where TState : allows ref struct;
+
+    internal readonly record struct SeStringTranslationOptions(
+        bool AllowMultiLine = true,
+        bool IgnoreTrailingWhitespaceAfterIcon = false,
+        bool FallbackPerPayloadWithoutInteriorIcon = true,
+        bool EncodePlainNewLinesAsMacro = true)
+    {
+        public static readonly SeStringTranslationOptions Default = new(
+            AllowMultiLine: true,
+            IgnoreTrailingWhitespaceAfterIcon: false,
+            FallbackPerPayloadWithoutInteriorIcon: true,
+            EncodePlainNewLinesAsMacro: true);
+    }
+
     /// <summary>
     /// Rebuilds a null-terminated binary SeString by replacing payloads in
-    /// <c>[firstTextIndex, lastTextIndex]</c> with <paramref name="translated"/> while keeping
-    /// outer macro envelopes intact and dropping any trailing closing <c>Italic</c> whose opening
-    /// tag sat inside the replaced text span.
+    /// <c>[firstTextIndex, lastTextIndex]</c> with <paramref name="translated"/> while preserving
+    /// balanced outer formatting macros. Fails open (<see langword="false"/>) when any non-benign
+    /// interior macro appears or when total parity across a benign formatting macro is odd.
     /// </summary>
-    public static byte[] BuildWholeSeStringOutput(
+    public static bool TryBuildWholeSeStringOutput(
         ReadOnlySeStringSpan seString,
         int firstTextIndex,
         int lastTextIndex,
         string translated,
-        bool encodeNewLinesAsMacro)
+        bool encodeNewLinesAsMacro,
+        out byte[] output)
     {
-        var skippedItalicCount = 0;
+        output = [];
+        Dictionary<MacroCode, int>? leadingCounts = null;
+        Dictionary<MacroCode, int>? interiorCounts = null;
+        Dictionary<MacroCode, int>? trailingCounts = null;
         var index = 0;
+
+        foreach (var payload in seString)
+        {
+            if (index < firstTextIndex)
+            {
+                if (payload.Type == ReadOnlySePayloadType.Macro && IsBenignFormattingMacro(payload.MacroCode))
+                    IncrementCount(ref leadingCounts, payload.MacroCode);
+            }
+            else if (index > lastTextIndex)
+            {
+                if (payload.Type == ReadOnlySePayloadType.Macro && IsBenignFormattingMacro(payload.MacroCode))
+                    IncrementCount(ref trailingCounts, payload.MacroCode);
+            }
+            else if (payload.Type == ReadOnlySePayloadType.Macro)
+            {
+                switch (payload.MacroCode)
+                {
+                    case MacroCode.NewLine:
+                    case MacroCode.Hyphen:
+                    case MacroCode.NonBreakingSpace:
+                    case MacroCode.SoftHyphen:
+                        break;
+                    default:
+                        if (!IsBenignFormattingMacro(payload.MacroCode))
+                            return false;
+                        IncrementCount(ref interiorCounts, payload.MacroCode);
+                        break;
+                }
+            }
+
+            index++;
+        }
+
+        if (!TryComputeOuterFormattingBalance(leadingCounts, interiorCounts, trailingCounts, out var outerAdjustments))
+            return false;
+
         var outputByteCount = encodeNewLinesAsMacro
             ? MeasureTranslatedSeStringBytes(translated)
             : Encoding.UTF8.GetByteCount(translated);
 
+        Dictionary<MacroCode, int>? seenLeading = null;
+        Dictionary<MacroCode, int>? skippedTrailing = null;
+        index = 0;
         foreach (var payload in seString)
         {
-            if (index >= firstTextIndex && index <= lastTextIndex)
-            {
-                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
-                    skippedItalicCount++;
-            }
-            else if (index > lastTextIndex
-                     && skippedItalicCount > 0
-                     && payload.Type == ReadOnlySePayloadType.Macro
-                     && payload.MacroCode == MacroCode.Italic)
-            {
-                // Drop trailing closing <Italic(0)> whose opening <Italic(1)> sat inside the
-                // replaced phrase (such as "The <italic(1)>Astalicia<italic(0)>").
-                skippedItalicCount--;
-            }
-            else
+            if ((index < firstTextIndex || index > lastTextIndex)
+                && (payload.Type != ReadOnlySePayloadType.Macro
+                    || ShouldKeepOuterMacro(
+                        payload.MacroCode,
+                        isLeading: index < firstTextIndex,
+                        outerAdjustments,
+                        ref seenLeading,
+                        ref skippedTrailing)))
             {
                 outputByteCount += payload.EnvelopeByteLength;
             }
@@ -132,30 +202,280 @@ internal static unsafe class SeStringNodeText
             index++;
         }
 
-        var output = new byte[outputByteCount + 1];
+        var buffer = new byte[outputByteCount + 1];
         var cursor = 0;
-        var remainingSkippedItalics = 0;
+        seenLeading = null;
+        skippedTrailing = null;
         index = 0;
         foreach (var payload in seString)
         {
             if (index == firstTextIndex)
             {
                 cursor += encodeNewLinesAsMacro
-                    ? WriteTranslatedSeStringBytes(translated, output.AsSpan(cursor))
-                    : Encoding.UTF8.GetBytes(translated, output.AsSpan(cursor));
+                    ? WriteTranslatedSeStringBytes(translated, buffer.AsSpan(cursor))
+                    : Encoding.UTF8.GetBytes(translated, buffer.AsSpan(cursor));
             }
 
-            if (index >= firstTextIndex && index <= lastTextIndex)
+            if ((index < firstTextIndex || index > lastTextIndex)
+                && (payload.Type != ReadOnlySePayloadType.Macro
+                    || ShouldKeepOuterMacro(
+                        payload.MacroCode,
+                        isLeading: index < firstTextIndex,
+                        outerAdjustments,
+                        ref seenLeading,
+                        ref skippedTrailing)))
             {
-                if (payload.Type == ReadOnlySePayloadType.Macro && payload.MacroCode == MacroCode.Italic)
-                    remainingSkippedItalics++;
+                cursor += payload.WriteEnvelopeTo(buffer.AsSpan(cursor));
             }
-            else if (index > lastTextIndex
-                     && remainingSkippedItalics > 0
-                     && payload.Type == ReadOnlySePayloadType.Macro
-                     && payload.MacroCode == MacroCode.Italic)
+
+            index++;
+        }
+
+        output = buffer;
+        return true;
+    }
+
+    /// <summary>
+    /// Shared SeString translation pipeline with plain-text fast path, mandatory
+    /// <see cref="NativeSeString.TryValidate"/>, <c>Icon</c>/<c>Icon2</c> decor detection,
+    /// balanced whole-span replacement, and optional per-payload fallback.
+    /// </summary>
+    public static bool TryTranslateWithIconFallback<TState>(
+        ReadOnlySpan<byte> rawBytes,
+        in TState state,
+        TryTranslateWholeSpanDelegate<TState> tryTranslateWhole,
+        TryTranslatePayloadDelegate<TState>? tryTranslatePayload,
+        out string displayKey,
+        out byte[] translatedUtf8,
+        out bool isMultiLine,
+        RejectPlainTextDelegate<TState>? shouldRejectPlainText = null,
+        Func<string, bool, string>? fitPerPayload = null,
+        SeStringTranslationOptions? options = null)
+        where TState : allows ref struct
+    {
+        var opts = options ?? SeStringTranslationOptions.Default;
+        displayKey = string.Empty;
+        translatedUtf8 = [];
+        isMultiLine = false;
+
+        if (rawBytes.IsEmpty)
+            return false;
+
+        if (!HasSeStringMacros(rawBytes))
+        {
+            var plain = Encoding.UTF8.GetString(rawBytes);
+            if (plain.Contains('\u00A0'))
+                plain = plain.Replace('\u00A0', ' ');
+            if (string.IsNullOrWhiteSpace(plain))
+                return false;
+
+            isMultiLine = plain.IndexOfAny(['\r', '\n']) >= 0;
+            if (!opts.AllowMultiLine && isMultiLine)
+                return false;
+
+            if (shouldRejectPlainText is not null && shouldRejectPlainText(in state, plain))
+                return false;
+
+            if (tryTranslateWhole(in state, plain, hasDecorIcon: false, ref isMultiLine, out var wholeKey, out var wholeTranslated)
+                && !string.IsNullOrEmpty(wholeTranslated))
             {
-                remainingSkippedItalics--;
+                var encodeNewLines = opts.EncodePlainNewLinesAsMacro
+                                     && (isMultiLine || wholeTranslated.IndexOfAny(['\r', '\n']) >= 0);
+                var wholeBytes = encodeNewLines
+                    ? EncodeSeStringWithNewLines(wholeTranslated)
+                    : ToNullTerminatedUtf8(wholeTranslated);
+                if (!wholeBytes.AsSpan(0, wholeBytes.Length - 1).SequenceEqual(rawBytes))
+                {
+                    displayKey = wholeKey;
+                    translatedUtf8 = wholeBytes;
+                    return true;
+                }
+            }
+
+            if (isMultiLine && tryTranslatePayload is not null && opts.FallbackPerPayloadWithoutInteriorIcon)
+            {
+                if (tryTranslatePayload(in state, plain, hasDecorIcon: false, isMultiLine, out var replaced, out var payloadHasPua))
+                {
+                    if (!isMultiLine && fitPerPayload is not null && replaced.Length > 0)
+                        replaced = fitPerPayload(replaced, payloadHasPua);
+
+                    var fallbackBytes = opts.EncodePlainNewLinesAsMacro
+                        ? EncodeSeStringWithNewLines(replaced)
+                        : ToNullTerminatedUtf8(replaced);
+                    if (!fallbackBytes.AsSpan(0, fallbackBytes.Length - 1).SequenceEqual(rawBytes))
+                    {
+                        displayKey = replaced;
+                        translatedUtf8 = fallbackBytes;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        if (!NativeSeString.TryValidate(rawBytes, out _))
+            return false;
+
+        var seString = new ReadOnlySeStringSpan(rawBytes);
+        var plainBuilder = new StringBuilder(rawBytes.Length);
+        var hasDecorIcon = false;
+        var hasNewLineMacro = false;
+        var hasInteriorIcon = false;
+        var seenIconAfterText = false;
+        var firstTextIndex = -1;
+        var lastTextIndex = -1;
+        var payloadCount = 0;
+
+        foreach (var payload in seString)
+        {
+            var currentIndex = payloadCount++;
+            if (payload.Type == ReadOnlySePayloadType.Macro)
+            {
+                switch (payload.MacroCode)
+                {
+                    case MacroCode.NewLine:
+                        if (!opts.AllowMultiLine)
+                            return false;
+                        plainBuilder.Append('\n');
+                        hasNewLineMacro = true;
+                        isMultiLine = true;
+                        break;
+                    case MacroCode.Hyphen:
+                        plainBuilder.Append('-');
+                        break;
+                    case MacroCode.NonBreakingSpace:
+                        plainBuilder.Append(' ');
+                        break;
+                    case MacroCode.SoftHyphen:
+                        break;
+                    case MacroCode.Icon:
+                    case MacroCode.Icon2:
+                        hasDecorIcon = true;
+                        if (firstTextIndex >= 0)
+                            seenIconAfterText = true;
+                        break;
+                }
+
+                continue;
+            }
+
+            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
+            {
+                var segment = Encoding.UTF8.GetString(payload.Body);
+                if (segment.IndexOfAny(['\r', '\n']) >= 0)
+                {
+                    if (!opts.AllowMultiLine)
+                        return false;
+                    isMultiLine = true;
+                }
+
+                if (segment.Contains('\u00A0'))
+                    segment = segment.Replace('\u00A0', ' ');
+
+                if (opts.IgnoreTrailingWhitespaceAfterIcon
+                    && seenIconAfterText
+                    && string.IsNullOrWhiteSpace(segment))
+                {
+                    continue;
+                }
+
+                if (firstTextIndex < 0)
+                    firstTextIndex = currentIndex;
+                else if (seenIconAfterText)
+                    hasInteriorIcon = true;
+
+                lastTextIndex = currentIndex;
+                plainBuilder.Append(segment);
+            }
+        }
+
+        if (firstTextIndex < 0)
+            return false;
+
+        var plainText = plainBuilder.ToString();
+        if (string.IsNullOrWhiteSpace(plainText))
+            return false;
+
+        if (shouldRejectPlainText is not null && shouldRejectPlainText(in state, plainText))
+            return false;
+
+        if (!hasInteriorIcon
+            && tryTranslateWhole(in state, plainText, hasDecorIcon, ref isMultiLine, out var seWholeKey, out var seWholeTranslated)
+            && !string.IsNullOrEmpty(seWholeTranslated))
+        {
+            var encodeNewLines = opts.EncodePlainNewLinesAsMacro
+                                 && (hasNewLineMacro || isMultiLine || seWholeTranslated.IndexOfAny(['\r', '\n']) >= 0);
+            if (TryBuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, seWholeTranslated, encodeNewLines, out var wholeBytes)
+                && !wholeBytes.AsSpan(0, wholeBytes.Length - 1).SequenceEqual(rawBytes))
+            {
+                displayKey = seWholeKey;
+                translatedUtf8 = wholeBytes;
+                return true;
+            }
+        }
+
+        if (tryTranslatePayload is null || (!hasInteriorIcon && !opts.FallbackPerPayloadWithoutInteriorIcon))
+            return false;
+
+        string?[]? replacements = null;
+        var anyTranslated = false;
+        var anyPua = false;
+        var firstTranslatedKey = string.Empty;
+        var index = 0;
+
+        foreach (var payload in seString)
+        {
+            var currentIndex = index++;
+            if (payload.Type != ReadOnlySePayloadType.Text || payload.Body.IsEmpty)
+                continue;
+
+            var text = Encoding.UTF8.GetString(payload.Body);
+            if (tryTranslatePayload(in state, text, hasDecorIcon, isMultiLine, out var replaced, out var payloadHasPua))
+            {
+                replacements ??= new string?[payloadCount];
+                replacements[currentIndex] = replaced;
+                anyTranslated = true;
+                if (payloadHasPua)
+                    anyPua = true;
+                if (firstTranslatedKey.Length == 0)
+                    firstTranslatedKey = replaced;
+            }
+        }
+
+        if (!anyTranslated || replacements is null)
+            return false;
+
+        var decorPresent = hasDecorIcon || anyPua;
+        if (!isMultiLine && fitPerPayload is not null)
+        {
+            for (var i = 0; i < replacements.Length; i++)
+            {
+                if (replacements[i] is { Length: > 0 } singleLine)
+                    replacements[i] = fitPerPayload(singleLine, decorPresent);
+            }
+        }
+
+        var outputByteCount = 0;
+        index = 0;
+        foreach (var payload in seString)
+        {
+            outputByteCount += replacements[index] is { } rep
+                ? (opts.EncodePlainNewLinesAsMacro ? MeasureTranslatedSeStringBytes(rep) : Encoding.UTF8.GetByteCount(rep))
+                : payload.EnvelopeByteLength;
+            index++;
+        }
+
+        var output = new byte[outputByteCount + 1];
+        var cursor = 0;
+        index = 0;
+        foreach (var payload in seString)
+        {
+            if (replacements[index] is { } rep)
+            {
+                cursor += opts.EncodePlainNewLinesAsMacro
+                    ? WriteTranslatedSeStringBytes(rep, output.AsSpan(cursor))
+                    : Encoding.UTF8.GetBytes(rep, output.AsSpan(cursor));
             }
             else
             {
@@ -165,7 +485,12 @@ internal static unsafe class SeStringNodeText
             index++;
         }
 
-        return output;
+        if (output.AsSpan(0, cursor).SequenceEqual(rawBytes))
+            return false;
+
+        displayKey = firstTranslatedKey;
+        translatedUtf8 = output;
+        return true;
     }
 
     /// <summary>
@@ -201,7 +526,7 @@ internal static unsafe class SeStringNodeText
             isMultiLine = nodeIsMultiLine || textMultiLine;
             var fitted = !isMultiLine && fitPlainText is not null ? fitPlainText(chinese) : chinese;
             displayKey = chinese;
-            translatedUtf8 = EnsureSeStringNewLines(ToNullTerminatedUtf8(fitted));
+            translatedUtf8 = EncodeSeStringWithNewLines(fitted);
             return true;
         }
 
@@ -275,23 +600,8 @@ internal static unsafe class SeStringNodeText
             idx++;
         }
 
-        HashSet<MacroCode>? dropOuterFormatting = null;
-        if (interiorCounts is not null)
-        {
-            foreach (var (code, interiorCount) in interiorCounts)
-            {
-                if ((interiorCount & 1) == 0)
-                    continue;
-
-                var leadCount = leadingCounts is not null ? leadingCounts.GetValueOrDefault(code) : 0;
-                var trailCount = trailingCounts is not null ? trailingCounts.GetValueOrDefault(code) : 0;
-                if (((leadCount + interiorCount + trailCount) & 1) != 0)
-                    return false;
-
-                dropOuterFormatting ??= [];
-                dropOuterFormatting.Add(code);
-            }
-        }
+        if (!TryComputeOuterFormattingBalance(leadingCounts, interiorCounts, trailingCounts, out var outerAdjustments))
+            return false;
 
         var combinedPlain = textBuilder.ToString();
         if (!tryTranslatePlain(in state, combinedPlain, out var translatedText, out var combinedMultiLine))
@@ -301,12 +611,19 @@ internal static unsafe class SeStringNodeText
         var fittedText = !isMultiLine && fitPlainText is not null ? fitPlainText(translatedText) : translatedText;
 
         var totalBytes = MeasureTranslatedSeStringBytes(fittedText);
+        Dictionary<MacroCode, int>? seenLeading = null;
+        Dictionary<MacroCode, int>? skippedTrailing = null;
         idx = 0;
         foreach (var payload in seString)
         {
             if ((idx < firstTextIndex || idx > lastTextIndex)
                 && payload.Type == ReadOnlySePayloadType.Macro
-                && (dropOuterFormatting is null || !dropOuterFormatting.Contains(payload.MacroCode)))
+                && ShouldKeepOuterMacro(
+                    payload.MacroCode,
+                    isLeading: idx < firstTextIndex,
+                    outerAdjustments,
+                    ref seenLeading,
+                    ref skippedTrailing))
             {
                 totalBytes += payload.EnvelopeByteLength;
             }
@@ -317,6 +634,8 @@ internal static unsafe class SeStringNodeText
         var output = new byte[totalBytes + 1];
         var cursor = 0;
         var wroteText = false;
+        seenLeading = null;
+        skippedTrailing = null;
         idx = 0;
         foreach (var payload in seString)
         {
@@ -328,7 +647,12 @@ internal static unsafe class SeStringNodeText
 
             if ((idx < firstTextIndex || idx > lastTextIndex)
                 && payload.Type == ReadOnlySePayloadType.Macro
-                && (dropOuterFormatting is null || !dropOuterFormatting.Contains(payload.MacroCode)))
+                && ShouldKeepOuterMacro(
+                    payload.MacroCode,
+                    isLeading: idx < firstTextIndex,
+                    outerAdjustments,
+                    ref seenLeading,
+                    ref skippedTrailing))
             {
                 cursor += payload.WriteEnvelopeTo(output.AsSpan(cursor));
             }
@@ -382,5 +706,64 @@ internal static unsafe class SeStringNodeText
     {
         counts ??= [];
         counts[code] = counts.TryGetValue(code, out var n) ? n + 1 : 1;
+    }
+
+    private static bool TryComputeOuterFormattingBalance(
+        Dictionary<MacroCode, int>? leadingCounts,
+        Dictionary<MacroCode, int>? interiorCounts,
+        Dictionary<MacroCode, int>? trailingCounts,
+        out Dictionary<MacroCode, (int KeepLeading, int SkipTrailing)>? adjustments)
+    {
+        adjustments = null;
+        if (interiorCounts is null)
+            return true;
+
+        foreach (var (code, interiorCount) in interiorCounts)
+        {
+            if ((interiorCount & 1) == 0)
+                continue;
+
+            var leadCount = leadingCounts is not null ? leadingCounts.GetValueOrDefault(code) : 0;
+            var trailCount = trailingCounts is not null ? trailingCounts.GetValueOrDefault(code) : 0;
+            if (((leadCount + interiorCount + trailCount) & 1) != 0)
+                return false;
+
+            var keep = Math.Min(leadCount, trailCount);
+            (adjustments ??= [])[code] = (keep, trailCount - keep);
+        }
+
+        return true;
+    }
+
+    private static bool ShouldKeepOuterMacro(
+        MacroCode code,
+        bool isLeading,
+        Dictionary<MacroCode, (int KeepLeading, int SkipTrailing)>? adjustments,
+        ref Dictionary<MacroCode, int>? seenLeading,
+        ref Dictionary<MacroCode, int>? skippedTrailing)
+    {
+        if (adjustments is null || !adjustments.TryGetValue(code, out var adj))
+            return true;
+
+        if (isLeading)
+        {
+            var seen = seenLeading is not null ? seenLeading.GetValueOrDefault(code) : 0;
+            if (seen < adj.KeepLeading)
+            {
+                (seenLeading ??= [])[code] = seen + 1;
+                return true;
+            }
+
+            return false;
+        }
+
+        var skipped = skippedTrailing is not null ? skippedTrailing.GetValueOrDefault(code) : 0;
+        if (skipped < adj.SkipTrailing)
+        {
+            (skippedTrailing ??= [])[code] = skipped + 1;
+            return false;
+        }
+
+        return true;
     }
 }

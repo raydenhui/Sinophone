@@ -266,6 +266,18 @@ internal static class MapTextPolicy
     /// preserving all SeString macros (inline icons, colors, line breaks), PUA glyphs, coordinates,
     /// and rank/level badges.
     /// </summary>
+    private readonly record struct MapSeStringState(
+        NativeSurfaceLookup Lookup,
+        IReadOnlyDictionary<string, string>? PriorityOverrides,
+        bool IncludeTooltipCategories,
+        bool ExcludeStatusTooltips,
+        bool ShowEnglish,
+        Func<string, bool, string>? FitPlainText);
+
+    private readonly record struct WeatherTooltipState(
+        NativeSurfaceLookup Lookup,
+        bool ShowEnglish);
+
     public static bool TryTranslateSeString(
         ReadOnlySpan<byte> rawBytes,
         NativeSurfaceLookup lookup,
@@ -278,195 +290,59 @@ internal static class MapTextPolicy
         out byte[] translatedUtf8,
         out bool isMultiLine)
     {
-        displayKey = string.Empty;
-        translatedUtf8 = [];
-        isMultiLine = false;
+        var state = new MapSeStringState(
+            lookup,
+            priorityOverrides,
+            includeTooltipCategories,
+            excludeStatusTooltips,
+            showEnglish,
+            fitPlainText);
 
-        if (rawBytes.IsEmpty)
-            return false;
-
-        var seString = new ReadOnlySeStringSpan(rawBytes);
-
-        // Extract plain text once for status-tooltip exclusion, whole-SeString lookup, and multiline detection.
-        var plainBuilder = new StringBuilder(rawBytes.Length);
-        var hasDecorIcon = false;
-        var hasNewLineMacro = false;
-        var hasInteriorIcon = false;
-        var seenIconAfterText = false;
-        var firstTextIndex = -1;
-        var lastTextIndex = -1;
-        var payloadCount = 0;
-        foreach (var payload in seString)
-        {
-            var currentIndex = payloadCount++;
-            if (payload.Type == ReadOnlySePayloadType.Macro)
+        return SeStringNodeText.TryTranslateWithIconFallback(
+            rawBytes,
+            in state,
+            static (in MapSeStringState s, string plainText, bool hasDecorIcon, ref bool multiLine, out string key, out string translated) =>
             {
-                switch (payload.MacroCode)
+                key = string.Empty;
+                translated = string.Empty;
+                if (!TryTranslateLine(
+                        plainText,
+                        s.Lookup.Maps,
+                        s.PriorityOverrides,
+                        s.IncludeTooltipCategories,
+                        s.ShowEnglish,
+                        out var wholeTranslated,
+                        out var wholePua))
                 {
-                    case MacroCode.NewLine:
-                        plainBuilder.Append('\n');
-                        hasNewLineMacro = true;
-                        isMultiLine = true;
-                        break;
-                    case MacroCode.Hyphen:
-                        plainBuilder.Append('-');
-                        break;
-                    case MacroCode.NonBreakingSpace:
-                        plainBuilder.Append(' ');
-                        break;
-                    case MacroCode.Icon:
-                    case MacroCode.Icon2:
-                        hasDecorIcon = true;
-                        if (firstTextIndex >= 0)
-                            seenIconAfterText = true;
-                        break;
+                    return false;
                 }
 
-                continue;
-            }
+                if (wholeTranslated.IndexOfAny(['\r', '\n']) >= 0)
+                    multiLine = true;
 
-            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-            {
-                if (firstTextIndex < 0)
-                    firstTextIndex = currentIndex;
-                else if (seenIconAfterText)
-                    hasInteriorIcon = true;
+                var wholeDecorPresent = hasDecorIcon || wholePua;
+                if (!multiLine && s.FitPlainText is not null)
+                    wholeTranslated = s.FitPlainText(wholeTranslated, wholeDecorPresent);
 
-                lastTextIndex = currentIndex;
-                var segment = Encoding.UTF8.GetString(payload.Body);
-                if (segment.Contains('\u00A0'))
-                    segment = segment.Replace('\u00A0', ' ');
-                if (segment.IndexOfAny(['\r', '\n']) >= 0)
-                    isMultiLine = true;
-                plainBuilder.Append(segment);
-            }
-        }
-
-        var plainText = plainBuilder.ToString();
-        if (string.IsNullOrWhiteSpace(plainText))
-            return false;
-
-        if (excludeStatusTooltips && IsStatusTooltipText(lookup, plainText))
-            return false;
-
-        // Try matching the full reconstructed SeString plain text first so multi-line,
-        // hyphenated, and mid-phrase italicized PlaceNames (for example
-        // "Carline Canopy<br>(Adventurers' Guild)", "Atelier Fen<-->Yll", and
-        // "The <italic(1)>Astalicia<italic(0)>") translate as one label while preserving
-        // any outer color/icon envelope macros.
-        if (firstTextIndex >= 0
-            && !hasInteriorIcon
-            && (payloadCount > 1 || isMultiLine)
-            && TryTranslateLine(
-                plainText,
-                lookup.Maps,
-                priorityOverrides,
-                includeTooltipCategories,
-                showEnglish,
-                out var wholeTranslated,
-                out var wholePua))
-        {
-            if (wholeTranslated.IndexOfAny(['\r', '\n']) >= 0)
-                isMultiLine = true;
-
-            var wholeDecorPresent = hasDecorIcon || wholePua;
-            if (!isMultiLine && fitPlainText is not null)
-                wholeTranslated = fitPlainText(wholeTranslated, wholeDecorPresent);
-
-            if (!string.IsNullOrEmpty(wholeTranslated))
-            {
-                var encodeNewLines = hasNewLineMacro || wholeTranslated.IndexOfAny(['\r', '\n']) >= 0;
-                var wholeBytes = SeStringNodeText.BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, wholeTranslated, encodeNewLines);
-                if (!wholeBytes.AsSpan(0, wholeBytes.Length - 1).SequenceEqual(rawBytes))
-                {
-                    displayKey = wholeTranslated;
-                    translatedUtf8 = wholeBytes;
-                    return true;
-                }
-            }
-        }
-
-        string?[]? replacements = null;
-        var anyTranslated = false;
-        var anyPua = false;
-        var firstTranslatedKey = string.Empty;
-        var index = 0;
-
-        foreach (var payload in seString)
-        {
-            var currentIndex = index++;
-            if (payload.Type != ReadOnlySePayloadType.Text || payload.Body.IsEmpty)
-                continue;
-
-            var text = Encoding.UTF8.GetString(payload.Body);
-            if (TryTranslateTextPayload(
-                    text,
-                    lookup.Maps,
-                    priorityOverrides,
-                    includeTooltipCategories,
-                    showEnglish,
-                    out var replaced,
-                    out var payloadHasPua))
-            {
-                replacements ??= new string?[payloadCount];
-                replacements[currentIndex] = replaced;
-                anyTranslated = true;
-                if (payloadHasPua)
-                    anyPua = true;
-                if (firstTranslatedKey.Length == 0)
-                    firstTranslatedKey = replaced;
-            }
-        }
-
-        if (!anyTranslated || replacements is null)
-            return false;
-
-        var decorPresent = hasDecorIcon || anyPua;
-
-        // Apply optional column truncation on single-line nodes (e.g. Teleport / TelepotTown /
-        // AreaMap dropdown rows) while keeping inline SeString macros intact.
-        if (!isMultiLine && fitPlainText is not null)
-        {
-            for (var i = 0; i < replacements.Length; i++)
-            {
-                if (replacements[i] is { Length: > 0 } singleLine)
-                    replacements[i] = fitPlainText(singleLine, decorPresent);
-            }
-        }
-
-        var outputByteCount = 0;
-        index = 0;
-        foreach (var payload in seString)
-        {
-            outputByteCount += replacements[index] is { } rep
-                ? SeStringNodeText.MeasureTranslatedSeStringBytes(rep)
-                : payload.EnvelopeByteLength;
-            index++;
-        }
-
-        var output = new byte[outputByteCount + 1];
-        var cursor = 0;
-        index = 0;
-        foreach (var payload in seString)
-        {
-            if (replacements[index] is { } rep)
-            {
-                cursor += SeStringNodeText.WriteTranslatedSeStringBytes(rep, output.AsSpan(cursor));
-            }
-            else
-            {
-                cursor += payload.WriteEnvelopeTo(output.AsSpan(cursor));
-            }
-
-            index++;
-        }
-
-        if (output.AsSpan(0, cursor).SequenceEqual(rawBytes))
-            return false;
-
-        displayKey = firstTranslatedKey;
-        translatedUtf8 = output;
-        return true;
+                key = wholeTranslated;
+                translated = wholeTranslated;
+                return !string.IsNullOrEmpty(translated);
+            },
+            static (in MapSeStringState s, string payloadText, bool _, bool _, out string replaced, out bool payloadHasPua) =>
+                TryTranslateTextPayload(
+                    payloadText,
+                    s.Lookup.Maps,
+                    s.PriorityOverrides,
+                    s.IncludeTooltipCategories,
+                    s.ShowEnglish,
+                    out replaced,
+                    out payloadHasPua),
+            out displayKey,
+            out translatedUtf8,
+            out isMultiLine,
+            shouldRejectPlainText: static (in MapSeStringState s, string plainText) =>
+                s.ExcludeStatusTooltips && IsStatusTooltipText(s.Lookup, plainText),
+            fitPerPayload: fitPlainText);
     }
 
     /// <summary>
@@ -484,159 +360,104 @@ internal static class MapTextPolicy
         out byte[] translatedUtf8,
         out bool isMultiLine)
     {
-        displayKey = string.Empty;
-        translatedUtf8 = [];
-        isMultiLine = false;
-
-        if (rawBytes.IsEmpty)
-            return false;
-
-        var seString = new ReadOnlySeStringSpan(rawBytes);
-        var plainBuilder = new StringBuilder(rawBytes.Length);
-        var hasNewLineMacro = false;
-        var hasInteriorIcon = false;
-        var seenIconAfterText = false;
-        var firstTextIndex = -1;
-        var lastTextIndex = -1;
-        var payloadCount = 0;
-
-        foreach (var payload in seString)
-        {
-            var currentIndex = payloadCount++;
-            if (payload.Type == ReadOnlySePayloadType.Macro)
+        var state = new WeatherTooltipState(lookup, showEnglish);
+        return SeStringNodeText.TryTranslateWithIconFallback(
+            rawBytes,
+            in state,
+            static (in WeatherTooltipState s, string plainText, bool _, ref bool multiLine, out string key, out string translated) =>
             {
-                switch (payload.MacroCode)
+                key = string.Empty;
+                translated = string.Empty;
+
+                var segments = SplitLineSegments(plainText);
+                var firstNonEmptyIdx = -1;
+                for (var i = 0; i < segments.Count; i++)
                 {
-                    case MacroCode.NewLine:
-                        plainBuilder.Append('\n');
-                        hasNewLineMacro = true;
-                        isMultiLine = true;
+                    if (!IsWhitespaceOnly(plainText, segments[i].Start, segments[i].End))
+                    {
+                        firstNonEmptyIdx = i;
                         break;
-                    case MacroCode.Hyphen:
-                        plainBuilder.Append('-');
-                        break;
-                    case MacroCode.NonBreakingSpace:
-                        plainBuilder.Append(' ');
-                        break;
-                    case MacroCode.Icon:
-                    case MacroCode.Icon2:
-                        if (firstTextIndex >= 0)
-                            seenIconAfterText = true;
-                        break;
+                    }
                 }
 
-                continue;
-            }
+                if (firstNonEmptyIdx < 0)
+                    return false;
 
-            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-            {
-                if (firstTextIndex < 0)
-                    firstTextIndex = currentIndex;
-                else if (seenIconAfterText)
-                    hasInteriorIcon = true;
+                var firstSeg = segments[firstNonEmptyIdx];
+                var firstLine = plainText[firstSeg.Start..firstSeg.End];
+                if (!TryTranslateWeatherNameLine(firstLine, s.Lookup.Maps, s.ShowEnglish, out var translatedFirstLine))
+                    return false;
 
-                lastTextIndex = currentIndex;
-                var segment = Encoding.UTF8.GetString(payload.Body);
-                if (segment.Contains('\u00A0'))
-                    segment = segment.Replace('\u00A0', ' ');
-                if (segment.IndexOfAny(['\r', '\n']) >= 0)
-                    isMultiLine = true;
-                plainBuilder.Append(segment);
-            }
-        }
-
-        if (firstTextIndex < 0 || hasInteriorIcon)
-            return false;
-
-        var plainText = plainBuilder.ToString();
-        if (string.IsNullOrWhiteSpace(plainText) || IsStatusTooltipText(lookup, plainText))
-            return false;
-
-        var segments = SplitLineSegments(plainText);
-        var firstNonEmptyIdx = -1;
-        for (var i = 0; i < segments.Count; i++)
-        {
-            if (!IsWhitespaceOnly(plainText, segments[i].Start, segments[i].End))
-            {
-                firstNonEmptyIdx = i;
-                break;
-            }
-        }
-
-        if (firstNonEmptyIdx < 0)
-            return false;
-
-        var firstSeg = segments[firstNonEmptyIdx];
-        var firstLine = plainText[firstSeg.Start..firstSeg.End];
-        if (!TryTranslateWeatherNameLine(firstLine, lookup.Maps, showEnglish, out var translatedFirstLine))
-            return false;
-
-        var sb = new StringBuilder(plainText.Length + 16);
-        for (var i = 0; i < firstNonEmptyIdx; i++)
-        {
-            sb.Append(plainText, segments[i].Start, segments[i].End - segments[i].Start);
-            AppendSegmentBreak(sb, plainText, segments[i]);
-        }
-
-        sb.Append(translatedFirstLine);
-
-        var nextNonEmptyIdx = -1;
-        for (var i = firstNonEmptyIdx + 1; i < segments.Count; i++)
-        {
-            if (!IsWhitespaceOnly(plainText, segments[i].Start, segments[i].End))
-            {
-                nextNonEmptyIdx = i;
-                break;
-            }
-        }
-
-        if (nextNonEmptyIdx >= 0)
-        {
-            var lastNonEmptyIdx = segments.Count - 1;
-            while (lastNonEmptyIdx > nextNonEmptyIdx
-                   && IsWhitespaceOnly(plainText, segments[lastNonEmptyIdx].Start, segments[lastNonEmptyIdx].End))
-            {
-                lastNonEmptyIdx--;
-            }
-
-            var restText = plainText[segments[nextNonEmptyIdx].Start..segments[lastNonEmptyIdx].End];
-            if (lookup.Maps.TryResolveWeatherDescriptionByEnglish(restText, out var cnDesc))
-            {
-                sb.Append('\n');
-                sb.Append(cnDesc);
-                isMultiLine = true;
-            }
-            else if (AreAllNonEmptyLinesCoordinates(plainText, segments, nextNonEmptyIdx, lastNonEmptyIdx))
-            {
-                AppendSegmentBreak(sb, plainText, firstSeg);
-                for (var i = firstNonEmptyIdx + 1; i < segments.Count; i++)
+                var sb = new StringBuilder(plainText.Length + 16);
+                for (var i = 0; i < firstNonEmptyIdx; i++)
                 {
                     sb.Append(plainText, segments[i].Start, segments[i].End - segments[i].Start);
                     AppendSegmentBreak(sb, plainText, segments[i]);
                 }
 
-                isMultiLine = true;
-            }
-            else
-            {
-                // Non-weather body text: reject so an unrelated tooltip whose title happens to
-                // match a weather name is never altered when map windows are closed.
-                return false;
-            }
-        }
+                sb.Append(translatedFirstLine);
 
-        var translated = sb.ToString();
-        if (string.Equals(translated, plainText, StringComparison.Ordinal))
-            return false;
+                var nextNonEmptyIdx = -1;
+                for (var i = firstNonEmptyIdx + 1; i < segments.Count; i++)
+                {
+                    if (!IsWhitespaceOnly(plainText, segments[i].Start, segments[i].End))
+                    {
+                        nextNonEmptyIdx = i;
+                        break;
+                    }
+                }
 
-        var encodeNewLines = hasNewLineMacro || isMultiLine || translated.IndexOfAny(['\r', '\n']) >= 0;
-        var output = SeStringNodeText.BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, translated, encodeNewLines);
-        if (output.AsSpan(0, output.Length - 1).SequenceEqual(rawBytes))
-            return false;
+                if (nextNonEmptyIdx >= 0)
+                {
+                    var lastNonEmptyIdx = segments.Count - 1;
+                    while (lastNonEmptyIdx > nextNonEmptyIdx
+                           && IsWhitespaceOnly(plainText, segments[lastNonEmptyIdx].Start, segments[lastNonEmptyIdx].End))
+                    {
+                        lastNonEmptyIdx--;
+                    }
 
-        displayKey = translated;
-        translatedUtf8 = output;
-        return true;
+                    var restText = plainText[segments[nextNonEmptyIdx].Start..segments[lastNonEmptyIdx].End];
+                    if (s.Lookup.Maps.TryResolveWeatherDescriptionByEnglish(restText, out var cnDesc))
+                    {
+                        sb.Append('\n');
+                        sb.Append(cnDesc);
+                        multiLine = true;
+                    }
+                    else if (AreAllNonEmptyLinesCoordinates(plainText, segments, nextNonEmptyIdx, lastNonEmptyIdx))
+                    {
+                        AppendSegmentBreak(sb, plainText, firstSeg);
+                        for (var i = firstNonEmptyIdx + 1; i < segments.Count; i++)
+                        {
+                            sb.Append(plainText, segments[i].Start, segments[i].End - segments[i].Start);
+                            AppendSegmentBreak(sb, plainText, segments[i]);
+                        }
+
+                        multiLine = true;
+                    }
+                    else
+                    {
+                        // Non-weather body text: reject so an unrelated tooltip whose title happens to
+                        // match a weather name is never altered when map windows are closed.
+                        return false;
+                    }
+                }
+
+                var result = sb.ToString();
+                if (string.Equals(result, plainText, StringComparison.Ordinal))
+                    return false;
+
+                key = result;
+                translated = result;
+                return true;
+            },
+            tryTranslatePayload: null,
+            out displayKey,
+            out translatedUtf8,
+            out isMultiLine,
+            shouldRejectPlainText: static (in WeatherTooltipState s, string plainText) =>
+                IsStatusTooltipText(s.Lookup, plainText),
+            options: new SeStringNodeText.SeStringTranslationOptions(
+                FallbackPerPayloadWithoutInteriorIcon: false));
     }
 
     private static bool TryTranslateWeatherNameLine(

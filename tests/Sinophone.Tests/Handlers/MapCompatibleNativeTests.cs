@@ -1750,4 +1750,48 @@ public sealed class MapHandlerGatingTests : IDisposable
         Assert.False(mapLookup.TryResolveFishingSpotById(31u, out _));
         Assert.False(mapLookup.PlaceNameByEnglish.ContainsKey("Unknown Spot"));
     }
+
+    [Fact]
+    public void TryTranslateSeString_AndWeatherTooltip_RejectTruncatedAndGuardInteriorMacros()
+    {
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["PlaceName"] = new() { [1u] = [Encoding.UTF8.GetBytes("利姆薩·羅敏薩")] },
+            ["Weather"] = new() { [1u] = [Encoding.UTF8.GetBytes("晴朗")] },
+        };
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishPlaces: [(1u, "Limsa Lominsa", "Limsa Lominsa")],
+            englishWeathers: [(1u, "Fair Skies", "")]);
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: primaryRaw, MapLookup: mapLookup));
+
+        byte[] truncated = [0x02, 0x13, 0x05, 0x01];
+        Assert.False(MapTextPolicy.TryTranslateSeString(
+            truncated, lookup, null, false, false, false, null, out _, out _, out _));
+        Assert.False(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            truncated, lookup, false, out _, out _, out _));
+
+        byte[] colorOn = [0x02, (byte)MacroCode.ColorType, 0x03, 0xF4, 0x01, 0x03];
+        byte[] colorOff = [0x02, (byte)MacroCode.ColorType, 0x01, 0x03];
+        byte[] oddColor = [.. "Limsa "u8, .. colorOn, .. "Lominsa"u8];
+        Assert.False(MapTextPolicy.TryTranslateSeString(
+            oddColor, lookup, null, false, false, false, null, out _, out _, out _));
+
+        byte[] link = [0x02, (byte)MacroCode.Link, 0x02, 0x01, 0x03];
+        byte[] weatherWithLink = [.. "Fair "u8, .. link, .. "Skies"u8];
+        Assert.False(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            weatherWithLink, lookup, false, out _, out _, out _));
+
+        byte[] balancedWeather = [.. colorOn, .. "Fair "u8, .. colorOn, .. "Skies"u8, .. colorOff, .. colorOff];
+        Assert.True(MapTextPolicy.TryTranslateWeatherTooltipSeString(
+            balancedWeather, lookup, false, out _, out var weatherOut, out _));
+        Assert.True(weatherOut.AsSpan(0, colorOn.Length).SequenceEqual(colorOn));
+        Assert.True(weatherOut.AsSpan(weatherOut.Length - 1 - colorOff.Length, colorOff.Length).SequenceEqual(colorOff));
+    }
 }

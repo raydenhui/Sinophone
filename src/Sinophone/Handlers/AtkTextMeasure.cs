@@ -17,6 +17,9 @@ internal static unsafe class AtkTextMeasure
 
     public static (ushort Width, ushort Height) Measure(AtkTextNode* node, string text)
     {
+        if (node is null)
+            return (0, 0);
+
         var maximum = Encoding.UTF8.GetMaxByteCount(text.Length) + 1;
         byte[]? rented = maximum > StackBufferSize ? ArrayPool<byte>.Shared.Rent(maximum) : null;
         Span<byte> buffer = rented ?? stackalloc byte[StackBufferSize];

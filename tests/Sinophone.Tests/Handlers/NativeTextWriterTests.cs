@@ -357,6 +357,61 @@ public sealed unsafe class NativeTextWriterTests : IDisposable
         Assert.False(writer.WriteAt("_MiniTalk", (nint)recycled, "不應寫入"));
     }
 
+    [Fact]
+    public void RestoreAndRestoreAt_PreserveBinarySeStringBytesWithoutCallingResize_AndWriteResetsFittedStyles()
+    {
+        byte[] rawSeString = [0x02, 0x13, 0x06, 0xFE, 0xFF, 0xAA, 0xBB, 0x03, .. "Hi"u8, 0x00];
+        var talkNode = AllocTextNode(string.Empty, width: 320, height: 48, fontSize: 16, lineSpacing: 22, flags: TextFlags.None);
+        WriteRawNodeText(talkNode, rawSeString);
+        var bubbleNode = AllocTextNode(string.Empty, width: 220, height: 32, fontSize: 12, lineSpacing: 14, flags: TextFlags.None);
+        WriteRawNodeText(bubbleNode, rawSeString);
+
+        var resizeCalls = 0;
+        var seenFontOnPlainWrite = (byte)0;
+        var seenFlagsOnPlainWrite = TextFlags.None;
+
+        var writer = new NativeTextWriter(
+            new Configuration(),
+            new FakePluginLog(),
+            (node, text) =>
+            {
+                seenFontOnPlainWrite = node->FontSize;
+                seenFlagsOnPlainWrite = node->TextFlags;
+                WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(text));
+            },
+            node =>
+            {
+                resizeCalls++;
+                node->Height = (ushort)(node->FontSize * 5);
+            },
+            (addon, id) => addon == "Talk" && id == NativeTextWriter.TalkTextNodeId ? talkNode : null,
+            _ => 56,
+            setBytes: (node, utf8) => WriteRawNodeText(node, utf8));
+
+        Assert.True(writer.WriteFitted("Talk", NativeTextWriter.TalkTextNodeId, "長中文句子需要縮小字體以配合框線高度"));
+        Assert.True(talkNode->FontSize < 16);
+        Assert.True((talkNode->TextFlags & TextFlags.WordWrap) != 0);
+
+        // Plain Write after WriteFitted must reset FontSize, LineSpacing, and TextFlags back to defaults.
+        Assert.True(writer.Write("Talk", NativeTextWriter.TalkTextNodeId, "短句"));
+        Assert.Equal((byte)16, seenFontOnPlainWrite);
+        Assert.Equal(TextFlags.None, seenFlagsOnPlainWrite);
+        Assert.Equal((byte)16, talkNode->FontSize);
+        Assert.Equal((byte)22, talkNode->LineSpacing);
+        Assert.Equal(TextFlags.None, talkNode->TextFlags);
+
+        var resizesBeforeRestore = resizeCalls;
+        writer.Restore("Talk", NativeTextWriter.TalkTextNodeId);
+        Assert.Equal(resizesBeforeRestore, resizeCalls);
+        Assert.Equal(rawSeString[..^1], talkNode->NodeText.AsSpan().ToArray());
+
+        Assert.True(writer.WriteAt("_MiniTalk", (nint)bubbleNode, "泡泡文字"));
+        resizesBeforeRestore = resizeCalls;
+        writer.RestoreAt("_MiniTalk", (nint)bubbleNode);
+        Assert.Equal(resizesBeforeRestore, resizeCalls);
+        Assert.Equal(rawSeString[..^1], bubbleNode->NodeText.AsSpan().ToArray());
+    }
+
     private AtkTextNode* AllocTextNode(
         string initialText,
         ushort width,

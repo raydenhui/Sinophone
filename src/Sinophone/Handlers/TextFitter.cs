@@ -15,18 +15,22 @@ internal static class TextFitter
             return text;
 
         // If bilingual "Chinese (English)", truncate only the English copy inside parentheses first.
-        if (text.EndsWith(')') && text.IndexOf(" (", StringComparison.Ordinal) is > 0 and var parenIndex)
+        if (TrySplitBilingualLabel(text, out var chinese, out var english))
         {
-            var chinese = text[..parenIndex];
-            var english = text[(parenIndex + 2)..^1];
-            if (english.Length > 1)
+            var englishMinLen = FirstRuneLength(english);
+            if (english.Length > englishMinLen)
             {
                 var bestLen = BinarySearchFit(
-                    1,
+                    englishMinLen,
                     english.Length - 1,
-                    len => measureWidth($"{chinese} ({english[..len].TrimEnd()}…)"),
+                    len =>
+                    {
+                        var aligned = AlignSurrogateEnd(english, len);
+                        return aligned > 0 ? measureWidth($"{chinese} ({english[..aligned].TrimEnd()}…)") : int.MaxValue;
+                    },
                     maxWidth);
 
+                bestLen = AlignSurrogateEnd(english, bestLen);
                 if (bestLen >= 3)
                     return $"{chinese} ({english[..bestLen].TrimEnd()}…)";
             }
@@ -35,16 +39,74 @@ internal static class TextFitter
                 return chinese;
         }
 
-        if (text.Length == 1)
+        var firstLen = FirstRuneLength(text);
+        if (text.Length <= firstLen)
             return text;
 
         var bestPlain = BinarySearchFit(
-            1,
+            firstLen,
             text.Length - 1,
-            len => measureWidth($"{text[..len].TrimEnd()}…"),
+            len =>
+            {
+                var aligned = AlignSurrogateEnd(text, len);
+                return aligned > 0 ? measureWidth($"{text[..aligned].TrimEnd()}…") : int.MaxValue;
+            },
             maxWidth);
 
-        return bestPlain > 0 ? $"{text[..bestPlain].TrimEnd()}…" : text[..1];
+        bestPlain = AlignSurrogateEnd(text, bestPlain);
+        return bestPlain > 0 ? $"{text[..bestPlain].TrimEnd()}…" : text[..firstLen];
+    }
+
+    private static bool TrySplitBilingualLabel(string text, out string chinese, out string english)
+    {
+        chinese = string.Empty;
+        english = string.Empty;
+        if (!text.EndsWith(')'))
+            return false;
+
+        var depth = 0;
+        var openIndex = -1;
+        for (var i = text.Length - 1; i >= 0; i--)
+        {
+            if (text[i] == ')')
+            {
+                depth++;
+            }
+            else if (text[i] == '(')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    openIndex = i;
+                    break;
+                }
+            }
+        }
+
+        if (openIndex < 2 || text[openIndex - 1] != ' ')
+            return false;
+
+        var right = text[(openIndex + 1)..^1];
+        if (right.Length == 0 || NativePageFallbackText.ContainsHan(right))
+            return false;
+
+        chinese = text[..(openIndex - 1)];
+        english = right;
+        return true;
+    }
+
+    private static int FirstRuneLength(string text)
+        => text.Length >= 2 && char.IsHighSurrogate(text[0]) && char.IsLowSurrogate(text[1]) ? 2 : 1;
+
+    private static int AlignSurrogateEnd(string text, int length)
+    {
+        if (length <= 0)
+            return 0;
+
+        if (length < text.Length && char.IsHighSurrogate(text[length - 1]))
+            return length - 1;
+
+        return Math.Min(length, text.Length);
     }
 
     private static int BinarySearchFit(int low, int high, Func<int, int> measureForLen, int maxWidth)

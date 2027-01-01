@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dalamud.Game.Text.Evaluator;
 using Sinophone.Diagnostics;
 
@@ -9,27 +10,39 @@ namespace Sinophone.Handlers;
 /// </summary>
 internal static partial class SelectionPromptText
 {
-    [GeneratedRegex(@"[“""「『]([^”""」』]+)[”""」』]", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"“([^”]+)”|""([^""]+)""|「([^」]+)」|『([^』]+)』|„([^“]+)“|«([^»]+)»", RegexOptions.CultureInvariant)]
     private static partial Regex QuotedTextRegex();
 
-    [GeneratedRegex(@"(?<!Item\s)(?<!アイテム)\b(?:Level|レベル)\s*[:：]?\s*(\d+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<!Item\s)(?<!アイテム)(?<!Gegenstands)\b(?:Level|レベル|Stufe|Niveau(?!\s+d['’]objet))\s*[:：]?\s*([0-9]+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex EnglishLevelRegex();
 
-    [GeneratedRegex(@"(?:Item level|アイテムレベル)\s*[:：]?\s*(\d+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:Item level|アイテムレベル|Gegenstandsstufe|Niveau\s+d['’]objet)\s*[:：]?\s*([0-9]+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex EnglishItemLevelRegex();
 
     [GeneratedRegex(@"<Sheet\(QuestBattle,IntegerParameter\(2\),3\)\s*/>", RegexOptions.CultureInvariant)]
     private static partial Regex QuestBattleLevelRegex();
 
-    /// <summary>A number as the English shows it, including thousands separators.</summary>
-    [GeneratedRegex(@"\d[\d,]*\d|\d", RegexOptions.CultureInvariant)]
+    /// <summary>A number as the client shows it, including locale-gated thousands separators.</summary>
+    [GeneratedRegex(@"[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+", RegexOptions.CultureInvariant)]
     private static partial Regex EnglishDigitsRegex();
+
+    [GeneratedRegex(@"[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]{1,3}(?:\.[0-9]{3})+(?![0-9])|[0-9]+", RegexOptions.CultureInvariant)]
+    private static partial Regex GermanDigitsRegex();
+
+    [GeneratedRegex(@"[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]{1,3}(?:[\u00A0\u202F][0-9]{3})+(?![0-9])|[0-9]+", RegexOptions.CultureInvariant)]
+    private static partial Regex FrenchDigitsRegex();
 
     /// <summary>
     /// Digits or spelled-out small numbers (<c>one</c>..<c>twelve</c>) in document order.
     /// </summary>
-    [GeneratedRegex(@"\d[\d,]*\d|\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex EnglishNumbersOrWordsRegex();
+
+    [GeneratedRegex(@"[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]{1,3}(?:\.[0-9]{3})+(?![0-9])|[0-9]+|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex GermanNumbersOrWordsRegex();
+
+    [GeneratedRegex(@"[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]{1,3}(?:[\u00A0\u202F][0-9]{3})+(?![0-9])|[0-9]+|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex FrenchNumbersOrWordsRegex();
 
     /// <summary>
     /// A macro that renders its value from the expression inside the tag, such as
@@ -93,7 +106,8 @@ internal static partial class SelectionPromptText
         ISeStringEvaluator? evaluator,
         out string chinese,
         FailureTrace? trace = null,
-        ChineseConversion conversion = ChineseConversion.None)
+        ChineseConversion conversion = ChineseConversion.None,
+        ClientLanguage clientLanguage = ClientLanguage.English)
     {
         chinese = string.Empty;
 
@@ -123,7 +137,7 @@ internal static partial class SelectionPromptText
             && store.TryGetDialogueById(text, in context, out var idDialogue, trace))
         {
             var isRawAddon = context.Row is { Sheet: "Addon" or "Error" or "Lobby" } && AddonIndex.HasRuntimeParameters(idDialogue);
-            var resolvedById = ResolveAddonText(idDialogue, plainText, store: store);
+            var resolvedById = ResolveAddonText(idDialogue, plainText, store: store, clientLanguage: clientLanguage);
             if (isRawAddon)
                 resolvedById = ChineseConverter.Convert(resolvedById, conversion);
 
@@ -145,7 +159,7 @@ internal static partial class SelectionPromptText
 
         if (store.TryGetAddonLabel(plainText, out var addonLabel, trace))
         {
-            chinese = ResolveAddonText(addonLabel, plainText, store: store);
+            chinese = ResolveAddonText(addonLabel, plainText, store: store, clientLanguage: clientLanguage);
             if (chinese.Length > 0)
             {
                 trace?.Step("dialog.path", "label");
@@ -162,7 +176,7 @@ internal static partial class SelectionPromptText
             // A line found by its text can hold values the dialog does not pass, such as the price
             // in "Pay 2,000 gil?". The same resolve the templates use fills them from the English
             // line, and leaves the prompt English when a value cannot be filled.
-            chinese = ResolveAddonText(chinese, plainText, store: store);
+            chinese = ResolveAddonText(chinese, plainText, store: store, clientLanguage: clientLanguage);
             if (chinese.Length > 0)
             {
                 trace?.Step("dialog.path", "dialogue");
@@ -178,7 +192,7 @@ internal static partial class SelectionPromptText
                 plainText,
                 (addonText, captures, parameterIndices, macroTemplate) =>
                 {
-                    var evaluated = EvaluateAddonTemplate(evaluator, macroTemplate, captures, parameterIndices);
+                    var evaluated = EvaluateAddonTemplate(evaluator, macroTemplate, captures, parameterIndices, trace, clientLanguage);
                     if (evaluated is not null)
                     {
                         var converted = ChineseConverter.Convert(
@@ -188,7 +202,7 @@ internal static partial class SelectionPromptText
                             return converted;
                     }
 
-                    var resolved = ResolveAddonText(addonText, plainText, captures, store, parameterIndices);
+                    var resolved = ResolveAddonText(addonText, plainText, captures, store, parameterIndices, clientLanguage: clientLanguage);
                     if (resolved.Length == 0)
                         return null;
 
@@ -209,7 +223,7 @@ internal static partial class SelectionPromptText
             var trimmedPlain = MacroNormalizer.CleanForDisplay(trimmed);
             if (store.TryGetDialogue(trimmed, in textContext, null, out var trimmedDialogue, trace))
             {
-                trimmedDialogue = ResolveAddonText(trimmedDialogue, trimmedPlain, store: store);
+                trimmedDialogue = ResolveAddonText(trimmedDialogue, trimmedPlain, store: store, clientLanguage: clientLanguage);
                 if (trimmedDialogue.Length > 0)
                 {
                     trace?.Step("dialog.path", "trimmed", approximate: true);
@@ -222,7 +236,7 @@ internal static partial class SelectionPromptText
                     trimmedPlain,
                     (addonText, captures, parameterIndices, macroTemplate) =>
                     {
-                        var evaluated = EvaluateAddonTemplate(evaluator, macroTemplate, captures, parameterIndices);
+                        var evaluated = EvaluateAddonTemplate(evaluator, macroTemplate, captures, parameterIndices, trace, clientLanguage);
                         if (evaluated is not null)
                         {
                             var converted = ChineseConverter.Convert(
@@ -232,7 +246,7 @@ internal static partial class SelectionPromptText
                                 return converted;
                         }
 
-                        var resolved = ResolveAddonText(addonText, trimmedPlain, captures, store, parameterIndices);
+                        var resolved = ResolveAddonText(addonText, trimmedPlain, captures, store, parameterIndices, clientLanguage: clientLanguage);
                         if (resolved.Length == 0)
                             return null;
 
@@ -253,7 +267,7 @@ internal static partial class SelectionPromptText
             && !text.EndsWith('.')
             && store.TryGetDialogue(string.Concat(text, "."), in textContext, null, out var periodDialogue, trace))
         {
-            periodDialogue = ResolveAddonText(periodDialogue, plainText, store: store);
+            periodDialogue = ResolveAddonText(periodDialogue, plainText, store: store, clientLanguage: clientLanguage);
             if (periodDialogue.Length > 0)
             {
                 trace?.Step("dialog.path", "period", approximate: true);
@@ -334,11 +348,13 @@ internal static partial class SelectionPromptText
         ISeStringEvaluator? evaluator,
         string? macroTemplate,
         IReadOnlyList<string>? values,
-        IReadOnlyList<int>? indices)
-        => AddonTemplateEvaluator.Evaluate(evaluator, macroTemplate, values, indices);
+        IReadOnlyList<int>? indices,
+        FailureTrace? trace = null,
+        ClientLanguage clientLanguage = ClientLanguage.English)
+        => AddonTemplateEvaluator.Evaluate(evaluator, macroTemplate, values, indices, trace, clientLanguage);
 
     /// <summary>
-    /// Fills the parameters in an Addon-sheet prompt from the live English text.
+    /// Fills the parameters in an Addon-sheet prompt from the live client text.
     /// The sheet stores UNKNOWN where the game puts the quest name and levels.
     /// </summary>
     internal static string ResolveAddonText(
@@ -347,35 +363,38 @@ internal static partial class SelectionPromptText
         IReadOnlyList<string>? captures = null,
         TranslationStore? store = null,
         IReadOnlyList<int>? parameterIndices = null,
-        DateTime? now = null)
+        DateTime? now = null,
+        ClientLanguage clientLanguage = ClientLanguage.English)
     {
         if (!chinese.Contains('<') && !chinese.Contains("Parameter(", StringComparison.Ordinal))
             return MacroNormalizer.CleanForDisplay(PrivateUseCharacterRegex().Replace(chinese, string.Empty));
 
-        var questName = QuotedTextRegex().Match(liveEnglish).Groups[1].Value;
-        var level = EnglishLevelRegex().Match(liveEnglish).Groups[1].Value;
-        var itemLevel = EnglishItemLevelRegex().Match(liveEnglish).Groups[1].Value;
+        var normalizedLive = AddonTimeParser.NormalizeFullwidthDigits(liveEnglish);
+        var questName = ExtractQuotedText(liveEnglish);
+        var level = EnglishLevelRegex().Match(normalizedLive).Groups[1].Value;
+        var itemLevel = EnglishItemLevelRegex().Match(normalizedLive).Groups[1].Value;
 
         var consumedBySheet = new HashSet<int>();
         var resolved = chinese;
-        resolved = ResolveSheetNames(resolved, captures, parameterIndices, store, consumedBySheet);
+        resolved = ResolveSheetNames(resolved, captures, parameterIndices, store, consumedBySheet, clientLanguage);
 
         // A date or clock in the row is drawn from a SetTime macro. The game
         // converts the timestamp to the player's local time, and it does not pass
-        // the result to the addon, so the values are read back from the English.
-        if (!AddonTimeParser.TryResolveTimeValues(resolved, liveEnglish, now ?? DateTime.Now, out resolved))
+        // the result to the addon, so the values are read back from the live text.
+        if (!AddonTimeParser.TryResolveTimeValues(resolved, normalizedLive, now ?? DateTime.Now, out resolved, clientLanguage))
             return string.Empty;
 
         // Addon rows such as "Garden n: Patch n" use the first two integer
         // parameters. The numbers in the live prompt are their fallback value, and a price keeps the
-        // separators the English showed: "2,000" is one number, not two.
+        // separators the client showed: "2,000" is one number, not two.
+        var digitsRegex = GetDigitsRegex(clientLanguage);
         var numbers = new List<string>();
-        foreach (System.Text.RegularExpressions.Match match in EnglishDigitsRegex().Matches(liveEnglish))
+        foreach (System.Text.RegularExpressions.Match match in digitsRegex.Matches(normalizedLive))
             numbers.Add(match.Value);
 
         // English rows also spell out small numbers ("One materia affixed", "for one leve
         // allowance", "wheel slot one") while the Chinese row uses IntegerParameter(n).
-        var numbersAndWords = ExtractNumbersAndWords(liveEnglish);
+        var numbersAndWords = ExtractNumbersAndWords(normalizedLive, clientLanguage);
 
         // Resolve <If(...)> and <Switch(...)> before substituting parameters, using any known
         // integer parameters and picking the parameter-free <Else/> branch when an optional
@@ -385,11 +404,11 @@ internal static partial class SelectionPromptText
         {
             var remainingBeforeCond = CollectRemainingIntegerParameterIndices(resolved);
             preCondIntMap = BuildRemainingNumberMap(
-                resolved, captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, consumedBySheet);
+                resolved, captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, consumedBySheet, clientLanguage);
             var knownInts = CollectKnownIntegerParameters(
-                captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, remainingBeforeCond, consumedBySheet);
+                captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, remainingBeforeCond, consumedBySheet, clientLanguage);
             var availableIntParams = CollectAvailableIntParamIndices(
-                captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, remainingBeforeCond, consumedBySheet);
+                captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, remainingBeforeCond, consumedBySheet, clientLanguage);
             var availableStrParams = CollectAvailableStringParamIndices(captures, parameterIndices, questName);
 
             resolved = ConditionalText.Resolve(
@@ -410,7 +429,7 @@ internal static partial class SelectionPromptText
         // by <Sheet(...)/> name lookups (e.g. Sheet uses IntegerParameter(1) for item/aetheryte id,
         // leaving only IntegerParameter(2) for the single gil amount in the English text).
         var remainingIntMap = BuildRemainingNumberMap(
-            resolved, captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, consumedBySheet)
+            resolved, captures, parameterIndices, level, itemLevel, numbers, numbersAndWords, consumedBySheet, clientLanguage)
             ?? preCondIntMap;
 
         // A Format macro has no text of its own: it renders the value of the
@@ -419,7 +438,7 @@ internal static partial class SelectionPromptText
         var missingValue = false;
         resolved = FormattedValueRegex().Replace(resolved, match =>
         {
-            if (!int.TryParse(match.Groups[1].Value, out var index))
+            if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var index))
                 return match.Value;
 
             if (TryGetFormattedNumber(index, captures, parameterIndices, numbers, numbersAndWords, remainingIntMap, out var formatted))
@@ -445,7 +464,7 @@ internal static partial class SelectionPromptText
                 if (captured.Length > 0)
                     resolved = resolved.Replace($"StringParameter({index})", captured, StringComparison.Ordinal);
 
-                if (TryParseNumberToken(captured, out var numberText))
+                if (TryParseNumberToken(captured, clientLanguage, out var numberText))
                     resolved = resolved.Replace($"IntegerParameter({index})", numberText, StringComparison.Ordinal);
             }
         }
@@ -494,7 +513,7 @@ internal static partial class SelectionPromptText
         var seen = new HashSet<int>();
         foreach (System.Text.RegularExpressions.Match match in IntegerParamRefRegex().Matches(text))
         {
-            if (int.TryParse(match.Groups[1].Value, out var index) && index > 0)
+            if (int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index > 0)
                 seen.Add(index);
         }
 
@@ -511,7 +530,8 @@ internal static partial class SelectionPromptText
         string itemLevel,
         List<string> numbers,
         List<string> numbersAndWords,
-        HashSet<int> consumedBySheet)
+        HashSet<int> consumedBySheet,
+        ClientLanguage clientLanguage)
     {
         // Only remap remaining IntegerParameter(k) slots when a resolved <Sheet(...)/> tag
         // actually consumed an earlier IntegerParameter index; never guess for unconsumed gaps
@@ -534,7 +554,7 @@ internal static partial class SelectionPromptText
             var count = Math.Min(parameterIndices.Count, captures.Count);
             for (var i = 0; i < count; i++)
             {
-                if (parameterIndices[i] > 0 && TryParseNumberToken(captures[i], out _))
+                if (parameterIndices[i] > 0 && TryParseNumberToken(captures[i], clientLanguage, out _))
                     remaining.Remove(parameterIndices[i]);
             }
         }
@@ -609,10 +629,52 @@ internal static partial class SelectionPromptText
         return false;
     }
 
-    private static List<string> ExtractNumbersAndWords(string text)
+    private static string ExtractQuotedText(string text)
+    {
+        var match = QuotedTextRegex().Match(text);
+        if (!match.Success)
+            return string.Empty;
+
+        for (var i = 1; i < match.Groups.Count; i++)
+        {
+            if (match.Groups[i].Success)
+                return match.Groups[i].Value.Trim(' ', '\u00A0', '\u202F');
+        }
+
+        return string.Empty;
+    }
+
+    private static Regex GetDigitsRegex(ClientLanguage clientLanguage)
+        => clientLanguage switch
+        {
+            ClientLanguage.German => GermanDigitsRegex(),
+            ClientLanguage.French => FrenchDigitsRegex(),
+            _ => EnglishDigitsRegex(),
+        };
+
+    private static Regex GetNumbersOrWordsRegex(ClientLanguage clientLanguage)
+        => clientLanguage switch
+        {
+            ClientLanguage.German => GermanNumbersOrWordsRegex(),
+            ClientLanguage.French => FrenchNumbersOrWordsRegex(),
+            _ => EnglishNumbersOrWordsRegex(),
+        };
+
+    private static string StripThousandsSeparators(string text, ClientLanguage clientLanguage)
+    {
+        var result = text.Replace(",", string.Empty, StringComparison.Ordinal);
+        if (clientLanguage == ClientLanguage.German)
+            result = result.Replace(".", string.Empty, StringComparison.Ordinal);
+        else if (clientLanguage == ClientLanguage.French)
+            result = result.Replace("\u00A0", string.Empty, StringComparison.Ordinal)
+                           .Replace("\u202F", string.Empty, StringComparison.Ordinal);
+        return result;
+    }
+
+    private static List<string> ExtractNumbersAndWords(string text, ClientLanguage clientLanguage)
     {
         var result = new List<string>();
-        foreach (System.Text.RegularExpressions.Match match in EnglishNumbersOrWordsRegex().Matches(text))
+        foreach (System.Text.RegularExpressions.Match match in GetNumbersOrWordsRegex(clientLanguage).Matches(text))
         {
             if (TryParseNumberWord(match.Value, out var wordDigit))
                 result.Add(wordDigit);
@@ -623,16 +685,17 @@ internal static partial class SelectionPromptText
         return result;
     }
 
-    private static bool TryParseNumberToken(string text, out string numeric)
+    private static bool TryParseNumberToken(string text, ClientLanguage clientLanguage, out string numeric)
     {
-        var digits = EnglishDigitsRegex().Match(text);
+        var normalized = AddonTimeParser.NormalizeFullwidthDigits(text);
+        var digits = GetDigitsRegex(clientLanguage).Match(normalized);
         if (digits.Success)
         {
             numeric = digits.Value;
             return true;
         }
 
-        if (TryParseNumberWord(text.Trim(), out numeric))
+        if (TryParseNumberWord(normalized.Trim(), out numeric))
             return true;
 
         numeric = string.Empty;
@@ -669,7 +732,8 @@ internal static partial class SelectionPromptText
         List<string> numbers,
         List<string> numbersAndWords,
         List<int> remainingIndices,
-        HashSet<int> consumedBySheet)
+        HashSet<int> consumedBySheet,
+        ClientLanguage clientLanguage)
     {
         var values = new Dictionary<int, int>();
 
@@ -682,17 +746,17 @@ internal static partial class SelectionPromptText
                 if (idx <= 0)
                     continue;
 
-                if (TryParseNumberToken(captures[i], out var text)
-                    && int.TryParse(text.Replace(",", string.Empty, StringComparison.Ordinal), out var parsed))
+                if (TryParseNumberToken(captures[i], clientLanguage, out var text)
+                    && int.TryParse(StripThousandsSeparators(text, clientLanguage), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
                 {
                     values[idx] = parsed;
                 }
             }
         }
 
-        if (level.Length > 0 && int.TryParse(level, out var parsedLevel))
+        if (level.Length > 0 && int.TryParse(level, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedLevel))
             values.TryAdd(2, parsedLevel);
-        if (itemLevel.Length > 0 && int.TryParse(itemLevel, out var parsedItemLevel))
+        if (itemLevel.Length > 0 && int.TryParse(itemLevel, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedItemLevel))
             values.TryAdd(3, parsedItemLevel);
 
         // When lower indices were consumed by <Sheet(...)/> lookups and the remaining slot count
@@ -702,7 +766,7 @@ internal static partial class SelectionPromptText
         {
             for (var i = 0; i < remainingIndices.Count; i++)
             {
-                if (int.TryParse(numbers[i].Replace(",", string.Empty, StringComparison.Ordinal), out var parsed))
+                if (int.TryParse(StripThousandsSeparators(numbers[i], clientLanguage), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
                     values.TryAdd(remainingIndices[i], parsed);
             }
         }
@@ -710,7 +774,7 @@ internal static partial class SelectionPromptText
         {
             for (var i = 0; i < numbers.Count; i++)
             {
-                if (int.TryParse(numbers[i].Replace(",", string.Empty, StringComparison.Ordinal), out var parsed))
+                if (int.TryParse(StripThousandsSeparators(numbers[i], clientLanguage), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
                     values.TryAdd(i + 1, parsed);
             }
         }
@@ -721,7 +785,7 @@ internal static partial class SelectionPromptText
             {
                 for (var i = 0; i < remainingIndices.Count; i++)
                 {
-                    if (int.TryParse(numbersAndWords[i].Replace(",", string.Empty, StringComparison.Ordinal), out var parsed))
+                    if (int.TryParse(StripThousandsSeparators(numbersAndWords[i], clientLanguage), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
                         values.TryAdd(remainingIndices[i], parsed);
                 }
             }
@@ -729,7 +793,7 @@ internal static partial class SelectionPromptText
             {
                 for (var i = 0; i < numbersAndWords.Count; i++)
                 {
-                    if (int.TryParse(numbersAndWords[i].Replace(",", string.Empty, StringComparison.Ordinal), out var parsed))
+                    if (int.TryParse(StripThousandsSeparators(numbersAndWords[i], clientLanguage), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
                         values.TryAdd(i + 1, parsed);
                 }
             }
@@ -746,7 +810,8 @@ internal static partial class SelectionPromptText
         List<string> numbers,
         List<string> numbersAndWords,
         List<int> remainingIndices,
-        HashSet<int> consumedBySheet)
+        HashSet<int> consumedBySheet,
+        ClientLanguage clientLanguage)
     {
         var available = new HashSet<int>();
         if (parameterIndices is not null && captures is not null)
@@ -754,7 +819,7 @@ internal static partial class SelectionPromptText
             var count = Math.Min(parameterIndices.Count, captures.Count);
             for (var i = 0; i < count; i++)
             {
-                if (parameterIndices[i] > 0 && TryParseNumberToken(captures[i], out _))
+                if (parameterIndices[i] > 0 && TryParseNumberToken(captures[i], clientLanguage, out _))
                     available.Add(parameterIndices[i]);
             }
         }
@@ -810,7 +875,7 @@ internal static partial class SelectionPromptText
     private static bool? EvaluateAddonCondition(string condition, Dictionary<int, int> knownInts)
     {
         var trimmed = condition.Trim();
-        if (int.TryParse(trimmed, out var literal))
+        if (int.TryParse(trimmed, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var literal))
             return literal != 0;
 
         if (TryReadConditionInt(trimmed, knownInts, out var single))
@@ -843,12 +908,12 @@ internal static partial class SelectionPromptText
 
     private static bool TryReadConditionInt(string expr, Dictionary<int, int> knownInts, out int value)
     {
-        if (int.TryParse(expr, out value))
+        if (int.TryParse(expr, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value))
             return true;
 
         if (expr.StartsWith("IntegerParameter(", StringComparison.Ordinal)
             && expr.EndsWith(')')
-            && int.TryParse(expr.AsSpan(17, expr.Length - 18), out var index)
+            && int.TryParse(expr.AsSpan(17, expr.Length - 18), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
             && knownInts.TryGetValue(index, out value))
         {
             return true;
@@ -871,7 +936,7 @@ internal static partial class SelectionPromptText
 
         foreach (System.Text.RegularExpressions.Match match in IntegerParamRefRegex().Matches(branch))
         {
-            if (!int.TryParse(match.Groups[1].Value, out var index) || !availableIntParams.Contains(index))
+            if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var index) || !availableIntParams.Contains(index))
                 return true;
         }
 
@@ -880,7 +945,7 @@ internal static partial class SelectionPromptText
         {
             var close = branch.IndexOf(')', strPos + 16);
             if (close < 0
-                || !int.TryParse(branch.AsSpan(strPos + 16, close - strPos - 16), out var index)
+                || !int.TryParse(branch.AsSpan(strPos + 16, close - strPos - 16), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
                 || !availableStrParams.Contains(index))
             {
                 return true;
@@ -903,7 +968,8 @@ internal static partial class SelectionPromptText
         IReadOnlyList<string>? captures,
         IReadOnlyList<int>? parameterIndices,
         TranslationStore? store,
-        HashSet<int> consumedBySheet)
+        HashSet<int> consumedBySheet,
+        ClientLanguage clientLanguage)
     {
         if (store is null
             || captures is null
@@ -920,7 +986,7 @@ internal static partial class SelectionPromptText
             used[i] = parameterIndices is not null
                       && i < parameterIndices.Count
                       && parameterIndices[i] > 0
-                      && IsPureNumericCapture(captures[i]);
+                      && IsPureNumericCapture(captures[i], clientLanguage);
         }
 
         var resolvedByExpr = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -959,7 +1025,7 @@ internal static partial class SelectionPromptText
             // tag when that capture holds a name rather than a number. When parameterIndices is
             // absent (e.g., blank-gap dump templates), try the 1-based positional capture first.
             var paramMatch = IntegerParamRefRegex().Match(tag);
-            if (paramMatch.Success && int.TryParse(paramMatch.Groups[1].Value, out var wantedParam))
+            if (paramMatch.Success && int.TryParse(paramMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var wantedParam))
             {
                 if (parameterIndices is not null)
                 {
@@ -969,7 +1035,7 @@ internal static partial class SelectionPromptText
                         if (used[i] || parameterIndices[i] != wantedParam)
                             continue;
 
-                        if (TryLookupSheetName(store, sheetName, captures[i], out var mapped))
+                        if (TryLookupSheetName(store, sheetName, captures[i], clientLanguage, out var mapped))
                         {
                             used[i] = true;
                             replacement = mapped;
@@ -982,7 +1048,7 @@ internal static partial class SelectionPromptText
                     var pos = wantedParam - 1;
                     if (!used[pos]
                         && !string.IsNullOrWhiteSpace(captures[pos])
-                        && TryLookupSheetName(store, sheetName, captures[pos], out var mapped))
+                        && TryLookupSheetName(store, sheetName, captures[pos], clientLanguage, out var mapped))
                     {
                         used[pos] = true;
                         replacement = mapped;
@@ -997,7 +1063,7 @@ internal static partial class SelectionPromptText
                     if (used[i] || string.IsNullOrWhiteSpace(captures[i]))
                         continue;
 
-                    if (TryLookupSheetName(store, sheetName, captures[i], out var mapped))
+                    if (TryLookupSheetName(store, sheetName, captures[i], clientLanguage, out var mapped))
                     {
                         used[i] = true;
                         replacement = mapped;
@@ -1010,7 +1076,7 @@ internal static partial class SelectionPromptText
             {
                 foreach (System.Text.RegularExpressions.Match consumed in IntegerParamRefRegex().Matches(tag))
                 {
-                    if (int.TryParse(consumed.Groups[1].Value, out var consumedIndex) && consumedIndex > 0)
+                    if (int.TryParse(consumed.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var consumedIndex) && consumedIndex > 0)
                         consumedBySheet.Add(consumedIndex);
                 }
 
@@ -1028,22 +1094,22 @@ internal static partial class SelectionPromptText
         return builder.ToString();
     }
 
-    private static bool IsPureNumericCapture(string capture)
+    private static bool IsPureNumericCapture(string capture, ClientLanguage clientLanguage)
     {
-        var trimmed = capture.Trim();
+        var trimmed = AddonTimeParser.NormalizeFullwidthDigits(capture.Trim());
         if (trimmed.Length == 0)
             return false;
 
         var hasDigit = false;
         foreach (var ch in trimmed)
         {
-            if (char.IsDigit(ch))
+            if (ch is >= '0' and <= '9')
             {
                 hasDigit = true;
                 continue;
             }
 
-            if (ch is ',' or '.')
+            if (ch is ',' or '.' || (clientLanguage == ClientLanguage.French && ch is '\u00A0' or '\u202F'))
                 continue;
 
             return false;
@@ -1093,18 +1159,19 @@ internal static partial class SelectionPromptText
         TranslationStore store,
         string sheetName,
         string rawCapture,
+        ClientLanguage clientLanguage,
         out string translated)
     {
         translated = string.Empty;
 
         // A numeric token (such as "0" from a placeholder CSV or a gil count) is never an entity
         // name; rejecting it prevents <Sheet(Item,...)> from matching Addon label "0".
-        if (IsPureNumericCapture(rawCapture))
+        if (IsPureNumericCapture(rawCapture, clientLanguage))
             return false;
 
         var cleaned = PrivateUseCharacterRegex().Replace(rawCapture, string.Empty).Trim();
         var baseName = cleaned.Length > 0 ? cleaned : rawCapture;
-        if (IsPureNumericCapture(baseName))
+        if (IsPureNumericCapture(baseName, clientLanguage))
             return false;
 
         var withoutArticle = NormalizeItemName(baseName);
