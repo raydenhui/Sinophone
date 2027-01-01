@@ -162,7 +162,6 @@ public sealed partial class NativePageService
                 return;
 
             _prepareTask = null;
-            _prepareCancellation?.Dispose();
             _prepareCancellation = null;
         }
 
@@ -221,7 +220,8 @@ public sealed partial class NativePageService
             var protectedStartupDir = NativeUiRuntime.Serving && _startupPoolDirectoryName.Length > 0
                 ? _startupPoolDirectoryName
                 : null;
-            NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, Path.GetFileName(pool.Root), protectedStartupDir);
+            var keepDir = Path.GetFileName(pool.Root);
+            _poolQueue.Enqueue(() => NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, keepDir, protectedStartupDir));
             var requiresRestart = ComputeRequiresRestart(_rebuiltSinceStartup, key, _startupServingKey);
             Volatile.Write(ref _restartPending, requiresRestart);
             _log.Info(
@@ -325,7 +325,8 @@ public sealed partial class NativePageService
             _startupPoolDirectoryName = Path.GetFileName(pool.Root);
         }
 
-        NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, Path.GetFileName(pool.Root));
+        var keepDir = Path.GetFileName(pool.Root);
+        _poolQueue.Enqueue(() => NativePagePool.PruneOtherEnvironmentsAsync(_cacheRoot, keepDir));
 
         var served = ParseManifestComponents(manifest);
         NativeUiRuntime.SetServed(served);
@@ -383,7 +384,7 @@ public sealed partial class NativePageService
                         || Status.Enabled
                         || Status.Preparing;
 
-        if (!wasActive && _prepareTask is null)
+        if (!wasActive && !HasActivePrepare)
             return;
 
         PauseServing();
@@ -408,8 +409,15 @@ public sealed partial class NativePageService
     {
         lock (_gate)
         {
-            _prepareCancellation?.Cancel();
-            _prepareCancellation?.Dispose();
+            try
+            {
+                _prepareCancellation?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            // Leave CTS disposal to the worker's finally block so cancellation never races Dispose.
             _prepareCancellation = null;
             _prepareTask = null;
         }

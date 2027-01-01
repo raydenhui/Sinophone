@@ -136,8 +136,11 @@ public sealed class NativeRawPageSource : IDisposable
     /// indexed by row id and ordered to match <see cref="ExhSchema.StringColumns"/>.
     /// </summary>
     public Dictionary<uint, byte[][]>? ReadSheetStrings(string sheet)
+        => ReadSheetStrings(sheet, CancellationToken.None);
+
+    public Dictionary<uint, byte[][]>? ReadSheetStrings(string sheet, CancellationToken cancellationToken)
     {
-        if (!TryReadSheetRows(sheet, out var schema, out var rawRows))
+        if (!TryReadSheetRows(sheet, cancellationToken, out _, out var rawRows))
             return null;
 
         var result = new Dictionary<uint, byte[][]>(rawRows.Count);
@@ -154,13 +157,19 @@ public sealed class NativeRawPageSource : IDisposable
     /// and <see langword="null"/> when the sheet cannot be read.
     /// </summary>
     public Dictionary<uint, Dictionary<int, byte[]>>? ReadSheetStringsByColumnIndex(string sheet)
+        => ReadSheetStringsByColumnIndex(sheet, CancellationToken.None);
+
+    public Dictionary<uint, Dictionary<int, byte[]>>? ReadSheetStringsByColumnIndex(
+        string sheet,
+        CancellationToken cancellationToken)
     {
-        if (!TryReadSheetRows(sheet, out var schema, out var rawRows))
+        if (!TryReadSheetRows(sheet, cancellationToken, out var schema, out var rawRows))
             return null;
 
         var result = new Dictionary<uint, Dictionary<int, byte[]>>(rawRows.Count);
         foreach (var (rowId, cells) in rawRows)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Dictionary<int, byte[]>? byCol = null;
             for (var col = 0; col < cells.Length && col < schema.StringColumns.Length; col++)
             {
@@ -180,11 +189,13 @@ public sealed class NativeRawPageSource : IDisposable
 
     private bool TryReadSheetRows(
         string sheet,
+        CancellationToken cancellationToken,
         out ExhSchema schema,
         out List<(uint RowId, byte[][] Cells)> rows)
     {
         schema = null!;
         rows = [];
+        cancellationToken.ThrowIfCancellationRequested();
         if (_disposed || string.IsNullOrWhiteSpace(sheet))
             return false;
 
@@ -193,6 +204,7 @@ public sealed class NativeRawPageSource : IDisposable
 
         foreach (var page in schema.Pages)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!TryRead(sheet, page.StartId, out var pageBytes))
             {
                 if (_disposed)

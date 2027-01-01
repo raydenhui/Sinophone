@@ -1032,4 +1032,63 @@ public class NativePageServiceHelpersTests
         Assert.True(NativePageService.ComputeRequiresRestart(rebuiltSinceStartup: true, "same", "same"));
         Assert.True(NativePageService.ComputeRequiresRestart(rebuiltSinceStartup: true, "changed", "same"));
     }
+
+    [Fact]
+    public async Task NativePagePoolQueue_EnforcesStrictFifoOrderAcrossFaultsAndCancellation()
+    {
+        var queue = new NativePagePoolQueue();
+        var events = new List<string>();
+        var releaseA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Task A simulates a cancelled Prepare whose finally writes pool.SaveIndex before yielding.
+        var taskA = queue.EnqueueAsync(async () =>
+        {
+            enteredA.SetResult();
+            await releaseA.Task.ConfigureAwait(false);
+            try
+            {
+                events.Add("A-body");
+                throw new InvalidOperationException("simulated fault");
+            }
+            finally
+            {
+                events.Add("A-finally");
+            }
+        });
+
+        await enteredA.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Task C simulates RequestPreparation()/Clear() queued while A is still running.
+        var taskC = queue.Enqueue(() => events.Add("C-clear"));
+        // Task B simulates StartPreparation() queued immediately after Clear().
+        var taskB = queue.Enqueue(() => events.Add("B-prepare"));
+
+        releaseA.SetResult();
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await taskA);
+        await Task.WhenAll(taskC, taskB).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(["A-body", "A-finally", "C-clear", "B-prepare"], events);
+    }
+
+    [Fact]
+    public void NativeRawPageSource_ReadSheetStrings_HonorsCancellationToken()
+    {
+        var exh = NativeTestData.BuildExh(8, [0, 4], [(0, 10)], 1);
+        var exd = NativeTestData.BuildExd(
+        [
+            (0u, NativeTestData.BuildPayload(8, [0, 4], "a", "b"), 0),
+        ]);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Test.exh"] = exh,
+            ["exd/Test_0_chs.exd"] = exd,
+        };
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "chs");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() => source.ReadSheetStrings("Test", cts.Token));
+        Assert.Throws<OperationCanceledException>(() => source.ReadSheetStringsByColumnIndex("Test", cts.Token));
+    }
 }

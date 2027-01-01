@@ -314,12 +314,14 @@ public sealed class NativePagePool
             if (loaded is null
                 || loaded.FormatVersion != expectedFormatVersion
                 || !string.Equals(loaded.Key, configKey, StringComparison.Ordinal)
+                || loaded.Routes is null
                 || loaded.Routes.Count == 0)
             {
                 return false;
             }
 
             var resolvedRoutes = new Dictionary<string, string>(loaded.Routes.Count, StringComparer.OrdinalIgnoreCase);
+            var normalizedRoutes = new Dictionary<string, string>(loaded.Routes.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (gamePath, relativePoolPath) in loaded.Routes)
             {
                 if (!TryResolveUnderRoot(relativePoolPath, out var localPath))
@@ -328,9 +330,12 @@ public sealed class NativePagePool
                 if (verifyFiles && !File.Exists(localPath))
                     return false;
 
-                resolvedRoutes[NormalizeGamePath(gamePath)] = localPath;
+                var normalizedKey = NormalizeGamePath(gamePath);
+                resolvedRoutes[normalizedKey] = localPath;
+                normalizedRoutes[gamePath] = relativePoolPath;
             }
 
+            loaded.Routes = normalizedRoutes;
             manifest = loaded;
             routeMap = resolvedRoutes;
             return true;

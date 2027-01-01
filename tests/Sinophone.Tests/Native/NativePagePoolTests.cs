@@ -394,4 +394,30 @@ public sealed class NativePagePoolTests : IDisposable
         Assert.False(pool.TryLoadManifest("k1", 1, out _, out _, verifyFiles: false));
         Assert.Empty(pool.LoadIndex(1).Sheets);
     }
+
+    [Fact]
+    public void TryLoadManifest_NormalizesManifestRoutesToOrdinalIgnoreCase()
+    {
+        var envDir = Path.Combine(_root, "env-ci");
+        var pool = new NativePagePool(envDir);
+        var rel = NativePagePool.RelativePoolPath(NativePagePool.BucketChinese, "exd/Item_0_en.exd");
+        Assert.True(pool.ChineseCache.Write("exd/Item_0_en.exd", [1, 2]));
+
+        var manifest = new ActivePageManifest
+        {
+            Key = "k-ci",
+            FormatVersion = 1,
+            Sheets = 1,
+            Pages = 1,
+            Routes = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["exd/Item_0_en.exd"] = rel,
+            },
+        };
+        Assert.True(pool.SaveManifest("k-ci", manifest));
+
+        Assert.True(pool.TryLoadManifest("k-ci", 1, out var loaded, out var resolved, verifyFiles: true));
+        Assert.True(loaded.Routes.ContainsKey("EXD/ITEM_0_EN.EXD"));
+        Assert.True(resolved.ContainsKey("EXD/ITEM_0_EN.EXD"));
+    }
 }

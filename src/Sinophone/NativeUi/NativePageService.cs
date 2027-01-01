@@ -60,9 +60,19 @@ public sealed partial class NativePageService : IDisposable
     private GameFileRedirectHook? _hook;
     private readonly GameFileRedirectResolver _resolver = new();
     private readonly NativePageApplyState _applyState = new();
+    private readonly NativePagePoolQueue _poolQueue = new();
     private Task<PrepareResult>? _prepareTask;
     private CancellationTokenSource? _prepareCancellation;
     private ActivePageManifest? _servingManifest;
+
+    private bool HasActivePrepare
+    {
+        get
+        {
+            lock (_gate)
+                return _prepareTask is not null;
+        }
+    }
     private string _attemptedKey = string.Empty;
     private string _lastKey = string.Empty;
     private bool _keyDirty = true;
@@ -282,7 +292,7 @@ public sealed partial class NativePageService : IDisposable
             _lastKey = key;
             _attemptedKey = string.Empty;
             _nextPrepareAttempt = DateTime.MinValue;
-            if (_prepareTask is not null)
+            if (HasActivePrepare)
             {
                 CancelPreparation();
                 _keyDirty = true;
@@ -303,12 +313,12 @@ public sealed partial class NativePageService : IDisposable
             return;
         }
 
-        if (_prepareTask is null && _attemptedKey != key && _applyState.ShouldPrepare(key, enabled: true))
+        if (!HasActivePrepare && _attemptedKey != key && _applyState.ShouldPrepare(key, enabled: true))
         {
             _attemptedKey = key;
             StartPreparation(envKey, key, rules);
         }
-        else if (_prepareTask is null && _attemptedKey != key)
+        else if (!HasActivePrepare && _attemptedKey != key)
         {
             _attemptedKey = key;
             SetStatus(new NativePageStatus(
@@ -492,40 +502,46 @@ public sealed partial class NativePageService : IDisposable
         CancelPreparation();
 
         var envDir = EnvironmentDirectory(BuildEnvironmentKey());
+        var startupDir = _startupPoolDirectoryName;
         if (_sessionLocked && NativeUiRuntime.Serving)
         {
-            try
+            _poolQueue.Enqueue(() =>
             {
-                if (_startupPoolDirectoryName.Length > 0
-                    && string.Equals(Path.GetFileName(envDir), _startupPoolDirectoryName, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    NativePagePool.InvalidatePoolMetadata(envDir);
+                    if (startupDir.Length > 0
+                        && string.Equals(Path.GetFileName(envDir), startupDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        NativePagePool.InvalidatePoolMetadata(envDir);
+                    }
+                    else if (!new NativePagePool(envDir).ClearAsync())
+                    {
+                        _log.Warning("Native pages: could not move the old cache aside for removal.");
+                    }
                 }
-                else if (!new NativePagePool(envDir).ClearAsync())
+                catch (Exception ex)
                 {
-                    _log.Warning("Native pages: could not move the old cache aside for removal.");
+                    _log.Warning(ex, "Native pages: could not invalidate the old cache.");
                 }
-            }
-            catch (Exception ex)
-            {
-                _log.Warning(ex, "Native pages: could not invalidate the old cache.");
-            }
-
+            });
             return;
         }
 
         PauseServing(flushRingBuffer: !_sessionLocked);
 
-        try
+        _poolQueue.Enqueue(() =>
         {
-            var pool = new NativePagePool(envDir);
-            if (!pool.ClearAsync())
-                _log.Warning("Native pages: could not move the old cache aside for removal.");
-        }
-        catch (Exception ex)
-        {
-            _log.Warning(ex, "Native pages: could not remove the old cache.");
-        }
+            try
+            {
+                var pool = new NativePagePool(envDir);
+                if (!pool.ClearAsync())
+                    _log.Warning("Native pages: could not move the old cache aside for removal.");
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "Native pages: could not remove the old cache.");
+            }
+        });
     }
 
     /// <summary>Deletes the prepared pages and stops serving.</summary>
@@ -534,18 +550,23 @@ public sealed partial class NativePageService : IDisposable
         _applyState.DisableAutoPrepare();
         CancelPreparation();
 
+        var cacheRoot = _cacheRoot;
+        var startupDir = _startupPoolDirectoryName;
         if (_sessionLocked && NativeUiRuntime.Serving)
         {
             Volatile.Write(ref _restartPending, true);
             _rebuiltSinceStartup = true;
-            try
+            _poolQueue.Enqueue(() =>
             {
-                if (Directory.Exists(_cacheRoot))
+                try
                 {
-                    foreach (var directory in Directory.EnumerateDirectories(_cacheRoot).ToArray())
+                    if (!Directory.Exists(cacheRoot))
+                        return;
+
+                    foreach (var directory in Directory.EnumerateDirectories(cacheRoot).ToArray())
                     {
-                        if (_startupPoolDirectoryName.Length > 0
-                            && string.Equals(Path.GetFileName(directory), _startupPoolDirectoryName, StringComparison.OrdinalIgnoreCase))
+                        if (startupDir.Length > 0
+                            && string.Equals(Path.GetFileName(directory), startupDir, StringComparison.OrdinalIgnoreCase))
                         {
                             NativePagePool.InvalidatePoolMetadata(directory);
                         }
@@ -555,47 +576,49 @@ public sealed partial class NativePageService : IDisposable
                         }
                     }
                 }
-
-                _lastKey = string.Empty;
-                _attemptedKey = string.Empty;
-                SetStatus(Status with
+                catch (Exception ex)
                 {
-                    Preparing = false,
-                    Serving = NativeUiRuntime.Serving,
-                    Message = "Native page cache cleared for next restart. Rebuild cache, then restart.",
-                });
-            }
-            catch (Exception ex)
-            {
-                SetStatus(Status with { Error = ex.Message, Message = "The native page cache could not be cleared." });
-            }
-
-            return;
-        }
-
-        PauseServing(flushRingBuffer: !_sessionLocked);
-        try
-        {
-            if (Directory.Exists(_cacheRoot))
-            {
-                foreach (var directory in Directory.EnumerateDirectories(_cacheRoot).ToArray())
-                    NativePagePool.MoveAsideAndDeleteAsync(directory);
-            }
+                    _log.Warning(ex, "Native pages: could not clear the cache.");
+                }
+            });
 
             _lastKey = string.Empty;
             _attemptedKey = string.Empty;
             SetStatus(Status with
             {
-                Serving = false,
-                Pages = 0,
-                Message = "Native page cache cleared. Rebuild cache, then restart.",
-                CachePath = string.Empty,
+                Preparing = false,
+                Serving = NativeUiRuntime.Serving,
+                Message = "Native page cache cleared for next restart. Rebuild cache, then restart.",
             });
+            return;
         }
-        catch (Exception ex)
+
+        PauseServing(flushRingBuffer: !_sessionLocked);
+        _poolQueue.Enqueue(() =>
         {
-            SetStatus(Status with { Error = ex.Message, Message = "The native page cache could not be cleared." });
-        }
+            try
+            {
+                if (!Directory.Exists(cacheRoot))
+                    return;
+
+                foreach (var directory in Directory.EnumerateDirectories(cacheRoot).ToArray())
+                    NativePagePool.MoveAsideAndDeleteAsync(directory);
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "Native pages: could not clear the cache.");
+            }
+        });
+
+        _lastKey = string.Empty;
+        _attemptedKey = string.Empty;
+        SetStatus(Status with
+        {
+            Serving = false,
+            Pages = 0,
+            Message = "Native page cache cleared. Rebuild cache, then restart.",
+            CachePath = string.Empty,
+        });
     }
 
     private bool GubalLoaded()
@@ -630,11 +653,25 @@ public sealed partial class NativePageService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
 
-        _disposed = true;
-        CancelPreparation();
+            _disposed = true;
+            try
+            {
+                _prepareCancellation?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            _prepareCancellation = null;
+            _prepareTask = null;
+        }
+
+        // Do not block the UI thread on _poolQueue; workers finish and observe cancellation safely.
         DisposeHook();
     }
 
@@ -648,4 +685,56 @@ public sealed partial class NativePageService : IDisposable
         IReadOnlyList<NativeComponent> ServedComponents,
         ActivePageManifest? Manifest = null,
         Dictionary<string, string>? Routes = null);
+}
+
+/// <summary>
+/// Strict submission-order FIFO queue for background pool directory mutations.
+/// Updates <c>_tail</c> synchronously before returning and never passes a per-task cancellation token
+/// to <see cref="Task.Run"/> so cancelled predecessors still preserve execution ordering.
+/// </summary>
+internal sealed class NativePagePoolQueue
+{
+    private readonly object _gate = new();
+    private Task _tail = Task.CompletedTask;
+
+    public Task Enqueue(Action work)
+        => Enqueue(() =>
+        {
+            work();
+            return true;
+        });
+
+    public Task<T> Enqueue<T>(Func<T> work)
+        => EnqueueAsync(() => Task.FromResult(work()));
+
+    public Task EnqueueAsync(Func<Task> work)
+        => EnqueueAsync(async () =>
+        {
+            await work().ConfigureAwait(false);
+            return true;
+        });
+
+    public Task<T> EnqueueAsync<T>(Func<Task<T>> work)
+    {
+        lock (_gate)
+        {
+            var previous = _tail;
+            var next = Task.Run(async () =>
+            {
+                try
+                {
+                    await previous.ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Absorb predecessor faults so the FIFO chain never breaks or leaks unobserved exceptions.
+                }
+
+                return await work().ConfigureAwait(false);
+            }, CancellationToken.None);
+
+            _tail = next;
+            return next;
+        }
+    }
 }

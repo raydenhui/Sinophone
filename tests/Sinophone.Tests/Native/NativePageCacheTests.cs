@@ -73,4 +73,20 @@ public class NativePageCacheTests : IDisposable
             NativePageCacheKey.Build("a|bc", "CN", "hash", 1, []),
             NativePageCacheKey.Build("ab|c", "CN", "hash", 1, []));
     }
+
+    [Fact]
+    public void WriteAtomic_DeletesTempFileWhenMoveFails_AndCountFilesIgnoresTmp()
+    {
+        var cache = new NativePageCache(_root);
+        var blockingDir = Path.Combine(_root, "exd", "Blocked");
+        Directory.CreateDirectory(blockingDir);
+
+        Assert.False(NativePageCache.WriteAtomicBytes(blockingDir, [1, 2, 3]));
+        Assert.False(NativePageCache.WriteAtomicText(blockingDir, "hello"));
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(_root, "exd"), "*.tmp", SearchOption.AllDirectories));
+
+        Assert.True(cache.Write("exd/Real_0_en.exd", [1]));
+        File.WriteAllBytes(Path.Combine(_root, "exd", "Real_0_en.exd.stale.tmp"), [9]);
+        Assert.Equal(1, cache.CountFiles());
+    }
 }
