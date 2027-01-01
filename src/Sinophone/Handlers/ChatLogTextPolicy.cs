@@ -127,6 +127,9 @@ internal static class ChatLogTextPolicy
         if (string.IsNullOrWhiteSpace(line))
             return string.Empty;
 
+        if (line.AsSpan().IndexOfAny('\u00A0', '\r') < 0)
+            return line.Trim();
+
         var normalized = line.Contains('\u00A0') ? line.Replace('\u00A0', ' ') : line;
         return normalized.Replace("\r\n", "\n", StringComparison.Ordinal)
                          .Replace('\r', '\n')
