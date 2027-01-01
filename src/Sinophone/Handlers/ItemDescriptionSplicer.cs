@@ -45,29 +45,22 @@ internal static class ItemDescriptionSplicer
         if (TryFindDescriptionSpan(liveRunes, expectedSourceDescription, out var matchStartByte, out var matchEndByte, out var hasVisibleTextBefore))
         {
             var effectiveStart = hasVisibleTextBefore ? matchStartByte : 0;
-            var effectiveEnd = validSeString
+            var effectiveEnd = validSeString && !hasVisibleTextBefore
                 ? AdvancePastResetMacros(live, matchEndByte)
                 : matchEndByte;
 
             var prefix = live[..effectiveStart];
             var suffix = live[effectiveEnd..];
 
+            var chinesePrepared = SeStringNodeText.EnsureSeStringNewLines(translatedDescUtf8);
+            var chineseCompact = SeStringCompact.CollapseNewLines(chinesePrepared);
+
             if (prefix.IsEmpty && suffix.IsEmpty)
             {
-                payloadUtf8 = hasLiveMacros
-                    ? SeStringNodeText.EnsureSeStringNewLines(translatedDescUtf8)
-                    : translatedDescUtf8;
-                compactFallbackUtf8 = SeStringCompact.CollapseNewLines(payloadUtf8);
+                payloadUtf8 = chinesePrepared;
+                compactFallbackUtf8 = chineseCompact;
                 return ItemDescriptionSpliceResult.Replaced;
             }
-
-            var outputHasMacros = SeStringNodeText.HasSeStringMacros(prefix)
-                                  || SeStringNodeText.HasSeStringMacros(translated)
-                                  || SeStringNodeText.HasSeStringMacros(suffix);
-            var chinesePrepared = outputHasMacros
-                ? SeStringNodeText.EnsureSeStringNewLines(translatedDescUtf8)
-                : translatedDescUtf8;
-            var chineseCompact = SeStringCompact.CollapseNewLines(chinesePrepared);
 
             payloadUtf8 = Concatenate(prefix, TrimTrailingNull(chinesePrepared), suffix);
             compactFallbackUtf8 = Concatenate(prefix, TrimTrailingNull(chineseCompact), suffix);
@@ -83,9 +76,7 @@ internal static class ItemDescriptionSplicer
             return ItemDescriptionSpliceResult.AlreadyTranslated;
         }
 
-        payloadUtf8 = hasLiveMacros
-            ? SeStringNodeText.EnsureSeStringNewLines(translatedDescUtf8)
-            : translatedDescUtf8;
+        payloadUtf8 = SeStringNodeText.EnsureSeStringNewLines(translatedDescUtf8);
         compactFallbackUtf8 = SeStringCompact.CollapseNewLines(payloadUtf8);
         return ItemDescriptionSpliceResult.FallbackReplace;
     }

@@ -1791,4 +1791,120 @@ public sealed unsafe class ActionStatusHandlerCoreTests : IDisposable
         Assert.True(SeStringNodeText.HasSeStringMacros(written));
         Assert.Equal("再生\n持續恢復體力。", SeStringNodeText.DecodeSeStringPlainText(written));
     }
+
+    [Fact]
+    public void Tooltip_CollidingWeatherAndStatus_NoPingPongAcrossHandlers()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Status"] = new()
+            {
+                [10] = [Encoding.UTF8.GetBytes("陰鬱狀態"), Encoding.UTF8.GetBytes("造成的傷害降低。")],
+                [11] = [Encoding.UTF8.GetBytes("寒霜狀態"), Encoding.UTF8.GetBytes("受到冰屬性持續傷害。")],
+            },
+            ["Weather"] = new()
+            {
+                [10] = [Encoding.UTF8.GetBytes("陰鬱天氣"), Encoding.UTF8.GetBytes("厚重雲霧籠罩四周。")],
+                [11] = [Encoding.UTF8.GetBytes("寒霜天氣"), Encoding.UTF8.GetBytes("寒風刺骨。")],
+            },
+            ["PlaceName"] = new()
+            {
+                [50] = [Encoding.UTF8.GetBytes("黑衣森林中央林區")],
+            },
+        };
+        var mapLookup = MapLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            rawSheets,
+            englishPlaces: [(50, "Central Shroud", "Central Shroud")],
+            englishWeathers:
+            [
+                (10, "Gloom", "Thick mist blankets the area."),
+                (11, "Frost", "Bitter winds blow."),
+            ]);
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [],
+            [(10, "Gloom"), (11, "Frost")],
+            [], [],
+            extras: new NativeSurfaceExtraSheets(
+                PrimaryRawSheets: rawSheets,
+                MapLookup: mapLookup,
+                StatusDetails:
+                [
+                    (10, "Gloom", "Damage dealt is reduced."),
+                    (11, "Frost", "Sustaining ice damage over time."),
+                ]));
+
+        void RunCase(string initialText, bool anyMapVisible, bool naviMapVisible, bool weatherOnly, string expectedText)
+        {
+            var addon = Alloc<AtkUnitBase>();
+            addon->IsVisible = true;
+            var root = Alloc<AtkResNode>();
+            root->NodeFlags = NodeFlags.Visible;
+            addon->RootNode = root;
+
+            var node = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8(initialText), width: 240, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+            node->AtkResNode.ParentNode = root;
+            node->AtkResNode.NodeFlags = NodeFlags.Visible;
+            root->ChildNode = (AtkResNode*)node;
+
+            var setTextCalls = 0;
+            var ops = new DrawNodeOperations(
+                (n, utf8) =>
+                {
+                    setTextCalls++;
+                    WriteRawNodeText(n, utf8);
+                },
+                ResizeNode,
+                MeasureNode,
+                static (_, text) => ((ushort)(text.Length * 8), 20));
+            var statusSwapper = new DrawNodeSwapper(ops);
+            var mapSwapper = new DrawNodeSwapper(ops);
+
+            for (var frame = 0; frame < 5; frame++)
+            {
+                if (statusSwapper.NeedsRescan("Tooltip", addon, retryEmptyMs: -1))
+                {
+                    statusSwapper.ClearSwapsForRescan("Tooltip", addon);
+                    ActionStatusHandler.TranslateStatusTooltipCore(
+                        statusSwapper,
+                        addon,
+                        lookup,
+                        translateNames: true,
+                        translateDescriptions: true,
+                        showEnglish: false,
+                        anyMapVisible,
+                        naviMapVisible);
+                    statusSwapper.MarkScanned("Tooltip", clearDirty: true, settledEmpty: true);
+                }
+
+                if (mapSwapper.NeedsRescan("Tooltip", addon, retryEmptyMs: -1))
+                {
+                    mapSwapper.ClearSwapsForRescan("Tooltip", addon);
+                    PlaceNameHandler.TranslateAddonCore(
+                        mapSwapper,
+                        "Tooltip",
+                        addon,
+                        lookup,
+                        showEnglish: false,
+                        weatherOnlyTooltip: weatherOnly);
+                }
+            }
+
+            Assert.Equal(expectedText, SeStringNodeText.ReadNodePlainText(node));
+            Assert.Equal(1, setTextCalls);
+        }
+
+        // Weather tooltip with colliding Status name -> owned solely by PlaceNameHandler.
+        RunCase("Gloom\nThick mist blankets the area.", anyMapVisible: false, naviMapVisible: true, weatherOnly: true, "陰鬱天氣\n厚重雲霧籠罩四周。");
+        // Single-line colliding label while AreaMap or NaviMap is visible -> owned solely by PlaceNameHandler.
+        RunCase("Gloom", anyMapVisible: true, naviMapVisible: false, weatherOnly: false, "陰鬱天氣");
+        // Colliding title with coordinates or place name -> owned solely by PlaceNameHandler.
+        RunCase("Frost\n(X: 11.4, Y: 12.8)", anyMapVisible: true, naviMapVisible: false, weatherOnly: false, "寒霜天氣\n(X: 11.4, Y: 12.8)");
+        RunCase("Frost\nCentral Shroud", anyMapVisible: true, naviMapVisible: false, weatherOnly: false, "寒霜天氣\n黑衣森林中央林區");
+        // Real status tooltip with status description -> owned solely by ActionStatusHandler even while map is open!
+        RunCase("Gloom\nDamage dealt is reduced.", anyMapVisible: true, naviMapVisible: true, weatherOnly: false, "陰鬱狀態\n造成的傷害降低。");
+    }
 }
