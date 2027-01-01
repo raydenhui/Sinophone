@@ -29,22 +29,22 @@ public sealed partial class DutyLookup
     internal const string ResetHourPlaceholder = "{SINOPHONE_RESET_HOUR}";
 
     [GeneratedRegex(
-        @"resets at\s+(?:(?<h12>1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?<meridiem>[ap])\.m\.|(?<h24>[01]?\d|2[0-3]):[0-5]\d)",
+        @"resets at\s+(?:(?<h12>1[0-2]|0?[1-9])(?::(?<min>[0-5]\d))?\s*(?<meridiem>[ap])\.m\.|(?<h24>[01]?\d|2[0-3]):(?<min>[0-5]\d))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EnResetTimeRegex();
 
     [GeneratedRegex(
-        @"\bum\s+(?<h24>2[0-4]|[01]?\d)(?::[0-5]\d)?\s*Uhr\b",
+        @"\bum\s+(?<h24>2[0-4]|[01]?\d)(?::(?<min>[0-5]\d))?\s*Uhr\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DeResetTimeRegex();
 
     [GeneratedRegex(
-        @"(?<!\p{L})à\s+(?<h24>2[0-4]|[01]?\d)(?:\s*h(?:\s*[0-5]\d)?|:[0-5]\d)",
+        @"(?<!\p{L})à\s+(?<h24>2[0-4]|[01]?\d)(?:\s*h(?:\s*(?<min>[0-5]\d))?|:(?<min>[0-5]\d))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FrResetTimeRegex();
 
     [GeneratedRegex(
-        @"(?<prefix>(?:地球時間|毎日|リセット)[^\r\n。]{0,20}?)(?<h24>2[0-4]|[01]?\d)(?:時|:[0-5]\d)",
+        @"(?<prefix>(?:地球時間|毎日|リセット)[^\r\n。]{0,20}?)(?<h24>2[0-4]|[01]?\d)(?:時(?:(?<min>[0-5]\d)分)?|:(?<min>[0-5]\d))",
         RegexOptions.CultureInvariant)]
     private static partial Regex JaResetTimeRegex();
 
@@ -882,8 +882,17 @@ public sealed partial class DutyLookup
     /// description in EN, DE, FR, or JA (mapping <c>24</c> midnight to <c>0</c>).
     /// </summary>
     internal static bool TryExtractResetHour24(string? clientText, out int hour24)
+        => TryExtractResetTime24(clientText, out hour24, out _);
+
+    /// <summary>
+    /// Extracts the 24-hour daily reset time (<paramref name="hour24"/> 0..23,
+    /// <paramref name="minute"/> 0..59) from a live <c>ContentRoulette</c> description in EN, DE,
+    /// FR, or JA (mapping <c>24</c> midnight to <c>0</c>).
+    /// </summary>
+    internal static bool TryExtractResetTime24(string? clientText, out int hour24, out int minute)
     {
         hour24 = 0;
+        minute = 0;
         if (string.IsNullOrWhiteSpace(clientText))
             return false;
 
@@ -901,11 +910,15 @@ public sealed partial class DutyLookup
                     hour24 = isPm
                         ? (h12 == 12 ? 12 : h12 + 12)
                         : (h12 == 12 ? 0 : h12);
+                    minute = ParseOptionalMinute(match.Groups["min"]);
                     return true;
                 }
 
                 if (TryParseHour24(match.Groups["h24"], out hour24))
+                {
+                    minute = ParseOptionalMinute(match.Groups["min"]);
                     return true;
+                }
             }
         }
 
@@ -914,7 +927,10 @@ public sealed partial class DutyLookup
         {
             var match = DeResetTimeRegex().Match(normalized);
             if (match.Success && TryParseHour24(match.Groups["h24"], out hour24))
+            {
+                minute = ParseOptionalMinute(match.Groups["min"]);
                 return true;
+            }
         }
 
         if ((normalized.Contains("à ", StringComparison.OrdinalIgnoreCase))
@@ -922,16 +938,36 @@ public sealed partial class DutyLookup
         {
             var match = FrResetTimeRegex().Match(normalized);
             if (match.Success && TryParseHour24(match.Groups["h24"], out hour24))
+            {
+                minute = ParseOptionalMinute(match.Groups["min"]);
                 return true;
+            }
         }
 
         if (HasJapaneseResetHint(normalized))
         {
             var match = JaResetTimeRegex().Match(normalized);
             if (match.Success && TryParseHour24(match.Groups["h24"], out hour24))
+            {
+                minute = ParseOptionalMinute(match.Groups["min"]);
                 return true;
+            }
         }
 
+        return false;
+    }
+
+    internal static bool TryExtractResetTime24(string? clientText, out string formattedTime24)
+    {
+        if (TryExtractResetTime24(clientText, out var hour24, out var minute))
+        {
+            formattedTime24 = minute > 0
+                ? $"{hour24}:{minute:D2}"
+                : hour24.ToString(CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        formattedTime24 = string.Empty;
         return false;
     }
 
@@ -951,16 +987,34 @@ public sealed partial class DutyLookup
             return chineseDesc;
         }
 
-        if (!TryExtractResetHour24(liveClientDesc, out var hour24))
+        if (!TryExtractResetTime24(liveClientDesc, out var hour24, out var minute))
         {
-            hour24 = fallbackHour24
-                     ?? new DateTimeOffset(DateTime.UtcNow.Date.AddHours(15), TimeSpan.Zero).ToLocalTime().Hour;
+            if (fallbackHour24.HasValue)
+            {
+                hour24 = fallbackHour24.Value;
+                minute = 0;
+            }
+            else
+            {
+                var localReset = new DateTimeOffset(DateTime.UtcNow.Date.AddHours(15), TimeSpan.Zero).ToLocalTime();
+                hour24 = localReset.Hour;
+                minute = localReset.Minute;
+            }
         }
 
-        return chineseDesc.Replace(
-            ResetHourPlaceholder,
-            hour24.ToString(CultureInfo.InvariantCulture),
-            StringComparison.Ordinal);
+        if (minute == 0)
+        {
+            return chineseDesc.Replace(
+                ResetHourPlaceholder,
+                hour24.ToString(CultureInfo.InvariantCulture),
+                StringComparison.Ordinal);
+        }
+
+        var timeStr = $"{hour24}:{minute:D2}";
+        return chineseDesc
+            .Replace(ResetHourPlaceholder + "点", timeStr, StringComparison.Ordinal)
+            .Replace(ResetHourPlaceholder + "點", timeStr, StringComparison.Ordinal)
+            .Replace(ResetHourPlaceholder, timeStr, StringComparison.Ordinal);
     }
 
     private static string StripResetTime(string normalized)
@@ -1004,6 +1058,13 @@ public sealed partial class DutyLookup
         hour24 = 0;
         return false;
     }
+
+    private static int ParseOptionalMinute(Group group)
+        => group.Success
+           && int.TryParse(group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+           && parsed is >= 0 and <= 59
+            ? parsed
+            : 0;
 
     internal static string ExtractCleanText(ReadOnlySpan<byte> seStringBytes)
         => RawLookupHelpers.DecodeDisplayText(seStringBytes);

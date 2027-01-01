@@ -95,6 +95,7 @@ public static class QuickTogglePolicy
         new("ContentsNote", [TranslationSurface.Duties, TranslationSurface.DutyDescriptions]),
 
         // Items & Shops
+        new("NeedGreed", [TranslationSurface.Items]),
         new("MiragePrismPrismBoxCrystallize", [TranslationSurface.Items]),
         new("Shop", [TranslationSurface.Items, TranslationSurface.Shops]),
         new("InclusionShop", [TranslationSurface.Items, TranslationSurface.Shops]),

@@ -36,7 +36,7 @@ internal readonly record struct MenuExclusionContext(
             InspectedFreeCompanyTag = freeCompanyTag,
             InspectedWorldName = worldName,
             InspectedHomeWorldName = homeWorldName,
-            InspectedSearchComment = searchComment,
+            InspectedSearchComment = MenuChromeTextPolicy.CollapseWhitespaceOrNull(searchComment),
         };
 }
 
@@ -376,8 +376,20 @@ internal static class MenuChromeTextPolicy
                && collapsedNode.Contains(collapsedComment, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string CollapseWhitespace(string value)
+    internal static string? CollapseWhitespaceOrNull(string? value)
     {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var collapsed = CollapseWhitespace(value);
+        return collapsed.Length == 0 ? null : collapsed;
+    }
+
+    internal static string CollapseWhitespace(string value)
+    {
+        if (IsAlreadyCollapsed(value))
+            return value;
+
         var sb = new StringBuilder(value.Length);
         var inWhitespace = false;
         for (var i = 0; i < value.Length; i++)
@@ -401,6 +413,37 @@ internal static class MenuChromeTextPolicy
         }
 
         return sb.ToString();
+    }
+
+    private static bool IsAlreadyCollapsed(string value)
+    {
+        if (value.Length == 0)
+            return true;
+
+        if (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]))
+            return false;
+
+        var prevSpace = false;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (c == ' ')
+            {
+                if (prevSpace)
+                    return false;
+                prevSpace = true;
+            }
+            else if (char.IsWhiteSpace(c))
+            {
+                return false;
+            }
+            else
+            {
+                prevSpace = false;
+            }
+        }
+
+        return true;
     }
 
     private static string StripOuterBrackets(string value)

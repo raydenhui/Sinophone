@@ -1,4 +1,6 @@
+using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Game.Player;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -15,7 +17,8 @@ internal readonly record struct InspectedEntityInfo(
     string? PlayerName,
     string? FreeCompanyTag,
     string? WorldName,
-    string? HomeWorldName);
+    string? HomeWorldName,
+    bool? IsFemale = null);
 
 /// <summary>
 /// Live snapshot of <see cref="AgentInspect"/> used to guard <c>CharacterInspect</c> against
@@ -217,7 +220,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         if (liveAddon is null || !liveAddon->IsVisible)
             return;
 
-        if (ShouldSkipConfigKeybind(addonName, _isConfigKeybindEditing()))
+        if (ShouldSkipConfigKeybind(addonName, _isConfigKeybindEditing))
             return;
 
         if (string.Equals(addonName, MenuChromeTextPolicy.CharacterInspectAddon, StringComparison.Ordinal))
@@ -271,7 +274,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         if (lookup is null || addon is null || !addon->IsVisible)
             return;
 
-        if (ShouldSkipConfigKeybind(addonName, _isConfigKeybindEditing()))
+        if (ShouldSkipConfigKeybind(addonName, _isConfigKeybindEditing))
             return;
 
         var translateMenus = MenuChromeTextPolicy.IsMenusInGameText(_configuration);
@@ -293,6 +296,7 @@ public sealed unsafe class MenuChromeHandler : IDisposable
                 snapshot.SelectedItemSlot,
                 snapshot.IsBuddyInspect);
             var inspectedEntity = _resolveInspectedEntity(snapshot.CurrentEntityId);
+            isFemale = ResolveCharacterInspectIsFemale(inspectedEntity, isFemale);
             exclusions = BuildCharacterInspectExclusions(exclusions, snapshot, inspectedEntity);
         }
         else if (string.Equals(addonName, MenuChromeTextPolicy.CharacterAddon, StringComparison.Ordinal))
@@ -392,14 +396,13 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             }
 
             var fitMode = MenuChromeTextPolicy.FitModeFor(isMultiLine, isAutoAdjustSingleLine);
-            swapper.SwapUtf8(
+            swappedAny |= swapper.SwapUtf8(
                 addonName,
                 node,
                 displayKey,
                 translatedBytes,
                 fitMode,
                 maxWrapExtraHeight: 0);
-            swappedAny = true;
         }
 
         swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: sawVisibleText);
@@ -435,21 +438,34 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         if (gameObject is null)
             return null;
 
+        bool? isFemale = null;
+        if (gameObject is ICharacter character)
+        {
+            var customize = character.Customize;
+            if (customize.Length > (int)CustomizeIndex.Gender)
+                isFemale = customize[(int)CustomizeIndex.Gender] == 1;
+        }
+
         if (gameObject is IPlayerCharacter player)
         {
             return new InspectedEntityInfo(
-                PlayerName: player.Name.TextValue,
-                FreeCompanyTag: player.CompanyTag.TextValue,
+                PlayerName: SeStringNodeText.ReadCleanSeString(player.Name),
+                FreeCompanyTag: SeStringNodeText.ReadCleanSeString(player.CompanyTag),
                 WorldName: player.CurrentWorld.ValueNullable?.Name.ExtractText(),
-                HomeWorldName: player.HomeWorld.ValueNullable?.Name.ExtractText());
+                HomeWorldName: player.HomeWorld.ValueNullable?.Name.ExtractText(),
+                IsFemale: isFemale);
         }
 
         return new InspectedEntityInfo(
-            PlayerName: gameObject.Name.TextValue,
+            PlayerName: SeStringNodeText.ReadCleanSeString(gameObject.Name),
             FreeCompanyTag: null,
             WorldName: null,
-            HomeWorldName: null);
+            HomeWorldName: null,
+            IsFemale: isFemale);
     }
+
+    internal static bool ResolveCharacterInspectIsFemale(InspectedEntityInfo? inspectedEntity, bool localPlayerIsFemale)
+        => inspectedEntity?.IsFemale ?? localPlayerIsFemale;
 
     private static bool DefaultIsConfigKeybindEditing()
     {
@@ -479,6 +495,10 @@ public sealed unsafe class MenuChromeHandler : IDisposable
     internal static bool ShouldSkipConfigKeybind(string addonName, bool isUserEditing)
         => isUserEditing
            && string.Equals(addonName, MenuChromeTextPolicy.ConfigKeybindAddon, StringComparison.Ordinal);
+
+    internal static bool ShouldSkipConfigKeybind(string addonName, Func<bool> isUserEditing)
+        => string.Equals(addonName, MenuChromeTextPolicy.ConfigKeybindAddon, StringComparison.Ordinal)
+           && isUserEditing();
 
     internal static MenuExclusionContext BuildCharacterInspectExclusions(
         in MenuExclusionContext baseExclusions,

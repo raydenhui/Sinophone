@@ -250,6 +250,7 @@ public sealed class QuickToggleTests : IDisposable
     [InlineData("JournalDetail", new[] { TranslationSurface.Quests, TranslationSurface.QuestDetails })]
     [InlineData("ContentsFinder", new[] { TranslationSurface.Duties, TranslationSurface.DutyDescriptions })]
     [InlineData("LookingForGroup", new[] { TranslationSurface.Duties })]
+    [InlineData("NeedGreed", new[] { TranslationSurface.Items })]
     [InlineData("MiragePrismPrismBoxCrystallize", new[] { TranslationSurface.Items })]
     [InlineData("Shop", new[] { TranslationSurface.Items, TranslationSurface.Shops })]
     [InlineData("GrandCompanyExchange", new[] { TranslationSurface.Items, TranslationSurface.Shops })]
@@ -268,7 +269,6 @@ public sealed class QuickToggleTests : IDisposable
     }
 
     [Theory]
-    [InlineData("NeedGreed")]
     [InlineData("Talk")]
     [InlineData("ItemDetail")]
     [InlineData("Tooltip")]

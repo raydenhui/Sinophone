@@ -36,6 +36,12 @@ public sealed unsafe class QuestHandler : IDisposable
         QuestTextPolicy.RecommendListAddon,
     ];
 
+    private static readonly string[] SwapperKeys =
+    [
+        .. AddonNames,
+        JournalDetailHost.GuildLeveJournalDetailSwapperKey,
+    ];
+
     private readonly IGameGui _gameGui;
     private readonly IAddonLifecycle _addonLifecycle;
     private readonly Configuration _configuration;
@@ -53,6 +59,8 @@ public sealed unsafe class QuestHandler : IDisposable
     private AddonScriptVersionState _toDoScriptVersion;
     private ulong _lastJournalDetailSignature;
     private AddonScriptVersionState _journalDetailScriptVersion;
+    private ulong _lastGuildLeveDetailSignature;
+    private AddonScriptVersionState _guildLeveDetailScriptVersion;
     private AddonScriptVersionState _journalAcceptScriptVersion;
     private AddonScriptVersionState _journalResultScriptVersion;
     private ulong _lastScenarioTreeSignature;
@@ -94,17 +102,20 @@ public sealed unsafe class QuestHandler : IDisposable
 
             if (!QuestTextPolicy.IsAnyQuestInGameText(_configuration))
             {
-                _swapper.RestoreAllLive(_gameGui, AddonNames, ResolveLiveAddon);
+                _swapper.RestoreAllLive(_gameGui, SwapperKeys, ResolveLiveAddon);
                 return;
             }
 
-            foreach (var addonName in AddonNames)
+            foreach (var swapperKey in SwapperKeys)
             {
-                var liveAddon = (AtkUnitBase*)ResolveLiveAddon(addonName);
-                _swapper.ClearAddon(addonName, liveAddon);
+                var liveAddon = (AtkUnitBase*)ResolveLiveAddon(swapperKey);
+                _swapper.ClearAddon(swapperKey, liveAddon);
 
-                if (QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
-                    _swapper.MarkDirty(addonName);
+                var policyAddon = string.Equals(swapperKey, JournalDetailHost.GuildLeveJournalDetailSwapperKey, StringComparison.Ordinal)
+                    ? QuestTextPolicy.JournalDetailAddon
+                    : swapperKey;
+                if (QuestTextPolicy.IsAddonEnabled(_configuration, policyAddon))
+                    _swapper.MarkDirty(swapperKey);
             }
         });
     }
@@ -115,13 +126,14 @@ public sealed unsafe class QuestHandler : IDisposable
             return;
 
         ResetAllTracking();
-        _swapper.RestoreAllLive(_gameGui, AddonNames, ResolveLiveAddon);
+        _swapper.RestoreAllLive(_gameGui, SwapperKeys, ResolveLiveAddon);
     }
 
-    private nint ResolveLiveAddon(string addonName)
-        => string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal)
-            ? (nint)JournalDetailHost.FindOwnedJournalDetail(_gameGui, dutyOwned: false)
-            : (nint)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+    private nint ResolveLiveAddon(string swapperKey)
+        => string.Equals(swapperKey, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal)
+           || string.Equals(swapperKey, JournalDetailHost.GuildLeveJournalDetailSwapperKey, StringComparison.Ordinal)
+            ? (nint)JournalDetailHost.FindQuestJournalDetail(_gameGui, swapperKey)
+            : (nint)_gameGui.GetAddonByName<AtkUnitBase>(swapperKey, 1);
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
     {
@@ -155,9 +167,23 @@ public sealed unsafe class QuestHandler : IDisposable
 
         if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
         {
-            // Never clear Quest's JournalDetail swaps when a Duty-hosted JournalDetail hides.
-            if (isJournalDetail && liveAddon is not null && !_swapper.IsBoundTo(addonName, liveAddon))
+            if (isJournalDetail)
+            {
+                if (liveAddon is null)
+                {
+                    _swapper.ClearAddon(QuestTextPolicy.JournalDetailAddon, null);
+                    ResetAddonTracking(QuestTextPolicy.JournalDetailAddon);
+                    _swapper.ClearAddon(JournalDetailHost.GuildLeveJournalDetailSwapperKey, null);
+                    ResetAddonTracking(JournalDetailHost.GuildLeveJournalDetailSwapperKey);
+                }
+                else if (TryFindBoundJournalDetailKey(liveAddon, out var boundKey))
+                {
+                    _swapper.ClearAddon(boundKey, liveAddon);
+                    ResetAddonTracking(boundKey);
+                }
+
                 return;
+            }
 
             _swapper.ClearAddon(addonName, liveAddon);
             ResetAddonTracking(addonName);
@@ -166,62 +192,127 @@ public sealed unsafe class QuestHandler : IDisposable
 
         if (eventType == AddonEvent.PreFinalize)
         {
-            if (isJournalDetail && liveAddon is not null && !_swapper.IsBoundTo(addonName, liveAddon))
+            if (isJournalDetail)
+            {
+                if (liveAddon is null)
+                {
+                    _swapper.DropAddon(QuestTextPolicy.JournalDetailAddon);
+                    ResetAddonTracking(QuestTextPolicy.JournalDetailAddon);
+                    _swapper.DropAddon(JournalDetailHost.GuildLeveJournalDetailSwapperKey);
+                    ResetAddonTracking(JournalDetailHost.GuildLeveJournalDetailSwapperKey);
+                }
+                else if (TryFindBoundJournalDetailKey(liveAddon, out var boundKey))
+                {
+                    _swapper.DropAddon(boundKey);
+                    ResetAddonTracking(boundKey);
+                }
+
                 return;
+            }
 
             _swapper.DropAddon(addonName);
             ResetAddonTracking(addonName);
             return;
         }
 
-        if (isJournalDetail
-            && liveAddon is not null
-            && JournalDetailHost.IsDutyOwned(JournalDetailHost.ResolveOwner(liveAddon, _gameGui)))
+        if (isJournalDetail)
         {
+            if (liveAddon is null)
+            {
+                _swapper.MarkDirty(QuestTextPolicy.JournalDetailAddon);
+                _swapper.MarkDirty(JournalDetailHost.GuildLeveJournalDetailSwapperKey);
+                return;
+            }
+
+            var owner = JournalDetailHost.ResolveOwner(liveAddon, _gameGui);
+            if (JournalDetailHost.IsDutyOwned(owner))
+                return;
+
+            _swapper.MarkDirty(JournalDetailHost.QuestSwapperKeyFor(owner));
             return;
         }
 
         _swapper.MarkDirty(addonName);
     }
 
+    private bool TryFindBoundJournalDetailKey(AtkUnitBase* liveAddon, out string boundKey)
+    {
+        if (_swapper.IsBoundTo(QuestTextPolicy.JournalDetailAddon, liveAddon))
+        {
+            boundKey = QuestTextPolicy.JournalDetailAddon;
+            return true;
+        }
+
+        if (_swapper.IsBoundTo(JournalDetailHost.GuildLeveJournalDetailSwapperKey, liveAddon))
+        {
+            boundKey = JournalDetailHost.GuildLeveJournalDetailSwapperKey;
+            return true;
+        }
+
+        boundKey = string.Empty;
+        return false;
+    }
+
     private void HandlePreDraw(string addonName, AtkUnitBase* liveAddon)
     {
         var isJournalDetail = string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal);
-        if (liveAddon is null)
+        var swapperKey = addonName;
+        if (isJournalDetail)
         {
-            liveAddon = isJournalDetail
-                ? JournalDetailHost.FindOwnedJournalDetail(_gameGui, dutyOwned: false)
-                : (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+            if (liveAddon is null)
+            {
+                liveAddon = JournalDetailHost.FindQuestJournalDetail(_gameGui, QuestTextPolicy.JournalDetailAddon);
+                if (liveAddon is null)
+                    liveAddon = JournalDetailHost.FindQuestJournalDetail(_gameGui, JournalDetailHost.GuildLeveJournalDetailSwapperKey);
+            }
+
+            var owner = liveAddon is not null
+                ? JournalDetailHost.ResolveOwner(liveAddon, _gameGui)
+                : JournalDetailOwner.Journal;
+
+            // Duty Finder and Raid Finder also embed JournalDetail via AtkAddonControl. Yield
+            // immediately so DutyHandler owns those instances without QuestHandler clobbering them.
+            if (liveAddon is not null && JournalDetailHost.IsDutyOwned(owner))
+            {
+                if (TryFindBoundJournalDetailKey(liveAddon, out var boundKey))
+                {
+                    _swapper.ClearAddon(boundKey, liveAddon);
+                    ResetAddonTracking(boundKey);
+                }
+
+                return;
+            }
+
+            swapperKey = JournalDetailHost.QuestSwapperKeyFor(owner);
+        }
+        else if (liveAddon is null)
+        {
+            liveAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
         }
 
-        // Duty Finder and Raid Finder also embed JournalDetail via AtkAddonControl. Yield
-        // immediately so DutyHandler owns those instances without QuestHandler clobbering them.
-        if (isJournalDetail
-            && liveAddon is not null
-            && JournalDetailHost.IsDutyOwned(JournalDetailHost.ResolveOwner(liveAddon, _gameGui)))
+        if (!QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
         {
-            if (_swapper.IsBoundTo(addonName, liveAddon))
+            if (isJournalDetail)
             {
-                _swapper.ClearAddon(addonName, liveAddon);
+                if (_swapper.HasEntries(swapperKey) && (liveAddon is null || _swapper.IsBoundTo(swapperKey, liveAddon)))
+                    _swapper.ClearAddon(swapperKey, liveAddon);
+                ResetAddonTracking(swapperKey);
+            }
+            else
+            {
+                if (_swapper.HasEntries(addonName))
+                    _swapper.ClearAddon(addonName, liveAddon);
                 ResetAddonTracking(addonName);
             }
 
             return;
         }
 
-        if (!QuestTextPolicy.IsAddonEnabled(_configuration, addonName))
-        {
-            if (_swapper.HasEntries(addonName) && (!isJournalDetail || liveAddon is null || _swapper.IsBoundTo(addonName, liveAddon)))
-                _swapper.ClearAddon(addonName, liveAddon);
-            ResetAddonTracking(addonName);
-            return;
-        }
-
         if (liveAddon is null || !liveAddon->IsVisible)
             return;
 
-        if (CheckScriptLoadVersionChanged(addonName, _getLookup()?.Quests))
-            _swapper.MarkDirty(addonName);
+        if (CheckScriptLoadVersionChanged(swapperKey, _getLookup()?.Quests))
+            _swapper.MarkDirty(swapperKey);
 
         if (string.Equals(addonName, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
         {
@@ -229,29 +320,32 @@ public sealed unsafe class QuestHandler : IDisposable
             if (sig != _lastToDoSignature)
             {
                 _lastToDoSignature = sig;
-                _swapper.MarkDirty(addonName);
+                _swapper.MarkDirty(swapperKey);
             }
             else
             {
-                _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false);
+                _swapper.CheckPeriodicFingerprint(swapperKey, liveAddon, includeListRenderers: false);
             }
         }
         else if (string.Equals(addonName, QuestTextPolicy.JournalAddon, StringComparison.Ordinal)
                  || string.Equals(addonName, QuestTextPolicy.RecommendListAddon, StringComparison.Ordinal))
         {
-            _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true);
+            _swapper.CheckPeriodicFingerprint(swapperKey, liveAddon, includeListRenderers: true);
         }
-        else if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
+        else if (isJournalDetail)
         {
             var sig = ComputeJournalDetailSignature((AddonJournalDetail*)liveAddon);
-            if (sig != _lastJournalDetailSignature)
+            ref var lastSig = ref (string.Equals(swapperKey, JournalDetailHost.GuildLeveJournalDetailSwapperKey, StringComparison.Ordinal)
+                ? ref _lastGuildLeveDetailSignature
+                : ref _lastJournalDetailSignature);
+            if (sig != lastSig)
             {
-                _lastJournalDetailSignature = sig;
-                _swapper.MarkDirty(addonName);
+                lastSig = sig;
+                _swapper.MarkDirty(swapperKey);
             }
             else
             {
-                _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false);
+                _swapper.CheckPeriodicFingerprint(swapperKey, liveAddon, includeListRenderers: false);
             }
         }
         else if (string.Equals(addonName, QuestTextPolicy.ScenarioTreeAddon, StringComparison.Ordinal))
@@ -260,30 +354,37 @@ public sealed unsafe class QuestHandler : IDisposable
             if (sig != _lastScenarioTreeSignature)
             {
                 _lastScenarioTreeSignature = sig;
-                _swapper.MarkDirty(addonName);
+                _swapper.MarkDirty(swapperKey);
             }
             else
             {
-                _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false);
+                _swapper.CheckPeriodicFingerprint(swapperKey, liveAddon, includeListRenderers: false);
             }
         }
-
-        if (_swapper.NeedsRescan(addonName, liveAddon, retryEmptyMs: 250))
+        else if (string.Equals(addonName, QuestTextPolicy.JournalAcceptAddon, StringComparison.Ordinal)
+                 || string.Equals(addonName, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
         {
-            _swapper.ClearSwapsForRescan(addonName, liveAddon);
-            TranslateAddon(addonName, liveAddon);
+            _swapper.CheckPeriodicFingerprint(swapperKey, liveAddon, includeListRenderers: false, intervalMs: 150);
+        }
+
+        if (_swapper.NeedsRescan(swapperKey, liveAddon, retryEmptyMs: 250))
+        {
+            _swapper.ClearSwapsForRescan(swapperKey, liveAddon);
+            TranslateAddon(addonName, swapperKey, liveAddon);
         }
     }
 
-    private bool CheckScriptLoadVersionChanged(string addonName, QuestLookup? currentLookup)
+    private bool CheckScriptLoadVersionChanged(string swapperKey, QuestLookup? currentLookup)
     {
-        if (string.Equals(addonName, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
+        if (string.Equals(swapperKey, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
             return _toDoScriptVersion.SyncAndDetectChange(currentLookup);
-        if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
+        if (string.Equals(swapperKey, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
             return _journalDetailScriptVersion.SyncAndDetectChange(currentLookup);
-        if (string.Equals(addonName, QuestTextPolicy.JournalAcceptAddon, StringComparison.Ordinal))
+        if (string.Equals(swapperKey, JournalDetailHost.GuildLeveJournalDetailSwapperKey, StringComparison.Ordinal))
+            return _guildLeveDetailScriptVersion.SyncAndDetectChange(currentLookup);
+        if (string.Equals(swapperKey, QuestTextPolicy.JournalAcceptAddon, StringComparison.Ordinal))
             return _journalAcceptScriptVersion.SyncAndDetectChange(currentLookup);
-        if (string.Equals(addonName, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
+        if (string.Equals(swapperKey, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
             return _journalResultScriptVersion.SyncAndDetectChange(currentLookup);
 
         return false;
@@ -295,34 +396,41 @@ public sealed unsafe class QuestHandler : IDisposable
         _toDoScriptVersion.Reset();
         _lastJournalDetailSignature = 0;
         _journalDetailScriptVersion.Reset();
+        _lastGuildLeveDetailSignature = 0;
+        _guildLeveDetailScriptVersion.Reset();
         _journalAcceptScriptVersion.Reset();
         _journalResultScriptVersion.Reset();
         _lastScenarioTreeSignature = 0;
     }
 
-    private void ResetAddonTracking(string addonName)
+    private void ResetAddonTracking(string swapperKey)
     {
-        if (string.Equals(addonName, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
+        if (string.Equals(swapperKey, QuestTextPolicy.ToDoListAddon, StringComparison.Ordinal))
         {
             _lastToDoSignature = 0;
             _toDoScriptVersion.Reset();
         }
-        else if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
+        else if (string.Equals(swapperKey, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
         {
             _lastJournalDetailSignature = 0;
             _journalDetailScriptVersion.Reset();
         }
-        else if (string.Equals(addonName, QuestTextPolicy.JournalAcceptAddon, StringComparison.Ordinal))
+        else if (string.Equals(swapperKey, JournalDetailHost.GuildLeveJournalDetailSwapperKey, StringComparison.Ordinal))
+        {
+            _lastGuildLeveDetailSignature = 0;
+            _guildLeveDetailScriptVersion.Reset();
+        }
+        else if (string.Equals(swapperKey, QuestTextPolicy.JournalAcceptAddon, StringComparison.Ordinal))
             _journalAcceptScriptVersion.Reset();
-        else if (string.Equals(addonName, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
+        else if (string.Equals(swapperKey, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
             _journalResultScriptVersion.Reset();
-        else if (string.Equals(addonName, QuestTextPolicy.ScenarioTreeAddon, StringComparison.Ordinal))
+        else if (string.Equals(swapperKey, QuestTextPolicy.ScenarioTreeAddon, StringComparison.Ordinal))
             _lastScenarioTreeSignature = 0;
 
-        _swapper.ResetFingerprint(addonName);
+        _swapper.ResetFingerprint(swapperKey);
     }
 
-    private void TranslateAddon(string addonName, AtkUnitBase* addon)
+    private void TranslateAddon(string addonName, string swapperKey, AtkUnitBase* addon)
     {
         if (addon is null || !addon->IsVisible)
             return;
@@ -341,7 +449,7 @@ public sealed unsafe class QuestHandler : IDisposable
         var translateDetails = QuestTextPolicy.IsQuestDetailsInGameText(_configuration);
         if (!translateTitles && !translateDetails)
         {
-            _swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: true);
+            _swapper.MarkScanned(swapperKey, clearDirty: true, settledEmpty: true);
             return;
         }
 
@@ -370,14 +478,14 @@ public sealed unsafe class QuestHandler : IDisposable
                 out var hasPendingScripts,
                 _log);
             _toDoScriptVersion.RecordScan(questLookup, versionBeforeScan, hasPendingScripts);
-            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: false);
-            sawVisibleText = _swapper.HasEntries(addonName) || _swapper.GetFingerprint(addonName) != AtkHash.OffsetBasis;
+            _swapper.RecordVisibleTextFingerprint(swapperKey, addon, includeListRenderers: false);
+            sawVisibleText = _swapper.HasEntries(swapperKey) || _swapper.GetFingerprint(swapperKey) != AtkHash.OffsetBasis;
         }
         else if (string.Equals(addonName, QuestTextPolicy.JournalAddon, StringComparison.Ordinal))
         {
             TranslateJournalCore(_swapper, addon, questLookup, translateTitles, showEnglish, mapLookup, menuLookup, store);
-            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
-            sawVisibleText = _swapper.HasEntries(addonName) || _swapper.GetFingerprint(addonName) != AtkHash.OffsetBasis;
+            _swapper.RecordVisibleTextFingerprint(swapperKey, addon, includeListRenderers: true);
+            sawVisibleText = _swapper.HasEntries(swapperKey) || _swapper.GetFingerprint(swapperKey) != AtkHash.OffsetBasis;
         }
         else if (string.Equals(addonName, QuestTextPolicy.JournalDetailAddon, StringComparison.Ordinal))
         {
@@ -396,14 +504,26 @@ public sealed unsafe class QuestHandler : IDisposable
                 out var hasPendingScripts,
                 _log,
                 secondaryQuestId,
-                menuLookup);
-            _journalDetailScriptVersion.RecordScan(questLookup, versionBeforeScan, hasPendingScripts);
-            _lastJournalDetailSignature = ComputeJournalDetailSignature(detailAddon);
-            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: false);
-            sawVisibleText = _swapper.HasEntries(addonName) || _swapper.GetFingerprint(addonName) != AtkHash.OffsetBasis;
+                menuLookup,
+                swapperKey);
+            if (string.Equals(swapperKey, JournalDetailHost.GuildLeveJournalDetailSwapperKey, StringComparison.Ordinal))
+            {
+                _guildLeveDetailScriptVersion.RecordScan(questLookup, versionBeforeScan, hasPendingScripts);
+                _lastGuildLeveDetailSignature = ComputeJournalDetailSignature(detailAddon);
+            }
+            else
+            {
+                _journalDetailScriptVersion.RecordScan(questLookup, versionBeforeScan, hasPendingScripts);
+                _lastJournalDetailSignature = ComputeJournalDetailSignature(detailAddon);
+            }
+
+            _swapper.RecordVisibleTextFingerprint(swapperKey, addon, includeListRenderers: false);
+            sawVisibleText = _swapper.HasEntries(swapperKey) || _swapper.GetFingerprint(swapperKey) != AtkHash.OffsetBasis;
         }
         else if (string.Equals(addonName, QuestTextPolicy.JournalAcceptAddon, StringComparison.Ordinal))
         {
+            // Capture pre-swap English fingerprint BEFORE swapping because PostDraw restores English.
+            _swapper.RecordVisibleTextFingerprint(swapperKey, addon, includeListRenderers: false);
             var activeQuestId = ReadActiveQuestRowIdFromEventFramework();
             TranslateJournalAcceptCore(
                 _swapper,
@@ -418,11 +538,12 @@ public sealed unsafe class QuestHandler : IDisposable
                 out var hasPendingScripts,
                 _log);
             _journalAcceptScriptVersion.RecordScan(questLookup, versionBeforeScan, hasPendingScripts);
-            sawVisibleText = _swapper.HasEntries(addonName)
-                             || _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false) != AtkHash.OffsetBasis;
+            sawVisibleText = _swapper.HasEntries(swapperKey) || _swapper.GetFingerprint(swapperKey) != AtkHash.OffsetBasis;
         }
         else if (string.Equals(addonName, QuestTextPolicy.JournalResultAddon, StringComparison.Ordinal))
         {
+            // Capture pre-swap English fingerprint BEFORE swapping because PostDraw restores English.
+            _swapper.RecordVisibleTextFingerprint(swapperKey, addon, includeListRenderers: false);
             var activeQuestId = ReadActiveQuestRowIdFromEventFramework();
             TranslateJournalResultCore(
                 _swapper,
@@ -437,8 +558,7 @@ public sealed unsafe class QuestHandler : IDisposable
                 out var hasPendingScripts,
                 _log);
             _journalResultScriptVersion.RecordScan(questLookup, versionBeforeScan, hasPendingScripts);
-            sawVisibleText = _swapper.HasEntries(addonName)
-                             || _swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: false) != AtkHash.OffsetBasis;
+            sawVisibleText = _swapper.HasEntries(swapperKey) || _swapper.GetFingerprint(swapperKey) != AtkHash.OffsetBasis;
         }
         else if (string.Equals(addonName, QuestTextPolicy.ScenarioTreeAddon, StringComparison.Ordinal))
         {
@@ -452,17 +572,17 @@ public sealed unsafe class QuestHandler : IDisposable
                 translateTitles,
                 showEnglish);
             _lastScenarioTreeSignature = ComputeScenarioTreeSignature();
-            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: false);
-            sawVisibleText = _swapper.HasEntries(addonName) || _swapper.GetFingerprint(addonName) != AtkHash.OffsetBasis;
+            _swapper.RecordVisibleTextFingerprint(swapperKey, addon, includeListRenderers: false);
+            sawVisibleText = _swapper.HasEntries(swapperKey) || _swapper.GetFingerprint(swapperKey) != AtkHash.OffsetBasis;
         }
         else if (string.Equals(addonName, QuestTextPolicy.RecommendListAddon, StringComparison.Ordinal))
         {
             TranslateRecommendListCore(_swapper, addon, questLookup, translateTitles, showEnglish);
-            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
-            sawVisibleText = _swapper.HasEntries(addonName) || _swapper.GetFingerprint(addonName) != AtkHash.OffsetBasis;
+            _swapper.RecordVisibleTextFingerprint(swapperKey, addon, includeListRenderers: true);
+            sawVisibleText = _swapper.HasEntries(swapperKey) || _swapper.GetFingerprint(swapperKey) != AtkHash.OffsetBasis;
         }
 
-        _swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: sawVisibleText);
+        _swapper.MarkScanned(swapperKey, clearDirty: true, settledEmpty: sawVisibleText);
     }
 
     internal static bool TranslateToDoListCore(
@@ -674,7 +794,8 @@ public sealed unsafe class QuestHandler : IDisposable
         string? playerName,
         PluginLog? log = null,
         uint secondarySelectedQuestId = 0,
-        MenuLookup? menuLookup = null)
+        MenuLookup? menuLookup = null,
+        string swapperKey = QuestTextPolicy.JournalDetailAddon)
         => TranslateJournalDetailCore(
             swapper,
             addon,
@@ -688,7 +809,8 @@ public sealed unsafe class QuestHandler : IDisposable
             out _,
             log,
             secondarySelectedQuestId,
-            menuLookup);
+            menuLookup,
+            swapperKey);
 
     internal static bool TranslateJournalDetailCore(
         DrawNodeSwapper swapper,
@@ -703,21 +825,22 @@ public sealed unsafe class QuestHandler : IDisposable
         out bool hasPendingScripts,
         PluginLog? log = null,
         uint secondarySelectedQuestId = 0,
-        MenuLookup? menuLookup = null)
+        MenuLookup? menuLookup = null,
+        string swapperKey = QuestTextPolicy.JournalDetailAddon)
     {
         hasPendingScripts = false;
         if (addon is null)
             return false;
 
         var unitBase = &addon->AtkUnitBase;
-        swapper.BindAddon(QuestTextPolicy.JournalDetailAddon, unitBase);
+        swapper.BindAddon(swapperKey, unitBase);
         var nodes = swapper.CollectTextNodes(unitBase);
         var titleNode = addon->DutyNameTextNode;
         if (titleNode is not null && titleNode->AtkResNode.Type == NodeType.Text)
             swapper.AddNode(titleNode);
         else
             titleNode = null;
-        swapper.PruneToCollectedNodes(QuestTextPolicy.JournalDetailAddon);
+        swapper.PruneToCollectedNodes(swapperKey);
 
         var titleText = ReadNodePlainText(titleNode);
         var titleTrimmed = titleText.Trim();
@@ -743,7 +866,7 @@ public sealed unsafe class QuestHandler : IDisposable
                     ? NodeFitMode.PreserveLayout
                     : NodeFitMode.GrowSingleLine;
                 if (swapper.SwapUtf8(
-                        QuestTextPolicy.JournalDetailAddon,
+                        swapperKey,
                         titleNode,
                         translatedTitle,
                         DrawNodeSwapper.ToNullTerminatedUtf8(translatedTitle),
@@ -774,7 +897,7 @@ public sealed unsafe class QuestHandler : IDisposable
             {
                 var btnText = ReadNodePlainText(node);
                 if (QuestTextPolicy.TryResolveJournalChromeLabel(btnText, menuLookup, store, out var btnCn)
-                    && SwapPreservingRowLayout(swapper, QuestTextPolicy.JournalDetailAddon, node, btnCn))
+                    && SwapPreservingRowLayout(swapper, swapperKey, node, btnCn))
                 {
                     swappedAny = true;
                 }
@@ -806,7 +929,7 @@ public sealed unsafe class QuestHandler : IDisposable
                 var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.PreserveLayout;
                 if (SwapQuestNode(
                         swapper,
-                        QuestTextPolicy.JournalDetailAddon,
+                        swapperKey,
                         node,
                         translatedDetail,
                         fitMode,
@@ -817,12 +940,12 @@ public sealed unsafe class QuestHandler : IDisposable
                 else if (!loggedFitFailure)
                 {
                     loggedFitFailure = true;
-                    LogDetailFitFailure(log, swapper, QuestTextPolicy.JournalDetailAddon, node, fitMode, translatedDetail.Length);
+                    LogDetailFitFailure(log, swapper, swapperKey, node, fitMode, translatedDetail.Length);
                 }
             }
             else if (!nodePending
                      && QuestTextPolicy.TryResolveJournalChromeLabel(text, menuLookup, store, out var headingCn)
-                     && SwapPreservingRowLayout(swapper, QuestTextPolicy.JournalDetailAddon, node, headingCn))
+                     && SwapPreservingRowLayout(swapper, swapperKey, node, headingCn))
             {
                 swappedAny = true;
             }
@@ -1569,6 +1692,24 @@ public sealed unsafe class QuestHandler : IDisposable
             out translated);
     }
 
+    private ref struct TitleTranslateState
+    {
+        public IReadOnlyDictionary<string, uint>? TrackedQuestIdByName;
+        public ReadOnlySpan<uint> TrackedLeveIds;
+        public QuestLookup Lookup;
+        public bool ShowEnglish;
+    }
+
+    private ref struct DetailTranslateState
+    {
+        public ReadOnlySpan<uint> CandidateQuestRowIds;
+        public ReadOnlySpan<uint> CandidateLeveIds;
+        public QuestLookup Lookup;
+        public TranslationStore? Store;
+        public string? PlayerName;
+        public bool AnyPending;
+    }
+
     private static bool TryTranslateTitleText(
         string text,
         IReadOnlyDictionary<string, uint>? trackedQuestIdByName,
@@ -1577,44 +1718,60 @@ public sealed unsafe class QuestHandler : IDisposable
         bool showEnglish,
         out string translated)
     {
-        var trackedLeves = trackedLeveIds.Length > 0 ? trackedLeveIds.ToArray() : [];
+        var state = new TitleTranslateState
+        {
+            TrackedQuestIdByName = trackedQuestIdByName,
+            TrackedLeveIds = trackedLeveIds,
+            Lookup = lookup,
+            ShowEnglish = showEnglish,
+        };
         return QuestTextPolicy.TryTranslateWithAffixes(
             text,
-            core =>
-            {
-                if (trackedQuestIdByName is not null
-                    && TryGetTrackedQuestId(trackedQuestIdByName, core, out var trackedId, out var trackedKey)
-                    && lookup.TryResolveQuestNameById(trackedId, out var trackedCn))
-                {
-                    var cleanEn = lookup.TryGetEnglishQuestName(trackedId, out var trackedEn)
-                        ? QuestLookup.NormalizeKey(trackedEn)
-                        : trackedKey;
-                    return QuestTextPolicy.FormatQuestTitle(trackedCn, cleanEn, showEnglish);
-                }
-
-                if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out var qId, out var matchedQuestEn))
-                {
-                    var cleanEn = lookup.TryGetEnglishQuestName(qId, out var en)
-                        ? QuestLookup.NormalizeKey(en)
-                        : matchedQuestEn;
-                    return QuestTextPolicy.FormatQuestTitle(qCn, cleanEn, showEnglish);
-                }
-
-                if (lookup.TryResolveLeveNameByEnglish(core, out var lCn, out var matchedLeveEn))
-                    return QuestTextPolicy.FormatQuestTitle(lCn, matchedLeveEn, showEnglish);
-
-                for (var i = 0; i < trackedLeves.Length; i++)
-                {
-                    if (lookup.TryResolveLeveNameById(trackedLeves[i], out var leveCn)
-                        && string.Equals(core, leveCn, StringComparison.Ordinal))
-                    {
-                        return leveCn;
-                    }
-                }
-
-                return null;
-            },
+            ref state,
+            static (ref s, core) => ResolveTitleCore(ref s, core),
             out translated);
+    }
+
+    private static string? ResolveTitleCore(ref TitleTranslateState state, string core)
+    {
+        var lookup = state.Lookup;
+        if (state.TrackedQuestIdByName is not null
+            && TryGetTrackedQuestId(state.TrackedQuestIdByName, core, out var trackedId, out var trackedKey)
+            && lookup.TryResolveQuestNameById(trackedId, out var trackedCn))
+        {
+            var cleanEn = lookup.TryGetEnglishQuestName(trackedId, out var trackedEn)
+                ? QuestLookup.NormalizeKey(trackedEn)
+                : trackedKey;
+            return QuestTextPolicy.FormatQuestTitle(trackedCn, cleanEn, state.ShowEnglish);
+        }
+
+        if (lookup.TryResolveQuestNameByEnglish(core, out var qCn, out var qId, out var matchedQuestEn))
+        {
+            var cleanEn = lookup.TryGetEnglishQuestName(qId, out var en)
+                ? QuestLookup.NormalizeKey(en)
+                : matchedQuestEn;
+            return QuestTextPolicy.FormatQuestTitle(qCn, cleanEn, state.ShowEnglish);
+        }
+
+        if (!state.TrackedLeveIds.IsEmpty)
+        {
+            var normCore = QuestLookup.NormalizeKey(core);
+            for (var i = 0; i < state.TrackedLeveIds.Length; i++)
+            {
+                var leveId = state.TrackedLeveIds[i];
+                if (lookup.TryGetEnglishLeveName(leveId, out var leveEn)
+                    && MatchesNormalizedSingle(core, normCore, QuestLookup.NormalizeKey(leveEn))
+                    && lookup.TryResolveLeveNameById(leveId, out var leveCn))
+                {
+                    return QuestTextPolicy.FormatQuestTitle(leveCn, QuestLookup.NormalizeKey(leveEn), state.ShowEnglish);
+                }
+            }
+        }
+
+        if (lookup.TryResolveLeveNameByEnglish(core, out var lCn, out var matchedLeveEn))
+            return QuestTextPolicy.FormatQuestTitle(lCn, matchedLeveEn, state.ShowEnglish);
+
+        return null;
     }
 
     private static bool MatchesNormalizedSingle(string rawText, string normalizedText, string normalizedExpected)
@@ -1659,39 +1816,58 @@ public sealed unsafe class QuestHandler : IDisposable
         out string translated,
         out bool hasPendingScripts)
     {
-        var questIds = candidateQuestRowIds.Length > 0 ? candidateQuestRowIds.ToArray() : [];
-        var leveIds = candidateLeveIds.Length > 0 ? candidateLeveIds.ToArray() : [];
-        var anyPending = false;
+        var state = new DetailTranslateState
+        {
+            CandidateQuestRowIds = candidateQuestRowIds,
+            CandidateLeveIds = candidateLeveIds,
+            Lookup = lookup,
+            Store = store,
+            PlayerName = playerName,
+            AnyPending = false,
+        };
 
         var ok = QuestTextPolicy.TryTranslateMultiLine(
             text,
-            line =>
-            {
-                if (lookup.TryResolveQuestDetailLineForAny(questIds, line, store, out var cn, out var linePending, playerName))
-                    return cn;
-
-                if (linePending)
-                {
-                    anyPending = true;
-                    return null;
-                }
-
-                for (var i = 0; i < leveIds.Length; i++)
-                {
-                    if (lookup.TryResolveLeveDescriptionById(leveIds[i], out var leveDesc)
-                        && lookup.TryResolveLeveDescriptionByEnglish(line, out _))
-                    {
-                        return leveDesc;
-                    }
-                }
-
-                return null;
-            },
+            ref state,
+            static (ref s, line) => ResolveDetailLine(ref s, line),
             out translated,
-            shouldAbort: () => anyPending);
+            shouldAbort: static (ref s) => s.AnyPending);
 
-        hasPendingScripts = anyPending;
+        hasPendingScripts = state.AnyPending;
         return ok;
+    }
+
+    private static string? ResolveDetailLine(ref DetailTranslateState state, string line)
+    {
+        var lookup = state.Lookup;
+        if (lookup.TryResolveQuestDetailLineForAny(state.CandidateQuestRowIds, line, state.Store, out var cn, out var linePending, state.PlayerName))
+            return cn;
+
+        if (linePending)
+        {
+            state.AnyPending = true;
+            return null;
+        }
+
+        if (!state.CandidateLeveIds.IsEmpty)
+        {
+            var normLine = QuestLookup.NormalizeKey(line);
+            for (var i = 0; i < state.CandidateLeveIds.Length; i++)
+            {
+                var leveId = state.CandidateLeveIds[i];
+                if (lookup.TryGetEnglishLeveDescription(leveId, out var leveEnDesc)
+                    && MatchesNormalizedSingle(line, normLine, QuestLookup.NormalizeKey(leveEnDesc))
+                    && lookup.TryResolveLeveDescriptionById(leveId, out var leveCnDesc))
+                {
+                    return leveCnDesc;
+                }
+            }
+
+            if (lookup.TryResolveLeveDescriptionByEnglish(line, out var fallbackLeveDesc))
+                return fallbackLeveDesc;
+        }
+
+        return null;
     }
 
     private static void ReadTrackedQuests(
@@ -1938,6 +2114,6 @@ public sealed unsafe class QuestHandler : IDisposable
             _onAddonEvent,
             QuestTextPolicy.RequiresPostDrawRestore);
 
-        _swapper.RestoreAllLive(_gameGui, AddonNames, ResolveLiveAddon);
+        _swapper.RestoreAllLive(_gameGui, SwapperKeys, ResolveLiveAddon);
     }
 }

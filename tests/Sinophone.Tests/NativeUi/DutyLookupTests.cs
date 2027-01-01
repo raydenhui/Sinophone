@@ -542,6 +542,34 @@ public class DutyLookupTests
             Assert.Equal(expectedHour, hour);
     }
 
+    [Theory]
+    [InlineData("Reward eligibility resets at 8:30 p.m. (Earth time) each day.", 20, 30, "20:30")]
+    [InlineData("Reward eligibility resets at 11:00 p.m. (Earth time) each day.", 23, 0, "23")]
+    [InlineData("Reward eligibility resets at 23:30 (Earth time) each day.", 23, 30, "23:30")]
+    [InlineData("Belohnungen werden täglich um 20:30 Uhr (Erdzeit) zurückgesetzt.", 20, 30, "20:30")]
+    [InlineData("La récompense est réinitialisée chaque jour à 20h30 (heure terrestre).", 20, 30, "20:30")]
+    [InlineData("毎日20時30分にリセットされます。", 20, 30, "20:30")]
+    [InlineData("毎日20:30にリセットされます。", 20, 30, "20:30")]
+    public void TryExtractResetTime24_PreservesNonZeroMinutes(string text, int expectedHour, int expectedMinute, string expectedFormatted)
+    {
+        Assert.True(DutyTextPolicy.TryExtractResetTime24(text, out var hour, out var minute));
+        Assert.Equal(expectedHour, hour);
+        Assert.Equal(expectedMinute, minute);
+        Assert.True(DutyTextPolicy.TryExtractResetTime24(text, out var formatted));
+        Assert.Equal(expectedFormatted, formatted);
+    }
+
+    [Fact]
+    public void ApplyRouletteResetHour_FormatsHalfHourAndOnTheHourTemplates()
+    {
+        var scTemplate = $"每日{DutyTextPolicy.ResetHourPlaceholder}点重置";
+        var tcTemplate = $"每日{DutyTextPolicy.ResetHourPlaceholder}點重置";
+
+        Assert.Equal("每日20:30重置", DutyTextPolicy.ApplyRouletteResetHour(scTemplate, "Reward eligibility resets at 8:30 p.m. (Earth time) each day."));
+        Assert.Equal("每日20:30重置", DutyTextPolicy.ApplyRouletteResetHour(tcTemplate, "Reward eligibility resets at 8:30 p.m. (Earth time) each day."));
+        Assert.Equal("每日20点重置", DutyTextPolicy.ApplyRouletteResetHour(scTemplate, "Reward eligibility resets at 8:00 p.m. (Earth time) each day."));
+    }
+
     [Fact]
     public void MatchesExpectedDescription_HandlesSoftHyphenWithResetTimeAndLocalizedTimes()
     {

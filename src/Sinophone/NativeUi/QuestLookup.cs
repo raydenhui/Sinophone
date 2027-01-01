@@ -35,7 +35,9 @@ public sealed class QuestLookup : IDisposable
         EmptyStringUintMap,
         EmptyStringUintArrayMap,
         EmptyUintMap,
+        EmptyUintMap,
         EmptyStringMap,
+        EmptyUintMap,
         EmptyUintMap,
         EmptyStringMap,
         EmptyStringMap,
@@ -60,8 +62,10 @@ public sealed class QuestLookup : IDisposable
     private readonly IReadOnlyDictionary<string, uint> _questIdByChinese;
     private readonly IReadOnlyDictionary<string, uint[]> _duplicateQuestIdsByChinese;
     private readonly IReadOnlyDictionary<uint, string> _leveNameById;
+    private readonly IReadOnlyDictionary<uint, string> _leveEnglishNameById;
     private readonly IReadOnlyDictionary<string, string> _leveNameByEnglish;
     private readonly IReadOnlyDictionary<uint, string> _leveDescById;
+    private readonly IReadOnlyDictionary<uint, string> _leveEnglishDescById;
     private readonly IReadOnlyDictionary<string, string> _leveDescByEnglish;
     private readonly IReadOnlyDictionary<string, string> _journalLabelByEnglish;
     private readonly IReadOnlyDictionary<string, string> _dutyObjectiveByEnglish;
@@ -76,8 +80,10 @@ public sealed class QuestLookup : IDisposable
         IReadOnlyDictionary<string, uint> questIdByChinese,
         IReadOnlyDictionary<string, uint[]> duplicateQuestIdsByChinese,
         IReadOnlyDictionary<uint, string> leveNameById,
+        IReadOnlyDictionary<uint, string> leveEnglishNameById,
         IReadOnlyDictionary<string, string> leveNameByEnglish,
         IReadOnlyDictionary<uint, string> leveDescById,
+        IReadOnlyDictionary<uint, string> leveEnglishDescById,
         IReadOnlyDictionary<string, string> leveDescByEnglish,
         IReadOnlyDictionary<string, string> journalLabelByEnglish,
         IReadOnlyDictionary<string, string> dutyObjectiveByEnglish,
@@ -91,8 +97,10 @@ public sealed class QuestLookup : IDisposable
         _questIdByChinese = questIdByChinese;
         _duplicateQuestIdsByChinese = duplicateQuestIdsByChinese;
         _leveNameById = leveNameById;
+        _leveEnglishNameById = leveEnglishNameById;
         _leveNameByEnglish = leveNameByEnglish;
         _leveDescById = leveDescById;
+        _leveEnglishDescById = leveEnglishDescById;
         _leveDescByEnglish = leveDescByEnglish;
         _journalLabelByEnglish = journalLabelByEnglish;
         _dutyObjectiveByEnglish = dutyObjectiveByEnglish;
@@ -324,6 +332,18 @@ public sealed class QuestLookup : IDisposable
         return false;
     }
 
+    public bool TryGetEnglishLeveName(uint leveId, out string englishName)
+    {
+        if (leveId != 0 && _leveEnglishNameById.TryGetValue(leveId, out var name))
+        {
+            englishName = name;
+            return true;
+        }
+
+        englishName = string.Empty;
+        return false;
+    }
+
     public bool TryResolveLeveNameByEnglish(string? englishName, out string chineseName)
         => TryResolveLeveNameByEnglish(englishName, out chineseName, out _);
 
@@ -342,6 +362,18 @@ public sealed class QuestLookup : IDisposable
         }
 
         chineseDesc = string.Empty;
+        return false;
+    }
+
+    public bool TryGetEnglishLeveDescription(uint leveId, out string englishDescription)
+    {
+        if (leveId != 0 && _leveEnglishDescById.TryGetValue(leveId, out var desc))
+        {
+            englishDescription = desc;
+            return true;
+        }
+
+        englishDescription = string.Empty;
         return false;
     }
 
@@ -795,8 +827,10 @@ public sealed class QuestLookup : IDisposable
             IndexQuestTitleId(questIdByChinese, duplicateQuestIdsByChineseBuilder, NormalizeKey(cn), rowId);
 
         var leveNameById = new Dictionary<uint, string>();
+        var leveEnglishNameById = new Dictionary<uint, string>();
         var leveNameByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var leveDescById = new Dictionary<uint, string>();
+        var leveEnglishDescById = new Dictionary<uint, string>();
         var leveDescByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, "Leve", skipZero: false))
@@ -817,11 +851,21 @@ public sealed class QuestLookup : IDisposable
                 if (id == 0)
                     continue;
 
-                if (leveNameById.TryGetValue(id, out var cnName) && !string.IsNullOrWhiteSpace(enName))
-                    leveNameByEnglish.TryAdd(NormalizeKey(enName), cnName);
+                if (!string.IsNullOrWhiteSpace(enName))
+                {
+                    var trimmedName = enName.Trim();
+                    leveEnglishNameById[id] = trimmedName;
+                    if (leveNameById.TryGetValue(id, out var cnName))
+                        leveNameByEnglish.TryAdd(NormalizeKey(trimmedName), cnName);
+                }
 
-                if (leveDescById.TryGetValue(id, out var cnDesc) && !string.IsNullOrWhiteSpace(enDesc))
-                    leveDescByEnglish.TryAdd(NormalizeKey(enDesc), cnDesc);
+                if (!string.IsNullOrWhiteSpace(enDesc))
+                {
+                    var trimmedDesc = enDesc.Trim();
+                    leveEnglishDescById[id] = trimmedDesc;
+                    if (leveDescById.TryGetValue(id, out var cnDesc))
+                        leveDescByEnglish.TryAdd(NormalizeKey(trimmedDesc), cnDesc);
+                }
             }
         }
 
@@ -932,8 +976,10 @@ public sealed class QuestLookup : IDisposable
             questIdByChinese,
             duplicateQuestIdsByChinese,
             leveNameById,
+            leveEnglishNameById,
             leveNameByEnglish,
             leveDescById,
+            leveEnglishDescById,
             leveDescByEnglish,
             journalLabelByEnglish,
             dutyObjectiveByEnglish,

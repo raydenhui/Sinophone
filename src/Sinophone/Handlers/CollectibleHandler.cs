@@ -287,14 +287,13 @@ public sealed unsafe class CollectibleHandler : IDisposable
             }
 
             var fitMode = CollectibleTextPolicy.FitModeFor(isMultiLine, isAutoAdjustSingleLine);
-            swapper.SwapUtf8(
+            swappedAny |= swapper.SwapUtf8(
                 addonName,
                 node,
                 displayKey,
                 translatedBytes,
                 fitMode,
                 maxWrapExtraHeight: 0);
-            swappedAny = true;
         }
 
         swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: sawVisibleText);

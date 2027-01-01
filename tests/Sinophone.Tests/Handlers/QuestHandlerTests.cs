@@ -2673,4 +2673,152 @@ public sealed class QuestHandlerAsyncTests
             Assert.Equal("5000", QuestHandlerTests.ReadNodeText(gilNode));
         }
     }
+
+    [Fact]
+    public void ToDoList_TwoTrackedLeves_MatchesEachLeveByOwnIdFirst()
+    {
+        var twoColExh = NativeTestData.BuildExh(8, [0, 4], [(0, 100), (0, 200)], 1);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Leve.exh"] = twoColExh,
+            ["exd/Leve_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (101u, NativeTestData.BuildPayload(8, [0, 4], "委託甲", "前往黑衣森林討伐史萊姆。"), 0),
+                (102u, NativeTestData.BuildPayload(8, [0, 4], "委託乙", "前往西拉諾西亞收集礦石。"), 0),
+            ]),
+        };
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishLeves:
+            [
+                (101u, "Shared Leve", "Slay slimes in the Black Shroud."),
+                (102u, "Shared Leve", "Gather ore in Western La Noscea."),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source));
+
+        using var harness = new QuestHandlerTests();
+        var swapper = harness.CreateSwapper();
+
+        unsafe
+        {
+            var addon = harness.Alloc<AddonToDoList>();
+            var root = harness.Alloc<AtkResNode>();
+            var titleNode = harness.AllocTextNode("Shared Leve", width: 280, height: 22);
+            var desc1 = harness.AllocTextNode("Slay slimes in the Black Shroud.", width: 280, height: 22);
+            var desc2 = harness.AllocTextNode("Gather ore in Western La Noscea.", width: 280, height: 22);
+            addon->AtkUnitBase.RootNode = root;
+            root->ChildNode = (AtkResNode*)titleNode;
+            titleNode->AtkResNode.NextSiblingNode = (AtkResNode*)desc1;
+            desc1->AtkResNode.NextSiblingNode = (AtkResNode*)desc2;
+
+            Assert.True(QuestHandler.TranslateToDoListCore(
+                swapper,
+                addon,
+                trackedQuestIds: [],
+                trackedLeveIds: [102u, 101u],
+                trackedQuestIdByName: null,
+                lookup,
+                store: null,
+                translateTitles: true,
+                translateDetails: true,
+                showEnglish: false,
+                playerName: null));
+
+            Assert.Equal("委託乙", QuestHandlerTests.ReadNodeText(titleNode));
+            Assert.Equal("前往黑衣森林討伐史萊姆。", QuestHandlerTests.ReadNodeText(desc1));
+            Assert.Equal("前往西拉諾西亞收集礦石。", QuestHandlerTests.ReadNodeText(desc2));
+        }
+    }
+
+    [Fact]
+    public void JournalDetail_SimultaneousJournalAndGuildLeve_UseSeparateSwapperKeys()
+    {
+        var singleColExh = NativeTestData.BuildExh(4, [0], [(0, 100)], 1);
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["exd/Quest.exh"] = NativeTestData.BuildExh(8, [0, 4], [(0, 100), (0, 100)], 1),
+            ["exd/Quest_0_tc.exd"] = NativeTestData.BuildExd(
+            [
+                (65_537u, NativeTestData.BuildPayload(8, [0, 4], "任務甲", "ManFst001_00001"), 0),
+                (65_538u, NativeTestData.BuildPayload(8, [0, 4], "任務乙", "ManFst001_00002"), 0),
+            ]),
+            ["exd/JournalSection.exh"] = singleColExh,
+        };
+        using var source = new NativeRawPageSource(p => files.GetValueOrDefault(p), "tc");
+        var lookup = QuestLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishQuests:
+            [
+                (65_537u, "Quest One", "ManFst001_00001"),
+                (65_538u, "Quest Two", "ManFst001_00002"),
+            ],
+            primaryRawSheets: NativeSurfaceLookup.ReadRawActionSheets(source));
+
+        using var harness = new QuestHandlerTests();
+        var swapper = harness.CreateSwapper();
+
+        unsafe
+        {
+            var journalDetail = harness.Alloc<AddonJournalDetail>();
+            var journalRoot = harness.Alloc<AtkResNode>();
+            var journalTitle = harness.AllocTextNode("Quest One", width: 280, height: 22);
+            journalDetail->AtkUnitBase.RootNode = journalRoot;
+            journalRoot->ChildNode = (AtkResNode*)journalTitle;
+            journalDetail->DutyNameTextNode = journalTitle;
+
+            var leveDetail = harness.Alloc<AddonJournalDetail>();
+            var leveRoot = harness.Alloc<AtkResNode>();
+            var leveTitle = harness.AllocTextNode("Quest Two", width: 280, height: 22);
+            leveDetail->AtkUnitBase.RootNode = leveRoot;
+            leveRoot->ChildNode = (AtkResNode*)leveTitle;
+            leveDetail->DutyNameTextNode = leveTitle;
+
+            var journalKey = JournalDetailHost.QuestSwapperKeyFor(JournalDetailOwner.Journal);
+            var leveKey = JournalDetailHost.QuestSwapperKeyFor(JournalDetailOwner.GuildLeve);
+
+            Assert.True(QuestHandler.TranslateJournalDetailCore(
+                swapper, journalDetail, 65_537u, lookup, null, true, false, false, null, swapperKey: journalKey));
+            Assert.True(QuestHandler.TranslateJournalDetailCore(
+                swapper, leveDetail, 65_538u, lookup, null, true, false, false, null, swapperKey: leveKey));
+
+            Assert.Equal("任務甲", QuestHandlerTests.ReadNodeText(journalTitle));
+            Assert.Equal("任務乙", QuestHandlerTests.ReadNodeText(leveTitle));
+
+            swapper.ClearAddon(journalKey, &journalDetail->AtkUnitBase);
+            Assert.Equal("Quest One", QuestHandlerTests.ReadNodeText(journalTitle));
+            Assert.Equal("任務乙", QuestHandlerTests.ReadNodeText(leveTitle));
+            Assert.True(swapper.HasEntries(leveKey));
+        }
+    }
+
+    [Fact]
+    public void JournalAccept_PreSwapFingerprint_DetectsTextChangeAfterPostDrawRestore()
+    {
+        using var harness = new QuestHandlerTests();
+        var swapper = harness.CreateSwapper();
+
+        unsafe
+        {
+            var addon = harness.Alloc<AtkUnitBase>();
+            var root = harness.Alloc<AtkResNode>();
+            var textNode = harness.AllocTextNode("First Quest", width: 260, height: 22);
+            addon->RootNode = root;
+            root->ChildNode = (AtkResNode*)textNode;
+
+            // Capture pre-swap English fingerprint before swapping, then simulate PostDraw restore.
+            swapper.RecordVisibleTextFingerprint(QuestTextPolicy.JournalAcceptAddon, addon, includeListRenderers: false);
+            Assert.True(swapper.SwapText(QuestTextPolicy.JournalAcceptAddon, textNode, "第一個任務", NodeFitMode.PreserveLayout));
+            swapper.MarkScanned(QuestTextPolicy.JournalAcceptAddon, clearDirty: true, settledEmpty: true);
+            swapper.RestoreAfterDraw(QuestTextPolicy.JournalAcceptAddon, addon);
+            Assert.Equal("First Quest", QuestHandlerTests.ReadNodeText(textNode));
+
+            // Game changes the live English text without firing a refresh event.
+            harness.WriteRawNodeText(textNode, DrawNodeSwapper.ToNullTerminatedUtf8("Second Quest"));
+            Assert.True(swapper.CheckPeriodicFingerprint(QuestTextPolicy.JournalAcceptAddon, addon, includeListRenderers: false, intervalMs: 0));
+            Assert.True(swapper.IsDirty(QuestTextPolicy.JournalAcceptAddon));
+        }
+    }
 }

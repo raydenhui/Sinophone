@@ -1978,6 +1978,70 @@ public sealed unsafe class CollectibleAndMenuTests : IDisposable
         Assert.True(MenuChromeHandler.ShouldSkipConfigKeybind(MenuChromeTextPolicy.ConfigKeybindAddon, isUserEditing: true));
         Assert.False(MenuChromeHandler.ShouldSkipConfigKeybind(MenuChromeTextPolicy.ConfigKeybindAddon, isUserEditing: false));
         Assert.False(MenuChromeHandler.ShouldSkipConfigKeybind(MenuChromeTextPolicy.ConfigSystemAddon, isUserEditing: true));
+
+        // 4. Delegate overload short-circuits without invoking callback for non-ConfigKeybind addons.
+        var keybindCalls = 0;
+        Assert.False(MenuChromeHandler.ShouldSkipConfigKeybind(MenuChromeTextPolicy.ConfigSystemAddon, () => { keybindCalls++; return true; }));
+        Assert.Equal(0, keybindCalls);
+        Assert.True(MenuChromeHandler.ShouldSkipConfigKeybind(MenuChromeTextPolicy.ConfigKeybindAddon, () => { keybindCalls++; return true; }));
+        Assert.Equal(1, keybindCalls);
+
+        // 5. CharacterInspect gender resolves from inspected target when present and falls back to local player.
+        Assert.True(MenuChromeHandler.ResolveCharacterInspectIsFemale(new InspectedEntityInfo("A", null, null, null, IsFemale: true), localPlayerIsFemale: false));
+        Assert.False(MenuChromeHandler.ResolveCharacterInspectIsFemale(new InspectedEntityInfo("A", null, null, null, IsFemale: false), localPlayerIsFemale: true));
+        Assert.True(MenuChromeHandler.ResolveCharacterInspectIsFemale(new InspectedEntityInfo("A", null, null, null, IsFemale: null), localPlayerIsFemale: true));
+        Assert.False(MenuChromeHandler.ResolveCharacterInspectIsFemale(null, localPlayerIsFemale: false));
+
+        // 6. Search comment is pre-collapsed in BuildCharacterInspectExclusions and CollapseWhitespace reuses collapsed strings.
+        var rawCommentSnapshot = new CharacterInspectSnapshot(1u, -1, false, "FC", "  Looking\r\nfor   static!  ");
+        var collapsedExclusions = MenuChromeHandler.BuildCharacterInspectExclusions(in baseExclusions, in rawCommentSnapshot, inspectedEntity);
+        Assert.Equal("Looking for static!", collapsedExclusions.InspectedSearchComment);
+        var alreadyCollapsed = "Looking for static!";
+        Assert.Same(alreadyCollapsed, MenuChromeTextPolicy.CollapseWhitespace(alreadyCollapsed));
+    }
+
+    [Fact]
+    public void TranslateAddonCore_WhenSwapFails_ReturnsFalseForCollectibleAndMenuChrome()
+    {
+        var surfaceLookup = CreateSampleSurfaceLookup();
+        var failingSwapper = new DrawNodeSwapper(new DrawNodeOperations(
+            WriteRawNodeText,
+            node => node->Height = 500,
+            (AtkTextNode* node, out ushort w, out ushort h) =>
+            {
+                w = node->Width;
+                h = 20;
+            },
+            static (_, text) => ((ushort)(text.Length * 40), 20)));
+
+        var addon = Alloc<AtkUnitBase>();
+        addon->IsVisible = true;
+        var root = Alloc<AtkResNode>();
+        root->Width = 40;
+        var node = AllocTextNode("Bahamut", width: 20, height: 20, parent: root);
+        node->TextFlags = TextFlags.MultiLine;
+        addon->RootNode = root;
+        root->ChildNode = (AtkResNode*)node;
+
+        Assert.False(CollectibleHandler.TranslateAddonCore(
+            failingSwapper,
+            CollectibleTextPolicy.MinionNoteBookAddon,
+            addon,
+            surfaceLookup.Collectibles!,
+            selectedOverrides: null));
+
+        var menuNode = AllocTextNode("Critical Hit", width: 20, height: 20, parent: root);
+        menuNode->TextFlags = TextFlags.MultiLine;
+        root->ChildNode = (AtkResNode*)menuNode;
+        MenuExclusionContext emptyExclusions = default;
+        Assert.False(MenuChromeHandler.TranslateAddonCore(
+            failingSwapper,
+            MenuChromeTextPolicy.CharacterAddon,
+            addon,
+            surfaceLookup,
+            translateMenus: true,
+            translateCollectibles: true,
+            in emptyExclusions));
     }
 
     private static NativeSurfaceLookup CreateSampleSurfaceLookup()
