@@ -124,6 +124,7 @@ public class ExdCacheProbeTests
         Assert.Contains("Error: No RM", unavailableText);
     }
 
+#if SINOPHONE_TESTING
     [Fact]
     public void CaptureLive_OutsideGameReturnsSafeUnavailableReportWithoutThrowing()
     {
@@ -133,4 +134,5 @@ public class ExdCacheProbeTests
         Assert.Equal(ExdCacheProbe.DefaultProbeSheets.Count + 1, report.Sheets.Count);
         Assert.All(report.Sheets, static sheet => Assert.False(sheet.Loaded));
     }
+#endif
 }

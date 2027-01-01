@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
+using Sinophone.Display;
 using Sinophone.Localization;
+using Sinophone.UI;
 
 namespace Sinophone.Tests;
 
@@ -47,6 +49,47 @@ public class InterfaceStringsTests
         }
     }
 
+    [Theory]
+    [MemberData(nameof(Languages))]
+    public void NewlineCount_MatchesEnglish(InterfaceLanguage language)
+    {
+        var english = InterfaceStrings.For(InterfaceLanguage.English);
+        var translated = InterfaceStrings.For(language);
+
+        foreach (var property in typeof(InterfaceStrings).GetProperties())
+        {
+            var expectedCount = CountNewlines((string)property.GetValue(english)!);
+            var actualCount = CountNewlines((string)property.GetValue(translated)!);
+
+            Assert.True(
+                expectedCount == actualCount,
+                $"{language}.{property.Name} has {actualCount} newline(s), English has {expectedCount}");
+        }
+    }
+
+    [Fact]
+    public void EveryInterfaceStringProperty_IsReferencedInSource()
+    {
+        var srcRoot = Path.Combine(RepoPaths.FindRepoRoot(), "src", "Sinophone");
+        var localizationDir = Path.Combine(srcRoot, "Localization") + Path.DirectorySeparatorChar;
+        var sourceText = string.Join(
+            "\n",
+            Directory.EnumerateFiles(srcRoot, "*.cs", SearchOption.AllDirectories)
+                .Where(path => !path.StartsWith(localizationDir, StringComparison.OrdinalIgnoreCase))
+                .Select(File.ReadAllText));
+
+        var unreferenced = new List<string>();
+        foreach (var property in typeof(InterfaceStrings).GetProperties())
+        {
+            if (!Regex.IsMatch(sourceText, $@"\b{Regex.Escape(property.Name)}\b"))
+                unreferenced.Add(property.Name);
+        }
+
+        Assert.True(
+            unreferenced.Count == 0,
+            $"Unreferenced InterfaceStrings properties: {string.Join(", ", unreferenced)}");
+    }
+
     [Fact]
     public void Auto_UsesTheEnglishTable()
         => Assert.Same(InterfaceStrings.For(InterfaceLanguage.English),
@@ -58,35 +101,18 @@ public class InterfaceStringsTests
     {
         var strings = InterfaceStrings.For(language);
 
-        string[] groupHeaders =
-        [
-            strings.GroupQuests,
-            strings.GroupNames,
-            strings.GroupItems,
-            strings.GroupActions,
-            strings.GroupStatuses,
-            strings.GroupMap,
-            strings.GroupMenus,
-            strings.GroupDuties,
-            strings.GroupSocial,
-        ];
+        var groupHeaders = SurfaceRegistry.Groups
+            .Select(group => SurfaceLabels.GroupLabel(strings, group.Group))
+            .ToArray();
         Assert.Equal(groupHeaders.Length, groupHeaders.Distinct(StringComparer.Ordinal).Count());
 
-        string[][] siblingGroups =
-        [
-            [strings.SurfaceQuestNames, strings.SurfaceQuestDetails, strings.SurfaceOverworldActivities],
-            [strings.SurfaceNameplates, strings.SurfaceInteractables, strings.SurfaceMinionsAndPets, strings.SurfaceCollectibleNames],
-            [strings.SurfaceItemNames, strings.SurfaceItemDescriptions, strings.SurfaceShops, strings.SurfaceCraftingLogs],
-            [strings.SurfaceActionNames, strings.SurfaceActionDescriptions],
-            [strings.SurfaceStatusNames, strings.SurfaceStatusDescriptions],
-            [strings.NativeMap, strings.SurfaceVoyages],
-            [strings.NativeMenus, strings.SurfaceGuides],
-            [strings.SurfaceDutyNames, strings.SurfaceDutyDescriptions, strings.SurfaceAchievements],
-            [strings.SurfaceSocial, strings.SurfaceHousing, strings.SurfacePortraits, strings.SurfaceGoldSaucer],
-        ];
-
-        foreach (var group in siblingGroups)
-            Assert.Equal(group.Length, group.Distinct(StringComparer.Ordinal).Count());
+        foreach (var group in SurfaceRegistry.Groups)
+        {
+            var children = SurfaceRegistry.ChildrenOf(group.Group)
+                .Select(descriptor => SurfaceLabels.SurfaceLabel(strings, descriptor.Surface))
+                .ToArray();
+            Assert.Equal(children.Length, children.Distinct(StringComparer.Ordinal).Count());
+        }
     }
 
     [Theory]
@@ -113,8 +139,20 @@ public class InterfaceStringsTests
         }
     }
 
-    private static HashSet<int> Placeholders(string text)
-        => Regex.Matches(text, @"\{(\d+)")
-            .Select(static match => int.Parse(match.Groups[1].Value))
-            .ToHashSet();
+    private static HashSet<string> Placeholders(string text)
+        => Regex.Matches(text, @"\{(\d+(?::[^}]+)?)\}")
+            .Select(static match => match.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+    private static int CountNewlines(string text)
+    {
+        var count = 0;
+        foreach (var ch in text)
+        {
+            if (ch == '\n')
+                count++;
+        }
+
+        return count;
+    }
 }

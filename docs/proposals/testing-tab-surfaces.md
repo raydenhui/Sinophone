@@ -1,6 +1,6 @@
-Status: historical. The glyph check now ships in the first-run setup, and the tab also has the
-Identity and Native page probes. Battle talk, selection dialogs, and batch runs still have no
-driver, so a change to them is checked by hand. The drive paths below are kept for that work.
+Status: historical. `GlyphProbe` stays dev/Testing-only behind `SINOPHONE_TESTING`, and the tab also
+has the Identity and Native page probes. Battle talk, selection dialogs, and batch runs still have
+no driver, so a change to them is checked by hand. The drive paths below are kept for that work.
 
 The testing tab drives Talk and chat bubbles. This note covers the rest, with the drive path for
 each so the work is one decision per surface rather than an investigation.
