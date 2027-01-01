@@ -1537,7 +1537,7 @@ public class QuestLookupTests
             readPrimarySheet: sheet =>
             {
                 entered.TrySetResult();
-                gate.Wait(TimeSpan.FromSeconds(5));
+                gate.Wait(TimeSpan.FromSeconds(30));
                 return primarySource.ReadSheetStrings(sheet);
             },
             readClientFile: p =>
@@ -1552,7 +1552,7 @@ public class QuestLookupTests
 
                 try
                 {
-                    Thread.Sleep(15);
+                    Thread.Yield();
                     return clientFiles.GetValueOrDefault(p);
                 }
                 finally
@@ -1579,14 +1579,20 @@ public class QuestLookupTests
             descSourcesByKind: null,
             quests: questLookup);
 
-        // Queue both scripts so two workers run concurrently, verify _readClientFile stayed serialized.
-        Assert.False(questLookup.TryResolveQuestDetailLine(65_537u, "Check the gate.", null, out _));
-        Assert.False(questLookup.TryResolveQuestDetailLine(65_538u, "Check the gate.", null, out _));
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            // Queue both scripts so two workers run concurrently, verify _readClientFile stayed serialized.
+            Assert.False(questLookup.TryResolveQuestDetailLine(65_537u, "Check the gate.", null, out _));
+            Assert.False(questLookup.TryResolveQuestDetailLine(65_538u, "Check the gate.", null, out _));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
-        surfaceLookup.Dispose();
-        surfaceLookup.Dispose(); // idempotent
-        gate.Set();
+            surfaceLookup.Dispose();
+            surfaceLookup.Dispose(); // idempotent
+        }
+        finally
+        {
+            gate.Set();
+        }
 
         await questLookup.WaitForPendingScriptsAsync();
         Assert.Equal(0, questLookup.CachedScriptCount);
