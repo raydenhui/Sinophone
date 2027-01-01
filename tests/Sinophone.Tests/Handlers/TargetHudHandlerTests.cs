@@ -600,8 +600,9 @@ public sealed unsafe class TargetHudHandlerTests : IDisposable
             focusCands));
         Assert.Equal("乙太之光 (Aetheryte)", ReadNodeText(focusNode));
 
-        // RestoreAll (disable/dispose) restores exact original English text on both addons.
-        swapper.RestoreAll();
+        // ClearAddon (disable/dispose) restores exact original English text on both addons.
+        swapper.ClearAddon(TargetHudTextPolicy.TargetInfoTargetOfTargetAddon, totAddon);
+        swapper.ClearAddon(TargetHudTextPolicy.FocusTargetInfoAddon, focusAddon);
         Assert.Equal("Y'shtola", ReadNodeText(totNode));
         Assert.Equal("Aetheryte", ReadNodeText(focusNode));
     }

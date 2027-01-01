@@ -257,14 +257,12 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                     ? (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId)
                     : default;
 
-                var changedByGame = _swapper.SyncForDraw(ActionDetailAddon, liveAddon);
-                if (hoverKey != _lastTranslatedHoverKey
-                    || changedByGame
-                    || _swapper.IsDirty(ActionDetailAddon)
-                    || (hoverKey.Item1 != DetailKind.None && _swapper.ShouldRetryEmptyScan(ActionDetailAddon, 100)))
+                var hoverChanged = hoverKey != _lastTranslatedHoverKey;
+                var retryMs = hoverKey.Item1 != DetailKind.None ? 100L : -1L;
+                if (_swapper.NeedsRescan(ActionDetailAddon, liveAddon, forceDirty: hoverChanged, out _, retryEmptyMs: retryMs))
                 {
                     RestoreActionDetailLayout(liveAddon);
-                    _swapper.ClearAddon(ActionDetailAddon, liveAddon);
+                    _swapper.ClearSwapsForRescan(ActionDetailAddon, liveAddon);
                     TranslateActionDetail(hovered, liveAddon);
                 }
                 else
@@ -333,14 +331,15 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 {
                     _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: true);
                 }
+                else if (!_swapper.HasEntries(addonName))
+                {
+                    _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false);
+                }
             }
 
-            var otherChanged = _swapper.SyncForDraw(addonName, liveAddon);
-            if (otherChanged
-                || _swapper.IsDirty(addonName)
-                || (!isCastBar && _swapper.ShouldRetryEmptyScan(addonName, 250)))
+            if (_swapper.NeedsRescan(addonName, liveAddon, retryEmptyMs: isCastBar ? -1 : 250))
             {
-                _swapper.ClearAddon(addonName, liveAddon);
+                _swapper.ClearSwapsForRescan(addonName, liveAddon);
                 TranslateAddon(addonName, liveAddon);
             }
 
@@ -436,7 +435,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         if (!translateNames && !translateDescriptions)
         {
-            _swapper.MarkScanned(addonName, clearDirty: true);
+            _swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: true);
             return;
         }
 
@@ -448,6 +447,8 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         {
             scannedNodes = TranslateStatusTooltipCore(
                 _swapper, addon, lookup, translateNames, translateDescriptions, showEnglish);
+            if (!_swapper.HasEntries(addonName))
+                _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: false);
         }
         else if (isCastBar)
         {
@@ -473,7 +474,10 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: true);
         }
 
-        _swapper.MarkScanned(addonName, clearDirty: isCastBar || scannedNodes > 0);
+        _swapper.MarkScanned(
+            addonName,
+            clearDirty: isCastBar || scannedNodes > 0,
+            settledEmpty: isCastBar || scannedNodes > 0);
     }
 
     internal static int TranslateStatusTooltipCore(
@@ -506,7 +510,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             {
                 var isMultiLine = text.IndexOfAny(['\r', '\n']) >= 0;
                 var fitMode = isMultiLine ? NodeFitMode.WrapMultiLine : NodeFitMode.GrowSingleLine;
-                if (SeStringNodeText.HasSeStringMacros(rawSpan) && translated.IndexOfAny(['\r', '\n']) >= 0)
+                if (translated.IndexOfAny(['\r', '\n']) >= 0)
                 {
                     swapper.SwapUtf8(
                         TooltipAddon,
@@ -644,7 +648,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
             if (translateDescriptions && lookup.TryResolveActionDescriptionByEnglish(text, out var chineseDesc))
             {
-                if (SeStringNodeText.HasSeStringMacros(rawSpan) && chineseDesc.IndexOfAny(['\r', '\n']) >= 0)
+                if (chineseDesc.IndexOfAny(['\r', '\n']) >= 0)
                 {
                     swapper.SwapUtf8(
                         AozNotebookAddon,
@@ -771,7 +775,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 out var showEnglish))
         {
             _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
-            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
+            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true, settledEmpty: true);
             return;
         }
 
@@ -779,7 +783,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (string.IsNullOrWhiteSpace(englishPrimary) && string.IsNullOrWhiteSpace(englishSecondary))
         {
             _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
-            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
+            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true, settledEmpty: true);
             return;
         }
 
@@ -805,7 +809,10 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             out var reflowFitH,
             out var reflowDelta);
 
-        if (reflowOrigH > 0)
+        if (reflowOrigH > 0
+            && _swapper.TryLatchDiagnosticKey(
+                ActionDetailAddon,
+                $"reflow:{hovered.ActionId}:{reflowOrigH}:{reflowFitH}:{reflowDelta}"))
         {
             _log.Debug(
                 "ActionDetail reflow for action {ActionId}: desc {OrigH}->{FitH}, delta={Delta}, rootH={RootH}, children={ChildCount}",
@@ -822,7 +829,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (outcome != ActionDetailScanOutcome.StaleOrPending)
         {
             _lastTranslatedHoverKey = (hovered.DetailKind, hovered.ActionId, hovered.BaseActionId);
-            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true);
+            _swapper.MarkScanned(ActionDetailAddon, clearDirty: true, settledEmpty: true);
         }
         else
         {
@@ -1005,9 +1012,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         {
             var key = $"{detailKind}:{actionId}:{baseActionId}:{playerContext.ClassJobId}:{playerContext.EffectiveLevel}";
             var originalDescHeight = swapper.MeasureCurrentWrappedHeight(descriptionCandidate);
-            var payloadBytes = SeStringNodeText.HasSeStringMacros(descriptionCandidate->NodeText.AsSpan())
-                ? SeStringNodeText.EnsureSeStringNewLines(descBytes)
-                : descBytes;
+            var payloadBytes = SeStringNodeText.EnsureSeStringNewLines(descBytes);
             if (swapper.SwapUtf8(
                     ActionDetailAddon,
                     descriptionCandidate,

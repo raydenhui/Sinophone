@@ -189,8 +189,8 @@ public sealed unsafe class TargetHudHandler : IDisposable
             _swapper.MarkDirty(addonName);
         }
 
-        var changedByGame = _swapper.SyncForDraw(addonName, liveAddon);
-        if (!changedByGame && !_swapper.IsDirty(addonName) && state is not null)
+        var needsRescan = _swapper.NeedsRescan(addonName, liveAddon, retryEmptyMs: -1);
+        if (!needsRescan && state is not null)
         {
             var now = Environment.TickCount64;
             if (state.HasPendingUnresolvedEntity
@@ -198,19 +198,23 @@ public sealed unsafe class TargetHudHandler : IDisposable
             {
                 state.LastLateNodeCheckTickMs = now;
                 _swapper.MarkDirty(addonName);
+                needsRescan = true;
             }
             else if (state.HasUnmatchedCandidates
                      && now - state.LastLateNodeCheckTickMs >= FingerprintIntervalMs)
             {
                 state.LastLateNodeCheckTickMs = now;
                 if (HasUnmatchedCandidateNode(_swapper, addonName, liveAddon, CollectionsMarshal.AsSpan(state.Candidates)))
+                {
                     _swapper.MarkDirty(addonName);
+                    needsRescan = true;
+                }
             }
         }
 
-        if (changedByGame || _swapper.IsDirty(addonName))
+        if (needsRescan)
         {
-            _swapper.ClearAddon(addonName, liveAddon);
+            _swapper.ClearSwapsForRescan(addonName, liveAddon);
             TranslateAddon(addonName, liveAddon);
         }
     }

@@ -828,7 +828,7 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         void WriteNodeWithWordWrap(AtkTextNode* node, byte[] utf8)
         {
             setTextCalls++;
-            var text = Encoding.UTF8.GetString(utf8.AsSpan(0, utf8.Length - 1));
+            var text = SeStringNodeText.DecodeSeStringPlainText(utf8.AsSpan(0, utf8.Length - 1));
             if (text.Contains("已進入安全區域。", StringComparison.Ordinal))
             {
                 text = text.Replace("\n", "\r", StringComparison.Ordinal)
@@ -1356,5 +1356,30 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
             ],
             [new TemplatePart(true, "a")]);
         Assert.False(bomb.TryResolve(new string('x', 40) + "Q" + new string('x', 40) + "Z", out _));
+    }
+
+    [Fact]
+    public void ChatLogLineRewriter_PlainTextMultilineTranslation_EncodesBinarySeStringNewLine()
+    {
+        var raw = ToNullTerminated("[12:00] You have entered a sanctuary.");
+        var rewritten = ChatLogLineRewriter.TryRewrite(
+            raw.AsSpan(0, raw.Length - 1),
+            (string body, out string translated) =>
+            {
+                if (body == "You have entered a sanctuary.")
+                {
+                    translated = "已進入安全區域。\n請好好休息。";
+                    return true;
+                }
+
+                translated = string.Empty;
+                return false;
+            },
+            out var output);
+
+        Assert.True(rewritten);
+        var payload = output.AsSpan(0, output.Length - 1);
+        Assert.True(SeStringNodeText.HasSeStringMacros(payload));
+        Assert.Equal("[12:00] 已進入安全區域。\n請好好休息。", SeStringNodeText.DecodeSeStringPlainText(payload));
     }
 }

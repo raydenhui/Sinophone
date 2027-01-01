@@ -1012,6 +1012,167 @@ public sealed unsafe class DrawNodeSwapperTests : IDisposable
         Assert.Equal((ushort)150, stringNode->Height);
     }
 
+    [Fact]
+    public void SwapUtf8_WhenNodeTextBecomesEmpty_EvictsExistingSwap()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var node = AllocTextNode("Original", width: 120, height: 20);
+        var swapper = CreateSwapper();
+        swapper.BindAddon("Shop", addon);
+
+        Assert.True(swapper.SwapText("Shop", node, "中文", NodeFitMode.GrowSingleLine));
+        Assert.True(swapper.HasEntries("Shop"));
+
+        WriteRawNodeText(node, [0]);
+        Assert.False(swapper.SwapUtf8("Shop", node, "中文", DrawNodeSwapper.ToNullTerminatedUtf8("中文"), NodeFitMode.GrowSingleLine));
+        Assert.False(swapper.HasEntries("Shop"));
+    }
+
+    [Fact]
+    public void SwapFittedPreserveLayout_And_SwapText_ResetStyleDefaultsBeforeMeasuring()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var node = AllocTextNode("Item A", width: 120, height: 20, fontSize: 12, lineSpacing: 14, flags: TextFlags.None);
+        var observedFontSizes = new List<byte>();
+        var swapper = new DrawNodeSwapper(new DrawNodeOperations(
+            SetNodeText,
+            ResizeNode,
+            MeasureNode,
+            (n, text) =>
+            {
+                observedFontSizes.Add(((AtkTextNode*)n)->FontSize);
+                return ((ushort)(text.Length * 8), 20);
+            }));
+
+        swapper.BindAddon("Shop", addon);
+        Assert.True(swapper.SwapText("Shop", node, "長道具名稱測試一", NodeFitMode.GrowSingleLine));
+
+        // Simulate a reused node whose FontSize/LineSpacing were shrunk by an earlier wrap swap.
+        node->FontSize = 9;
+        node->LineSpacing = 10;
+        WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8("Item B"));
+        observedFontSizes.Clear();
+
+        Assert.True(swapper.SwapFittedPreserveLayout("Shop", node, "長道具名稱測試二"));
+        Assert.Equal((byte)12, node->FontSize);
+        Assert.Equal((byte)14, node->LineSpacing);
+        Assert.NotEmpty(observedFontSizes);
+        Assert.All(observedFontSizes, fs => Assert.Equal((byte)12, fs));
+    }
+
+    [Fact]
+    public void SwapText_RepeatCallSkipsMeasureAndDoesNotRatchetWidth()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var container = Alloc<AtkResNode>();
+        container->Width = 240;
+        var node = AllocTextNode("Original", width: 100, height: 20, flags: TextFlags.AutoAdjustNodeSize);
+        node->AtkResNode.ParentNode = container;
+        var measureTextCalls = 0;
+        var swapper = new DrawNodeSwapper(new DrawNodeOperations(
+            SetNodeText,
+            ResizeNode,
+            MeasureNode,
+            (_, text) =>
+            {
+                measureTextCalls++;
+                return ((ushort)(text.Length * 12), 20);
+            }));
+
+        swapper.BindAddon("Shop", addon);
+        Assert.True(swapper.SwapText("Shop", node, "這是一段較長的道具名稱", NodeFitMode.FitColumnEllipsis));
+        var firstWidth = node->Width;
+        var firstCalls = measureTextCalls;
+        Assert.True(firstCalls > 0);
+
+        // Repeat swap with same display key skips MeasureText and keeps width stable.
+        Assert.True(swapper.SwapText("Shop", node, "這是一段較長的道具名稱", NodeFitMode.FitColumnEllipsis));
+        Assert.Equal(firstCalls, measureTextCalls);
+        Assert.Equal(firstWidth, node->Width);
+
+        // Updating with a different display key uses OriginalWidth (100), not the widened firstWidth.
+        Assert.True(swapper.SwapText("Shop", node, "短名", NodeFitMode.FitColumnEllipsis));
+        Assert.Equal((ushort)100, node->Width);
+    }
+
+    [Fact]
+    public void ComputeVisibleTextFingerprint_DoesNotClobberCollectedNodesScratch()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->NodeFlags = NodeFlags.Visible;
+        var n1 = AllocTextNode("First", width: 100, height: 20);
+        n1->AtkResNode.ParentNode = root;
+        n1->AtkResNode.NodeFlags = NodeFlags.Visible;
+        root->ChildNode = (AtkResNode*)n1;
+        addon->RootNode = root;
+
+        var swapper = CreateSwapper();
+        var collected = swapper.CollectTextNodes(addon);
+        Assert.Single(collected);
+
+        var fp = swapper.ComputeVisibleTextFingerprint(addon, includeListRenderers: true);
+        Assert.NotEqual(AtkHash.OffsetBasis, fp);
+        Assert.Single(collected);
+        Assert.Equal((nint)n1, collected[0]);
+    }
+
+    [Fact]
+    public void ShouldRetryEmptyScan_CapsRetriesAndSettlesEmpty()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var swapper = CreateSwapper();
+        swapper.BindAddon("EmptyAddon", addon);
+
+        for (var i = 0; i < DrawNodeSwapper.MaxEmptyScanRetries; i++)
+        {
+            Assert.True(swapper.ShouldRetryEmptyScan("EmptyAddon", minIntervalMs: 0));
+            swapper.MarkScanned("EmptyAddon", clearDirty: true);
+        }
+
+        Assert.False(swapper.ShouldRetryEmptyScan("EmptyAddon", minIntervalMs: 0));
+
+        // Explicit settledEmpty settles immediately on the first scan.
+        swapper.BindAddon("SettledAddon", addon);
+        swapper.MarkScanned("SettledAddon", clearDirty: true, settledEmpty: true);
+        Assert.False(swapper.ShouldRetryEmptyScan("SettledAddon", minIntervalMs: 0));
+
+        // MarkDirty resets the retry state so a real update scans again.
+        swapper.MarkDirty("SettledAddon");
+        Assert.True(swapper.ShouldRetryEmptyScan("SettledAddon", minIntervalMs: 0));
+    }
+
+    [Fact]
+    public void NeedsRescan_ReturnsChangedByGameAndCallsSetTextOnce()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var node = AllocTextNode("English A", width: 120, height: 20);
+        var swapper = CreateSwapper();
+        swapper.BindAddon("Shop", addon);
+
+        Assert.True(swapper.NeedsRescan("Shop", addon, forceDirty: false, out var changedInitial, retryEmptyMs: 250));
+        Assert.False(changedInitial);
+
+        Assert.True(swapper.SwapText("Shop", node, "中文甲", NodeFitMode.GrowSingleLine));
+        swapper.MarkScanned("Shop", clearDirty: true);
+        var setCallsAfterInitial = _setTextCalls;
+
+        // Clean steady-state frame: NeedsRescan returns false and performs 0 SetText calls.
+        Assert.False(swapper.NeedsRescan("Shop", addon, forceDirty: false, out var changedClean, retryEmptyMs: 250));
+        Assert.False(changedClean);
+        Assert.Equal(setCallsAfterInitial, _setTextCalls);
+
+        // Simulate FFXIV overwriting the node with new English text.
+        WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8("English B"));
+        Assert.True(swapper.NeedsRescan("Shop", addon, forceDirty: false, out var changedByGame, retryEmptyMs: 250));
+        Assert.True(changedByGame);
+
+        swapper.ClearSwapsForRescan("Shop", addon);
+        Assert.Equal(setCallsAfterInitial, _setTextCalls);
+        Assert.True(swapper.SwapText("Shop", node, "中文乙", NodeFitMode.GrowSingleLine));
+        Assert.Equal(setCallsAfterInitial + 1, _setTextCalls);
+    }
+
     private AtkComponentNode* AllocComponentNode(ComponentType componentType, out AtkTextNode* childTextNode, string childText)
     {
         var compNode = Alloc<AtkComponentNode>();
