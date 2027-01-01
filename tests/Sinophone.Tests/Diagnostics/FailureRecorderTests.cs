@@ -362,4 +362,70 @@ public class FailureRecorderTests
             }
         }
     }
+
+    [Fact]
+    public void TwoRecordersCreatedBackToBack_UseDistinctSessionDirectories()
+    {
+        using var folder = new TempDirectory("sinophone-failure-");
+        using var first = new FailureRecorder(folder.Path, Build());
+        using var second = new FailureRecorder(folder.Path, Build());
+
+        Assert.NotEqual(first.SessionDirectory, second.SessionDirectory);
+        Assert.True(Directory.Exists(first.SessionDirectory));
+        Assert.True(Directory.Exists(second.SessionDirectory));
+    }
+
+    [Fact]
+    public void PruneOldSessions_CapsTotalSessionsAndKeepsActiveSession()
+    {
+        using var folder = new TempDirectory("sinophone-failure-");
+        for (var i = 0; i < FailureRecorder.MaxSessions + 5; i++)
+            Directory.CreateDirectory(Path.Combine(folder.Path, $"session-2026-01-01T00-00-{i:D2}-000-abcdef"));
+
+        using var active = new FailureRecorder(folder.Path, Build());
+
+        var remaining = Directory.GetDirectories(folder.Path, "session-*");
+        Assert.Equal(FailureRecorder.MaxSessions, remaining.Length);
+        Assert.Contains(active.SessionDirectory, remaining);
+    }
+
+    [Fact]
+    public void Flush_BatchesIndexAndLeavesNoTempFilesBehind()
+    {
+        using var folder = new TempDirectory("sinophone-failure-");
+        using var recorder = new FailureRecorder(folder.Path, Build());
+
+        for (var i = 0; i < 5; i++)
+        {
+            var trace = recorder.Begin("talk", "test", $"Line {i}");
+            Assert.NotNull(trace);
+            trace!.Finish(FailureOutcome.Miss, "no-translation");
+        }
+
+        recorder.Flush();
+
+        var indexLines = File.ReadAllLines(Path.Combine(recorder.SessionDirectory, "index.jsonl"))
+            .Where(static l => !string.IsNullOrWhiteSpace(l))
+            .ToArray();
+        Assert.Equal(5, indexLines.Length);
+        Assert.Empty(Directory.GetFiles(folder.Path, "*.tmp.*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void Dispose_DisablesRecorderFlushesQueuedCasesAndRejectsNewTraces()
+    {
+        using var folder = new TempDirectory("sinophone-failure-");
+        var recorder = new FailureRecorder(folder.Path, Build());
+
+        var trace = recorder.Begin("talk", "test", "Pending before dispose.");
+        Assert.NotNull(trace);
+        trace!.Finish(FailureOutcome.Miss, "pending");
+
+        recorder.Dispose();
+
+        Assert.False(recorder.Enabled);
+        Assert.Null(recorder.Begin("talk", "test", "After dispose."));
+        var casePath = Path.Combine(recorder.SessionDirectory, "cases", trace.Case.Id + ".json");
+        Assert.True(File.Exists(casePath));
+    }
 }

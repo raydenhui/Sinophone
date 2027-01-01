@@ -13,9 +13,9 @@ namespace Sinophone.Diagnostics;
 /// Addon sheet rows whose English template matches, and the active content director's text rows.
 /// </summary>
 /// <remarks>
-/// Everything here is behind <c>SINOPHONE_TESTING</c>. The raw director text block is read only
-/// when the tab's extra checkbox is on, because the field is not exposed by the installed
-/// ClientStructs and a patch can move it. The probe never writes to an addon.
+/// Everything here is behind <c>SINOPHONE_TESTING</c>. The director text block is read only
+/// when the tab's extra checkbox is on, using the typed <c>ContentDirector.InstanceContentTexts</c>
+/// field. The probe never writes to an addon.
 /// </remarks>
 public sealed class IdentityProbe : IDisposable
 {
@@ -24,13 +24,10 @@ public sealed class IdentityProbe : IDisposable
     private const int MaxNodesLogged = 24;
     private const int MaxDirectorRows = 128;
 
-    // ContentDirector.InstanceContentTexts in the current ClientStructs source. The installed
-    // 7.57 assembly does not expose the field, so this is a probe-only raw read behind a checkbox.
-    private const int InstanceContentTextsOffset = 0xC88;
-
     private static readonly string[] SelectionAddons =
     [
         "SelectYesno",
+        "DifficultySelectYesNo",
         "SelectString",
         "SelectIconString",
         "SelectOk",
@@ -203,9 +200,9 @@ public sealed class IdentityProbe : IDisposable
 
         var start = director->InstanceContentTextStartRowId;
         var count = director->InstanceContentTextRowCount;
-        var texts = *(Utf8String**)((byte*)director + InstanceContentTextsOffset);
+        var texts = director->InstanceContentTexts;
         _log.Info(
-            "Identity probe director: start {Start}, count {Count}, raw text pointer {Pointer:X}, read text {Read}.",
+            "Identity probe director: start {Start}, count {Count}, text pointer {Pointer:X}, read text {Read}.",
             start,
             count,
             (nint)texts,
@@ -216,7 +213,7 @@ public sealed class IdentityProbe : IDisposable
 
         if (texts is null)
         {
-            _log.Info("Identity probe director: the raw text pointer is null; the offset may have moved.");
+            _log.Info("Identity probe director: the text pointer is null.");
             return null;
         }
 
@@ -288,42 +285,58 @@ public sealed class IdentityProbe : IDisposable
         if (node is null || depth > MaxTreeDepth)
             return;
 
-        for (var current = node; current is not null; current = current->NextSiblingNode)
+        VisitNode(node, depth, nodes, visited);
+
+        for (var prev = node->PrevSiblingNode; prev is not null; prev = prev->PrevSiblingNode)
         {
-            if (!visited.Add((nint)current))
-                continue;
-
-            if (current->Type == NodeType.Text)
-            {
-                var textNode = current->GetAsAtkTextNode();
-                if (textNode is not null)
-                {
-                    var text = textNode->NodeText.ToString();
-                    if (text.Length > 0)
-                    {
-                        nodes.Add(new ProbeNode(
-                            current->NodeId,
-                            text,
-                            *(uint*)((byte*)textNode + 0xC0),
-                            *((byte*)textNode + 0x166)));
-                    }
-                }
-            }
-
-            if ((ushort)current->Type >= 1000)
-            {
-                var componentNode = (AtkComponentNode*)current;
-                var component = componentNode->Component;
-                if (component is not null && component->UldManager.NodeList is not null)
-                {
-                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                        CollectNodes(component->UldManager.NodeList[i], depth + 1, nodes, visited);
-                }
-            }
-
-            if (current->ChildNode is not null)
-                CollectNodes(current->ChildNode, depth + 1, nodes, visited);
+            if (!VisitNode(prev, depth, nodes, visited))
+                break;
         }
+
+        for (var next = node->NextSiblingNode; next is not null; next = next->NextSiblingNode)
+        {
+            if (!VisitNode(next, depth, nodes, visited))
+                break;
+        }
+    }
+
+    private unsafe bool VisitNode(AtkResNode* current, int depth, List<ProbeNode> nodes, HashSet<nint> visited)
+    {
+        if (current is null || !visited.Add((nint)current))
+            return false;
+
+        if (current->Type == NodeType.Text)
+        {
+            var textNode = current->GetAsAtkTextNode();
+            if (textNode is not null)
+            {
+                var text = textNode->NodeText.ToString();
+                if (text.Length > 0)
+                {
+                    nodes.Add(new ProbeNode(
+                        current->NodeId,
+                        text,
+                        textNode->TextId,
+                        (byte)textNode->SheetType));
+                }
+            }
+        }
+
+        if ((ushort)current->Type >= 1000)
+        {
+            var componentNode = (AtkComponentNode*)current;
+            var component = componentNode->Component;
+            if (component is not null && component->UldManager.NodeList is not null)
+            {
+                for (var i = 0; i < component->UldManager.NodeListCount; i++)
+                    CollectNodes(component->UldManager.NodeList[i], depth + 1, nodes, visited);
+            }
+        }
+
+        if (current->ChildNode is not null)
+            CollectNodes(current->ChildNode, depth + 1, nodes, visited);
+
+        return true;
     }
 
     private static unsafe string DescribeValues(AtkUnitBase* addon)

@@ -18,6 +18,7 @@ namespace Sinophone.Diagnostics;
 public sealed class FailureRecorder : IDisposable
 {
     public const int MaxCases = 5_000;
+    public const int MaxSessions = 20;
 
     private static readonly JsonSerializerOptions CaseJson = new()
     {
@@ -66,9 +67,12 @@ public sealed class FailureRecorder : IDisposable
         _warning = warning;
 
         Directory.CreateDirectory(root);
-        SessionDirectory = Path.Combine(root, $"session-{DateTime.Now:yyyy-MM-dd'T'HH-mm-ss}");
+        SessionDirectory = Path.Combine(
+            root,
+            $"session-{DateTime.Now:yyyy-MM-dd'T'HH-mm-ss-fff}-{Guid.NewGuid().ToString("N")[..6]}");
         Directory.CreateDirectory(Path.Combine(SessionDirectory, "cases"));
         WriteLatest();
+        PruneOldSessions(root, SessionDirectory, MaxSessions);
 
         _timer = new Timer(_ => Flush(), null, 2_000, 2_000);
     }
@@ -115,6 +119,9 @@ public sealed class FailureRecorder : IDisposable
 
         lock (_sync)
         {
+            if (_disposed || _disabled)
+                return null;
+
             if (_seen.Add(subjectKey))
                 return new FailureTrace(this, subjectKey, surface, component, subject);
 
@@ -148,6 +155,9 @@ public sealed class FailureRecorder : IDisposable
 
         lock (_sync)
         {
+            if (_disposed || _disabled)
+                return;
+
             if (_casesBySubject.Count >= MaxCases)
             {
                 Disable($"the case limit ({MaxCases}) was reached");
@@ -192,9 +202,10 @@ public sealed class FailureRecorder : IDisposable
                         record.Repeat = count;
                 }
 
+                var newCaseSet = newCases.Count > 0 ? new HashSet<FailureCase>(newCases) : null;
                 foreach (var record in _dirty)
                 {
-                    if (newCases.Contains(record))
+                    if (newCaseSet is not null && newCaseSet.Contains(record))
                         continue;
 
                     if (_repeats.TryGetValue(record.SubjectKey, out var count))
@@ -213,11 +224,15 @@ public sealed class FailureRecorder : IDisposable
             {
                 Directory.CreateDirectory(Path.Combine(SessionDirectory, "cases"));
 
+                StringBuilder? indexBatch = newCases.Count > 0 ? new StringBuilder(newCases.Count * 128) : null;
                 foreach (var record in newCases)
-                    WriteCase(record, appendIndex: true);
+                    WriteCase(record, indexBatch);
+
+                if (indexBatch is { Length: > 0 })
+                    File.AppendAllText(Path.Combine(SessionDirectory, "index.jsonl"), indexBatch.ToString(), Encoding.UTF8);
 
                 foreach (var record in rewritten)
-                    WriteCase(record, appendIndex: false);
+                    WriteCase(record, indexBatch: null);
 
                 WriteSummary();
             }
@@ -233,7 +248,10 @@ public sealed class FailureRecorder : IDisposable
         if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
             return;
 
-        // Stop the periodic timer and wait for any in-flight callback to finish before the final flush.
+        // Stop accepting new cases before waiting for the timer and running the final flush.
+        lock (_sync)
+            _disposed = true;
+
         using (var timerStopped = new ManualResetEvent(false))
         {
             if (_timer.Dispose(timerStopped))
@@ -241,18 +259,58 @@ public sealed class FailureRecorder : IDisposable
         }
 
         FlushCore(allowDuringDispose: true);
-
-        lock (_flushGate)
-        {
-            lock (_sync)
-                _disposed = true;
-        }
     }
 
     internal static string MakeId(string subjectKey)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(subjectKey));
         return "c-" + Convert.ToHexString(hash.AsSpan(0, 6)).ToLowerInvariant();
+    }
+
+    internal static void PruneOldSessions(string root, string keepSessionDirectory, int maxSessions)
+    {
+        if (maxSessions < 1)
+            return;
+
+        string[] directories;
+        try
+        {
+            directories = Directory.GetDirectories(root, "session-*");
+        }
+        catch
+        {
+            return;
+        }
+
+        if (directories.Length <= maxSessions)
+            return;
+
+        var keepFull = Path.GetFullPath(keepSessionDirectory);
+        Array.Sort(directories, static (a, b) =>
+            StringComparer.Ordinal.Compare(Path.GetFileName(b), Path.GetFileName(a)));
+
+        var keptOthers = 0;
+        var maxOthers = maxSessions - 1;
+        foreach (var dir in directories)
+        {
+            if (string.Equals(Path.GetFullPath(dir), keepFull, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (keptOthers < maxOthers)
+            {
+                keptOthers++;
+                continue;
+            }
+
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch
+            {
+                // Ignore locked or externally modified session folders during housekeeping.
+            }
+        }
     }
 
     private bool Keeps(FailureOutcome outcome)
@@ -264,12 +322,12 @@ public sealed class FailureRecorder : IDisposable
                 or FailureOutcome.Partial or FailureOutcome.Fallback,
         };
 
-    private void WriteCase(FailureCase record, bool appendIndex)
+    private void WriteCase(FailureCase record, StringBuilder? indexBatch)
     {
         var path = Path.Combine(SessionDirectory, "cases", record.Id + ".json");
-        File.WriteAllText(path, JsonSerializer.Serialize(record, CaseJson), Encoding.UTF8);
+        WriteFileAtomically(path, JsonSerializer.Serialize(record, CaseJson));
 
-        if (!appendIndex)
+        if (indexBatch is null)
             return;
 
         var entry = new FailureIndexEntry(
@@ -281,11 +339,7 @@ public sealed class FailureRecorder : IDisposable
             record.Repeat,
             record.Input.GetValueOrDefault("text"));
 
-        File.AppendAllText(
-            Path.Combine(SessionDirectory, "index.jsonl"),
-            JsonSerializer.Serialize(entry, CompactJson) + "\n",
-            Encoding.UTF8);
-
+        indexBatch.Append(JsonSerializer.Serialize(entry, CompactJson)).Append('\n');
         _wroteFile?.Invoke(path);
     }
 
@@ -298,10 +352,9 @@ public sealed class FailureRecorder : IDisposable
             startedAt = _startedAt,
         };
 
-        File.WriteAllText(
+        WriteFileAtomically(
             Path.Combine(Root, "latest.json"),
-            JsonSerializer.Serialize(latest, CaseJson),
-            Encoding.UTF8);
+            JsonSerializer.Serialize(latest, CaseJson));
     }
 
     private void WriteSummary()
@@ -327,10 +380,33 @@ public sealed class FailureRecorder : IDisposable
             byReason = Group(cases, record => record.Reason ?? "(none)"),
         };
 
-        File.WriteAllText(
+        WriteFileAtomically(
             Path.Combine(SessionDirectory, "summary.json"),
-            JsonSerializer.Serialize(summary, CaseJson),
-            Encoding.UTF8);
+            JsonSerializer.Serialize(summary, CaseJson));
+    }
+
+    private static void WriteFileAtomically(string path, string content)
+    {
+        var tmpPath = $"{path}.tmp.{Guid.NewGuid().ToString("N")[..8]}";
+        try
+        {
+            File.WriteAllText(tmpPath, content, Encoding.UTF8);
+            File.Move(tmpPath, path, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tmpPath))
+                    File.Delete(tmpPath);
+            }
+            catch
+            {
+                // Best-effort cleanup of temp file.
+            }
+
+            throw;
+        }
     }
 
     private static Dictionary<string, int> Group(

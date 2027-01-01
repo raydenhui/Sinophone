@@ -42,8 +42,12 @@ public sealed unsafe class NativePageProbe : IDisposable
     private Hook<ArchiveReadDelegate>? _archiveReadHook;
     private volatile bool _serve;
     private volatile bool _logReads;
+    private volatile bool _logArchiveReads;
+    private volatile string _lastResult = "No build yet.";
+    private volatile int _builtPages;
+    private int _building;
     private readonly ConcurrentDictionary<string, byte> _logged = new(StringComparer.OrdinalIgnoreCase);
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public NativePageProbe(
         IDataManager dataManager,
@@ -67,9 +71,17 @@ public sealed unsafe class NativePageProbe : IDisposable
     public string SheetName { get; set; } = "DefaultTalk";
 
     /// <summary>What the last build or hook action did.</summary>
-    public string LastResult { get; private set; } = "No build yet.";
+    public string LastResult
+    {
+        get => _lastResult;
+        private set => _lastResult = value;
+    }
 
-    public int BuiltPages { get; private set; }
+    public int BuiltPages
+    {
+        get => _builtPages;
+        private set => _builtPages = value;
+    }
 
     public bool IsHooked => _readSqPackHook is not null;
 
@@ -78,17 +90,20 @@ public sealed unsafe class NativePageProbe : IDisposable
     public bool IsLogging => _logReads;
 
     /// <summary>Log every archive read as well as the dispatcher reads.</summary>
-    public bool LogArchiveReads { get; set; }
+    public bool LogArchiveReads
+    {
+        get => _logArchiveReads;
+        set => _logArchiveReads = value;
+    }
 
-    /// <summary>Builds every page of <see cref="SheetName"/> and writes the probe cache.</summary>
+    /// <summary>Builds every page of <see cref="SheetName"/> on a background thread and writes the probe cache.</summary>
     public bool Build()
     {
-        BuiltPages = 0;
-
-        if (string.IsNullOrWhiteSpace(SheetName)
-            || SheetName.Contains("..", StringComparison.Ordinal)
-            || SheetName.StartsWith('/')
-            || SheetName.Contains('\\', StringComparison.Ordinal))
+        var sheetName = SheetName;
+        if (string.IsNullOrWhiteSpace(sheetName)
+            || sheetName.Contains("..", StringComparison.Ordinal)
+            || sheetName.StartsWith('/')
+            || sheetName.Contains('\\', StringComparison.Ordinal))
         {
             LastResult = "Enter a sheet name without a path.";
             return false;
@@ -109,42 +124,88 @@ public sealed unsafe class NativePageProbe : IDisposable
             return false;
         }
 
+        if (Interlocked.CompareExchange(ref _building, 1, 0) != 0)
+        {
+            LastResult = "A probe build is already running.";
+            return false;
+        }
+
+        BuiltPages = 0;
+        ExhSchema schema;
+        List<(string GamePath, byte[] Data)> pages = [];
+        var missingPages = 0;
         try
         {
-            using var rawSource = new NativeRawPageSource(rawSqPack, suffix);
-            var rawRows = rawSource.ReadSheetStringsByColumnIndex(SheetName);
-            if (rawRows is null || rawRows.Count == 0)
-            {
-                LastResult = $"The {variant.ToUpperInvariant()} ixion archive has no sheet named {SheetName}.";
-                return false;
-            }
-
-            var exh = _dataManager.GameData.GetFile($"exd/{SheetName}.exh");
+            var exh = _dataManager.GameData.GetFile($"exd/{sheetName}.exh");
             if (exh is null)
             {
-                LastResult = $"The game has no exd/{SheetName}.exh.";
+                LastResult = $"The game has no exd/{sheetName}.exh.";
+                Volatile.Write(ref _building, 0);
                 return false;
             }
 
-            var schema = ExhSchema.Parse(exh.Data);
-            var language = LanguageSuffix(_dataManager.Language);
-
-            _cache.Clear();
-
-            var changed = 0;
-            var skipped = 0;
-            var failed = 0;
+            schema = ExhSchema.Parse(exh.Data);
+            var language = TextLanguageHelpers.ClientLanguageSuffix(_dataManager.Language);
             foreach (var page in schema.Pages)
             {
-                var gamePath = $"exd/{SheetName}_{page.StartId}_{language}.exd";
+                var gamePath = $"exd/{sheetName}_{page.StartId}_{language}.exd";
                 var gameFile = _dataManager.GameData.GetFile(gamePath);
                 if (gameFile is null)
                 {
-                    failed++;
+                    missingPages++;
                     continue;
                 }
 
-                var result = ExdPageBuilder.PatchFromRawStrings(gameFile.Data, schema, rawRows, null);
+                pages.Add((gamePath, gameFile.Data));
+            }
+        }
+        catch (Exception ex) when (ex is NativeFormatException or IOException or UnauthorizedAccessException)
+        {
+            LastResult = $"Build failed: {ex.Message}";
+            _log.Warning(ex, "Native probe build failed.");
+            Volatile.Write(ref _building, 0);
+            return false;
+        }
+
+        LastResult = $"Building {sheetName}...";
+        _ = Task.Run(() => BuildPagesWorker(sheetName, variant, suffix, rawSqPack, schema, pages, missingPages));
+        return true;
+    }
+
+    private void BuildPagesWorker(
+        string sheetName,
+        string variant,
+        string suffix,
+        string rawSqPack,
+        ExhSchema schema,
+        List<(string GamePath, byte[] Data)> pages,
+        int missingPages)
+    {
+        try
+        {
+            using var rawSource = new NativeRawPageSource(rawSqPack, suffix);
+            if (_disposed)
+                return;
+
+            var rawRows = rawSource.ReadSheetStringsByColumnIndex(sheetName);
+            if (rawRows is null || rawRows.Count == 0)
+            {
+                LastResult = $"The {variant.ToUpperInvariant()} ixion archive has no sheet named {sheetName}.";
+                return;
+            }
+
+            _cache.Clear();
+
+            var built = 0;
+            var changed = 0;
+            var skipped = 0;
+            var failed = missingPages;
+            foreach (var (gamePath, gameData) in pages)
+            {
+                if (_disposed)
+                    return;
+
+                var result = ExdPageBuilder.PatchFromRawStrings(gameData, schema, rawRows, null);
                 changed += result.PatchedCells;
                 skipped += result.SkippedCells;
                 if (result.Error is not null)
@@ -159,62 +220,70 @@ public sealed unsafe class NativePageProbe : IDisposable
                     continue;
                 }
 
-                BuiltPages++;
+                built++;
             }
 
-            LastResult = BuiltPages == 0
-                ? $"No page was written for {SheetName} ({failed} missing or failed)."
-                : $"Built {BuiltPages} page(s) for {SheetName}: {changed} changed, " +
+            BuiltPages = built;
+            LastResult = built == 0
+                ? $"No page was written for {sheetName} ({failed} missing or failed)."
+                : $"Built {built} page(s) for {sheetName}: {changed} changed, " +
                   $"{skipped} cell(s) skipped, {failed} failed. " +
                   "Turn on serving, then restart the game.";
             _log.Info("Native probe: {Result}", LastResult);
-            return BuiltPages > 0;
         }
         catch (Exception ex) when (ex is NativeFormatException or IOException or UnauthorizedAccessException)
         {
             LastResult = $"Build failed: {ex.Message}";
             _log.Warning(ex, "Native probe build failed.");
-            return false;
+        }
+        finally
+        {
+            Volatile.Write(ref _building, 0);
         }
     }
 
     /// <summary>Removes the probe's prepared pages.</summary>
     public void Clear()
     {
+        if (Volatile.Read(ref _building) != 0)
+        {
+            LastResult = "Wait for the probe build to finish before clearing.";
+            return;
+        }
+
         _cache.Clear();
         BuiltPages = 0;
         LastResult = "Cleared the probe page cache.";
     }
 
-    /// <summary>Turns the read log and page serving on or off. The hook follows the flags.</summary>
+    /// <summary>Turns the read log and page serving on or off. Installed hooks stay loaded until dispose.</summary>
     public bool ApplyHooks(bool serve, bool logReads)
     {
         _serve = serve;
         _logReads = logReads;
         _logged.Clear();
 
-        if (!serve && !logReads && !LogArchiveReads)
+        if (!serve && !logReads && !_logArchiveReads)
         {
-            DisposeHook();
-            LastResult = "Native page probe hooks are off.";
-            return true;
-        }
-
-        if (_readSqPackHook is not null)
-        {
-            ApplyArchiveHook();
+            LastResult = "Native page probe hooks are idle (pass-through).";
             return true;
         }
 
         try
         {
-            var readSqPack = _sigScanner.ScanText(ReadSqPackSignature);
-            _readSqPackHook = _interop.HookFromAddress<ReadSqPackDelegate>(readSqPack, OnReadSqPack);
-            _readSqPackHook.Enable();
+            if ((serve || logReads) && _readSqPackHook is null)
+            {
+                var readSqPack = _sigScanner.ScanText(ReadSqPackSignature);
+                _readSqPackHook = _interop.HookFromAddress<ReadSqPackDelegate>(readSqPack, OnReadSqPack);
+                _readSqPackHook.Enable();
+            }
+
             ApplyArchiveHook();
             LastResult = serve
                 ? $"Serving prepared pages from {_cache.Root}."
-                : "Logging the game's .exd reads.";
+                : _logReads
+                    ? "Logging the game's .exd reads."
+                    : "Logging archive .exd reads.";
             _log.Info("Native probe: {Result}", LastResult);
             return true;
         }
@@ -222,18 +291,26 @@ public sealed unsafe class NativePageProbe : IDisposable
         {
             _serve = false;
             _logReads = false;
-            DisposeHook();
             LastResult = $"The game file reader could not be hooked: {ex.Message}";
             _log.Warning(ex, "Native probe hook failed.");
             return false;
         }
     }
 
+    internal static bool ShouldBypassReadSqPack(bool serve, bool logReads)
+        => !serve && !logReads;
+
+    internal static bool ShouldBypassArchiveRead(bool logArchiveReads)
+        => !logArchiveReads;
+
     private byte OnReadSqPack(nint fileHandler, ClientFileDescriptor* descriptor, int priority, bool isSync)
     {
         var hook = _readSqPackHook;
         if (hook is null)
             return 0;
+
+        if (ShouldBypassReadSqPack(_serve, _logReads))
+            return hook.Original(fileHandler, descriptor, priority, isSync);
 
         string? gamePath = null;
         try
@@ -333,15 +410,6 @@ public sealed unsafe class NativePageProbe : IDisposable
         ReadOnlySpan<char> path)
         => FileDescriptorRedirect.RestoreDescriptor(descriptor, fileMode, fileInterface, path);
 
-    private static string LanguageSuffix(ClientLanguage language)
-        => language switch
-        {
-            ClientLanguage.Japanese => "ja",
-            ClientLanguage.German => "de",
-            ClientLanguage.French => "fr",
-            _ => "en",
-        };
-
     private void DisposeHook()
     {
         _readSqPackHook?.Dispose();
@@ -352,14 +420,7 @@ public sealed unsafe class NativePageProbe : IDisposable
 
     private void ApplyArchiveHook()
     {
-        if (!LogArchiveReads)
-        {
-            _archiveReadHook?.Dispose();
-            _archiveReadHook = null;
-            return;
-        }
-
-        if (_archiveReadHook is not null)
+        if (!_logArchiveReads || _archiveReadHook is not null)
             return;
 
         try
@@ -380,6 +441,9 @@ public sealed unsafe class NativePageProbe : IDisposable
         var hook = _archiveReadHook;
         if (hook is null)
             return 0;
+
+        if (ShouldBypassArchiveRead(_logArchiveReads))
+            return hook.Original(thread, descriptor, priority, isSync);
 
         try
         {
@@ -410,6 +474,7 @@ public sealed unsafe class NativePageProbe : IDisposable
         _disposed = true;
         _serve = false;
         _logReads = false;
+        _logArchiveReads = false;
         DisposeHook();
     }
 
@@ -417,13 +482,13 @@ public sealed unsafe class NativePageProbe : IDisposable
         nint fileHandler,
         ClientFileDescriptor* descriptor,
         int priority,
-        bool isSync);
+        [MarshalAs(UnmanagedType.U1)] bool isSync);
 
     private delegate byte ArchiveReadDelegate(
         nint thread,
         ClientFileDescriptor* descriptor,
         int priority,
-        bool isSync);
+        [MarshalAs(UnmanagedType.U1)] bool isSync);
 }
 
 #endif

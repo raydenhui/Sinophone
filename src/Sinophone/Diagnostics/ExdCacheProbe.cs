@@ -299,7 +299,7 @@ public static unsafe class ExdCacheProbe
                 var resolverVtable = sheet->RowResolver is null
                     ? 0UL
                     : (ulong)(nint)sheet->RowResolver->VirtualTable;
-                var rowCapacity = *(uint*)((byte*)sheet + 0xA8);
+                var rowCapacity = *(uint*)((byte*)sheet + ExdCacheReloader.ExcelSheetRowCapacityOffset);
                 var allocatedRows = sheet->RowResolver is not null
                     ? sheet->RowResolver->GetAllocatedRowCount()
                     : sheet->GetAllocatedRowCount();

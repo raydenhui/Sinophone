@@ -93,9 +93,11 @@ public sealed unsafe class TalkHarnessSurface
         if (addon is null || !addon->IsReady)
             return false;
 
+        var values = stackalloc AtkValue[2];
+        values[0] = default;
+        values[1] = default;
         try
         {
-            var values = stackalloc AtkValue[2];
             values[0].SetManagedString(english);
             values[1].SetManagedString(string.Empty);
 
@@ -107,6 +109,11 @@ public sealed unsafe class TalkHarnessSurface
         {
             _log.Warning(ex, "Testing tab: could not inject a Talk line.");
             return false;
+        }
+        finally
+        {
+            values[0].ChangeType(AtkValueType.Undefined);
+            values[1].ChangeType(AtkValueType.Undefined);
         }
     }
 
