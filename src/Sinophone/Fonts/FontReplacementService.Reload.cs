@@ -15,7 +15,7 @@ public sealed unsafe partial class FontReplacementService
     /// </summary>
     public bool ApplyAndReload(bool enabled)
     {
-        if (_disposed)
+        if (IsDisposed)
             return false;
 
         _requested = enabled;
@@ -151,7 +151,7 @@ public sealed unsafe partial class FontReplacementService
                     var isReady = raptureAtk is not null && raptureAtk->AtkModule.IsUIReady();
 
                     guard = FontReloadPolicy.EvaluateGuard(
-                        _disposed,
+                        IsDisposed,
                         _framework.IsFrameworkUnloading,
                         penumbra,
                         reloadInProgress: false,

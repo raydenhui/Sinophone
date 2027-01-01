@@ -45,6 +45,15 @@ public sealed unsafe partial class FontReplacementService
         });
 
 
+    private void DisableHooks()
+    {
+        _getResourceSyncHook?.Disable();
+        _getResourceAsyncHook?.Disable();
+        _readSqPackHook?.Disable();
+        _checkFileStateHook?.Disable();
+        _textureOnLoadHook?.Disable();
+    }
+
     private void DisposeHooks()
     {
         _getResourceSyncHook?.Disable();
@@ -237,24 +246,39 @@ public sealed unsafe partial class FontReplacementService
         if (hook is null)
             return null;
 
-        if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var gamePath, out var localPath))
+        Interlocked.Increment(ref _inFlightHookCalls);
+        try
         {
-            var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, unkDebugPtr, unkDebugInt);
-            if (_loggedRedirects.TryAdd("res:" + gamePath, 0))
+            if (IsDisposed)
+                return hook.Original(resourceManager, category, type, hash, path, parameters, unkDebugPtr, unkDebugInt);
+
+            if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var gamePath, out var localPath))
             {
-                _log.Debug(
-                    "Font: GetResourceSync {GamePath} -> {LocalPath} (handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}).",
-                    gamePath,
-                    localPath,
-                    (nint)handle,
-                    handle is not null ? (int)handle->LoadState : -1,
-                    handle is not null ? handle->FileSize : 0u);
+                var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, unkDebugPtr, unkDebugInt);
+                try
+                {
+                    if (_loggedRedirects.TryAdd("res:" + gamePath, 0))
+                    {
+                        _log.Debug(
+                            "Font: GetResourceSync {GamePath} -> {LocalPath} (handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}).",
+                            gamePath,
+                            localPath,
+                            (nint)handle,
+                            handle is not null ? (int)handle->LoadState : -1,
+                            handle is not null ? handle->FileSize : 0u);
+                    }
+                }
+                catch { }
+
+                return handle;
             }
 
-            return handle;
+            return hook.Original(resourceManager, category, type, hash, path, parameters, unkDebugPtr, unkDebugInt);
         }
-
-        return hook.Original(resourceManager, category, type, hash, path, parameters, unkDebugPtr, unkDebugInt);
+        finally
+        {
+            Interlocked.Decrement(ref _inFlightHookCalls);
+        }
     }
 
     private ResourceHandle* OnGetResourceAsync(
@@ -272,25 +296,40 @@ public sealed unsafe partial class FontReplacementService
         if (hook is null)
             return null;
 
-        if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var gamePath, out var localPath))
+        Interlocked.Increment(ref _inFlightHookCalls);
+        try
         {
-            var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
-            if (_loggedRedirects.TryAdd("res:" + gamePath, 0))
+            if (IsDisposed)
+                return hook.Original(resourceManager, category, type, hash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
+
+            if (TryRedirectResourcePath(ref path, parameters, out var redirectedHash, out var gamePath, out var localPath))
             {
-                _log.Debug(
-                    "Font: GetResourceAsync {GamePath} -> {LocalPath} (handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}, lock {Lock}).",
-                    gamePath,
-                    localPath,
-                    (nint)handle,
-                    handle is not null ? (int)handle->LoadState : -1,
-                    handle is not null ? handle->FileSize : 0u,
-                    hasHandleLock);
+                var handle = hook.Original(resourceManager, category, type, &redirectedHash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
+                try
+                {
+                    if (_loggedRedirects.TryAdd("res:" + gamePath, 0))
+                    {
+                        _log.Debug(
+                            "Font: GetResourceAsync {GamePath} -> {LocalPath} (handle {Handle:X}, loadState {LoadState}, fileSize {FileSize}, lock {Lock}).",
+                            gamePath,
+                            localPath,
+                            (nint)handle,
+                            handle is not null ? (int)handle->LoadState : -1,
+                            handle is not null ? handle->FileSize : 0u,
+                            hasHandleLock);
+                    }
+                }
+                catch { }
+
+                return handle;
             }
 
-            return handle;
+            return hook.Original(resourceManager, category, type, hash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
         }
-
-        return hook.Original(resourceManager, category, type, hash, path, parameters, hasHandleLock, unkDebugPtr, unkDebugInt);
+        finally
+        {
+            Interlocked.Decrement(ref _inFlightHookCalls);
+        }
     }
 
     private bool TryRedirectResourcePath(
@@ -318,7 +357,9 @@ public sealed unsafe partial class FontReplacementService
         }
         catch (Exception ex)
         {
-            _log.Warning(ex, "Font: could not redirect resource request; using the game's file.");
+            try { _log.Warning(ex, "Font: could not redirect resource request; using the game's file."); }
+            catch { }
+
             return false;
         }
     }
@@ -339,77 +380,102 @@ public sealed unsafe partial class FontReplacementService
         if (hook is null)
             return 0;
 
-        var readFile = _readFile;
-        FontEntry? entry = null;
-        if (descriptor is not null
-            && descriptor->ResourceHandle is not null
-            && readFile is not null)
+        Interlocked.Increment(ref _inFlightHookCalls);
+        try
         {
+            if (IsDisposed)
+                return hook.Original(fileHandler, descriptor, priority, isSync);
+
+            var readFile = _readFile;
+            FontEntry? entry = null;
+            string? localPath = null;
             try
             {
-                if (!_registry.TryResolveLocalPath(descriptor->ResourceHandle, out entry))
+                if (descriptor is not null
+                    && descriptor->ResourceHandle is not null
+                    && readFile is not null
+                    && _registry.TryResolveLocalPath(descriptor->ResourceHandle, out entry)
+                    && entry is not null)
+                {
+                    localPath = entry.Value.WindowsPath;
+                    if (!FontPackFiles.FitsDescriptor(entry.Value.RootedPath) || !File.Exists(localPath))
+                        entry = null;
+                }
+                else
+                {
                     entry = null;
+                }
             }
             catch (Exception ex)
             {
-                _log.Warning(ex, "Font: could not read a game path; using the game's file.");
+                try { _log.Warning(ex, "Font: could not read a game path; using the game's file."); }
+                catch { }
+
                 entry = null;
             }
-        }
 
-        if (entry is null || readFile is null)
-            return hook.Original(fileHandler, descriptor, priority, isSync);
+            if (entry is null || readFile is null || localPath is null)
+                return hook.Original(fileHandler, descriptor, priority, isSync);
 
-        var localPath = entry.Value.WindowsPath;
-        if (!FontPackFiles.FitsDescriptor(entry.Value.RootedPath) || !File.Exists(localPath))
-            return hook.Original(fileHandler, descriptor, priority, isSync);
+            // Keep the stack interface buffer in this frame so it stays valid until ReadFile returns.
+            // Shift FileInterface by +1 byte so +0x21 lands on an even char boundary (Penumbra's layout).
+            var bufferCharLength = InterfaceCharLength;
+            var interfaceChars = stackalloc char[bufferCharLength];
 
-        // Keep the stack interface buffer in this frame so it stays valid until ReadFile returns.
-        // Shift FileInterface by +1 byte so +0x21 lands on an even char boundary (Penumbra's layout).
-        var bufferCharLength = InterfaceCharLength;
-        var interfaceChars = stackalloc char[bufferCharLength];
+            // The descriptor must not keep a pointer to this frame or the local path, so put the
+            // caller's values back before returning, the same way the text writers do.
+            Span<char> originalPath = stackalloc char[FilePathLength];
+            CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
 
-        // The descriptor must not keep a pointer to this frame or the local path, so put the
-        // caller's values back before returning, the same way the text writers do.
-        Span<char> originalPath = stackalloc char[FilePathLength];
-        CaptureDescriptor(descriptor, out var originalMode, out var originalInterface, originalPath);
+            byte result = 0;
+            var calledReadFile = false;
+            Exception? failure = null;
+            try
+            {
+                WriteUnpackedPath(descriptor, localPath, interfaceChars, bufferCharLength);
+                result = readFile(fileHandler, descriptor, priority, isSync);
+                calledReadFile = true;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
+            }
 
-        byte result = 0;
-        Exception? failure = null;
-        try
-        {
-            WriteUnpackedPath(descriptor, localPath, interfaceChars, bufferCharLength);
-            result = readFile(fileHandler, descriptor, priority, isSync);
-        }
-        catch (Exception ex)
-        {
-            failure = ex;
+            if (failure is not null && !calledReadFile)
+            {
+                // Never throw through the file thread: a managed exception here crashes the game.
+                try { _log.Warning(failure, "Font: could not read a font from disk; using the game's file."); }
+                catch { }
+
+                return hook.Original(fileHandler, descriptor, priority, isSync);
+            }
+
+            _servedAnyFont = true;
+
+            try
+            {
+                if (_loggedRedirects.TryAdd("read:" + localPath, 0))
+                {
+                    _log.Debug(
+                        "Font: read {LocalPath} from disk (sync {IsSync}, result {Result}, fileSize {FileSize}).",
+                        localPath,
+                        isSync,
+                        result,
+                        descriptor->ResourceHandle is null ? 0u : descriptor->ResourceHandle->FileSize);
+                }
+            }
+            catch { }
+
+            return result;
         }
         finally
         {
-            RestoreDescriptor(descriptor, originalMode, originalInterface, originalPath);
+            Interlocked.Decrement(ref _inFlightHookCalls);
         }
-
-        if (failure is not null)
-        {
-            // Never throw through the file thread: a managed exception here crashes the game.
-            _log.Warning(failure, "Font: could not read a font from disk; using the game's file.");
-            return hook.Original(fileHandler, descriptor, priority, isSync);
-        }
-
-        _servedAnyFont = true;
-
-        if (_loggedRedirects.TryAdd("read:" + localPath, 0))
-        {
-            _log.Debug(
-                "Font: read {LocalPath} from disk (sync {IsSync}, result {Result}, fileSize {FileSize}).",
-                localPath,
-                isSync,
-                result,
-                descriptor->ResourceHandle->FileSize);
-        }
-
-        return result;
     }
 
     internal static string? ReadGamePath(ResourceHandle* handle)
@@ -492,23 +558,41 @@ public sealed unsafe partial class FontReplacementService
         if (hook is null)
             return 0;
 
+        Interlocked.Increment(ref _inFlightHookCalls);
         try
         {
-            if (_registry.ContainsTexture(crc64))
+            if (IsDisposed)
+                return hook.Original(service, crc64);
+
+            var matched = false;
+            try
             {
-                _textureFailedOnPurpose.Value = true;
-                if (_loggedRedirects.TryAdd($"crc:{crc64:X16}", 0))
-                    _log.Debug("Font: texture state asked for {Crc64:X16}; answering absent.", crc64);
+                matched = _registry.ContainsTexture(crc64);
+            }
+            catch (Exception ex)
+            {
+                try { _log.Warning(ex, "Font: could not check a texture state; using the game's answer."); }
+                catch { }
+            }
+
+            if (matched)
+            {
+                _textureFailedOnPurpose = true;
+                try
+                {
+                    if (_loggedRedirects.TryAdd($"crc:{crc64:X16}", 0))
+                        _log.Debug("Font: texture state asked for {Crc64:X16}; answering absent.", crc64);
+                }
+                catch { }
 
                 return 0;
             }
 
             return hook.Original(service, crc64);
         }
-        catch (Exception ex)
+        finally
         {
-            _log.Warning(ex, "Font: could not check a texture state; using the game's answer.");
-            return hook.Original(service, crc64);
+            Interlocked.Decrement(ref _inFlightHookCalls);
         }
     }
 
@@ -524,49 +608,72 @@ public sealed unsafe partial class FontReplacementService
         if (hook is null || loadLocal is null || updateCategory is null)
             return 0;
 
-        var result = hook.Original(handle, descriptor, unknown);
-        if (!_textureFailedOnPurpose.Value)
-            return result;
-
-        _textureFailedOnPurpose.Value = false;
-
-        // A flag left over from another texture must never send a game texture to the local loader.
-        if (!_registry.TryResolveLocalPath((ResourceHandle*)handle, out var entry))
-        {
-            if (_loggedRedirects.TryAdd("texmiss:" + (nint)handle, 0))
-            {
-                _log.Debug(
-                    "Font: texture load {Path} failed but it is not one of our files; the game keeps its result.",
-                    ReadGamePath((ResourceHandle*)handle) ?? "(no path)");
-            }
-
-            return result;
-        }
-
-        var localPath = entry!.Value.WindowsPath;
-        var lod = LevelOfDetail(handle);
+        Interlocked.Increment(ref _inFlightHookCalls);
         try
         {
-            result = loadLocal(handle, lod, descriptor, unknown);
-            updateCategory(handle);
-            if (_loggedRedirects.TryAdd("tex:" + localPath, 0))
-            {
-                _log.Debug(
-                    "Font: texture {LocalPath} loaded locally (result {Result}, lod {Lod}, mode {Mode}, loadState {LoadState}, texture {HasTexture}).",
-                    localPath,
-                    result,
-                    lod,
-                    (int)descriptor->FileMode,
-                    (int)handle->LoadState,
-                    handle->Texture is not null);
-            }
-        }
-        catch (Exception ex)
-        {
-            _log.Warning(ex, "Font: the local texture load failed; the game keeps its result.");
-        }
+            if (IsDisposed)
+                return hook.Original(handle, descriptor, unknown);
 
-        return result;
+            _textureFailedOnPurpose = false;
+            var result = hook.Original(handle, descriptor, unknown);
+            var failedOnPurpose = _textureFailedOnPurpose;
+            _textureFailedOnPurpose = false;
+
+            if (!failedOnPurpose || handle is null || descriptor is null)
+                return result;
+
+            try
+            {
+                // A flag left over from another texture must never send a game texture to the local loader.
+                if (!_registry.TryResolveLocalPath((ResourceHandle*)handle, out var entry) || entry is null)
+                {
+                    try
+                    {
+                        if (_loggedRedirects.TryAdd("texmiss:" + (nint)handle, 0))
+                        {
+                            _log.Debug(
+                                "Font: texture load {Path} failed but it is not one of our files; the game keeps its result.",
+                                ReadGamePath((ResourceHandle*)handle) ?? "(no path)");
+                        }
+                    }
+                    catch { }
+
+                    return result;
+                }
+
+                var localPath = entry.Value.WindowsPath;
+                var lod = LevelOfDetail(handle);
+                result = loadLocal(handle, lod, descriptor, unknown);
+                updateCategory(handle);
+
+                try
+                {
+                    if (_loggedRedirects.TryAdd("tex:" + localPath, 0))
+                    {
+                        _log.Debug(
+                            "Font: texture {LocalPath} loaded locally (result {Result}, lod {Lod}, mode {Mode}, loadState {LoadState}, texture {HasTexture}).",
+                            localPath,
+                            result,
+                            lod,
+                            (int)descriptor->FileMode,
+                            (int)handle->LoadState,
+                            handle->Texture is not null);
+                    }
+                }
+                catch { }
+            }
+            catch (Exception ex)
+            {
+                try { _log.Warning(ex, "Font: the local texture load failed; the game keeps its result."); }
+                catch { }
+            }
+
+            return result;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _inFlightHookCalls);
+        }
     }
 
     private int LevelOfDetail(TextureResourceHandle* handle)

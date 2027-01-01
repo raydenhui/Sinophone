@@ -164,7 +164,9 @@ internal sealed unsafe class FontRedirectRegistry : IDisposable
         return drained;
     }
 
-    public void Dispose()
+    public void Dispose() => Dispose(freeUnmanagedMemory: true);
+
+    internal void Dispose(bool freeUnmanagedMemory)
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
@@ -172,8 +174,11 @@ internal sealed unsafe class FontRedirectRegistry : IDisposable
         ClearActiveRoutes();
         lock (_allocationGate)
         {
-            while (_allocatedPointers.TryDequeue(out var ptr))
-                Marshal.FreeHGlobal(ptr);
+            if (freeUnmanagedMemory)
+            {
+                while (_allocatedPointers.TryDequeue(out var ptr))
+                    Marshal.FreeHGlobal(ptr);
+            }
 
             _sessionByRootedPath.Clear();
             _sessionTextureCrc64s.Clear();

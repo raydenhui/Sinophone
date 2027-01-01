@@ -97,7 +97,9 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     private readonly ConcurrentDictionary<string, byte> _loggedRedirects = new(StringComparer.OrdinalIgnoreCase);
 
     // Set by the CheckFileState detour and read by the texture load detour, on the same thread.
-    private readonly ThreadLocal<bool> _textureFailedOnPurpose = new(() => false);
+    [ThreadStatic]
+    private static bool _textureFailedOnPurpose;
+
     private bool _requested;
     private string _activePackId = string.Empty;
     private string _appliedPackId = string.Empty;
@@ -106,7 +108,10 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     private string _cachedExistencePackId = string.Empty;
     private int _cachedExistenceVersion = -1;
     private bool _cachedExistenceResult;
-    private bool _disposed;
+    private int _inFlightHookCalls;
+    private int _disposed;
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     // The load-time Penumbra check runs before Penumbra registers its IPC. Until that window
     // closes, a second font replacement can turn up and mix its files with ours, which renders
@@ -293,7 +298,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     /// </summary>
     public void WatchPenumbra()
     {
-        if (_disposed || !_watchingPenumbra)
+        if (IsDisposed || !_watchingPenumbra)
             return;
 
         if (!PenumbraRegistered() && DateTime.UtcNow < _penumbraWatchUntil)
@@ -356,7 +361,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
     /// </summary>
     public void RefreshSelection(bool enabled)
     {
-        if (_disposed)
+        if (IsDisposed)
             return;
 
         _requested = enabled;
@@ -496,7 +501,7 @@ public sealed unsafe partial class FontReplacementService : IDisposable
 
     private void ApplyCurrent()
     {
-        if (_disposed)
+        if (IsDisposed)
             return;
 
         if (!_requested)
@@ -749,15 +754,38 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         }
     }
 
+    internal static bool WaitForZero(ref int counter, TimeSpan timeout)
+    {
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (Volatile.Read(ref counter) > 0)
+        {
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(start) >= timeout)
+                return false;
+
+            Thread.Sleep(1);
+        }
+
+        return true;
+    }
+
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
-        _disposed = true;
         _registry.ClearActiveRoutes();
+        DisableHooks();
+
+        var drained = WaitForZero(ref _inFlightHookCalls, TimeSpan.FromMilliseconds(350));
+        if (!drained)
+        {
+            _log.Warning(
+                "Font: timed out waiting for {Count} in-flight file/texture hook call(s) during dispose; keeping unmanaged path buffers allocated.",
+                Volatile.Read(ref _inFlightHookCalls));
+        }
+
         DisposeHooks();
-        _registry.Dispose();
+        _registry.Dispose(freeUnmanagedMemory: drained);
 
         foreach (var deferredId in _registry.DrainDeferredRemovals())
             _packs.Remove(deferredId);
@@ -765,7 +793,6 @@ public sealed unsafe partial class FontReplacementService : IDisposable
         _appliedPackId = string.Empty;
         _activePackId = string.Empty;
         SetStatus("The built-in font replacement is off.");
-        _textureFailedOnPurpose.Dispose();
     }
 
     /// <summary>
