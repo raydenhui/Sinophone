@@ -749,7 +749,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         var targetVersion = _gameDataVersion;
         _nativeRawStore.Poll(targetVersion);
-        if (_configuration.CheckForDataUpdates)
+        if (_configuration.Enabled)
             _nativeRawStore.EnsureAutomaticUpdate(targetVersion);
 
         AdvanceStoreLoad();
@@ -787,7 +787,7 @@ public sealed class Plugin : IDalamudPlugin
         _dataSourceCacheValid = false;
         InvalidateSurfaceLookup();
         StartStoreLoad();
-        _nativePageService.RequestPreparation();
+        _nativePageService.OnRawDataUpdated();
     }
 
     internal static bool NeedsBattleTalkHooks(Configuration configuration)
