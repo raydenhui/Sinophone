@@ -346,6 +346,47 @@ public sealed unsafe class SelectionDialogHandlerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(-5, 0)]
+    [InlineData(0, 0)]
+    [InlineData(12, 12)]
+    [InlineData(256, 256)]
+    [InlineData(1024, 256)]
+    public void ClampPopupEntryCount_BoundsNegativeZeroAndOversizedCounts(int rawCount, int expected)
+        => Assert.Equal(expected, SelectionDialogHandler.ClampPopupEntryCount(rawCount));
+
+    [Fact]
+    public void HasObservedNodeChanged_DetectsLatePopulatedCutSceneSelectStringOptionList()
+    {
+        var cutScene = Alloc<FFXIVClientStructs.FFXIV.Client.UI.AddonCutSceneSelectString>();
+        var list = Alloc<AtkComponentList>();
+        list->ListLength = 1;
+        list->AllocatedItemRendererListLength = 1;
+        var items = (AtkComponentList.ListItem*)NativeMemory.AllocZeroed((nuint)sizeof(AtkComponentList.ListItem));
+        _atk.Track((nint)items);
+
+        var renderer = Alloc<AtkComponentListItemRenderer>();
+        var optionNode = AllocTextNode("Late option", width: 140, height: 20);
+        renderer->ButtonTextNode = optionNode;
+        items[0].AtkComponentListItemRenderer = renderer;
+        list->ItemRendererList = items;
+        cutScene->OptionList = list;
+
+        var state = new SelectionDialogHandler.DialogState((nint)cutScene);
+        Assert.True(SelectionDialogHandler.HasObservedNodeChanged(
+            "CutSceneSelectString",
+            (AtkUnitBase*)cutScene,
+            state));
+
+        state.Observed[(nint)optionNode] = new SelectionDialogHandler.NodeFingerprint(
+            SelectionLayoutPolicy.HashBytes(optionNode->NodeText.AsSpan()),
+            optionNode->NodeText.AsSpan().Length);
+        Assert.False(SelectionDialogHandler.HasObservedNodeChanged(
+            "CutSceneSelectString",
+            (AtkUnitBase*)cutScene,
+            state));
+    }
+
     private AtkTextNode* AllocTextNode(
         string initialText,
         ushort width,

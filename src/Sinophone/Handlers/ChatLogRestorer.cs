@@ -69,6 +69,9 @@ public sealed class ChatLogRestorer : IDisposable
             or XivChatType.NPCDialogueAnnouncements
             or XivChatType.SystemMessage;
 
+    internal static bool ShouldSkipEmptyHistory(int historyCount, bool debugLogEnabled, XivChatType kind)
+        => historyCount == 0 && (!debugLogEnabled || !IsStoryMessage(kind));
+
     private void OnChatMessage(IHandleableChatMessage message)
     {
         if (_disposed)
@@ -79,7 +82,20 @@ public sealed class ChatLogRestorer : IDisposable
             if (message is not IMutableChatMessage mutable)
                 return;
 
+            var historyCount = _history.Count;
+            if (ShouldSkipEmptyHistory(historyCount, _log.IsEnabled, mutable.LogKind))
+                return;
+
             var incomingMessage = mutable.Message.TextValue;
+            if (historyCount == 0)
+            {
+                _log.Debug(
+                    "Chat log: unmatched {Kind} message ({Length} chars): {FirstLine}",
+                    mutable.LogKind, incomingMessage.Length,
+                    TalkHandler.FirstLineOf(incomingMessage));
+                return;
+            }
+
             var incomingSender = mutable.Sender.TextValue;
 
             // The message and its sender are both part of what the game logged: the line and the
@@ -114,12 +130,12 @@ public sealed class ChatLogRestorer : IDisposable
 
             // A story message that matched nothing is the one to look at when a line stays Chinese:
             // it says which text arrived, and when, so the history window can be checked.
-            if (IsStoryMessage(mutable.LogKind))
+            if (_log.IsEnabled && IsStoryMessage(mutable.LogKind))
             {
                 _log.Debug(
                     "Chat log: unmatched {Kind} message ({Length} chars): {FirstLine}",
-                    mutable.LogKind, mutable.Message.TextValue.Length,
-                    TalkHandler.FirstLineOf(mutable.Message.TextValue));
+                    mutable.LogKind, incomingMessage.Length,
+                    TalkHandler.FirstLineOf(incomingMessage));
             }
         }
         catch (Exception ex)

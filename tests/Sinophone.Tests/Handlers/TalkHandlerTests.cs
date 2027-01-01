@@ -2,7 +2,9 @@ using System.Text;
 using Dalamud.Game.Addon.Lifecycle;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Sinophone.Data;
+using Sinophone.Display;
 using Sinophone.Handlers;
+using Sinophone.NativeUi;
 
 namespace Sinophone.Tests;
 
@@ -10,6 +12,7 @@ namespace Sinophone.Tests;
 /// Covers reading the Talk text node. The node holds a SeString, and a line with
 /// bold or italics carries a formatting macro inside it.
 /// </summary>
+[Collection("NativeUiRuntime")]
 public class TalkHandlerTests
 {
     [Fact]
@@ -300,6 +303,53 @@ public class TalkHandlerTests
         Assert.NotNull(styled);
         Assert.Equal("閃耀的回音。", styled!.Value.ChineseText);
         Assert.Equal(new UiTextStyle(0x01F4, 0x01F5), styled.Value.Style);
+    }
+
+    [Theory]
+    [InlineData("你好。", "你好。", true)]
+    [InlineData("Hello.", "你好。", false)]
+    [InlineData("", "", false)]
+    [InlineData(null, "你好。", false)]
+    [InlineData("你好。", null, false)]
+    public void IsLaidOutByHook_MatchesOnlyNonEmptyEqualChineseText(string? valueText, string? laidOutChinese, bool expected)
+        => Assert.Equal(expected, TalkHandler.IsLaidOutByHook(valueText, laidOutChinese));
+
+    [Theory]
+    [InlineData(DisplayMode.Off, false)]
+    [InlineData(DisplayMode.Overlay, false)]
+    [InlineData(DisplayMode.NativePage, false)]
+    [InlineData(DisplayMode.InGameText, true)]
+    public void ShouldUseAndReapplyNativeText_HonorsTalkDisplayMode(DisplayMode mode, bool expected)
+    {
+        var config = new Configuration
+        {
+            Enabled = true,
+            NativeUiEnabled = mode == DisplayMode.NativePage,
+        };
+        config.TalkSettings.Mode = mode;
+        config.SubtitleSettings.Mode = mode;
+
+        try
+        {
+            if (mode == DisplayMode.NativePage)
+            {
+                NativeUiRuntime.Serving = true;
+                NativeUiRuntime.SetServed([NativeComponent.Talk, NativeComponent.Subtitles]);
+            }
+            else
+            {
+                NativeUiRuntime.Reset();
+            }
+
+            Assert.Equal(expected, TalkHandler.ShouldUseNativeText(config, "Talk"));
+            Assert.Equal(expected, TalkHandler.ShouldReapplyNativeText(config, "Talk"));
+            Assert.Equal(expected, TalkHandler.ShouldUseNativeText(config, "TalkSubtitle"));
+            Assert.False(TalkHandler.ShouldReapplyNativeText(config, "TalkSubtitle"));
+        }
+        finally
+        {
+            NativeUiRuntime.Reset();
+        }
     }
 
     private static TranslationStore BuildTalkWorkflowStore()

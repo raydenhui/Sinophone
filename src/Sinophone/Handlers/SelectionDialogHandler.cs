@@ -42,6 +42,7 @@ public sealed class SelectionDialogHandler : IDisposable
     private readonly IAddonLifecycle _addonLifecycle;
     private readonly IGameGui _gameGui;
     private readonly ITargetManager _targetManager;
+    private readonly IDataManager _dataManager;
     private readonly PluginLog _log;
     private readonly Configuration _configuration;
     private readonly Func<TranslationStore?> _getStore;
@@ -103,6 +104,7 @@ public sealed class SelectionDialogHandler : IDisposable
         _addonLifecycle = addonLifecycle;
         _gameGui = gameGui;
         _targetManager = targetManager;
+        _dataManager = dataManager;
         _log = new PluginLog(log, configuration, LogCategory.SelectionDialogs);
         _configuration = configuration;
         _getStore = getStore;
@@ -388,7 +390,14 @@ public sealed class SelectionDialogHandler : IDisposable
             }
 
             if (!SelectionPromptText.TryTranslate(
-                    store, source, context, _evaluator, out var chinese, trace, _configuration.Conversion))
+                    store,
+                    source,
+                    context,
+                    _evaluator,
+                    out var chinese,
+                    trace,
+                    _configuration.Conversion,
+                    _dataManager.Language))
             {
                 trace?.Finish(FailureOutcome.Miss, "no-translation");
 
@@ -406,7 +415,11 @@ public sealed class SelectionDialogHandler : IDisposable
                     _log.Debug(
                         "Selection dialog {Addon} node {NodeId}: no translation for {Text} " +
                         "({Length} chars) — {Trace}",
-                        addonName, nodeId, Excerpt(source), source.Length, DescribeMiss(store, source, context));
+                        addonName,
+                        nodeId,
+                        Excerpt(source),
+                        source.Length,
+                        DescribeMiss(store, source, context, _dataManager.Language));
                 }
 
                 continue;
@@ -511,7 +524,10 @@ public sealed class SelectionDialogHandler : IDisposable
         if (popup is null || popup->EntryNames is null || popup->EntryCount <= 0)
             return null;
 
-        var entryCount = popup->EntryCount;
+        var entryCount = ClampPopupEntryCount(popup->EntryCount);
+        if (entryCount == 0)
+            return null;
+
         var entryTexts = new string[entryCount];
         for (var i = 0; i < entryCount; i++)
         {
@@ -523,6 +539,9 @@ public sealed class SelectionDialogHandler : IDisposable
 
         return SelectionLayoutPolicy.BuildSelectorRowMap(selectorOptions, entryTexts, store.VerifyRowText);
     }
+
+    internal static int ClampPopupEntryCount(int rawCount)
+        => rawCount <= 0 ? 0 : Math.Min(rawCount, 256);
 
     private DialogueContext DialogContext(string addonName, string source, bool scanAllLuaTexts)
     {
@@ -929,19 +948,6 @@ public sealed class SelectionDialogHandler : IDisposable
             Translate(addonName, addon);
             return;
         }
-
-        // CutSceneSelectString can populate its option list a few frames after its prompt label.
-        if (string.Equals(addonName, "CutSceneSelectString", StringComparison.Ordinal))
-        {
-            var attempts = _lateAttempts.GetValueOrDefault(addonName);
-            if (attempts < MaxLateAttempts)
-            {
-                _lateAttempts[addonName] = attempts + 1;
-                var cutScene = (AddonCutSceneSelectString*)addon;
-                if (HasUntrackedListNode(cutScene->OptionList, state))
-                    Translate(addonName, addon);
-            }
-        }
     }
 
     internal static unsafe bool HasObservedNodeChanged(string addonName, AtkUnitBase* addon, DialogState state)
@@ -1011,7 +1017,11 @@ public sealed class SelectionDialogHandler : IDisposable
     /// so the log says whether the label, the dialogue text, the template, or the resolve after the
     /// template is the one that gave up.
     /// </summary>
-    private static string DescribeMiss(TranslationStore store, string text, DialogueContext context)
+    private static string DescribeMiss(
+        TranslationStore store,
+        string text,
+        DialogueContext context,
+        ClientLanguage clientLanguage = ClientLanguage.English)
     {
         var plain = MacroNormalizer.CleanForDisplay(text);
 
@@ -1034,7 +1044,8 @@ public sealed class SelectionDialogHandler : IDisposable
                 }
 
                 matchedTemplates++;
-                var candidate = SelectionPromptText.ResolveAddonText(addonText, plain, captures, store, indices);
+                var candidate = SelectionPromptText.ResolveAddonText(
+                    addonText, plain, captures, store, indices, clientLanguage: clientLanguage);
                 if (candidate.Length == 0)
                     return null;
 
