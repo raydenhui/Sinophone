@@ -130,9 +130,11 @@ What it checks:
   scripts, and `ClassifyDynamicSheet`) against live EXH schemas from `NativeRawPageSource`, checking
   slot bounds, `NativeProtection.Default.AllowedStringSlotsFor`, bilingual slot intersections, and
   CJK-vs-ASCII slot sanity (catching inverted column slots like `ConfigKey` slot 0 vs slot 1).
-- **Compatible native (`InGameText`) evaluator**: Probes all 23 Compatible native components through
+- **Compatible native (`InGameText`) evaluator**: Probes all 24 Compatible native components through
   the real `TranslationStore`, `NativeSurfaceLookup`, `QuestLookup`, `DutyLookup`, `ShopLookup`,
   `MapLookup`, `MenuLookup`, `CollectibleLookup`, `ChatLogLookup`, and handler policy pipelines.
+  Tracks `ResolvedShowEnglish` separately from `ResolvedById`. Pass `--game-sqpack <dir>` to pair
+  script sheets with a local game SqPack instead of skipping scripts.
 - **Offline xUnit drift guards** (run automatically by `scripts/Test.ps1`):
   - `ComponentCoverageContractTests` and `NativeUiPolicyInvariantTests` verify every component's
     declared modes, sheet rules, slot splits, `NativeProtection` compatibility, and `SurfaceCoverageCatalog`

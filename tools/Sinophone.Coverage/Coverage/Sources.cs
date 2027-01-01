@@ -122,13 +122,13 @@ internal static class Sources
         // Indexed, but no handler shows these. Each needs a written reason so the report cannot
         // quietly count a forgotten surface as covered.
         new("", "EventItem", "Singular", true, SourceKind.Item,
-            Reason: "Indexed for the name lookup; the item tooltip skips event ids (>= 2,000,000)."),
+            Reason: "Indexed for the name lookup; item tooltips resolve event items (>= 2,000,000) via ShopLookup/ItemNameHandler rather than legacy Store Item probes."),
         new("", "CSBonusTextData", "Text", false, SourceKind.TalkRow,
             Reason: "Content bonus banner text; no covered surface watches it for 1.0."),
         new("", "GoldSaucerTextData", "Text", false, SourceKind.TalkRow,
             Reason: "Gold Saucer course names; the surface is not covered for 1.0."),
         new("", "MKDLore", "Name", true, SourceKind.Name,
-            Reason: "Occult Crescent lore names; no surface shows them."),
+            Reason: "Occult Crescent lore names; evaluated on CodexAndNotes via CodexLookup in InGameTextEvaluator."),
         new("", "PlaceName", "Name", true, SourceKind.Name,
             Reason: "Indexed for Selection option names (Aethernet) and Addon <Sheet(...)/> macros."),
         new("", "ClassJob", "Name", true, SourceKind.Name,

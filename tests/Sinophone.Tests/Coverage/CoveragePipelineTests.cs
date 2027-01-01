@@ -834,6 +834,125 @@ public sealed class CoveragePipelineTests : IDisposable
         Assert.Equal(1, Report.GateV2(baselinePath, audit, nativePage, regressedInGame, null));
     }
 
+    [Fact]
+    public void NativePageEvaluator_EmitsProtectedColumnNotStringWarningWhenProtectedColMissingFromStringColumns()
+    {
+        // ConfigKey col 0 is protected by NativeProtection.Default. Build a schema with 1 string col at index 1 only.
+        // BuildExh creates string columns at index 0..n-1; use a 0-string-column schema for TextCommand (protects 5,6,8,9).
+        var textCmdSchema = ExhSchema.Parse(NativeTestData.BuildExh(4, [0], [(1, 1)], 1));
+        var primary = new FakeRawSheetReader(
+            schemas: new Dictionary<string, ExhSchema>(StringComparer.Ordinal)
+            {
+                ["TextCommand"] = textCmdSchema,
+            },
+            rows: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal));
+
+        var result = new NativePageEvaluator(primary).Run();
+
+        Assert.Contains(
+            result.AllWarnings,
+            static w => w.Component == "NativeProtection" && w.Sheet == "TextCommand" && w.Kind == "ProtectedColumnNotString");
+    }
+
+    [Fact]
+    public void InGameTextEvaluator_SubtitlesCheckHanAndInteractablesAggregateAllThreeSources()
+    {
+        var subtitleSchema = ExhSchema.Parse(NativeTestData.BuildExh(4, [0], [(1, 1)], 1));
+        var raw = new FakeRawSheetReader(
+            schemas: new Dictionary<string, ExhSchema>(StringComparer.Ordinal)
+            {
+                ["MovieSubtitle"] = subtitleSchema,
+            },
+            rows: new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+            {
+                ["MovieSubtitle"] = new()
+                {
+                    [1] = [U("歡迎來到艾歐澤亞。")],
+                    [2] = [U("English only subtitle")],
+                    [3] = [U("   ")],
+                },
+            });
+
+        var subtitles = InGameTextEvaluator.CreateEmptyOrFromSubtitles(raw);
+        Assert.Equal(2, subtitles.Total);
+        Assert.Equal(1, subtitles.Resolved);
+        Assert.Equal(1, subtitles.ResolvedById);
+        Assert.Equal(1, subtitles.NoChinese);
+
+        var nameplates = new Tally();
+        nameplates.BySource["EObjName.Singular"] = new SourceTally { Total = 4, Resolved = 4 };
+        nameplates.BySource["Treasure.Unknown0"] = new SourceTally { Total = 2, Resolved = 1, Unresolved = 1 };
+        var map = new Tally();
+        map.BySource["GatheringPointName.Singular"] = new SourceTally { Total = 3, Resolved = 2, NoChinese = 1 };
+
+        var interactables = InGameTextEvaluator.EvaluateStoreInteractables(
+            new Dictionary<string, Tally>(StringComparer.Ordinal) { ["Nameplates"] = nameplates },
+            map);
+        Assert.Equal(9, interactables.Total);
+        Assert.Equal(7, interactables.Resolved);
+        Assert.Equal(7, interactables.ResolvedById);
+        Assert.Equal(1, interactables.Unresolved);
+        Assert.Equal(1, interactables.NoChinese);
+        Assert.Equal(3, interactables.BySource.Count);
+    }
+
+    [Fact]
+    public void InGameTextEvaluator_TracksResolvedShowEnglishSeparatelyForExtraActionsAndStatusNames()
+    {
+        var raw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["GeneralAction"] = new() { [4] = [U("衝刺")] },
+            ["PetAction"] = new() { [1] = [U("移動")] },
+            ["Perform"] = new() { [1] = [U("INTERNAL"), U("豎琴")] },
+            ["Status"] = new() { [1] = [U("守護"), U("減輕傷害。")] },
+        };
+        var tables = new Dictionary<string, EnCsvTable>(StringComparer.Ordinal)
+        {
+            ["GeneralAction"] = EnCsvTable.Parse("#,Name\n4,\"Sprint\"\n"),
+            ["PetAction"] = EnCsvTable.Parse("#,Name\n1,\"Move\"\n"),
+            ["Perform"] = EnCsvTable.Parse("#,Name\n1,\"Harp\"\n"),
+            ["Status"] = EnCsvTable.Parse("#,Name,Description\n1,\"Rampart\",\"Reduces damage taken.\"\n"),
+        };
+
+        var surfaceLookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            englishActions: [],
+            englishTraits: [],
+            englishCommands: [],
+            englishStatuses: [(1, "Rampart")],
+            englishPlaces: [],
+            linkedGeneralActions: [(4, 3, "Sprint")],
+            linkedPetActions: [(1, 0, "Move")],
+            extras: new NativeSurfaceExtraSheets(
+                Performs: [(1, "Harp", "INTERNAL")],
+                PrimaryRawSheets: raw,
+                StatusDetails: [(1, "Rampart", "Reduces damage taken.")]));
+
+        var bundle = new DynamicLookupBundle(
+            surfaceLookup,
+            QuestLookup.Empty,
+            DutyLookup.Empty,
+            ShopLookup.Empty,
+            MapLookup.Empty,
+            CollectibleLookup.Empty,
+            CodexLookup.Empty,
+            MenuLookup.Empty,
+            ChatLogLookup.Empty);
+
+        var results = InGameTextEvaluator.EvaluateFromBundle(bundle, tables, raw);
+        var actions = results[TranslationSurface.Actions];
+        Assert.Equal(3, actions.Total);
+        Assert.Equal(3, actions.Resolved);
+        Assert.Equal(3, actions.ResolvedById);
+        Assert.Equal(3, actions.ResolvedShowEnglish);
+
+        var statuses = results[TranslationSurface.StatusNames];
+        Assert.Equal(1, statuses.Resolved);
+        Assert.Equal(1, statuses.ResolvedById);
+        Assert.Equal(1, statuses.ResolvedShowEnglish);
+    }
+
     private static byte[] U(string text) => Encoding.UTF8.GetBytes(text);
 
     private sealed class FakeRawSheetReader : INativeRawSheetReader

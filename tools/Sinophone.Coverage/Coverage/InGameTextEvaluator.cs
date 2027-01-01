@@ -111,9 +111,8 @@ internal sealed class InGameTextEvaluator
         MapLegacy(results, legacyStoreResults, TranslationSurface.Nameplates, "Nameplates");
         MapLegacy(results, legacyStoreResults, TranslationSurface.Items, "Item name");
 
-        // Subtitles and Interactables share store tables; evaluate their dedicated sheets.
+        // Subtitles and Interactables share store tables; evaluate subtitles here and interactables after Map runs.
         results[TranslationSurface.Subtitle] = CreateEmptyOrFromSubtitles(primaryRaw);
-        results[TranslationSurface.Interactables] = EvaluateStoreInteractables(legacyStoreResults);
 
         var neededRawSheets = DynamicLookupSheets.Distinct(StringComparer.Ordinal).ToArray();
         var primaryMap = ReadRawMap(primaryRaw, neededRawSheets);
@@ -121,6 +120,9 @@ internal sealed class InGameTextEvaluator
 
         var bundle = BuildLookups(primaryMap, fallbackMap);
         EvaluateDynamicSurfaces(bundle, primaryMap, results);
+        results[TranslationSurface.Interactables] = EvaluateStoreInteractables(
+            legacyStoreResults,
+            results.GetValueOrDefault(TranslationSurface.Map));
 
         return results;
     }
@@ -296,6 +298,7 @@ internal sealed class InGameTextEvaluator
             ActionComboRoutes: LoadColumn("ActionComboRoute", "Name"),
             PvPSelectTraits: LoadColumn("PvPSelectTrait", "Name"),
             MkdTraits: LoadColumn("MKDTrait", "Name"),
+            Performs: LoadColumn("Perform", "Name").Select(static r => (r.Id, r.Value, string.Empty)).ToList(),
             PrimaryRawSheets: primaryRaw,
             FallbackRawSheets: fallbackRaw,
             QuestLookup: questLookup,
@@ -316,6 +319,8 @@ internal sealed class InGameTextEvaluator
             mainCommands,
             statusPairs,
             placesForSurface,
+            linkedGeneralActions: LoadLinkedActions("GeneralAction"),
+            linkedPetActions: LoadLinkedActions("PetAction"),
             extras: extras);
 
         return new DynamicLookupBundle(
@@ -397,12 +402,28 @@ internal sealed class InGameTextEvaluator
         IReadOnlyDictionary<string, Dictionary<uint, byte[][]>> primaryRaw)
     {
         var tally = new Tally();
-        string[] sheets = ["Action", "Trait", "CraftAction", "BuddyAction", "CompanyAction", "BgcArmyAction", "ExtraCommand", "ActionComboRoute", "PvPSelectTrait", "MKDTrait"];
-        foreach (var sheet in sheets)
+        (string Sheet, int RawSlot)[] sheets =
+        [
+            ("Action", 0),
+            ("Trait", 0),
+            ("CraftAction", 0),
+            ("GeneralAction", 0),
+            ("BuddyAction", 0),
+            ("PetAction", 0),
+            ("CompanyAction", 0),
+            ("BgcArmyAction", 0),
+            ("ExtraCommand", 0),
+            ("ActionComboRoute", 0),
+            ("PvPSelectTrait", 0),
+            ("MKDTrait", 0),
+            ("Perform", 1),
+        ];
+        foreach (var (sheet, rawSlot) in sheets)
         {
-            ProbeByRow(tally, $"{sheet}.Name", loadTable(sheet), ["Name"], primaryRaw, sheet, 0,
+            ProbeByRow(tally, $"{sheet}.Name", loadTable(sheet), ["Name"], primaryRaw, sheet, rawSlot,
                 (_, en) => lookup.TryResolveActionName(en, showEnglish: false, out var zh) ? zh : null,
-                (_, en) => lookup.TryResolveActionName(en, showEnglish: true, out var zh) ? zh : null);
+                (_, en) => lookup.TryResolveActionName(en, showEnglish: false, out var zh) ? zh : null,
+                resolveShowEnglish: (_, en) => lookup.TryResolveActionName(en, showEnglish: true, out var zh) ? zh : null);
         }
 
         return tally;
@@ -463,6 +484,7 @@ internal sealed class InGameTextEvaluator
             if (lookup.TryResolveStatusTooltip(tooltip, translateName: true, translateDescription: false, showEnglish: false, out _))
             {
                 tally.Resolved++;
+                tally.ResolvedById++;
                 sourceTally.Resolved++;
             }
             else
@@ -472,7 +494,7 @@ internal sealed class InGameTextEvaluator
             }
 
             if (lookup.TryResolveStatusTooltip(tooltip, translateName: true, translateDescription: false, showEnglish: true, out _))
-                tally.ResolvedById++;
+                tally.ResolvedShowEnglish++;
         }
 
         return tally;
@@ -779,7 +801,8 @@ internal sealed class InGameTextEvaluator
         int rawSlot,
         Func<uint, string, string?> resolveByText,
         Func<uint, string, string?> resolveById,
-        Func<string, bool>? skipPredicate = null)
+        Func<string, bool>? skipPredicate = null,
+        Func<uint, string, string?>? resolveShowEnglish = null)
     {
         if (table is null)
             return;
@@ -824,6 +847,9 @@ internal sealed class InGameTextEvaluator
             if (!string.IsNullOrWhiteSpace(byId))
                 tally.ResolvedById++;
 
+            if (resolveShowEnglish is not null && !string.IsNullOrWhiteSpace(resolveShowEnglish(id, en)))
+                tally.ResolvedShowEnglish++;
+
             if (!string.IsNullOrWhiteSpace(byText))
             {
                 tally.Resolved++;
@@ -848,7 +874,7 @@ internal sealed class InGameTextEvaluator
         results[surface] = legacy.TryGetValue(legacyKey, out var tally) ? tally : new Tally();
     }
 
-    private static Tally CreateEmptyOrFromSubtitles(INativeRawSheetReader primaryRaw)
+    internal static Tally CreateEmptyOrFromSubtitles(INativeRawSheetReader primaryRaw)
     {
         var tally = new Tally();
         foreach (var sheet in new[] { "MovieSubtitle", "MovieSubtitle500", "MovieSubtitleVoyage" })
@@ -857,34 +883,80 @@ internal sealed class InGameTextEvaluator
             if (rows is null)
                 continue;
 
-            var st = new SourceTally { Total = rows.Count, Resolved = rows.Count };
-            tally.BySource[$"{sheet}.Text"] = st;
-            tally.Total += rows.Count;
-            tally.Resolved += rows.Count;
-            tally.ResolvedById += rows.Count;
+            var st = new SourceTally();
+            foreach (var cells in rows.Values)
+            {
+                var anyNonWhitespace = false;
+                var hasHan = false;
+                for (var c = 0; c < cells.Length; c++)
+                {
+                    var decoded = NativePageEvaluator.DecodePlainText(cells[c]);
+                    if (string.IsNullOrWhiteSpace(decoded))
+                        continue;
+
+                    anyNonWhitespace = true;
+                    if (NativePageEvaluator.ContainsHan(decoded))
+                    {
+                        hasHan = true;
+                        break;
+                    }
+                }
+
+                if (!anyNonWhitespace)
+                    continue;
+
+                tally.Total++;
+                st.Total++;
+                if (hasHan)
+                {
+                    tally.Resolved++;
+                    tally.ResolvedById++;
+                    st.Resolved++;
+                }
+                else
+                {
+                    tally.NoChinese++;
+                    st.NoChinese++;
+                }
+            }
+
+            if (st.Total > 0)
+                tally.BySource[$"{sheet}.Text"] = st;
         }
 
         return tally;
     }
 
-    private static Tally EvaluateStoreInteractables(Dictionary<string, Tally> legacy)
+    internal static Tally EvaluateStoreInteractables(Dictionary<string, Tally> legacy, Tally? mapTally = null)
     {
         var tally = new Tally();
-        if (legacy.TryGetValue("Nameplates", out var np)
-            && np.BySource.TryGetValue("EObjName.Singular", out var eobj))
+        if (legacy.TryGetValue("Nameplates", out var np))
         {
-            tally.Total = eobj.Total;
-            tally.NoChinese = eobj.NoChinese;
-            tally.Resolved = eobj.Resolved;
-            tally.ResolvedById = eobj.Resolved;
-            tally.Exact = eobj.Exact;
-            tally.ExactTotal = eobj.ExactTotal;
-            tally.ExactById = eobj.ExactById;
-            tally.ExactByIdTotal = eobj.ExactByIdTotal;
-            tally.BySource["EObjName.Singular"] = eobj;
+            AddSource(tally, np.BySource, "EObjName.Singular");
+            AddSource(tally, np.BySource, "Treasure.Unknown0");
         }
 
+        if (mapTally is not null)
+            AddSource(tally, mapTally.BySource, "GatheringPointName.Singular");
+
         return tally;
+
+        static void AddSource(Tally target, Dictionary<string, SourceTally> sources, string key)
+        {
+            if (!sources.TryGetValue(key, out var src))
+                return;
+
+            target.Total += src.Total;
+            target.NoChinese += src.NoChinese;
+            target.Resolved += src.Resolved;
+            target.ResolvedById += src.Resolved;
+            target.Unresolved += src.Unresolved;
+            target.Exact += src.Exact;
+            target.ExactTotal += src.ExactTotal;
+            target.ExactById += src.ExactById;
+            target.ExactByIdTotal += src.ExactByIdTotal;
+            target.BySource[key] = src;
+        }
     }
 
     private static Dictionary<string, Dictionary<uint, byte[][]>> ReadRawMap(
@@ -925,6 +997,27 @@ internal sealed class InGameTextEvaluator
 
     private List<(uint Id, string Value)> LoadColumn(string sheet, params string[] columns)
         => TryLoadTable(sheet)?.ReadColumn(columns) ?? [];
+
+    private List<(uint Id, uint ActionId, string Name)> LoadLinkedActions(string sheet)
+    {
+        var table = TryLoadTable(sheet);
+        if (table is null)
+            return [];
+
+        var list = new List<(uint Id, uint ActionId, string Name)>();
+        foreach (var id in table.RowIds)
+        {
+            var name = table.GetValue(id, "Name");
+            if (string.IsNullOrWhiteSpace(name))
+                continue;
+
+            var rawAction = table.GetValue(id, "Action");
+            _ = uint.TryParse(rawAction, out var actionId);
+            list.Add((id, actionId, name));
+        }
+
+        return list;
+    }
 
     private List<(uint Id, string Col1, string Col2)> LoadTwoColumns(string sheet, string col1, string col2)
         => TryLoadTable(sheet)?.ReadTwoColumns(col1, col2) ?? [];

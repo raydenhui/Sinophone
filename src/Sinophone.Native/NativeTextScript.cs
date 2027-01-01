@@ -479,7 +479,7 @@ public static class NativeTextScript
            or >= 0x31F0 and <= 0x31FF
            or (>= 0xFF66 and <= 0xFF9D and not 0xFF70);
 
-    private static bool IsHan(int value)
+    public static bool IsHan(int value)
         => value is >= 0x3400 and <= 0x4DBF
            or >= 0x4E00 and <= 0x9FFF
            or >= 0xF900 and <= 0xFAFF

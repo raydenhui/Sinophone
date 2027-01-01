@@ -5,12 +5,13 @@
   "StaticAudit": {
     "TotalSurfaces": 41,
     "TotalPageComponents": 38,
-    "TotalInGameTextSurfaces": 23,
+    "TotalInGameTextSurfaces": 24,
     "TotalOverlaySurfaces": 3,
     "TotalSupersededSurfaces": 3,
-    "TotalStaticSheetRules": 420,
+    "TotalStaticSheetRules": 417,
     "ErrorCount": 0
   },
+  "SchemaWarningCount": 0,
   "Components": {
     "Talk": {
       "Total": 16608,
