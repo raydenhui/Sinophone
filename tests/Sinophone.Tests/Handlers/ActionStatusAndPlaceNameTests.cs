@@ -1487,8 +1487,8 @@ public sealed unsafe class ActionStatusHandlerCoreTests : IDisposable
         Assert.Equal("1.45", SeStringNodeText.ReadNodePlainText(timerNode));
         Assert.Equal(TextFlags.None, spellNode->TextFlags & (TextFlags.Ellipsis | TextFlags.OverflowHidden));
 
-        // RestoreAll returns original English.
-        swapper.RestoreAll();
+        // ClearAddon returns original English.
+        swapper.ClearAddon("_CastBar", addon);
         Assert.Equal("Fire", SeStringNodeText.ReadNodePlainText(spellNode));
     }
 
@@ -1751,5 +1751,44 @@ public sealed unsafe class ActionStatusHandlerCoreTests : IDisposable
         // CollapseNewLines fast path leaves text without CR/LF unchanged (null-terminated).
         byte[] plain = [.. System.Text.Encoding.UTF8.GetBytes("無換行說明文字"), 0];
         Assert.Equal(plain, SeStringCompact.CollapseNewLines(plain));
+    }
+
+    [Fact]
+    public void TranslateStatusTooltipCore_PlainTextMultiline_EncodesBinarySeStringNewLine()
+    {
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Status"] = new()
+            {
+                [42] = [Encoding.UTF8.GetBytes("再生"), Encoding.UTF8.GetBytes("持續恢復體力。")],
+            },
+        };
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [],
+            [(42, "Regen")],
+            [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        var addon = Alloc<AtkUnitBase>();
+        var root = Alloc<AtkResNode>();
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        byte[] plainStatusBytes = [.. Encoding.UTF8.GetBytes("Regen\nRestores HP over time."), 0x00];
+        var node = AllocTextNode(plainStatusBytes, width: 220, height: 40, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        node->AtkResNode.ParentNode = root;
+        node->AtkResNode.NodeFlags = NodeFlags.Visible;
+        root->ChildNode = (AtkResNode*)node;
+
+        var swapper = CreateSwapper();
+        var count = ActionStatusHandler.TranslateStatusTooltipCore(
+            swapper, addon, lookup, translateNames: true, translateDescriptions: true, showEnglish: false);
+
+        Assert.Equal(1, count);
+        var written = node->NodeText.AsSpan();
+        Assert.True(SeStringNodeText.HasSeStringMacros(written));
+        Assert.Equal("再生\n持續恢復體力。", SeStringNodeText.DecodeSeStringPlainText(written));
     }
 }

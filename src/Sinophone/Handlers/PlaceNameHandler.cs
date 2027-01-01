@@ -243,16 +243,14 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             }
         }
 
-        var requiresPostDraw = MapTextPolicy.RequiresPostDrawRestore(addonName);
-        var changedByGame = requiresPostDraw
-            ? _swapper.ApplyForDraw(addonName, liveAddon)
-            : _swapper.SyncForDraw(addonName, liveAddon);
+        var isNaviMap = string.Equals(addonName, MapTextPolicy.NaviMapAddon, StringComparison.Ordinal);
+        var isDtr = string.Equals(addonName, MapTextPolicy.DtrAddon, StringComparison.Ordinal);
+        if ((isTooltip || isNaviMap || isDtr) && !_swapper.HasEntries(addonName))
+            _swapper.CheckPeriodicFingerprint(addonName, liveAddon, includeListRenderers: false);
 
-        if (changedByGame
-            || _swapper.IsDirty(addonName)
-            || _swapper.ShouldRetryEmptyScan(addonName, 250))
+        if (_swapper.NeedsRescan(addonName, liveAddon, retryEmptyMs: 250))
         {
-            _swapper.ClearAddon(addonName, liveAddon);
+            _swapper.ClearSwapsForRescan(addonName, liveAddon);
             TranslateAddon(addonName, liveAddon, weatherOnlyTooltip);
         }
     }
@@ -284,6 +282,9 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         var isAreaMap = string.Equals(addonName, MapTextPolicy.AreaMapAddon, StringComparison.Ordinal);
         var isTelepotTown = string.Equals(addonName, MapTextPolicy.TelepotTownAddon, StringComparison.Ordinal);
         var isTeleport = string.Equals(addonName, MapTextPolicy.TeleportAddon, StringComparison.Ordinal);
+        var isTooltip = string.Equals(addonName, MapTextPolicy.TooltipAddon, StringComparison.Ordinal);
+        var isNaviMap = string.Equals(addonName, MapTextPolicy.NaviMapAddon, StringComparison.Ordinal);
+        var isDtr = string.Equals(addonName, MapTextPolicy.DtrAddon, StringComparison.Ordinal);
         var overrides = isTelepotTown
             ? BuildTelepotTownOverrides(lookup)
             : null;
@@ -321,6 +322,10 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             var areaNodes = _swapper.CollectTextNodes(addon);
             AddAreaMapExtraNodes(_swapper, areaMap, _areaDropdownNodes);
             _swapper.RecordFingerprint(addonName, ComputeAreaNodesFingerprint(areaNodes, areaMap));
+        }
+        else if ((isTooltip || isNaviMap || isDtr) && !_swapper.HasEntries(addonName))
+        {
+            _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: false);
         }
     }
 
@@ -415,6 +420,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
 
         var includeTooltipCategories = MapTextPolicy.SupportsTooltipCategories(addonName);
         var swappedAny = false;
+        var sawVisibleText = false;
         foreach (var address in nodes)
         {
             if (isAreaMap && (address == currentPosNode || address == cursorPosNode))
@@ -424,6 +430,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             var rawSpan = node->NodeText.AsSpan();
             if (rawSpan.IsEmpty)
                 continue;
+
+            sawVisibleText = true;
 
             NodeFitMode singleLineFitMode;
             var usePreserveLayoutFitter = false;
@@ -537,7 +545,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             }
         }
 
-        swapper.MarkScanned(addonName, clearDirty: true);
+        swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: sawVisibleText);
         return swappedAny;
     }
 

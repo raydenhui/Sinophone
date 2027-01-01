@@ -813,7 +813,8 @@ public sealed unsafe class QuestHandlerTests : IDisposable
 
         Assert.True(swapped);
         Assert.Equal("驚濤駭浪破艦島 (Storming the Hull)", ReadNodeText(titleNode));
-        Assert.Equal("船隻已經準備好了。突破謝爾達萊群島的黑渦傳說破艦島。\n\n※可以透過任務搜尋器參加。", ReadNodeText(descNode));
+        Assert.True(SeStringNodeText.HasSeStringMacros(descNode->NodeText.AsSpan()));
+        Assert.Equal("船隻已經準備好了。突破謝爾達萊群島的黑渦傳說破艦島。\n\n※可以透過任務搜尋器參加。", SeStringNodeText.ReadNodePlainText(descNode));
     }
 
     [Fact]
@@ -1011,7 +1012,8 @@ public sealed unsafe class QuestHandlerTests : IDisposable
             showEnglish: false,
             playerName: null));
         Assert.Equal("冒險者入門", ReadNodeText(title1));
-        Assert.Equal(expectedGridaniaTc, ReadNodeText(body1));
+        Assert.True(SeStringNodeText.HasSeStringMacros(body1->NodeText.AsSpan()));
+        Assert.Equal(expectedGridaniaTc, SeStringNodeText.ReadNodePlainText(body1));
         Assert.Single(readSheets);
         Assert.Equal("quest/000/ManFst002_00085", readSheets[0]);
 
@@ -1038,7 +1040,8 @@ public sealed unsafe class QuestHandlerTests : IDisposable
             showEnglish: false,
             playerName: null));
         Assert.Equal("冒險者入門", ReadNodeText(title2));
-        Assert.Equal(expectedLimsaTc, ReadNodeText(body2));
+        Assert.True(SeStringNodeText.HasSeStringMacros(body2->NodeText.AsSpan()));
+        Assert.Equal(expectedLimsaTc, SeStringNodeText.ReadNodePlainText(body2));
 
         // 3. SelectedCompletedQuestId == 0 (e.g. opened from link / lagging agent) displaying Limsa "Close to Home"
         // falls back across ALL duplicate-title quest IDs and still translates Limsa's body!
@@ -1064,7 +1067,8 @@ public sealed unsafe class QuestHandlerTests : IDisposable
             showEnglish: false,
             playerName: null));
         Assert.Equal("冒險者入門", ReadNodeText(title3));
-        Assert.Equal(expectedLimsaTc, ReadNodeText(body3));
+        Assert.True(SeStringNodeText.HasSeStringMacros(body3->NodeText.AsSpan()));
+        Assert.Equal(expectedLimsaTc, SeStringNodeText.ReadNodePlainText(body3));
 
         // 4. Stale primary selectedQuestId (67784) + matching secondarySelectedQuestId (65644) resolves Limsa cleanly.
         var swapper4 = CreateSwapper();
@@ -1091,7 +1095,8 @@ public sealed unsafe class QuestHandlerTests : IDisposable
             log: null,
             secondarySelectedQuestId: 65_644u));
         Assert.Equal("冒險者入門", ReadNodeText(title4));
-        Assert.Equal(expectedLimsaTc, ReadNodeText(body4));
+        Assert.True(SeStringNodeText.HasSeStringMacros(body4->NodeText.AsSpan()));
+        Assert.Equal(expectedLimsaTc, SeStringNodeText.ReadNodePlainText(body4));
 
         // 5. SeString-bearing completed quest node re-encodes \n\n back to binary SeString NewLine (02 10 01 03).
         var swapper5 = CreateSwapper();

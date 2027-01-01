@@ -281,14 +281,12 @@ public sealed unsafe class ItemNameHandler : IDisposable
         var parsed = ParseHoveredItem(hovered);
         var hoverKey = parsed ?? default;
 
-        var changedByGame = _swapper.SyncForDraw(ItemDetailAddon, liveAddon);
-        if (hoverKey != _lastItemDetailDescKey
-            || changedByGame
-            || _swapper.IsDirty(ItemDetailAddon)
-            || (hoverKey.RowId != 0 && _swapper.ShouldRetryEmptyScan(ItemDetailAddon, 100)))
+        var hoverChanged = hoverKey != _lastItemDetailDescKey;
+        var retryMs = hoverKey.RowId != 0 ? 100L : -1L;
+        if (_swapper.NeedsRescan(ItemDetailAddon, liveAddon, forceDirty: hoverChanged, out _, retryEmptyMs: retryMs))
         {
             RestoreItemDetailDescriptionLayout(liveAddon);
-            _swapper.ClearAddon(ItemDetailAddon, liveAddon);
+            _swapper.ClearSwapsForRescan(ItemDetailAddon, liveAddon);
             TranslateItemDetailDescription(hovered, liveAddon);
         }
         else
@@ -314,14 +312,12 @@ public sealed unsafe class ItemNameHandler : IDisposable
             }
 
             var itemId = ReadMirageHoveredItemId();
-            var changedByGame = _swapper.SyncForDraw(MiragePrismItemDetailAddon, liveAddon);
-            if (itemId != _lastMirageItemId
-                || changedByGame
-                || _swapper.IsDirty(MiragePrismItemDetailAddon)
-                || (itemId != 0 && _swapper.ShouldRetryEmptyScan(MiragePrismItemDetailAddon, 100)))
+            var itemChanged = itemId != _lastMirageItemId;
+            var retryMs = itemId != 0 ? 100L : -1L;
+            if (_swapper.NeedsRescan(MiragePrismItemDetailAddon, liveAddon, forceDirty: itemChanged, out _, retryEmptyMs: retryMs))
             {
                 RestoreMirageDetailLayout(liveAddon);
-                _swapper.ClearAddon(MiragePrismItemDetailAddon, liveAddon);
+                _swapper.ClearSwapsForRescan(MiragePrismItemDetailAddon, liveAddon);
                 TranslateMirageItemDetail(liveAddon, itemId);
             }
             else
@@ -471,10 +467,13 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (!_swapper.SwapText(ItemDetailNameSwapKey, nameNode, text, NodeFitMode.GrowSingleLine))
             return false;
 
-        _log.Debug(
-            "Native item name: {English} -> {Text} (node at {X},{Y} {Width}x{Height}, flags {Flags}, {Lines} line(s), {Available} px).",
-            content.EnglishName, text, nameNode->X, nameNode->Y, nameNode->Width,
-            nameNode->Height, nameNode->TextFlags, tooltipLines, available);
+        if (_swapper.TryLatchDiagnosticKey(ItemDetailNameSwapKey, $"name:{content.EnglishName}:{tooltipLines}:{available}"))
+        {
+            _log.Debug(
+                "Native item name: {English} -> {Text} (node at {X},{Y} {Width}x{Height}, flags {Flags}, {Lines} line(s), {Available} px).",
+                content.EnglishName, text, nameNode->X, nameNode->Y, nameNode->Width,
+                nameNode->Height, nameNode->TextFlags, tooltipLines, available);
+        }
         return true;
     }
 
@@ -555,7 +554,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (parsed is null)
         {
             _lastItemDetailDescKey = default;
-            _swapper.MarkScanned(ItemDetailAddon, clearDirty: true);
+            _swapper.MarkScanned(ItemDetailAddon, clearDirty: true, settledEmpty: true);
             return;
         }
 
@@ -568,7 +567,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
             if (!hasEnglishDesc)
                 _lastItemDetailDescKey = parsed.Value;
 
-            _swapper.MarkScanned(ItemDetailAddon, clearDirty: !hasEnglishDesc);
+            _swapper.MarkScanned(ItemDetailAddon, clearDirty: !hasEnglishDesc, settledEmpty: !hasEnglishDesc);
             return;
         }
 
@@ -576,7 +575,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (!lookup.TryResolveItemDescription(parsed.Value.Sheet, parsed.Value.RowId, out var descBytes, playerContext))
         {
             _lastItemDetailDescKey = parsed.Value;
-            _swapper.MarkScanned(ItemDetailAddon, clearDirty: true);
+            _swapper.MarkScanned(ItemDetailAddon, clearDirty: true, settledEmpty: true);
             return;
         }
 
@@ -591,7 +590,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (spliceResult == ItemDescriptionSpliceResult.AlreadyTranslated)
         {
             _lastItemDetailDescKey = parsed.Value;
-            _swapper.MarkScanned(ItemDetailAddon, clearDirty: true);
+            _swapper.MarkScanned(ItemDetailAddon, clearDirty: true, settledEmpty: true);
             return;
         }
 
@@ -607,18 +606,23 @@ public sealed unsafe class ItemNameHandler : IDisposable
                 allowShrinkHeight: true))
         {
             var reflowDelta = _itemDetailReflow.Apply(addon, descNode, originalDescHeight, descNode->Height, descGroup);
-            _log.Debug(
-                "Native item description: {Sheet} {RowId} ({Splice}, height {Before}->{After}, delta {Delta}).",
-                parsed.Value.Sheet,
-                parsed.Value.RowId,
-                spliceResult,
-                originalDescHeight,
-                descNode->Height,
-                reflowDelta);
+            if (_swapper.TryLatchDiagnosticKey(
+                    ItemDetailAddon,
+                    $"desc:{parsed.Value.Sheet}:{parsed.Value.RowId}:{spliceResult}:{originalDescHeight}:{descNode->Height}:{reflowDelta}"))
+            {
+                _log.Debug(
+                    "Native item description: {Sheet} {RowId} ({Splice}, height {Before}->{After}, delta {Delta}).",
+                    parsed.Value.Sheet,
+                    parsed.Value.RowId,
+                    spliceResult,
+                    originalDescHeight,
+                    descNode->Height,
+                    reflowDelta);
+            }
         }
 
         _lastItemDetailDescKey = parsed.Value;
-        _swapper.MarkScanned(ItemDetailAddon, clearDirty: true);
+        _swapper.MarkScanned(ItemDetailAddon, clearDirty: true, settledEmpty: true);
     }
 
     private void TranslateMirageItemDetail(AtkUnitBase* liveAddon = null, uint? knownItemId = null)
@@ -641,7 +645,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (parsed is null)
         {
             _lastMirageItemId = rawItemId;
-            _swapper.MarkScanned(MiragePrismItemDetailAddon, clearDirty: true);
+            _swapper.MarkScanned(MiragePrismItemDetailAddon, clearDirty: true, settledEmpty: true);
             return;
         }
 
@@ -673,7 +677,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         if (outcome != MirageDetailScanOutcome.StaleOrPending || (descUnavailable && titleUnavailable))
         {
             _lastMirageItemId = rawItemId;
-            _swapper.MarkScanned(MiragePrismItemDetailAddon, clearDirty: true);
+            _swapper.MarkScanned(MiragePrismItemDetailAddon, clearDirty: true, settledEmpty: true);
         }
         else
         {

@@ -214,12 +214,9 @@ public sealed unsafe class ShopHandler : IDisposable
             }
         }
 
-        var changedByGame = _swapper.ApplyForDraw(addonName, liveAddon);
-        if (changedByGame
-            || _swapper.IsDirty(addonName)
-            || _swapper.ShouldRetryEmptyScan(addonName, 250))
+        if (_swapper.NeedsRescan(addonName, liveAddon, retryEmptyMs: 250))
         {
-            _swapper.ClearAddon(addonName, liveAddon);
+            _swapper.ClearSwapsForRescan(addonName, liveAddon);
             TranslateAddon(addonName, liveAddon);
         }
     }
@@ -237,7 +234,7 @@ public sealed unsafe class ShopHandler : IDisposable
                              && ShopTextPolicy.IsShopInGameText(_configuration);
         if (!translateItems && !translateShops)
         {
-            _swapper.MarkScanned(addonName, clearDirty: true);
+            _swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: true);
             return;
         }
 
@@ -311,6 +308,7 @@ public sealed unsafe class ShopHandler : IDisposable
         var allowShops = translateShops && !ShopTextPolicy.IsItemOnlyAddon(addonName);
 
         var swappedAny = false;
+        var sawVisibleText = false;
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
@@ -318,6 +316,7 @@ public sealed unsafe class ShopHandler : IDisposable
             if (rawSpan.IsEmpty)
                 continue;
 
+            sawVisibleText = true;
             var isListRow = listNodes.Contains(address);
             var isHeader = headerNodes.Contains(address);
             var isTab = tabNodes.Contains(address);
@@ -393,7 +392,7 @@ public sealed unsafe class ShopHandler : IDisposable
                 swappedAny = true;
         }
 
-        swapper.MarkScanned(addonName, clearDirty: true);
+        swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: sawVisibleText);
         return swappedAny;
     }
 

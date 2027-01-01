@@ -587,6 +587,109 @@ public sealed unsafe class TooltipVerticalReflowTests : IDisposable
         Assert.Equal((ushort)280, collision->Height);
     }
 
+    [Fact]
+    public void ReapplyIfReset_WhenRecomputeRejectsStructurally_PreservesTargetSnapshot()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->NodeId = 1;
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        descGroup->NodeFlags = NodeFlags.Visible;
+        var footer = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        footer->NodeFlags = NodeFlags.Visible;
+        LinkSiblings(root, descGroup, footer);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+        // Clear ParentNode so Apply depends on _targetExplicitContainer surviving structural rejection.
+        descText->AtkResNode.ParentNode = null;
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 300, explicitDescContainer: descGroup));
+        Assert.Equal((ushort)224, root->Height);
+        Assert.Equal(144f, footer->Y);
+
+        // Trigger structural rejection inside ReapplyIfReset: overlapping footer + detached descGroup.
+        footer->Y = 95f;
+        descGroup->ParentNode = null;
+        root->ChildNode = footer;
+        footer->PrevSiblingNode = null;
+        footer->NextSiblingNode = null;
+
+        reflow.ReapplyIfReset(addon, _ => true);
+        Assert.True(reflow.HasActiveReflow);
+
+        // Reattach descGroup with descText->ParentNode still null and leave footer overlapping at 95f.
+        // Both _targetExplicitContainer and _targetScreenHeight (300) must have survived.
+        LinkSiblings(root, descGroup, footer);
+        reflow.ReapplyIfReset(addon, _ => true);
+
+        Assert.Equal(124f, footer->Y);
+        Assert.Equal((ushort)253, root->Height);
+        Assert.True(addon->Y < 100);
+
+        reflow.Restore(addon, _ => true);
+        Assert.Equal((ushort)200, root->Height);
+        Assert.Equal(95f, footer->Y);
+        Assert.Equal((short)100, addon->Y);
+    }
+
+    [Fact]
+    public void ReapplyIfReset_InvalidatesCachedRootChildrenWhenChildNodeChanges()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        addon->Y = 100;
+        addon->Scale = 1f;
+
+        var root = Alloc<AtkResNode>();
+        root->NodeId = 1;
+        root->Height = 200;
+        addon->RootNode = root;
+
+        var descGroup = AllocResNode(nodeId: 10, y: 60f, height: 50, parent: root);
+        descGroup->NodeFlags = NodeFlags.Visible;
+        var footerA = AllocResNode(nodeId: 20, y: 120f, height: 20, parent: root);
+        footerA->NodeFlags = NodeFlags.Visible;
+        LinkSiblings(root, descGroup, footerA);
+
+        var descText = Alloc<AtkTextNode>();
+        descText->Y = 4f;
+        descText->Height = 56;
+        LinkSiblings(descGroup, (AtkResNode*)descText);
+
+        var reflow = new TooltipVerticalReflow();
+        Assert.Equal(24, reflow.Apply(addon, descText, originalDescHeight: 32, fittedDescHeight: 56, screenHeight: 1080));
+        Assert.Equal(144f, footerA->Y);
+        Assert.Equal((ushort)224, root->Height);
+
+        // Warm _cachedRootChildren without any overlap.
+        reflow.ReapplyIfReset(addon, _ => true);
+        Assert.Equal((ushort)224, root->Height);
+
+        // Add overlapping footerB at head of RootNode->ChildNode chain so the cache must invalidate.
+        var footerB = AllocResNode(nodeId: 21, y: 95f, height: 20, parent: root);
+        footerB->NodeFlags = NodeFlags.Visible;
+        LinkSiblings(root, footerB, descGroup, footerA);
+
+        reflow.ReapplyIfReset(addon, _ => true);
+        Assert.Equal(124f, footerB->Y);
+        Assert.Equal((ushort)253, root->Height);
+        Assert.Equal(173f, footerA->Y);
+
+        reflow.Restore(addon, _ => true);
+        Assert.Equal((ushort)200, root->Height);
+        Assert.Equal(120f, footerA->Y);
+        Assert.Equal(95f, footerB->Y);
+    }
+
     private static void LinkPrevSiblingsOnly(AtkResNode* parent, params AtkResNode*[] childrenFromHead)
     {
         if (childrenFromHead.Length == 0)

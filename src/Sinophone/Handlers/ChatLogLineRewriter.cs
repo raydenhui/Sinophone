@@ -589,7 +589,8 @@ internal static class ChatLogLineRewriter
 
     private static void AppendChineseBody(List<byte> output, string chineseBody, bool encodeSeNewLines)
     {
-        if (encodeSeNewLines && chineseBody.IndexOfAny(['\r', '\n']) >= 0)
+        _ = encodeSeNewLines;
+        if (chineseBody.IndexOfAny(['\r', '\n']) >= 0)
         {
             var encoded = SeStringNodeText.EncodeSeStringWithNewLines(chineseBody);
             if (encoded.Length > 1)

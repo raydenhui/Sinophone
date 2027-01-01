@@ -162,12 +162,9 @@ public sealed unsafe class CodexHandler : IDisposable
                 includeNestedListRenderers: true);
         }
 
-        var changedByGame = _swapper.SyncForDraw(addonName, liveAddon);
-        if (changedByGame
-            || _swapper.IsDirty(addonName)
-            || _swapper.ShouldRetryEmptyScan(addonName, 250))
+        if (_swapper.NeedsRescan(addonName, liveAddon, retryEmptyMs: 250))
         {
-            _swapper.ClearAddon(addonName, liveAddon);
+            _swapper.ClearSwapsForRescan(addonName, liveAddon);
             TranslateAddon(addonName, liveAddon);
         }
     }
@@ -206,6 +203,7 @@ public sealed unsafe class CodexHandler : IDisposable
         swapper.PruneToCollectedNodes(addonName);
 
         var swappedAny = false;
+        var sawVisibleText = false;
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
@@ -216,6 +214,7 @@ public sealed unsafe class CodexHandler : IDisposable
             if (rawSpan.IsEmpty)
                 continue;
 
+            sawVisibleText = true;
             var nodeHasMultiLine = (node->TextFlags & TextFlags.MultiLine) != 0;
             var isAutoAdjustSingleLine = !nodeHasMultiLine
                                          && (node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0;
@@ -255,7 +254,7 @@ public sealed unsafe class CodexHandler : IDisposable
                 maxWrapExtraHeight: 0);
         }
 
-        swapper.MarkScanned(addonName, clearDirty: true);
+        swapper.MarkScanned(addonName, clearDirty: true, settledEmpty: sawVisibleText);
         return swappedAny;
     }
 

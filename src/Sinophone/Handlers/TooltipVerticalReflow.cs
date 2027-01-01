@@ -18,6 +18,7 @@ internal sealed unsafe class TooltipVerticalReflow
     private readonly List<ActionDetailChildAdjustment> _layoutAdjustments = [];
     private readonly List<AppliedNodeLayout> _appliedLayoutScratch = [];
     private readonly List<nint> _childScanScratch = [];
+    private readonly List<nint> _cachedRootChildren = [];
     private readonly HashSet<nint> _seenChildrenScratch = [];
 
     private LayoutState? _state;
@@ -27,6 +28,10 @@ internal sealed unsafe class TooltipVerticalReflow
     private nint _targetTopContainer;
     private float _targetDescOffsetInTopContainer;
     private int _targetScreenHeight;
+    private nint _cachedChildrenAddon;
+    private nint _cachedChildrenRoot;
+    private nint _cachedChildrenFirstChild;
+    private ushort _cachedChildrenNodeListCount;
 
     public bool HasActiveReflow => _state is not null;
     public int LastChildCount => _layoutChildAddresses.Count;
@@ -84,6 +89,7 @@ internal sealed unsafe class TooltipVerticalReflow
         var descNodeYInTopContainer = descOffsetInTopContainer + descNode->Y;
 
         CollectDirectChildren(rootNode, _layoutChildAddresses, _seenChildrenScratch, addon);
+        CacheRootChildren(addon, rootNode, _layoutChildAddresses);
 
         var hasAnyVisibleFlag = false;
         for (var i = 0; i < _layoutChildAddresses.Count; i++)
@@ -289,11 +295,18 @@ internal sealed unsafe class TooltipVerticalReflow
             if (HasOverlappingFooter(liveAddon, stateDescNode, stateExplicitContainer))
             {
                 var priorState = state;
+                var priorTarget = CaptureTarget();
                 var delta = Apply(liveAddon, stateDescNode, stateDescNode->Height, stateDescNode->Height, _targetScreenHeight, stateExplicitContainer);
                 if (delta == 0)
+                {
                     _state = priorState;
+                    if (_targetAddon == 0)
+                        RestoreTarget(priorTarget);
+                }
                 else if (_state is { } recomputed)
+                {
                     _state = MergeLayoutStates(priorState, recomputed);
+                }
             }
             return;
         }
@@ -332,6 +345,57 @@ internal sealed unsafe class TooltipVerticalReflow
         _targetTopContainer = 0;
         _targetDescOffsetInTopContainer = 0f;
         _targetScreenHeight = 0;
+        _cachedRootChildren.Clear();
+        _cachedChildrenAddon = 0;
+        _cachedChildrenRoot = 0;
+        _cachedChildrenFirstChild = 0;
+        _cachedChildrenNodeListCount = 0;
+    }
+
+    private TargetSnapshot CaptureTarget()
+        => new(
+            _targetAddon,
+            _targetDescNode,
+            _targetExplicitContainer,
+            _targetTopContainer,
+            _targetDescOffsetInTopContainer,
+            _targetScreenHeight);
+
+    private void RestoreTarget(TargetSnapshot snapshot)
+    {
+        _targetAddon = snapshot.Addon;
+        _targetDescNode = snapshot.DescNode;
+        _targetExplicitContainer = snapshot.ExplicitContainer;
+        _targetTopContainer = snapshot.TopContainer;
+        _targetDescOffsetInTopContainer = snapshot.DescOffsetInTopContainer;
+        _targetScreenHeight = snapshot.ScreenHeight;
+    }
+
+    private void CacheRootChildren(AtkUnitBase* addon, AtkResNode* rootNode, List<nint> children)
+    {
+        _cachedRootChildren.Clear();
+        _cachedRootChildren.AddRange(children);
+        _cachedChildrenAddon = (nint)addon;
+        _cachedChildrenRoot = (nint)rootNode;
+        _cachedChildrenFirstChild = (nint)rootNode->ChildNode;
+        _cachedChildrenNodeListCount = addon->UldManager.NodeListCount;
+    }
+
+    private List<nint> GetCachedRootChildren(AtkUnitBase* addon, AtkResNode* rootNode)
+    {
+        if ((nint)addon != _cachedChildrenAddon
+            || (nint)rootNode != _cachedChildrenRoot
+            || (nint)rootNode->ChildNode != _cachedChildrenFirstChild
+            || addon->UldManager.NodeListCount != _cachedChildrenNodeListCount)
+        {
+            CollectDirectChildren(rootNode, _cachedRootChildren, _seenChildrenScratch, addon);
+            _cachedChildrenAddon = (nint)addon;
+            _cachedChildrenRoot = (nint)rootNode;
+            _cachedChildrenFirstChild = (nint)rootNode->ChildNode;
+            _cachedChildrenNodeListCount = addon->UldManager.NodeListCount;
+        }
+
+        return _cachedRootChildren;
     }
 
     private bool HasOverlappingFooter(
@@ -366,12 +430,12 @@ internal sealed unsafe class TooltipVerticalReflow
                 return false;
         }
 
-        CollectDirectChildren(rootNode, _childScanScratch, _seenChildrenScratch, addon);
+        var rootChildren = GetCachedRootChildren(addon, rootNode);
 
         var hasAnyVisibleFlag = false;
-        for (var i = 0; i < _childScanScratch.Count; i++)
+        for (var i = 0; i < rootChildren.Count; i++)
         {
-            var child = (AtkResNode*)_childScanScratch[i];
+            var child = (AtkResNode*)rootChildren[i];
             if ((child->NodeFlags & NodeFlags.Visible) != 0)
             {
                 hasAnyVisibleFlag = true;
@@ -384,9 +448,9 @@ internal sealed unsafe class TooltipVerticalReflow
         var requiredFooterY = descBottomInRoot + ActionDetailLayoutPolicy.MinFooterGap;
         var rootHeight = rootNode->Height;
 
-        for (var i = 0; i < _childScanScratch.Count; i++)
+        for (var i = 0; i < rootChildren.Count; i++)
         {
-            var child = (AtkResNode*)_childScanScratch[i];
+            var child = (AtkResNode*)rootChildren[i];
             if (child == topContainer)
                 continue;
 
@@ -410,6 +474,7 @@ internal sealed unsafe class TooltipVerticalReflow
         out float offsetY,
         AtkUnitBase* addon = null)
     {
+        _ = addon;
         offsetY = 0f;
         var current = container;
         for (var depth = 0; depth < 8 && current is not null; depth++)
@@ -420,28 +485,22 @@ internal sealed unsafe class TooltipVerticalReflow
 
             if (parent is null)
             {
-                // Fallback when ParentNode links are omitted: check root's child chains and UldManager.NodeList.
+                // Fallback when ParentNode links are omitted: check root's child chains.
                 var firstChild = rootNode->ChildNode;
-                for (var child = firstChild; child is not null; child = child->PrevSiblingNode)
+                var steps = 0;
+                for (var child = firstChild; child is not null && steps < 4096; child = child->PrevSiblingNode, steps++)
                 {
                     if (child == current)
                         return current;
                 }
 
-                for (var child = firstChild is not null ? firstChild->NextSiblingNode : null; child is not null; child = child->NextSiblingNode)
+                steps = 0;
+                for (var child = firstChild is not null ? firstChild->NextSiblingNode : null;
+                     child is not null && steps < 4096;
+                     child = child->NextSiblingNode, steps++)
                 {
                     if (child == current)
                         return current;
-                }
-
-                if (addon is not null && addon->UldManager.NodeList is not null)
-                {
-                    for (var i = 0; i < addon->UldManager.NodeListCount; i++)
-                    {
-                        var candidate = addon->UldManager.NodeList[i];
-                        if (candidate == current && candidate->ParentNode == rootNode)
-                            return current;
-                    }
                 }
 
                 return null;
@@ -481,13 +540,15 @@ internal sealed unsafe class TooltipVerticalReflow
         {
             AddUnique(output, seen, (nint)firstChild);
 
-            for (var child = firstChild->PrevSiblingNode; child is not null; child = child->PrevSiblingNode)
+            var steps = 0;
+            for (var child = firstChild->PrevSiblingNode; child is not null && steps < 4096; child = child->PrevSiblingNode, steps++)
             {
                 if (!AddUnique(output, seen, (nint)child))
                     break;
             }
 
-            for (var child = firstChild->NextSiblingNode; child is not null; child = child->NextSiblingNode)
+            steps = 0;
+            for (var child = firstChild->NextSiblingNode; child is not null && steps < 4096; child = child->NextSiblingNode, steps++)
             {
                 if (!AddUnique(output, seen, (nint)child))
                     break;
@@ -635,6 +696,14 @@ internal sealed unsafe class TooltipVerticalReflow
             recomputed.AdjustedAddonY,
             merged.ToArray());
     }
+
+    private readonly record struct TargetSnapshot(
+        nint Addon,
+        nint DescNode,
+        nint ExplicitContainer,
+        nint TopContainer,
+        float DescOffsetInTopContainer,
+        int ScreenHeight);
 
     private readonly record struct AppliedNodeLayout(
         nint Address,
