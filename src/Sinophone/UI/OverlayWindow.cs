@@ -17,6 +17,8 @@ public sealed class OverlayWindow : Window
     private bool _applyPosition;
     private bool _positionInitialized;
     private float _lastHeight;
+    private Vector2 _lastWindowPos;
+    private bool _hasLastWindowPos;
     private DateTime? _previewExpiresAtUtc;
     private float _cachedHeight;
     private float _cachedHeightWidth = -1f;
@@ -50,6 +52,31 @@ public sealed class OverlayWindow : Window
     /// </summary>
     internal static bool ShouldBeClickthrough(bool clickthrough, bool isSubtitle, bool lockOverlay)
         => clickthrough && (isSubtitle || lockOverlay);
+
+    internal static Vector2 ClampPositionToViewport(
+        Vector2 position,
+        Vector2 windowSize,
+        Vector2 viewportPos,
+        Vector2 viewportSize)
+    {
+        var maxX = MathF.Max(viewportPos.X, viewportPos.X + viewportSize.X - windowSize.X);
+        var maxY = MathF.Max(viewportPos.Y, viewportPos.Y + viewportSize.Y - windowSize.Y);
+        return new Vector2(
+            Math.Clamp(position.X, viewportPos.X, maxX),
+            Math.Clamp(position.Y, viewportPos.Y, maxY));
+    }
+
+    internal static float ComputeBottomAnchoredY(
+        float currentY,
+        float previousHeight,
+        float nextHeight,
+        float viewportTopY,
+        float viewportHeight)
+    {
+        var nextY = currentY - (nextHeight - previousHeight);
+        var maxY = MathF.Max(viewportTopY, viewportTopY + viewportHeight - nextHeight);
+        return Math.Clamp(nextY, viewportTopY, maxY);
+    }
 
     public bool IsShowing => _hasContent;
 
@@ -101,6 +128,7 @@ public sealed class OverlayWindow : Window
         if (_isSubtitle != isSubtitle)
         {
             _lastHeight = 0f;
+            _hasLastWindowPos = false;
             _isSubtitle = isSubtitle;
         }
 
@@ -114,6 +142,8 @@ public sealed class OverlayWindow : Window
     {
         _hasContent = false;
         _applyPosition = false;
+        _lastHeight = 0f;
+        _hasLastWindowPos = false;
         _previewExpiresAtUtc = null;
         _blocks.Clear();
         _heightDirty = true;
@@ -167,28 +197,47 @@ public sealed class OverlayWindow : Window
         var width = MathF.Max(240f * scale, configuredWidth * scale);
         var height = MeasureHeight(width);
 
-        Size = new Vector2(width, height);
-        SizeCondition = ImGuiCond.Always;
+        // Leave Window.Size null so WindowSystem does not multiply already-scaled pixels by GlobalScale again.
+        Size = null;
+        ImGui.SetNextWindowSize(new Vector2(width, height), ImGuiCond.Always);
+
+        var viewport = ImGuiHelpers.MainViewport;
+        var windowSize = new Vector2(width, height);
 
         if (_isSubtitle || _configuration.LockOverlay || _applyPosition)
         {
-            var viewport = ImGuiHelpers.MainViewport;
             var offsetX = _isSubtitle ? _configuration.SubtitleOverlayOffsetX : _configuration.OverlayOffsetX;
             var offsetBottom = _isSubtitle ? _configuration.SubtitleOffsetFromBottom : _configuration.OffsetFromBottom;
             var x = viewport.Pos.X + (viewport.Size.X - width) * 0.5f + offsetX * scale;
             var y = viewport.Pos.Y + viewport.Size.Y - offsetBottom * scale - height;
 
-            Position = new Vector2(x, y);
+            Position = ClampPositionToViewport(new Vector2(x, y), windowSize, viewport.Pos, viewport.Size);
             PositionCondition = ImGuiCond.Always;
             _applyPosition = false;
             if (!_isSubtitle)
                 _positionInitialized = true;
+
+            _lastHeight = height;
+            _hasLastWindowPos = false;
+        }
+        else if (_configuration.AnchorOverlayBottom
+                 && _hasLastWindowPos
+                 && _lastHeight > 0f
+                 && MathF.Abs(height - _lastHeight) > 0.5f)
+        {
+            var nextY = ComputeBottomAnchoredY(_lastWindowPos.Y, _lastHeight, height, viewport.Pos.Y, viewport.Size.Y);
+            var nextPos = new Vector2(_lastWindowPos.X, nextY);
+            Position = nextPos;
+            PositionCondition = ImGuiCond.Always;
+            _lastWindowPos = nextPos;
+            _lastHeight = height;
         }
         else
         {
             // Dalamud keeps applying a non-null Position every frame. Clear it so the
             // window keeps the spot the user dragged it to.
             Position = null;
+            _lastHeight = height;
         }
     }
 
@@ -206,29 +255,11 @@ public sealed class OverlayWindow : Window
             ImGui.PopStyleColor();
         }
 
-        KeepBottomFixed();
-    }
-
-    /// <summary>
-    /// While the overlay is unlocked, ImGui keeps the top-left corner fixed and the box
-    /// grows downward, which can cover the Talk window. Shift the window up by the height
-    /// change instead, so the bottom line stays where the user put it.
-    /// </summary>
-    private void KeepBottomFixed()
-    {
-        var height = ImGui.GetWindowSize().Y;
-
-        if (!_isSubtitle && !_configuration.LockOverlay && _configuration.AnchorOverlayBottom && _lastHeight > 0f)
-        {
-            var delta = height - _lastHeight;
-            if (MathF.Abs(delta) > 0.5f)
-            {
-                var position = ImGui.GetWindowPos();
-                ImGui.SetWindowPos(new Vector2(position.X, position.Y - delta));
-            }
-        }
-
-        _lastHeight = height;
+        // Record final rendered position and height so PreDraw applies any bottom-anchor
+        // delta before ImGui.Begin() on the next height change without a 1-frame jump.
+        _lastWindowPos = ImGui.GetWindowPos();
+        _hasLastWindowPos = true;
+        _lastHeight = ImGui.GetWindowSize().Y;
     }
 
     private Vector4 ColorFor(TextKind kind)
