@@ -1382,4 +1382,150 @@ public sealed unsafe class ChatLogCompatibleNativeTests : IDisposable
         Assert.True(SeStringNodeText.HasSeStringMacros(payload));
         Assert.Equal("[12:00] 已進入安全區域。\n請好好休息。", SeStringNodeText.DecodeSeStringPlainText(payload));
     }
+
+    [Fact]
+    public void ChatLogTranslationCache_TryConsumePendingLogMessage_ReleasesLockDuringResolverEvaluation()
+    {
+        var cache = new ChatLogTranslationCache(capacity: 8, pendingCapacity: 24, pendingMaxAgeMs: 5000);
+        for (uint id = 1; id <= 20; id++)
+            cache.EnqueuePendingLogMessageId(id, nowTickMs: 1000);
+
+        var otherThreadCompleted = false;
+        var matched = cache.TryConsumePendingLogMessage(
+            "Target line.",
+            nowTickMs: 1010,
+            (id, _) =>
+            {
+                if (id == 18u)
+                {
+                    var task = Task.Run(() =>
+                    {
+                        cache.Record("Side line", "旁路訊息");
+                        Assert.True(cache.TryGetChinese("Side line", out var sideCn));
+                        Assert.Equal("旁路訊息", sideCn);
+                        cache.EnqueuePendingLogMessageId(999u, nowTickMs: 1020);
+                        otherThreadCompleted = true;
+                    });
+
+                    Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "Resolver ran while holding _gate lock.");
+                    return "目標訊息。";
+                }
+
+                return null;
+            },
+            out var chinese);
+
+        Assert.True(matched);
+        Assert.True(otherThreadCompleted);
+        Assert.Equal("目標訊息。", chinese);
+
+        // Verify matched ID 18 was removed while unmatched IDs and newly enqueued ID 999 remain in order.
+        var remaining = new List<uint>();
+        Assert.False(cache.TryConsumePendingLogMessage(
+            "Inspect remaining.",
+            nowTickMs: 1030,
+            (id, _) =>
+            {
+                remaining.Add(id);
+                return null;
+            },
+            out _));
+        Assert.Equal(20, remaining.Count);
+        Assert.DoesNotContain(18u, remaining);
+        Assert.Equal(999u, remaining[^1]);
+    }
+
+    [Fact]
+    public void ChatLogLineRewriter_TimestampDisabled50LineBuffer_AvoidsCrossEntryJoinsAndPreservesWrappedColorEntries()
+    {
+        // 1. 50 distinct timestamp-disabled ColorType entries separated by '\r'.
+        var formatted = new SeStringBuilder();
+        for (var i = 0; i < 50; i++)
+        {
+            formatted
+                .BeginMacro(MacroCode.ColorType).AppendUIntExpression(57).EndMacro()
+                .Append($"Distinct formatted system line {i}.")
+                .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro();
+            if (i < 49)
+                formatted.Append("\r");
+        }
+
+        // Append a timestamp-disabled wrapped multi-line ColorType entry with soft-hyphen (-\r).
+        formatted
+            .Append("\r")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(61).EndMacro()
+            .Append("Cid: Garlean mecha-\rnization advances swiftly.")
+            .BeginMacro(MacroCode.ColorType).AppendUIntExpression(0).EndMacro();
+
+        var formattedCalls = 0;
+        bool TranslateFormatted(string en, out string cn)
+        {
+            formattedCalls++;
+            if (en == "Distinct formatted system line 10.")
+            {
+                cn = "獨立格式化系統行10。";
+                return true;
+            }
+
+            if (en == "Cid: Garlean mechanization advances swiftly.")
+            {
+                cn = "席德：加雷馬的機械化進展迅速。";
+                return true;
+            }
+
+            cn = string.Empty;
+            return false;
+        }
+
+        var formattedBytes = formatted.ToArray();
+        Assert.True(ChatLogLineRewriter.TryRewrite(formattedBytes, TranslateFormatted, out var formattedOut));
+        var formattedPlain = SeStringNodeText.DecodeSeStringPlainText(formattedOut.AsSpan(0, formattedOut.Length - 1));
+        Assert.Contains("獨立格式化系統行10。", formattedPlain);
+        Assert.Contains("席德：加雷馬的機械化進展迅速。", formattedPlain);
+        // 50 single-line calls + at most 3 calls for the wrapped 2-line entry (line1, joined space, joined soft-hyphen).
+        Assert.InRange(formattedCalls, 52, 54);
+
+        // 2. 50 distinct timestamp-disabled entries separated by '\n' / MacroCode.NewLine.
+        var hardBreak = new SeStringBuilder();
+        for (var i = 0; i < 50; i++)
+        {
+            hardBreak.Append($"Distinct hard-break line {i}.");
+            if (i == 24)
+                hardBreak.AppendNewLine();
+            else if (i < 49)
+                hardBreak.Append("\n");
+        }
+
+        var hardBreakCalls = 0;
+        bool TranslateHardBreak(string en, out string cn)
+        {
+            hardBreakCalls++;
+            if (en == "Distinct hard-break line 7.")
+            {
+                cn = "獨立硬換行訊息7。";
+                return true;
+            }
+
+            cn = string.Empty;
+            return false;
+        }
+
+        var hardBreakBytes = hardBreak.ToArray();
+        Assert.True(ChatLogLineRewriter.TryRewrite(hardBreakBytes, TranslateHardBreak, out var hardBreakOut));
+        var hardBreakPlain = SeStringNodeText.DecodeSeStringPlainText(hardBreakOut.AsSpan(0, hardBreakOut.Length - 1));
+        Assert.Contains("獨立硬換行訊息7。", hardBreakPlain);
+        Assert.Equal(50, hardBreakCalls);
+    }
+
+    [Fact]
+    public void ChatLogTextPolicy_NormalizeLineKey_FastPathReturnsOriginalInstanceWhenClean()
+    {
+        var clean = "You have entered a sanctuary.";
+        var normalizedClean = ChatLogTextPolicy.NormalizeLineKey(clean);
+        Assert.True(ReferenceEquals(clean, normalizedClean));
+
+        Assert.Equal("Line one.\nLine two.", ChatLogTextPolicy.NormalizeLineKey("  Line one.\r\nLine two.  "));
+        Assert.Equal("Cross world\nline", ChatLogTextPolicy.NormalizeLineKey("Cross\u00A0world\rline"));
+        Assert.Equal(string.Empty, ChatLogTextPolicy.NormalizeLineKey("   "));
+    }
 }

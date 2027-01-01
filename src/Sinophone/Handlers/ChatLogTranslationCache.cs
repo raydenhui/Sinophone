@@ -131,29 +131,60 @@ internal sealed class ChatLogTranslationCache
         if (string.IsNullOrWhiteSpace(renderedEnglish))
             return false;
 
+        Span<uint> stackIds = stackalloc uint[DefaultPendingLogIdCapacity];
+        uint[]? heapIds = null;
+        int count;
+
         lock (_gate)
         {
             PruneExpiredPendingLocked(nowTickMs);
-            var count = _pendingLogIds.Count;
+            count = _pendingLogIds.Count;
             if (count == 0)
                 return false;
 
-            var matched = false;
-            for (var i = 0; i < count; i++)
+            if (count > stackIds.Length)
+                heapIds = new uint[count];
+
+            var dest = heapIds is not null ? heapIds.AsSpan() : stackIds;
+            var index = 0;
+            foreach (var entry in _pendingLogIds)
+                dest[index++] = entry.LogMessageId;
+        }
+
+        ReadOnlySpan<uint> snapshot = heapIds is not null ? heapIds.AsSpan(0, count) : stackIds[..count];
+        uint matchedId = 0;
+        for (var i = 0; i < snapshot.Length; i++)
+        {
+            var id = snapshot[i];
+            if (resolver(id, renderedEnglish) is { Length: > 0 } resolved)
+            {
+                chinese = resolved;
+                matchedId = id;
+                break;
+            }
+        }
+
+        if (matchedId == 0)
+            return false;
+
+        lock (_gate)
+        {
+            var remaining = _pendingLogIds.Count;
+            var removed = false;
+            for (var i = 0; i < remaining; i++)
             {
                 var entry = _pendingLogIds.Dequeue();
-                if (!matched && resolver(entry.LogMessageId, renderedEnglish) is { Length: > 0 } resolved)
+                if (!removed && entry.LogMessageId == matchedId)
                 {
-                    chinese = resolved;
-                    matched = true;
+                    removed = true;
                     continue;
                 }
 
                 _pendingLogIds.Enqueue(entry);
             }
-
-            return matched;
         }
+
+        return true;
     }
 
     public void Clear()
