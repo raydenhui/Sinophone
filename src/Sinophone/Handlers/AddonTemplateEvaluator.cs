@@ -38,7 +38,8 @@ internal static class AddonTemplateEvaluator
         IReadOnlyList<string>? values,
         IReadOnlyList<int>? indices,
         FailureTrace? trace = null,
-        ClientLanguage clientLanguage = ClientLanguage.English)
+        ClientLanguage clientLanguage = ClientLanguage.English,
+        IReadOnlyList<int>? integerParameters = null)
     {
         if (evaluator is null || string.IsNullOrEmpty(macroTemplate))
             return null;
@@ -64,7 +65,8 @@ internal static class AddonTemplateEvaluator
             return null;
         }
 
-        if (!TryBuildValidatedLocals(values, indices, requiredNumbers, requiredStrings, switchChecks, clientLanguage, out var locals))
+        if (!TryBuildValidatedLocals(
+                values, indices, requiredNumbers, requiredStrings, switchChecks, clientLanguage, integerParameters, out var locals))
         {
             trace?.Step("addonTemplate.locals", "invalid");
             return null;
@@ -209,6 +211,7 @@ internal static class AddonTemplateEvaluator
         HashSet<int> requiredStrings,
         List<(int ParamIndex, int CaseCount)> switchChecks,
         ClientLanguage clientLanguage,
+        IReadOnlyList<int>? integerParameters,
         out SeStringParameter[] locals)
     {
         locals = [];
@@ -229,67 +232,96 @@ internal static class AddonTemplateEvaluator
         if (highest == 0)
             return true;
 
-        if (highest > MaxLocalParameterIndex || values is null || indices is null)
+        if (highest > MaxLocalParameterIndex)
             return false;
 
-        var count = Math.Min(indices.Count, values.Count);
+        var hasCaptures = values is not null && indices is not null;
+        var hasIntegerParams = integerParameters is not null && integerParameters.Count > 0;
+        if (!hasCaptures && (requiredStrings.Count > 0 || !hasIntegerParams))
+            return false;
+
+        var count = hasCaptures ? Math.Min(indices!.Count, values!.Count) : 0;
         var maxCapturedIndex = 0;
-        for (var i = 0; i < count; i++)
+        if (hasCaptures)
         {
-            var idx = indices[i];
-            if (idx > maxCapturedIndex && idx <= MaxLocalParameterIndex)
-                maxCapturedIndex = idx;
+            for (var i = 0; i < count; i++)
+            {
+                var idx = indices![i];
+                if (idx > maxCapturedIndex && idx <= MaxLocalParameterIndex)
+                    maxCapturedIndex = idx;
+            }
         }
 
-        if (highest > maxCapturedIndex)
+        var maxAvailableIndex = Math.Max(maxCapturedIndex, integerParameters?.Count ?? 0);
+        if (highest > maxAvailableIndex)
             return false;
 
         locals = new SeStringParameter[highest];
         var populated = new bool[highest];
 
-        for (var i = 0; i < count; i++)
+        if (hasCaptures)
         {
-            var index = indices[i];
-            if (index <= 0 || index > locals.Length)
-                continue;
-
-            var isRequiredString = requiredStrings.Contains(index);
-            var isRequiredNumber = requiredNumbers.Contains(index);
-            if (!isRequiredString && !isRequiredNumber)
-                continue;
-
-            var value = values[i].Trim();
-            if (value.Length == 0)
-                return false;
-
-            if (isRequiredString)
+            for (var i = 0; i < count; i++)
             {
+                var index = indices![i];
+                if (index <= 0 || index > locals.Length)
+                    continue;
+
+                var isRequiredString = requiredStrings.Contains(index);
+                var isRequiredNumber = requiredNumbers.Contains(index);
+                if (!isRequiredString && !isRequiredNumber)
+                    continue;
+
+                var value = values![i].Trim();
+                if (value.Length == 0)
+                    return false;
+
+                if (isRequiredString)
+                {
+                    if (populated[index - 1])
+                    {
+                        if (!string.Equals(locals[index - 1].StringValue.ExtractText(), value, StringComparison.Ordinal))
+                            return false;
+
+                        continue;
+                    }
+
+                    locals[index - 1] = new SeStringParameter(value);
+                    populated[index - 1] = true;
+                    continue;
+                }
+
+                if (!TryParseUnsignedInteger(value, clientLanguage, out var number))
+                    return false;
+
                 if (populated[index - 1])
                 {
-                    if (!string.Equals(locals[index - 1].StringValue.ExtractText(), value, StringComparison.Ordinal))
+                    if (locals[index - 1].UIntValue != number)
                         return false;
 
                     continue;
                 }
 
-                locals[index - 1] = new SeStringParameter(value);
+                locals[index - 1] = new SeStringParameter(number);
                 populated[index - 1] = true;
-                continue;
             }
+        }
 
-            if (!TryParseUnsignedInteger(value, clientLanguage, out var number))
-                return false;
-
-            if (populated[index - 1])
+        // Fill only numeric slots that text captures left empty; captures always win.
+        if (integerParameters is not null)
+        {
+            foreach (var index in requiredNumbers)
             {
-                if (locals[index - 1].UIntValue != number)
-                    return false;
-
-                continue;
+                if (index > 0
+                    && index <= locals.Length
+                    && !populated[index - 1]
+                    && index <= integerParameters.Count
+                    && integerParameters[index - 1] >= 0)
+                {
+                    locals[index - 1] = new SeStringParameter((uint)integerParameters[index - 1]);
+                    populated[index - 1] = true;
+                }
             }
-
-            locals[index - 1] = new SeStringParameter(number);
-            populated[index - 1] = true;
         }
 
         foreach (var index in requiredNumbers)

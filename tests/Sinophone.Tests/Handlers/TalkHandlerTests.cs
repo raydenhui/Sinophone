@@ -424,6 +424,90 @@ public class TalkHandlerTests
         return bytes.ToArray();
     }
 
+    [Fact]
+    public void ApplySubtitleInstanceContentIdentity_TriesSubtitleClipThenDirectorAndFailsOpen()
+    {
+        var artifact = new TranslationArtifact
+        {
+            Language = "TC",
+            GameVersion = "7.4",
+            Sheets = new()
+            {
+                ["InstanceContentTextData"] = new()
+                {
+                    ["10"] = new() { ["Text"] = ["開始作戰！"] },
+                    ["11"] = new() { ["Text"] = ["撤離！"] },
+                },
+            },
+        };
+        var store = TranslationStore.Build(
+            new ParsedArtifacts(ChineseVariant.Traditional, artifact, null),
+            [
+                new FakeSheetDescriptor("InstanceContentTextData", "Text", false, new Dictionary<uint, string[]>
+                {
+                    [10] = ["Begin operation!"],
+                    [11] = ["Withdraw!"],
+                }),
+            ],
+            ChineseVariant.Traditional,
+            new FakePluginLog());
+        Assert.NotNull(store);
+
+        // Subtitle clip hit wins without calling director.
+        var directorCalled = false;
+        var clipHit = TalkHandler.ApplySubtitleInstanceContentIdentity(
+            store!,
+            "Begin operation!",
+            default,
+            new InstanceContentTextClipSnapshot(10, 0, IsSubtitle: true),
+            _ => { directorCalled = true; return new DialogueRowId("InstanceContentTextData", 11, "Text"); });
+        Assert.Equal(new DialogueRowId("InstanceContentTextData", 10, "Text"), clipHit.Row);
+        Assert.False(directorCalled);
+
+        // Battle-talk clip is ignored so director runs.
+        var fromDirector = TalkHandler.ApplySubtitleInstanceContentIdentity(
+            store!,
+            "Begin operation!",
+            default,
+            new InstanceContentTextClipSnapshot(10, 0, IsSubtitle: false),
+            _ => new DialogueRowId("InstanceContentTextData", 10, "Text"));
+        Assert.Equal(new DialogueRowId("InstanceContentTextData", 10, "Text"), fromDirector.Row);
+
+        // Mismatched clip fails open to director; mismatched director fails open cleanly.
+        var afterMismatch = TalkHandler.ApplySubtitleInstanceContentIdentity(
+            store!,
+            "Begin operation!",
+            default,
+            new InstanceContentTextClipSnapshot(11, 0, IsSubtitle: true),
+            _ => new DialogueRowId("InstanceContentTextData", 10, "Text"));
+        Assert.Equal(new DialogueRowId("InstanceContentTextData", 10, "Text"), afterMismatch.Row);
+
+        var bothMismatch = TalkHandler.ApplySubtitleInstanceContentIdentity(
+            store!,
+            "Begin operation!",
+            default,
+            new InstanceContentTextClipSnapshot(11, 0, IsSubtitle: true),
+            _ => new DialogueRowId("InstanceContentTextData", 11, "Text"));
+        Assert.Null(bothMismatch.Row);
+
+        // Existing ScriptRow or Row is preserved.
+        var withScriptRow = new DialogueContext(ScriptRow: new DialogueRowId("VoiceMan", 99, "Text"));
+        Assert.Equal(withScriptRow, TalkHandler.ApplySubtitleInstanceContentIdentity(
+            store!,
+            "Begin operation!",
+            withScriptRow,
+            new InstanceContentTextClipSnapshot(10, 0, IsSubtitle: true),
+            _ => new DialogueRowId("InstanceContentTextData", 10, "Text")));
+
+        var withRow = new DialogueContext(new DialogueRowId("DefaultTalk", 5, "Text"));
+        Assert.Equal(withRow, TalkHandler.ApplySubtitleInstanceContentIdentity(
+            store!,
+            "Begin operation!",
+            withRow,
+            new InstanceContentTextClipSnapshot(10, 0, IsSubtitle: true),
+            _ => new DialogueRowId("InstanceContentTextData", 10, "Text")));
+    }
+
     private static void AppendFormattingMacro(List<byte> target, byte code)
     {
         target.Add(0x02); // payload start

@@ -220,13 +220,14 @@ Addon names: `SelectYesno`, `DifficultySelectYesNo`, `SelectString`, `SelectIcon
   `SpecialShop`, `GilShop`, `CollectablesShop`, `FccShop`, `DisposalShop`, `ChocoboTaxiStand`,
   `Quest`) and extracts `LuaKey` for all seven verified `LuaEventHandler` subclasses (`Quest`,
   `CustomTalk`, `GuildLeveAssignment`, `Aetheryte`, `Warp`, `CraftLeveClient`, `ExitRange`).
-- **Prompt row id (research).** `AtkTextNode` in current FFXIVClientStructs has `TextId` at `0xC0`
-  and `SheetType` at `0x166`; `AtkUldManager.SetupText` fills a node from the pair. If the prompt
-  node is filled from the `Addon` sheet, `TextId` is the Addon row id. The installed
-  `FFXIVClientStructs` 7.57.0.9414 does not expose `TextId`, so probe the offsets before use.
-  `AtkUnitBase.AtkValues` / `AtkValuesSpan` and `SelectYesno.StandardAtkValues` are available; slot
-  0 is the prompt text and the other slots vary per addon. Log every slot for a known prompt before
-  mapping an index. See `coverage-investigation.md` §5.3.
+- **Prompt row id (Used, fail-open).** `FFXIVClientStructs 7.58.1` exposes typed `AtkTextNode.TextId`
+  and `AtkTextNode.SheetType`. When `context.Row` is empty and `TextId > 0 && SheetType == 0`
+  (`Addon`), `SelectionDialogHandler` builds `DialogueRowId("Addon", TextId, "Text")` and uses it
+  only when `TranslationStore.VerifyRowText` returns `RowTextMatch.Matched` (including parameterized
+  `AddonParameterTemplate` matching). `AtkUnitBase.AtkValues` / `AtkValuesSpan` and
+  `SelectYesno.StandardAtkValues` are available; slot 0 is the prompt text and the other slots vary
+  per addon, so raw `SelectYesno` integer flags are not guessed as macro parameters.
+  See `coverage-investigation.md` §5.3.
 - The game lays the dialog out for the English line count. If the Chinese needs more lines,
   `FitPromptLines` joins them into one line and writes it only when it fits the node the game sized.
   Otherwise the extra line reaches over what sits below the prompt. `SelectionLayoutPolicy` keeps
@@ -339,7 +340,7 @@ none of them is covered by a test today.
 | `AddonJournalDetail.GetTextNodeById` and the other `AtkUnitBase` helpers | Node access once the journal is probed | Node ids are unknown; do not guess one |
 | `NpcYellBalloon` members other than `OpenBalloon` | Bubble lifetime and close behavior | The hook covers the line; reading more state needs a live check |
 | `AgentItemDetail.ItemId`, `IGameGui.HoveredItem` | The tooltip's item row id directly | The item handler still goes id -> English name -> text; a row-id lookup would skip that |
-| `InstanceContentTextClip.TypedData.RowId`, `ResolvedRowId`, `ResolvedBNpcNameRowId`, `DisplayMode`, `AddonId` | The `InstanceContentTextData` row and speaker row for battle talk and instanced subtitles | The clip drives both `ShowBattleTalkImage` and `TalkSubtitle`; confirm it is readable when the box opens |
+| `InstanceContentTextClip.TypedData.RowId`, `ResolvedRowId`, `ResolvedBNpcNameRowId`, `DisplayMode` | The `InstanceContentTextData` row and speaker row for battle talk and instanced subtitles | Used (fail-open) via `InstanceContentTextClipTracker` hooking `StaticVirtualTablePointer->Publish` |
 | `Character.NameId` | The `BNpcName` row behind a nameplate | `BattleNpc.BaseId` is the model id, not the name id |
 
 ## 5. Event framework and Lua text
@@ -456,8 +457,10 @@ lookup keys, not a promise that a key is reachable at runtime.
   `PacketDispatcher.HandleEventYieldPacket` (`EventYieldReader` hooks the latter via `HookGuard`
   and fails open to value matching; live verification of quest, `CustomTalk`, and Chocobo `HELP5`
   shapes remains a pre-1.0 smoke check).
-- Instanced-content subtitles expose a real row id: `InstanceContentTextClip.ResolvedRowId` with
-  `AddonId` for `TalkSubtitle`, plus `ResolvedBNpcNameRowId`.
+- Instanced-content subtitles and battle talk expose a real row id: `InstanceContentTextClip.ResolvedRowId`
+  (or `TypedData->RowId`) and `ResolvedBNpcNameRowId` (Used, fail-open via
+  `InstanceContentTextClipTracker` hooking `StaticVirtualTablePointer->Publish`), backed by
+  `EventFramework.GetContentDirector()->InstanceContentTexts` (Used, fail-open unique normalized match).
 - Name rows by object kind: EventNpc `BaseId` is the `ENpcResident` / `ENpcBase` row, EventObj
   `BaseId` is the `EObj` row, but BattleNpc `BaseId` is the **model** id; its name id is
   `Character.NameId` (`BNpcName`).

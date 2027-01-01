@@ -62,6 +62,7 @@ src/Sinophone/
     TalkHandler.cs        Watches the Talk and TalkSubtitle addons. Reads text. Feeds the overlay.
     TalkEventReader.cs    Reads the active event row and Lua text keys for Talk.
     EventYieldReader.cs   Hooks HandleEventYieldPacket to prioritize LuaTexts[yieldId] for Talk.
+    InstanceContentTextClipTracker.cs Hooks InstanceContentTextClip.Publish to expose InstanceContentTextData and BNpcName row ids for battle talk and instanced subtitles.
     NativeTextWriter.cs   Writes Chinese into a game text node for native text mode.
     AtkTextMeasure.cs     Measures a text node with a null-terminated UTF-8 string.
     ChatBubbleHandler.cs  Watches _MiniTalk. Translates yells and default balloons in place.
@@ -797,12 +798,20 @@ option.
 Rows are already indexed. `NpcYell` holds boss and enemy shouts whose output type includes the battle
 talk flag; the handler reads `NpcYell.Instance()->YellInfo` for the row id, the name, the
 `HideSpeakerName` flag, and the four message parameters. `InstanceContentTextData` holds dungeon
-narration and `ContentTalk` holds duty NPC lines, and both match on text alone. The name goes through
-`TranslationStore.TryGetName` and `TalkHandler.FormatSpeakerName`, so it follows `ShowSpeakerName` and
-keeps a masked `???` masked.
+narration and `ContentTalk` holds duty NPC lines. When no `NpcYell` row matched,
+`BattleTalkHandler` checks `InstanceContentTextClipTracker` (Tier B, hooking
+`InstanceContentTextClip.Publish` to read the row id and optional `BNpcName` speaker row id) and
+then scans `EventFramework.GetContentDirector()->InstanceContentTexts` (Tier A, requiring a unique
+normalized match). `TalkHandler` uses the same two tiers for instanced `TalkSubtitle` lines when
+no `VoiceMan` or event row matched. All row ids are verified with `TranslationStore.VerifyRowText`
+and fail open to normalized text lookup. The name goes through `TryGetNameById("BNpcName", ...)`
+when a clip supplies a row id, otherwise `TranslationStore.TryGetName`, and then
+`TalkHandler.FormatSpeakerName`, so it follows `ShowSpeakerName` and keeps a masked `???` masked.
 
 The id comes first: a yell with a row id passes `DialogueRowId("NpcYell", rowId, "Text")`, which
-separates two yells with the same English line. Everything else falls back to the normalized text.
+separates two yells with the same English line, and instanced battle talk passes
+`DialogueRowId("InstanceContentTextData", rowId, "Text")`. Everything else falls back to the
+normalized text.
 
 In `NativePage` mode (when `PageAllSheets` is off), `BattleTalkHandler` stays active through
 `ResolveNativePage`. If the body text still looks untranslated

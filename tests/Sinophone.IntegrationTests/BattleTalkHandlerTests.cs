@@ -58,6 +58,19 @@ public class BattleTalkHandlerTests
     }
 
     [Fact]
+    public void Resolve_AnswersInstanceContentTextDataByItsRow()
+    {
+        var store = FixtureStore.Load(ChineseVariant.Traditional);
+        var row = FixtureData.Current.Rows.First(r => r.Sheet == "InstanceContentTextData" && r.RowId == 2);
+        var context = new DialogueContext(new DialogueRowId("InstanceContentTextData", row.RowId, "Text"));
+
+        var content = BattleTalkHandler.Resolve(store, Enabled, row.English, null, context);
+
+        Assert.NotNull(content);
+        Assert.Equal(Tc(row), content.Value.ChineseText);
+    }
+
+    [Fact]
     public void Resolve_FallsBackToTheText_WhenTheRowDoesNotMatch()
     {
         var store = FixtureStore.Load(ChineseVariant.Traditional);
