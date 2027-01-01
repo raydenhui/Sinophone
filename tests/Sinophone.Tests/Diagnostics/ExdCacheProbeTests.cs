@@ -21,6 +21,10 @@ public class ExdCacheProbeTests
     }
 
     [Fact]
+    public void ExcelSheetRowCapacityOffset_MatchesExpectedOffset()
+        => Assert.Equal(0xA8, Sinophone.NativeUi.ExdCacheReloader.ExcelSheetRowCapacityOffset);
+
+    [Fact]
     public void ClassifyResolvers_AssignsStableOrdinalLabelsPerDistinctNonZeroVTable()
     {
         var sheets = new[]
