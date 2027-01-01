@@ -255,4 +255,68 @@ public class ItemDescriptionSplicerTests
         Assert.Equal(chinese, payload);
         Assert.Equal(chinese, compact);
     }
+
+    [Fact]
+    public void Splice_PreservesColorResetWhenVisiblePrefixPrecedesColoredDescription()
+    {
+        byte[] prefix = [.. Encoding.UTF8.GetBytes("[Prefix]\r"), .. ColorTypeOpen];
+        byte[] suffix = [.. ColorTypeReset, .. Encoding.UTF8.GetBytes("\r[Suffix]")];
+        byte[] live =
+        [
+            .. prefix,
+            .. Encoding.UTF8.GetBytes("A rare stone."),
+            .. suffix,
+        ];
+        var chinese = Encoding.UTF8.GetBytes("稀有石頭。\0");
+
+        var result = ItemDescriptionSplicer.Splice(
+            live,
+            "A rare stone.",
+            chinese,
+            out var payload,
+            out _);
+
+        Assert.Equal(ItemDescriptionSpliceResult.Spliced, result);
+        byte[] expected = [.. prefix, .. Encoding.UTF8.GetBytes("稀有石頭。"), .. suffix, 0x00];
+        Assert.Equal(expected, payload);
+    }
+
+    [Fact]
+    public void Splice_PlainUtf8LiveText_EncodesBinarySeStringNewLineInAllModes()
+    {
+        var chinese = Encoding.UTF8.GetBytes("第一行。\n第二行。\0");
+
+        // Replaced
+        var replacedResult = ItemDescriptionSplicer.Splice(
+            Encoding.UTF8.GetBytes("A small stone."),
+            "A small stone.",
+            chinese,
+            out var replacedPayload,
+            out _);
+        Assert.Equal(ItemDescriptionSpliceResult.Replaced, replacedResult);
+        Assert.True(SeStringNodeText.HasSeStringMacros(replacedPayload));
+        Assert.Equal("第一行。\n第二行。", SeStringNodeText.DecodeSeStringPlainText(replacedPayload));
+
+        // Spliced (plain prefix + suffix, zero live macros)
+        var splicedResult = ItemDescriptionSplicer.Splice(
+            Encoding.UTF8.GetBytes("A small stone.\rUses: Material"),
+            "A small stone.",
+            chinese,
+            out var splicedPayload,
+            out _);
+        Assert.Equal(ItemDescriptionSpliceResult.Spliced, splicedResult);
+        Assert.True(SeStringNodeText.HasSeStringMacros(splicedPayload));
+        Assert.Equal("第一行。\n第二行。\rUses: Material", SeStringNodeText.DecodeSeStringPlainText(splicedPayload));
+
+        // FallbackReplace
+        var fallbackResult = ItemDescriptionSplicer.Splice(
+            Encoding.UTF8.GetBytes("Unmatched live text."),
+            "Different sheet text.",
+            chinese,
+            out var fallbackPayload,
+            out _);
+        Assert.Equal(ItemDescriptionSpliceResult.FallbackReplace, fallbackResult);
+        Assert.True(SeStringNodeText.HasSeStringMacros(fallbackPayload));
+        Assert.Equal("第一行。\n第二行。", SeStringNodeText.DecodeSeStringPlainText(fallbackPayload));
+    }
 }

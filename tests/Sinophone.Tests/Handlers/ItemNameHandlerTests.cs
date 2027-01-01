@@ -681,6 +681,133 @@ public sealed unsafe class ItemNameHandlerCoreTests : IDisposable
         Assert.Equal(expected, descNode->NodeText.AsSpan().ToArray());
     }
 
+    [Fact]
+    public void FormatTooltipItemName_PreservesHqAndCollectibleSuffixesOnOneAndTwoLines()
+    {
+        Assert.Equal(
+            "火之碎晶 \uE03C",
+            ItemNameHandler.FormatTooltipItemName("Fire Crystal \uE03C", "火之碎晶", "Fire Crystal", showEnglish: false));
+        Assert.Equal(
+            "火之碎晶 (Fire Crystal) \uE03C",
+            ItemNameHandler.FormatTooltipItemName("Fire Crystal \uE03C", "火之碎晶", "Fire Crystal", showEnglish: true));
+        Assert.Equal(
+            "火之碎晶\n(Fire Crystal) \uE03C",
+            ItemNameHandler.FormatTooltipItemName("Fire Crystal \uE03C", "火之碎晶", "Fire Crystal", showEnglish: true, twoLines: true));
+        Assert.Equal(
+            "採集品\uE03D",
+            ItemNameHandler.FormatTooltipItemName("Rarefied Ore\uE03D", "採集品", "Rarefied Ore", showEnglish: false));
+        Assert.Equal(
+            "採集品 (Rarefied Ore)\uE03D",
+            ItemNameHandler.FormatTooltipItemName("Rarefied Ore\uE03D", "採集品", "Rarefied Ore", showEnglish: true));
+    }
+
+    [Fact]
+    public void ItemDetailDescription_PluginAppendsSuffixAfterSwap_ResplicesPreservesRestoreAndAvoidsRetryStorm()
+    {
+        var addon = Alloc<AddonItemDetail>();
+        var unitBase = (AtkUnitBase*)addon;
+        unitBase->IsVisible = true;
+        var root = Alloc<AtkResNode>();
+        root->Width = 300;
+        root->Height = 180;
+        root->NodeFlags = NodeFlags.Visible;
+        addon->RootNode = root;
+
+        var descGroup = Alloc<AtkResNode>();
+        descGroup->Y = 40f;
+        descGroup->Width = 260;
+        descGroup->Height = 40;
+        descGroup->ParentNode = root;
+        descGroup->NodeFlags = NodeFlags.Visible;
+
+        var footer = Alloc<AtkResNode>();
+        footer->Y = 100f;
+        footer->Height = 20;
+        footer->ParentNode = root;
+        footer->NodeFlags = NodeFlags.Visible;
+
+        var englishDesc = "A blue jewel.";
+        var chineseDesc = Encoding.UTF8.GetBytes("藍色的寶石。\0");
+        var descNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8(englishDesc), width: 240, height: 24, flags: TextFlags.MultiLine | TextFlags.WordWrap);
+        descNode->AtkResNode.ParentNode = descGroup;
+        descNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        descGroup->ChildNode = (AtkResNode*)descNode;
+        descGroup->NextSiblingNode = footer;
+        footer->PrevSiblingNode = descGroup;
+        root->ChildNode = descGroup;
+        addon->DescriptionText = descNode;
+        addon->DescriptionGroup = descGroup;
+
+        ushort FakeHeight(byte[] buf)
+            => (ushort)(24
+                        + (buf.AsSpan().IndexOf((byte)'\r') >= 0 ? 24 : 0)
+                        + (buf.AsSpan().IndexOf(chineseDesc.AsSpan(0, 3)) >= 0 ? 24 : 0));
+
+        var setTextCalls = 0;
+        var swapper = new DrawNodeSwapper(new DrawNodeOperations(
+            (node, utf8) =>
+            {
+                setTextCalls++;
+                WriteRawNodeText(node, utf8);
+            },
+            node =>
+            {
+                var buf = _atk.NodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+                node->Height = FakeHeight(buf);
+            },
+            (AtkTextNode* node, out ushort w, out ushort h) =>
+            {
+                var buf = _atk.NodeBuffers.GetValueOrDefault((nint)node) ?? [0];
+                w = 240;
+                h = FakeHeight(buf);
+            },
+            static (_, text) => ((ushort)(text.Length * 8), 20)));
+        var reflow = new TooltipVerticalReflow();
+
+        // 1. Initial swap + reflow shifts footer downward by +24 px.
+        Assert.True(ItemNameHandler.TryRescanItemDetailDescriptionCore(
+            swapper, reflow, addon, hoverChanged: true, "Item", 12545, englishDesc, chineseDesc, screenHeight: 1080));
+        Assert.Equal("藍色的寶石。", AtkNodeFixture.ReadNodeText(descNode));
+        Assert.Equal(124f, footer->Y);
+        var callsAfterFirstSwap = setTextCalls;
+
+        // 2. Third-party plugin appends suffix directly onto our swapped Chinese buffer.
+        byte[] pluginSuffix =
+        [
+            (byte)'\r',
+            0x02, 0x13, 0x03, 0x02, 0x22, 0x03,
+            .. Encoding.UTF8.GetBytes("Price: 1,000 gil"),
+            0x02, 0x13, 0x02, 0x01, 0x03,
+        ];
+        byte[] mutatedBytes = [.. descNode->NodeText.AsSpan().ToArray(), .. pluginSuffix, 0x00];
+        WriteRawNodeText(descNode, mutatedBytes);
+
+        // 3. Rescan with hoverChanged == false reconstructs English + suffix, restores footer, then re-splices Chinese + suffix.
+        Assert.True(ItemNameHandler.TryRescanItemDetailDescriptionCore(
+            swapper, reflow, addon, hoverChanged: false, "Item", 12545, englishDesc, chineseDesc, screenHeight: 1080));
+        byte[] expectedChinese = [.. Encoding.UTF8.GetBytes("藍色的寶石。"), .. pluginSuffix];
+        Assert.Equal(expectedChinese, descNode->NodeText.AsSpan().ToArray());
+        Assert.True(swapper.HasEntries("ItemDetail"));
+        Assert.Equal(124f, footer->Y);
+
+        // 4. Subsequent steady frames perform zero SetText calls (no 10 Hz retry storm).
+        var callsAfterResplice = setTextCalls;
+        Assert.True(callsAfterResplice > callsAfterFirstSwap);
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.False(ItemNameHandler.TryRescanItemDetailDescriptionCore(
+                swapper, reflow, addon, hoverChanged: false, "Item", 12545, englishDesc, chineseDesc, screenHeight: 1080));
+        }
+        Assert.Equal(callsAfterResplice, setTextCalls);
+
+        // 5. Hide/Clear restores English + plugin suffix and restores footer back to original Y (100f).
+        reflow.Restore(unitBase, node => swapper.HasIntactSwap("ItemDetail", node));
+        swapper.ClearAddon("ItemDetail", unitBase);
+        byte[] expectedEnglish = [.. Encoding.UTF8.GetBytes(englishDesc), .. pluginSuffix];
+        Assert.Equal(expectedEnglish, descNode->NodeText.AsSpan().ToArray());
+        Assert.Equal(100f, footer->Y);
+    }
+
     private DrawNodeSwapper CreateSwapper()
         => new(new DrawNodeOperations(
             WriteRawNodeText,

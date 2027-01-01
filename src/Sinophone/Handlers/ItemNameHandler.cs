@@ -224,7 +224,8 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         if (eventType is AddonEvent.PostHide or AddonEvent.PostClose)
         {
-            ForgetTooltip();
+            RestoreTooltip(liveAddon);
+            _tooltipDirty = false;
             RestoreItemDetailDescriptionLayout(liveAddon);
             _swapper.ClearAddon(ItemDetailAddon, liveAddon);
             _lastItemDetailDescKey = default;
@@ -283,9 +284,13 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         var hoverChanged = hoverKey != _lastItemDetailDescKey;
         var retryMs = hoverKey.RowId != 0 ? 100L : -1L;
-        if (_swapper.NeedsRescan(ItemDetailAddon, liveAddon, forceDirty: hoverChanged, out _, retryEmptyMs: retryMs))
+        if (_swapper.NeedsRescan(ItemDetailAddon, liveAddon, forceDirty: hoverChanged, out var changedByGame, retryEmptyMs: retryMs))
         {
-            RestoreItemDetailDescriptionLayout(liveAddon);
+            if (!hoverChanged && changedByGame && _swapper.RestoreSwapsWithExternalAffixes(ItemDetailAddon, liveAddon))
+                _itemDetailReflow.Restore(liveAddon, static _ => true);
+            else
+                RestoreItemDetailDescriptionLayout(liveAddon);
+
             _swapper.ClearSwapsForRescan(ItemDetailAddon, liveAddon);
             TranslateItemDetailDescription(hovered, liveAddon);
         }
@@ -314,9 +319,13 @@ public sealed unsafe class ItemNameHandler : IDisposable
             var itemId = ReadMirageHoveredItemId();
             var itemChanged = itemId != _lastMirageItemId;
             var retryMs = itemId != 0 ? 100L : -1L;
-            if (_swapper.NeedsRescan(MiragePrismItemDetailAddon, liveAddon, forceDirty: itemChanged, out _, retryEmptyMs: retryMs))
+            if (_swapper.NeedsRescan(MiragePrismItemDetailAddon, liveAddon, forceDirty: itemChanged, out var changedByGame, retryEmptyMs: retryMs))
             {
-                RestoreMirageDetailLayout(liveAddon);
+                if (!itemChanged && changedByGame && _swapper.RestoreSwapsWithExternalAffixes(MiragePrismItemDetailAddon, liveAddon))
+                    _mirageDetailReflow.Restore(liveAddon, static _ => true);
+                else
+                    RestoreMirageDetailLayout(liveAddon);
+
                 _swapper.ClearSwapsForRescan(MiragePrismItemDetailAddon, liveAddon);
                 TranslateMirageItemDetail(liveAddon, itemId);
             }
@@ -416,10 +425,21 @@ public sealed unsafe class ItemNameHandler : IDisposable
 
         trace?.Finish(FailureOutcome.Hit);
 
-        if (mode == DisplayMode.InGameText && TryWriteTooltip(content.Value))
+        if (mode == DisplayMode.InGameText)
         {
-            _window.Hide();
-            return;
+            var writeResult = TryWriteTooltip(content.Value);
+            if (writeResult == TooltipWriteResult.Written)
+            {
+                _window.Hide();
+                return;
+            }
+
+            if (writeResult == TooltipWriteResult.AddonMissing)
+            {
+                _tooltipDirty = true;
+                _window.Hide();
+                return;
+            }
         }
 
         // Overlay mode, or native mode with no tooltip node to write. The overlay is
@@ -434,25 +454,40 @@ public sealed unsafe class ItemNameHandler : IDisposable
         _window.Hide();
     }
 
+    internal enum TooltipWriteResult
+    {
+        Written,
+        AddonMissing,
+        Failed,
+    }
+
     /// <summary>
     /// Writes the name into the tooltip's own name node via <see cref="DrawNodeSwapper"/>.
-    /// Returns false when the addon or the node is missing, so the caller can show the overlay instead.
+    /// Returns <see cref="TooltipWriteResult.AddonMissing"/> when <c>ItemDetail</c> is not open yet
+    /// so <c>InGameText</c> mode defers cleanly without flashing the overlay for a frame.
     /// </summary>
-    private bool TryWriteTooltip(ItemNameContent content)
+    private TooltipWriteResult TryWriteTooltip(ItemNameContent content)
     {
         var addon = (AddonItemDetail*)_gameGui.GetAddonByName<AtkUnitBase>(ItemDetailAddon, 1);
-        if (addon is null || addon->ItemNameText is null)
+        if (addon is null)
+        {
+            _log.Debug("Native item name: {Addon} is not open yet; deferring.", ItemDetailAddon);
+            return TooltipWriteResult.AddonMissing;
+        }
+
+        if (addon->ItemNameText is null)
         {
             _log.Debug("Native item name: {Addon} has no name node.", ItemDetailAddon);
-            return false;
+            return TooltipWriteResult.Failed;
         }
 
         var unitBase = (AtkUnitBase*)addon;
         var nameNode = addon->ItemNameText;
+        var liveNameText = SeStringNodeText.ReadNodePlainText(nameNode);
         var showEnglish = _configuration.SurfaceSettingsFor(TranslationSurface.Items).ShowEnglish;
-        var text = FormatItemName(content.ChineseName, content.EnglishName, showEnglish);
+        var text = FormatTooltipItemName(liveNameText, content.ChineseName, content.EnglishName, showEnglish);
         if (string.IsNullOrWhiteSpace(text))
-            return false;
+            return TooltipWriteResult.Failed;
 
         var (textWidth, _) = AtkTextMeasure.Measure(nameNode, text);
         var available = AvailableWidth(unitBase, nameNode);
@@ -461,11 +496,11 @@ public sealed unsafe class ItemNameHandler : IDisposable
         // English name goes on a second line instead of running past the window.
         var tooltipLines = available > 0 && textWidth > available ? 2 : 1;
         if (tooltipLines == 2)
-            text = FormatItemName(content.ChineseName, content.EnglishName, showEnglish, twoLines: true);
+            text = FormatTooltipItemName(liveNameText, content.ChineseName, content.EnglishName, showEnglish, twoLines: true);
 
         _swapper.BindAddon(ItemDetailNameSwapKey, unitBase);
         if (!_swapper.SwapText(ItemDetailNameSwapKey, nameNode, text, NodeFitMode.GrowSingleLine))
-            return false;
+            return TooltipWriteResult.Failed;
 
         if (_swapper.TryLatchDiagnosticKey(ItemDetailNameSwapKey, $"name:{content.EnglishName}:{tooltipLines}:{available}"))
         {
@@ -474,7 +509,95 @@ public sealed unsafe class ItemNameHandler : IDisposable
                 content.EnglishName, text, nameNode->X, nameNode->Y, nameNode->Width,
                 nameNode->Height, nameNode->TextFlags, tooltipLines, available);
         }
-        return true;
+        return TooltipWriteResult.Written;
+    }
+
+    /// <summary>
+    /// Formats an <c>ItemDetail</c> tooltip title while preserving trailing HQ (<c>\uE03C</c>)
+    /// and Collectible (<c>\uE03D</c>) glyphs from the live node text.
+    /// </summary>
+    internal static string FormatTooltipItemName(
+        string? liveNodeText,
+        string chineseName,
+        string englishName,
+        bool showEnglish,
+        bool twoLines = false)
+    {
+        _ = StripItemQualityGlyphSuffix(liveNodeText ?? string.Empty, out var qualitySuffix);
+        var formatted = FormatItemName(chineseName, englishName, showEnglish, twoLines);
+        return qualitySuffix.Length > 0 ? formatted + qualitySuffix : formatted;
+    }
+
+    internal static bool TryRescanItemDetailDescriptionCore(
+        DrawNodeSwapper swapper,
+        TooltipVerticalReflow reflow,
+        AddonItemDetail* addon,
+        bool hoverChanged,
+        string sheet,
+        uint rowId,
+        string? englishDesc,
+        byte[] descBytes,
+        int? screenHeight = null)
+    {
+        var unitBase = (AtkUnitBase*)addon;
+        if (unitBase is null || !unitBase->IsVisible)
+            return false;
+
+        var retryMs = rowId != 0 ? 100L : -1L;
+        if (!swapper.NeedsRescan(ItemDetailAddon, unitBase, forceDirty: hoverChanged, out var changedByGame, retryEmptyMs: retryMs))
+        {
+            reflow.ReapplyIfReset(unitBase, node => swapper.HasIntactSwap(ItemDetailAddon, node));
+            return false;
+        }
+
+        if (!hoverChanged && changedByGame && swapper.RestoreSwapsWithExternalAffixes(ItemDetailAddon, unitBase))
+            reflow.Restore(unitBase, static _ => true);
+        else
+            reflow.Restore(unitBase, node => swapper.HasIntactSwap(ItemDetailAddon, node));
+
+        swapper.ClearSwapsForRescan(ItemDetailAddon, unitBase);
+
+        var descNode = addon->DescriptionText;
+        var descGroup = addon->DescriptionGroup;
+        if (descNode is null || !AtkNodeHelpers.IsNodeVisible(descNode) || descNode->NodeText.AsSpan().IsEmpty)
+        {
+            swapper.MarkScanned(ItemDetailAddon, clearDirty: true, settledEmpty: true);
+            return false;
+        }
+
+        var originalDescHeight = swapper.MeasureCurrentWrappedHeight(descNode);
+        var spliceResult = ItemDescriptionSplicer.Splice(
+            descNode->NodeText.AsSpan(),
+            englishDesc,
+            descBytes,
+            out var payloadBytes,
+            out var compactFallbackBytes);
+        if (spliceResult == ItemDescriptionSpliceResult.AlreadyTranslated)
+        {
+            swapper.MarkScanned(ItemDetailAddon, clearDirty: true, settledEmpty: true);
+            return false;
+        }
+
+        var key = $"{sheet}:{rowId}";
+        var swapped = swapper.SwapUtf8(
+            ItemDetailAddon,
+            descNode,
+            key,
+            payloadBytes,
+            NodeFitMode.WrapMultiLine,
+            maxWrapExtraHeight: ActionDetailLayoutPolicy.MaxExtraDescriptionHeight,
+            compactFallbackUtf8: compactFallbackBytes,
+            allowShrinkHeight: true);
+        if (swapped)
+        {
+            if (screenHeight.HasValue)
+                reflow.Apply(unitBase, descNode, originalDescHeight, descNode->Height, screenHeight.Value, descGroup);
+            else
+                reflow.Apply(unitBase, descNode, originalDescHeight, descNode->Height, descGroup);
+        }
+
+        swapper.MarkScanned(ItemDetailAddon, clearDirty: true, settledEmpty: true);
+        return swapped;
     }
 
     /// <summary>
@@ -561,7 +684,7 @@ public sealed unsafe class ItemNameHandler : IDisposable
         var itemDetail = (AddonItemDetail*)addon;
         var descNode = itemDetail->DescriptionText;
         var descGroup = itemDetail->DescriptionGroup;
-        if (descNode is null || !descNode->AtkResNode.IsVisible() || descNode->NodeText.AsSpan().IsEmpty)
+        if (descNode is null || !AtkNodeHelpers.IsNodeVisible(descNode) || descNode->NodeText.AsSpan().IsEmpty)
         {
             var hasEnglishDesc = !string.IsNullOrWhiteSpace(GetEnglishDescription(parsed.Value.Sheet, parsed.Value.RowId));
             if (!hasEnglishDesc)

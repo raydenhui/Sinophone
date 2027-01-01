@@ -445,8 +445,19 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         int scannedNodes;
         if (isTooltip)
         {
+            var anyMapAddonVisible = IsAddonVisible(MapTextPolicy.AreaMapAddon)
+                                     || IsAddonVisible(MapTextPolicy.TelepotTownAddon)
+                                     || IsAddonVisible(MapTextPolicy.TeleportAddon);
+            var naviMapVisible = IsAddonVisible(MapTextPolicy.NaviMapAddon);
             scannedNodes = TranslateStatusTooltipCore(
-                _swapper, addon, lookup, translateNames, translateDescriptions, showEnglish);
+                _swapper,
+                addon,
+                lookup,
+                translateNames,
+                translateDescriptions,
+                showEnglish,
+                anyMapAddonVisible,
+                naviMapVisible);
             if (!_swapper.HasEntries(addonName))
                 _swapper.RecordVisibleTextFingerprint(addonName, addon, includeListRenderers: false);
         }
@@ -480,13 +491,21 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             settledEmpty: isCastBar || scannedNodes > 0);
     }
 
+    private bool IsAddonVisible(string addonName)
+    {
+        var addon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(addonName, 1);
+        return addon is not null && addon->IsVisible;
+    }
+
     internal static int TranslateStatusTooltipCore(
         DrawNodeSwapper swapper,
         AtkUnitBase* addon,
         NativeSurfaceLookup lookup,
         bool translateNames,
         bool translateDescriptions,
-        bool showEnglish)
+        bool showEnglish,
+        bool anyMapAddonVisible = false,
+        bool naviMapVisible = false)
     {
         if (addon is null)
             return 0;
@@ -504,6 +523,9 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
             var text = SeStringNodeText.DecodeSeStringPlainText(rawSpan);
             if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            if (MapTextPolicy.ShouldStatusTooltipYieldToMap(lookup, text, anyMapAddonVisible, naviMapVisible))
                 continue;
 
             if (lookup.TryResolveStatusTooltip(text, translateNames, translateDescriptions, showEnglish, out var translated))

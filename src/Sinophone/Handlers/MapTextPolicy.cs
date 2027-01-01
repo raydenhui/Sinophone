@@ -182,7 +182,8 @@ internal static class MapTextPolicy
         if (nl < 0)
             return false;
 
-        var secondLine = plainTooltipText[(nl + 1)..].Trim();
+        var rest = plainTooltipText[(nl + 1)..].Trim();
+        var secondLine = rest;
         var secondNl = secondLine.IndexOfAny(['\r', '\n']);
         if (secondNl >= 0)
             secondLine = secondLine[..secondNl].Trim();
@@ -191,6 +192,9 @@ internal static class MapTextPolicy
             return false;
 
         if (IsCoordinateOnly(secondLine))
+            return false;
+
+        if (lookup.Maps.TryResolveWeatherDescriptionByEnglish(rest, out _))
             return false;
 
         if (lookup.Maps.TryResolveLabelByEnglish(secondLine, includeTooltipCategories: true, out _, out _))
@@ -204,6 +208,55 @@ internal static class MapTextPolicy
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Symmetric guard used by <c>ActionStatusHandler</c> so colliding weather/zone tooltips
+    /// (such as <c>"Frost"</c>, <c>"Fog"</c>, or <c>"Gloom"</c>) yield cleanly to
+    /// <see cref="PlaceNameHandler"/> instead of ping-ponging on <c>Tooltip</c>.
+    /// </summary>
+    public static bool ShouldStatusTooltipYieldToMap(
+        NativeSurfaceLookup lookup,
+        string plainTooltipText,
+        bool anyMapAddonVisible,
+        bool naviMapVisible)
+    {
+        if (string.IsNullOrWhiteSpace(plainTooltipText))
+            return false;
+
+        var nl = plainTooltipText.IndexOfAny(['\r', '\n']);
+        if (nl < 0)
+        {
+            var firstLine = plainTooltipText.Trim();
+            return anyMapAddonVisible
+                   || (naviMapVisible && lookup.Maps.TryResolveWeatherByEnglish(firstLine, out _));
+        }
+
+        var title = plainTooltipText[..nl].Trim();
+        var rest = plainTooltipText[(nl + 1)..].Trim();
+        var secondLine = rest;
+        var secondNl = secondLine.IndexOfAny(['\r', '\n']);
+        if (secondNl >= 0)
+            secondLine = secondLine[..secondNl].Trim();
+
+        if (secondLine.Length == 0)
+        {
+            return anyMapAddonVisible
+                   || (naviMapVisible && lookup.Maps.TryResolveWeatherByEnglish(title, out _));
+        }
+
+        if (IsCoordinateOnly(secondLine))
+            return true;
+
+        if (lookup.Maps.TryResolveWeatherDescriptionByEnglish(rest, out _))
+            return true;
+
+        if (lookup.Maps.TryResolveLabelByEnglish(secondLine, includeTooltipCategories: true, out _, out _))
+            return true;
+
+        var (_, core, _, _) = SplitAffixes(secondLine);
+        return core.Length > 0
+               && lookup.Maps.TryResolveLabelByEnglish(core, includeTooltipCategories: true, out _, out _);
     }
 
     /// <summary>

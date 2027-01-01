@@ -1168,6 +1168,85 @@ internal sealed unsafe class DrawNodeSwapper
         return changedByGame;
     }
 
+    /// <summary>
+    /// Detects swapped nodes where a third-party plugin appended or prepended bytes around our
+    /// translated text, reconstructs <c>prefix + OriginalBytes + suffix</c>, restores original
+    /// node styling, and removes those entries from active swaps so the subsequent rescan can
+    /// splice cleanly while preserving the external suffix and full English restore capability.
+    /// </summary>
+    public bool RestoreSwapsWithExternalAffixes(string addonName, AtkUnitBase* addon)
+    {
+        if (addon is null
+            || !_addons.TryGetValue(addonName, out var state)
+            || state.AddonAddress != (nint)addon
+            || state.Swaps.Count == 0)
+        {
+            return false;
+        }
+
+        _staleScratch.Clear();
+        var restoredAny = false;
+
+        foreach (var (address, swap) in state.Swaps)
+        {
+            var node = (AtkTextNode*)address;
+            if (node is null || node->AtkResNode.Type != NodeType.Text)
+                continue;
+
+            var current = node->NodeText.AsSpan();
+            if (current.IsEmpty
+                || current.SequenceEqual(swap.AppliedBytes)
+                || current.SequenceEqual(swap.OriginalBytes))
+            {
+                continue;
+            }
+
+            var needle = swap.AppliedBytes;
+            var idx = needle.IsEmpty ? -1 : current.IndexOf(needle);
+            if (idx < 0 && swap.ChineseUtf8.Length > 1)
+            {
+                needle = swap.ChineseUtf8.AsSpan(0, swap.ChineseUtf8.Length - 1);
+                idx = needle.IsEmpty ? -1 : current.IndexOf(needle);
+            }
+
+            if (idx < 0 || current.Length <= needle.Length)
+                continue;
+
+            var prefix = current[..idx];
+            var suffix = current[(idx + needle.Length)..];
+            var original = swap.OriginalBytes;
+
+            var merged = new byte[prefix.Length + original.Length + suffix.Length + 1];
+            var cursor = 0;
+            prefix.CopyTo(merged.AsSpan(cursor));
+            cursor += prefix.Length;
+            original.CopyTo(merged.AsSpan(cursor));
+            cursor += original.Length;
+            suffix.CopyTo(merged.AsSpan(cursor));
+
+            if (swap.FittedFontSize != swap.OriginalFontSize && node->FontSize == swap.FittedFontSize)
+                node->FontSize = swap.OriginalFontSize;
+            if (swap.FittedLineSpacing != swap.OriginalLineSpacing && node->LineSpacing == swap.FittedLineSpacing)
+                node->LineSpacing = swap.OriginalLineSpacing;
+
+            RestoreOriginalTextWithoutRewrap(
+                node,
+                merged,
+                swap.OriginalFlags,
+                swap.OriginalWidth,
+                swap.OriginalHeight,
+                _ops.SetText);
+
+            _staleScratch.Add(address);
+            restoredAny = true;
+        }
+
+        for (var i = 0; i < _staleScratch.Count; i++)
+            state.Swaps.Remove(_staleScratch[i]);
+
+        return restoredAny;
+    }
+
     public bool ApplyForDraw(string addonName)
         => SyncForDraw(addonName);
 
