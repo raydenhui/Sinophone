@@ -478,8 +478,7 @@ premature interface.
   Sinophone CJK pack is built from Source Han Sans (SIL Open Font License) by `tools/fontpack`
   locally, not in CI, and published to the `font` release as `SinophoneCJK.zip`.
   **Game font → Download Sinophone CJK font** downloads the
-  unified pack (covering both Simplified and Traditional Chinese) and imports it; the license travels in the zip and in the pack folder. The
-  presets use no game font file, so the pack is not derived from Square Enix font data. A pack missing any of the 25
+  unified pack (covering both Simplified and Traditional Chinese) and imports it; the license travels in the zip and in the pack folder. When built locally with FontEditor, the preset combines the local game install's official fonts (for Latin letters, numbers, UI metrics, and FFXIV PUA icons `U+E000–U+E0FF`) with Source Han Sans for CJK glyphs. The repository and plugin DLL ship no font files. A pack missing any of the 25
   files is refused, because a left-out `.fdt` would point into a re-laid-out atlas. A
   pack for the Chinese client replaces `chnaxis_*` and `font_chn_*` and is refused with a hint to
   use a global-client pack or the built-in Sinophone CJK font;

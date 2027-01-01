@@ -639,8 +639,7 @@ The built-in replacement in `FontReplacementService` is a normal setting. With t
 font selected it installs no hooks, so it costs nothing until the user adds a pack; the rest of this
 section records how it works when one is selected.
 
-The plugin can also download a Sinophone CJK pack. It is built from Source Han Sans under the SIL
-Open Font License by `tools/fontpack` locally, not in CI, with no game font file as an input. The
+The plugin can also download a Sinophone CJK pack. When built locally by `tools/fontpack` (not in CI), the preset combines the local game install's official fonts (for Latin letters, numbers, UI metrics, and FFXIV PUA icons `U+E000–U+E0FF`) with Source Han Sans (SIL Open Font License 1.1) for CJK glyphs. The repository and plugin DLL ship no font files. The
 pack covers the 25 required files, any extra in-game atlas textures (`font3.tex`..), and the lobby
 aliases; the license travels in the release zip and in the imported pack folder. **Game font** downloads
 the unified pack and imports it through `FontPackStore`, so the DLL still carries no
