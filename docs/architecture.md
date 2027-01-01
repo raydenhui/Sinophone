@@ -139,6 +139,8 @@ src/Sinophone/
     NativeRawDataStore.cs Downloads and keeps the ixion raw source.
     NativeRawPageSource.cs Reads exact raw EXD pages and checks their layout.
     RawLookupHelpers.cs   Shared raw-sheet extraction, OpenCC fallback, clean cell-text decoding, and ExcelSheetReader Lumina helpers.
+    SurfaceLookupSections.cs Demand-driven SurfaceLookupSections flags and per-section raw sheet map (with cross-surface dependencies).
+    SurfaceLookupExtraction.cs Off-thread GetExcelSheet pre-warming and game-thread sliced row extraction into managed snapshots.
     NativeSurfaceLookup.cs Background-built lookup maps for compatible native handlers (.Building.cs, .Status.cs, ActionDescriptionEvaluator.cs, SeStringCompact.cs).
     QuestLookup.cs        Dynamic Quest/Leve/Journal* index and _ToDoList duty/Cosmic objectives (with QuestScriptCache.cs for bounded LRU on-demand quest/{dir}/{id} script loading).
     DutyLookup.cs         Dynamic ContentFinderCondition / Transient / ContentRoulette / ContentType / ContentUICategory / ContentsNote / DeepDungeon index.
@@ -990,6 +992,7 @@ A fresh install downloads the needed ixion archive in the background when **Down
 
 - Both variants can be kept updated via **Download both language variants**. Loading the opposite variant into memory for fallback is opt-in via **Use fallback variant** (`UseFallbackVariant`).
 - On a cold start or after a data update, `StartStoreLoad` runs `RawExdTranslationLoader.LoadFromDirectories` on a worker task (pairing the 33 sheet slots in `RawExdTranslationLoader.SheetSpecs` and script sheets `NativeSheetCatalog.IsScriptSheet` with the live client's `GameData.GetFile`), `SheetExtraction` slices live Lumina sheet reads across frames (~4 ms/frame budget on `Plugin.OnTick`), and `TranslationStore.Build` indexes the store off the main thread.
+- `NativeSurfaceLookup` builds only the `SurfaceLookupSections` required by enabled `InGameText` surfaces (preserving cross-surface fallbacks). It pre-warms enabled `ExcelSheet<T>` handles off-thread (`SurfaceLookupExtraction.PreWarmSheets`), slices live row/RSV reads on `Plugin.OnTick` under the remaining time of the shared 4 ms `SheetReadBudget` (pausing while `_loadExtraction` is incomplete and resuming once extraction finishes), and executes pure off-thread building in `NativeSurfaceLookup.BuildFromSnapshot`, releasing each section's raw buffers as soon as its builder completes.
 - The finished index is cached in `Sinophone.index.bin` in the plugin config directory. Cache keys include variant, fallback flag, conversion setting, client game version, client language, primary/fallback `NativeRawDataStore.SourceIdentity` (`<version>:<dat0-size>:<ticks>`), and `TranslationStore.IndexFormatVersion`. A hit skips raw EXD parsing, live sheet reads, and indexing.
 - Only one parse may be in flight. A settings change or finished download cancels or supersedes the older task cleanly.
 

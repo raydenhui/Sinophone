@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using Sinophone.Diagnostics;
 using Sinophone.Display;
@@ -84,24 +85,33 @@ public sealed class Plugin : IDalamudPlugin
     private TranslationStore? _store;
     private NativeSurfaceLookup? _surfaceLookup;
     private Task<SurfaceLookupBuild>? _pendingSurfaceLookup;
+    private Task? _surfacePreWarmTask;
+    private SurfaceLookupExtraction? _surfaceExtraction;
+    private SurfaceLookupTarget? _surfaceInFlightTarget;
     private CancellationTokenSource? _surfaceLookupCts;
     private long _surfaceLookupGeneration;
     private DateTime _nextSurfaceLookupRetryUtc;
     private bool _surfaceLookupBuilt;
     private bool _needsSurfaceLookup;
+    private SurfaceLookupSections _requiredSurfaceSections;
+    private SurfaceLookupSections _surfaceLookupSections;
     private string _surfaceLookupRawVersion = string.Empty;
     private string _surfaceLookupFallbackRawVersion = string.Empty;
     private ChineseVariant _surfaceLookupVariant;
     private bool _surfaceLookupUseFallback;
     private ChineseConversion _surfaceLookupConversion;
 
-    private readonly record struct SurfaceLookupBuild(
-        long Generation,
+    private readonly record struct SurfaceLookupTarget(
         string RawVersion,
         string FallbackRawVersion,
         ChineseVariant Variant,
         bool UseFallback,
         ChineseConversion Conversion,
+        SurfaceLookupSections Sections);
+
+    private readonly record struct SurfaceLookupBuild(
+        long Generation,
+        SurfaceLookupTarget Target,
         NativeSurfaceLookup Lookup);
 
     /// <summary>
@@ -242,7 +252,8 @@ public sealed class Plugin : IDalamudPlugin
         // font selection migration). A field left at its default reads as "changed" on the first
         // settings click and reloads all data, which takes about 15 seconds.
         _settings = SettingsSnapshot.Capture(_configuration);
-        _needsSurfaceLookup = NeedsSurfaceLookup(_configuration);
+        _requiredSurfaceSections = SurfaceLookupSectionMap.RequiredFor(_configuration);
+        _needsSurfaceLookup = _requiredSurfaceSections != SurfaceLookupSections.None;
 
         _fontReplacement.ApplyAtStartup(_configuration.Enabled);
 
@@ -775,8 +786,10 @@ public sealed class Plugin : IDalamudPlugin
         if (_configuration.Enabled)
             _nativeRawStore.EnsureAutomaticUpdate(targetVersion);
 
+        var sheetBudgetStart = Stopwatch.GetTimestamp();
         AdvanceStoreLoad();
-        AdvanceSurfaceLookup();
+        var remainingSheetBudget = SheetReadBudget - Stopwatch.GetElapsedTime(sheetBudgetStart);
+        AdvanceSurfaceLookup(remainingSheetBudget);
         AnnounceUpdateResult();
         _nativePageService.Tick();
         _fontReplacement.WatchPenumbra();
@@ -843,6 +856,11 @@ public sealed class Plugin : IDalamudPlugin
            && utcNow >= retryAfterUtc
            && !isUpToDate;
 
+    internal static bool ShouldSliceSurfaceLookup(
+        bool loadExtractionActive,
+        TimeSpan remainingBudget)
+        => !loadExtractionActive && remainingBudget > TimeSpan.Zero;
+
     private static void CancelAndDisposeCts(ref CancellationTokenSource? slot)
     {
         var old = Interlocked.Exchange(ref slot, null);
@@ -862,13 +880,23 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private void ReleaseSurfaceLookup()
+    private void CancelInFlightSurfaceLookup()
     {
         _surfaceLookupGeneration++;
         CancelAndDisposeCts(ref _surfaceLookupCts);
+        ObserveDroppedTask(_surfacePreWarmTask);
         ObserveDroppedTask(_pendingSurfaceLookup);
+        _surfacePreWarmTask = null;
+        _surfaceExtraction = null;
         _pendingSurfaceLookup = null;
+        _surfaceInFlightTarget = null;
+    }
+
+    private void ReleaseSurfaceLookup()
+    {
+        CancelInFlightSurfaceLookup();
         _surfaceLookupBuilt = false;
+        _surfaceLookupSections = SurfaceLookupSections.None;
         _nextSurfaceLookupRetryUtc = DateTime.MinValue;
         Interlocked.Exchange(ref _surfaceLookup, null)?.Dispose();
     }
@@ -879,41 +907,32 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     internal static bool NeedsSurfaceLookup(Configuration configuration)
-        => configuration.Enabled
-           && (NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Interactables) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Items) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.ItemDescriptions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Shops) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Actions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.ActionDescriptions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.StatusNames) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.StatusDescriptions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Map) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Quests) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.QuestDetails) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.CodexAndNotes) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Duties) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.DutyDescriptions) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.MinionsAndPets) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.CollectibleNames) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.Menus) == DisplayMode.InGameText
-               || NativeUiPolicy.ModeForIgnoringQuickToggle(configuration, TranslationSurface.ChatLog) == DisplayMode.InGameText);
+        => SurfaceLookupSectionMap.RequiredFor(configuration) != SurfaceLookupSections.None;
 
-    private void AdvanceSurfaceLookup()
+    private void AdvanceSurfaceLookup(TimeSpan remainingSliceBudget)
     {
         if (_disposed)
             return;
 
-        if (!_needsSurfaceLookup)
+        var requiredSections = _requiredSurfaceSections;
+        if (requiredSections == SurfaceLookupSections.None)
         {
-            if (_pendingSurfaceLookup is not null || Volatile.Read(ref _surfaceLookup) is not null || _surfaceLookupBuilt)
+            if (_surfacePreWarmTask is not null
+                || _surfaceExtraction is not null
+                || _pendingSurfaceLookup is not null
+                || Volatile.Read(ref _surfaceLookup) is not null
+                || _surfaceLookupBuilt)
+            {
                 ReleaseSurfaceLookup();
+            }
+
             return;
         }
 
         if (_pendingSurfaceLookup is { IsCompleted: true } pending)
         {
             _pendingSurfaceLookup = null;
+            _surfaceInFlightTarget = null;
             if (pending.IsCanceled)
             {
                 return;
@@ -937,11 +956,12 @@ public sealed class Plugin : IDalamudPlugin
                 else
                 {
                     Interlocked.Exchange(ref _surfaceLookup, built.Lookup)?.Dispose();
-                    _surfaceLookupRawVersion = built.RawVersion;
-                    _surfaceLookupFallbackRawVersion = built.FallbackRawVersion;
-                    _surfaceLookupVariant = built.Variant;
-                    _surfaceLookupUseFallback = built.UseFallback;
-                    _surfaceLookupConversion = built.Conversion;
+                    _surfaceLookupRawVersion = built.Target.RawVersion;
+                    _surfaceLookupFallbackRawVersion = built.Target.FallbackRawVersion;
+                    _surfaceLookupVariant = built.Target.Variant;
+                    _surfaceLookupUseFallback = built.Target.UseFallback;
+                    _surfaceLookupConversion = built.Target.Conversion;
+                    _surfaceLookupSections = built.Target.Sections;
                     _surfaceLookupBuilt = true;
                     _nextSurfaceLookupRetryUtc = DateTime.MinValue;
                     RefreshSurfaceHandlers(includeLookupOnlyHandlers: true, clearChatCache: true);
@@ -956,51 +976,122 @@ public sealed class Plugin : IDalamudPlugin
         var fallbackRawVersion = fallbackRaw is not null ? _nativeRawStore.FallbackVersion : string.Empty;
         var variant = _configuration.Variant;
         var conversion = _configuration.Conversion;
+        var desiredTarget = new SurfaceLookupTarget(
+            rawVersion,
+            fallbackRawVersion,
+            variant,
+            useFallback,
+            conversion,
+            requiredSections);
+
+        var hasInFlight = _surfacePreWarmTask is not null
+                          || _surfaceExtraction is not null
+                          || _pendingSurfaceLookup is not null;
+        if (hasInFlight && (primaryRaw is null || _surfaceInFlightTarget != desiredTarget))
+            CancelInFlightSurfaceLookup();
+
+        if (_surfacePreWarmTask is { } preWarm)
+        {
+            if (!preWarm.IsCompleted)
+                return;
+
+            _surfacePreWarmTask = null;
+            if (preWarm.IsCanceled)
+            {
+                _surfaceInFlightTarget = null;
+                return;
+            }
+
+            if (preWarm.IsFaulted)
+            {
+                _log.Warning(
+                    preWarm.Exception?.GetBaseException(),
+                    "Failed to pre-warm native surface lookup sheets; retrying in {Seconds}s.",
+                    (int)SurfaceLookupRetryDelay.TotalSeconds);
+                _nextSurfaceLookupRetryUtc = DateTime.UtcNow + SurfaceLookupRetryDelay;
+                _surfaceInFlightTarget = null;
+                return;
+            }
+
+            _surfaceExtraction = SurfaceLookupExtraction.Create(DataManager, desiredTarget.Sections);
+        }
+
+        if (_surfaceExtraction is { } extraction)
+        {
+            // Share one 4 ms frame budget with SheetExtraction; pause only while _loadExtraction
+            // has unfinished row reads (not while TranslationStore.Build runs off-thread).
+            if (!ShouldSliceSurfaceLookup(_loadExtraction is { IsComplete: false }, remainingSliceBudget))
+                return;
+
+            extraction.Extract(remainingSliceBudget);
+            if (!extraction.IsComplete)
+                return;
+
+            var snapshot = extraction.CompleteSnapshot();
+            _surfaceExtraction = null;
+
+            if (primaryRaw is null || primaryRaw.IsDisposed || fallbackRaw is { IsDisposed: true })
+            {
+                _surfaceInFlightTarget = null;
+                return;
+            }
+
+            var target = _surfaceInFlightTarget ?? desiredTarget;
+            var generation = _surfaceLookupGeneration;
+            var token = _surfaceLookupCts?.Token ?? _disposeCts.Token;
+            _pendingSurfaceLookup = Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                var lookup = NativeSurfaceLookup.BuildFromSnapshot(
+                    snapshot,
+                    primaryRaw,
+                    fallbackRaw,
+                    target.Variant,
+                    target.Conversion,
+                    token);
+                if (token.IsCancellationRequested)
+                {
+                    lookup.Dispose();
+                    token.ThrowIfCancellationRequested();
+                }
+
+                return new SurfaceLookupBuild(generation, target, lookup);
+            }, token);
+            return;
+        }
+
+        if (_pendingSurfaceLookup is not null)
+            return;
 
         var isUpToDate = _surfaceLookupBuilt
-            && string.Equals(_surfaceLookupRawVersion, rawVersion, StringComparison.Ordinal)
-            && string.Equals(_surfaceLookupFallbackRawVersion, fallbackRawVersion, StringComparison.Ordinal)
-            && _surfaceLookupVariant == variant
-            && _surfaceLookupUseFallback == useFallback
-            && _surfaceLookupConversion == conversion;
-
-        if (isUpToDate || primaryRaw is null || _pendingSurfaceLookup is not null)
-            return;
+            && string.Equals(_surfaceLookupRawVersion, desiredTarget.RawVersion, StringComparison.Ordinal)
+            && string.Equals(_surfaceLookupFallbackRawVersion, desiredTarget.FallbackRawVersion, StringComparison.Ordinal)
+            && _surfaceLookupVariant == desiredTarget.Variant
+            && _surfaceLookupUseFallback == desiredTarget.UseFallback
+            && _surfaceLookupConversion == desiredTarget.Conversion
+            && _surfaceLookupSections == desiredTarget.Sections;
 
         if (!ShouldStartSurfaceLookup(
                 _needsSurfaceLookup,
-                hasPrimarySource: true,
+                hasPrimarySource: primaryRaw is not null,
                 hasPending: false,
                 DateTime.UtcNow,
                 _nextSurfaceLookupRetryUtc,
-                isUpToDate: false))
+                isUpToDate))
         {
             return;
         }
 
         var dataManager = DataManager;
-        var generation = _surfaceLookupGeneration;
         CancelAndDisposeCts(ref _surfaceLookupCts);
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
         _surfaceLookupCts = cts;
-        var token = cts.Token;
-        _pendingSurfaceLookup = Task.Run(() =>
-        {
-            token.ThrowIfCancellationRequested();
-            var lookup = NativeSurfaceLookup.BuildFromDataManager(
-                dataManager,
-                primaryRaw!,
-                fallbackRaw,
-                variant,
-                conversion);
-            if (token.IsCancellationRequested)
-            {
-                lookup.Dispose();
-                token.ThrowIfCancellationRequested();
-            }
-
-            return new SurfaceLookupBuild(generation, rawVersion, fallbackRawVersion, variant, useFallback, conversion, lookup);
-        }, token);
+        _surfaceInFlightTarget = desiredTarget;
+        var preWarmToken = cts.Token;
+        var sectionsToWarm = desiredTarget.Sections;
+        _surfacePreWarmTask = Task.Run(
+            () => SurfaceLookupExtraction.PreWarmSheets(dataManager, sectionsToWarm, preWarmToken),
+            preWarmToken);
     }
 
     /// <summary>
@@ -1547,7 +1638,8 @@ public sealed class Plugin : IDalamudPlugin
 
     private void RefreshAllHandlersForServingTransition()
     {
-        _needsSurfaceLookup = NeedsSurfaceLookup(_configuration);
+        _requiredSurfaceSections = SurfaceLookupSectionMap.RequiredFor(_configuration);
+        _needsSurfaceLookup = _requiredSurfaceSections != SurfaceLookupSections.None;
         if (!_needsSurfaceLookup)
             ReleaseSurfaceLookup();
 
@@ -1601,7 +1693,8 @@ public sealed class Plugin : IDalamudPlugin
         _settings = current;
 
         NativeUiRuntime.SyncNonPageModes(_configuration);
-        _needsSurfaceLookup = NeedsSurfaceLookup(_configuration);
+        _requiredSurfaceSections = SurfaceLookupSectionMap.RequiredFor(_configuration);
+        _needsSurfaceLookup = _requiredSurfaceSections != SurfaceLookupSections.None;
         if (!_needsSurfaceLookup)
             ReleaseSurfaceLookup();
 
@@ -1763,9 +1856,13 @@ public sealed class Plugin : IDalamudPlugin
         CancelAndDisposeCts(ref _surfaceLookupCts);
         ObserveDroppedTask(_pendingParse);
         ObserveDroppedTask(_pendingBuild);
+        ObserveDroppedTask(_surfacePreWarmTask);
         ObserveDroppedTask(_pendingSurfaceLookup);
         _pendingParse = null;
         _pendingBuild = null;
+        _surfacePreWarmTask = null;
+        _surfaceExtraction = null;
+        _surfaceInFlightTarget = null;
         _pendingSurfaceLookup = null;
         _parsedForLoad = null;
         _loadExtraction = null;

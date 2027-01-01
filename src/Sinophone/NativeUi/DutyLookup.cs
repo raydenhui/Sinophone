@@ -585,12 +585,11 @@ public sealed partial class DutyLookup
 
         foreach (var rowId in RawLookupHelpers.EnumerateRowIds(primaryRawSheets, fallbackRawSheets, "ContentFinderCondition"))
         {
-            var cnName = ResolveCellText("ContentFinderCondition", rowId, 1)
-                         ?? ResolveCellText("ContentFinderCondition", rowId, 2);
+            var cnShort = ResolveCellText("ContentFinderCondition", rowId, 2);
+            var cnName = ResolveCellText("ContentFinderCondition", rowId, 1) ?? cnShort;
             if (cnName is not null)
                 dutyNameById[rowId] = cnName;
 
-            var cnShort = ResolveCellText("ContentFinderCondition", rowId, 2);
             if (cnShort is not null)
                 dutyShortNameById[rowId] = cnShort;
         }
