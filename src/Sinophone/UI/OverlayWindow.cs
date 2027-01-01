@@ -121,7 +121,7 @@ public sealed class OverlayWindow : Window
 
     public override bool DrawConditions()
     {
-        if (!_hasContent || !_configuration.Enabled)
+        if (!_hasContent || !_configuration.Enabled || !_fontManager.IsReady)
             return false;
 
         if (_previewExpiresAtUtc is { } expiresAt && DateTime.UtcNow >= expiresAt)

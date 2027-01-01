@@ -869,4 +869,18 @@ public sealed class QuickToggleTests : IDisposable
         Assert.True(legacyResult.Success);
         Assert.True(fromLegacy.ItemNameSettings.ShowQuickToggle);
     }
+
+    [Fact]
+    public void LookingForGroupDetail_IncludesMapSurfaceInQuickTogglePolicy()
+    {
+        var config = AllOffConfig(enabled: true, showQuickToggle: true);
+        config.SurfaceSettingsFor(TranslationSurface.Duties).Mode = DisplayMode.InGameText;
+        config.SurfaceSettingsFor(TranslationSurface.Map).Mode = DisplayMode.InGameText;
+
+        Assert.True(QuickTogglePolicy.TryFindAddon("LookingForGroupDetail"u8, out var entry));
+        var state = QuickTogglePolicy.EvaluateWindow(config, new QuickToggleState(), entry.Surfaces);
+        Assert.True(state.Visible);
+        Assert.True(QuickToggleState.ContainsSurface(state.EligibleMask, TranslationSurface.Duties));
+        Assert.True(QuickToggleState.ContainsSurface(state.EligibleMask, TranslationSurface.Map));
+    }
 }

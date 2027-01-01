@@ -46,7 +46,7 @@ public sealed record NativeSurfaceExtraSheets(
 /// Prebuilt in-memory lookup tables for compatible native (<c>InGameText</c>) rendering of
 /// actions, traits, main commands, status tooltips, and place/aetheryte names.
 /// </summary>
-public sealed partial class NativeSurfaceLookup
+public sealed partial class NativeSurfaceLookup : IDisposable
 {
     private static readonly IReadOnlyDictionary<uint, string> EmptyUintMap = new Dictionary<uint, string>();
 
@@ -197,6 +197,11 @@ public sealed partial class NativeSurfaceLookup
     public CodexLookup Codex { get; }
     public MenuLookup Menus { get; }
     public ChatLogLookup ChatLog { get; }
+
+    public void Dispose()
+    {
+        Quests.Dispose();
+    }
 
     /// <summary>
     /// Resolves a Chinese item description for a raw hovered item id (stripping HQ &gt;= 1,000,000

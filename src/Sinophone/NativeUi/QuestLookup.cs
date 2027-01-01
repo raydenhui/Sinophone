@@ -14,7 +14,7 @@ namespace Sinophone.NativeUi;
 /// Quest-specific <c>_TODO_</c> / <c>_SEQ_</c> script lines (<c>quest/{dir}/{id}</c>) are loaded
 /// lazily on demand by <see cref="QuestScriptCache"/> so startup uses zero extra RAM.
 /// </remarks>
-public sealed class QuestLookup
+public sealed class QuestLookup : IDisposable
 {
     public const uint QuestRowIdOffset = 65_536;
     internal const int DefaultMaxCachedQuestScripts = QuestScriptCache.DefaultMaxCachedQuestScripts;
@@ -133,6 +133,14 @@ public sealed class QuestLookup
     internal int InFlightScriptCount => _scriptCache.InFlightScriptCount;
 
     internal Task WaitForPendingScriptsAsync() => _scriptCache.WaitForPendingScriptsAsync();
+
+    public void Dispose()
+    {
+        if (ReferenceEquals(this, Empty))
+            return;
+
+        _scriptCache.Dispose();
+    }
 
     /// <summary>
     /// Converts a compact 16-bit quest id (such as <c>QuestTodoList.TrackedQuest.QuestId</c>)
