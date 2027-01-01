@@ -161,4 +161,44 @@ public class GameFileRedirectResolverTests
         cts.Cancel();
         await Task.WhenAll(readers);
     }
+
+    [Theory]
+    [InlineData("exd/Item_0_en.exd", true)]
+    [InlineData("EXD/ADDON_0_EN.EXD", true)]
+    [InlineData("common/font/font1.tex", false)]
+    [InlineData("foo.tex\0bar.exd", false)]
+    [InlineData("exd/a.exd\0ignored.tex", true)]
+    [InlineData("", false)]
+    public unsafe void LooksLikeExd_SlicesAtFirstNullTerminator(string rawBytes, bool expected)
+    {
+        FFXIVClientStructs.FFXIV.Client.System.Resource.Handle.ResourceHandle handle = default;
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(rawBytes);
+        nint heap = 0;
+        try
+        {
+            handle.FileName.Length = (ulong)utf8.Length;
+            if (utf8.Length < 16)
+            {
+                handle.FileName.Capacity = 15;
+                for (var i = 0; i < utf8.Length; i++)
+                    handle.FileName.Buffer[i] = utf8[i];
+                handle.FileName.Buffer[utf8.Length] = 0;
+            }
+            else
+            {
+                heap = System.Runtime.InteropServices.Marshal.AllocHGlobal(utf8.Length + 1);
+                System.Runtime.InteropServices.Marshal.Copy(utf8, 0, heap, utf8.Length);
+                System.Runtime.InteropServices.Marshal.WriteByte(heap, utf8.Length, 0);
+                handle.FileName.BufferPtr = (byte*)heap;
+                handle.FileName.Capacity = (ulong)utf8.Length;
+            }
+
+            Assert.Equal(expected, GameFileRedirectHook.LooksLikeExd(&handle));
+        }
+        finally
+        {
+            if (heap != 0)
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(heap);
+        }
+    }
 }

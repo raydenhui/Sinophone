@@ -246,6 +246,60 @@ public class FontRedirectRegistryTests
     }
 
     [Fact]
+    public void Dispose_WithoutFreeingUnmanagedMemory_ClearsTablesButKeepsPointers()
+    {
+        var registry = new FontRedirectRegistry();
+        registry.Activate("pack-a", new Dictionary<string, string>
+        {
+            ["common/font/axis_12.fdt"] = @"C:\packs\a\axis_12.fdt",
+        });
+        Assert.Equal(1, registry.AllocatedPointerCount);
+
+        registry.Dispose(freeUnmanagedMemory: false);
+
+        Assert.Equal(0, registry.ActiveCount);
+        Assert.Equal(0, registry.SessionRootedPathCount);
+        Assert.Equal(0, registry.SessionTextureCrcCount);
+        Assert.Equal(1, registry.AllocatedPointerCount);
+    }
+
+    [Fact]
+    public async Task ConcurrentTryRedirectAndDispose_DoesNotThrow()
+    {
+        var registry = new FontRedirectRegistry();
+        registry.Activate("pack-a", new Dictionary<string, string>
+        {
+            ["common/font/axis_12.fdt"] = @"C:\packs\a\axis_12.fdt",
+        });
+
+        using var start = new ManualResetEventSlim(false);
+        var reader = Task.Run(() =>
+        {
+            start.Wait();
+            for (var i = 0; i < 500; i++)
+                TryProbeRedirect(registry);
+        });
+        var disposer = Task.Run(() =>
+        {
+            start.Wait();
+            registry.Dispose();
+        });
+
+        start.Set();
+        await Task.WhenAll(reader, disposer);
+
+        static unsafe void TryProbeRedirect(FontRedirectRegistry reg)
+        {
+            var req = Encoding.UTF8.GetBytes("common/font/axis_12.fdt\0");
+            fixed (byte* p = req)
+            {
+                var ptr = p;
+                _ = reg.TryRedirect(ref ptr, isPartialRead: false, out _);
+            }
+        }
+    }
+
+    [Fact]
     public unsafe void TryRedirect_LeavesUnknownNullEmptyAndPartialPathsUntouched()
     {
         using var registry = new FontRedirectRegistry();
