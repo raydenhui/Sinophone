@@ -69,6 +69,7 @@ public sealed class FirstRunWindow : Window, IDisposable
     private readonly InterfaceText _text;
     private readonly FontManager _fontManager;
     private readonly FontReplacementService _fontReplacement;
+    private readonly FontPackOperationCoordinator _fontPackOps;
     private readonly NativeRawDataStore _rawStore;
     private readonly NativeFontCheckPreview _nativeFontPreview;
     private readonly PluginLog _log;
@@ -76,15 +77,10 @@ public sealed class FirstRunWindow : Window, IDisposable
     private readonly Action _onFinishSetup;
     private readonly FileDialogManager _fileDialog = new();
     private readonly SetupWizardState _state = new();
-    private readonly CancellationTokenSource _disposeCts = new();
 
     private SetupStep _lastRenderedStep = SetupStep.Language;
     private List<FontPackInfo>? _fontPacks;
     private int _fontPacksVersion = -1;
-    private Task<FontPackImport>? _fontDownloadTask;
-    private Task<FontPackImport>? _fontImportTask;
-    private float _fontDownloadProgress;
-    private string? _fontActionError;
     private bool _disposed;
 
     public FirstRunWindow(
@@ -92,6 +88,7 @@ public sealed class FirstRunWindow : Window, IDisposable
         InterfaceText text,
         FontManager fontManager,
         FontReplacementService fontReplacement,
+        FontPackOperationCoordinator fontPackOps,
         NativeRawDataStore rawStore,
         NativeFontCheckPreview nativeFontPreview,
         PluginLog log,
@@ -103,6 +100,7 @@ public sealed class FirstRunWindow : Window, IDisposable
         _text = text;
         _fontManager = fontManager;
         _fontReplacement = fontReplacement;
+        _fontPackOps = fontPackOps;
         _rawStore = rawStore;
         _nativeFontPreview = nativeFontPreview;
         _log = log;
@@ -126,7 +124,6 @@ public sealed class FirstRunWindow : Window, IDisposable
         _state.ResetFrom(_configuration);
         _lastRenderedStep = _state.CurrentStep;
         _fontPacks = null;
-        _fontActionError = null;
         IsOpen = true;
         _log.Info("First-run setup opened.");
     }
@@ -139,12 +136,7 @@ public sealed class FirstRunWindow : Window, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
-
         _disposed = true;
-        _disposeCts.Cancel();
-        _disposeCts.Dispose();
     }
 
     public override void Draw()
@@ -155,7 +147,8 @@ public sealed class FirstRunWindow : Window, IDisposable
         using var font = uiFont is { Available: true } ? uiFont.Push() : null;
 
         _fileDialog.Draw();
-        ConsumeFontTasks();
+        if (_fontPackOps.ConsumeSetupPackInstalled())
+            _state.FontInstalledDuringSetup = true;
         SyncStepPreviewState();
 
         if (_state.CurrentStep == SetupStep.FontCheck)
@@ -473,32 +466,32 @@ public sealed class FirstRunWindow : Window, IDisposable
                 ImGui.Spacing();
             }
 
-            var busy = _fontDownloadTask is not null || _fontImportTask is not null;
-            ImGui.BeginDisabled(busy);
+            ImGui.BeginDisabled(_fontPackOps.IsBusy);
             if (UiTheme.DrawAccentButton($"{text.SetupFontDownloadButton}###setupDownloadCjkFont"))
-                StartFontDownload();
+                _fontPackOps.StartDownload(initiatedBySetup: true);
 
             ImGui.SameLine();
             if (ImGui.Button($"{text.AddFontPack}###setupImportFontPack"))
                 ChooseFontPack();
             ImGui.EndDisabled();
 
-            if (_fontImportTask is not null)
+            if (_fontPackOps.IsImporting)
             {
                 ImGui.Spacing();
                 ImGui.TextDisabled(text.AddingFontPack);
             }
-            else if (_fontDownloadTask is not null)
+            else if (_fontPackOps.IsDownloading)
             {
+                var progress = _fontPackOps.DownloadProgress;
                 ImGui.Spacing();
-                ImGui.ProgressBar(_fontDownloadProgress, new Vector2(-1f, 0f),
-                    $"{text.DownloadingCjkFont} {_fontDownloadProgress:P0}");
+                ImGui.ProgressBar(progress, new Vector2(-1f, 0f),
+                    $"{text.DownloadingCjkFont} {progress:P0}");
             }
 
-            if (_fontActionError is not null)
+            if (_fontPackOps.LastError is { } error)
             {
                 ImGui.Spacing();
-                ImGui.TextColored(UiTheme.ErrorColor, _fontActionError);
+                ImGui.TextColored(UiTheme.ErrorColor, error);
             }
 
             if (_fontPacks is { Count: > 0 })
@@ -532,7 +525,7 @@ public sealed class FirstRunWindow : Window, IDisposable
                         ImGui.Spacing();
                         ImGui.BeginDisabled(_fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts);
                         if (UiTheme.DrawAccentButton($"{text.FontApplyReload}###setupApplyReloadFont"))
-                            _fontReplacement.ApplyAndReload(true);
+                            _fontReplacement.ApplyAndReload(_configuration.Enabled);
                         ImGui.EndDisabled();
                     }
                 }
@@ -752,89 +745,14 @@ public sealed class FirstRunWindow : Window, IDisposable
         return null;
     }
 
-    private void StartFontDownload()
-    {
-        if (_disposed || _fontDownloadTask is not null)
-            return;
-
-        _fontActionError = null;
-        _fontDownloadProgress = 0f;
-        var token = _disposeCts.Token;
-        _fontDownloadTask = Task.Run(() => FontPackDownload.DownloadAndImportAsync(
-            _fontReplacement.Packs,
-            progress => _fontDownloadProgress = progress,
-            token), token);
-    }
-
     private void ChooseFontPack()
     {
         _fileDialog.OpenFileDialog(_text.Strings.AddFontPack, ".ttmp2", (ok, path) =>
         {
-            if (_disposed || !ok || string.IsNullOrWhiteSpace(path) || _fontImportTask is not null)
+            if (_disposed || !ok || string.IsNullOrWhiteSpace(path))
                 return;
 
-            _fontActionError = null;
-            _fontImportTask = Task.Run(() => _fontReplacement.Import(path));
+            _fontPackOps.StartImport(path, alwaysSelect: true, initiatedBySetup: true);
         });
-    }
-
-    private void ConsumeFontTasks()
-    {
-        if (_disposed)
-            return;
-
-        if (_fontDownloadTask is { IsCompleted: true } download)
-        {
-            _fontDownloadTask = null;
-            if (download.IsCanceled)
-                return;
-
-            if (download.IsFaulted)
-            {
-                _fontActionError = download.Exception?.GetBaseException().Message ?? "Font pack download failed.";
-                return;
-            }
-
-            var result = download.Result;
-            _fontPacks = null;
-            EnsureFontPacksLoaded();
-            if (result is { Success: true, Pack: not null })
-            {
-                _configuration.ActiveFontPack = result.Pack.Id;
-                _state.FontInstalledDuringSetup = true;
-                _applySettings();
-            }
-            else
-            {
-                _fontActionError = result.Message;
-            }
-        }
-
-        if (_fontImportTask is { IsCompleted: true } import)
-        {
-            _fontImportTask = null;
-            if (import.IsCanceled)
-                return;
-
-            if (import.IsFaulted)
-            {
-                _fontActionError = import.Exception?.GetBaseException().Message ?? "Font pack import failed.";
-                return;
-            }
-
-            var result = import.Result;
-            _fontPacks = null;
-            EnsureFontPacksLoaded();
-            if (result is { Success: true, Pack: not null })
-            {
-                _configuration.ActiveFontPack = result.Pack.Id;
-                _state.FontInstalledDuringSetup = true;
-                _applySettings();
-            }
-            else
-            {
-                _fontActionError = result.Message;
-            }
-        }
     }
 }
