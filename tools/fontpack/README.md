@@ -7,10 +7,12 @@ which Adobe publishes under the SIL Open Font License 1.1.
 
 ## Files
 
-- `SinophoneCJK.json` is a FontEditor preset (using `Source Han Sans TC`, which covers all `U+4E00–U+9FFF`
-  Traditional and Simplified Chinese characters). It combines the local game install's official fonts
-  for Latin, numbers, and UI icons with Source Han Sans for CJK glyphs, fits within FFXIV's
-  6-atlas-texture lobby limit (and 7-texture in-game limit), and maps all `*_lobby` fonts.
+- `SinophoneCJK.json` is a FontEditor preset (using `Source Han Sans TC`, which covers `U+4E00–U+9FFF`,
+  CJK Extension A `U+3400–U+4DBF`, CJK Compatibility Ideographs `U+F900–U+FAFF`, and fullwidth
+  currency/symbol glyphs `U+FFE0–U+FFE6` across all 18 CJK text faces). It combines the local game
+  install's official fonts for Latin, numbers, and UI icons with Source Han Sans for CJK glyphs,
+  fits within FFXIV's 6-atlas-texture lobby limit (and 7-texture in-game limit), and maps all
+  `*_lobby` fonts.
 - `Build-FontPack.ps1` opens the preset in Soreepeong's FontEditor and exports a `.ttmp2`.
 - `LICENSE-SourceHanSans.txt` is the font license. It must travel with every pack.
 - `LICENSE-FontChanger.txt` covers the preset format and the tool that writes the pack.
@@ -36,7 +38,9 @@ FontEditor is a Windows program, so run this on a Windows machine or in a local 
 ## Check
 
 Check the built pack before publishing. The script reads the pack with the same extractor the
-plugin uses and fails when a font table is too small to hold CJK glyphs:
+plugin uses and fails when a font table is too small to hold CJK glyphs. After expanding preset
+codepoint ranges, confirm the rebuilt pack stays within FFXIV's 6-texture lobby and 7-texture
+in-game atlas limits:
 
 ```powershell
 pwsh -File scripts/Test-FontPack.ps1 -Path ./SinophoneCJK.ttmp2

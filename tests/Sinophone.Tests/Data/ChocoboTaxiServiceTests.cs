@@ -7,10 +7,21 @@ public class ChocoboTaxiServiceTests
     [Theory]
     [InlineData("Chocobokeep", 0u)]
     [InlineData("chocobo porter", 0u)]
+    [InlineData("チョコボ留", 0u)]
+    [InlineData("Chocobowart", 0u)]
+    [InlineData("Loueur de chocobos", 0u)]
     [InlineData("Falcon Porter", 100u)]
     [InlineData("Kojin Porter", 100u)]
+    [InlineData("ファルコンポーター", 100u)]
+    [InlineData("コウジン族の運び屋", 100u)]
+    [InlineData("Falkenwart", 100u)]
+    [InlineData("Fauconnier", 100u)]
     [InlineData("Amarokeep", 200u)]
+    [InlineData("アマロ留", 200u)]
     [InlineData("alpaca handler", 300u)]
+    [InlineData("アルパカ運び", 300u)]
+    [InlineData("Alpaka-Führer", 300u)]
+    [InlineData("Éleveur d'alpagas", 300u)]
     public void FamilyOfSpeaker_MapsKnownServicesCaseInsensitively(string speaker, uint expected)
         => Assert.Equal(expected, ChocoboTaxiService.FamilyOfSpeaker(speaker));
 

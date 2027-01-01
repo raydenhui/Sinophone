@@ -556,33 +556,52 @@ public sealed partial class TranslationStore
     }
 
     /// <summary>
-    /// True when two English lines are close enough to be the same dump line. The game can
-    /// substitute a race, class, or other player word that the dump resolved to one value; those
-    /// lines share a long prefix or suffix. A reused menu key names a completely different line
-    /// and shares neither.
+    /// True when two lines are close enough to be the same dump line. The game can substitute a
+    /// race, class, or other player word that the dump resolved to one value; those lines share a
+    /// long prefix or suffix (at least 6 characters when both lines contain CJK text, and 12
+    /// otherwise). A reused menu key names a completely different line and shares neither.
     /// </summary>
-    private static bool IsCloseEnough(string a, string b)
+    internal static bool IsCloseEnough(string a, string b)
     {
         if (string.Equals(a, b, StringComparison.Ordinal))
             return true;
 
+        var minMatch = ContainsCjk(a) && ContainsCjk(b) ? 6 : 12;
         var length = Math.Min(a.Length, b.Length);
-        if (length < 12)
+        if (length < minMatch)
             return false;
 
         var prefix = 0;
         while (prefix < length && a[prefix] == b[prefix])
             prefix++;
 
-        if (prefix >= 12)
+        if (prefix >= minMatch)
             return true;
 
         var suffix = 0;
         while (suffix < length && a[a.Length - 1 - suffix] == b[b.Length - 1 - suffix])
             suffix++;
 
-        return suffix >= 12;
+        return suffix >= minMatch;
     }
+
+    private static bool ContainsCjk(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (IsCjkChar(ch))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsCjkChar(char ch)
+        => ch is (>= '\u3000' and <= '\u30FF')
+            or (>= '\u3400' and <= '\u4DBF')
+            or (>= '\u4E00' and <= '\u9FFF')
+            or (>= '\uF900' and <= '\uFAFF')
+            or (>= '\uFF65' and <= '\uFF9F');
 
     internal bool TryGetDialogueById(
         string? englishText,
