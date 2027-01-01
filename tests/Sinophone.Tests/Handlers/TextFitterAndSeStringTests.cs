@@ -171,4 +171,122 @@ public unsafe class TextFitterAndSeStringTests : IDisposable
         Assert.Equal(expected, NativeTextScript.IsProbablyUntranslated(text.AsSpan()));
         Assert.Equal(expected, NativeTextScript.IsProbablyUntranslated(Encoding.UTF8.GetBytes(text)));
     }
+
+    [Fact]
+    public void TryBuildWholeSeStringOutput_PreservesBalancedInnerFormatting_AndFailsOpenOnOddOrNonBenignMacros()
+    {
+        byte[] italicOn = [0x02, (byte)Lumina.Text.Payloads.MacroCode.Italic, 0x02, 0x02, 0x03];
+        byte[] italicOff = [0x02, (byte)Lumina.Text.Payloads.MacroCode.Italic, 0x02, 0x01, 0x03];
+        byte[] colorOn = [0x02, (byte)Lumina.Text.Payloads.MacroCode.ColorType, 0x03, 0xF4, 0x01, 0x03];
+        byte[] colorOff = [0x02, (byte)Lumina.Text.Payloads.MacroCode.ColorType, 0x01, 0x03];
+        byte[] linkMacro = [0x02, (byte)Lumina.Text.Payloads.MacroCode.Link, 0x02, 0x01, 0x03];
+
+        // Balanced inner Italic pair inside outer Italic pair keeps outer Italic intact (STORY-08).
+        byte[] nestedItalic = [.. italicOn, .. "The "u8, .. italicOn, .. "Ship"u8, .. italicOff, .. italicOff];
+        Assert.True(SeStringNodeText.TryBuildWholeSeStringOutput(
+            new Lumina.Text.ReadOnly.ReadOnlySeStringSpan(nestedItalic),
+            firstTextIndex: 1,
+            lastTextIndex: 4,
+            translated: "船隻",
+            encodeNewLinesAsMacro: false,
+            out var nestedOut));
+        Assert.True(nestedOut.AsSpan(0, italicOn.Length).SequenceEqual(italicOn));
+        Assert.True(nestedOut.AsSpan(nestedOut.Length - 1 - italicOff.Length, italicOff.Length).SequenceEqual(italicOff));
+
+        // Real text-span bounds (firstTextIndex=1, lastTextIndex=3) keep the outer pair and drop the inner closing macro.
+        Assert.True(SeStringNodeText.TryBuildWholeSeStringOutput(
+            new Lumina.Text.ReadOnly.ReadOnlySeStringSpan(nestedItalic),
+            firstTextIndex: 1,
+            lastTextIndex: 3,
+            translated: "船隻",
+            encodeNewLinesAsMacro: false,
+            out var nestedTextSpanOut));
+        byte[] expectedNested = [.. italicOn, .. "船隻"u8, .. italicOff, 0x00];
+        Assert.Equal(expectedNested, nestedTextSpanOut);
+
+        // Leading-open closed inside [firstTextIndex, lastTextIndex] drops the orphan leading macro.
+        byte[] leadClosedInside = [.. colorOn, .. "A"u8, .. colorOff, .. " B"u8];
+        Assert.True(SeStringNodeText.TryBuildWholeSeStringOutput(
+            new Lumina.Text.ReadOnly.ReadOnlySeStringSpan(leadClosedInside),
+            firstTextIndex: 1,
+            lastTextIndex: 3,
+            translated: "甲乙",
+            encodeNewLinesAsMacro: false,
+            out var leadDropOut));
+        Assert.Equal("甲乙", Encoding.UTF8.GetString(leadDropOut, 0, leadDropOut.Length - 1));
+
+        // Odd interior ColorType paired with trailing ColorType drops orphan trailing ColorType.
+        byte[] pairedColor = [.. "A "u8, .. colorOn, .. "B"u8, .. colorOff];
+        Assert.True(SeStringNodeText.TryBuildWholeSeStringOutput(
+            new Lumina.Text.ReadOnly.ReadOnlySeStringSpan(pairedColor),
+            firstTextIndex: 0,
+            lastTextIndex: 2,
+            translated: "甲乙",
+            encodeNewLinesAsMacro: false,
+            out var colorOut));
+        Assert.Equal("甲乙", Encoding.UTF8.GetString(colorOut, 0, colorOut.Length - 1));
+
+        // Odd total ColorType fails open.
+        byte[] oddColor = [.. "A "u8, .. colorOn, .. "B"u8];
+        Assert.False(SeStringNodeText.TryBuildWholeSeStringOutput(
+            new Lumina.Text.ReadOnly.ReadOnlySeStringSpan(oddColor),
+            firstTextIndex: 0,
+            lastTextIndex: 2,
+            translated: "甲乙",
+            encodeNewLinesAsMacro: false,
+            out _));
+
+        // Non-benign interior macro (Link) fails open.
+        byte[] withLink = [.. "A "u8, .. linkMacro, .. "B"u8];
+        Assert.False(SeStringNodeText.TryBuildWholeSeStringOutput(
+            new Lumina.Text.ReadOnly.ReadOnlySeStringSpan(withLink),
+            firstTextIndex: 0,
+            lastTextIndex: 2,
+            translated: "甲乙",
+            encodeNewLinesAsMacro: false,
+            out _));
+
+        // Truncated 0x02 buffer fails open without throwing.
+        byte[] truncated = [0x02, 0x13, 0x05, 0x01];
+        Assert.False(SeStringNodeText.TryTranslateWithIconFallback(
+            truncated,
+            state: 0,
+            static (in int _, string _, bool _, ref bool _, out string k, out string t) => { k = "x"; t = "x"; return true; },
+            tryTranslatePayload: null,
+            out _,
+            out _,
+            out _));
+    }
+
+    [Fact]
+    public void TextFitter_GuardsSurrogatePairsAndNonBilingualChineseParentheticals()
+    {
+        static int Measure(string s) => s.EnumerateRunes().Count() * 10;
+
+        // CJK Extension B surrogate pairs must never be split into unpaired surrogates.
+        var extB = "𠀀𠀁𠀂𠀃";
+        var truncated = TextFitter.TruncateToFit(extB, 30, Measure);
+        Assert.All(truncated.EnumerateRunes(), r => Assert.True(Rune.IsValid(r.Value)));
+        Assert.Equal("𠀀𠀁…", truncated);
+
+        var singleExtB = TextFitter.TruncateToFit("𠀀", 5, Measure);
+        Assert.Equal("𠀀", singleExtB);
+
+        // Non-bilingual Chinese parenthetical must NOT be stripped down to the left side alone.
+        var chineseQualifier = TextFitter.TruncateToFit("大召喚術 (強化)", 60, Measure);
+        Assert.NotEqual("大召喚術", chineseQualifier);
+        Assert.EndsWith("…", chineseQualifier);
+
+        // Bilingual label with nested English parentheses still trims only the English copy.
+        var nestedBilingual = TextFitter.TruncateToFit("恢復藥水 (Potion (HQ))", 120, Measure);
+        Assert.StartsWith("恢復藥水 (", nestedBilingual);
+        Assert.EndsWith("…)", nestedBilingual);
+    }
+
+    [Fact]
+    public void NativeCStringRing_ThrowsOnNonPositiveCapacity()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new NativeCStringRing(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new NativeCStringRing(-1));
+    }
 }

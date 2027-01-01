@@ -1,6 +1,9 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using Dalamud.Game;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Plugin.Services;
 using Sinophone.Data;
 using Sinophone.Handlers;
 
@@ -161,6 +164,191 @@ public class SelectionDialogLanguageTests
         Assert.NotNull(capturedIndices);
         Assert.Equal([1], capturedIndices);
         Assert.Equal("<num(lnum1)>", capturedMacro);
+    }
+
+    [Fact]
+    public void ResolveAddonText_HandlesFullwidthDigitsDurationGuardDotDatesLeapDayAndInvalidMeridiem()
+    {
+        // Fullwidth Japanese digits must not throw FormatException.
+        Assert.Equal("2026/8/27 14:30", SelectionPromptText.ResolveAddonText(
+            DateTemplate, "２０２６年８月２７日 １４：３０", now: Now));
+        Assert.Equal("20:30", SelectionPromptText.ResolveAddonText(
+            "<Time(IntegerParameter(1))/><Value>TopLevelParameter(218)</Value>:<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>",
+            "午後８時３０分",
+            now: Now));
+
+        // JP duration "1時間後" must NOT match "1時" as clock 01:00.
+        Assert.Equal("14:30", SelectionPromptText.ResolveAddonText(
+            "<Time(IntegerParameter(1))/><Value>TopLevelParameter(218)</Value>:<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>",
+            "1時間後 (14:30)",
+            now: Now));
+
+        // Dot date is always day-first even with default English language.
+        Assert.Equal("2026/8/5 14:00", SelectionPromptText.ResolveAddonText(
+            DateTemplate, "05.08.2026 14 Uhr", now: Now));
+
+        // French slash date and 14h30 clock with ClientLanguage.French.
+        Assert.Equal("2026/8/5 14:30", SelectionPromptText.ResolveAddonText(
+            DateTemplate, "05/08/2026 14h30", now: Now, clientLanguage: Dalamud.Game.ClientLanguage.French));
+
+        // Yearless 2/29 probes the next leap year (2028 from 2027); explicit 2027/2/29 stays rejected.
+        var nonLeapNow = new DateTime(2027, 1, 15);
+        Assert.Equal("2028/2/29", SelectionPromptText.ResolveAddonText(
+            "<Time(IntegerParameter(1))/><Value>TopLevelParameter(222)</Value>/<Value>TopLevelParameter(221)</Value>/<Value>TopLevelParameter(219)</Value>",
+            "Ends 2/29.",
+            now: nonLeapNow));
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(
+            "<Time(IntegerParameter(1))/><Value>TopLevelParameter(222)</Value>/<Value>TopLevelParameter(221)</Value>/<Value>TopLevelParameter(219)</Value>",
+            "Ends 2027/2/29.",
+            now: nonLeapNow));
+
+        // Invalid 12-hour clock with meridiem must be rejected.
+        Assert.Equal(string.Empty, SelectionPromptText.ResolveAddonText(
+            "<Time(IntegerParameter(1))/><Value>TopLevelParameter(218)</Value>:<TwoDigitValue>TopLevelParameter(217)</TwoDigitValue>",
+            "Starts at 15 p.m.",
+            now: Now));
+    }
+
+    [Fact]
+    public void ResolveAddonText_PrefersExplicitWeekdayWhenYearMissing_AndSupportsDeFrJaPrompts()
+    {
+        const string weekdayTemplate = "<Time(IntegerParameter(1))/><Value>TopLevelParameter(220)</Value>";
+        // In 2026, 8/27 is Thursday (5), so explicit Friday (6) must win when !hasYear.
+        Assert.Equal("6", SelectionPromptText.ResolveAddonText(
+            weekdayTemplate, "8/27 (Friday)", now: new DateTime(2026, 1, 1)));
+        Assert.Equal("2", SelectionPromptText.ResolveAddonText(
+            weekdayTemplate, "Montag 14 Uhr", now: Now, clientLanguage: Dalamud.Game.ClientLanguage.German));
+        Assert.Equal("2", SelectionPromptText.ResolveAddonText(
+            weekdayTemplate, "lundi 14h30", now: Now, clientLanguage: Dalamud.Game.ClientLanguage.French));
+        Assert.Equal("2", SelectionPromptText.ResolveAddonText(
+            weekdayTemplate, "月曜日 14:00", now: Now, clientLanguage: Dalamud.Game.ClientLanguage.Japanese));
+        Assert.Equal("5", SelectionPromptText.ResolveAddonText(
+            weekdayTemplate, "8月27日(木)", now: Now, clientLanguage: Dalamud.Game.ClientLanguage.Japanese));
+
+        // DE/FR quotes and levels.
+        Assert.Equal("接受「Ein neuer Tag」", SelectionPromptText.ResolveAddonText(
+            "接受「<Highlight>StringParameter(1)</Highlight>」", "„Ein neuer Tag“ annehmen?",
+            clientLanguage: Dalamud.Game.ClientLanguage.German));
+        Assert.Equal("接受「Un nouveau jour」", SelectionPromptText.ResolveAddonText(
+            "接受「<Highlight>StringParameter(1)</Highlight>」", "Accepter « Un nouveau jour » ?",
+            clientLanguage: Dalamud.Game.ClientLanguage.French));
+        Assert.Equal("等级90 品级500", SelectionPromptText.ResolveAddonText(
+            "等级<Value>IntegerParameter(2)</Value> 品级<Value>IntegerParameter(3)</Value>",
+            "Stufe 90 / Gegenstandsstufe 500",
+            clientLanguage: Dalamud.Game.ClientLanguage.German));
+        Assert.Equal("等级90 品级500", SelectionPromptText.ResolveAddonText(
+            "等级<Value>IntegerParameter(2)</Value> 品级<Value>IntegerParameter(3)</Value>",
+            "Niveau 90 / Niveau d'objet : 500",
+            clientLanguage: Dalamud.Game.ClientLanguage.French));
+
+        // Locale-gated thousands separators in AddonTemplateEvaluator and SelectionPromptText.
+        var evaluator = new StubSeStringEvaluator(static (_, locals) => locals[0].UIntValue.ToString());
+        Assert.Equal("2000", SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<num(lnum1)>", ["2.000"], [1], clientLanguage: Dalamud.Game.ClientLanguage.German));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<num(lnum1)>", ["2.000"], [1], clientLanguage: Dalamud.Game.ClientLanguage.English));
+        Assert.Equal("2000", SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<num(lnum1)>", ["2\u00A0000"], [1], clientLanguage: Dalamud.Game.ClientLanguage.French));
+        Assert.Null(SelectionPromptText.EvaluateAddonTemplate(
+            evaluator, "<num(lnum1)>", ["2\u00A0000"], [1], clientLanguage: Dalamud.Game.ClientLanguage.English));
+
+        const string amountTemplate = "<If(GreaterThan(IntegerParameter(1),1000))>大额<Else/>小额</If>(<Value>IntegerParameter(1)</Value>)";
+        Assert.Equal("大额(2.000)", SelectionPromptText.ResolveAddonText(
+            amountTemplate, "Costs 2.000 Gil", clientLanguage: Dalamud.Game.ClientLanguage.German));
+        Assert.Equal("大额(2 000)", SelectionPromptText.ResolveAddonText(
+            amountTemplate, "Coûte 2\u00A0000 gils", clientLanguage: Dalamud.Game.ClientLanguage.French));
+        Assert.Equal("小额(2)", SelectionPromptText.ResolveAddonText(
+            amountTemplate, "Costs 2.000 Gil", clientLanguage: Dalamud.Game.ClientLanguage.English));
+    }
+
+    [Fact]
+    public void AddonTemplateEvaluator_RecordsFailureTraceOnParseAndEvalErrors()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "sinophone-wp21-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var recorder = new Sinophone.Diagnostics.FailureRecorder(
+                tempDir,
+                new Sinophone.Diagnostics.FailureBuildInfo("1.0", "art", "7.0", "English", 10),
+                Sinophone.Diagnostics.FailureLevel.All);
+
+            var traceParse = recorder.Begin("Selection", "Test", "raw-parse")!;
+            var okEval = new StubSeStringEvaluator(static (_, _) => "ok");
+            Assert.Null(AddonTemplateEvaluator.Evaluate(okEval, "<unclosed(", ["1"], [1], traceParse));
+            Assert.Contains(traceParse.Case.Steps, s => s.Stage == "addonTemplate.parse");
+
+            var traceEval = recorder.Begin("Selection", "Test", "raw-eval")!;
+            var throwingEval = new StubSeStringEvaluator(static (_, _) => throw new InvalidOperationException("boom"));
+            Assert.Null(AddonTemplateEvaluator.Evaluate(throwingEval, "<num(lnum1)>", ["1"], [1], traceEval));
+            Assert.Contains(traceEval.Case.Steps, s => s.Stage == "addonTemplate.eval" && s.Result == nameof(InvalidOperationException));
+
+            // Null trace stays safe.
+            Assert.Null(AddonTemplateEvaluator.Evaluate(throwingEval, "<num(lnum1)>", ["1"], [1], trace: null));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private sealed class StubSeStringEvaluator(
+        Func<Lumina.Text.ReadOnly.ReadOnlySeString, Span<Dalamud.Game.Text.Evaluator.SeStringParameter>, string> eval)
+        : Dalamud.Plugin.Services.ISeStringEvaluator
+    {
+        public Lumina.Text.ReadOnly.ReadOnlySeString Evaluate(
+            Lumina.Text.ReadOnly.ReadOnlySeString seString,
+            Span<Dalamud.Game.Text.Evaluator.SeStringParameter> localParameters = default,
+            Dalamud.Game.ClientLanguage? language = null)
+            => new(Encoding.UTF8.GetBytes(eval(seString, localParameters)));
+
+        public Lumina.Text.ReadOnly.ReadOnlySeString Evaluate(
+            Lumina.Text.ReadOnly.ReadOnlySeStringSpan seString,
+            Span<Dalamud.Game.Text.Evaluator.SeStringParameter> localParameters = default,
+            Dalamud.Game.ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public Lumina.Text.ReadOnly.ReadOnlySeString EvaluateMacroString(
+            string macroString,
+            Span<Dalamud.Game.Text.Evaluator.SeStringParameter> localParameters = default,
+            Dalamud.Game.ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public Lumina.Text.ReadOnly.ReadOnlySeString EvaluateMacroString(
+            ReadOnlySpan<byte> macroString,
+            Span<Dalamud.Game.Text.Evaluator.SeStringParameter> localParameters = default,
+            Dalamud.Game.ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public Lumina.Text.ReadOnly.ReadOnlySeString EvaluateFromAddon(
+            uint rowId,
+            Span<Dalamud.Game.Text.Evaluator.SeStringParameter> localParameters = default,
+            Dalamud.Game.ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public Lumina.Text.ReadOnly.ReadOnlySeString EvaluateFromLobby(
+            uint rowId,
+            Span<Dalamud.Game.Text.Evaluator.SeStringParameter> localParameters = default,
+            Dalamud.Game.ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public Lumina.Text.ReadOnly.ReadOnlySeString EvaluateFromLogMessage(
+            uint rowId,
+            Span<Dalamud.Game.Text.Evaluator.SeStringParameter> localParameters = default,
+            Dalamud.Game.ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public string EvaluateActStr(
+            ActionKind actionKind,
+            uint actionId,
+            Dalamud.Game.ClientLanguage? language = null)
+            => throw new NotImplementedException();
+
+        public string EvaluateObjStr(
+            Dalamud.Game.ClientState.Objects.Enums.ObjectKind objectKind,
+            uint objectId,
+            Dalamud.Game.ClientLanguage? language = null)
+            => throw new NotImplementedException();
     }
 
     private sealed class FakeAddonDescriptor(

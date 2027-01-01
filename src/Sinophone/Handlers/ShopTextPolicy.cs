@@ -278,6 +278,15 @@ internal static class ShopTextPolicy
     /// truncates only the translated core so trailing HQ/stack suffixes are never clipped by
     /// ellipsis on narrow list columns.
     /// </summary>
+    private readonly record struct ShopSeStringState(
+        ShopLookup ShopLookup,
+        IReadOnlyDictionary<string, string>? ItemOverrides,
+        IReadOnlyDictionary<string, string>? ShopOverrides,
+        bool TranslateItems,
+        bool TranslateShops,
+        bool ShowItemEnglish,
+        Func<string, string, bool, string>? FitCoreWithSuffix);
+
     public static bool TryTranslateSeString(
         ReadOnlySpan<byte> rawBytes,
         ShopLookup shopLookup,
@@ -291,192 +300,77 @@ internal static class ShopTextPolicy
         out byte[] translatedUtf8,
         out bool isMultiLine)
     {
-        displayKey = string.Empty;
-        translatedUtf8 = [];
-        isMultiLine = false;
-
         if (rawBytes.IsEmpty || (!translateItems && !translateShops))
-            return false;
-
-        var seString = new ReadOnlySeStringSpan(rawBytes);
-
-        // Extract plain text once for whole-SeString lookup (hyphenated items, NBSP, mid-phrase
-        // italic, and multi-line InclusionShopWelcomText), decor-icon budgeting, and multiline detection.
-        var plainBuilder = new StringBuilder(rawBytes.Length);
-        var hasDecorIcon = false;
-        var hasNewLineMacro = false;
-        var hasInteriorIcon = false;
-        var seenIconAfterText = false;
-        var firstTextIndex = -1;
-        var lastTextIndex = -1;
-        var payloadCount = 0;
-        foreach (var payload in seString)
         {
-            var currentIndex = payloadCount++;
-            if (payload.Type == ReadOnlySePayloadType.Macro)
-            {
-                switch (payload.MacroCode)
-                {
-                    case MacroCode.NewLine:
-                        plainBuilder.Append('\n');
-                        hasNewLineMacro = true;
-                        isMultiLine = true;
-                        break;
-                    case MacroCode.Hyphen:
-                        plainBuilder.Append('-');
-                        break;
-                    case MacroCode.NonBreakingSpace:
-                        plainBuilder.Append(' ');
-                        break;
-                    case MacroCode.SoftHyphen:
-                        break;
-                    case MacroCode.Icon:
-                    case MacroCode.Icon2:
-                        hasDecorIcon = true;
-                        if (firstTextIndex >= 0)
-                            seenIconAfterText = true;
-                        break;
-                }
-
-                continue;
-            }
-
-            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
-            {
-                if (firstTextIndex < 0)
-                    firstTextIndex = currentIndex;
-                else if (seenIconAfterText)
-                    hasInteriorIcon = true;
-
-                lastTextIndex = currentIndex;
-                var segment = Encoding.UTF8.GetString(payload.Body);
-                if (segment.Contains('\u00A0'))
-                    segment = segment.Replace('\u00A0', ' ');
-                if (segment.IndexOfAny(['\r', '\n']) >= 0)
-                    isMultiLine = true;
-                plainBuilder.Append(segment);
-            }
+            displayKey = string.Empty;
+            translatedUtf8 = [];
+            isMultiLine = false;
+            return false;
         }
 
-        if (payloadCount == 0)
-            return false;
+        var state = new ShopSeStringState(
+            shopLookup,
+            itemOverrides,
+            shopOverrides,
+            translateItems,
+            translateShops,
+            showItemEnglish,
+            fitCoreWithSuffix);
 
-        var plainText = plainBuilder.ToString();
-        if (string.IsNullOrWhiteSpace(plainText))
-            return false;
-
-        // Try matching the full reconstructed SeString plain text first so hyphenated items
-        // ("Hi<Hyphen>Potion", "Neo<Hyphen>Ishgardian ..."), NBSP labels, mid-phrase italics,
-        // and multi-line InclusionShopWelcomText translate as one entry while preserving outer
-        // color/icon macro envelopes and trailing HQ/Collectible/stack suffixes.
-        if (firstTextIndex >= 0
-            && !hasInteriorIcon
-            && (payloadCount > 1 || isMultiLine)
-            && TryTranslateLine(
-                plainText,
-                shopLookup,
-                itemOverrides,
-                shopOverrides,
-                translateItems,
-                translateShops,
-                showItemEnglish,
-                out var wholePrefix,
-                out var wholeCore,
-                out var wholeSuffix,
-                out var wholePua))
-        {
-            var wholeHead = wholePrefix.Length == 0 ? wholeCore : string.Concat(wholePrefix, wholeCore);
-            if (wholeHead.IndexOfAny(['\r', '\n']) >= 0 || wholeSuffix.IndexOfAny(['\r', '\n']) >= 0)
-                isMultiLine = true;
-
-            var wholeDecorPresent = hasDecorIcon || wholePua;
-            var wholeTranslated = !isMultiLine && fitCoreWithSuffix is not null
-                ? fitCoreWithSuffix(wholeHead, wholeSuffix, wholeDecorPresent)
-                : wholeSuffix.Length == 0
-                    ? wholeHead
-                    : string.Concat(wholeHead, wholeSuffix);
-
-            if (!string.IsNullOrEmpty(wholeTranslated))
+        return SeStringNodeText.TryTranslateWithIconFallback(
+            rawBytes,
+            in state,
+            static (in ShopSeStringState s, string plainText, bool hasDecorIcon, ref bool multiLine, out string key, out string translated) =>
             {
-                var encodeNewLines = hasNewLineMacro || wholeTranslated.IndexOfAny(['\r', '\n']) >= 0;
-                var wholeBytes = SeStringNodeText.BuildWholeSeStringOutput(seString, firstTextIndex, lastTextIndex, wholeTranslated, encodeNewLines);
-                if (!wholeBytes.AsSpan(0, wholeBytes.Length - 1).SequenceEqual(rawBytes))
+                key = string.Empty;
+                translated = string.Empty;
+                if (!TryTranslateLine(
+                        plainText,
+                        s.ShopLookup,
+                        s.ItemOverrides,
+                        s.ShopOverrides,
+                        s.TranslateItems,
+                        s.TranslateShops,
+                        s.ShowItemEnglish,
+                        out var wholePrefix,
+                        out var wholeCore,
+                        out var wholeSuffix,
+                        out var wholePua))
                 {
-                    displayKey = wholeTranslated;
-                    translatedUtf8 = wholeBytes;
-                    return true;
+                    return false;
                 }
-            }
-        }
 
-        string?[]? replacements = null;
-        var anyTranslated = false;
-        var firstTranslatedKey = string.Empty;
-        var index = 0;
+                var wholeHead = wholePrefix.Length == 0 ? wholeCore : string.Concat(wholePrefix, wholeCore);
+                if (wholeHead.IndexOfAny(['\r', '\n']) >= 0 || wholeSuffix.IndexOfAny(['\r', '\n']) >= 0)
+                    multiLine = true;
 
-        foreach (var payload in seString)
-        {
-            var currentIndex = index++;
-            if (payload.Type != ReadOnlySePayloadType.Text || payload.Body.IsEmpty)
-                continue;
-
-            var text = Encoding.UTF8.GetString(payload.Body);
-            if (TryTranslateTextPayload(
-                    text,
-                    shopLookup,
-                    itemOverrides,
-                    shopOverrides,
-                    translateItems,
-                    translateShops,
-                    showItemEnglish,
-                    !isMultiLine ? fitCoreWithSuffix : null,
+                var wholeDecorPresent = hasDecorIcon || wholePua;
+                translated = !multiLine && s.FitCoreWithSuffix is not null
+                    ? s.FitCoreWithSuffix(wholeHead, wholeSuffix, wholeDecorPresent)
+                    : wholeSuffix.Length == 0
+                        ? wholeHead
+                        : string.Concat(wholeHead, wholeSuffix);
+                key = translated;
+                return !string.IsNullOrEmpty(translated);
+            },
+            static (in ShopSeStringState s, string payloadText, bool hasDecorIcon, bool multiLine, out string replaced, out bool payloadHasPua) =>
+            {
+                payloadHasPua = false;
+                return TryTranslateTextPayload(
+                    payloadText,
+                    s.ShopLookup,
+                    s.ItemOverrides,
+                    s.ShopOverrides,
+                    s.TranslateItems,
+                    s.TranslateShops,
+                    s.ShowItemEnglish,
+                    !multiLine ? s.FitCoreWithSuffix : null,
                     hasDecorIcon,
-                    out var replaced))
-            {
-                replacements ??= new string?[payloadCount];
-                replacements[currentIndex] = replaced;
-                anyTranslated = true;
-                if (firstTranslatedKey.Length == 0)
-                    firstTranslatedKey = replaced;
-            }
-        }
-
-        if (!anyTranslated || replacements is null)
-            return false;
-
-        var outputByteCount = 0;
-        index = 0;
-        foreach (var payload in seString)
-        {
-            outputByteCount += replacements[index] is { } rep
-                ? SeStringNodeText.MeasureTranslatedSeStringBytes(rep)
-                : payload.EnvelopeByteLength;
-            index++;
-        }
-
-        var output = new byte[outputByteCount + 1];
-        var cursor = 0;
-        index = 0;
-        foreach (var payload in seString)
-        {
-            if (replacements[index] is { } rep)
-            {
-                cursor += SeStringNodeText.WriteTranslatedSeStringBytes(rep, output.AsSpan(cursor));
-            }
-            else
-            {
-                cursor += payload.WriteEnvelopeTo(output.AsSpan(cursor));
-            }
-
-            index++;
-        }
-
-        if (output.AsSpan(0, cursor).SequenceEqual(rawBytes))
-            return false;
-
-        displayKey = firstTranslatedKey;
-        translatedUtf8 = output;
-        return true;
+                    out replaced);
+            },
+            out displayKey,
+            out translatedUtf8,
+            out isMultiLine);
     }
 
     private static bool TryTranslateTextPayload(

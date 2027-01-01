@@ -913,6 +913,30 @@ public sealed unsafe class ShopHandlerTests : IDisposable
             SeStringNodeText.DecodeSeStringPlainText(softShopOverrideOut.AsSpan(0, softShopOverrideOut.Length - 1)));
     }
 
+    [Fact]
+    public void TryTranslateSeString_RejectsTruncatedAndHandlesColorTypeAndNonBenignMacros()
+    {
+        var lookup = CreateSampleShopLookup();
+        byte[] truncated = [0x02, 0x13, 0x05, 0x01];
+        Assert.False(ShopTextPolicy.TryTranslateSeString(
+            truncated, lookup, null, null, true, true, false, null, out _, out _, out _));
+
+        byte[] colorOn = [0x02, (byte)MacroCode.ColorType, 0x03, 0xF4, 0x01, 0x03];
+        byte[] colorOff = [0x02, (byte)MacroCode.ColorType, 0x01, 0x03];
+        byte[] balancedNested = [.. colorOn, .. "Purchase "u8, .. colorOn, .. "Weapons"u8, .. colorOff, .. colorOff];
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            balancedNested, lookup, null, null, false, true, false, null, out _, out var nestedOut, out _));
+        Assert.True(nestedOut.AsSpan(0, colorOn.Length).SequenceEqual(colorOn));
+        Assert.True(nestedOut.AsSpan(nestedOut.Length - 1 - colorOff.Length, colorOff.Length).SequenceEqual(colorOff));
+
+        // Non-benign interior Link falls through to per-payload without corrupting the Link macro.
+        byte[] link = [0x02, (byte)MacroCode.Link, 0x02, 0x01, 0x03];
+        byte[] withLink = [.. "Hi-Potion"u8, .. link, .. "Hi-Potion"u8];
+        Assert.True(ShopTextPolicy.TryTranslateSeString(
+            withLink, lookup, null, null, true, false, false, null, out _, out var linkOut, out _));
+        Assert.True(linkOut.AsSpan(0, linkOut.Length - 1).IndexOf(link) >= 0);
+    }
+
     private static ShopLookup CreateSampleShopLookup()
     {
         var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)

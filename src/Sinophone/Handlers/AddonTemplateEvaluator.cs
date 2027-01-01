@@ -3,6 +3,7 @@ using Dalamud.Game.Text.Evaluator;
 using Lumina.Text.Expressions;
 using Lumina.Text.Payloads;
 using Lumina.Text.ReadOnly;
+using Sinophone.Diagnostics;
 
 namespace Sinophone.Handlers;
 
@@ -35,7 +36,9 @@ internal static class AddonTemplateEvaluator
         ISeStringEvaluator? evaluator,
         string? macroTemplate,
         IReadOnlyList<string>? values,
-        IReadOnlyList<int>? indices)
+        IReadOnlyList<int>? indices,
+        FailureTrace? trace = null,
+        ClientLanguage clientLanguage = ClientLanguage.English)
     {
         if (evaluator is null || string.IsNullOrEmpty(macroTemplate))
             return null;
@@ -45,8 +48,9 @@ internal static class AddonTemplateEvaluator
         {
             parsed = ReadOnlySeString.FromMacroString(macroTemplate);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            trace?.Step("addonTemplate.parse", ex.GetType().Name);
             return null;
         }
 
@@ -55,18 +59,25 @@ internal static class AddonTemplateEvaluator
         var switchChecks = new List<(int ParamIndex, int CaseCount)>();
 
         if (!TryInspectMacroSpan(parsed.AsSpan(), requiredNumbers, requiredStrings, switchChecks, 0))
+        {
+            trace?.Step("addonTemplate.inspect", "unsupported");
             return null;
+        }
 
-        if (!TryBuildValidatedLocals(values, indices, requiredNumbers, requiredStrings, switchChecks, out var locals))
+        if (!TryBuildValidatedLocals(values, indices, requiredNumbers, requiredStrings, switchChecks, clientLanguage, out var locals))
+        {
+            trace?.Step("addonTemplate.locals", "invalid");
             return null;
+        }
 
         try
         {
             var text = evaluator.Evaluate(parsed, locals).ExtractText();
             return string.IsNullOrWhiteSpace(text) ? null : text;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            trace?.Step("addonTemplate.eval", ex.GetType().Name);
             return null;
         }
     }
@@ -197,6 +208,7 @@ internal static class AddonTemplateEvaluator
         HashSet<int> requiredNumbers,
         HashSet<int> requiredStrings,
         List<(int ParamIndex, int CaseCount)> switchChecks,
+        ClientLanguage clientLanguage,
         out SeStringParameter[] locals)
     {
         locals = [];
@@ -265,7 +277,7 @@ internal static class AddonTemplateEvaluator
                 continue;
             }
 
-            if (!TryParseUnsignedInteger(value, out var number))
+            if (!TryParseUnsignedInteger(value, clientLanguage, out var number))
                 return false;
 
             if (populated[index - 1])
@@ -303,38 +315,52 @@ internal static class AddonTemplateEvaluator
     }
 
     /// <summary>
-    /// Parses a plain unsigned integer (<c>5</c>, <c>05</c>, <c>2000</c>) or a properly
-    /// thousands-grouped unsigned integer (<c>2,000</c>, <c>1,234,567</c>). Rejects malformed
-    /// comma strings such as <c>1,2</c>, <c>,5,</c>, or <c>1,,000</c>.
+    /// Parses a plain unsigned integer (<c>5</c>, <c>05</c>, <c>2000</c>) or a strictly
+    /// thousands-grouped unsigned integer (<c>2,000</c>, German <c>2.000</c>, French
+    /// <c>2&nbsp;000</c>). Rejects mixed separators, malformed groupings, and non-locale separators.
     /// </summary>
-    private static bool TryParseUnsignedInteger(string value, out uint number)
+    private static bool TryParseUnsignedInteger(string value, ClientLanguage clientLanguage, out uint number)
     {
         number = 0;
         if (value.Length == 0)
             return false;
 
-        var commaIndex = value.IndexOf(',');
-        if (commaIndex < 0)
-            return uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number);
-
-        if (commaIndex is 0 or > 3)
-            return false;
-
-        for (var i = 0; i < commaIndex; i++)
+        var normalized = AddonTimeParser.NormalizeFullwidthDigits(value);
+        char separator = '\0';
+        for (var i = 0; i < normalized.Length; i++)
         {
-            if (value[i] is < '0' or > '9')
+            var ch = normalized[i];
+            if (ch is >= '0' and <= '9')
+                continue;
+
+            var allowed = ch == ','
+                          || (ch == '.' && clientLanguage == ClientLanguage.German)
+                          || (ch is '\u00A0' or '\u202F' && clientLanguage == ClientLanguage.French);
+            if (!allowed)
+                return false;
+
+            if (separator == '\0')
+                separator = ch;
+            else if (separator != ch)
                 return false;
         }
 
-        var pos = commaIndex;
-        while (pos < value.Length)
+        if (separator == '\0')
+            return uint.TryParse(normalized, NumberStyles.None, CultureInfo.InvariantCulture, out number);
+
+        var sepIndex = normalized.IndexOf(separator);
+        if (sepIndex is 0 or > 3)
+            return false;
+
+        var pos = sepIndex;
+        while (pos < normalized.Length)
         {
-            if (value[pos] != ',' || pos + 3 >= value.Length)
+            if (normalized[pos] != separator || pos + 3 >= normalized.Length)
                 return false;
 
-            if (value[pos + 1] is < '0' or > '9'
-                || value[pos + 2] is < '0' or > '9'
-                || value[pos + 3] is < '0' or > '9')
+            if (normalized[pos + 1] is < '0' or > '9'
+                || normalized[pos + 2] is < '0' or > '9'
+                || normalized[pos + 3] is < '0' or > '9')
             {
                 return false;
             }
@@ -342,7 +368,7 @@ internal static class AddonTemplateEvaluator
             pos += 4;
         }
 
-        var numeric = value.Replace(",", string.Empty, StringComparison.Ordinal);
+        var numeric = normalized.Replace(separator.ToString(), string.Empty, StringComparison.Ordinal);
         return uint.TryParse(numeric, NumberStyles.None, CultureInfo.InvariantCulture, out number);
     }
 }

@@ -1022,4 +1022,21 @@ public sealed class TargetHudGatingTests : IDisposable
         config.Enabled = false;
         Assert.False(TargetHudTextPolicy.IsAnyHudTargetInGameText(config));
     }
+
+    [Fact]
+    public void TryTranslateSeString_RejectsTruncatedOddColorAndNonBenignInteriorMacros()
+    {
+        ReadOnlySpan<ResolvedHudCandidate> candidates = [new("Spriggan", "魔石精", ShowEnglish: false)];
+
+        byte[] truncated = [0x02, 0x13, 0x05, 0x01];
+        Assert.False(TargetHudTextPolicy.TryTranslateSeString(truncated, candidates, null, out _, out _));
+
+        byte[] colorOn = [0x02, (byte)MacroCode.ColorType, 0x03, 0xF4, 0x01, 0x03];
+        byte[] oddColor = [.. "Spri"u8, .. colorOn, .. "ggan"u8];
+        Assert.False(TargetHudTextPolicy.TryTranslateSeString(oddColor, candidates, null, out _, out _));
+
+        byte[] link = [0x02, (byte)MacroCode.Link, 0x02, 0x01, 0x03];
+        byte[] withLink = [.. "Spri"u8, .. link, .. "ggan"u8];
+        Assert.False(TargetHudTextPolicy.TryTranslateSeString(withLink, candidates, null, out _, out _));
+    }
 }
