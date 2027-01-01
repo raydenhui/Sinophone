@@ -246,4 +246,17 @@ public class NativeProtectionTests
         Assert.NotNull(allowed);
         Assert.Equal([0], allowed.ToArray());
     }
+
+    [Fact]
+    public void CustomInstance_DoesNotBlockUnlistedTextCommandSheetsUnlessOptedIn()
+    {
+        var unblocked = new NativeProtection(protectedSheets: []);
+        Assert.False(unblocked.IsBlockedSheet("TextCommandAlias"));
+        Assert.False(unblocked.IsBlockedSheet("TextCommandParam"));
+
+        var blocked = new NativeProtection(protectedSheets: [], blockUnlistedTextCommandSheets: true);
+        Assert.True(blocked.IsBlockedSheet("TextCommandAlias"));
+        Assert.True(blocked.IsBlockedSheet("TextCommandParam"));
+        Assert.False(blocked.IsBlockedSheet("TextCommand"));
+    }
 }

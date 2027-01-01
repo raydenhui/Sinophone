@@ -249,6 +249,88 @@ public class FontPackStoreTests
         Assert.Contains("does not exist", result.Message);
     }
 
+    [Fact]
+    public void Import_ValidatesFinalTargetPathRatherThanStagingPath()
+    {
+        // Build a config dir whose store root length makes staging (.import-<8> + miedingermid_10.fdt = +37)
+        // exceed 259 chars while short pack "A" (+22) fits under 260.
+        using var shortFixture = new StoreFixture();
+        var shortBase = ExtendDirectoryToLength(shortFixture.Root, 230 - FontPackStore.PacksDirectoryName.Length - 1);
+        var shortStore = new FontPackStore(shortBase);
+        var shortPack = shortFixture.WritePack("A", ToyFiles());
+        var shortResult = shortStore.Import(shortPack);
+        Assert.True(shortResult.Success, shortResult.Message);
+        Assert.Empty(Directory.GetDirectories(shortStore.Root, ".import-*"));
+
+        // Build a config dir where staging (<260) fits, but a long pack name (+71) exceeds 259 chars.
+        using var longFixture = new StoreFixture();
+        var longBase = ExtendDirectoryToLength(longFixture.Root, 200 - FontPackStore.PacksDirectoryName.Length - 1);
+        var longStore = new FontPackStore(longBase);
+        var longPack = longFixture.WritePack(new string('n', 50), ToyFiles());
+        var longResult = longStore.Import(longPack);
+        Assert.False(longResult.Success);
+        Assert.Contains("too long", longResult.Message);
+        Assert.Empty(longStore.List());
+        Assert.Empty(Directory.GetDirectories(longStore.Root, ".import-*"));
+    }
+
+    [Theory]
+    [InlineData("font8.tex")]
+    [InlineData("font_lobby7.tex")]
+    public void Adopt_RejectsAtlasLimitOverflowAndLeavesFolderIntact(string offendingFile)
+    {
+        using var fixture = new StoreFixture();
+        var staging = Path.Combine(fixture.Root, "fonts");
+        Directory.CreateDirectory(staging);
+        foreach (var (gamePath, bytes) in ToyFiles())
+            File.WriteAllBytes(Path.Combine(staging, FontPackFiles.NameOf(gamePath)), bytes);
+        File.WriteAllBytes(Path.Combine(staging, offendingFile), [1, 2, 3]);
+
+        var result = fixture.Store.Adopt(staging, "Overflow");
+
+        Assert.False(result.Success);
+        Assert.Contains("only loads", result.Message);
+        Assert.True(Directory.Exists(staging));
+        Assert.Empty(fixture.Store.List());
+    }
+
+    [Fact]
+    public void Adopt_RejectsFinalTargetPathExceeding259CharsAndLeavesFolderIntact()
+    {
+        using var fixture = new StoreFixture();
+        var staging = Path.Combine(fixture.Root, "fonts");
+        Directory.CreateDirectory(staging);
+        foreach (var (gamePath, bytes) in ToyFiles())
+            File.WriteAllBytes(Path.Combine(staging, FontPackFiles.NameOf(gamePath)), bytes);
+
+        var longBase = ExtendDirectoryToLength(fixture.Root, 200 - FontPackStore.PacksDirectoryName.Length - 1);
+        var longStore = new FontPackStore(longBase);
+
+        var result = longStore.Adopt(staging, new string('n', 50));
+
+        Assert.False(result.Success);
+        Assert.Contains("too long", result.Message);
+        Assert.True(Directory.Exists(staging));
+        Assert.Empty(longStore.List());
+    }
+
+    private static string ExtendDirectoryToLength(string baseDir, int targetLength)
+    {
+        var current = baseDir;
+        while (current.Length < targetLength)
+        {
+            var remaining = targetLength - current.Length - 1;
+            var segment = Math.Min(remaining, 40);
+            if (segment <= 0)
+                break;
+
+            current = Path.Combine(current, new string('d', segment));
+        }
+
+        Directory.CreateDirectory(current);
+        return current;
+    }
+
     private static (string Path, byte[] Bytes)[] ToyFiles()
         => FontPackFiles.Required
             .Select((path, index) => (path, Encoding.UTF8.GetBytes($"font-{index}-{path}")))

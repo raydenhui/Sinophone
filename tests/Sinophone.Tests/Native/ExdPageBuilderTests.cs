@@ -1130,4 +1130,189 @@ public class ExdPageBuilderTests
         var orderResult = ExdPageBuilder.FillEmptyCells(raw, gameDescending, schema, schema.Pages[0]);
         Assert.NotNull(orderResult.Error);
     }
+
+    [Fact]
+    public void ExdFileParse_HandlesUnsortedPhysicalOffsets()
+    {
+        var row10 = NativeTestData.BuildPayload(8, [0], "first");
+        var row20 = NativeTestData.BuildPayload(8, [0], "second");
+        // Write row 20 physically before row 10 in the body, while row table lists key 10 then key 20.
+        var tableStart = 32;
+        var tableSize = 16;
+        var dataStart = tableStart + tableSize;
+        var row20Offset = dataStart;
+        var row10Offset = row20Offset + 6 + row20.Length + 2;
+        var dataEnd = row10Offset + 6 + row10.Length + 1;
+        var bytes = new byte[dataEnd];
+        bytes[0] = (byte)'E';
+        bytes[1] = (byte)'X';
+        bytes[2] = (byte)'D';
+        bytes[3] = (byte)'F';
+        bytes[4] = 0;
+        bytes[5] = 2;
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(8, 4), (uint)tableSize);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(12, 4), (uint)(dataEnd - dataStart));
+
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(tableStart, 4), 10u);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(tableStart + 4, 4), (uint)row10Offset);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(tableStart + 8, 4), 20u);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(tableStart + 12, 4), (uint)row20Offset);
+
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(row20Offset, 4), (uint)row20.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(row20Offset + 4, 2), 1);
+        row20.CopyTo(bytes, row20Offset + 6);
+
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(row10Offset, 4), (uint)row10.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(row10Offset + 4, 2), 1);
+        row10.CopyTo(bytes, row10Offset + 6);
+
+        var parsed = ExdFile.Parse(bytes);
+        Assert.Equal([10u, 20u], parsed.Rows.Select(static r => r.Key).ToArray());
+        Assert.Equal(1, parsed.Rows[0].Padding);
+        Assert.Equal(2, parsed.Rows[1].Padding);
+        Assert.Equal(row10, parsed.Rows[0].Payload);
+        Assert.Equal(row20, parsed.Rows[1].Payload);
+    }
+
+    [Fact]
+    public void TryConvertLiterals_ReturnsFalseWhenUnchanged_AndTrueWhenChanged()
+    {
+        var utf8 = System.Text.Encoding.UTF8.GetBytes("無變化文字");
+        Assert.False(NativeTextScript.TryConvertLiterals(utf8, static s => s, out var unchanged));
+        Assert.Empty(unchanged);
+
+        Assert.True(NativeTextScript.TryConvertLiterals(
+            System.Text.Encoding.UTF8.GetBytes("简体中文"),
+            static s => s.Replace("简体", "繁體"),
+            out var changed));
+        Assert.Equal("繁體中文", System.Text.Encoding.UTF8.GetString(changed));
+    }
+
+    [Fact]
+    public void BuildPage_SinglePass_HandlesFallbackConversionBilingualAndPreservesPrimaryMask()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(16, [0, 4, 8], [(10, 2)], 1));
+        var game = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(16, [0, 4, 8], "Potion", "English desc", "???"), 0),
+            (11u, NativeTestData.BuildPayload(16, [0, 4, 8], "Protected", "Live", "Keep"), 0),
+        ]);
+        var primary = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(16, [0, 4, 8], "简体药", "English untranslated", "？？？"), 0),
+            (11u, NativeTestData.BuildPayload(16, [0, 4, 8], "覆蓋無效", "已翻譯", "保護"), 0),
+        ]);
+        var fallback = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(16, [0, 4, 8], "忽略备用", "简体说明", "English fallback"), 0),
+            (11u, NativeTestData.BuildPayload(16, [0, 4, 8], "忽略", "忽略", "忽略"), 0),
+        ]);
+
+        var result = ExdPageBuilder.BuildPage(
+            game,
+            primary,
+            fallback,
+            schema,
+            new ExdPageBuildOptions(
+                ExpectedPage: new ExhPage(10, 2),
+                ConvertOutput: static s => s.Replace("简体药", "繁體藥"),
+                ConvertFallback: static s => s.Replace("简体说明", "繁體說明"),
+                AllowedStringSlots: new HashSet<int>([1, 2]),
+                BilingualStringSlots: new HashSet<int>([1, 0])));
+
+        Assert.Null(result.Error);
+        Assert.True(result.Changed);
+        // Slot 0 excluded by AllowedStringSlots (even though in BilingualStringSlots).
+        Assert.Equal("Potion", NativeTestData.ReadString(result.Data, 10, 16, 0));
+        // Slot 1 fell back to converted fallback and applied bilingual suffix.
+        Assert.Equal("繁體說明 (English desc)", NativeTestData.ReadString(result.Data, 10, 16, 4));
+        // Slot 2 preserved non-empty primary fullwidth mask when fallback lacked Han.
+        Assert.Equal("？？？", NativeTestData.ReadString(result.Data, 10, 16, 8));
+        Assert.Equal("Protected", NativeTestData.ReadString(result.Data, 11, 16, 0));
+        Assert.Equal("已翻譯 (Live)", NativeTestData.ReadString(result.Data, 11, 16, 4));
+    }
+
+    [Fact]
+    public void BuildPage_AndPatchFromRawStrings_PreserveNonEmptyPrimaryMaskWhenFallbackLacksHan()
+    {
+        var schema = Schema();
+        var game = NativeTestData.BuildExd([(10u, NativeTestData.BuildPayload(12, Offsets, "???", "world"), 0)]);
+        var primary = NativeTestData.BuildRawStrings(new Dictionary<uint, string[]> { [10] = ["？？？", "世界"] });
+        var fallback = NativeTestData.BuildRawStrings(new Dictionary<uint, string[]> { [10] = ["English", "ignore"] });
+
+        var patched = ExdPageBuilder.PatchFromRawStrings(game, schema, primary, fallback);
+        Assert.Null(patched.Error);
+        Assert.True(patched.Changed);
+        Assert.Equal("？？？", NativeTestData.ReadString(patched.Data, 10, 12, 0));
+        Assert.Equal("世界", NativeTestData.ReadString(patched.Data, 10, 12, 4));
+
+        // Macro-only primary without Han stays intact when fallback lacks Han.
+        var macroPrimary = new Dictionary<uint, Dictionary<int, byte[]>>
+        {
+            [10] = new()
+            {
+                [0] = NativeTestData.MacroBytes("<if(gnum4,A,B)>"),
+                [1] = System.Text.Encoding.UTF8.GetBytes("世界"),
+            },
+        };
+        var macroPatched = ExdPageBuilder.PatchFromRawStrings(game, schema, macroPrimary, fallback);
+        Assert.Null(macroPatched.Error);
+        var cell0 = ReadCellBytes(macroPatched.Data, 10, 12, 0);
+        Assert.Equal(macroPrimary[10][0], cell0);
+    }
+
+    [Fact]
+    public void FilterScriptRows_AndFilterChoiceRows_HonorAllowedStringSlots()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(16, [0, 4, 8], [(10, 2)], 1));
+        var liveScript = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(16, [0, 4, 8], "TEXT_Q_001_SEQ_01", "Live Slot1", "Live Slot2"), 0),
+        ]);
+        var rawScript = NativeTestData.BuildExd(
+        [
+            (10u, NativeTestData.BuildPayload(16, [0, 4, 8], "TEXT_Q_001_SEQ_01", "中文槽1", "中文槽2"), 0),
+        ]);
+
+        var scriptResult = ExdPageBuilder.FilterScriptRows(
+            rawScript,
+            liveScript,
+            schema,
+            ScriptRowFilter.Quest,
+            new ExhPage(10, 2),
+            allowedStringSlots: new HashSet<int>([2]));
+        Assert.Null(scriptResult.Error);
+        Assert.True(scriptResult.Changed);
+        Assert.Equal("Live Slot1", NativeTestData.ReadString(scriptResult.Data, 10, 16, 4));
+        Assert.Equal("中文槽2", NativeTestData.ReadString(scriptResult.Data, 10, 16, 8));
+
+        var choiceResult = ExdPageBuilder.FilterChoiceRows(
+            rawScript,
+            liveScript,
+            schema,
+            ScriptRowFilter.Selection,
+            new ExhPage(10, 2),
+            allowedStringSlots: new HashSet<int>([2]));
+        Assert.Null(choiceResult.Error);
+        Assert.True(choiceResult.Changed);
+        Assert.Equal("TEXT_Q_001_SEQ_01", NativeTestData.ReadString(choiceResult.Data, 10, 16, 0));
+        Assert.Equal("Live Slot1", NativeTestData.ReadString(choiceResult.Data, 10, 16, 4));
+        Assert.Equal("中文槽2", NativeTestData.ReadString(choiceResult.Data, 10, 16, 8));
+
+        // BuildPage enforces allowedStringSlots with ScriptKey filter too.
+        var unified = ExdPageBuilder.BuildPage(
+            liveScript,
+            rawScript,
+            [],
+            schema,
+            new ExdPageBuildOptions(
+                ExpectedPage: new ExhPage(10, 2),
+                AllowedStringSlots: new HashSet<int>([2]),
+                RowFilter: ScriptRowFilter.Quest,
+                RowFilterMode: RowFilterMode.ScriptKey));
+        Assert.Null(unified.Error);
+        Assert.True(unified.Changed);
+        Assert.Equal("Live Slot1", NativeTestData.ReadString(unified.Data, 10, 16, 4));
+        Assert.Equal("中文槽2", NativeTestData.ReadString(unified.Data, 10, 16, 8));
+    }
 }

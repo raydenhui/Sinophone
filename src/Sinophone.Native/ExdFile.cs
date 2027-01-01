@@ -53,6 +53,8 @@ public sealed class ExdFile
         var entryCount = (int)(tableSize / 8);
         var entries = new List<(uint Key, int Offset)>(entryCount);
         var seen = new HashSet<uint>(entryCount);
+        var offsetsSorted = true;
+        var prevOffset = -1;
         for (var at = tableStart; at < dataStart; at += 8)
         {
             var key = BigEndian.UInt32(data, at);
@@ -62,13 +64,23 @@ public sealed class ExdFile
             if (!seen.Add(key))
                 throw new NativeFormatException($"EXD row {key} appears twice.");
 
-            entries.Add((key, (int)offset));
+            var offsetInt = (int)offset;
+            if (offsetInt < prevOffset)
+                offsetsSorted = false;
+            prevOffset = offsetInt;
+
+            entries.Add((key, offsetInt));
         }
 
-        var ordered = entries.OrderBy(static entry => entry.Offset).ToArray();
-        var physical = new Dictionary<uint, int>(ordered.Length);
-        for (var i = 0; i < ordered.Length; i++)
-            physical[ordered[i].Key] = i;
+        (uint Key, int Offset)[]? ordered = null;
+        Dictionary<uint, int>? physical = null;
+        if (!offsetsSorted)
+        {
+            ordered = entries.OrderBy(static entry => entry.Offset).ToArray();
+            physical = new Dictionary<uint, int>(ordered.Length);
+            for (var i = 0; i < ordered.Length; i++)
+                physical[ordered[i].Key] = i;
+        }
 
         var rows = new List<ExdRow>(entries.Count);
 
@@ -87,8 +99,17 @@ public sealed class ExdFile
             var payloadStart = (int)payloadStartLong;
             var payloadEnd = (int)payloadEndLong;
 
-            var physicalIndex = physical[key];
-            var next = physicalIndex + 1 < ordered.Length ? ordered[physicalIndex + 1].Offset : dataEnd;
+            int next;
+            if (offsetsSorted)
+            {
+                next = i + 1 < entries.Count ? entries[i + 1].Offset : dataEnd;
+            }
+            else
+            {
+                var physicalIndex = physical![key];
+                next = physicalIndex + 1 < ordered!.Length ? ordered[physicalIndex + 1].Offset : dataEnd;
+            }
+
             var padding = next - payloadEnd;
             if (padding < 0)
                 throw new NativeFormatException($"EXD row {key} overlaps the next row.");

@@ -34,7 +34,7 @@ public sealed partial class NativePageService : IDisposable
     // Bump when the page bytes or the page file names change, so a stale cache is rebuilt. It also
     // retires a cache that a safer check would no longer write: a served page can crash the game at
     // startup, so the old pages must stop being served before anything else runs.
-    private const int FormatVersion = 21;
+    private const int FormatVersion = 22;
 
     internal readonly record struct EarlyInstallState(
         bool KeyDirty,
@@ -366,7 +366,8 @@ public sealed partial class NativePageService : IDisposable
         _applyState.SetDesiredKey(key);
 
         var pool = new NativePagePool(EnvironmentDirectory(envKey));
-        var manifestLoaded = pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes, verifyFiles: false);
+        var manifestLoaded = pool.TryLoadManifest(key, FormatVersion, out var manifest, out var routes, verifyFiles: false)
+                             && AllRoutesFitDescriptor(routes);
         var hookEnabled = manifestLoaded
                           && Enable(key, pool, manifest, routes, rules, isStartup: true);
 

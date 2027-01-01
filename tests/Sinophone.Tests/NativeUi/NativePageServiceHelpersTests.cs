@@ -1091,4 +1091,30 @@ public class NativePageServiceHelpersTests
         Assert.Throws<OperationCanceledException>(() => source.ReadSheetStrings("Test", cts.Token));
         Assert.Throws<OperationCanceledException>(() => source.ReadSheetStringsByColumnIndex("Test", cts.Token));
     }
+
+    [Fact]
+    public void PathDescriptorValidation_RejectsPathsAtOrAbove260Chars_AndReportsRealError()
+    {
+        var shortRoot = Path.Combine(Path.GetTempPath(), "s");
+        var shortCache = new NativePageCache(shortRoot);
+        Assert.True(NativePageService.ValidateCachePathsFitDescriptor(shortCache, ["exd/Item_0_en.exd"], out var shortOffender));
+        Assert.Null(shortOffender);
+
+        var longRoot = Path.Combine(Path.GetTempPath(), new string('a', 120), new string('b', 120));
+        var longCache = new NativePageCache(longRoot);
+        Assert.False(NativePageService.ValidateCachePathsFitDescriptor(longCache, ["exd/Item_0_en.exd"], out var longOffender));
+        Assert.Equal("exd/Item_0_en.exd", longOffender);
+
+        Assert.True(NativePageService.AllRoutesFitDescriptor(new Dictionary<string, string>
+        {
+            ["exd/Item_0_en.exd"] = new string('x', 259),
+        }));
+        Assert.False(NativePageService.AllRoutesFitDescriptor(new Dictionary<string, string>
+        {
+            ["exd/Item_0_en.exd"] = new string('x', 260),
+        }));
+
+        var skipped = new[] { $"Item: local cache path exceeds {Sinophone.Fonts.FontPackFiles.MaxLocalPathLength - 1} characters" };
+        Assert.NotNull(NativePageService.FormatRealErrors(skipped));
+    }
 }

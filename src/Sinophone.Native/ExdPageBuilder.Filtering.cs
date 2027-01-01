@@ -72,13 +72,18 @@ public static partial class ExdPageBuilder
         ReadOnlySpan<byte> gamePage,
         ExhSchema schema,
         ScriptRowFilter allowedRows,
-        ExhPage? expectedPage = null)
+        ExhPage? expectedPage = null,
+        IReadOnlySet<int>? allowedStringSlots = null)
     {
         if (allowedRows == ScriptRowFilter.All)
-            return FillEmptyCells(rawPage, gamePage, schema, expectedPage);
+        {
+            return allowedStringSlots is not null
+                ? MergeSelectedSlots(rawPage, gamePage, schema, allowedStringSlots, expectedPage)
+                : FillEmptyCells(rawPage, gamePage, schema, expectedPage);
+        }
 
         var liveOriginal = gamePage.ToArray();
-        if (allowedRows == ScriptRowFilter.None)
+        if (allowedRows == ScriptRowFilter.None || allowedStringSlots is { Count: 0 })
             return new NativePageBuildResult { Data = liveOriginal };
 
         if (schema.StringColumns.Length < 2)
@@ -100,6 +105,8 @@ public static partial class ExdPageBuilder
             var keyOffset = schema.StringColumns[0].Offset;
 
             var rows = new List<ExdRow>(game.Rows.Count);
+            var fixedScratch = new byte[schema.FixedSize];
+            var targetPool = new List<byte>(256);
             var patched = 0;
             var kept = 0;
             var added = 0;
@@ -139,7 +146,15 @@ public static partial class ExdPageBuilder
                     continue;
                 }
 
-                var mergedRow = MergeRowSlots(gameRow, rawRow, schema, allowedStringSlots: null, ref patched, firstPatchedSlot: 1);
+                var mergedRow = MergeRowSlots(
+                    gameRow,
+                    rawRow,
+                    schema,
+                    allowedStringSlots,
+                    fixedScratch,
+                    targetPool,
+                    ref patched,
+                    firstPatchedSlot: 1);
                 if (ReferenceEquals(mergedRow, gameRow))
                     kept++;
 
@@ -288,13 +303,18 @@ public static partial class ExdPageBuilder
         ReadOnlySpan<byte> gamePage,
         ExhSchema schema,
         ScriptRowFilter allowedRows,
-        ExhPage? expectedPage = null)
+        ExhPage? expectedPage = null,
+        IReadOnlySet<int>? allowedStringSlots = null)
     {
         if (allowedRows == ScriptRowFilter.All)
-            return FillEmptyCells(rawPage, gamePage, schema, expectedPage);
+        {
+            return allowedStringSlots is not null
+                ? MergeSelectedSlots(rawPage, gamePage, schema, allowedStringSlots, expectedPage)
+                : FillEmptyCells(rawPage, gamePage, schema, expectedPage);
+        }
 
         var liveOriginal = gamePage.ToArray();
-        if (allowedRows == ScriptRowFilter.None)
+        if (allowedRows == ScriptRowFilter.None || allowedStringSlots is { Count: 0 })
             return new NativePageBuildResult { Data = liveOriginal };
 
         if (schema.StringColumns.Length < 2)
@@ -312,8 +332,8 @@ public static partial class ExdPageBuilder
             schema,
             expectedPage,
             "The filtered page",
-            (ExdRow gameRow, ExdRow rawRow, ref int patched) =>
-                MergeRowSlots(gameRow, rawRow, schema, allowedStringSlots: null, ref patched),
+            (ExdRow gameRow, ExdRow rawRow, byte[] fixedScratch, List<byte> targetPool, ref int patched) =>
+                MergeRowSlots(gameRow, rawRow, schema, allowedStringSlots, fixedScratch, targetPool, ref patched),
             gameRow =>
             {
                 var gameFixed = gameRow.Payload.AsSpan(0, schema.FixedSize);
@@ -418,8 +438,8 @@ public static partial class ExdPageBuilder
             schema,
             expectedPage,
             "The filtered page",
-            (ExdRow gameRow, ExdRow rawRow, ref int patched) =>
-                MergeRowSlots(gameRow, rawRow, schema, allowedStringSlots, ref patched),
+            (ExdRow gameRow, ExdRow rawRow, byte[] fixedScratch, List<byte> targetPool, ref int patched) =>
+                MergeRowSlots(gameRow, rawRow, schema, allowedStringSlots, fixedScratch, targetPool, ref patched),
             gameRow => (ClassifyNpcYellOutput(gameRow.Payload[outputOffset]) & allowedRows) != 0);
     }
 
@@ -510,8 +530,8 @@ public static partial class ExdPageBuilder
             schema,
             expectedPage,
             "The filtered page",
-            (ExdRow gameRow, ExdRow rawRow, ref int patched) =>
-                MergeFateEventRow(gameRow, rawRow, schema, widgetOffsets, allowedRows, allowedStringSlots, ref patched));
+            (ExdRow gameRow, ExdRow rawRow, byte[] fixedScratch, List<byte> targetPool, ref int patched) =>
+                MergeFateEventRow(gameRow, rawRow, schema, widgetOffsets, allowedRows, allowedStringSlots, fixedScratch, targetPool, ref patched));
     }
 
     private static ExdRow MergeFateEventRow(
@@ -521,23 +541,26 @@ public static partial class ExdPageBuilder
         int[] widgetOffsets,
         ScriptRowFilter allowedRows,
         IReadOnlySet<int>? allowedStringSlots,
+        byte[] fixedScratch,
+        List<byte> targetPool,
         ref int patched)
     {
-        var fixedPart = gameRow.Payload.AsSpan(0, schema.FixedSize).ToArray();
+        var gameFixed = gameRow.Payload.AsSpan(0, schema.FixedSize);
+        gameFixed.CopyTo(fixedScratch);
         var gamePool = gameRow.Payload.AsSpan(schema.FixedSize);
         var rawFixed = rawRow.Payload.AsSpan(0, schema.FixedSize);
         var rawPool = rawRow.Payload.AsSpan(schema.FixedSize);
-        var targetPool = new List<byte>(Math.Max(gamePool.Length, rawPool.Length));
+        targetPool.Clear();
         var rowChanged = false;
 
         for (var slot = 0; slot < FateEventSlotCount; slot++)
         {
             var column = schema.StringColumns[slot];
-            var gameCell = ExdRowReader.ReadStringCell(fixedPart, gamePool, column.Offset, gameRow.Key);
+            var gameCell = ExdRowReader.ReadStringCell(gameFixed, gamePool, column.Offset, gameRow.Key);
             var chosen = gameCell;
 
             if ((allowedStringSlots is null || allowedStringSlots.Contains(slot))
-                && (ClassifyFateEventWidget(fixedPart[widgetOffsets[slot]]) & allowedRows) != 0)
+                && (ClassifyFateEventWidget(gameFixed[widgetOffsets[slot]]) & allowedRows) != 0)
             {
                 var rawCell = ExdRowReader.ReadStringCell(rawFixed, rawPool, column.Offset, rawRow.Key);
                 if (!rawCell.IsEmpty && !rawCell.SequenceEqual(gameCell))
@@ -548,10 +571,107 @@ public static partial class ExdPageBuilder
                 }
             }
 
-            WritePoolCell(fixedPart, targetPool, column.Offset, chosen);
+            WritePoolCell(fixedScratch, targetPool, column.Offset, chosen);
         }
 
-        return rowChanged ? BuildRow(gameRow, fixedPart, targetPool) : gameRow;
+        return rowChanged ? BuildRow(gameRow, fixedScratch, targetPool) : gameRow;
+    }
+
+    private readonly struct PageFilterContext
+    {
+        public bool IsChoiceFilter { get; init; }
+        public bool IsNpcYellFilter { get; init; }
+        public bool IsFateEventFilter { get; init; }
+        public bool UseScriptKey { get; init; }
+        public int NpcYellOutputOffset { get; init; }
+        public int[]? FateEventWidgetOffsets { get; init; }
+        public int KeyColIndex { get; init; }
+        public ScriptRowFilter EffectiveFilter { get; init; }
+    }
+
+    private static bool TryPrepareFilter(
+        ExhSchema schema,
+        ScriptRowFilter rowFilter,
+        RowFilterMode rowFilterMode,
+        bool matchByScriptKey,
+        out PageFilterContext context,
+        out string? error)
+    {
+        var effectiveFilter = rowFilter & ScriptRowFilter.All;
+        var isChoiceFilter = false;
+        var isNpcYellFilter = false;
+        var isFateEventFilter = false;
+        var npcYellOutputOffset = 0;
+        int[]? fateEventWidgetOffsets = null;
+        error = null;
+
+        if (effectiveFilter != ScriptRowFilter.All)
+        {
+            switch (rowFilterMode)
+            {
+                case RowFilterMode.NpcYellOutput:
+                    if (!TryGetNpcYellOutputTypeOffset(schema, out npcYellOutputOffset))
+                    {
+                        context = default;
+                        error = "NpcYell row filtering requires a byte OutputType column at EXH index 4.";
+                        return false;
+                    }
+
+                    isNpcYellFilter = true;
+                    break;
+
+                case RowFilterMode.FateEventWidget:
+                    if (!TryGetFateEventWidgetOffsets(schema, out fateEventWidgetOffsets))
+                    {
+                        context = default;
+                        error = "FateEvent cell filtering requires 8 WidgetType byte columns (48..55) and 8 Text string columns (56..63).";
+                        return false;
+                    }
+
+                    isFateEventFilter = true;
+                    break;
+
+                case RowFilterMode.ChoiceColumns:
+                    if (schema.StringColumns.Length < 2)
+                    {
+                        context = default;
+                        error = "Choice row filtering requires at least two string columns.";
+                        return false;
+                    }
+
+                    isChoiceFilter = true;
+                    break;
+
+                default:
+                    if (schema.StringColumns.Length < 2)
+                    {
+                        context = default;
+                        error = "Script row filtering requires at least two string columns.";
+                        return false;
+                    }
+
+                    break;
+            }
+        }
+
+        var useScriptKey = !isChoiceFilter
+                           && !isNpcYellFilter
+                           && !isFateEventFilter
+                           && (matchByScriptKey || effectiveFilter != ScriptRowFilter.All)
+                           && schema.StringColumns.Length >= 2;
+
+        context = new PageFilterContext
+        {
+            IsChoiceFilter = isChoiceFilter,
+            IsNpcYellFilter = isNpcYellFilter,
+            IsFateEventFilter = isFateEventFilter,
+            UseScriptKey = useScriptKey,
+            NpcYellOutputOffset = npcYellOutputOffset,
+            FateEventWidgetOffsets = fateEventWidgetOffsets,
+            KeyColIndex = useScriptKey ? schema.StringColumns[0].Index : -1,
+            EffectiveFilter = effectiveFilter,
+        };
+        return true;
     }
 
     private static bool TryGetNpcYellOutputTypeOffset(ExhSchema schema, out int outputOffset)

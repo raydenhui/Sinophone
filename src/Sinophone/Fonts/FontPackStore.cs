@@ -154,14 +154,14 @@ public sealed class FontPackStore
 
         // Extract into a hidden folder and move it into place at the end, so the settings never
         // list a pack that is still being written.
-        var staging = Path.Combine(_root, ".import-" + Guid.NewGuid().ToString("N"));
+        var staging = Path.Combine(_root, ".import-" + Guid.NewGuid().ToString("N")[..8]);
         var target = Path.Combine(_root, id);
 
         try
         {
             Directory.CreateDirectory(_root);
             Directory.CreateDirectory(staging);
-            var extracted = FontPackExtractor.Extract(source, staging);
+            var extracted = FontPackExtractor.Extract(source, staging, validatePathDirectory: target);
             if (!extracted.Success)
             {
                 TryDelete(staging);
@@ -192,6 +192,18 @@ public sealed class FontPackStore
         if (!Directory.Exists(folder))
             return FontPackImport.Failure($"The font folder does not exist: {folder}");
 
+        var rawGamePaths = Directory.EnumerateFiles(folder)
+            .Select(static file => $"common/font/{Path.GetFileName(file).ToLowerInvariant()}")
+            .ToArray();
+        if (FontPackFiles.ExceedsAtlasLimit(rawGamePaths, out var maxAtlas, out var limit, out var isLobby))
+        {
+            var prefix = isLobby ? "font_lobby" : "font";
+            var scope = isLobby ? "lobby atlas textures" : "atlas textures";
+            return FontPackImport.Failure(
+                $"The font pack needs {maxAtlas} {scope}, but the game only loads " +
+                $"{limit} ({prefix}1.tex–{prefix}{limit}.tex). Loading it would crash the game.");
+        }
+
         var files = FontPackFiles.LocalPathsForFolder(folder);
         var missing = FontPackFiles.MissingRequired(files);
         if (missing.Count > 0)
@@ -203,6 +215,17 @@ public sealed class FontPackStore
 
         var id = CreateId(name);
         var target = Path.Combine(_root, id);
+        foreach (var gamePath in files.Keys)
+        {
+            var finalPath = Path.GetFullPath(Path.Combine(target, FontPackFiles.NameOf(gamePath)));
+            if (!FontPackFiles.FitsDescriptor(finalPath))
+            {
+                return FontPackImport.Failure(
+                    "The plugin folder path is too long for the game's file name buffer. " +
+                    "Move XIVLauncher's plugin configuration folder to a shorter path, or turn the font pack off.");
+            }
+        }
+
         try
         {
             var coverage = FontPackCoverage.AnalyzePaths(files);
@@ -281,7 +304,9 @@ public sealed class FontPackStore
         }
 
         var folder = Path.GetFullPath(Path.Combine(_root, id));
-        var root = Path.GetFullPath(_root) + Path.DirectorySeparatorChar;
+        var root = Path.GetFullPath(_root);
+        if (!root.EndsWith(Path.DirectorySeparatorChar))
+            root += Path.DirectorySeparatorChar;
         return folder.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? folder : null;
     }
 

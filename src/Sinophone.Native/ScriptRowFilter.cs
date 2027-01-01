@@ -69,6 +69,7 @@ public static class ScriptRowClassifier
         var hasUi = false;
         var hasExplain = false;
         var hasTalkYesNo = false;
+        var hasPendingYesNo = false;
         var hasYesNoContext = sheetToken.Equals("EXITRANGE", StringComparison.OrdinalIgnoreCase);
 
         ReadOnlySpan<char> previous = default;
@@ -99,15 +100,27 @@ public static class ScriptRowClassifier
                 // TALK_YESNO_* (such as TALK_YESNO_NO) is NPC dialogue reacting to a player choice.
                 hasTalkYesNo = true;
             }
+            else if (segment.Equals("YES", StringComparison.OrdinalIgnoreCase)
+                     || segment.Equals("NO", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!hasTalkYesNo
+                    && !precededByTalk
+                    && !(TryReadSegment(scriptKey, pos, out var next, out _)
+                         && next.Equals("TALK", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (pos >= scriptKey.Length || hasYesNoContext)
+                        hasSelection = true;
+                    else
+                        hasPendingYesNo = true;
+                }
+            }
             else if (IsSelectionMatch(
                          previous,
                          segment,
                          scriptKey,
                          pos,
                          isAetheryte,
-                         hasExplain,
-                         hasTalkYesNo,
-                         hasYesNoContext))
+                         hasExplain))
             {
                 hasSelection = true;
             }
@@ -148,7 +161,7 @@ public static class ScriptRowClassifier
             previous = segment;
         }
 
-        if (hasSelection)
+        if (hasSelection || (hasPendingYesNo && hasYesNoContext && !hasTalkYesNo))
             return ScriptRowFilter.Selection;
 
         if (hasChatBubbles)
@@ -217,9 +230,12 @@ public static class ScriptRowClassifier
     /// standard Chinese bucket (<c>z</c>); partial filters get a deterministic <c>f_&lt;hex&gt;</c> bucket.
     /// </summary>
     public static string BucketFor(ScriptRowFilter filter)
-        => filter == ScriptRowFilter.All
+    {
+        var masked = filter & ScriptRowFilter.All;
+        return masked == ScriptRowFilter.All
             ? NativePagePool.BucketChinese
-            : $"f_{(int)(filter & ScriptRowFilter.All):x}";
+            : $"f_{(int)masked:x}";
+    }
 
     private static bool TryReadSegment(
         ReadOnlySpan<char> input,
@@ -283,9 +299,7 @@ public static class ScriptRowClassifier
         ReadOnlySpan<char> scriptKey,
         int nextPos,
         bool isAetheryte,
-        bool hasExplain,
-        bool hasTalkYesNo,
-        bool hasYesNoContext)
+        bool hasExplain)
     {
         if (segment.Equals("Q", StringComparison.OrdinalIgnoreCase))
             return !previous.Equals("TALK", StringComparison.OrdinalIgnoreCase);
@@ -336,21 +350,6 @@ public static class ScriptRowClassifier
             || IsC1WSegment(segment))
         {
             return true;
-        }
-
-        if (segment.Equals("YES", StringComparison.OrdinalIgnoreCase)
-            || segment.Equals("NO", StringComparison.OrdinalIgnoreCase))
-        {
-            if (hasTalkYesNo || previous.Equals("TALK", StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            if (TryReadSegment(scriptKey, nextPos, out var next, out _)
-                && next.Equals("TALK", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            return nextPos >= scriptKey.Length || hasYesNoContext;
         }
 
         return !hasExplain && IsStandaloneAnswerSegment(previous, segment, scriptKey, nextPos);

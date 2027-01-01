@@ -67,31 +67,48 @@ public static class NativeTextScript
     /// <summary>
     /// Converts every literal UTF-8 text span in a raw SeString using <paramref name="convert"/>,
     /// including embedded <c>0xFF</c> branch strings inside text-bearing conditional/switch/ruby
+    /// macros, while preserving all other binary macro chunks byte for byte. Returns
+    /// <see langword="false"/> with no output array allocation when the input is unchanged, empty,
+    /// not a valid SeString, or contains invalid UTF-8.
+    /// </summary>
+    public static bool TryConvertLiterals(ReadOnlySpan<byte> data, Func<string, string> convert, out byte[] result)
+    {
+        result = [];
+        if (data.IsEmpty || !NativeSeString.TryValidate(data, out _))
+            return false;
+
+        if (!TryConvertSeStringCore(data, convert, out var output, out var changed, depth: 0)
+            || !changed
+            || output is null)
+        {
+            return false;
+        }
+
+        var candidate = output.ToArray();
+        if (Array.IndexOf(candidate, (byte)0) >= 0 || !NativeSeString.TryValidate(candidate, out _))
+            return false;
+
+        result = candidate;
+        return true;
+    }
+
+    /// <summary>
+    /// Converts every literal UTF-8 text span in a raw SeString using <paramref name="convert"/>,
+    /// including embedded <c>0xFF</c> branch strings inside text-bearing conditional/switch/ruby
     /// macros, while preserving all other binary macro chunks byte for byte. Fails open by
     /// returning the original bytes when the input is not a valid SeString or contains invalid UTF-8.
     /// </summary>
     public static byte[] ConvertLiterals(ReadOnlySpan<byte> data, Func<string, string> convert)
-    {
-        if (data.IsEmpty || !NativeSeString.TryValidate(data, out _))
-            return data.ToArray();
-
-        if (!TryConvertSeStringCore(data, convert, out var output, out var changed, depth: 0) || !changed)
-            return data.ToArray();
-
-        var result = output.ToArray();
-        return Array.IndexOf(result, (byte)0) < 0 && NativeSeString.TryValidate(result, out _)
-            ? result
-            : data.ToArray();
-    }
+        => TryConvertLiterals(data, convert, out var result) ? result : data.ToArray();
 
     private static bool TryConvertSeStringCore(
         ReadOnlySpan<byte> data,
         Func<string, string> convert,
-        out List<byte> output,
+        out List<byte>? output,
         out bool changed,
         int depth)
     {
-        output = new List<byte>(data.Length);
+        output = null;
         changed = false;
         if (depth > MaxRecursionDepth)
             return false;
@@ -102,9 +119,9 @@ public static class NativeTextScript
         {
             var marker = data[position..].IndexOf((byte)0x02);
             if (marker < 0)
-                return AppendConvertedLiteral(output, data[position..], convert, ref changed);
+                return AppendConvertedLiteral(data, position, data.Length - position, ref output, convert, ref changed);
 
-            if (!AppendConvertedLiteral(output, data[position..(position + marker)], convert, ref changed))
+            if (!AppendConvertedLiteral(data, position, marker, ref output, convert, ref changed))
                 return false;
 
             position += marker;
@@ -112,11 +129,10 @@ public static class NativeTextScript
                 return false;
 
             var body = data.Slice(bodyStart, length);
-            if (!IsTextBearingMacro(macroCode)
-                || !TryConvertMacroPayload(macroCode, body, convert, output, ref changed, depth + 1))
-            {
+            var convertedMacro = IsTextBearingMacro(macroCode)
+                                 && TryConvertMacroPayload(macroCode, body, data, position, convert, ref output, ref changed, depth + 1);
+            if (!convertedMacro && output is not null)
                 ExdRowReader.AppendSpan(output, data[position..(end + 1)]);
-            }
 
             position = end + 1;
         }
@@ -127,15 +143,17 @@ public static class NativeTextScript
     private static bool TryConvertMacroPayload(
         byte macroCode,
         ReadOnlySpan<byte> body,
+        ReadOnlySpan<byte> fullData,
+        int frameStart,
         Func<string, string> convert,
-        List<byte> output,
+        ref List<byte>? output,
         ref bool changed,
         int depth)
     {
         if (body.IsEmpty || depth > MaxRecursionDepth)
             return false;
 
-        var convertedBody = new List<byte>(body.Length);
+        List<byte>? convertedBody = null;
         var bodyChanged = false;
         var firstTextIndex = FirstTextExpressionIndex(macroCode);
         var pos = 0;
@@ -158,16 +176,23 @@ public static class NativeTextScript
                 if (embedded.Length > 0
                     && NativeSeString.TryValidate(embedded, out _)
                     && TryConvertSeStringCore(embedded, convert, out var convertedEmbedded, out var embeddedChanged, depth + 1)
-                    && embeddedChanged)
+                    && embeddedChanged
+                    && convertedEmbedded is not null)
                 {
-                    convertedBody.Add(0xFF);
-                    if (!NativeSeString.TryWritePackedUInt(convertedBody, convertedEmbedded.Count))
+                    var targetBody = convertedBody ?? InitializePrefix(body, exprStart, body.Length);
+                    var beforeEmbed = targetBody.Count;
+                    targetBody.Add(0xFF);
+                    if (!NativeSeString.TryWritePackedUInt(targetBody, convertedEmbedded.Count))
+                    {
+                        targetBody.RemoveRange(beforeEmbed, targetBody.Count - beforeEmbed);
                         return false;
+                    }
 
-                    convertedBody.AddRange(convertedEmbedded);
+                    targetBody.AddRange(convertedEmbedded);
+                    convertedBody = targetBody;
                     bodyChanged = true;
                 }
-                else
+                else if (convertedBody is not null)
                 {
                     AppendSpan(convertedBody, body[exprStart..pos]);
                 }
@@ -177,39 +202,45 @@ public static class NativeTextScript
                 if (!TrySkipExpression(body, ref pos, depth + 1))
                     return false;
 
-                AppendSpan(convertedBody, body[exprStart..pos]);
+                if (convertedBody is not null)
+                    AppendSpan(convertedBody, body[exprStart..pos]);
             }
 
             exprIndex++;
         }
 
-        if (!bodyChanged)
+        if (!bodyChanged || convertedBody is null)
             return false;
 
-        var startCount = output.Count;
-        output.Add(0x02);
-        output.Add(macroCode);
-        if (!NativeSeString.TryWritePackedUInt(output, convertedBody.Count))
+        var target = output ?? InitializePrefix(fullData, frameStart, fullData.Length);
+        var startCount = target.Count;
+        target.Add(0x02);
+        target.Add(macroCode);
+        if (!NativeSeString.TryWritePackedUInt(target, convertedBody.Count))
         {
-            output.RemoveRange(startCount, output.Count - startCount);
+            target.RemoveRange(startCount, target.Count - startCount);
             return false;
         }
 
-        output.AddRange(convertedBody);
-        output.Add(0x03);
+        target.AddRange(convertedBody);
+        target.Add(0x03);
+        output = target;
         changed = true;
         return true;
     }
 
     private static bool AppendConvertedLiteral(
-        List<byte> output,
-        ReadOnlySpan<byte> bytes,
+        ReadOnlySpan<byte> fullData,
+        int start,
+        int length,
+        ref List<byte>? output,
         Func<string, string> convert,
         ref bool changed)
     {
-        if (bytes.Length == 0)
+        if (length == 0)
             return true;
 
+        var bytes = fullData.Slice(start, length);
         string decoded;
         try
         {
@@ -226,14 +257,24 @@ public static class NativeTextScript
 
         if (string.Equals(converted, decoded, StringComparison.Ordinal))
         {
-            AppendSpan(output, bytes);
+            if (output is not null)
+                AppendSpan(output, bytes);
             return true;
         }
 
+        output ??= InitializePrefix(fullData, start, fullData.Length);
         var encoded = StrictUtf8.GetBytes(converted);
         output.AddRange(encoded);
         changed = true;
         return true;
+    }
+
+    private static List<byte> InitializePrefix(ReadOnlySpan<byte> source, int prefixLength, int capacity)
+    {
+        var list = new List<byte>(capacity);
+        if (prefixLength > 0)
+            ExdRowReader.AppendSpan(list, source[..prefixLength]);
+        return list;
     }
 
     private static bool TryReadLiterals(ReadOnlySpan<byte> data, out string text)
