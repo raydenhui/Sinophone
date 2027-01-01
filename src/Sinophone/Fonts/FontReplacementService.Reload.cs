@@ -30,9 +30,9 @@ public sealed unsafe partial class FontReplacementService
 
             _registry.ClearActiveRoutes();
             _loggedRedirects.Clear();
-            var hadApplied = _appliedPackId.Length > 0 || _servedAnyFont;
-            _appliedPackId = string.Empty;
-            _activePackId = string.Empty;
+            var hadApplied = Volatile.Read(ref _appliedPackId).Length > 0 || Volatile.Read(ref _servedAnyFont);
+            Volatile.Write(ref _appliedPackId, string.Empty);
+            Volatile.Write(ref _activePackId, string.Empty);
             const string penumbraMsg = "Penumbra already replaces the game font. The built-in font is off.";
             if (hadApplied)
             {
@@ -41,7 +41,8 @@ public sealed unsafe partial class FontReplacementService
                     restoringOriginal: true,
                     packName: null,
                     activeFileCount: 0,
-                    statusOverride: penumbraMsg);
+                    statusOverride: penumbraMsg,
+                    allowWhenPenumbraActive: true);
             }
             else
             {
@@ -54,13 +55,13 @@ public sealed unsafe partial class FontReplacementService
         var id = ActivePackId;
         if (!enabled || id.Length == 0)
         {
-            var needsReload = _appliedPackId.Length > 0 || _servedAnyFont;
+            var needsReload = Volatile.Read(ref _appliedPackId).Length > 0 || Volatile.Read(ref _servedAnyFont);
             if (!needsReload)
             {
                 _registry.ClearActiveRoutes();
                 _loggedRedirects.Clear();
-                _activePackId = string.Empty;
-                _appliedPackId = string.Empty;
+                Volatile.Write(ref _activePackId, string.Empty);
+                Volatile.Write(ref _appliedPackId, string.Empty);
                 SetStatus(enabled
                     ? "The game's original font is selected."
                     : "The built-in font replacement is off.");
@@ -77,14 +78,14 @@ public sealed unsafe partial class FontReplacementService
                 {
                     _registry.ClearActiveRoutes();
                     _loggedRedirects.Clear();
-                    _activePackId = string.Empty;
+                    Volatile.Write(ref _activePackId, string.Empty);
                 });
         }
 
         if (!TryPreparePackPaths(id, out var name, out var localPaths, out var failureStatus))
         {
             _registry.ClearActiveRoutes();
-            _activePackId = string.Empty;
+            Volatile.Write(ref _activePackId, string.Empty);
             SetStatus(failureStatus!);
             return false;
         }
@@ -110,9 +111,8 @@ public sealed unsafe partial class FontReplacementService
             {
                 var count = _registry.Activate(id, redirectPaths);
                 _loggedRedirects.Clear();
-                _activePackId = id;
-                _watchingPenumbra = true;
-                _penumbraWatchUntil = DateTime.UtcNow.AddSeconds(45);
+                Volatile.Write(ref _activePackId, id);
+                ArmPenumbraWatch();
                 LogPackDetails(name!, localPaths!, count, aliasedLobby);
             });
     }
@@ -124,7 +124,8 @@ public sealed unsafe partial class FontReplacementService
         string? packName,
         int activeFileCount,
         string? statusOverride = null,
-        Action? prepareRoutes = null)
+        Action? prepareRoutes = null,
+        bool allowWhenPenumbraActive = false)
     {
         if (Interlocked.CompareExchange(ref _reloading, 1, 0) != 0)
         {
@@ -141,13 +142,15 @@ public sealed unsafe partial class FontReplacementService
                 if (_evaluateReloadGuardOverride is not null)
                 {
                     guard = _evaluateReloadGuardOverride();
+                    if (allowWhenPenumbraActive && guard == FontReloadGuardResult.PenumbraActive)
+                        guard = FontReloadGuardResult.Allowed;
                 }
                 else
                 {
                     var framework = ClientFramework.Instance();
                     var uiModule = framework is null ? null : framework->GetUIModule();
                     raptureAtk = uiModule is null ? null : uiModule->GetRaptureAtkModule();
-                    var penumbra = PenumbraSuppliesFonts();
+                    var penumbra = !allowWhenPenumbraActive && PenumbraSuppliesFonts();
                     var isReady = raptureAtk is not null && raptureAtk->AtkModule.IsUIReady();
 
                     guard = FontReloadPolicy.EvaluateGuard(
@@ -204,7 +207,7 @@ public sealed unsafe partial class FontReplacementService
                         countAfter);
                 }
 
-                _appliedPackId = targetAppliedPackId;
+                Volatile.Write(ref _appliedPackId, targetAppliedPackId);
                 _cachedExistenceVersion = -1;
 
                 SetStatus(statusOverride ?? (restoringOriginal

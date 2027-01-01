@@ -454,7 +454,7 @@ public sealed unsafe partial class FontReplacementService
                 return hook.Original(fileHandler, descriptor, priority, isSync);
             }
 
-            _servedAnyFont = true;
+            Volatile.Write(ref _servedAnyFont, true);
 
             try
             {

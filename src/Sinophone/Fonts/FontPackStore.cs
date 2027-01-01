@@ -56,19 +56,69 @@ public sealed class FontPackStore
         if (!Directory.Exists(_root))
             return [];
 
-        var packs = new List<FontPackInfo>();
-        foreach (var directory in Directory.EnumerateDirectories(_root))
+        IEnumerable<string> directories;
+        try
         {
-            var id = Path.GetFileName(directory);
-            if (id.StartsWith('.'))
-                continue;
+            directories = Directory.EnumerateDirectories(_root).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
 
-            var files = FontPackFiles.LocalPathsForFolder(directory);
-            var coverage = FontPackCoverage.AnalyzePaths(files);
-            packs.Add(new FontPackInfo(id, ReadName(directory) ?? id, files.Count, coverage.SmallInGameFamilies));
+        var packs = new List<FontPackInfo>();
+        foreach (var directory in directories)
+        {
+            try
+            {
+                var id = Path.GetFileName(directory);
+                if (id.StartsWith('.'))
+                    continue;
+
+                var files = FontPackFiles.LocalPathsForFolder(directory);
+                var coverage = FontPackCoverage.AnalyzePaths(files);
+                packs.Add(new FontPackInfo(id, ReadName(directory) ?? id, files.Count, coverage.SmallInGameFamilies));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Skip unreadable pack folders so valid packs remain visible.
+            }
         }
 
         return packs.OrderBy(pack => pack.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    /// <summary>Removes leftover hidden staging directories from interrupted downloads or imports.</summary>
+    internal void PruneStaleTempDirectories(string? keepDirectory = null)
+    {
+        if (!Directory.Exists(_root))
+            return;
+
+        string? keepFull = string.IsNullOrEmpty(keepDirectory) ? null : Path.GetFullPath(keepDirectory);
+        string[] directories;
+        try
+        {
+            directories = Directory.GetDirectories(_root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        foreach (var directory in directories)
+        {
+            var name = Path.GetFileName(directory);
+            if (!name.StartsWith(".download-", StringComparison.OrdinalIgnoreCase)
+                && !name.StartsWith(".import-", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (keepFull is not null && string.Equals(Path.GetFullPath(directory), keepFull, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            TryDelete(directory);
+        }
     }
 
     /// <summary>The folder a pack's files live in, or null when it is not there.</summary>

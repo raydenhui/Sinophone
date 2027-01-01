@@ -87,7 +87,7 @@ public static class FontPackExtractor
 
         foreach (var (gamePath, entry) in entries)
         {
-            if (entry.Offset < 0 || entry.Size <= 0 || entry.Offset + entry.Size > dataSource.Length)
+            if (!IsWithinDataBounds(entry.Offset, entry.Size, dataSource.Length))
             {
                 return FontPackResult.Failure(
                     $"The font pack entry for {gamePath} points outside its data file.");
@@ -123,6 +123,11 @@ public static class FontPackExtractor
         return Validate(localPaths);
     }
 
+    internal const long MaxDataEntryBytes = 512L * 1024 * 1024;
+
+    internal static bool IsWithinDataBounds(long offset, long size, long dataLength)
+        => offset >= 0 && size > 0 && offset <= dataLength && size <= dataLength - offset;
+
     private static bool IsSaneFileHeader(SqPackFileInfo info, long offset, long dataLength)
     {
         // A font atlas is about 67 MB. The caps keep a corrupt header from claiming gigabytes.
@@ -135,7 +140,7 @@ public static class FontPackExtractor
         if (info.RawFileSize is 0 or > maxRawSize || info.NumberOfBlocks is 0 or > maxBlocks)
             return false;
 
-        return info.Size >= 0x18 && offset + info.Size <= dataLength;
+        return info.Size >= 0x18 && IsWithinDataBounds(offset, info.Size, dataLength);
     }
 
     /// <summary>
@@ -152,13 +157,10 @@ public static class FontPackExtractor
                 return null;
 
             using var stream = manifest.Open();
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            var bytes = memory.ToArray().AsSpan();
-            if (bytes.StartsWith(Utf8Bom))
-                bytes = bytes[Utf8Bom.Length..];
+            using var memory = CopyToMemory(stream);
+            var jsonMemory = TrimBomMemory(memory);
 
-            using var document = JsonDocument.Parse(bytes.ToArray());
+            using var document = JsonDocument.Parse(jsonMemory);
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !TryGetProperty(document.RootElement, "Name", out var name)
                 || name.ValueKind != JsonValueKind.String)
@@ -233,13 +235,10 @@ public static class FontPackExtractor
 
         try
         {
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            var bytes = memory.ToArray().AsSpan();
-            if (bytes.StartsWith(Utf8Bom))
-                bytes = bytes[Utf8Bom.Length..];
+            using var memory = CopyToMemory(stream);
+            var jsonMemory = TrimBomMemory(memory);
 
-            using var document = JsonDocument.Parse(bytes.ToArray());
+            using var document = JsonDocument.Parse(jsonMemory);
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !TryGetProperty(document.RootElement, "SimpleModsList", out var list)
                 || list.ValueKind != JsonValueKind.Array)
@@ -358,12 +357,34 @@ public static class FontPackExtractor
             localPaths);
     }
 
-    private static MemoryStream CopyToMemory(Stream stream)
+    internal static MemoryStream CopyToMemory(Stream stream, long maxBytes = MaxDataEntryBytes)
     {
         var memory = new MemoryStream();
-        stream.CopyTo(memory);
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+            {
+                memory.Dispose();
+                throw new InvalidDataException($"Font pack entry exceeds maximum supported size ({maxBytes / (1024 * 1024)} MiB).");
+            }
+
+            memory.Write(buffer, 0, read);
+        }
+
         memory.Position = 0;
         return memory;
+    }
+
+    private static ReadOnlyMemory<byte> TrimBomMemory(MemoryStream memory)
+    {
+        var length = (int)memory.Length;
+        var raw = memory.GetBuffer();
+        var offset = raw.AsSpan(0, length).StartsWith(Utf8Bom) ? Utf8Bom.Length : 0;
+        return new ReadOnlyMemory<byte>(raw, offset, length - offset);
     }
 
     private static void CopyFile(string source, string target)

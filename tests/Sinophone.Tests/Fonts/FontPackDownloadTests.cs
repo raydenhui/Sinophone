@@ -83,4 +83,49 @@ public class FontPackDownloadTests : IDisposable
         Assert.Contains("Could not download", result.Message);
         Assert.Empty(Directory.GetDirectories(store.Root, ".download-*"));
     }
+
+    [Fact]
+    public async Task DownloadAndImportAsync_RetriesTransient503_PrunesStaleTempDirs_AndHandlesCancel()
+    {
+        var store = new FontPackStore(_temp.Path);
+        Directory.CreateDirectory(Path.Combine(store.Root, ".download-stale"));
+        Directory.CreateDirectory(Path.Combine(store.Root, ".import-stale"));
+
+        var zipBytes = FontPackTestBuilder.BuildReleaseZip(includeTtmp2: true, includeLicense: true);
+        var attempts = 0;
+        var progressValues = new List<float>();
+
+        using var retryClient = new HttpClient(new StubHttpMessageHandler(_ =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(zipBytes),
+            };
+        }));
+
+        var result = await FontPackDownload.DownloadAndImportAsync(
+            store,
+            retryClient,
+            progressValues.Add,
+            retryDelay: static (_, _) => Task.CompletedTask);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(2, attempts);
+        Assert.All(progressValues, p => Assert.InRange(p, 0f, 1f));
+        Assert.Empty(Directory.GetDirectories(store.Root, ".download-*"));
+        Assert.Empty(Directory.GetDirectories(store.Root, ".import-*"));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var cancelled = await FontPackDownload.DownloadAndImportAsync(
+            store,
+            retryClient,
+            cancellationToken: cts.Token,
+            retryDelay: static (_, _) => Task.CompletedTask);
+        Assert.False(cancelled.Success);
+        Assert.Contains("cancelled", cancelled.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }
