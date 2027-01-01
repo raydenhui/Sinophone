@@ -31,11 +31,8 @@ public sealed class BattleTalkHandler : IDisposable
     /// <summary>How many replaced strings are kept alive. Only one line shows at a time.</summary>
     private const int BuffersKept = 8;
 
-    // Indices into the UIModule virtual table, from ClientStructs' VirtualFunction attributes on
-    // UIModuleInterface. UIModule inherits that class first, so the indices are the same.
-    private const int ShowBattleTalkIndex = 198;
-    private const int ShowBattleTalkImageIndex = 199;
-    private const int ShowBattleTalkSoundIndex = 201;
+    // Typed UIModule.VirtualTable fields replace hardcoded indices so ClientStructs updates
+    // catch moved slots at build time.
 
     private readonly IAddonLifecycle _addonLifecycle;
     private readonly IGameInteropProvider _interop;
@@ -121,7 +118,7 @@ public sealed class BattleTalkHandler : IDisposable
             _log.Debug(
                 "Battle talk: the box is up; hooks installed: {Hooked}, show call seen: {Seen} " +
                 "({Since} ms ago), translated so far: {Count}.",
-                _plainHook is not null, _lastShowTimestamp != 0, sinceShow, TranslatedLineCount);
+                IsHooked, _lastShowTimestamp != 0, sinceShow, TranslatedLineCount);
         }
         catch (Exception ex)
         {
@@ -190,21 +187,25 @@ public sealed class BattleTalkHandler : IDisposable
                 return;
             }
 
-            var table = *(nint**)(nint)module;
+            var table = module->VirtualTable;
             if (table is null)
             {
                 _log.Warning("Battle talk: the UI module exposed no virtual table; every line stays English.");
                 return;
             }
 
-            _plainHook = Hook<ShowBattleTalkDelegate>(table[ShowBattleTalkIndex], OnShowBattleTalk);
-            _imageHook = Hook<ShowBattleTalkImageDelegate>(table[ShowBattleTalkImageIndex], OnShowBattleTalkImage);
-            _soundHook = Hook<ShowBattleTalkSoundDelegate>(table[ShowBattleTalkSoundIndex], OnShowBattleTalkSound);
+            var plainAddress = (nint)table->ShowBattleTalk;
+            var imageAddress = (nint)table->ShowBattleTalkImage;
+            var soundAddress = (nint)table->ShowBattleTalkSound;
+
+            _plainHook = Hook<ShowBattleTalkDelegate>(plainAddress, OnShowBattleTalk);
+            _imageHook = Hook<ShowBattleTalkImageDelegate>(imageAddress, OnShowBattleTalkImage);
+            _soundHook = Hook<ShowBattleTalkSoundDelegate>(soundAddress, OnShowBattleTalkSound);
 
             _log.Info(
                 "Battle talk: hooked ShowBattleTalk at {Plain:X}, the image form at {Image:X}, and the " +
                 "sound form at {Sound:X}.",
-                table[ShowBattleTalkIndex], table[ShowBattleTalkImageIndex], table[ShowBattleTalkSoundIndex]);
+                plainAddress, imageAddress, soundAddress);
         }
         catch (Exception ex)
         {

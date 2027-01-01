@@ -313,6 +313,50 @@ public sealed unsafe class NativeTextWriterTests : IDisposable
         Assert.Equal((byte)14, bubbleNode->LineSpacing);
     }
 
+    [Fact]
+    public void WriteAtAndRestoreAt_SkipStaleAddonAndNonTextNode_AndRestoreAddonIsScoped()
+    {
+        var talkNode = AllocTextNode("Hello", width: 200, height: 24);
+        var bubbleNode = AllocTextNode("Hi!", width: 120, height: 24);
+        var setTextCalls = new List<nint>();
+        var aliveAddons = new HashSet<(string, nint)>();
+
+        var writer = new NativeTextWriter(
+            new Configuration(),
+            new FakePluginLog(),
+            (node, text) =>
+            {
+                setTextCalls.Add((nint)node);
+                WriteRawNodeText(node, DrawNodeSwapper.ToNullTerminatedUtf8(text));
+            },
+            static _ => { },
+            (addon, id) => addon == "Talk" && id == NativeTextWriter.TalkTextNodeId ? talkNode : null,
+            isAddonAlive: (addon, addr) => aliveAddons.Contains((addon, addr)));
+
+        aliveAddons.Add(("_MiniTalk", (nint)0x1000));
+        Assert.True(writer.Write("Talk", NativeTextWriter.TalkTextNodeId, "你好"));
+        Assert.True(writer.WriteAt("_MiniTalk", (nint)bubbleNode, "嗨！", addonAddress: 0x1000));
+
+        // RestoreAddon("Talk") must not disturb _MiniTalk.
+        writer.RestoreAddon("Talk");
+        Assert.Equal("Hello", ReadNodeText(talkNode));
+        Assert.True(writer.IsStillOursAt("_MiniTalk", (nint)bubbleNode));
+
+        // If _MiniTalk closes/reopens at a different address, *At methods must not dereference.
+        aliveAddons.Clear();
+        setTextCalls.Clear();
+        Assert.False(writer.IsStillOursAt("_MiniTalk", (nint)bubbleNode));
+        Assert.False(writer.ReapplyAt("_MiniTalk", (nint)bubbleNode));
+        writer.RestoreAt("_MiniTalk", (nint)bubbleNode);
+        Assert.Empty(setTextCalls);
+        Assert.Equal("嗨！", ReadNodeText(bubbleNode));
+
+        // Recycled non-Text node must be rejected by WriteAt and RestoreAt.
+        var recycled = AllocTextNode("Other", width: 100, height: 20);
+        recycled->AtkResNode.Type = NodeType.Image;
+        Assert.False(writer.WriteAt("_MiniTalk", (nint)recycled, "不應寫入"));
+    }
+
     private AtkTextNode* AllocTextNode(
         string initialText,
         ushort width,

@@ -76,6 +76,19 @@ public class TalkEventReaderTests
     }
 
     [Fact]
+    public void MapSelectionOptionRow_ReturnsNullForUnmappedContentWithoutThrowing()
+    {
+        Assert.Null(TalkEventReader.MapSelectionOptionRow(0x00010001u, (int)EventHandlerContent.Aetheryte, 1));
+        Assert.Null(TalkEventReader.MapSelectionOptionRow(0x00010001u, 999, 1));
+        var warp = TalkEventReader.MapSelectionOptionRow(0x00010001u, (int)EventHandlerContent.Warp, 1);
+        Assert.NotNull(warp);
+        Assert.Equal("Warp", warp!.Value.Sheet);
+        var customTalk = TalkEventReader.MapSelectionOptionRow(0x000B0001u, (int)EventHandlerContent.CustomTalk, 1);
+        Assert.NotNull(customTalk);
+        Assert.Equal("CustomTalk", customTalk!.Value.Sheet);
+    }
+
+    [Fact]
     public void SelectChocoboTaxiStandId_IgnoresALineWithNoStand()
         => Assert.Null(TalkEventReader.SelectChocoboTaxiStandId(
             [Handler(EventHandlerContent.DefaultTalk, 590415)]));

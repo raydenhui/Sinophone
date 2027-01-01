@@ -785,7 +785,7 @@ public sealed class TalkHandler : IDisposable
 
         if (!_configuration.Enabled)
         {
-            _nativeWriter.RestoreAll();
+            _nativeWriter.RestoreAddon(TalkAddonName);
             _overlay.Hide();
             _log.Debug("Plugin disabled in settings; overlay hidden.");
             return;
@@ -1057,7 +1057,7 @@ public sealed class TalkHandler : IDisposable
     /// <summary>Puts the game's own text back into every node native mode changed.</summary>
     public void RestoreNativeText()
     {
-        _nativeWriter.RestoreAll();
+        _nativeWriter.RestoreAddon(TalkAddonName);
         _laidOutLines.Clear();
     }
 
@@ -1624,7 +1624,7 @@ public sealed class TalkHandler : IDisposable
         _laidOutLines.Clear();
         _valueBuffers.Dispose();
 
-        _nativeWriter.RestoreAll();
+        _nativeWriter.RestoreAddon(TalkAddonName);
         _overlay.Hide();
     }
 }

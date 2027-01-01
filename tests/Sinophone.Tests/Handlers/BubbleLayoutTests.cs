@@ -22,6 +22,7 @@ public sealed unsafe class BubbleLayoutTests : IDisposable
         _text = (AtkTextNode*)NativeMemory.AllocZeroed((nuint)sizeof(AtkTextNode));
         _nineGrid = (AtkNineGridNode*)NativeMemory.AllocZeroed((nuint)sizeof(AtkNineGridNode));
         _bubble = (AtkResNode*)NativeMemory.AllocZeroed((nuint)sizeof(AtkResNode));
+        _nineGrid->AtkResNode.Type = NodeType.NineGrid;
     }
 
     public void Dispose()
@@ -278,6 +279,24 @@ public sealed unsafe class BubbleLayoutTests : IDisposable
         Assert.Equal(0f, fitNeither.X);
         Assert.Equal(0f, fitNeither.Y);
         neither.Restore();
+    }
+
+    [Fact]
+    public void Restore_SkipsMutatingNode_WhenTypeIsNotNineGrid()
+    {
+        Arrange(124, 21, 151, 36, 100, 50, 36, 34, 60, 36);
+        var layout = BubbleLayout.Capture(_text, _nineGrid, _bubble);
+
+        _nineGrid->AtkResNode.Type = NodeType.Text;
+        _nineGrid->AtkResNode.Width = 222;
+        _nineGrid->AtkResNode.Height = 77;
+        _bubble->Width = 222;
+
+        layout.Restore();
+
+        Assert.Equal(222, _nineGrid->AtkResNode.Width);
+        Assert.Equal(77, _nineGrid->AtkResNode.Height);
+        Assert.Equal(60, _bubble->Width);
     }
 
     private void Arrange(
