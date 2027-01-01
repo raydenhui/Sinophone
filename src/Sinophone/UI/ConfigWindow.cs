@@ -50,6 +50,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private readonly Func<string> _dataSourceText;
     private readonly Func<string> _aboutText;
     private readonly FontReplacementService _fontReplacement;
+    private readonly FontPackOperationCoordinator _fontPackOps;
     private readonly NativePageService _nativePageService;
     private readonly NativeFontCheckPreview _nativeFontPreview;
     private readonly Action _openFirstRun;
@@ -57,7 +58,6 @@ public sealed partial class ConfigWindow : Window, IDisposable
     private readonly FileDialogManager _fileDialog = new();
     private readonly ComponentGroupUiState _groupUiState = new();
     private readonly Func<TranslationSurface, DisplayMode> _effectiveUiMode;
-    private readonly CancellationTokenSource _disposeCts = new();
     private ConfigSection _selectedSection = ConfigSection.General;
     private bool _disposed;
     private bool _activePresetCacheValid;
@@ -101,6 +101,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         Func<string> dataSourceText,
         Func<string> aboutText,
         FontReplacementService fontReplacement,
+        FontPackOperationCoordinator fontPackOps,
         NativePageService nativePageService,
         NativeFontCheckPreview nativeFontPreview,
         Action openFirstRun,
@@ -112,7 +113,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         HarnessHost? harnessHost,
         IObjectTable objectTable)
         : this(configuration, text, fontManager, applySettings, applyGamePages, statusText,
-            dataSourceText, aboutText, fontReplacement, nativePageService, nativeFontPreview, openFirstRun,
+            dataSourceText, aboutText, fontReplacement, fontPackOps, nativePageService, nativeFontPreview, openFirstRun,
             resumeAllQuickToggles)
     {
         _nativeProbe = nativeProbe;
@@ -134,6 +135,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         Func<string> dataSourceText,
         Func<string> aboutText,
         FontReplacementService fontReplacement,
+        FontPackOperationCoordinator fontPackOps,
         NativePageService nativePageService,
         NativeFontCheckPreview nativeFontPreview,
         Action openFirstRun,
@@ -149,6 +151,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
         _dataSourceText = dataSourceText;
         _aboutText = aboutText;
         _fontReplacement = fontReplacement;
+        _fontPackOps = fontPackOps;
         _nativePageService = nativePageService;
         _nativeFontPreview = nativeFontPreview;
         _openFirstRun = openFirstRun;
@@ -193,12 +196,7 @@ public sealed partial class ConfigWindow : Window, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
-
         _disposed = true;
-        _disposeCts.Cancel();
-        _disposeCts.Dispose();
     }
 
     public override void Draw()
@@ -464,8 +462,11 @@ public sealed partial class ConfigWindow : Window, IDisposable
         DrawCard("appearanceFontOverlay", text.SectionFontOverlay, () =>
         {
             ImGui.SetNextItemWidth(240f);
-            SliderFloat(text.FontSize, _configuration.FontSize, 12f, 42f, "%.0f px",
-                v => _configuration.FontSize = v);
+            var fontSize = _configuration.FontSize;
+            if (ImGui.SliderFloat(text.FontSize, ref fontSize, 12f, 42f, "%.0f px"))
+                _configuration.FontSize = fontSize;
+            if (ImGui.IsItemDeactivatedAfterEdit())
+                ApplySettingsAndInvalidate();
 
             ImGui.SetNextItemWidth(240f);
             SliderFloat(text.OverlayOpacityDefault, _configuration.OverlayOpacity, 0f, 1f, "%.2f",
@@ -476,10 +477,9 @@ public sealed partial class ConfigWindow : Window, IDisposable
             var fontPath = _configuration.CustomFontPath ?? string.Empty;
             ImGui.SetNextItemWidth(-1f);
             if (ImGui.InputText("##customFontPath", ref fontPath, 512))
-            {
                 _configuration.CustomFontPath = fontPath;
-                _applySettings();
-            }
+            if (ImGui.IsItemDeactivatedAfterEdit())
+                ApplySettingsAndInvalidate();
         }, FontAwesomeIcon.SlidersH);
 
         ImGui.Spacing();
@@ -655,33 +655,31 @@ public sealed partial class ConfigWindow : Window, IDisposable
     {
         DrawCard("gameFontAdd", text.DownloadCjkFont, () =>
         {
-            ConsumeImport();
-            ConsumeFontDownload();
-
-            ImGui.BeginDisabled(_importTask is not null || _downloadTask is not null);
+            ImGui.BeginDisabled(_fontPackOps.IsBusy);
             if (ImGui.Button(text.AddFontPack))
                 ChooseFontPack();
             ImGui.SameLine();
             if (ImGui.Button(text.DownloadCjkFont))
-                StartFontDownload();
+                _fontPackOps.StartDownload();
             ImGui.EndDisabled();
 
-            if (_importTask is not null)
+            if (_fontPackOps.IsImporting)
             {
                 ImGui.Spacing();
                 ImGui.TextDisabled(text.AddingFontPack);
             }
-            else if (_downloadTask is not null)
+            else if (_fontPackOps.IsDownloading)
             {
+                var progress = _fontPackOps.DownloadProgress;
                 ImGui.Spacing();
-                ImGui.ProgressBar(_downloadProgress, new Vector2(-1f, 0f),
-                    $"{text.DownloadingCjkFont} {_downloadProgress:P0}");
+                ImGui.ProgressBar(progress, new Vector2(-1f, 0f),
+                    $"{text.DownloadingCjkFont} {progress:P0}");
             }
 
-            if (_downloadError is not null)
+            if (_fontPackOps.LastError is { } error)
             {
                 ImGui.Spacing();
-                ImGui.TextColored(ErrorColor, _downloadError);
+                ImGui.TextColored(ErrorColor, error);
             }
 
             ImGui.Spacing();
@@ -712,71 +710,11 @@ public sealed partial class ConfigWindow : Window, IDisposable
 
     private List<FontPackInfo>? _fontPacks;
     private int _fontPacksVersion = -1;
-    private Task<FontPackImport>? _importTask;
-    private Task<FontPackImport>? _downloadTask;
-    private float _downloadProgress;
-    private string? _downloadError;
 
     private bool _dataVersionCacheValid;
     private (ChineseVariant Variant, string PrimaryVersion, string FallbackVersion, bool IsBusy, string Status) _dataVersionCacheKey;
     private string _cachedCnVersion = string.Empty;
     private string _cachedTcVersion = string.Empty;
-
-    private void StartFontDownload()
-    {
-        if (_disposed || _downloadTask is not null)
-            return;
-
-        _downloadError = null;
-        _downloadProgress = 0;
-        var token = _disposeCts.Token;
-        _downloadTask = Task.Run(() => FontPackDownload.DownloadAndImportAsync(
-            _fontReplacement.Packs,
-            progress => _downloadProgress = progress,
-            token), token);
-    }
-
-    private void ConsumeFontDownload()
-    {
-        if (_disposed || _downloadTask is not { IsCompleted: true } task)
-            return;
-
-        _downloadTask = null;
-        if (task.IsCanceled)
-            return;
-
-        if (task.IsFaulted)
-        {
-            _downloadError = task.Exception?.GetBaseException().Message ?? "Font pack download failed.";
-            return;
-        }
-
-        var result = task.Result;
-        _fontPacks = null;
-
-        if (result is { Success: true, Pack: not null })
-        {
-            var previousId = _fontReplacement.ActivePackId;
-            var previousName = previousId.Length > 0 ? _fontReplacement.Packs.GetName(previousId) : null;
-
-            SelectFontPack(result.Pack.Id);
-
-            // Replace an older download of the same Sinophone CJK pack so the list does not keep
-            // duplicate entries with the same name.
-            if (previousId.Length > 0
-                && !string.Equals(previousId, result.Pack.Id, StringComparison.Ordinal)
-                && string.Equals(previousName, result.Pack.Name, StringComparison.OrdinalIgnoreCase))
-            {
-                _fontReplacement.Remove(previousId);
-                _fontPacks = null;
-                EnsureFontPackList();
-            }
-        }
-        else
-        {
-            _downloadError = result.Message;
-        }
-    }
 
     private void EnsureFontPackList()
     {
@@ -792,34 +730,11 @@ public sealed partial class ConfigWindow : Window, IDisposable
     {
         _fileDialog.OpenFileDialog(Text.AddFontPack, ".ttmp2", (ok, path) =>
         {
-            if (_disposed || !ok || string.IsNullOrWhiteSpace(path) || _importTask is not null)
+            if (_disposed || !ok || string.IsNullOrWhiteSpace(path))
                 return;
 
-            // Unpacking a pack is about half a gigabyte of disk work. Keep it off the draw
-            // thread so the window and the game do not hitch for a second.
-            _importTask = Task.Run(() => _fontReplacement.Import(path));
+            _fontPackOps.StartImport(path, alwaysSelect: false);
         });
-    }
-
-    private void ConsumeImport()
-    {
-        if (_disposed || _importTask is not { IsCompleted: true } task)
-            return;
-
-        _importTask = null;
-        if (task.IsCanceled || task.IsFaulted)
-            return;
-
-        var result = task.Result;
-        _fontPacks = null;
-        EnsureFontPackList();
-
-        // The first pack becomes the active one; a later one waits for the user to pick it.
-        if (result is { Success: true, Pack: not null } && _fontReplacement.ActivePackId.Length == 0)
-        {
-            _configuration.ActiveFontPack = result.Pack.Id;
-            _applySettings();
-        }
     }
 
     private void SelectFontPack(string id)

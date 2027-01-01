@@ -63,6 +63,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly MenuChromeHandler _menuChromeHandler;
     private readonly ChatLogPanelHandler _chatLogPanelHandler;
     private readonly FontReplacementService _fontReplacement;
+    private readonly FontPackOperationCoordinator _fontPackOps;
     private readonly NativeRawDataStore _nativeRawStore;
     private readonly NativePageService _nativePageService;
     private readonly NativeFontCheckPreview _nativeFontPreview;
@@ -231,6 +232,7 @@ public sealed class Plugin : IDalamudPlugin
             Framework,
             Log,
             OnFontReloaded);
+        _fontPackOps = new FontPackOperationCoordinator(_fontReplacement, _configuration, ApplySettings);
 
         // Install the built-in font redirect right after native pages so title/lobby font reads
         // during boot are caught before handlers and windows finish constructing.
@@ -255,6 +257,7 @@ public sealed class Plugin : IDalamudPlugin
             _interfaceText,
             _fontManager,
             _fontReplacement,
+            _fontPackOps,
             _nativeRawStore,
             _nativeFontPreview,
             _log,
@@ -309,6 +312,7 @@ public sealed class Plugin : IDalamudPlugin
             BuildDataSourceText,
             BuildAboutText,
             _fontReplacement,
+            _fontPackOps,
             _nativePageService,
             _nativeFontPreview,
             _firstRunWindow.Open,
@@ -330,6 +334,7 @@ public sealed class Plugin : IDalamudPlugin
             BuildDataSourceText,
             BuildAboutText,
             _fontReplacement,
+            _fontPackOps,
             _nativePageService,
             _nativeFontPreview,
             _firstRunWindow.Open,
@@ -776,6 +781,7 @@ public sealed class Plugin : IDalamudPlugin
         AnnounceUpdateResult();
         _nativePageService.Tick();
         _fontReplacement.WatchPenumbra();
+        _fontPackOps.Poll();
 
         var nativeServing = NativeUiRuntime.Serving;
         if (nativeServing != _nativeWasServing)
@@ -1810,6 +1816,7 @@ public sealed class Plugin : IDalamudPlugin
         NativeUiRuntime.Reset();
 
         _failures?.Dispose();
+        _fontPackOps.Dispose();
         _fontReplacement.Dispose();
         _nativeFontPreview.Dispose();
         _configWindow.Dispose();
