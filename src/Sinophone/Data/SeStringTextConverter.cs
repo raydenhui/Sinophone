@@ -290,7 +290,8 @@ public static class SeStringTextConverter
     {
         string? sheet = null;
         string? row = null;
-        string? column = null;
+        string? third = null;
+        string? fourth = null;
         var index = 0;
 
         foreach (var expr in payload)
@@ -304,7 +305,10 @@ public static class SeStringTextConverter
                     row = FormatExpr(expr);
                     break;
                 case 2:
-                    column = FormatExpr(expr);
+                    third = FormatExpr(expr);
+                    break;
+                case 3:
+                    fourth = FormatExpr(expr);
                     break;
             }
 
@@ -314,12 +318,26 @@ public static class SeStringTextConverter
         if (sheet is null || row is null)
             return;
 
+        if (payload.MacroCode == MacroCode.SheetSub)
+        {
+            builder.Append("<SheetSub(")
+                .Append(sheet)
+                .Append(',')
+                .Append(row)
+                .Append(',')
+                .Append(third ?? "0")
+                .Append(',')
+                .Append(fourth ?? "0")
+                .Append(")/>");
+            return;
+        }
+
         builder.Append("<Sheet(")
             .Append(sheet)
             .Append(',')
             .Append(row)
             .Append(',')
-            .Append(column ?? "0")
+            .Append(third ?? "0")
             .Append(")/>");
     }
 

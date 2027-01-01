@@ -393,4 +393,35 @@ public class NativeRawPageSourceTests
         Assert.Null(result);
         Assert.Equal(0, Volatile.Read(ref page100ReadAttempted));
     }
+
+    [Fact]
+    public void CarriesExpectedRows_RejectsOutOfOrderAndOutOfRangeMiddleKeys()
+    {
+        var expected = new ExhPage(100, 10);
+
+        var valid = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(4, [0], "a"), 0),
+            (105u, NativeTestData.BuildPayload(4, [0], "b"), 0),
+            (109u, NativeTestData.BuildPayload(4, [0], "c"), 0),
+        ]);
+        Assert.True(NativeRawPageSource.CarriesExpectedRows(valid, expected));
+
+        var outOfRangeMiddle = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(4, [0], "a"), 0),
+            (250u, NativeTestData.BuildPayload(4, [0], "bad"), 0),
+            (109u, NativeTestData.BuildPayload(4, [0], "c"), 0),
+        ]);
+        Assert.False(NativeRawPageSource.CarriesExpectedRows(outOfRangeMiddle, expected));
+
+        var descendingMiddle = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(4, [0], "a"), 0),
+            (106u, NativeTestData.BuildPayload(4, [0], "b"), 0),
+            (104u, NativeTestData.BuildPayload(4, [0], "c"), 0),
+            (109u, NativeTestData.BuildPayload(4, [0], "d"), 0),
+        ]);
+        Assert.False(NativeRawPageSource.CarriesExpectedRows(descendingMiddle, expected));
+    }
 }

@@ -1099,4 +1099,35 @@ public class ExdPageBuilderTests
         var end = Array.IndexOf(row.Payload, (byte)0, start);
         return row.Payload[start..end];
     }
+
+    [Fact]
+    public void FillEmptyCells_RejectsOutOfOrderAndOutOfRangeMiddleKeys()
+    {
+        var schema = ExhSchema.Parse(NativeTestData.BuildExh(4, [0], [(100, 10)], 1));
+        var raw = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(4, [0], ""), 0),
+            (105u, NativeTestData.BuildPayload(4, [0], "中"), 0),
+            (109u, NativeTestData.BuildPayload(4, [0], "末"), 0),
+        ]);
+
+        var gameOutOfRange = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(4, [0], "a"), 0),
+            (250u, NativeTestData.BuildPayload(4, [0], "bad"), 0),
+            (109u, NativeTestData.BuildPayload(4, [0], "c"), 0),
+        ]);
+        var rangeResult = ExdPageBuilder.FillEmptyCells(raw, gameOutOfRange, schema, schema.Pages[0]);
+        Assert.NotNull(rangeResult.Error);
+
+        var gameDescending = NativeTestData.BuildExd(
+        [
+            (100u, NativeTestData.BuildPayload(4, [0], "a"), 0),
+            (106u, NativeTestData.BuildPayload(4, [0], "b"), 0),
+            (104u, NativeTestData.BuildPayload(4, [0], "c"), 0),
+            (109u, NativeTestData.BuildPayload(4, [0], "d"), 0),
+        ]);
+        var orderResult = ExdPageBuilder.FillEmptyCells(raw, gameDescending, schema, schema.Pages[0]);
+        Assert.NotNull(orderResult.Error);
+    }
 }

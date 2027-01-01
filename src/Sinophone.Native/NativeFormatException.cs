@@ -24,7 +24,7 @@ internal static class BigEndian
 {
     public static ushort UInt16(ReadOnlySpan<byte> data, int offset)
     {
-        if (offset < 0 || offset + 2 > data.Length)
+        if (offset < 0 || offset > data.Length - 2)
             throw new NativeFormatException($"16-bit read at {offset} is outside the buffer.");
 
         return (ushort)((data[offset] << 8) | data[offset + 1]);
@@ -32,7 +32,7 @@ internal static class BigEndian
 
     public static uint UInt32(ReadOnlySpan<byte> data, int offset)
     {
-        if (offset < 0 || offset + 4 > data.Length)
+        if (offset < 0 || offset > data.Length - 4)
             throw new NativeFormatException($"32-bit read at {offset} is outside the buffer.");
 
         return ((uint)data[offset] << 24)

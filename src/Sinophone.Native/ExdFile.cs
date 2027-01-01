@@ -42,10 +42,13 @@ public sealed class ExdFile
             throw new NativeFormatException("The EXD page is too large.");
 
         var tableStart = HeaderSize;
-        var dataStart = tableStart + (int)tableSize;
-        var dataEnd = dataStart + (int)dataSize;
-        if (dataEnd > data.Length)
+        var dataStartLong = (long)tableStart + tableSize;
+        var dataEndLong = dataStartLong + dataSize;
+        if (dataEndLong > data.Length)
             throw new NativeFormatException("The EXD row table or body is cut off.");
+
+        var dataStart = (int)dataStartLong;
+        var dataEnd = (int)dataEndLong;
 
         var entryCount = (int)(tableSize / 8);
         var entries = new List<(uint Key, int Offset)>(entryCount);
@@ -54,7 +57,7 @@ public sealed class ExdFile
         {
             var key = BigEndian.UInt32(data, at);
             var offset = BigEndian.UInt32(data, at + 4);
-            if (offset < (uint)dataStart || offset + 6 > (uint)dataEnd)
+            if (offset < (ulong)dataStart || (ulong)offset + 6 > (ulong)dataEnd)
                 throw new NativeFormatException($"EXD row {key} points outside the body.");
             if (!seen.Add(key))
                 throw new NativeFormatException($"EXD row {key} appears twice.");
@@ -76,10 +79,13 @@ public sealed class ExdFile
             var count = BigEndian.UInt16(data, offset + 4);
             if (size > int.MaxValue)
                 throw new NativeFormatException($"EXD row {key} is too large.");
-            var payloadStart = offset + 6;
-            var payloadEnd = payloadStart + (int)size;
-            if (payloadEnd > dataEnd)
+            var payloadStartLong = (long)offset + 6;
+            var payloadEndLong = payloadStartLong + size;
+            if (payloadEndLong > dataEnd)
                 throw new NativeFormatException($"EXD row {key} payload is cut off.");
+
+            var payloadStart = (int)payloadStartLong;
+            var payloadEnd = (int)payloadEndLong;
 
             var physicalIndex = physical[key];
             var next = physicalIndex + 1 < ordered.Length ? ordered[physicalIndex + 1].Offset : dataEnd;
@@ -95,15 +101,24 @@ public sealed class ExdFile
 
     public byte[] Build()
     {
-        var tableSize = Rows.Count * 8;
-        var dataStart = HeaderSize + tableSize;
+        var tableSizeLong = (long)Rows.Count * 8L;
+        var dataStartLong = HeaderSize + tableSizeLong;
+        if (dataStartLong > int.MaxValue)
+            throw new NativeFormatException("The built EXD page is too large.");
+
+        var tableSize = (int)tableSizeLong;
+        var dataStart = (int)dataStartLong;
 
         long bodyLength = 0;
         for (var i = 0; i < Rows.Count; i++)
-            bodyLength += 6L + Rows[i].Payload.Length + Rows[i].Padding;
+        {
+            if (Rows[i].Padding < 0)
+                throw new NativeFormatException($"EXD row {Rows[i].Key} has negative padding.");
 
-        if (bodyLength > int.MaxValue - dataStart)
-            throw new NativeFormatException("The built EXD page is too large.");
+            bodyLength += 6L + Rows[i].Payload.Length + Rows[i].Padding;
+            if (bodyLength > int.MaxValue - dataStart)
+                throw new NativeFormatException("The built EXD page is too large.");
+        }
 
         var result = new byte[dataStart + (int)bodyLength];
         result[0] = (byte)'E';

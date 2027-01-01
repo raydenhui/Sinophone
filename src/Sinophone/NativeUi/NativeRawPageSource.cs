@@ -360,8 +360,16 @@ public sealed class NativeRawPageSource : IDisposable
                 return false;
 
             var maxKey = (ulong)expected.StartId + expected.RowCount - 1;
-            return parsed.Rows[0].Key >= expected.StartId
-                   && parsed.Rows[^1].Key <= maxKey;
+            for (var i = 0; i < parsed.Rows.Count; i++)
+            {
+                var key = parsed.Rows[i].Key;
+                if (key < expected.StartId || key > maxKey)
+                    return false;
+                if (i > 0 && key <= parsed.Rows[i - 1].Key)
+                    return false;
+            }
+
+            return true;
         }
         catch (NativeFormatException)
         {

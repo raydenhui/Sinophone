@@ -137,6 +137,61 @@ public class NativeTextScriptTests
         Assert.Equal(malformed, NativeTextScript.ConvertLiterals(malformed, static s => s));
     }
 
+    [Fact]
+    public void ConvertLiterals_IfPcNameSkipsFirstTwoExpressionsAndConvertsBranches()
+    {
+        var body = new List<byte>();
+        // expr 0: string parameter token (not converted)
+        var arg0 = Encoding.UTF8.GetBytes("简体零");
+        body.Add(0xFF);
+        Assert.True(NativeSeString.TryWritePackedUInt(body, arg0.Length));
+        body.AddRange(arg0);
+        // expr 1: second leading parameter token (not converted)
+        var arg1 = Encoding.UTF8.GetBytes("简体一");
+        body.Add(0xFF);
+        Assert.True(NativeSeString.TryWritePackedUInt(body, arg1.Length));
+        body.AddRange(arg1);
+        // expr 2 & 3: true/false branch strings (converted)
+        foreach (var branch in new[] { "简体真", "简体假" })
+        {
+            var utf8 = Encoding.UTF8.GetBytes(branch);
+            body.Add(0xFF);
+            Assert.True(NativeSeString.TryWritePackedUInt(body, utf8.Length));
+            body.AddRange(utf8);
+        }
+
+        var packet = new List<byte> { 0x02, 0x0C };
+        Assert.True(NativeSeString.TryWritePackedUInt(packet, body.Count));
+        packet.AddRange(body);
+        packet.Add(0x03);
+
+        var converted = NativeTextScript.ConvertLiterals(packet.ToArray(), static s => s.Replace("简体", "繁體"));
+        var text = Encoding.UTF8.GetString(converted);
+        Assert.Contains("简体零", text);
+        Assert.Contains("简体一", text);
+        Assert.Contains("繁體真", text);
+        Assert.Contains("繁體假", text);
+    }
+
+    [Fact]
+    public void ConvertLiterals_RejectsReservedExpressionMarkerD0()
+    {
+        // Macro 0x08 (If) with expr 0 = 0xD0 (reserved/invalid), expr 1 = "简体".
+        var branch = Encoding.UTF8.GetBytes("简体");
+        var body = new List<byte> { 0xD0, 0xFF };
+        Assert.True(NativeSeString.TryWritePackedUInt(body, branch.Length));
+        body.AddRange(branch);
+
+        var packet = new List<byte> { 0x02, 0x08 };
+        Assert.True(NativeSeString.TryWritePackedUInt(packet, body.Count));
+        packet.AddRange(body);
+        packet.Add(0x03);
+
+        var bytes = packet.ToArray();
+        var converted = NativeTextScript.ConvertLiterals(bytes, static s => s.Replace("简体", "繁體"));
+        Assert.Equal(bytes, converted);
+    }
+
     private static byte[] BuildMacroPayload(byte opcode, params string[] embeddedStrings)
     {
         var body = new List<byte>();

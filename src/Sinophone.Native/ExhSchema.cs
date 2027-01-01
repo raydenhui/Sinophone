@@ -151,15 +151,19 @@ public sealed class ExhSchema
         var columnCount = BigEndian.UInt16(data, 8);
         var pageCount = BigEndian.UInt16(data, 10);
         var languageCount = BigEndian.UInt16(data, 12);
-        var variant = BigEndian.UInt16(data, 16);
+        var variant = data[17];
 
-        var columnStart = HeaderSize;
-        var pageStart = columnStart + columnCount * 4;
-        var languageStart = pageStart + pageCount * 8;
-        var languageEnd = languageStart + languageCount * 2;
+        var columnStartLong = (long)HeaderSize;
+        var pageStartLong = columnStartLong + (long)columnCount * 4L;
+        var languageStartLong = pageStartLong + (long)pageCount * 8L;
+        var languageEndLong = languageStartLong + (long)languageCount * 2L;
 
-        if (languageEnd > data.Length)
+        if (languageEndLong > data.Length)
             throw new NativeFormatException("The EXH tables are cut off.");
+
+        var columnStart = (int)columnStartLong;
+        var pageStart = (int)pageStartLong;
+        var languageStart = (int)languageStartLong;
 
         var allColumns = new ExhColumn[columnCount];
         var stringColumns = new List<ExhColumn>(columnCount);
@@ -174,7 +178,7 @@ public sealed class ExhSchema
             if (kind != 0)
                 continue;
 
-            if (offset + 4 > fixedSize)
+            if (offset > fixedSize - 4)
                 throw new NativeFormatException($"EXH string offset {offset} is outside the fixed row.");
 
             stringColumns.Add(column);

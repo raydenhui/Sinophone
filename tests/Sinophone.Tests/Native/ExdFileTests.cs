@@ -144,4 +144,33 @@ public class ExdFileTests
         Assert.Equal(2, ExdFile.PaddingFor(6));
         Assert.Equal(1, ExdFile.PaddingFor(7));
     }
+
+    [Fact]
+    public void ParseRejectsOverflowingSizesAndOffsets()
+    {
+        var data = NativeTestData.BuildExd([(1u, Payload("one"), 0)]);
+        // Set tableSize and dataSize near int.MaxValue (tableSize multiple of 8).
+        var badTable = (byte[])data.Clone();
+        BinaryPrimitives.WriteUInt32BigEndian(badTable.AsSpan(8), 0x7FFF_FFF8u);
+        BinaryPrimitives.WriteUInt32BigEndian(badTable.AsSpan(12), 0x7FFF_FFF0u);
+        Assert.Throws<NativeFormatException>(() => ExdFile.Parse(badTable));
+
+        // Set row offset near uint.MaxValue so offset + 6 would wrap around in 32-bit math.
+        var badOffset = (byte[])data.Clone();
+        BinaryPrimitives.WriteUInt32BigEndian(badOffset.AsSpan(36), uint.MaxValue - 2);
+        Assert.Throws<NativeFormatException>(() => ExdFile.Parse(badOffset));
+
+        // Set row size near int.MaxValue so offset + 6 + size would overflow int.
+        var badSize = (byte[])data.Clone();
+        var rowOffset = (int)BinaryPrimitives.ReadUInt32BigEndian(badSize.AsSpan(36));
+        BinaryPrimitives.WriteUInt32BigEndian(badSize.AsSpan(rowOffset), int.MaxValue);
+        Assert.Throws<NativeFormatException>(() => ExdFile.Parse(badSize));
+    }
+
+    [Fact]
+    public void BuildRejectsNegativePadding()
+    {
+        var file = new ExdFile([new ExdRow(1u, 1, Payload("one"), Padding: -1)]);
+        Assert.Throws<NativeFormatException>(() => file.Build());
+    }
 }

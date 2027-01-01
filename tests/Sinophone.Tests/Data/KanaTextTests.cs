@@ -9,6 +9,7 @@ public class KanaTextTests
     [InlineData("ぁ")]
     [InlineData("ｶﾀｶﾅ")]
     [InlineData("ミ・コト")]
+    [InlineData("ㇰ")]
     public void HasKana_DetectsJapanese(string text)
         => Assert.True(KanaText.HasKana(text));
 

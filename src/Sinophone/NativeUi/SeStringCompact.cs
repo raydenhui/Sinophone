@@ -23,19 +23,19 @@ public static class SeStringCompact
             if (payload.Type != ReadOnlySePayloadType.Macro)
                 continue;
 
-            if (payload.MacroCode is MacroCode.If
-                or MacroCode.IfPcGender
-                or MacroCode.IfPcName
-                or MacroCode.IfSelf
-                or MacroCode.Sheet
-                or MacroCode.SheetSub)
-            {
+            if (!IsBenignStaticCompactMacro(payload.MacroCode))
                 return true;
-            }
         }
 
         return false;
     }
+
+    private static bool IsBenignStaticCompactMacro(MacroCode code)
+        => RawLookupHelpers.IsBenignFormattingMacro(code, allowNewLine: true)
+           || code is MacroCode.Icon
+               or MacroCode.Icon2
+               or MacroCode.Ruby
+               or MacroCode.Scale;
 
     public static bool HasIfMacro(ReadOnlySpan<byte> utf8Bytes)
     {
@@ -99,13 +99,17 @@ public static class SeStringCompact
 
             if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
             {
-                var text = Encoding.UTF8.GetString(payload.Body);
-                if (text.IndexOfAny(['\r', '\n']) >= 0)
+                if (payload.Body.IndexOfAny((byte)'\r', (byte)'\n') < 0)
                 {
-                    text = text.Replace("\r\n", "　", StringComparison.Ordinal)
-                               .Replace("\r", "　", StringComparison.Ordinal)
-                               .Replace("\n", "　", StringComparison.Ordinal);
+                    foreach (var b in payload.Body)
+                        output.Add(b);
+                    continue;
                 }
+
+                var text = Encoding.UTF8.GetString(payload.Body)
+                    .Replace("\r\n", "　", StringComparison.Ordinal)
+                    .Replace("\r", "　", StringComparison.Ordinal)
+                    .Replace("\n", "　", StringComparison.Ordinal);
 
                 var byteLen = Encoding.UTF8.GetByteCount(text);
                 var dest = byteLen <= textBuf.Length ? textBuf : new byte[byteLen];

@@ -1,3 +1,5 @@
+using Sinophone.Native;
+
 namespace Sinophone.Data;
 
 /// <summary>What <see cref="KanaText.TryAddPreferred"/> did with one key.</summary>
@@ -20,23 +22,7 @@ internal enum KanaTextAdd
 internal static class KanaText
 {
     public static bool HasKana(string text)
-    {
-        foreach (var character in text)
-        {
-            if (character is >= 'ぁ' and <= 'ゖ'
-                or >= '゙' and <= 'ゟ'
-                or >= 'ァ' and <= 'ヺ'
-                or >= 'ヽ' and <= 'ヾ')
-            {
-                return true;
-            }
-
-            if (character is >= 'ｦ' and <= 'ﾝ' && character != 'ｰ')
-                return true;
-        }
-
-        return false;
-    }
+        => NativeTextScript.HasKana(text.AsSpan());
 
     /// <summary>
     /// Adds a value unless the key exists. An existing Japanese value is replaced by a localised
