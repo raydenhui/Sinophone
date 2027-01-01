@@ -23,12 +23,13 @@ public sealed class ItemNameWindow : Window
 
     private Vector2 _cachedSize;
     private IFontHandle? _cachedFontHandle;
+    private bool _cachedFontAvailable;
     private bool _cachedShowEnglish;
     private float _cachedScale = -1f;
     private bool _sizeDirty = true;
 
     public ItemNameWindow(Configuration configuration, FontManager fontManager)
-        : base("Sinophone Item###SinophoneItemName", ImGuiWindowFlags.NoTitleBar)
+        : base("Sinophone Item###SinophoneItemName", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoInputs)
     {
         _configuration = configuration;
         _fontManager = fontManager;
@@ -39,7 +40,21 @@ public sealed class ItemNameWindow : Window
         AllowPinning = false;
         DisableWindowSounds = true;
         AllowClickthrough = true;
+        IsClickthrough = true;
         BgAlpha = configuration.GetItemNameOpacity();
+    }
+
+    internal static Vector2 ComputePosition(
+        Vector2 mousePos,
+        Vector2 windowSize,
+        Vector2 viewportPos,
+        Vector2 viewportSize,
+        float scale)
+    {
+        var raw = new Vector2(
+            mousePos.X + CursorOffset * scale,
+            mousePos.Y - windowSize.Y - CursorOffset * scale);
+        return OverlayWindow.ClampPositionToViewport(raw, windowSize, viewportPos, viewportSize);
     }
 
     public void SetName(string chineseName, string englishName)
@@ -85,24 +100,24 @@ public sealed class ItemNameWindow : Window
                 | ImGuiWindowFlags.NoSavedSettings
                 | ImGuiWindowFlags.NoBringToFrontOnFocus
                 | ImGuiWindowFlags.NoNavFocus
-                | ImGuiWindowFlags.NoFocusOnAppearing;
+                | ImGuiWindowFlags.NoFocusOnAppearing
+                | ImGuiWindowFlags.NoInputs;
 
         AllowClickthrough = true;
+        IsClickthrough = true;
         BgAlpha = _configuration.GetItemNameOpacity();
 
         var scale = ImGuiHelpers.GlobalScale;
         var size = MeasureSize(scale);
-        Size = size;
-        SizeCondition = ImGuiCond.Always;
+        // Leave Window.Size null so WindowSystem does not multiply already-scaled pixels by GlobalScale again.
+        Size = null;
+        ImGui.SetNextWindowSize(size, ImGuiCond.Always);
 
         // Sit above the cursor: the game draws the item tooltip below it, so this
-        // does not cover the tooltip. Keep the window on screen near an edge.
+        // does not cover the tooltip. Keep the window on screen near every edge.
         var viewport = ImGuiHelpers.MainViewport;
         var mouse = ImGui.GetMousePos();
-        var x = MathF.Min(mouse.X + CursorOffset * scale, viewport.Pos.X + viewport.Size.X - size.X);
-        var y = MathF.Max(mouse.Y - size.Y - CursorOffset * scale, viewport.Pos.Y);
-
-        Position = new Vector2(x, y);
+        Position = ComputePosition(mouse, size, viewport.Pos, viewport.Size, scale);
         PositionCondition = ImGuiCond.Always;
     }
 
@@ -132,9 +147,11 @@ public sealed class ItemNameWindow : Window
     private Vector2 MeasureSize(float scale)
     {
         var fontHandle = _fontManager.Handle;
+        var fontAvailable = fontHandle is { Available: true };
         var showEnglish = ShowEnglish;
         if (!_sizeDirty
             && ReferenceEquals(_cachedFontHandle, fontHandle)
+            && _cachedFontAvailable == fontAvailable
             && _cachedShowEnglish == showEnglish
             && MathF.Abs(_cachedScale - scale) < 0.001f)
         {
@@ -159,6 +176,7 @@ public sealed class ItemNameWindow : Window
             width + style.WindowPadding.X * 2f,
             height + style.WindowPadding.Y * 2f);
         _cachedFontHandle = fontHandle;
+        _cachedFontAvailable = fontAvailable;
         _cachedShowEnglish = showEnglish;
         _cachedScale = scale;
         _sizeDirty = false;
