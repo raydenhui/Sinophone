@@ -25,6 +25,31 @@ internal static class TextLanguageHelpers
             ? ChineseConversion.SimplifiedToTraditional
             : ChineseConversion.TraditionalToSimplified;
 
+    public static ChineseConversion EffectiveConversion(
+        bool fromFallback,
+        ChineseConversion fallbackConversion,
+        ChineseConversion outputConversion)
+    {
+        if (!fromFallback)
+            return outputConversion;
+        if (outputConversion == ChineseConversion.None)
+            return fallbackConversion;
+        if (fallbackConversion == ChineseConversion.None)
+            return outputConversion;
+        if (fallbackConversion == outputConversion)
+            return outputConversion;
+
+        return ChineseConversion.None;
+    }
+
+    public static ChineseConversion EffectiveFallbackConversion(
+        ChineseVariant primaryVariant,
+        ChineseConversion outputConversion)
+        => EffectiveConversion(
+            fromFallback: true,
+            FallbackConversionFor(primaryVariant),
+            outputConversion);
+
     public static bool IsAsciiDigits(ReadOnlySpan<char> span)
     {
         if (span.IsEmpty)

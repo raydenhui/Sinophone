@@ -110,4 +110,47 @@ public class ChineseConverterTests
         Assert.True(ChineseConverter.IsAvailable(ChineseConversion.TraditionalToSimplified));
         Assert.True(ChineseConverter.IsAvailable(ChineseConversion.None));
     }
+
+    [Theory]
+    [InlineData("皇后與太后在台前")]
+    [InlineData("太后在下面")]
+    [InlineData("一了百了")]
+    public void Convert_PreservesTraditionalIdentityPhrasesWithoutAllocation(string text)
+    {
+        var result = ChineseConverter.Convert(text, ChineseConversion.SimplifiedToTraditional);
+        Assert.Equal(text, result);
+        Assert.Same(text, result);
+    }
+
+    [Fact]
+    public void Convert_ConvertsMixedSimplifiedPhraseWithDifferingChars()
+    {
+        Assert.Equal("皇后頭髮幹了", ChineseConverter.Convert("皇后头发干了", ChineseConversion.SimplifiedToTraditional));
+    }
+
+    [Fact]
+    public void EffectiveConversion_CoalescesInverseAndDuplicateDirections()
+    {
+        Assert.Equal(
+            ChineseConversion.None,
+            TextLanguageHelpers.EffectiveConversion(true, ChineseConversion.TraditionalToSimplified, ChineseConversion.SimplifiedToTraditional));
+        Assert.Equal(
+            ChineseConversion.None,
+            TextLanguageHelpers.EffectiveConversion(true, ChineseConversion.SimplifiedToTraditional, ChineseConversion.TraditionalToSimplified));
+        Assert.Equal(
+            ChineseConversion.SimplifiedToTraditional,
+            TextLanguageHelpers.EffectiveConversion(true, ChineseConversion.SimplifiedToTraditional, ChineseConversion.SimplifiedToTraditional));
+        Assert.Equal(
+            ChineseConversion.SimplifiedToTraditional,
+            TextLanguageHelpers.EffectiveConversion(true, ChineseConversion.SimplifiedToTraditional, ChineseConversion.None));
+        Assert.Equal(
+            ChineseConversion.TraditionalToSimplified,
+            TextLanguageHelpers.EffectiveConversion(false, ChineseConversion.SimplifiedToTraditional, ChineseConversion.TraditionalToSimplified));
+        Assert.Equal(
+            ChineseConversion.None,
+            TextLanguageHelpers.EffectiveFallbackConversion(ChineseVariant.Simplified, ChineseConversion.SimplifiedToTraditional));
+        Assert.Equal(
+            ChineseConversion.SimplifiedToTraditional,
+            TextLanguageHelpers.EffectiveFallbackConversion(ChineseVariant.Traditional, ChineseConversion.SimplifiedToTraditional));
+    }
 }

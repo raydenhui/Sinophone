@@ -51,7 +51,7 @@ public static partial class ExdPageBuilder
         ReadOnlySpan<byte> primaryRawPage,
         ReadOnlySpan<byte> fallbackRawPage,
         ExhSchema schema,
-        Func<string, string> convertFallback)
+        Func<string, string>? convertFallback)
     {
         var original = primaryRawPage.ToArray();
         try
@@ -71,7 +71,7 @@ public static partial class ExdPageBuilder
                 if (primaryKeys.Contains(row.Key))
                     continue;
 
-                if (row.SubRowCount == 1 && row.Payload.Length >= schema.FixedSize)
+                if (convertFallback is not null && row.SubRowCount == 1 && row.Payload.Length >= schema.FixedSize)
                     additions.Add(ConvertRow(row, schema, convertFallback, ref convertedAddedCells));
                 else
                     additions.Add(row);
@@ -404,29 +404,28 @@ public static partial class ExdPageBuilder
                         && slotMatchesFilter
                         && (allowedStringSlots is null || allowedStringSlots.Contains(slot)))
                     {
-                        byte[]? rawCell = null;
+                        byte[]? encoded = null;
                         if (primaryRow is not null
                             && primaryRow.TryGetValue(column.Index, out var primaryCandidate)
                             && primaryCandidate.Length > 0
                             && !NativeTextScript.IsProbablyUntranslated(primaryCandidate))
                         {
-                            rawCell = primaryCandidate;
+                            encoded = convertOutput is null
+                                ? primaryCandidate
+                                : NativeTextScript.ConvertLiterals(primaryCandidate, convertOutput);
                         }
                         else if (fallbackRow is not null
                                  && fallbackRow.TryGetValue(column.Index, out var fallbackCandidate)
                                  && fallbackCandidate.Length > 0
                                  && !NativeTextScript.IsProbablyUntranslated(fallbackCandidate))
                         {
-                            rawCell = convertFallback is null
+                            encoded = convertFallback is null
                                 ? fallbackCandidate
                                 : NativeTextScript.ConvertLiterals(fallbackCandidate, convertFallback);
                         }
 
-                        if (rawCell is not null && rawCell.Length > 0)
+                        if (encoded is not null && encoded.Length > 0)
                         {
-                            var encoded = convertOutput is null
-                                ? rawCell
-                                : NativeTextScript.ConvertLiterals(rawCell, convertOutput);
 
                             if (Array.IndexOf(encoded, (byte)0) < 0 && NativeSeString.TryValidate(encoded, out _))
                             {
@@ -529,7 +528,7 @@ public static partial class ExdPageBuilder
         ExdRow row,
         ExdRow fallback,
         ExhSchema schema,
-        Func<string, string> convertFallback,
+        Func<string, string>? convertFallback,
         ref int filled)
     {
         if (row.Payload.Length < schema.FixedSize || fallback.Payload.Length < schema.FixedSize)
@@ -553,7 +552,9 @@ public static partial class ExdPageBuilder
             {
                 if (!NativeTextScript.IsProbablyUntranslated(fallbackText))
                 {
-                    replacement = NativeTextScript.ConvertLiterals(fallbackText, convertFallback);
+                    replacement = convertFallback is null
+                        ? fallbackText
+                        : NativeTextScript.ConvertLiterals(fallbackText, convertFallback);
                     changed = true;
                     filled++;
                 }

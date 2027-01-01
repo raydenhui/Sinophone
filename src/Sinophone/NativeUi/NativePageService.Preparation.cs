@@ -117,8 +117,11 @@ public sealed partial class NativePageService
         var indexDirty = false;
 
         var language = TextLanguageHelpers.ClientLanguageSuffix(_dataManager.Language);
-        var fallbackConversion = TextLanguageHelpers.FallbackConversionFor(config.Variant);
-        string ConvertFallback(string text) => ChineseConverter.Convert(text, fallbackConversion);
+        var fallbackConversion = TextLanguageHelpers.EffectiveFallbackConversion(config.Variant, config.Conversion);
+        string ConvertFallbackText(string text) => ChineseConverter.Convert(text, fallbackConversion);
+        Func<string, string>? convertFallback = fallbackConversion != ChineseConversion.None
+            ? ConvertFallbackText
+            : null;
         var outputConversion = config.Conversion;
         string ConvertOutputText(string text) => ChineseConverter.Convert(text, outputConversion);
 
@@ -248,7 +251,7 @@ public sealed partial class NativePageService
                         language,
                         primaryRawCompatible ? rawSource : null,
                         fallbackRawCompatible ? fallbackRawSource : null,
-                        ConvertFallback,
+                        convertFallback,
                         convertOutput,
                         targetCache,
                         skipped,
@@ -266,7 +269,7 @@ public sealed partial class NativePageService
                         language,
                         rawSource,
                         fallbackRawSource,
-                        ConvertFallback,
+                        convertFallback,
                         convertOutput,
                         mode,
                         bilingualSlots,
@@ -321,7 +324,7 @@ public sealed partial class NativePageService
                     language,
                     rawSource,
                     fallbackRawSource,
-                    ConvertFallback,
+                    convertFallback,
                     convertOutput,
                     token,
                     skipped,
@@ -345,7 +348,7 @@ public sealed partial class NativePageService
                     language,
                     rawSource,
                     fallbackRawSource,
-                    ConvertFallback,
+                    convertFallback,
                     convertOutput,
                     token,
                     skipped,
@@ -594,7 +597,7 @@ public sealed partial class NativePageService
         string language,
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
-        Func<string, string> convertFallback,
+        Func<string, string>? convertFallback,
         Func<string, string>? convertOutput,
         CancellationToken token,
         List<string> skipped,
@@ -664,7 +667,7 @@ public sealed partial class NativePageService
         string language,
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
-        Func<string, string> convertFallback,
+        Func<string, string>? convertFallback,
         Func<string, string>? convertOutput,
         CancellationToken token,
         List<string> skipped,
@@ -770,7 +773,7 @@ public sealed partial class NativePageService
         string language,
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
-        Func<string, string> convertFallback,
+        Func<string, string>? convertFallback,
         Func<string, string>? convertOutput,
         ScriptRowFilter rowFilter,
         CancellationToken token,
@@ -919,7 +922,7 @@ public sealed partial class NativePageService
         byte[]? primaryRawBytes,
         byte[]? fallbackRawBytes,
         byte[]? gameBytes,
-        Func<string, string> convertFallback,
+        Func<string, string>? convertFallback,
         Func<string, string>? convertOutput,
         IReadOnlySet<int>? bilingualSlots,
         ScriptRowFilter rowFilter,
@@ -942,6 +945,13 @@ public sealed partial class NativePageService
         if (primaryRawBytes is not null)
         {
             data = primaryRawBytes;
+            if (convertOutput is not null)
+            {
+                var outConverted = ExdPageBuilder.ConvertRawPage(data, schema, convertOutput);
+                if (outConverted.Error is null)
+                    data = outConverted.Data;
+            }
+
             if (fallbackRawBytes is not null)
             {
                 var mergedFb = ExdPageBuilder.MergeFallbackRaw(data, fallbackRawBytes, schema, convertFallback);
@@ -951,19 +961,19 @@ public sealed partial class NativePageService
         }
         else if (fallbackRawBytes is not null)
         {
-            var converted = ExdPageBuilder.ConvertRawPage(fallbackRawBytes, schema, convertFallback);
-            data = converted.Error is null ? converted.Data : fallbackRawBytes;
+            if (convertFallback is not null)
+            {
+                var converted = ExdPageBuilder.ConvertRawPage(fallbackRawBytes, schema, convertFallback);
+                data = converted.Error is null ? converted.Data : fallbackRawBytes;
+            }
+            else
+            {
+                data = fallbackRawBytes;
+            }
         }
 
         if (data is null)
             return new RawPageBuildOutcome([], Changed: false, Failed: true, 0, 0);
-
-        if (convertOutput is not null)
-        {
-            var outConverted = ExdPageBuilder.ConvertRawPage(data, schema, convertOutput);
-            if (outConverted.Error is null)
-                data = outConverted.Data;
-        }
 
         var filledCells = 0;
         var addedRows = 0;
@@ -1102,7 +1112,7 @@ public sealed partial class NativePageService
         string language,
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
-        Func<string, string> convertFallback,
+        Func<string, string>? convertFallback,
         Func<string, string>? convertOutput,
         NativePageCache cache,
         List<string> skipped,
@@ -1225,7 +1235,7 @@ public sealed partial class NativePageService
         string language,
         NativeRawPageSource? raw,
         NativeRawPageSource? fallbackRaw,
-        Func<string, string> convertFallback,
+        Func<string, string>? convertFallback,
         Func<string, string>? convertOutput,
         NativePageTextMode mode,
         IReadOnlySet<int>? bilingualSlots,

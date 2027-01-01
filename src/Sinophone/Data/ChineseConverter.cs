@@ -100,7 +100,7 @@ public static class ChineseConverter
         private readonly Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> _lookup;
 
         /// <summary>Longest key that starts with a character, so most positions try one slice.</summary>
-        private readonly int[] _maxLengthByFirstChar = new int[char.MaxValue + 1];
+        private readonly byte[] _maxLengthByFirstChar = new byte[char.MaxValue + 1];
 
         public Table(Dictionary<string, string> entries)
         {
@@ -108,15 +108,16 @@ public static class ChineseConverter
 
             foreach (var key in entries.Keys)
             {
-                if (key.Length > _maxLengthByFirstChar[key[0]])
-                    _maxLengthByFirstChar[key[0]] = key.Length;
+                var len = Math.Min(key.Length, byte.MaxValue);
+                if (len > _maxLengthByFirstChar[key[0]])
+                    _maxLengthByFirstChar[key[0]] = (byte)len;
             }
         }
 
         /// <summary>
         /// Number of characters this table would rewrite, with the same longest match as
-        /// <see cref="Convert"/>. Phrases count too, so a line whose only evidence is a
-        /// phrase such as 只身 still converts.
+        /// <see cref="Convert"/>. Phrases count only their differing characters so shared
+        /// identity phrases do not skew script detection.
         /// </summary>
         public int CountChanges(string text)
         {
@@ -125,7 +126,7 @@ public static class ChineseConverter
 
             while (index < text.Length)
             {
-                var maxLength = _maxLengthByFirstChar[text[index]];
+                int maxLength = _maxLengthByFirstChar[text[index]];
                 if (maxLength == 0)
                 {
                     index++;
@@ -137,22 +138,32 @@ public static class ChineseConverter
                     maxLength = remaining;
 
                 var matched = 0;
+                string? replacement = null;
                 for (var length = maxLength; length >= 1; length--)
                 {
-                    if (!_lookup.ContainsKey(text.AsSpan(index, length)))
+                    if (!_lookup.TryGetValue(text.AsSpan(index, length), out var value))
                         continue;
 
                     matched = length;
+                    replacement = value;
                     break;
                 }
 
-                if (matched == 0)
+                if (replacement is null)
                 {
                     index++;
                     continue;
                 }
 
-                changed += matched;
+                var sourceSpan = text.AsSpan(index, matched);
+                var minLen = Math.Min(sourceSpan.Length, replacement.Length);
+                for (var k = 0; k < minLen; k++)
+                {
+                    if (sourceSpan[k] != replacement[k])
+                        changed++;
+                }
+
+                changed += Math.Abs(sourceSpan.Length - replacement.Length);
                 index += matched;
             }
 
@@ -167,7 +178,7 @@ public static class ChineseConverter
 
             while (index < text.Length)
             {
-                var maxLength = _maxLengthByFirstChar[text[index]];
+                int maxLength = _maxLengthByFirstChar[text[index]];
                 if (maxLength == 0)
                 {
                     index++;
@@ -194,6 +205,12 @@ public static class ChineseConverter
                 if (replacement is null)
                 {
                     index++;
+                    continue;
+                }
+
+                if (text.AsSpan(index, matched).SequenceEqual(replacement))
+                {
+                    index += matched;
                     continue;
                 }
 
