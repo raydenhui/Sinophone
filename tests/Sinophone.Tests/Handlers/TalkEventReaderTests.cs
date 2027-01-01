@@ -168,6 +168,41 @@ public class TalkEventReaderTests
         Assert.Empty(index);
     }
 
+    [Fact]
+    public void TryMatchLuaText_RejectsEmptyAndNonIdentifiableAndMatchesExactLine()
+    {
+        Assert.False(TalkEventReader.TryMatchLuaText([], "hello", out var emptyTemplate));
+        Assert.Equal(string.Empty, emptyTemplate);
+
+        var matchingBytes = System.Text.Encoding.UTF8.GetBytes("Speak with Alphinaud.");
+        Assert.False(TalkEventReader.TryMatchLuaText(matchingBytes, string.Empty, out _));
+        Assert.True(TalkEventReader.TryMatchLuaText(matchingBytes, "Speak with Alphinaud.", out var matchedTemplate));
+        Assert.NotEmpty(matchedTemplate);
+        Assert.False(TalkEventReader.TryMatchLuaText(matchingBytes, "Speak with Alisaie.", out _));
+
+        // A single conditional payload produces a lone wildcard that cannot identify a line.
+        var conditionalOnly = new Lumina.Text.SeStringBuilder()
+            .BeginMacro(Lumina.Text.Payloads.MacroCode.If)
+            .AppendUIntExpression(1)
+            .AppendStringExpression("Yes")
+            .AppendStringExpression("No")
+            .EndMacro()
+            .ToArray();
+        Assert.False(TalkEventReader.TryMatchLuaText(conditionalOnly, "Yes", out _));
+    }
+
+    [Fact]
+    public void SelectCutsceneTask_PrefersFirstPathWithSceneNumberAndFallsBackToFirstNonEmptyPath()
+    {
+        Assert.Equal((string.Empty, 0u), TalkEventReader.SelectCutsceneTask([]));
+        Assert.Equal(
+            ("cut_scene/060/VoiceMan_06005", 6005u),
+            TalkEventReader.SelectCutsceneTask(["", "cut_scene/060/NoNumber", "cut_scene/060/VoiceMan_06005", "cut_scene/060/VoiceMan_06006"]));
+        Assert.Equal(
+            ("cut_scene/060/NoNumber", 0u),
+            TalkEventReader.SelectCutsceneTask(["", "cut_scene/060/NoNumber", "cut_scene/060/Other"]));
+    }
+
     private static TalkHandlerSnapshot Handler(EventHandlerContent content, uint eventId)
         => new(eventId, (int)content, (ushort)(eventId & 0xFFFF), 0, string.Empty, null);
 }

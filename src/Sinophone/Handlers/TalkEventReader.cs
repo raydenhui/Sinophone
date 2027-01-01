@@ -52,11 +52,11 @@ internal sealed partial class TalkEventReader
             return default;
 
         var handlers = CollectHandlers(framework, readAllLuaTexts: false, englishText, targetAddress);
+        var cutscene = ReadActiveCutscene(framework);
         if (handlers.Count == 0)
         {
             // A cutscene choice runs with no talk handler of its own, and the scene number is the
             // only thing that tells its VOICEMAN lines apart from another scene's.
-            var scene = ReadCutsceneId(framework);
             List<string>? fallbackHints = null;
             if (scanAllLuaTexts)
                 MergeHints(ref fallbackHints, ReadAllLuaTextKeys(framework, englishText));
@@ -64,16 +64,16 @@ internal sealed partial class TalkEventReader
                 MergeHints(ref fallbackHints, ReadTrackedQuestHints());
 
             return new DialogueContext(
-                CutsceneId: scene,
+                CutsceneId: cutscene.Scene,
                 ScriptKeyHints: fallbackHints,
-                ScriptRow: ReadCutsceneRow(framework, englishText));
+                ScriptRow: ReadCutsceneRow(cutscene.Path, englishText));
         }
 
         var scriptKeys = new List<string>();
         Dictionary<string, uint>? scriptRowIds = null;
         Dictionary<string, string>? scriptTemplates = null;
         var rows = new List<DialogueRowId>();
-        var cutsceneId = ReadCutsceneId(framework);
+        var cutsceneId = cutscene.Scene;
         List<string>? handlerHints = null;
 
         foreach (var handler in handlers)
@@ -126,7 +126,7 @@ internal sealed partial class TalkEventReader
             readChocoboTaxiStandState ? ReadChocoboTaxiStandUnlocked(handlers) : null,
             handlerHints,
             scriptRowIds,
-            ReadCutsceneRow(framework, englishText),
+            ReadCutsceneRow(cutscene.Path, englishText),
             scriptTemplates);
     }
 
@@ -140,7 +140,7 @@ internal sealed partial class TalkEventReader
         var framework = EventFramework.Instance();
         return framework is null
             ? context
-            : context with { ScriptRow = ReadCutsceneRow(framework, englishText) };
+            : context with { ScriptRow = ReadCutsceneRow(ReadActiveCutscene(framework).Path, englishText) };
     }
 
     /// <summary>
@@ -195,7 +195,7 @@ internal sealed partial class TalkEventReader
                 continue;
 
             var contentId = handler->Info.EventId.ContentId;
-            var texts = TryReadLuaTexts(handler, contentId, readAll: false, englishText);
+            var texts = TryReadLuaTexts(handler, contentId, readAll: false, wanted);
             if (texts is null)
                 continue;
 
@@ -334,20 +334,49 @@ internal sealed partial class TalkEventReader
     /// <summary>Last row of the <c>ChocoboTaxiStand</c> sheet: the base plus its last index.</summary>
     private const uint ChocoboTaxiStandLastRow = 0x120000 + 92;
 
+    private readonly record struct CutsceneTaskInfo(string Path, uint Scene);
+
     /// <summary>
-    /// The cutscene the game is playing, or 0 when it plays none. A <c>VOICEMAN</c> dump key
-    /// carries the same number, so one English line used in two cutscenes can be told apart.
+    /// Picks the active cutscene path and scene number from task paths in one pass.
+    /// Returns the first path whose filename carries a scene number; otherwise keeps the
+    /// first non-empty path with scene 0 so subtitle sheet lookup still works.
+    /// </summary>
+    internal static (string Path, uint Scene) SelectCutsceneTask(IReadOnlyList<string> taskPaths)
+    {
+        var firstPath = string.Empty;
+        for (var i = 0; i < taskPaths.Count; i++)
+        {
+            var path = taskPaths[i];
+            if (path.Length == 0)
+                continue;
+
+            if (firstPath.Length == 0)
+                firstPath = path;
+
+            var scene = SceneNumberFromPath(path);
+            if (scene != 0)
+                return (path, scene);
+        }
+
+        return (firstPath, 0);
+    }
+
+    /// <summary>
+    /// Reads the active cutscene task path and scene number in a single pass. A <c>VOICEMAN</c>
+    /// dump key carries the scene number from the path, so one English line used in two cutscenes
+    /// can be told apart.
     /// </summary>
     /// <remarks>
     /// The cutscene runs as a task under the event scene module. Only the task the game is playing
     /// counts; a list that holds another task type, or a structure that moved, leaves the id at 0
     /// and the lookup behaves as it did before.
     /// </remarks>
-    private unsafe uint ReadCutsceneId(EventFramework* framework)
+    private unsafe CutsceneTaskInfo ReadActiveCutscene(EventFramework* framework)
     {
         try
         {
             var tasks = framework->EventSceneModule.TaskManager.Tasks;
+            var firstPath = string.Empty;
 
             for (var i = 0; i < tasks.Count; i++)
             {
@@ -359,8 +388,14 @@ internal sealed partial class TalkEventReader
 
                 // The task's id is the cutscene row, which is not the number a VOICEMAN dump key
                 // carries; the path is (cut_scene/060/VoiceMan_06005), and its number is. Keep the
-                // id when the path says nothing.
+                // first non-empty path if no task carries a scene number.
                 var path = play->CutscenePath.ToString();
+                if (path.Length == 0)
+                    continue;
+
+                if (firstPath.Length == 0)
+                    firstPath = path;
+
                 var scene = SceneNumberFromPath(path);
                 if (scene != 0)
                 {
@@ -372,19 +407,20 @@ internal sealed partial class TalkEventReader
                             play->CutsceneId, path, scene);
                     }
 
-                    return scene;
+                    return new CutsceneTaskInfo(path, scene);
                 }
 
-                // No path number: leave the scene at 0. A cutscene row id is not a VoiceMan scene
-                // number, so passing it could only narrow to the wrong line, or to none.
+                // No path number: keep searching for another task with a scene number. A cutscene
+                // row id is not a VoiceMan scene number, so passing it could only narrow wrongly.
             }
+
+            return new CutsceneTaskInfo(firstPath, 0);
         }
         catch (Exception ex)
         {
             _log.Warning(ex, "Talk event reader: could not read the cutscene id; using text fallback.");
+            return new CutsceneTaskInfo(string.Empty, 0);
         }
-
-        return 0;
     }
 
     /// <summary>
@@ -392,17 +428,13 @@ internal sealed partial class TalkEventReader
     /// also the sheet name, and row ids are the same in every language, so a match
     /// on the live text gives the artifact's Chinese line.
     /// </summary>
-    private unsafe DialogueRowId? ReadCutsceneRow(EventFramework* framework, string? liveText)
+    private DialogueRowId? ReadCutsceneRow(string path, string? liveText)
     {
-        if (_dataManager is null || string.IsNullOrWhiteSpace(liveText))
+        if (_dataManager is null || path.Length == 0 || string.IsNullOrWhiteSpace(liveText))
             return null;
 
         try
         {
-            var path = ReadCutscenePath(framework);
-            if (path.Length == 0)
-                return null;
-
             var rowId = CutsceneRowFor(path, liveText);
             if (rowId is not { } found)
                 return null;
@@ -415,22 +447,6 @@ internal sealed partial class TalkEventReader
             _log.Warning(ex, "Talk event reader: could not read the cutscene subtitle row.");
             return null;
         }
-    }
-
-    private unsafe string ReadCutscenePath(EventFramework* framework)
-    {
-        var tasks = framework->EventSceneModule.TaskManager.Tasks;
-
-        for (var i = 0; i < tasks.Count; i++)
-        {
-            var task = tasks[i].Value;
-            if (task is null || task->Type != EventSceneTaskType.PlayCutScene)
-                continue;
-
-            return ((PlayCutSceneTask*)task)->CutscenePath.ToString();
-        }
-
-        return string.Empty;
     }
 
     private uint? CutsceneRowFor(string path, string liveText)
@@ -544,6 +560,7 @@ internal sealed partial class TalkEventReader
         nint targetAddress)
     {
         var result = new List<TalkHandlerSnapshot>();
+        var wanted = readAllLuaTexts ? string.Empty : MacroNormalizer.NormalizeKey(englishText);
 
         // The player usually targets the NPC or object before talking. Its
         // EventHandler pointer is the handler running the dialogue. This is the only
@@ -563,7 +580,7 @@ internal sealed partial class TalkEventReader
                     ownsTarget = (nint)handler->SceneGameObject == targetAddress;
 
                 if (ownsTarget)
-                    result.Add(CreateSnapshot(handler, readAllLuaTexts, englishText));
+                    result.Add(CreateSnapshot(handler, readAllLuaTexts, wanted));
             }
 
             if (result.Count > 0)
@@ -596,7 +613,7 @@ internal sealed partial class TalkEventReader
                 continue;
             }
 
-            result.Add(CreateSnapshot(handler, readAllLuaTexts, englishText));
+            result.Add(CreateSnapshot(handler, readAllLuaTexts, wanted));
         }
 
         return result;
@@ -605,10 +622,10 @@ internal sealed partial class TalkEventReader
     private static unsafe TalkHandlerSnapshot CreateSnapshot(
         EventHandler* handler,
         bool readAllLuaTexts,
-        string? englishText)
+        string wanted)
     {
         var eventId = handler->Info.EventId;
-        var luaTexts = TryReadLuaTexts(handler, eventId.ContentId, readAllLuaTexts, englishText);
+        var luaTexts = TryReadLuaTexts(handler, eventId.ContentId, readAllLuaTexts, wanted);
         return new TalkHandlerSnapshot(
             eventId.Id,
             (int)eventId.ContentId,
@@ -693,45 +710,59 @@ internal sealed partial class TalkEventReader
             ids.Add(eventId.Id);
     }
 
+    /// <summary>
+    /// Checks whether a raw Lua text span can identify and matches the pre-normalized target line
+    /// before allocating strings for the map key or value.
+    /// </summary>
+    internal static bool TryMatchLuaText(ReadOnlySpan<byte> valueSpan, string wanted, out string template)
+    {
+        if (valueSpan.IsEmpty || wanted.Length == 0)
+        {
+            template = string.Empty;
+            return false;
+        }
+
+        template = ScriptTextTemplate.Build(valueSpan);
+        return ScriptTextTemplate.CanIdentify(template) && ScriptTextTemplate.Matches(template, wanted);
+    }
+
     private static unsafe List<LuaTextLine>? TryReadLuaTexts(
         EventHandler* handler,
         EventHandlerContent contentId,
         bool readAll,
-        string? englishText)
+        string wanted)
     {
         if (!IsLuaEventHandler(contentId))
+            return null;
+
+        if (!readAll && wanted.Length == 0)
             return null;
 
         var lua = (LuaEventHandler*)handler;
         if (lua->LuaTexts.Count == 0)
             return null;
 
-        var result = new List<LuaTextLine>(readAll ? lua->LuaTexts.Count : 4);
-        var wanted = readAll ? string.Empty : MacroNormalizer.NormalizeKey(englishText);
+        List<LuaTextLine>? result = readAll ? new List<LuaTextLine>(lua->LuaTexts.Count) : null;
 
         foreach (var (rowId, text) in lua->LuaTexts)
         {
-            var key = text.Key.ToString();
-            var value = text.Value.ToString();
-            var template = ScriptTextTemplate.Build(text.Value.AsSpan());
-
-            // The product path selects the key from the game's own Lua text map.
-            // Only spans the script marks as dynamic may vary; the rest of the
-            // line still has to match exactly. A value that is one conditional is a
-            // single wildcard and matches every line, so it is no candidate at all.
+            string template;
             if (!readAll)
             {
-                if (value.Length == 0)
-                    continue;
-
-                if (!ScriptTextTemplate.CanIdentify(template))
-                    continue;
-
-                if (!ScriptTextTemplate.Matches(template, wanted))
+                // The product path selects the key from the game's own Lua text map.
+                // Only spans the script marks as dynamic may vary; the rest of the
+                // line still has to match exactly. A value that is one conditional is a
+                // single wildcard and matches every line, so it is no candidate at all.
+                if (!TryMatchLuaText(text.Value.AsSpan(), wanted, out template))
                     continue;
             }
+            else
+            {
+                template = ScriptTextTemplate.Build(text.Value.AsSpan());
+            }
 
-            result.Add(new LuaTextLine(key, value, rowId, template));
+            result ??= new List<LuaTextLine>(4);
+            result.Add(new LuaTextLine(text.Key.ToString(), text.Value.ToString(), rowId, template));
         }
 
         return result;

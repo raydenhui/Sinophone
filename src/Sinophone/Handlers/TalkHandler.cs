@@ -56,6 +56,9 @@ public sealed class TalkHandler : IDisposable
     /// <summary>Addons whose vtable could not be hooked, so no second attempt is made.</summary>
     private readonly HashSet<string> _valueHookUnavailable = new(StringComparer.Ordinal);
 
+    /// <summary>Addons whose unreachable vtable was already logged once while waiting for setup.</summary>
+    private readonly HashSet<string> _loggedUnreachableHook = new(StringComparer.Ordinal);
+
     /// <summary>
     /// The line each addon was last laid out with, per addon. A later event reads the values
     /// again and uses this to know the hook already handled that line: <c>Talk</c> so the
@@ -181,10 +184,12 @@ public sealed class TalkHandler : IDisposable
             var table = addon is null ? null : addon->VirtualTable;
             if (table is null)
             {
-                if (!_valueHooks.ContainsKey(addonName))
+                if (!_valueHooks.ContainsKey(addonName) && _loggedUnreachableHook.Add(addonName))
                     _log.Debug("{Addon} layout hook: the addon is not reachable yet; will try again.", addonName);
                 return;
             }
+
+            _loggedUnreachableHook.Remove(addonName);
 
             var refreshAddress = (nint)table->OnRefresh;
             var setupAddress = (nint)table->OnSetup;
@@ -207,15 +212,20 @@ public sealed class TalkHandler : IDisposable
                 return;
             }
 
-            // The hook belongs to one addon, so its callback carries the name: a vtable entry
-            // is shared by every instance of that addon class.
+            // The hook belongs to one addon, so its callback carries the name and its own hook
+            // handle: a vtable entry is shared by every instance of that addon class, and calling
+            // the captured handle avoids skipping Original if _valueHooks changes concurrently.
             var name = addonName;
-            refreshHook = _interop.HookFromAddress<AddonRefreshDelegate>(
+            Hook<AddonRefreshDelegate>? capturedRefresh = null;
+            Hook<AddonSetupDelegate>? capturedSetup = null;
+            capturedRefresh = _interop.HookFromAddress<AddonRefreshDelegate>(
                 refreshAddress,
-                (pointer, valueCount, values) => OnAddonRefresh(name, pointer, valueCount, values));
-            setupHook = _interop.HookFromAddress<AddonSetupDelegate>(
+                (pointer, valueCount, values) => OnAddonRefresh(name, capturedRefresh!, pointer, valueCount, values));
+            capturedSetup = _interop.HookFromAddress<AddonSetupDelegate>(
                 setupAddress,
-                (pointer, valueCount, values) => OnAddonSetup(name, pointer, valueCount, values));
+                (pointer, valueCount, values) => OnAddonSetup(name, capturedSetup!, pointer, valueCount, values));
+            refreshHook = capturedRefresh;
+            setupHook = capturedSetup;
             refreshHook.Enable();
             setupHook.Enable();
             _valueHooks[name] = new AddonValueHooks(refreshHook, setupHook, refreshAddress, setupAddress);
@@ -231,14 +241,13 @@ public sealed class TalkHandler : IDisposable
         }
     }
 
-    private unsafe void OnAddonSetup(string addonName, AtkUnitBase* addon, uint valueCount, AtkValue* values)
+    private unsafe void OnAddonSetup(string addonName, Hook<AddonSetupDelegate> hook, AtkUnitBase* addon, uint valueCount, AtkValue* values)
     {
         var swapped = TryLayOutTranslatedValues(addonName, addon, values, valueCount);
 
         try
         {
-            if (_valueHooks.TryGetValue(addonName, out var hooks))
-                hooks.Setup.Original(addon, valueCount, values);
+            hook.Original(addon, valueCount, values);
         }
         finally
         {
@@ -249,14 +258,13 @@ public sealed class TalkHandler : IDisposable
         }
     }
 
-    private unsafe bool OnAddonRefresh(string addonName, AtkUnitBase* addon, uint valueCount, AtkValue* values)
+    private unsafe bool OnAddonRefresh(string addonName, Hook<AddonRefreshDelegate> hook, AtkUnitBase* addon, uint valueCount, AtkValue* values)
     {
         var swapped = TryLayOutTranslatedValues(addonName, addon, values, valueCount);
 
         try
         {
-            return _valueHooks.TryGetValue(addonName, out var hooks)
-                   && hooks.Refresh.Original(addon, valueCount, values);
+            return hook.Original(addon, valueCount, values);
         }
         finally
         {
@@ -741,6 +749,7 @@ public sealed class TalkHandler : IDisposable
                 finalizedHooks.Dispose();
 
             _valueHookUnavailable.Remove(addonName);
+            _loggedUnreachableHook.Remove(addonName);
             _nativeWriter.ForgetAddon(addonName);
             _nativeWriter.ForgetDefaults(addonName);
         }
@@ -801,12 +810,13 @@ public sealed class TalkHandler : IDisposable
             mode);
         if (mode == DisplayMode.Off)
         {
+            ForgetNativeText(addonName);
+            _overlay.Hide();
             _log.Debug("{Addon} is off in settings.", addonName);
             return;
         }
 
-        if ((!isSubtitle && mode == DisplayMode.NativePage)
-            || (isSubtitle && mode == DisplayMode.NativePage))
+        if (mode == DisplayMode.NativePage)
         {
             _overlay.Hide();
             LogPageText(addonName, args);
@@ -828,22 +838,7 @@ public sealed class TalkHandler : IDisposable
             return;
         }
 
-        _log.Debug("{Addon} supplied {Count} AtkValues.", addonName, count);
-        LogAtkValues(addonName, values, count);
-        var integerParameters = ReadIntegerParameters(values, count);
-        if (integerParameters.Count > 0)
-            _log.Debug("{Addon} integer parameters: {Parameters}.", addonName, string.Join(", ", integerParameters));
-
         var englishText = ReadStringValue(values, TextValueIndex, count);
-        // Read the name even when it is not shown: a line that several script lines
-        // share is matched by its speaker, such as three different "You bastard!".
-        // A subtitle has no name value.
-        var englishName = isSubtitle ? null : ReadStringValue(values, NameValueIndex, count);
-
-        _log.Debug("{Event} for {Addon}: {TextLength} text chars, name: {HasName}, text: {Text}",
-            eventType, addonName, englishText?.Length ?? 0, !string.IsNullOrWhiteSpace(englishName),
-            englishText ?? "(null)");
-
         if (IsLaidOutByHook(englishText, LaidOut(addonName)?.Chinese))
         {
             ForgetNativeText(addonName);
@@ -852,6 +847,21 @@ public sealed class TalkHandler : IDisposable
                 addonName);
             return;
         }
+
+        _log.Debug("{Addon} supplied {Count} AtkValues.", addonName, count);
+        LogAtkValues(addonName, values, count);
+        var integerParameters = ReadIntegerParameters(values, count);
+        if (integerParameters.Count > 0)
+            _log.Debug("{Addon} integer parameters: {Parameters}.", addonName, string.Join(", ", integerParameters));
+
+        // Read the name even when it is not shown: a line that several script lines
+        // share is matched by its speaker, such as three different "You bastard!".
+        // A subtitle has no name value.
+        var englishName = isSubtitle ? null : ReadStringValue(values, NameValueIndex, count);
+
+        _log.Debug("{Event} for {Addon}: {TextLength} text chars, name: {HasName}, text: {Text}",
+            eventType, addonName, englishText?.Length ?? 0, !string.IsNullOrWhiteSpace(englishName),
+            englishText ?? "(null)");
 
         var context = ReadTalkContext(store, addonName, englishText);
 
@@ -1621,6 +1631,7 @@ public sealed class TalkHandler : IDisposable
 
         _valueHooks.Clear();
         _valueHookUnavailable.Clear();
+        _loggedUnreachableHook.Clear();
         _laidOutLines.Clear();
         _valueBuffers.Dispose();
 

@@ -67,4 +67,19 @@ public class ChatLogRestorerTests
         Assert.Null(afterClearMsg);
         Assert.Null(afterClearSender);
     }
+
+    [Theory]
+    [InlineData(0, false, XivChatType.Say, true)]
+    [InlineData(0, false, XivChatType.NPCDialogue, true)]
+    [InlineData(0, true, XivChatType.Say, true)]
+    [InlineData(0, true, XivChatType.NPCDialogue, false)]
+    [InlineData(0, true, XivChatType.SystemMessage, false)]
+    [InlineData(1, false, XivChatType.Say, false)]
+    [InlineData(1, false, XivChatType.NPCDialogue, false)]
+    public void ShouldSkipEmptyHistory_SkipsWhenHistoryEmptyUnlessLoggingStoryMessage(
+        int historyCount,
+        bool debugLogEnabled,
+        XivChatType kind,
+        bool expected)
+        => Assert.Equal(expected, ChatLogRestorer.ShouldSkipEmptyHistory(historyCount, debugLogEnabled, kind));
 }
