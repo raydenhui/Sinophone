@@ -332,4 +332,32 @@ public sealed class ShopLookupTests
         Assert.True(lookup.TryResolveShopTextByEnglish("Ex-\rchange your hard-earned scrips here.", out var welcomeSoft));
         Assert.Equal("請兌換您辛辛苦苦賺來的票據。", welcomeSoft);
     }
+
+    [Fact]
+    public void NormalizeItemId_RejectsValuesAboveUInt32Max()
+    {
+        const ulong truncatedId = (1ul << 32) | 4552ul;
+        var (sheet, baseId) = ShopLookup.NormalizeItemId(truncatedId);
+        Assert.Equal("Item", sheet);
+        Assert.Equal(0u, baseId);
+
+        var primaryRaw = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Item"] = new()
+            {
+                [4552u] = [Encoding.UTF8.GetBytes("高級恢復藥"), [], [], Encoding.UTF8.GetBytes("高級恢復藥")],
+            },
+            ["EventItem"] = new()
+            {
+                [4552u] = [Encoding.UTF8.GetBytes("錯誤活動道具")],
+            },
+        };
+        var lookup = ShopLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            primaryRaw,
+            englishItems: [(4552u, "Hi-Potion", "")]);
+
+        Assert.False(lookup.TryResolveItemById(truncatedId, out _, out _));
+    }
 }

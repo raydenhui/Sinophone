@@ -98,7 +98,7 @@ public sealed class ShopLookup
     /// </summary>
     public static (string Sheet, uint BaseId) NormalizeItemId(ulong rawItemId)
     {
-        if (rawItemId == 0)
+        if (rawItemId == 0 || rawItemId > uint.MaxValue)
             return ("Item", 0);
 
         if (rawItemId >= EventItemStart)

@@ -151,34 +151,64 @@ public sealed class CodexLookup
 
         // MYCWarResultNotebook raw slot 0 (col 8) is protected NameJP; Name is slot 1 (col 9)
         // and Description is slot 2 (col 10).
-        var mycNames = ExcelSheetReader.ReadVariantTextList<MYCWarResultNotebook>(
-            dataManager, static r => r.Name);
-        var mycDescs = ExcelSheetReader.ReadVariantTextList<MYCWarResultNotebook>(
-            dataManager, static r => r.Description);
+        var mycNames = new List<(uint Id, string Text)>();
+        var mycDescs = new List<(uint Id, string Text)>();
+        var mycSheet = dataManager.GetExcelSheet<MYCWarResultNotebook>();
+        if (mycSheet is not null)
+        {
+            foreach (var row in mycSheet)
+            {
+                AppendVariants(mycNames, row.RowId, row.Name);
+                AppendVariants(mycDescs, row.RowId, row.Description);
+            }
+        }
 
-        var vvdNames = ExcelSheetReader.ReadVariantTextList<VVDNotebookContents>(
-            dataManager, static r => r.Name);
-        var vvdDescs = ExcelSheetReader.ReadVariantTextList<VVDNotebookContents>(
-            dataManager, static r => r.Description);
+        var vvdNames = new List<(uint Id, string Text)>();
+        var vvdDescs = new List<(uint Id, string Text)>();
+        var vvdSheet = dataManager.GetExcelSheet<VVDNotebookContents>();
+        if (vvdSheet is not null)
+        {
+            foreach (var row in vvdSheet)
+            {
+                AppendVariants(vvdNames, row.RowId, row.Name);
+                AppendVariants(vvdDescs, row.RowId, row.Description);
+            }
+        }
+
         var vvdSeries = ExcelSheetReader.ReadVariantTextList<VVDNotebookSeries>(
             dataManager, static r => r.Name);
         var vvdRouteLabels = ExcelSheetReader.ReadVariantTextList<VVDVoteRouteLabel>(
             dataManager, static r => r.Text);
 
-        var mkdNames = ExcelSheetReader.ReadVariantTextList<MKDLore>(
-            dataManager, static r => r.Name);
-        var mkdDescs = ExcelSheetReader.ReadVariantTextList<MKDLore>(
-            dataManager, static r => r.Description);
+        var mkdNames = new List<(uint Id, string Text)>();
+        var mkdDescs = new List<(uint Id, string Text)>();
+        var mkdSheet = dataManager.GetExcelSheet<MKDLore>();
+        if (mkdSheet is not null)
+        {
+            foreach (var row in mkdSheet)
+            {
+                AppendVariants(mkdNames, row.RowId, row.Name);
+                AppendVariants(mkdDescs, row.RowId, row.Description);
+            }
+        }
 
         var weeklyBingoText = ExcelSheetReader.ReadVariantTextList<WeeklyBingoText>(
             dataManager, static r => r.Description);
 
-        var questRedoChapterNames = ExcelSheetReader.ReadVariantTextList<QuestRedoChapterUI>(
-            dataManager, static r => r.ChapterName);
-        var questRedoChapterParts = ExcelSheetReader.ReadVariantTextList<QuestRedoChapterUI>(
-            dataManager, static r => r.ChapterPart);
-        var questRedoTransients = ExcelSheetReader.ReadVariantTextList<QuestRedoChapterUI>(
-            dataManager, static r => r.Transient);
+        var questRedoChapterNames = new List<(uint Id, string Text)>();
+        var questRedoChapterParts = new List<(uint Id, string Text)>();
+        var questRedoTransients = new List<(uint Id, string Text)>();
+        var questRedoSheet = dataManager.GetExcelSheet<QuestRedoChapterUI>();
+        if (questRedoSheet is not null)
+        {
+            foreach (var row in questRedoSheet)
+            {
+                AppendVariants(questRedoChapterNames, row.RowId, row.ChapterName);
+                AppendVariants(questRedoChapterParts, row.RowId, row.ChapterPart);
+                AppendVariants(questRedoTransients, row.RowId, row.Transient);
+            }
+        }
+
         var questRedoCategories = ExcelSheetReader.ReadVariantTextList<QuestRedoChapterUICategory>(
             dataManager, static r => r.Expac);
         var questRedoTabs = ExcelSheetReader.ReadVariantTextList<QuestRedoChapterUITab>(
@@ -258,30 +288,24 @@ public sealed class CodexLookup
                 while (groupEnd < rowCount && rows[groupEnd].Id == id)
                     groupEnd++;
 
-                if (id != 0)
-                {
-                    var defaultCn = RawLookupHelpers.TryResolveDisplayCell(
+                if (id != 0
+                    && RawLookupHelpers.TryReadRawCellBytes(
                         primaryRawSheets,
                         fallbackRawSheets,
                         sheetName,
                         id,
                         rawSlot,
                         fallbackConversion,
-                        conversion);
-                    if (defaultCn is not null)
+                        conversion,
+                        out var cnBytes))
+                {
+                    var defaultCn = RawLookupHelpers.DecodeDisplayText(cnBytes);
+                    if (!RawLookupHelpers.IsReservedOrEmpty(defaultCn)
+                        && !NativeTextScript.IsProbablyUntranslated(defaultCn.AsSpan()))
                     {
                         var groupLength = groupEnd - index;
                         IReadOnlyList<string>? cnVariants = null;
-                        if (groupLength > 1
-                            && RawLookupHelpers.TryReadRawCellBytes(
-                                primaryRawSheets,
-                                fallbackRawSheets,
-                                sheetName,
-                                id,
-                                rawSlot,
-                                fallbackConversion,
-                                conversion,
-                                out var cnBytes))
+                        if (groupLength > 1)
                         {
                             var rawCn = SeStringTextConverter.ToStoreText(cnBytes);
                             if (!MacroNormalizer.HasObjectParameter(rawCn))
@@ -362,5 +386,15 @@ public sealed class CodexLookup
         return textByEnglish.Count == 0
             ? Empty
             : new CodexLookup(textByEnglish, titleEntries.ToArray());
+    }
+
+    private static void AppendVariants(List<(uint Id, string Text)> target, uint rowId, ReadOnlySeString value)
+    {
+        var variants = SeStringVariants.Extract(value);
+        for (var i = 0; i < variants.Count; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(variants[i]))
+                target.Add((rowId, variants[i]));
+        }
     }
 }

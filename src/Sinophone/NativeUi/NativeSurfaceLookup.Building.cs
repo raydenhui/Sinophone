@@ -119,237 +119,440 @@ public sealed partial class NativeSurfaceLookup
         NativeRawPageSource? primaryRaw,
         NativeRawPageSource? fallbackRaw,
         ChineseVariant primaryVariant,
-        ChineseConversion conversion)
+        ChineseConversion conversion,
+        SurfaceLookupSections sections = SurfaceLookupSections.All)
     {
-        var actions = dataManager.GetExcelSheet<Lumina.Excel.Sheets.Action>();
-        var englishActions = new List<(uint Id, string Name)>(actions?.Count ?? 0);
-        var playerActionIds = new HashSet<uint>();
-        if (actions is not null)
-        {
-            foreach (var row in actions)
-            {
-                var name = row.Name.ExtractText();
-                if (!string.IsNullOrWhiteSpace(name))
-                    englishActions.Add((row.RowId, name));
+        var snapshot = SurfaceLookupExtraction.ReadAllSync(dataManager, sections);
+        return BuildFromSnapshot(snapshot, primaryRaw, fallbackRaw, primaryVariant, conversion);
+    }
 
-                if (row.IsPlayerAction || row.IsPvP)
-                    playerActionIds.Add(row.RowId);
-            }
+    /// <summary>
+    /// Builds a <see cref="NativeSurfaceLookup"/> purely from a pre-extracted managed snapshot and
+    /// raw ixion SqPack sources. Performs zero <see cref="IDataManager"/>, Lumina row, or RSV reads,
+    /// loads raw sheets per enabled section, and releases each section's raw buffers as soon as its
+    /// domain builder completes.
+    /// </summary>
+    internal static NativeSurfaceLookup BuildFromSnapshot(
+        SurfaceLookupSnapshot snapshot,
+        NativeRawPageSource? primaryRaw,
+        NativeRawPageSource? fallbackRaw,
+        ChineseVariant primaryVariant,
+        ChineseConversion conversion,
+        CancellationToken cancellationToken = default)
+    {
+        var sections = snapshot.Sections;
+        if (sections == SurfaceLookupSections.None)
+            return EmptyLookup();
+
+        var needActions = (sections & SurfaceLookupSections.Actions) != 0;
+        var needStatuses = (sections & SurfaceLookupSections.Statuses) != 0;
+        var needMaps = (sections & SurfaceLookupSections.Maps) != 0;
+        var needItemDesc = (sections & SurfaceLookupSections.ItemDescriptions) != 0;
+        var needShopItems = (sections & SurfaceLookupSections.ShopItems) != 0;
+        var needShopText = (sections & SurfaceLookupSections.ShopText) != 0;
+        var needQuests = (sections & SurfaceLookupSections.Quests) != 0;
+        var needDuties = (sections & SurfaceLookupSections.Duties) != 0;
+        var needCollectibles = (sections & SurfaceLookupSections.Collectibles) != 0;
+        var needCodex = (sections & SurfaceLookupSections.Codex) != 0;
+        var needMenuAddon = (sections & SurfaceLookupSections.MenuAddon) != 0;
+        var needMenus = (sections & SurfaceLookupSections.Menus) != 0;
+        var needChatLog = (sections & SurfaceLookupSections.ChatLog) != 0;
+
+        Dictionary<string, Dictionary<uint, byte[][]>>? LoadSheets(string[] sheetNames, string? skipSheet = null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ReadRawSheets(primaryRaw, sheetNames, cancellationToken, skipSheet);
         }
 
-        var englishTraits = ExcelSheetReader.ReadSingleCol<Trait>(dataManager, static r => r.Name.ExtractText());
-        var englishCommands = ExcelSheetReader.ReadSingleCol<MainCommand>(dataManager, static r => r.Name.ExtractText());
-
-        var generalActions = dataManager.GetExcelSheet<GeneralAction>();
-        var linkedGeneralActions = new List<(uint Id, uint ActionId, string Name)>(generalActions?.Count ?? 0);
-        if (generalActions is not null)
+        Dictionary<string, Dictionary<uint, byte[][]>>? LoadFallbackSheets(string[] sheetNames, string? skipSheet = null)
         {
-            foreach (var row in generalActions)
-            {
-                var name = row.Name.ExtractText();
-                if (!string.IsNullOrWhiteSpace(name))
-                    linkedGeneralActions.Add((row.RowId, row.Action.RowId, name));
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return ReadRawSheets(fallbackRaw, sheetNames, cancellationToken, skipSheet);
         }
 
-        var petActions = dataManager.GetExcelSheet<PetAction>();
-        var linkedPetActions = new List<(uint Id, uint ActionId, string Name)>(petActions?.Count ?? 0);
-        if (petActions is not null)
+        Dictionary<uint, byte[][]>? sharedPrimaryMainCommand = null;
+        Dictionary<uint, byte[][]>? sharedFallbackMainCommand = null;
+        if (needActions && needMenus)
         {
-            foreach (var row in petActions)
-            {
-                var name = row.Name.ExtractText();
-                if (!string.IsNullOrWhiteSpace(name))
-                    linkedPetActions.Add((row.RowId, row.Action.RowId, name));
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            sharedPrimaryMainCommand = primaryRaw?.ReadSheetStrings("MainCommand", cancellationToken);
+            sharedFallbackMainCommand = fallbackRaw?.ReadSheetStrings("MainCommand", cancellationToken);
         }
 
-        var buddyActions = ExcelSheetReader.ReadSingleCol<BuddyAction>(dataManager, static r => r.Name.ExtractText());
-        var craftActions = ExcelSheetReader.ReadSingleCol<CraftAction>(dataManager, static r => r.Name.ExtractText());
-        var extraCommands = ExcelSheetReader.ReadSingleCol<ExtraCommand>(dataManager, static r => r.Name.ExtractText());
-        var companyActions = ExcelSheetReader.ReadSingleCol<CompanyAction>(dataManager, static r => r.Name.ExtractText());
-        var bgcArmyActions = ExcelSheetReader.ReadSingleCol<BgcArmyAction>(dataManager, static r => r.Name.ExtractText());
-        var actionComboRoutes = ExcelSheetReader.ReadSingleCol<ActionComboRoute>(dataManager, static r => r.Name.ExtractText());
-        var pvpSelectTraits = ExcelSheetReader.ReadSingleCol<PvPSelectTrait>(dataManager, static r => r.Effect.ExtractText());
-        var mkdTraits = ExcelSheetReader.ReadSingleCol<MKDTrait>(dataManager, static r => r.Name.ExtractText());
-
-        var performSheet = dataManager.GetExcelSheet<Perform>();
-        var performs = new List<(uint Id, string Name, string InternalName)>(performSheet?.Count ?? 0);
-        if (performSheet is not null)
+        void AttachShared(
+            ref Dictionary<string, Dictionary<uint, byte[][]>>? map,
+            string sheetName,
+            Dictionary<uint, byte[][]>? sharedRows)
         {
-            foreach (var row in performSheet)
-            {
-                var name = row.Instrument.ExtractText();
-                if (!string.IsNullOrWhiteSpace(name))
-                    performs.Add((row.RowId, name, row.Name.ExtractText()));
-            }
+            if (sharedRows is null || sharedRows.Count == 0)
+                return;
+
+            map ??= new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal);
+            map[sheetName] = sharedRows;
         }
 
-        var aozActionSheet = dataManager.GetExcelSheet<AozAction>();
-        var aozActionToActionId = new Dictionary<uint, uint>();
-        if (aozActionSheet is not null)
+        var fallbackConversion = TextLanguageHelpers.FallbackConversionFor(primaryVariant);
+
+        ActionTableBuildResult? actionsResult = null;
+        if (needActions)
         {
-            foreach (var row in aozActionSheet)
+            var skipMainCommand = needMenus ? "MainCommand" : null;
+            var p = LoadSheets(SurfaceLookupSectionMap.ActionRawSheets, skipMainCommand);
+            var f = LoadFallbackSheets(SurfaceLookupSectionMap.ActionRawSheets, skipMainCommand);
+            if (needMenus)
             {
-                if (row.Action.RowId != 0)
-                    aozActionToActionId[row.RowId] = row.Action.RowId;
+                AttachShared(ref p, "MainCommand", sharedPrimaryMainCommand);
+                AttachShared(ref f, "MainCommand", sharedFallbackMainCommand);
             }
+
+            var ctx = new RawBuildContext(p, f, fallbackConversion, conversion);
+            var actionExtras = new NativeSurfaceExtraSheets(
+                PlayerActionIds: snapshot.PlayerActionIds,
+                BuddyActions: snapshot.BuddyActions,
+                CraftActions: snapshot.CraftActions,
+                ExtraCommands: snapshot.ExtraCommands,
+                CompanyActions: snapshot.CompanyActions,
+                BgcArmyActions: snapshot.BgcArmyActions,
+                Performs: snapshot.Performs,
+                ActionComboRoutes: snapshot.ActionComboRoutes,
+                PvPSelectTraits: snapshot.PvPSelectTraits,
+                MkdTraits: snapshot.MkdTraits,
+                AozActionToActionId: snapshot.AozActionToActionId,
+                AozActionDescriptions: snapshot.AozActionDescriptions,
+                ActionDescriptions: snapshot.ActionDescriptions);
+            actionsResult = BuildActionTables(
+                ctx,
+                snapshot.EnglishActions ?? [],
+                snapshot.EnglishTraits ?? [],
+                snapshot.EnglishCommands ?? [],
+                snapshot.LinkedGeneralActions,
+                snapshot.LinkedPetActions,
+                actionExtras);
         }
 
-        var aozActionDescriptions = ExcelSheetReader.ReadSingleCol<AozActionTransient>(
-            dataManager,
-            static r => r.Description.ExtractText());
-        var actionDescriptions = ExcelSheetReader.ReadSingleCol<ActionTransient>(
-            dataManager,
-            static r => r.Description.ExtractText());
-
-        var statusSheet = dataManager.GetExcelSheet<Status>();
-        var englishStatusDetails = new List<(uint Id, string Name, string Description)>(statusSheet?.Count ?? 0);
-        if (statusSheet is not null)
+        StatusTableBuildResult? statusesResult = null;
+        if (needStatuses)
         {
-            foreach (var row in statusSheet)
-            {
-                var name = row.Name.ExtractText();
-                if (!string.IsNullOrWhiteSpace(name))
-                    englishStatusDetails.Add((row.RowId, name, row.Description.ExtractText()));
-            }
+            var p = LoadSheets(SurfaceLookupSectionMap.StatusRawSheets);
+            var f = LoadFallbackSheets(SurfaceLookupSectionMap.StatusRawSheets);
+            var ctx = new RawBuildContext(p, f, fallbackConversion, conversion);
+            statusesResult = BuildStatusTables(
+                ctx,
+                englishStatuses: [],
+                new NativeSurfaceExtraSheets(StatusDetails: snapshot.StatusDetails));
         }
 
-        // Read PlaceName and Aetheryte once and share them with MapLookup to avoid duplicate sheet scans.
-        var preReadPlaces = ExcelSheetReader.ReadTwoCol<PlaceName>(
-            dataManager,
-            static r => (r.Name.ExtractText(), r.NameNoArticle.ExtractText()));
-
-        var aetheryteSheet = dataManager.GetExcelSheet<Aetheryte>();
-        var preReadAetherytes = new List<(uint Id, uint PlaceNameId, uint AethernetNameId, string Singular, string Plural)>(aetheryteSheet?.Count ?? 0);
-        var englishPlaces = new List<(uint Id, string Sheet, string Name)>(preReadPlaces.Count + (aetheryteSheet?.Count ?? 0));
-        foreach (var (id, name, noArticle) in preReadPlaces)
+        Dictionary<uint, byte[][]>? sharedPrimaryItem = null;
+        Dictionary<uint, byte[][]>? sharedFallbackItem = null;
+        if (needItemDesc && needShopItems)
         {
-            if (!string.IsNullOrWhiteSpace(name))
-                englishPlaces.Add((id, "PlaceName", name));
-
-            if (!string.IsNullOrWhiteSpace(noArticle)
-                && !string.Equals(noArticle, name, StringComparison.Ordinal))
-            {
-                englishPlaces.Add((id, "PlaceName", noArticle));
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            sharedPrimaryItem = primaryRaw?.ReadSheetStrings("Item", cancellationToken);
+            sharedFallbackItem = fallbackRaw?.ReadSheetStrings("Item", cancellationToken);
         }
 
-        if (aetheryteSheet is not null)
+        Dictionary<uint, DescSource> itemDescById = [];
+        Dictionary<uint, DescSource> eventItemDescById = [];
+        if (needItemDesc)
         {
-            foreach (var row in aetheryteSheet)
+            var p = LoadSheets(needShopItems ? ["EventItemHelp"] : SurfaceLookupSectionMap.ItemDescRawSheets);
+            var f = LoadFallbackSheets(needShopItems ? ["EventItemHelp"] : SurfaceLookupSectionMap.ItemDescRawSheets);
+            if (needShopItems)
             {
-                var singular = row.Singular.ExtractText();
-                var plural = row.Plural.ExtractText();
-                var placeId = row.PlaceName.RowId;
-                var aethernetId = row.AethernetName.RowId;
-                if (!string.IsNullOrWhiteSpace(singular))
-                    englishPlaces.Add((row.RowId, "Aetheryte", singular));
+                AttachShared(ref p, "Item", sharedPrimaryItem);
+                AttachShared(ref f, "Item", sharedFallbackItem);
+            }
 
-                if (!string.IsNullOrWhiteSpace(singular)
-                    || !string.IsNullOrWhiteSpace(plural)
-                    || placeId != 0
-                    || aethernetId != 0)
+            var ctx = new RawBuildContext(p, f, fallbackConversion, conversion);
+            (itemDescById, eventItemDescById) = BuildItemDescriptions(ctx);
+        }
+
+        var mapLookup = MapLookup.Empty;
+        if (needMaps)
+        {
+            var p = LoadSheets(SurfaceLookupSectionMap.MapRawSheets);
+            var f = LoadFallbackSheets(SurfaceLookupSectionMap.MapRawSheets);
+            mapLookup = MapLookup.Build(
+                primaryVariant,
+                conversion,
+                p,
+                f,
+                snapshot.Places,
+                snapshot.Aetherytes,
+                snapshot.HousingAethernets,
+                snapshot.Weathers,
+                snapshot.FishingSpots,
+                snapshot.GatheringPoints,
+                snapshot.Towns,
+                snapshot.ExVersions);
+        }
+
+        var shopLookup = ShopLookup.Empty;
+        if (needShopItems || needShopText)
+        {
+            Dictionary<string, Dictionary<uint, byte[][]>>? p = null;
+            Dictionary<string, Dictionary<uint, byte[][]>>? f = null;
+            if (needShopItems)
+            {
+                p = LoadSheets(needItemDesc ? ["EventItem"] : SurfaceLookupSectionMap.ShopItemRawSheets);
+                f = LoadFallbackSheets(needItemDesc ? ["EventItem"] : SurfaceLookupSectionMap.ShopItemRawSheets);
+                if (needItemDesc)
                 {
-                    preReadAetherytes.Add((row.RowId, placeId, aethernetId, singular, plural));
+                    AttachShared(ref p, "Item", sharedPrimaryItem);
+                    AttachShared(ref f, "Item", sharedFallbackItem);
                 }
             }
+
+            if (needShopText)
+            {
+                var shopTextPrimary = LoadSheets(SurfaceLookupSectionMap.ShopTextRawSheets);
+                var shopTextFallback = LoadFallbackSheets(SurfaceLookupSectionMap.ShopTextRawSheets);
+                if (shopTextPrimary is not null)
+                {
+                    p ??= new Dictionary<string, Dictionary<uint, byte[][]>>(shopTextPrimary.Count, StringComparer.Ordinal);
+                    foreach (var (k, v) in shopTextPrimary)
+                        p[k] = v;
+                }
+
+                if (shopTextFallback is not null)
+                {
+                    f ??= new Dictionary<string, Dictionary<uint, byte[][]>>(shopTextFallback.Count, StringComparer.Ordinal);
+                    foreach (var (k, v) in shopTextFallback)
+                        f[k] = v;
+                }
+            }
+
+            shopLookup = ShopLookup.Build(
+                primaryVariant,
+                conversion,
+                p,
+                f,
+                needShopItems ? snapshot.ShopItems : null,
+                needShopItems ? snapshot.ShopEventItems : null,
+                needShopText ? snapshot.ShopSheets : null);
         }
 
-        var primaryRawSheets = ReadRawActionSheets(primaryRaw);
-        var fallbackRawSheets = ReadRawActionSheets(fallbackRaw);
-        var questLookup = QuestLookup.BuildFromDataManager(
-            dataManager,
-            primaryRaw,
-            fallbackRaw,
-            primaryRawSheets,
-            fallbackRawSheets,
-            primaryVariant,
-            conversion);
-        var dutyLookup = DutyLookup.BuildFromDataManager(
-            dataManager,
-            primaryRawSheets,
-            fallbackRawSheets,
-            primaryVariant,
-            conversion);
-        var mapLookup = MapLookup.BuildFromDataManager(
-            dataManager,
-            primaryRawSheets,
-            fallbackRawSheets,
-            primaryVariant,
-            conversion,
-            preReadPlaces,
-            preReadAetherytes);
-        var shopLookup = ShopLookup.BuildFromDataManager(
-            dataManager,
-            primaryRawSheets,
-            fallbackRawSheets,
-            primaryVariant,
-            conversion);
-        var collectibleLookup = CollectibleLookup.BuildFromDataManager(
-            dataManager,
-            primaryRawSheets,
-            fallbackRawSheets,
-            primaryVariant,
-            conversion);
-        var codexLookup = CodexLookup.BuildFromDataManager(
-            dataManager,
-            primaryRawSheets,
-            fallbackRawSheets,
-            primaryVariant,
-            conversion);
-        var menuLookup = MenuLookup.BuildFromDataManager(
-            dataManager,
-            primaryRawSheets,
-            fallbackRawSheets,
-            primaryVariant,
-            conversion,
-            englishCommands);
-        var chatLogLookup = ChatLogLookup.BuildFromDataManager(
-            dataManager,
-            primaryRawSheets,
-            fallbackRawSheets,
-            primaryVariant,
-            conversion);
+        sharedPrimaryItem = null;
+        sharedFallbackItem = null;
 
-        var extras = new NativeSurfaceExtraSheets(
-            PlayerActionIds: playerActionIds,
-            BuddyActions: buddyActions,
-            CraftActions: craftActions,
-            ExtraCommands: extraCommands,
-            CompanyActions: companyActions,
-            BgcArmyActions: bgcArmyActions,
-            Performs: performs,
-            ActionComboRoutes: actionComboRoutes,
-            PvPSelectTraits: pvpSelectTraits,
-            MkdTraits: mkdTraits,
-            AozActionToActionId: aozActionToActionId,
-            PrimaryRawSheets: primaryRawSheets,
-            FallbackRawSheets: fallbackRawSheets,
-            QuestLookup: questLookup,
-            DutyLookup: dutyLookup,
-            MapLookup: mapLookup,
-            ShopLookup: shopLookup,
-            CollectibleLookup: collectibleLookup,
-            CodexLookup: codexLookup,
-            MenuLookup: menuLookup,
-            ChatLogLookup: chatLogLookup,
-            StatusDetails: englishStatusDetails,
-            AozActionDescriptions: aozActionDescriptions,
-            ActionDescriptions: actionDescriptions);
+        var questLookup = QuestLookup.Empty;
+        if (needQuests)
+        {
+            var p = LoadSheets(SurfaceLookupSectionMap.QuestRawSheets);
+            var f = LoadFallbackSheets(SurfaceLookupSectionMap.QuestRawSheets);
+            Func<bool>? isPrimaryDisposed = primaryRaw is null ? null : () => primaryRaw.IsDisposed;
+            Func<bool>? isFallbackDisposed = fallbackRaw is null ? null : () => fallbackRaw.IsDisposed;
+            questLookup = QuestLookup.Build(
+                primaryVariant,
+                conversion,
+                snapshot.QuestRows,
+                snapshot.LeveRows,
+                snapshot.JournalCategories,
+                snapshot.JournalGenres,
+                snapshot.JournalSections,
+                p,
+                f,
+                primaryRaw is not null ? primaryRaw.ReadSheetStrings : null,
+                fallbackRaw is not null ? fallbackRaw.ReadSheetStrings : null,
+                snapshot.ReadClientFile,
+                snapshot.ClientLanguageSuffix,
+                QuestLookup.DefaultMaxCachedQuestScripts,
+                isPrimaryDisposed,
+                isFallbackDisposed,
+                snapshot.InstanceContentTextData,
+                snapshot.MassivePcContentTextData,
+                snapshot.PublicContentTextData,
+                snapshot.WksMissionText);
+        }
 
-        return Build(
-            primaryVariant,
-            conversion,
-            englishActions,
-            englishTraits,
-            englishCommands,
-            englishStatuses: [],
-            englishPlaces,
-            linkedGeneralActions,
-            linkedPetActions,
-            extras);
+        var dutyLookup = DutyLookup.Empty;
+        if (needDuties)
+        {
+            var p = LoadSheets(SurfaceLookupSectionMap.DutyRawSheets);
+            var f = LoadFallbackSheets(SurfaceLookupSectionMap.DutyRawSheets);
+            dutyLookup = DutyLookup.Build(
+                primaryVariant,
+                conversion,
+                p,
+                f,
+                snapshot.DutyConditions,
+                snapshot.DutyConditionDescs,
+                snapshot.DutyRoulettes,
+                snapshot.DutyContentsNotes,
+                snapshot.DutyContentTypes,
+                snapshot.DutyContentUICategories,
+                snapshot.DutyDeepDungeons);
+        }
+
+        var collectibleLookup = CollectibleLookup.Empty;
+        if (needCollectibles)
+        {
+            var p = LoadSheets(SurfaceLookupSectionMap.CollectibleRawSheets);
+            var f = LoadFallbackSheets(SurfaceLookupSectionMap.CollectibleRawSheets);
+            collectibleLookup = CollectibleLookup.Build(
+                primaryVariant,
+                conversion,
+                p,
+                f,
+                snapshot.Companions,
+                snapshot.CompanionTransients,
+                snapshot.CompanionMoves,
+                snapshot.Pets,
+                snapshot.MinionRaces,
+                snapshot.MinionSkillTypes,
+                snapshot.Mounts,
+                snapshot.MountTransients,
+                snapshot.Ornaments,
+                snapshot.OrnamentTransients,
+                snapshot.Titles,
+                snapshot.Races,
+                snapshot.Tribes,
+                snapshot.GuardianDeities,
+                snapshot.OnlineStatuses);
+        }
+
+        var codexLookup = CodexLookup.Empty;
+        if (needCodex)
+        {
+            var p = LoadSheets(SurfaceLookupSectionMap.CodexRawSheets);
+            var f = LoadFallbackSheets(SurfaceLookupSectionMap.CodexRawSheets);
+            codexLookup = CodexLookup.Build(
+                primaryVariant,
+                conversion,
+                p,
+                f,
+                snapshot.CodexAkatsukiText,
+                snapshot.CodexMycNames,
+                snapshot.CodexMycDescs,
+                snapshot.CodexVvdNames,
+                snapshot.CodexVvdDescs,
+                snapshot.CodexVvdSeries,
+                snapshot.CodexVvdRouteLabels,
+                snapshot.CodexMkdNames,
+                snapshot.CodexMkdDescs,
+                snapshot.CodexWeeklyBingoText,
+                snapshot.CodexQuestRedoChapterNames,
+                snapshot.CodexQuestRedoChapterParts,
+                snapshot.CodexQuestRedoTransients,
+                snapshot.CodexQuestRedoCategories,
+                snapshot.CodexQuestRedoTabs,
+                snapshot.CodexRelicNoteCategories);
+        }
+
+        var menuLookup = MenuLookup.Empty;
+        if (needMenuAddon || needMenus)
+        {
+            Dictionary<string, Dictionary<uint, byte[][]>>? p = null;
+            Dictionary<string, Dictionary<uint, byte[][]>>? f = null;
+            if (needMenuAddon)
+            {
+                p = LoadSheets(SurfaceLookupSectionMap.MenuAddonRawSheets);
+                f = LoadFallbackSheets(SurfaceLookupSectionMap.MenuAddonRawSheets);
+            }
+
+            if (needMenus)
+            {
+                var menuPrimary = LoadSheets(needActions ? ["MainCommandCategory", "ConfigKey", "ClassJob", "BaseParam", "BeastTribe", "LogFilter", "LogKind"] : SurfaceLookupSectionMap.MenuDomainRawSheets);
+                var menuFallback = LoadFallbackSheets(needActions ? ["MainCommandCategory", "ConfigKey", "ClassJob", "BaseParam", "BeastTribe", "LogFilter", "LogKind"] : SurfaceLookupSectionMap.MenuDomainRawSheets);
+                if (needActions)
+                {
+                    AttachShared(ref menuPrimary, "MainCommand", sharedPrimaryMainCommand);
+                    AttachShared(ref menuFallback, "MainCommand", sharedFallbackMainCommand);
+                }
+
+                if (menuPrimary is not null)
+                {
+                    p ??= new Dictionary<string, Dictionary<uint, byte[][]>>(menuPrimary.Count, StringComparer.Ordinal);
+                    foreach (var (k, v) in menuPrimary)
+                        p[k] = v;
+                }
+
+                if (menuFallback is not null)
+                {
+                    f ??= new Dictionary<string, Dictionary<uint, byte[][]>>(menuFallback.Count, StringComparer.Ordinal);
+                    foreach (var (k, v) in menuFallback)
+                        f[k] = v;
+                }
+            }
+
+            menuLookup = MenuLookup.Build(
+                primaryVariant,
+                conversion,
+                p,
+                f,
+                needMenuAddon ? snapshot.MenuAddons : null,
+                needMenus ? snapshot.EnglishCommands : null,
+                needMenus ? snapshot.MenuMainCommandCategories : null,
+                needMenus ? snapshot.MenuConfigKeys : null,
+                needMenus ? snapshot.MenuClassJobs : null,
+                needMenus ? snapshot.MenuBaseParams : null,
+                needMenus ? snapshot.MenuBeastTribes : null,
+                needMenus ? snapshot.MenuLogFilters : null,
+                needMenus ? snapshot.MenuLogKinds : null);
+        }
+
+        sharedPrimaryMainCommand = null;
+        sharedFallbackMainCommand = null;
+
+        var chatLogLookup = ChatLogLookup.Empty;
+        if (needChatLog)
+        {
+            var p = LoadSheets(SurfaceLookupSectionMap.ChatLogRawSheets);
+            var f = LoadFallbackSheets(SurfaceLookupSectionMap.ChatLogRawSheets);
+            chatLogLookup = ChatLogLookup.Build(
+                primaryVariant,
+                conversion,
+                p,
+                f,
+                snapshot.ChatLogMessages);
+        }
+
+        var actions = actionsResult;
+        var statuses = statusesResult;
+        return new NativeSurfaceLookup(
+            actions?.ActionById ?? EmptyUintMap,
+            EmptyUintMap,
+            actions?.TraitById ?? EmptyUintMap,
+            actions?.MainCommandById ?? EmptyUintMap,
+            EmptyUintMap,
+            actions?.ActionNameByText ?? new Dictionary<string, string>(StringComparer.Ordinal),
+            statuses?.StatusByName ?? EmptyStatusMap,
+            EmptyIgnoreCaseMap,
+            actions?.GeneralActionById,
+            generalActionDescById: null,
+            actions?.PetActionById,
+            petActionDescById: null,
+            actions?.ExtraNamesByKind,
+            actions?.DescSourcesByKind,
+            statuses?.StatusByChineseName,
+            itemDescById,
+            eventItemDescById,
+            questLookup,
+            dutyLookup,
+            mapLookup,
+            shopLookup,
+            collectibleLookup,
+            codexLookup,
+            menuLookup,
+            chatLogLookup,
+            statuses?.StatusCandidatesByEnglish,
+            statuses?.StatusCandidatesByChinese,
+            actions?.ActionDescByEnglish);
     }
+
+    private static readonly IReadOnlyDictionary<string, StatusLookupEntry> EmptyStatusMap =
+        new Dictionary<string, StatusLookupEntry>(StringComparer.OrdinalIgnoreCase);
+
+    private static NativeSurfaceLookup EmptyLookup()
+        => new(
+            EmptyUintMap,
+            EmptyUintMap,
+            EmptyUintMap,
+            EmptyUintMap,
+            EmptyUintMap,
+            new Dictionary<string, string>(StringComparer.Ordinal),
+            EmptyStatusMap,
+            EmptyIgnoreCaseMap);
 
     public static NativeSurfaceLookup Build(
         ChineseVariant primaryVariant,
@@ -361,7 +564,8 @@ public sealed partial class NativeSurfaceLookup
         IReadOnlyList<(uint Id, string Sheet, string Name)> englishPlaces,
         IReadOnlyList<(uint Id, uint ActionId, string Name)>? linkedGeneralActions = null,
         IReadOnlyList<(uint Id, uint ActionId, string Name)>? linkedPetActions = null,
-        NativeSurfaceExtraSheets? extras = null)
+        NativeSurfaceExtraSheets? extras = null,
+        SurfaceLookupSections sections = SurfaceLookupSections.All)
     {
         var ctx = new RawBuildContext(
             extras?.PrimaryRawSheets,
@@ -369,50 +573,72 @@ public sealed partial class NativeSurfaceLookup
             TextLanguageHelpers.FallbackConversionFor(primaryVariant),
             conversion);
 
-        var actions = BuildActionTables(
-            ctx,
-            englishActions,
-            englishTraits,
-            englishCommands,
-            linkedGeneralActions,
-            linkedPetActions,
-            extras);
-        var statuses = BuildStatusTables(ctx, englishStatuses, extras);
-        var (placeNameByText, mapLookup) = BuildPlaceTables(ctx, primaryVariant, englishPlaces, extras);
-        var (itemDescById, eventItemDescById) = BuildItemDescriptions(ctx);
+        var actions = (sections & SurfaceLookupSections.Actions) != 0
+            ? BuildActionTables(
+                ctx,
+                englishActions,
+                englishTraits,
+                englishCommands,
+                linkedGeneralActions,
+                linkedPetActions,
+                extras)
+            : (ActionTableBuildResult?)null;
+        var statuses = (sections & SurfaceLookupSections.Statuses) != 0
+            ? BuildStatusTables(ctx, englishStatuses, extras)
+            : (StatusTableBuildResult?)null;
+        var mapLookup = (sections & SurfaceLookupSections.Maps) != 0
+            ? BuildPlaceTables(ctx, primaryVariant, englishPlaces, extras)
+            : MapLookup.Empty;
+        var (itemDescById, eventItemDescById) = (sections & SurfaceLookupSections.ItemDescriptions) != 0
+            ? BuildItemDescriptions(ctx)
+            : (new Dictionary<uint, DescSource>(), new Dictionary<uint, DescSource>());
 
         var hasRaw = ctx.PrimaryRaw is not null || ctx.FallbackRaw is not null;
-        var questLookup = extras?.QuestLookup
-            ?? (hasRaw ? QuestLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : QuestLookup.Empty);
-        var dutyLookup = extras?.DutyLookup
-            ?? (hasRaw ? DutyLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : DutyLookup.Empty);
-        var shopLookup = extras?.ShopLookup
-            ?? (hasRaw ? ShopLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : ShopLookup.Empty);
-        var collectibleLookup = extras?.CollectibleLookup
-            ?? (hasRaw ? CollectibleLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : CollectibleLookup.Empty);
-        var codexLookup = extras?.CodexLookup
-            ?? (hasRaw ? CodexLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : CodexLookup.Empty);
-        var menuLookup = extras?.MenuLookup
-            ?? (hasRaw ? MenuLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : MenuLookup.Empty);
-        var chatLogLookup = extras?.ChatLogLookup
-            ?? (hasRaw ? ChatLogLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : ChatLogLookup.Empty);
+        var questLookup = (sections & SurfaceLookupSections.Quests) != 0
+            ? extras?.QuestLookup
+              ?? (hasRaw ? QuestLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : QuestLookup.Empty)
+            : QuestLookup.Empty;
+        var dutyLookup = (sections & SurfaceLookupSections.Duties) != 0
+            ? extras?.DutyLookup
+              ?? (hasRaw ? DutyLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : DutyLookup.Empty)
+            : DutyLookup.Empty;
+        var shopLookup = (sections & (SurfaceLookupSections.ShopItems | SurfaceLookupSections.ShopText)) != 0
+            ? extras?.ShopLookup
+              ?? (hasRaw ? ShopLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : ShopLookup.Empty)
+            : ShopLookup.Empty;
+        var collectibleLookup = (sections & SurfaceLookupSections.Collectibles) != 0
+            ? extras?.CollectibleLookup
+              ?? (hasRaw ? CollectibleLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : CollectibleLookup.Empty)
+            : CollectibleLookup.Empty;
+        var codexLookup = (sections & SurfaceLookupSections.Codex) != 0
+            ? extras?.CodexLookup
+              ?? (hasRaw ? CodexLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : CodexLookup.Empty)
+            : CodexLookup.Empty;
+        var menuLookup = (sections & (SurfaceLookupSections.MenuAddon | SurfaceLookupSections.Menus)) != 0
+            ? extras?.MenuLookup
+              ?? (hasRaw ? MenuLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : MenuLookup.Empty)
+            : MenuLookup.Empty;
+        var chatLogLookup = (sections & SurfaceLookupSections.ChatLog) != 0
+            ? extras?.ChatLogLookup
+              ?? (hasRaw ? ChatLogLookup.Build(primaryVariant, conversion, primaryRawSheets: ctx.PrimaryRaw, fallbackRawSheets: ctx.FallbackRaw) : ChatLogLookup.Empty)
+            : ChatLogLookup.Empty;
 
         return new NativeSurfaceLookup(
-            actions.ActionById,
-            actions.ActionDescById,
-            actions.TraitById,
-            actions.MainCommandById,
-            actions.MainCommandDescById,
-            actions.ActionNameByText,
-            statuses.StatusByName,
-            placeNameByText,
-            actions.GeneralActionById,
-            actions.GeneralActionDescById,
-            actions.PetActionById,
-            actions.PetActionDescById,
-            actions.ExtraNamesByKind,
-            actions.DescSourcesByKind,
-            statuses.StatusByChineseName,
+            actions?.ActionById ?? EmptyUintMap,
+            EmptyUintMap,
+            actions?.TraitById ?? EmptyUintMap,
+            actions?.MainCommandById ?? EmptyUintMap,
+            EmptyUintMap,
+            actions?.ActionNameByText ?? new Dictionary<string, string>(StringComparer.Ordinal),
+            statuses?.StatusByName ?? EmptyStatusMap,
+            EmptyIgnoreCaseMap,
+            actions?.GeneralActionById,
+            generalActionDescById: null,
+            actions?.PetActionById,
+            petActionDescById: null,
+            actions?.ExtraNamesByKind,
+            actions?.DescSourcesByKind,
+            statuses?.StatusByChineseName,
             itemDescById,
             eventItemDescById,
             questLookup,
@@ -423,9 +649,9 @@ public sealed partial class NativeSurfaceLookup
             codexLookup,
             menuLookup,
             chatLogLookup,
-            statuses.StatusCandidatesByEnglish,
-            statuses.StatusCandidatesByChinese,
-            actions.ActionDescByEnglish);
+            statuses?.StatusCandidatesByEnglish,
+            statuses?.StatusCandidatesByChinese,
+            actions?.ActionDescByEnglish);
     }
 
     private readonly struct RawBuildContext(
@@ -493,15 +719,11 @@ public sealed partial class NativeSurfaceLookup
 
     private readonly record struct ActionTableBuildResult(
         Dictionary<uint, string> ActionById,
-        Dictionary<uint, string> ActionDescById,
         Dictionary<uint, string> TraitById,
         Dictionary<uint, string> MainCommandById,
-        Dictionary<uint, string> MainCommandDescById,
         Dictionary<string, string> ActionNameByText,
         Dictionary<uint, string> GeneralActionById,
-        Dictionary<uint, string> GeneralActionDescById,
         Dictionary<uint, string> PetActionById,
-        Dictionary<uint, string> PetActionDescById,
         Dictionary<DetailKind, Dictionary<uint, string>> ExtraNamesByKind,
         Dictionary<DetailKind, Dictionary<uint, DescSource>> DescSourcesByKind,
         Dictionary<string, string> ActionDescByEnglish);
@@ -522,11 +744,17 @@ public sealed partial class NativeSurfaceLookup
         NativeSurfaceExtraSheets? extras)
     {
         var actionById = new Dictionary<uint, string>(englishActions.Count);
-        var actionDescById = new Dictionary<uint, string>();
         var actionDescSources = new Dictionary<uint, DescSource>();
         var actionNameByText = new Dictionary<string, string>(StringComparer.Ordinal);
         var playerActionIds = extras?.PlayerActionIds;
-        var deferredMonsterActionNames = new List<(string English, string Chinese)>();
+        var deferredMonsterActionNames = new List<(string Key, string Chinese)>();
+
+        void AddActionName(string? english, string chinese)
+        {
+            var key = WrappedTextNormalizer.NormalizeKey(english);
+            if (key.Length > 0)
+                actionNameByText.TryAdd(key, chinese);
+        }
 
         foreach (var (id, en) in englishActions)
         {
@@ -534,43 +762,46 @@ public sealed partial class NativeSurfaceLookup
             if (cn is not null)
             {
                 actionById[id] = cn;
-                var trimmed = en.Trim();
-                if (playerActionIds is null || playerActionIds.Contains(id))
-                    actionNameByText.TryAdd(trimmed, cn);
-                else
-                    deferredMonsterActionNames.Add((trimmed, cn));
+                var key = WrappedTextNormalizer.NormalizeKey(en);
+                if (key.Length > 0)
+                {
+                    if (playerActionIds is null || playerActionIds.Contains(id))
+                        actionNameByText.TryAdd(key, cn);
+                    else
+                        deferredMonsterActionNames.Add((key, cn));
+                }
             }
 
             var rawDesc = ctx.ResolveRawDesc("ActionTransient", id, 0);
             if (rawDesc != default)
-            {
                 actionDescSources[id] = rawDesc;
-                if (rawDesc.LuminaTemplate is not null)
-                    actionDescById[id] = rawDesc.LuminaTemplate;
-            }
         }
 
+        Dictionary<uint, DescSource>? aozDescByAozId = null;
         if (extras?.AozActionToActionId is { } aozMap)
         {
+            aozDescByAozId = new Dictionary<uint, DescSource>(aozMap.Count);
             foreach (var (aozId, actionId) in aozMap)
             {
-                if (actionDescSources.ContainsKey(actionId))
+                var aozDesc = ctx.ResolveRawDesc("AozActionTransient", aozId, 1);
+                if (aozDesc == default)
                     continue;
 
-                var aozDesc = ctx.ResolveRawDesc("AozActionTransient", aozId, 1);
-                if (aozDesc != default)
-                    actionDescSources[actionId] = aozDesc;
+                aozDescByAozId[aozId] = aozDesc;
+                actionDescSources.TryAdd(actionId, aozDesc);
             }
         }
 
         // Index static (non-conditional) action descriptions by normalized English text so fixed
         // spellbook panels like AOZNotebook can translate selected descriptions on PreDraw.
+        // Reuses already-decoded ActionTransient / AozActionTransient bytes instead of reading twice.
         var actionDescByEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         void IndexActionDescriptionsByEnglish(
             IReadOnlyList<(uint Id, string Description)>? rows,
             string sheetName,
-            int colIndex)
+            int colIndex,
+            Dictionary<uint, DescSource>? cachedSources)
         {
             if (rows is null || rows.Count == 0)
                 return;
@@ -581,11 +812,24 @@ public sealed partial class NativeSurfaceLookup
                 if (key.Length == 0 || actionDescByEnglish.ContainsKey(key))
                     continue;
 
-                if (!RawLookupHelpers.TryReadRawCellBytes(ctx.PrimaryRaw, ctx.FallbackRaw, sheetName, id, colIndex, ctx.FallbackConversion, ctx.Conversion, out var converted))
-                    continue;
+                ReadOnlySpan<byte> converted;
+                if (cachedSources is not null && cachedSources.TryGetValue(id, out var cached))
+                {
+                    if (cached.PreEncodedNullTerminatedUtf8 is not { Length: > 1 } preEncoded)
+                        continue;
 
-                if (SeStringCompact.HasDynamicMacro(converted))
-                    continue;
+                    converted = preEncoded.AsSpan(0, preEncoded.Length - 1);
+                }
+                else
+                {
+                    if (!RawLookupHelpers.TryReadRawCellBytes(ctx.PrimaryRaw, ctx.FallbackRaw, sheetName, id, colIndex, ctx.FallbackConversion, ctx.Conversion, out var readBytes))
+                        continue;
+
+                    if (SeStringCompact.HasDynamicMacro(readBytes))
+                        continue;
+
+                    converted = readBytes;
+                }
 
                 var plain = RawLookupHelpers.DecodeSimplePlainText(converted).Trim();
                 if (RawLookupHelpers.IsReservedOrEmpty(plain) || NativeTextScript.IsProbablyUntranslated(plain.AsSpan()))
@@ -595,8 +839,8 @@ public sealed partial class NativeSurfaceLookup
             }
         }
 
-        IndexActionDescriptionsByEnglish(extras?.AozActionDescriptions, "AozActionTransient", 1);
-        IndexActionDescriptionsByEnglish(extras?.ActionDescriptions, "ActionTransient", 0);
+        IndexActionDescriptionsByEnglish(extras?.AozActionDescriptions, "AozActionTransient", 1, aozDescByAozId);
+        IndexActionDescriptionsByEnglish(extras?.ActionDescriptions, "ActionTransient", 0, actionDescSources);
 
         var descSourcesByKind = new Dictionary<DetailKind, Dictionary<uint, DescSource>>
         {
@@ -608,8 +852,7 @@ public sealed partial class NativeSurfaceLookup
             DetailKind kind,
             string sheetName,
             IReadOnlyList<(uint Id, uint ActionId, string Name)>? rows,
-            Dictionary<uint, string> namesById,
-            Dictionary<uint, string> descsById)
+            Dictionary<uint, string> namesById)
         {
             var sources = new Dictionary<uint, DescSource>();
             if (rows is not null)
@@ -621,20 +864,14 @@ public sealed partial class NativeSurfaceLookup
                     if (cn is not null)
                     {
                         namesById[id] = cn;
-                        actionNameByText.TryAdd(en.Trim(), cn);
+                        AddActionName(en, cn);
                     }
 
                     var rawDesc = ctx.ResolveRawDesc(sheetName, id, 1);
                     if (rawDesc != default)
-                    {
                         sources[id] = rawDesc;
-                    }
                     else if (actionId != 0 && actionDescSources.TryGetValue(actionId, out var linkedDesc))
-                    {
                         sources[id] = linkedDesc;
-                        if (linkedDesc.LuminaTemplate is not null)
-                            descsById[id] = linkedDesc.LuminaTemplate;
-                    }
                 }
             }
 
@@ -642,12 +879,10 @@ public sealed partial class NativeSurfaceLookup
         }
 
         var generalActionById = new Dictionary<uint, string>();
-        var generalActionDescById = new Dictionary<uint, string>();
-        PopulateLinkedActionKind(DetailKind.GeneralAction, "GeneralAction", linkedGeneralActions, generalActionById, generalActionDescById);
+        PopulateLinkedActionKind(DetailKind.GeneralAction, "GeneralAction", linkedGeneralActions, generalActionById);
 
         var petActionById = new Dictionary<uint, string>();
-        var petActionDescById = new Dictionary<uint, string>();
-        PopulateLinkedActionKind(DetailKind.PetOrder, "PetAction", linkedPetActions, petActionById, petActionDescById);
+        PopulateLinkedActionKind(DetailKind.PetOrder, "PetAction", linkedPetActions, petActionById);
 
         var traitById = new Dictionary<uint, string>(englishTraits.Count);
         var traitDescSources = new Dictionary<uint, DescSource>();
@@ -657,7 +892,7 @@ public sealed partial class NativeSurfaceLookup
             if (cn is not null)
             {
                 traitById[id] = cn;
-                actionNameByText.TryAdd(en.Trim(), cn);
+                AddActionName(en, cn);
             }
 
             var rawDesc = ctx.ResolveRawDesc("TraitTransient", id, 0);
@@ -685,7 +920,7 @@ public sealed partial class NativeSurfaceLookup
                 if (cn is not null)
                 {
                     names[id] = cn;
-                    actionNameByText.TryAdd(en.Trim(), cn);
+                    AddActionName(en, cn);
                 }
 
                 if (descSheet is not null && descCol >= 0)
@@ -732,7 +967,7 @@ public sealed partial class NativeSurfaceLookup
                 if (cn is not null)
                 {
                     names[id] = cn;
-                    actionNameByText.TryAdd(en.Trim(), cn);
+                    AddActionName(en, cn);
                 }
 
                 var rawDesc = ctx.ResolveRawDesc("PerformTransient", id, 0);
@@ -745,13 +980,12 @@ public sealed partial class NativeSurfaceLookup
         }
 
         // Monster/NPC actions fill any remaining text keys only after all player/UI sheets have registered.
-        foreach (var (en, cn) in deferredMonsterActionNames)
-            actionNameByText.TryAdd(en, cn);
+        foreach (var (key, cn) in deferredMonsterActionNames)
+            actionNameByText.TryAdd(key, cn);
 
         // MainCommand names resolve only via DetailKind.MainCommand; keeping them out of ActionNameByText
         // prevents window titles such as "Actions & Traits" from being translated on the Actions surface.
         var mainCommandById = new Dictionary<uint, string>(englishCommands.Count);
-        var mainCommandDescById = new Dictionary<uint, string>();
         var mainCommandDescSources = new Dictionary<uint, DescSource>();
         foreach (var (id, _) in englishCommands)
         {
@@ -761,25 +995,17 @@ public sealed partial class NativeSurfaceLookup
 
             var desc = ctx.ResolveRawDesc("MainCommand", id, 1);
             if (desc != default)
-            {
                 mainCommandDescSources[id] = desc;
-                if (desc.LuminaTemplate is not null)
-                    mainCommandDescById[id] = desc.LuminaTemplate;
-            }
         }
         descSourcesByKind[DetailKind.MainCommand] = mainCommandDescSources;
 
         return new ActionTableBuildResult(
             actionById,
-            actionDescById,
             traitById,
             mainCommandById,
-            mainCommandDescById,
             actionNameByText,
             generalActionById,
-            generalActionDescById,
             petActionById,
-            petActionDescById,
             extraNamesByKind,
             descSourcesByKind,
             actionDescByEnglish);
@@ -910,22 +1136,16 @@ public sealed partial class NativeSurfaceLookup
         return new StatusTableBuildResult(statusByName, statusByChineseName, statusCandidatesByEnglish, statusCandidatesByChinese);
     }
 
-    private static (Dictionary<string, string> PlaceNameByText, MapLookup MapLookup) BuildPlaceTables(
+    private static MapLookup BuildPlaceTables(
         RawBuildContext ctx,
         ChineseVariant primaryVariant,
         IReadOnlyList<(uint Id, string Sheet, string Name)> englishPlaces,
         NativeSurfaceExtraSheets? extras)
     {
-        var placeNameByText = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (id, sheet, en) in englishPlaces)
-        {
-            var cn = ctx.ResolveRawName(sheet, id, 0);
-            if (cn is not null)
-                placeNameByText.TryAdd(en.Trim(), cn);
-        }
+        if (extras?.MapLookup is { } provided)
+            return provided;
 
-        var mapLookup = extras?.MapLookup;
-        if (mapLookup is null && (ctx.PrimaryRaw is not null || ctx.FallbackRaw is not null))
+        if (ctx.PrimaryRaw is not null || ctx.FallbackRaw is not null)
         {
             var placeRows = new List<(uint Id, string Name, string NameNoArticle)>();
             var aetheryteRows = new List<(uint Id, uint PlaceNameId, uint AethernetNameId, string Singular, string Plural)>();
@@ -940,7 +1160,7 @@ public sealed partial class NativeSurfaceLookup
                     townRows.Add((id, en));
             }
 
-            mapLookup = MapLookup.Build(
+            return MapLookup.Build(
                 primaryVariant,
                 ctx.Conversion,
                 primaryRawSheets: ctx.PrimaryRaw,
@@ -950,17 +1170,18 @@ public sealed partial class NativeSurfaceLookup
                 englishTowns: townRows);
         }
 
-        if (mapLookup is not null)
+        if (englishPlaces.Count == 0)
+            return MapLookup.Empty;
+
+        var placeNameByText = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, sheet, en) in englishPlaces)
         {
-            foreach (var (en, cn) in mapLookup.PlaceNameByEnglish)
-                placeNameByText.TryAdd(en, cn);
-        }
-        else
-        {
-            mapLookup = MapLookup.FromPlaceNamesOnly(placeNameByText);
+            var cn = ctx.ResolveRawName(sheet, id, 0);
+            if (cn is not null)
+                placeNameByText.TryAdd(en.Trim(), cn);
         }
 
-        return (placeNameByText, mapLookup);
+        return MapLookup.FromPlaceNamesOnly(placeNameByText);
     }
 
     private static (Dictionary<uint, DescSource> ItemDescById, Dictionary<uint, DescSource> EventItemDescById) BuildItemDescriptions(
@@ -968,14 +1189,26 @@ public sealed partial class NativeSurfaceLookup
         => (ctx.BuildDynamicDescriptions("Item", 2), ctx.BuildDynamicDescriptions("EventItemHelp", 0));
 
     internal static Dictionary<string, Dictionary<uint, byte[][]>>? ReadRawActionSheets(NativeRawPageSource? source)
+        => ReadRawSheets(source, RawActionSheetNames, CancellationToken.None);
+
+    internal static Dictionary<string, Dictionary<uint, byte[][]>>? ReadRawSheets(
+        NativeRawPageSource? source,
+        IReadOnlyList<string> sheetNames,
+        CancellationToken cancellationToken,
+        string? skipSheet = null)
     {
-        if (source is null)
+        if (source is null || sheetNames.Count == 0)
             return null;
 
-        var map = new Dictionary<string, Dictionary<uint, byte[][]>>(RawActionSheetNames.Length, StringComparer.Ordinal);
-        foreach (var sheetName in RawActionSheetNames)
+        var map = new Dictionary<string, Dictionary<uint, byte[][]>>(sheetNames.Count, StringComparer.Ordinal);
+        for (var i = 0; i < sheetNames.Count; i++)
         {
-            var rows = source.ReadSheetStrings(sheetName);
+            cancellationToken.ThrowIfCancellationRequested();
+            var sheetName = sheetNames[i];
+            if (skipSheet is not null && string.Equals(sheetName, skipSheet, StringComparison.Ordinal))
+                continue;
+
+            var rows = source.ReadSheetStrings(sheetName, cancellationToken);
             if (rows is not null && rows.Count > 0)
                 map[sheetName] = rows;
         }

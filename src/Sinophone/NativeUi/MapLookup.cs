@@ -315,6 +315,12 @@ public sealed class MapLookup
     public bool TryResolvePlaceNameByEnglish(string? englishText, out string chineseName)
         => TryLookupWithSoftHyphenRetry(_placeNameByEnglish, englishText, out chineseName);
 
+    internal bool TryResolvePlaceNameByEnglish(
+        string? englishText,
+        out string chineseName,
+        out string matchedEnglishKey)
+        => WrappedTextNormalizer.TryLookup(_placeNameByEnglish, englishText, out chineseName, out matchedEnglishKey);
+
     /// <summary>
     /// Resolves a map or tooltip label by exact English text. When
     /// <paramref name="includeTooltipCategories"/> is true, also checks
@@ -466,6 +472,13 @@ public sealed class MapLookup
             aetherytes = aetheryteList;
         }
 
+        var placeNameById = new Dictionary<uint, string>(places.Count);
+        foreach (var (id, name, _) in places)
+        {
+            if (id != 0 && !string.IsNullOrWhiteSpace(name))
+                placeNameById[id] = name;
+        }
+
         var housingAethernets = new List<(uint Id, uint PlaceNameId, string Name)>();
         var housingSheet = dataManager.GetExcelSheet<HousingAethernet>();
         if (housingSheet is not null)
@@ -473,7 +486,7 @@ public sealed class MapLookup
             foreach (var row in housingSheet)
             {
                 var placeId = row.PlaceName.RowId;
-                var placeName = row.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
+                var placeName = placeId != 0 ? placeNameById.GetValueOrDefault(placeId, string.Empty) : string.Empty;
                 if (placeId != 0 || !string.IsNullOrWhiteSpace(placeName))
                     housingAethernets.Add((row.RowId, placeId, placeName));
             }
@@ -489,16 +502,15 @@ public sealed class MapLookup
         {
             foreach (var row in fishingSheet)
             {
-                var placeId = row.PlaceName.RowId != 0
-                    ? row.PlaceName.RowId
-                    : row.PlaceNameSub.RowId != 0
-                        ? row.PlaceNameSub.RowId
-                        : row.PlaceNameMain.RowId;
-                var spotName = row.PlaceName.ValueNullable?.Name.ExtractText();
-                if (string.IsNullOrWhiteSpace(spotName))
-                    spotName = row.PlaceNameSub.ValueNullable?.Name.ExtractText();
-                if (string.IsNullOrWhiteSpace(spotName))
-                    spotName = row.PlaceNameMain.ValueNullable?.Name.ExtractText();
+                var primaryId = row.PlaceName.RowId;
+                var subId = row.PlaceNameSub.RowId;
+                var mainId = row.PlaceNameMain.RowId;
+                var placeId = primaryId != 0 ? primaryId : subId != 0 ? subId : mainId;
+                var spotName = primaryId != 0 ? placeNameById.GetValueOrDefault(primaryId) : null;
+                if (string.IsNullOrWhiteSpace(spotName) && subId != 0)
+                    spotName = placeNameById.GetValueOrDefault(subId);
+                if (string.IsNullOrWhiteSpace(spotName) && mainId != 0)
+                    spotName = placeNameById.GetValueOrDefault(mainId);
 
                 if (placeId != 0 || !string.IsNullOrWhiteSpace(spotName))
                     fishingSpots.Add((row.RowId, placeId, spotName ?? string.Empty));
@@ -658,7 +670,10 @@ public sealed class MapLookup
                     continue;
 
                 housingAethernetById[id] = cn;
-                var key = NormalizeKey(enName);
+                var effectiveEn = string.IsNullOrWhiteSpace(enName) && placeId != 0
+                    ? placeNameEnglishById.GetValueOrDefault(placeId)
+                    : enName;
+                var key = NormalizeKey(effectiveEn);
                 if (key.Length > 0)
                     placeNameByEnglish.TryAdd(key, cn);
             }
@@ -696,7 +711,10 @@ public sealed class MapLookup
                     continue;
 
                 fishingSpotById[id] = cn;
-                var key = NormalizeKey(enName);
+                var effectiveEn = string.IsNullOrWhiteSpace(enName) && placeId != 0
+                    ? placeNameEnglishById.GetValueOrDefault(placeId)
+                    : enName;
+                var key = NormalizeKey(effectiveEn);
                 if (key.Length > 0)
                     placeNameByEnglish.TryAdd(key, cn);
             }

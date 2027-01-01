@@ -170,12 +170,12 @@ public sealed class MenuLookup
                 if (rawSpan.IsEmpty)
                     continue;
 
-                var hasMacro = ContainsRuntimeMacro(rawSpan);
-                var plain = hasMacro ? string.Empty : row.Text.ExtractText();
-                if (!hasMacro && !string.IsNullOrWhiteSpace(plain))
+                if (ContainsRuntimeMacro(rawSpan))
+                    continue;
+
+                var plain = row.Text.ExtractText();
+                if (!string.IsNullOrWhiteSpace(plain))
                     addons.Add((row.RowId, plain, false));
-                else if (hasMacro)
-                    addons.Add((row.RowId, string.Empty, true));
             }
         }
 

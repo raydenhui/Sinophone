@@ -156,24 +156,19 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         PluginLog? log = null)
     {
         ActionById = actionById;
-        ActionDescById = actionDescById;
         TraitById = traitById;
         MainCommandById = mainCommandById;
-        MainCommandDescById = mainCommandDescById;
         ActionNameByText = actionNameByText;
         StatusByName = statusByName;
-        PlaceNameByText = placeNameByText;
         GeneralActionById = generalActionById ?? EmptyUintMap;
-        GeneralActionDescById = generalActionDescById ?? EmptyUintMap;
         PetActionById = petActionById ?? EmptyUintMap;
-        PetActionDescById = petActionDescById ?? EmptyUintMap;
         _extraNamesByKind = extraNamesByKind ?? new Dictionary<DetailKind, Dictionary<uint, string>>();
         _descSourcesByKind = descSourcesByKind ?? new Dictionary<DetailKind, Dictionary<uint, DescSource>>
         {
             [DetailKind.Action] = SeedMacroDescs(actionDescById),
             [DetailKind.MainCommand] = SeedMacroDescs(mainCommandDescById),
-            [DetailKind.GeneralAction] = SeedMacroDescs(GeneralActionDescById),
-            [DetailKind.PetOrder] = SeedMacroDescs(PetActionDescById),
+            [DetailKind.GeneralAction] = SeedMacroDescs(generalActionDescById ?? EmptyUintMap),
+            [DetailKind.PetOrder] = SeedMacroDescs(petActionDescById ?? EmptyUintMap),
         };
         _statusByChineseName = statusByChineseName ?? BuildStatusByChineseName(statusByName);
         _statusCandidatesByEnglish = statusCandidatesByEnglish ?? EmptyStatusCandidateMap;
@@ -193,17 +188,13 @@ public sealed partial class NativeSurfaceLookup : IDisposable
     }
 
     public IReadOnlyDictionary<uint, string> ActionById { get; }
-    public IReadOnlyDictionary<uint, string> ActionDescById { get; }
     public IReadOnlyDictionary<uint, string> TraitById { get; }
     public IReadOnlyDictionary<uint, string> MainCommandById { get; }
-    public IReadOnlyDictionary<uint, string> MainCommandDescById { get; }
     public IReadOnlyDictionary<string, string> ActionNameByText { get; }
     public IReadOnlyDictionary<string, StatusLookupEntry> StatusByName { get; }
-    public IReadOnlyDictionary<string, string> PlaceNameByText { get; }
+    public IReadOnlyDictionary<string, string> PlaceNameByText => Maps.PlaceNameByEnglish;
     public IReadOnlyDictionary<uint, string> GeneralActionById { get; }
-    public IReadOnlyDictionary<uint, string> GeneralActionDescById { get; }
     public IReadOnlyDictionary<uint, string> PetActionById { get; }
-    public IReadOnlyDictionary<uint, string> PetActionDescById { get; }
     public int ItemDescriptionCount => _itemDescById.Count;
     public int EventItemDescriptionCount => _eventItemDescById.Count;
     public QuestLookup Quests { get; }
@@ -368,7 +359,7 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         }
 
         if (string.IsNullOrEmpty(chineseName) && kind != DetailKind.MainCommand && !string.IsNullOrWhiteSpace(englishName))
-            ActionNameByText.TryGetValue(englishName.Trim(), out chineseName);
+            WrappedTextNormalizer.TryLookup(ActionNameByText, englishName, out chineseName, out _);
 
         if (string.IsNullOrEmpty(chineseName))
             return false;
@@ -407,11 +398,13 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         if (string.IsNullOrWhiteSpace(englishText))
             return false;
 
-        var trimmed = englishText.Trim();
-        if (!ActionNameByText.TryGetValue(trimmed, out var chinese) || string.IsNullOrEmpty(chinese))
+        if (!WrappedTextNormalizer.TryLookup(ActionNameByText, englishText, out var chinese, out var matchedKey)
+            || string.IsNullOrEmpty(chinese))
+        {
             return false;
+        }
 
-        formatted = FormatBilingual(chinese, trimmed, showEnglish);
+        formatted = FormatBilingual(chinese, matchedKey, showEnglish);
         return !string.Equals(formatted, englishText, StringComparison.Ordinal);
     }
 
@@ -425,10 +418,13 @@ public sealed partial class NativeSurfaceLookup : IDisposable
         if (trimmed.Length < 2 || LooksLikeCoordinates(trimmed))
             return false;
 
-        if (!PlaceNameByText.TryGetValue(trimmed, out var chinese) || string.IsNullOrEmpty(chinese))
+        if (!Maps.TryResolvePlaceNameByEnglish(englishText, out var chinese, out var matchedKey)
+            || string.IsNullOrEmpty(chinese))
+        {
             return false;
+        }
 
-        formatted = FormatBilingual(chinese, trimmed, showEnglish);
+        formatted = FormatBilingual(chinese, matchedKey, showEnglish);
         return !string.Equals(formatted, englishText, StringComparison.Ordinal);
     }
 
@@ -622,12 +618,7 @@ public sealed partial class NativeSurfaceLookup : IDisposable
 
         byte[]? encodedDesc = null;
         if (includeDescription && !string.IsNullOrWhiteSpace(chineseDesc))
-        {
-            var trimmedDesc = chineseDesc.Trim();
-            var byteCount = Encoding.UTF8.GetByteCount(trimmedDesc);
-            encodedDesc = new byte[byteCount + 1];
-            Encoding.UTF8.GetBytes(trimmedDesc, encodedDesc);
-        }
+            encodedDesc = RawLookupHelpers.EncodeSeStringWithNewLines(chineseDesc.Trim());
 
         result = new ActionTooltipResult(
             FormatBilingual(chineseName, englishName, showEnglish),

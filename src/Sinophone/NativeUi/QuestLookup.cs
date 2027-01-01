@@ -787,13 +787,10 @@ public sealed class QuestLookup : IDisposable
                     questNameByEnglish.TryAdd(normEn, cn);
                     IndexQuestTitleId(questIdByEnglish, duplicateQuestIdsBuilder, normEn, rowId);
                 }
-
-                if (cn is not null)
-                    IndexQuestTitleId(questIdByChinese, duplicateQuestIdsByChineseBuilder, NormalizeKey(cn), rowId);
             }
         }
 
-        // Index any raw-only Quest rows in ascending row-ID order so Chinese-title lookups stay deterministic.
+        // Index all Quest rows in ascending row-ID order so Chinese-title lookups stay deterministic.
         foreach (var (rowId, cn) in questNameById.OrderBy(static kv => kv.Key))
             IndexQuestTitleId(questIdByChinese, duplicateQuestIdsByChineseBuilder, NormalizeKey(cn), rowId);
 
