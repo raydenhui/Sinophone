@@ -25,6 +25,7 @@ public sealed unsafe class QuickToggleOverlay
     private readonly FontManager _fontManager;
     private readonly IGameGui _gameGui;
     private readonly IUiBuilder _uiBuilder;
+    private readonly PluginLog? _log;
     private readonly QuickToggleButtonWindow[] _slots;
 
     private readonly List<OccluderInfo> _occluders = new(64);
@@ -33,9 +34,14 @@ public sealed unsafe class QuickToggleOverlay
     private readonly bool[] _slotUsed = new bool[PoolSize];
     private readonly bool[] _candidateMatched = new bool[MaxTrackedCandidates];
 
+    private static readonly Comparison<ActiveCandidate> CandidateZOrderDesc = static (a, b) =>
+        QuickToggleAnchorLayout.CompareZOrderDescending(a.DepthLayer, a.DrawOrderIndex, b.DepthLayer, b.DrawOrderIndex);
+
     private float _cachedScale = -1f;
     private bool _cachedCjkFontAvailable;
+    private IFontHandle? _cachedCjkFontHandle;
     private Vector2 _cachedButtonSize;
+    private bool _loggedPrepareError;
 
     public QuickToggleOverlay(
         Configuration configuration,
@@ -43,13 +49,15 @@ public sealed unsafe class QuickToggleOverlay
         FontManager fontManager,
         IGameGui gameGui,
         IUiBuilder uiBuilder,
-        System.Action<ulong> onToggle)
+        System.Action<ulong> onToggle,
+        IPluginLog? log = null)
     {
         _configuration = configuration;
         _interfaceText = interfaceText;
         _fontManager = fontManager;
         _gameGui = gameGui;
         _uiBuilder = uiBuilder;
+        _log = log is not null ? new PluginLog(log, configuration, LogCategory.Plugin) : null;
 
         _slots = new QuickToggleButtonWindow[PoolSize];
         for (var i = 0; i < PoolSize; i++)
@@ -228,9 +236,16 @@ public sealed unsafe class QuickToggleOverlay
             }
 
             AssignSlots(buttonSize);
+            _loggedPrepareError = false;
         }
-        catch
+        catch (Exception ex)
         {
+            if (!_loggedPrepareError)
+            {
+                _loggedPrepareError = true;
+                _log?.Warning(ex, "Quick-toggle overlay frame scan failed; hiding buttons until the next clean frame.");
+            }
+
             DeactivateAllSlots();
         }
     }
@@ -250,8 +265,7 @@ public sealed unsafe class QuickToggleOverlay
             ? &windowNode->AtkResNode
             : addon->RootNode;
 
-        var pos = GetNodePosition(targetNode, addon->RootNode, out var reachedRoot);
-        var scale = GetNodeScale(targetNode);
+        GetNodePositionAndScale(targetNode, addon->RootNode, out var pos, out var scale, out var reachedRoot);
 
         if (!reachedRoot)
         {
@@ -282,9 +296,15 @@ public sealed unsafe class QuickToggleOverlay
         return width > 0f && height > 0f;
     }
 
-    private static Vector2 GetNodePosition(AtkResNode* node, AtkResNode* rootNode, out bool reachedRoot)
+    private static void GetNodePositionAndScale(
+        AtkResNode* node,
+        AtkResNode* rootNode,
+        out Vector2 position,
+        out Vector2 scale,
+        out bool reachedRoot)
     {
-        var pos = new Vector2(node->X, node->Y);
+        position = new Vector2(node->X, node->Y);
+        scale = new Vector2(node->ScaleX, node->ScaleY);
         var cur = node;
         reachedRoot = cur == rootNode;
         var hops = 0;
@@ -292,31 +312,15 @@ public sealed unsafe class QuickToggleOverlay
         while (cur->ParentNode is not null && hops < MaxParentHops)
         {
             var parent = cur->ParentNode;
-            pos *= new Vector2(parent->ScaleX, parent->ScaleY);
-            pos += new Vector2(parent->X, parent->Y);
+            var parentScale = new Vector2(parent->ScaleX, parent->ScaleY);
+            position *= parentScale;
+            position += new Vector2(parent->X, parent->Y);
+            scale *= parentScale;
             cur = parent;
             if (cur == rootNode)
                 reachedRoot = true;
             hops++;
         }
-
-        return pos;
-    }
-
-    private static Vector2 GetNodeScale(AtkResNode* node)
-    {
-        var scale = new Vector2(node->ScaleX, node->ScaleY);
-        var cur = node;
-        var hops = 0;
-
-        while (cur->ParentNode is not null && hops < MaxParentHops)
-        {
-            cur = cur->ParentNode;
-            scale *= new Vector2(cur->ScaleX, cur->ScaleY);
-            hops++;
-        }
-
-        return scale;
     }
 
     private bool AllowJournalDetail(AtkUnitBase* addon, RaptureAtkUnitManager* unitManager)
@@ -386,6 +390,7 @@ public sealed unsafe class QuickToggleOverlay
 
         Array.Clear(_slotUsed);
         Array.Clear(_candidateMatched, 0, visibleCount);
+        _visibleCandidates.Sort(CandidateZOrderDesc);
 
         // Pass 1: keep still-visible addons pinned to their existing pool slot so a 1-frame swap
         // under the cursor cannot click the wrong window.
@@ -453,8 +458,12 @@ public sealed unsafe class QuickToggleOverlay
         var cjkFont = _fontManager.CjkUiHandle;
         var cjkAvailable = cjkFont is { Available: true };
 
-        if (MathF.Abs(_cachedScale - scale) < 0.001f && _cachedCjkFontAvailable == cjkAvailable)
+        if (MathF.Abs(_cachedScale - scale) < 0.001f
+            && _cachedCjkFontAvailable == cjkAvailable
+            && ReferenceEquals(_cachedCjkFontHandle, cjkFont))
+        {
             return _cachedButtonSize;
+        }
 
         var englishSize = ImGui.CalcTextSize("EN");
         Vector2 chineseSize;
@@ -477,6 +486,7 @@ public sealed unsafe class QuickToggleOverlay
 
         _cachedScale = scale;
         _cachedCjkFontAvailable = cjkAvailable;
+        _cachedCjkFontHandle = cjkFont;
         _cachedButtonSize = new Vector2(width, height);
         return _cachedButtonSize;
     }

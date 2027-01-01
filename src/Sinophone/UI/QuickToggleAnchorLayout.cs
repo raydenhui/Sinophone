@@ -171,4 +171,16 @@ public static class QuickToggleAnchorLayout
            && viewportHeight > 0f
            && rect.Width >= viewportWidth * 0.95f
            && rect.Height >= viewportHeight * 0.95f;
+
+    /// <summary>
+    /// Orders candidates from highest window Z-order to lowest so topmost windows win the pool
+    /// slots first when more candidates are visible than slots exist.
+    /// </summary>
+    public static int CompareZOrderDescending(byte depthA, ushort drawOrderA, byte depthB, ushort drawOrderB)
+    {
+        if (depthA != depthB)
+            return depthB.CompareTo(depthA);
+
+        return drawOrderB.CompareTo(drawOrderA);
+    }
 }

@@ -20,7 +20,7 @@ internal static class JapaneseStrings
         NativeRestart = "新しい設定を適用するにはゲームを再起動してください。",
         NativeSummary = "{0} シート、{1} ページ。",
         NativeRawHint =
-            "ixion が公開している簡体字・繁体字クライアントデータを使用し、オーバーレイとネイティブ表示の両方に使います。",
+            "ixion が公開している公式簡体字・繁体字クライアントデータを使用し、オーバーレイ、互換ネイティブテキスト、完全ネイティブページに利用します。",
         NativeRawClear = "生のEXDページを削除",
 
         PageAllSheets = "すべてのシートを置換（中国語クライアントのテスト）",
@@ -139,7 +139,7 @@ internal static class JapaneseStrings
         SetupFontReferenceLabel = "見本（「=」や四角ではなく漢字が表示される必要があります）：",
         SetupFontShowNative = "ゲーム内プレビューを表示",
         SetupFontTestNative = "ゲーム内でフォントをテスト",
-        SetupFontLoginRequired = "ゲーム内のネイティブプレビューを表示するにはキャラクターでログインするか、下の自動判定結果を確認してください。",
+        SetupFontLoginRequired = "ゲーム内のネイティブプレビューを表示するにはキャラクターでログインしてください。現在のゲームフォントの中国語対応状況がわかっている場合は、下の選択肢を直接選べます。",
         SetupFontQuestion = "FFXIV のネイティブウィンドウで中国語がはっきり読めますか？",
         SetupFontYes = "はい — 中国語が正しく表示されている",
         SetupFontYesHint = "中国語対応フォント MOD または Sinophone フォントパックがすでに有効です。",
@@ -149,7 +149,7 @@ internal static class JapaneseStrings
         SetupFontOverlayHint = "ゲームフォントは変更せず、Sinophone のオーバーレイウィンドウのみで表示します。",
         SetupFontInstallTitle = "ゲームフォント置換の導入と有効化",
         SetupFontDownloadButton = "Sinophone CJK フォントをダウンロードして有効化",
-        SetupFontReadyPending = "フォントパック（{0}）の準備が完了しました。ゲーム再起動後に有効になります。",
+        SetupFontReadyPending = "フォントパック（{0}）の準備が完了しました。「フォントを適用して再読込」で今すぐ読み込むか、ゲームを再起動してください。",
         SetupFontPenumbraHint = "Penumbra がフォントを置換しているため、内蔵のフォント置換はオフのままになります。",
         SetupFontNextBlockedHint = "続けるにはフォントパックを導入するか、上の「オーバーレイのみ使う」を選んでください。",
         SetupSourceDataNote = "設定完了後、ixion の公式ゲーム翻訳データがバックグラウンドで自動ダウンロードされます。",
@@ -217,7 +217,6 @@ internal static class JapaneseStrings
         UseDefaultColorsAll = "すべてのコンポーネントに既定の色を使う",
         ResetAll = "すべての設定をリセット",
 
-        SectionQuickToggle = "クイック切替ボタン",
         QuickToggleEnable = "ゲームウィンドウにクイック切替ボタンを表示",
         QuickToggleEnableHint =
             "対応する互換ネイティブウィンドウに小さな切替ボタンを付け、" +
@@ -256,9 +255,9 @@ internal static class JapaneseStrings
             "ゲームのフォントはすべてのネイティブ表示とゲーム全体で共有されます。",
         SectionFontPacks = "追加したフォントパック",
         FontPackHint =
-            "グローバル版向けの .ttmp2 フォントパックを追加するか、上の Sinophone CJK フォントをダウンロードしてください。" +
+            "グローバル版向けの .ttmp2 フォントパックを追加するか、下の Sinophone CJK フォントをダウンロードしてください。" +
             "追加したパックはプラグインフォルダーにコピーされるため、ダウンロードした .ttmp2 は削除できます。" +
-            "ゲームは次回起動時に選択したパックを読み込みます。" +
+            "パックを選んだら、上の「フォントを適用して再読込」を押すか、ゲームを再起動してください。" +
             "プラグインはフォントデータを同梱しません。",
         UseOriginalFont = "ゲーム本来のフォントを使う",
         AddFontPack = ".ttmp2 フォントパックを追加",
@@ -268,7 +267,7 @@ internal static class JapaneseStrings
         DownloadCjkFont = "Sinophone CJK フォントをダウンロード",
         DownloadingCjkFont = "フォントパックをダウンロードしています...",
         CjkFontHint =
-            "Sinophone CJK フォントパックは Source Han Sans を基に SIL Open Font License で提供されます。\n" +
+            "Sinophone CJK フォントパックは Source Han Sans を基に SIL Open Font License で提供されます。" +
             "会話、ウィンドウのタイトル、タブ、名前、ツールチップをカバーします。" +
             "一度ダウンロードすれば、追加したパックと同じように選択できます。",
         CjkFontLicense = "フォントライセンス（SIL OFL）",

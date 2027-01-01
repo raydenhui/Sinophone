@@ -118,7 +118,7 @@ public sealed partial class ConfigWindow
     private void DrawHarnessRunControls()
     {
         var limit = _harness.CaseLimit;
-        ImGui.SetNextItemWidth(120f);
+        ImGui.SetNextItemWidth(120f * ImGuiHelpers.GlobalScale);
         if (ImGui.SliderInt("Cases", ref limit, 1, 200))
             _harness.CaseLimit = limit;
 
@@ -170,17 +170,18 @@ public sealed partial class ConfigWindow
         var bubbleCases = host.BuildCases(HarnessSurface.ChatBubble, _harness.CaseLimit, _harness.UseStoreCases);
 
         // An armed run measures the line on screen, so it really runs one case.
-        var talkToRun = _harness.InjectTalkLines
-            ? talkCases
-            : HarnessCatalog.SingleLine(talkCases);
+        var talkCount = _harness.InjectTalkLines ? talkCases.Count : (talkCases.Count > 0 ? 1 : 0);
 
         ImGui.BeginDisabled(host.IsRunning);
 
         if (ImGui.Button("Run Talk cases"))
+        {
+            var talkToRun = _harness.InjectTalkLines ? talkCases : HarnessCatalog.SingleLine(talkCases);
             StartRun(talkToRun, _ => host.StartTalkRun(talkCases, _harness.InjectTalkLines, _harness.CaptureFrames));
+        }
 
         ImGui.SameLine();
-        ImGui.TextDisabled($"{talkToRun.Count} case(s), Talk {(host.IsTalkOpen ? "open" : "closed")}.");
+        ImGui.TextDisabled($"{talkCount} case(s), Talk {(host.IsTalkOpen ? "open" : "closed")}.");
 
         if (ImGui.Button("Run bubble cases"))
         {
@@ -368,9 +369,10 @@ public sealed partial class ConfigWindow
         if (!ImGui.BeginTable("##harnessResults", 4, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg))
             return;
 
-        ImGui.TableSetupColumn("Case", ImGuiTableColumnFlags.WidthFixed, 160f);
-        ImGui.TableSetupColumn("Surface", ImGuiTableColumnFlags.WidthFixed, 90f);
-        ImGui.TableSetupColumn("Outcome", ImGuiTableColumnFlags.WidthFixed, 70f);
+        var scale = ImGuiHelpers.GlobalScale;
+        ImGui.TableSetupColumn("Case", ImGuiTableColumnFlags.WidthFixed, 160f * scale);
+        ImGui.TableSetupColumn("Surface", ImGuiTableColumnFlags.WidthFixed, 90f * scale);
+        ImGui.TableSetupColumn("Outcome", ImGuiTableColumnFlags.WidthFixed, 70f * scale);
         ImGui.TableSetupColumn("Detail", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableHeadersRow();
 
@@ -480,8 +482,9 @@ public sealed partial class ConfigWindow
             ImGui.EndCombo();
         }
 
+        var scale = ImGuiHelpers.GlobalScale;
         var customAddon = _nativeProbe.AddonName;
-        ImGui.SetNextItemWidth(200f);
+        ImGui.SetNextItemWidth(200f * scale);
         if (ImGui.InputText("Custom addon", ref customAddon, 64, ImGuiInputTextFlags.EnterReturnsTrue))
             _nativeProbe.SetAddon(customAddon.Trim());
 
@@ -497,7 +500,7 @@ public sealed partial class ConfigWindow
         }
 
         var nodeId = (int)_nativeProbe.NodeId;
-        ImGui.SetNextItemWidth(120f);
+        ImGui.SetNextItemWidth(120f * scale);
         if (ImGui.InputInt("Node id", ref nodeId) && nodeId >= 0)
             _nativeProbe.NodeId = (uint)nodeId;
 
@@ -515,7 +518,7 @@ public sealed partial class ConfigWindow
 
         var sample = _nativeProbe.Sample;
         ImGui.SetNextItemWidth(-1f);
-        if (ImGui.InputTextMultiline("##nativeSample", ref sample, 2048, new Vector2(-1f, 70f)))
+        if (ImGui.InputTextMultiline("##nativeSample", ref sample, 2048, new Vector2(-1f, 70f * scale)))
             _nativeProbe.Sample = sample;
 
         ImGui.Spacing();
@@ -696,7 +699,6 @@ public sealed partial class ConfigWindow
                 _configuration.PageAllSheets = value;
                 if (value && !_configuration.NativeUiEnabled)
                     _configuration.NativeUiEnabled = true;
-                _applySettings();
             });
         ImGui.TextDisabled(Text.PageAllSheetsHint);
 
@@ -747,7 +749,7 @@ public sealed partial class ConfigWindow
             "HashTable sheets (Addon, Quest, Action, PlaceName, ENpcResident) require a game restart.");
 
         var probeText = _exdProbeText;
-        ImGui.InputTextMultiline("##exdCacheProbeOutput", ref probeText, 65536, new Vector2(-1f, 220f), ImGuiInputTextFlags.ReadOnly);
+        ImGui.InputTextMultiline("##exdCacheProbeOutput", ref probeText, 65536, new Vector2(-1f, 220f * ImGuiHelpers.GlobalScale), ImGuiInputTextFlags.ReadOnly);
 
         Section("Result");
         ImGui.TextWrapped(_nativePageProbe.LastResult);

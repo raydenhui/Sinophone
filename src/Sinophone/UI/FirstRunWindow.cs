@@ -30,10 +30,11 @@ public sealed class FirstRunWindow : Window, IDisposable
         float contentMaxX,
         float backButtonRightX,
         bool hasBackButton,
-        bool showBlockedHint)
+        bool showBlockedHint,
+        float scale = 1f)
     {
-        var actionX = MathF.Max(contentMinX, contentMaxX - FooterActionButtonWidth);
-        var actionOnSameLine = hasBackButton && actionX > backButtonRightX + FooterButtonGap;
+        var actionX = MathF.Max(contentMinX, contentMaxX - FooterActionButtonWidth * scale);
+        var actionOnSameLine = hasBackButton && actionX > backButtonRightX + FooterButtonGap * scale;
         return new FooterLayout(actionX, actionOnSameLine, showBlockedHint);
     }
 
@@ -81,6 +82,11 @@ public sealed class FirstRunWindow : Window, IDisposable
     private SetupStep _lastRenderedStep = SetupStep.Language;
     private List<FontPackInfo>? _fontPacks;
     private int _fontPacksVersion = -1;
+    private InterfaceStrings? _cachedLabelsSource;
+    private string[] _cachedStepLabels = [];
+    private string _cachedBadgeRecommended = string.Empty;
+    private string _cachedBadgeRestart = string.Empty;
+    private string _cachedBadgeNoRestart = string.Empty;
     private bool _disposed;
 
     public FirstRunWindow(
@@ -156,8 +162,9 @@ public sealed class FirstRunWindow : Window, IDisposable
 
         var activePack = FindActiveFontPack();
 
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4f);
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 5f);
+        var scale = ImGuiHelpers.GlobalScale;
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4f * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 5f * scale);
         try
         {
             DrawSidebar(activePack is not null);
@@ -168,6 +175,25 @@ public sealed class FirstRunWindow : Window, IDisposable
         {
             ImGui.PopStyleVar(2);
         }
+    }
+
+    private void EnsureLabelCache(InterfaceStrings text)
+    {
+        if (ReferenceEquals(text, _cachedLabelsSource))
+            return;
+
+        _cachedLabelsSource = text;
+        _cachedStepLabels =
+        [
+            $"1. {text.SetupStepLanguage}",
+            $"2. {text.SetupStepFont}",
+            $"3. {text.SetupStepSource}",
+            $"4. {text.SetupStepMode}",
+            $"5. {text.SetupStepSummary}",
+        ];
+        _cachedBadgeRecommended = $"[{text.SetupBadgeRecommended}]";
+        _cachedBadgeRestart = $"[{text.SetupBadgeRestartRequired}]";
+        _cachedBadgeNoRestart = $"[{text.SetupBadgeNoRestart}]";
     }
 
     private void SyncStepPreviewState()
@@ -189,7 +215,8 @@ public sealed class FirstRunWindow : Window, IDisposable
     private void DrawSidebar(bool hasActivePack)
     {
         var text = _text.Strings;
-        if (!ImGui.BeginChild("###sinophoneSetupSidebar", new Vector2(UiTheme.SidebarWidth, 0f), true))
+        EnsureLabelCache(text);
+        if (!ImGui.BeginChild("###sinophoneSetupSidebar", new Vector2(UiTheme.ScaledSidebarWidth, 0f), true))
         {
             ImGui.EndChild();
             return;
@@ -201,13 +228,13 @@ public sealed class FirstRunWindow : Window, IDisposable
         ImGui.Separator();
         ImGui.Spacing();
 
-        DrawStepNavItem(SetupStep.Language, FontAwesomeIcon.Globe, text.SetupStepLanguage, hasActivePack);
-        DrawStepNavItem(SetupStep.FontCheck, FontAwesomeIcon.Font, text.SetupStepFont, hasActivePack);
-        DrawStepNavItem(SetupStep.Variant, FontAwesomeIcon.Language, text.SetupStepSource, hasActivePack);
-        DrawStepNavItem(SetupStep.Preset, FontAwesomeIcon.ThLarge, text.SetupStepMode, hasActivePack);
-        DrawStepNavItem(SetupStep.Summary, FontAwesomeIcon.CheckCircle, text.SetupStepSummary, hasActivePack);
+        DrawStepNavItem(SetupStep.Language, FontAwesomeIcon.Globe, hasActivePack);
+        DrawStepNavItem(SetupStep.FontCheck, FontAwesomeIcon.Font, hasActivePack);
+        DrawStepNavItem(SetupStep.Variant, FontAwesomeIcon.Language, hasActivePack);
+        DrawStepNavItem(SetupStep.Preset, FontAwesomeIcon.ThLarge, hasActivePack);
+        DrawStepNavItem(SetupStep.Summary, FontAwesomeIcon.CheckCircle, hasActivePack);
 
-        var footerHeight = ImGui.GetFrameHeightWithSpacing() * 2f + 8f;
+        var footerHeight = ImGui.GetFrameHeightWithSpacing() * 2f + 8f * ImGuiHelpers.GlobalScale;
         var remaining = ImGui.GetContentRegionAvail().Y - footerHeight;
         if (remaining > 0f)
             ImGui.Dummy(new Vector2(0f, remaining));
@@ -215,7 +242,10 @@ public sealed class FirstRunWindow : Window, IDisposable
         ImGui.Separator();
         ImGui.Spacing();
 
-        if (ImGui.Button($"{text.SetupSkip}###setupSkip", new Vector2(-1f, 0f)))
+        ImGui.PushID("setupSkip");
+        var skipClicked = ImGui.Button(text.SetupSkip, new Vector2(-1f, 0f));
+        ImGui.PopID();
+        if (skipClicked)
         {
             _nativeFontPreview.Hide();
             ComponentPresets.Apply(_configuration, ComponentPreset.OverlayOnly);
@@ -228,7 +258,7 @@ public sealed class FirstRunWindow : Window, IDisposable
         ImGui.EndChild();
     }
 
-    private void DrawStepNavItem(SetupStep step, FontAwesomeIcon icon, string label, bool hasActivePack)
+    private void DrawStepNavItem(SetupStep step, FontAwesomeIcon icon, bool hasActivePack)
     {
         var isCurrent = _state.CurrentStep == step;
         var isCompleted = step < _state.CurrentStep;
@@ -236,7 +266,7 @@ public sealed class FirstRunWindow : Window, IDisposable
         var colorOverride = isCompleted ? UiTheme.ActiveGreenColor : (Vector4?)null;
 
         ImGui.BeginDisabled(!canVisit && !isCurrent);
-        if (UiTheme.DrawSidebarNavItem(_fontManager, StepNavIds[(int)step], icon, $"{(int)step + 1}. {label}", isCurrent, colorOverride))
+        if (UiTheme.DrawSidebarNavItem(_fontManager, StepNavIds[(int)step], icon, _cachedStepLabels[(int)step], isCurrent, colorOverride))
             _state.GoTo(step, hasActivePack);
         ImGui.EndDisabled();
     }
@@ -249,13 +279,14 @@ public sealed class FirstRunWindow : Window, IDisposable
             return;
         }
 
+        var scale = ImGuiHelpers.GlobalScale;
         var hasActivePack = activePack is not null;
         var showBlockedHint = _state.CurrentStep == SetupStep.FontCheck && !_state.CanGoNext(hasActivePack);
         var footerHeight = showBlockedHint
-            ? FooterHeight + ImGui.GetTextLineHeightWithSpacing() * 2f
-            : FooterHeight;
+            ? FooterHeight * scale + ImGui.GetTextLineHeightWithSpacing() * 2f
+            : FooterHeight * scale;
 
-        var contentHeight = Math.Max(120f, ImGui.GetContentRegionAvail().Y - footerHeight);
+        var contentHeight = Math.Max(120f * scale, ImGui.GetContentRegionAvail().Y - footerHeight);
         if (ImGui.BeginChild("###sinophoneSetupBody", new Vector2(0f, contentHeight), false))
         {
             switch (_state.CurrentStep)
@@ -290,6 +321,7 @@ public sealed class FirstRunWindow : Window, IDisposable
     private void DrawFooter(bool hasActivePack, bool showBlockedHint)
     {
         var text = _text.Strings;
+        var scale = ImGuiHelpers.GlobalScale;
 
         if (showBlockedHint)
         {
@@ -305,7 +337,10 @@ public sealed class FirstRunWindow : Window, IDisposable
 
         if (_state.CanGoBack)
         {
-            if (ImGui.Button($"{text.SetupBack}###setupBack", new Vector2(FooterBackButtonWidth, 0f)))
+            ImGui.PushID("setupBack");
+            var backClicked = ImGui.Button(text.SetupBack, new Vector2(FooterBackButtonWidth * scale, 0f));
+            ImGui.PopID();
+            if (backClicked)
                 _state.GoBack();
 
             backButtonRightX = ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X;
@@ -316,7 +351,8 @@ public sealed class FirstRunWindow : Window, IDisposable
             contentMaxX,
             backButtonRightX,
             _state.CanGoBack,
-            showBlockedHint);
+            showBlockedHint,
+            scale);
 
         if (layout.ActionOnSameLine)
             ImGui.SameLine(layout.ActionX);
@@ -325,7 +361,10 @@ public sealed class FirstRunWindow : Window, IDisposable
 
         if (_state.CurrentStep == SetupStep.Summary)
         {
-            if (UiTheme.DrawAccentButton($"{text.SetupFinish}###setupFinish", new Vector2(FooterActionButtonWidth, 0f)))
+            ImGui.PushID("setupFinish");
+            var finishClicked = UiTheme.DrawAccentButton(text.SetupFinish, new Vector2(FooterActionButtonWidth * scale, 0f));
+            ImGui.PopID();
+            if (finishClicked)
             {
                 _nativeFontPreview.Hide();
                 _state.ApplyTo(_configuration);
@@ -344,7 +383,10 @@ public sealed class FirstRunWindow : Window, IDisposable
 
         var canAdvance = _state.CanGoNext(hasActivePack);
         ImGui.BeginDisabled(!canAdvance);
-        if (UiTheme.DrawAccentButton($"{text.SetupNext}###setupNext", new Vector2(FooterActionButtonWidth, 0f)))
+        ImGui.PushID("setupNext");
+        var nextClicked = UiTheme.DrawAccentButton(text.SetupNext, new Vector2(FooterActionButtonWidth * scale, 0f));
+        ImGui.PopID();
+        if (nextClicked)
             _state.GoNext(hasActivePack);
         ImGui.EndDisabled();
     }
@@ -380,7 +422,10 @@ public sealed class FirstRunWindow : Window, IDisposable
                     ? cjkFont.Push()
                     : null;
 
-                if (ImGui.RadioButton($"{display}###setupLang_{language}", selected) && !selected)
+                ImGui.PushID((int)language);
+                var clicked = ImGui.RadioButton(display, selected);
+                ImGui.PopID();
+                if (clicked && !selected)
                 {
                     _state.InterfaceLanguage = language;
                     _configuration.InterfaceLanguage = language;
@@ -408,7 +453,8 @@ public sealed class FirstRunWindow : Window, IDisposable
 
             ImGui.TextDisabled(text.SetupFontReferenceLabel);
             var cjkFont = _fontManager.CjkUiHandle;
-            if (ImGui.BeginChild("###fontRefBox", new Vector2(-1f, 68f), true))
+            var refBoxHeight = ImGui.GetTextLineHeightWithSpacing() * 3.5f + ImGui.GetStyle().WindowPadding.Y * 2f;
+            if (ImGui.BeginChild("###fontRefBox", new Vector2(-1f, refBoxHeight), true))
             {
                 using var _ = cjkFont is { Available: true } ? cjkFont.Push() : null;
                 ImGui.TextUnformatted(NativeFontCheckPreview.SampleText);
@@ -418,10 +464,10 @@ public sealed class FirstRunWindow : Window, IDisposable
             ImGui.Spacing();
 
             ImGui.BeginDisabled(!_nativeFontPreview.CanShowNativeWindow);
-            if (ImGui.Button($"{text.SetupFontShowNative}###setupShowNativeHint"))
-            {
+            ImGui.PushID("setupShowNativeHint");
+            if (ImGui.Button(text.SetupFontShowNative))
                 _nativeFontPreview.Show();
-            }
+            ImGui.PopID();
 
             ImGui.EndDisabled();
         }, FontAwesomeIcon.Eye);
@@ -444,7 +490,11 @@ public sealed class FirstRunWindow : Window, IDisposable
 
     private void FontChoiceOption(FontCheckChoice choice, string label, string hint)
     {
-        if (ImGui.RadioButton($"{label}###setupFontChoice_{choice}", _state.FontChoice == choice))
+        var selected = _state.FontChoice == choice;
+        ImGui.PushID((int)choice);
+        var clicked = ImGui.RadioButton(label, selected);
+        ImGui.PopID();
+        if (clicked && !selected)
             _state.SelectFontChoice(choice);
 
         ImGui.Indent();
@@ -467,12 +517,16 @@ public sealed class FirstRunWindow : Window, IDisposable
             }
 
             ImGui.BeginDisabled(_fontPackOps.IsBusy);
-            if (UiTheme.DrawAccentButton($"{text.SetupFontDownloadButton}###setupDownloadCjkFont"))
+            ImGui.PushID("setupDownloadCjkFont");
+            if (UiTheme.DrawAccentButton(text.SetupFontDownloadButton))
                 _fontPackOps.StartDownload(initiatedBySetup: true);
+            ImGui.PopID();
 
             ImGui.SameLine();
-            if (ImGui.Button($"{text.AddFontPack}###setupImportFontPack"))
+            ImGui.PushID("setupImportFontPack");
+            if (ImGui.Button(text.AddFontPack))
                 ChooseFontPack();
+            ImGui.PopID();
             ImGui.EndDisabled();
 
             if (_fontPackOps.IsImporting)
@@ -503,7 +557,11 @@ public sealed class FirstRunWindow : Window, IDisposable
                 var activeId = _fontReplacement.ActivePackId;
                 foreach (var pack in _fontPacks)
                 {
-                    if (ImGui.RadioButton($"{pack.Name}###setupExistingPack_{pack.Id}", activeId == pack.Id))
+                    var selected = activeId == pack.Id;
+                    ImGui.PushID(pack.Id);
+                    var clicked = ImGui.RadioButton(pack.Name, selected);
+                    ImGui.PopID();
+                    if (clicked && !selected)
                     {
                         _configuration.ActiveFontPack = pack.Id;
                         _state.FontInstalledDuringSetup = true;
@@ -524,8 +582,10 @@ public sealed class FirstRunWindow : Window, IDisposable
                             string.Format(text.SetupFontReadyPending, activePack.Name));
                         ImGui.Spacing();
                         ImGui.BeginDisabled(_fontReplacement.IsReloading || _configuration.PenumbraSuppliesFonts);
-                        if (UiTheme.DrawAccentButton($"{text.FontApplyReload}###setupApplyReloadFont"))
+                        ImGui.PushID("setupApplyReloadFont");
+                        if (UiTheme.DrawAccentButton(text.FontApplyReload))
                             _fontReplacement.ApplyAndReload(_configuration.Enabled);
+                        ImGui.PopID();
                         ImGui.EndDisabled();
                     }
                 }
@@ -542,22 +602,24 @@ public sealed class FirstRunWindow : Window, IDisposable
             ImGui.TextWrapped(text.GeneralSourceHelp);
             ImGui.Spacing();
 
-            if (ImGui.RadioButton($"{text.VariantTraditional}###setupVarTc",
-                    _state.Variant == ChineseVariant.Traditional))
-            {
+            var tcSelected = _state.Variant == ChineseVariant.Traditional;
+            ImGui.PushID("setupVarTc");
+            var tcClicked = ImGui.RadioButton(text.VariantTraditional, tcSelected);
+            ImGui.PopID();
+            if (tcClicked && !tcSelected)
                 _state.SelectVariant(ChineseVariant.Traditional);
-            }
 
             ImGui.Indent();
             ImGui.TextDisabled(text.VariantTraditionalHint);
             ImGui.Unindent();
             ImGui.Spacing();
 
-            if (ImGui.RadioButton($"{text.VariantSimplified}###setupVarSc",
-                    _state.Variant == ChineseVariant.Simplified))
-            {
+            var scSelected = _state.Variant == ChineseVariant.Simplified;
+            ImGui.PushID("setupVarSc");
+            var scClicked = ImGui.RadioButton(text.VariantSimplified, scSelected);
+            ImGui.PopID();
+            if (scClicked && !scSelected)
                 _state.SelectVariant(ChineseVariant.Simplified);
-            }
 
             ImGui.Indent();
             ImGui.TextDisabled(text.VariantSimplifiedHint);
@@ -569,7 +631,10 @@ public sealed class FirstRunWindow : Window, IDisposable
         UiTheme.DrawCard(_fontManager, "setupConversion", text.SectionConversion, () =>
         {
             var fallback = _state.UseFallbackVariant;
-            if (ImGui.Checkbox($"{text.GeneralFallback}###setupFallback", ref fallback))
+            ImGui.PushID("setupFallback");
+            var fallbackChanged = ImGui.Checkbox(text.GeneralFallback, ref fallback);
+            ImGui.PopID();
+            if (fallbackChanged)
                 _state.UseFallbackVariant = fallback;
 
             ImGui.Indent();
@@ -578,7 +643,7 @@ public sealed class FirstRunWindow : Window, IDisposable
             ImGui.Spacing();
 
             ImGui.TextWrapped(text.GeneralConversionHelp);
-            ImGui.SetNextItemWidth(260f);
+            ImGui.SetNextItemWidth(260f * ImGuiHelpers.GlobalScale);
             if (ImGui.BeginCombo("##setupConversion", ConversionLabel(_state.Conversion)))
             {
                 foreach (var option in ConversionOptions)
@@ -599,6 +664,7 @@ public sealed class FirstRunWindow : Window, IDisposable
     private void DrawPresetStep()
     {
         var text = _text.Strings;
+        EnsureLabelCache(text);
 
         UiTheme.DrawCard(_fontManager, "setupPresets", text.SectionPresets, () =>
         {
@@ -609,19 +675,22 @@ public sealed class FirstRunWindow : Window, IDisposable
             {
                 var (title, hint, recommended, restartNeeded) = DescribePreset(preset);
                 var selected = _state.SelectedPreset == preset;
-                if (ImGui.RadioButton($"{title}###setupPreset_{preset}", selected))
+                ImGui.PushID((int)preset);
+                var clicked = ImGui.RadioButton(title, selected);
+                ImGui.PopID();
+                if (clicked && !selected)
                     _state.SelectedPreset = preset;
 
                 if (recommended)
                 {
                     ImGui.SameLine();
-                    ImGui.TextColored(UiTheme.ActiveGreenColor, $"[{text.SetupBadgeRecommended}]");
+                    ImGui.TextColored(UiTheme.ActiveGreenColor, _cachedBadgeRecommended);
                 }
 
                 ImGui.SameLine();
                 ImGui.TextColored(
                     restartNeeded ? UiTheme.WarningColor : UiTheme.MutedTextColor,
-                    restartNeeded ? $"[{text.SetupBadgeRestartRequired}]" : $"[{text.SetupBadgeNoRestart}]");
+                    restartNeeded ? _cachedBadgeRestart : _cachedBadgeNoRestart);
 
                 ImGui.Indent();
                 ImGui.TextDisabled(hint);
@@ -632,7 +701,10 @@ public sealed class FirstRunWindow : Window, IDisposable
             ImGui.Separator();
             ImGui.Spacing();
             var showEn = _state.ShowEnglishShortNames;
-            if (ImGui.Checkbox($"{text.SetupShowEnglishShortNames}###setupShowEn", ref showEn))
+            ImGui.PushID("setupShowEn");
+            var showEnChanged = ImGui.Checkbox(text.SetupShowEnglishShortNames, ref showEn);
+            ImGui.PopID();
+            if (showEnChanged)
                 _state.ShowEnglishShortNames = showEn;
 
             ImGui.Indent();
@@ -650,7 +722,7 @@ public sealed class FirstRunWindow : Window, IDisposable
             if (ImGui.BeginTable("###setupSummaryTable", 2,
                     ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp))
             {
-                ImGui.TableSetupColumn("Setting", ImGuiTableColumnFlags.WidthFixed, 170f);
+                ImGui.TableSetupColumn("Setting", ImGuiTableColumnFlags.WidthFixed, 170f * ImGuiHelpers.GlobalScale);
                 ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch);
 
                 SummaryRow(text.SetupSummaryLanguage, LanguageDisplay(_state.InterfaceLanguage));
