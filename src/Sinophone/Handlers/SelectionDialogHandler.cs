@@ -809,6 +809,9 @@ public sealed class SelectionDialogHandler : IDisposable
     private unsafe void CollectTextNodes(AtkResNode* node, int depth)
         => CollectTextNodesCore(node, depth, _nodes, _nodeSet, _visitedResNodes, _nodeRoles);
 
+    private static readonly unsafe ComponentVisitCallback<Dictionary<nint, SelectionNodeRole>>
+        TagSelectionComponentCallback = TagSelectionComponent;
+
     internal static unsafe void CollectTextNodesCore(
         AtkResNode* node,
         int depth,
@@ -817,28 +820,16 @@ public sealed class SelectionDialogHandler : IDisposable
         HashSet<nint> visitedResNodes,
         Dictionary<nint, SelectionNodeRole> nodeRoles)
     {
-        if (node is null || depth > MaxTreeDepth)
-            return;
-
-        // Live FFXIV ULD widgets point Parent->ChildNode to the highest-id child and link
-        // siblings backwards via PrevSiblingNode (while tests often link via NextSiblingNode).
-        VisitSingleResNodeCore(node, depth, nodes, nodeSet, visitedResNodes, nodeRoles);
-
-        var steps = 0;
-        for (var current = node->PrevSiblingNode;
-             current is not null && current != node && steps < 4096;
-             current = current->PrevSiblingNode, steps++)
-        {
-            VisitSingleResNodeCore(current, depth, nodes, nodeSet, visitedResNodes, nodeRoles);
-        }
-
-        steps = 0;
-        for (var current = node->NextSiblingNode;
-             current is not null && current != node && steps < 4096;
-             current = current->NextSiblingNode, steps++)
-        {
-            VisitSingleResNodeCore(current, depth, nodes, nodeSet, visitedResNodes, nodeRoles);
-        }
+        var state = nodeRoles;
+        DrawNodeSwapper.WalkTreeCore(
+            node,
+            depth,
+            MaxTreeDepth,
+            nodes,
+            nodeSet,
+            visitedResNodes,
+            ref state,
+            TagSelectionComponentCallback);
     }
 
     private unsafe void VisitSingleResNode(AtkResNode* current, int depth)
@@ -852,52 +843,43 @@ public sealed class SelectionDialogHandler : IDisposable
         HashSet<nint> visitedResNodes,
         Dictionary<nint, SelectionNodeRole> nodeRoles)
     {
-        if (current is null || depth > MaxTreeDepth || !visitedResNodes.Add((nint)current))
+        var state = nodeRoles;
+        DrawNodeSwapper.VisitNodeAndChildrenCore(
+            current,
+            depth,
+            MaxTreeDepth,
+            nodes,
+            nodeSet,
+            visitedResNodes,
+            ref state,
+            TagSelectionComponentCallback);
+    }
+
+    private static unsafe void TagSelectionComponent(
+        AtkComponentBase* component,
+        int depth,
+        List<nint> nodes,
+        HashSet<nint> nodeSet,
+        HashSet<nint> visitedResNodes,
+        ref Dictionary<nint, SelectionNodeRole> nodeRoles)
+    {
+        // Classify button/checkbox/radio-button/hold-button/list-item components before
+        // walking their child node lists so untyped controls (such as DifficultySelectYesNo
+        // radio buttons) receive Button/ListItem layout bounds rather than Other.
+        if (!DrawNodeSwapper.TryGetComponentType(component, out var componentType))
             return;
 
-        if (current->Type == NodeType.Text)
-            AddNodeCore((AtkTextNode*)current, SelectionNodeRole.Other, nodes, nodeSet, nodeRoles);
-
-        // Some addons, such as the SelectString popup, keep their entries in a
-        // component's own node list or RootNode. Walk both as well as the normal child
-        // tree so those entries are not missed.
-        if ((ushort)current->Type >= 1000)
+        var componentRole = SelectionLayoutPolicy.RoleForComponentType(componentType);
+        if (componentRole == SelectionNodeRole.Button
+            && ((AtkComponentButton*)component)->ButtonTextNode is not null)
         {
-            var componentNode = (AtkComponentNode*)current;
-            var component = componentNode->Component;
-            if (component is not null)
-            {
-                // Classify button/checkbox/radio-button/hold-button/list-item components before
-                // walking their child node lists so untyped controls (such as DifficultySelectYesNo
-                // radio buttons) receive Button/ListItem layout bounds rather than Other.
-                if (DrawNodeSwapper.TryGetComponentType(component, out var componentType))
-                {
-                    var componentRole = SelectionLayoutPolicy.RoleForComponentType(componentType);
-                    if (componentRole == SelectionNodeRole.Button
-                        && ((AtkComponentButton*)component)->ButtonTextNode is not null)
-                    {
-                        AddNodeCore(((AtkComponentButton*)component)->ButtonTextNode, SelectionNodeRole.Button, nodes, nodeSet, nodeRoles);
-                    }
-                    else if (componentRole == SelectionNodeRole.ListItem
-                             && ((AtkComponentListItemRenderer*)component)->ButtonTextNode is not null)
-                    {
-                        AddNodeCore(((AtkComponentListItemRenderer*)component)->ButtonTextNode, SelectionNodeRole.ListItem, nodes, nodeSet, nodeRoles);
-                    }
-                }
-
-                if (component->UldManager.RootNode is not null)
-                    CollectTextNodesCore(component->UldManager.RootNode, depth + 1, nodes, nodeSet, visitedResNodes, nodeRoles);
-
-                if (component->UldManager.NodeList is not null)
-                {
-                    for (var i = 0; i < component->UldManager.NodeListCount; i++)
-                        VisitSingleResNodeCore(component->UldManager.NodeList[i], depth + 1, nodes, nodeSet, visitedResNodes, nodeRoles);
-                }
-            }
+            AddNodeCore(((AtkComponentButton*)component)->ButtonTextNode, SelectionNodeRole.Button, nodes, nodeSet, nodeRoles);
         }
-
-        if (current->ChildNode is not null)
-            CollectTextNodesCore(current->ChildNode, depth + 1, nodes, nodeSet, visitedResNodes, nodeRoles);
+        else if (componentRole == SelectionNodeRole.ListItem
+                 && ((AtkComponentListItemRenderer*)component)->ButtonTextNode is not null)
+        {
+            AddNodeCore(((AtkComponentListItemRenderer*)component)->ButtonTextNode, SelectionNodeRole.ListItem, nodes, nodeSet, nodeRoles);
+        }
     }
 
     internal static bool IsSelectionAddon(string addonName)

@@ -211,31 +211,18 @@ internal static partial class SelectionPromptText
         if (store.TryResolveAddonText(
                 plainText,
                 (addonText, captures, parameterIndices, macroTemplate) =>
-                {
-                    var evaluated = EvaluateAddonTemplate(
-                        evaluator, macroTemplate, captures, parameterIndices, trace, clientLanguage, integerParameters);
-                    if (evaluated is not null)
-                    {
-                        var converted = ChineseConverter.Convert(
-                            MacroNormalizer.CleanForDisplay(evaluated),
-                            conversion);
-                        if (converted.Length > 0)
-                            return converted;
-                    }
-
-                    var resolved = ResolveAddonText(
-                        addonText,
-                        plainText,
-                        captures,
+                    ResolveAddonTemplateCandidate(
                         store,
+                        evaluator,
+                        plainText,
+                        addonText,
+                        captures,
                         parameterIndices,
-                        clientLanguage: clientLanguage,
-                        integerParameters: integerParameters);
-                    if (resolved.Length == 0)
-                        return null;
-
-                    return ChineseConverter.Convert(resolved, conversion);
-                },
+                        macroTemplate,
+                        trace,
+                        conversion,
+                        clientLanguage,
+                        integerParameters),
                 out chinese,
                 trace))
         {
@@ -264,31 +251,18 @@ internal static partial class SelectionPromptText
             if (store.TryResolveAddonText(
                     trimmedPlain,
                     (addonText, captures, parameterIndices, macroTemplate) =>
-                    {
-                        var evaluated = EvaluateAddonTemplate(
-                            evaluator, macroTemplate, captures, parameterIndices, trace, clientLanguage, integerParameters);
-                        if (evaluated is not null)
-                        {
-                            var converted = ChineseConverter.Convert(
-                                MacroNormalizer.CleanForDisplay(evaluated),
-                                conversion);
-                            if (converted.Length > 0)
-                                return converted;
-                        }
-
-                        var resolved = ResolveAddonText(
-                            addonText,
-                            trimmedPlain,
-                            captures,
+                        ResolveAddonTemplateCandidate(
                             store,
+                            evaluator,
+                            trimmedPlain,
+                            addonText,
+                            captures,
                             parameterIndices,
-                            clientLanguage: clientLanguage,
-                            integerParameters: integerParameters);
-                        if (resolved.Length == 0)
-                            return null;
-
-                        return ChineseConverter.Convert(resolved, conversion);
-                    },
+                            macroTemplate,
+                            trace,
+                            conversion,
+                            clientLanguage,
+                            integerParameters),
                     out chinese,
                     trace))
             {
@@ -324,6 +298,44 @@ internal static partial class SelectionPromptText
 
         chinese = string.Empty;
         return false;
+    }
+
+    private static string? ResolveAddonTemplateCandidate(
+        TranslationStore store,
+        ISeStringEvaluator? evaluator,
+        string liveText,
+        string addonText,
+        IReadOnlyList<string>? captures,
+        IReadOnlyList<int>? parameterIndices,
+        string? macroTemplate,
+        FailureTrace? trace,
+        ChineseConversion conversion,
+        ClientLanguage clientLanguage,
+        IReadOnlyList<int>? integerParameters)
+    {
+        var evaluated = EvaluateAddonTemplate(
+            evaluator, macroTemplate, captures, parameterIndices, trace, clientLanguage, integerParameters);
+        if (evaluated is not null)
+        {
+            var converted = ChineseConverter.Convert(
+                MacroNormalizer.CleanForDisplay(evaluated),
+                conversion);
+            if (converted.Length > 0)
+                return converted;
+        }
+
+        var resolved = ResolveAddonText(
+            addonText,
+            liveText,
+            captures,
+            store,
+            parameterIndices,
+            clientLanguage: clientLanguage,
+            integerParameters: integerParameters);
+        if (resolved.Length == 0)
+            return null;
+
+        return ChineseConverter.Convert(resolved, conversion);
     }
 
     /// <summary>
