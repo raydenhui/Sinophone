@@ -37,6 +37,18 @@ public sealed record HarnessMeasurement
     /// <summary>Characters in the drawn text that the game font has no glyph for.</summary>
     public int MissingGlyphs { get; init; }
 
+    /// <summary>
+    /// True when original English text was restored after PostDraw, false when translation
+    /// remained between frames, and null when not measured.
+    /// </summary>
+    public bool? PostDrawRestored { get; init; }
+
+    /// <summary>Visible text nodes containing Han text on a compatible-native addon probe.</summary>
+    public int TranslatedNodes { get; init; }
+
+    /// <summary>Total visible non-empty text nodes seen on a compatible-native addon probe.</summary>
+    public int TotalNodes { get; init; }
+
     /// <summary>Why the case could not run, when it did not.</summary>
     public string? SkipReason { get; init; }
 

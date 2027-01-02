@@ -312,6 +312,7 @@ public sealed class Plugin : IDalamudPlugin
                 _configuration,
                 () => Volatile.Read(ref _store),
                 GameGui,
+                AddonLifecycle,
                 TextureProvider,
                 TextureReadback,
                 chinese => _chatLogRestorer.TryGetEnglish(chinese, out var english) ? english : null,

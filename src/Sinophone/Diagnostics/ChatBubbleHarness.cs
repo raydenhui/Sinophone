@@ -5,7 +5,6 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 
 // Lumina also has a sheet called Character; the harness only wants the game structs.
 using GameCharacter = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
-using GameUtf8String = FFXIVClientStructs.FFXIV.Client.System.String.Utf8String;
 
 namespace Sinophone.Diagnostics;
 
@@ -47,12 +46,11 @@ public static unsafe class ChatBubbleHarness
 
         try
         {
-            // The game copies the text into the balloon, so the UTF-8 buffer only has to live
-            // for the call. Passing a CStringPointer is the shape the other balloon drivers use.
+            // Pass the managed string directly so FFXIVClientStructs manages temporary UTF-8
+            // marshaling without leaking a heap-allocated Utf8String wrapper.
             var character = (GameCharacter*)target.Address;
-            using var utf8Text = *GameUtf8String.FromString(text);
             character->YellBalloon.OpenBalloon(
-                utf8Text,
+                text,
                 duration,
                 softOpen: true,
                 openDelay: 0f,

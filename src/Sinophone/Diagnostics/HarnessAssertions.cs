@@ -132,6 +132,38 @@ public static class HarnessAssertions
                 $"The game replaced the translation {reverts} time(s) after it was written.");
 
     /// <summary>
+    /// Checks that original English text was restored after <c>PostDraw</c> so other plugins
+    /// always read English between frames.
+    /// </summary>
+    public static HarnessFinding PostDrawRestored(bool? restored)
+        => restored switch
+        {
+            null => new HarnessFinding(HarnessCheck.PostDrawRestored, true, "PostDraw restore not measured."),
+            true => new HarnessFinding(HarnessCheck.PostDrawRestored, true, "Original English restored after draw."),
+            false => new HarnessFinding(HarnessCheck.PostDrawRestored, false,
+                "Translated text remained in the addon after PostDraw."),
+        };
+
+    /// <summary>
+    /// Evaluates visible text node coverage for a compatible-native addon probe.
+    /// </summary>
+    public static HarnessFinding CompatibleNativeCoverage(int translatedNodes, int totalNodes)
+    {
+        if (totalNodes <= 0)
+            return new HarnessFinding(HarnessCheck.Translated, false, "No visible text nodes were found.");
+
+        if (translatedNodes <= 0)
+        {
+            return new HarnessFinding(HarnessCheck.Translated, false,
+                $"0/{totalNodes} visible text node(s) translated.");
+        }
+
+        var pct = (double)translatedNodes * 100.0 / totalNodes;
+        return new HarnessFinding(HarnessCheck.Translated, true,
+            $"{translatedNodes}/{totalNodes} ({pct:F0}%) visible text node(s) translated.");
+    }
+
+    /// <summary>
     /// Runs the requested checks from one set of measurements and returns the findings.
     /// Findings are returned in a fixed order, so a report reads the same every run.
     /// </summary>
@@ -139,10 +171,14 @@ public static class HarnessAssertions
         HarnessCheck checks,
         HarnessMeasurement measurement)
     {
-        var findings = new List<HarnessFinding>(6);
+        var findings = new List<HarnessFinding>(7);
 
         if (checks.HasFlag(HarnessCheck.Translated))
-            findings.Add(Translated(measurement.Drawn, measurement.Expected, measurement.English));
+        {
+            findings.Add(measurement.TotalNodes > 0 && string.IsNullOrEmpty(measurement.Expected)
+                ? CompatibleNativeCoverage(measurement.TranslatedNodes, measurement.TotalNodes)
+                : Translated(measurement.Drawn, measurement.Expected, measurement.English));
+        }
 
         if (checks.HasFlag(HarnessCheck.NoMacro))
             findings.Add(NoMacro(measurement.Drawn));
@@ -172,6 +208,9 @@ public static class HarnessAssertions
                 _ => new HarnessFinding(HarnessCheck.Glyphs, true, "Every character has a glyph."),
             });
         }
+
+        if (checks.HasFlag(HarnessCheck.PostDrawRestored))
+            findings.Add(PostDrawRestored(measurement.PostDrawRestored));
 
         return findings;
     }

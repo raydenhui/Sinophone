@@ -304,4 +304,49 @@ public class HarnessRunTests
 
         public void Finish() => inner.Finish();
     }
+
+    [Fact]
+    public void Tick_RunsQueuedBattleTalkSequence()
+    {
+        var queued = HarnessCatalog.QueuedBattleTalk();
+        var driver = new FakeHarnessDriver()
+            .Repeating(new HarnessMeasurement { Drawn = "已翻譯內容", English = "Stand fast" });
+
+        var run = new HarnessRun(queued, driver);
+        Drain(run);
+
+        Assert.Equal(2, run.Report.Results.Count);
+        Assert.All(run.Report.Results, static r => Assert.Equal(HarnessOutcome.Passed, r.Outcome));
+    }
+
+    [Fact]
+    public void Tick_CompatibleNativeProbe_ChecksPostDrawRestored()
+    {
+        var cases = HarnessCatalog.ArmedCompatibleNative("Shop", checkPostDrawRestore: true);
+
+        var passDriver = new FakeHarnessDriver()
+            .Repeating(new HarnessMeasurement
+            {
+                Drawn = "藥水",
+                TranslatedNodes = 2,
+                TotalNodes = 3,
+                PostDrawRestored = true,
+            });
+        var passRun = new HarnessRun(cases, passDriver);
+        Drain(passRun);
+        Assert.Equal(HarnessOutcome.Passed, passRun.Report.Results[0].Outcome);
+
+        var failDriver = new FakeHarnessDriver()
+            .Repeating(new HarnessMeasurement
+            {
+                Drawn = "藥水",
+                TranslatedNodes = 2,
+                TotalNodes = 3,
+                PostDrawRestored = false,
+            });
+        var failRun = new HarnessRun(cases, failDriver);
+        Drain(failRun);
+        Assert.Equal(HarnessOutcome.Failed, failRun.Report.Results[0].Outcome);
+        Assert.Contains("PostDraw", failRun.Report.Results[0].Detail);
+    }
 }

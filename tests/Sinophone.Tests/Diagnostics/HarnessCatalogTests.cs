@@ -231,4 +231,48 @@ public class HarnessCatalogTests
         var one = HarnessCatalog.FromPairs(HarnessSurface.Talk, [("Hello", "你好")]);
         Assert.Same(one, HarnessCatalog.SingleLine(one));
     }
+
+    [Fact]
+    public void BuiltIn_IncludesBattleTalkSelectionAndCompatibleNative()
+    {
+        Assert.Contains(HarnessCatalog.BuiltIn, static harnessCase => harnessCase.Surface == HarnessSurface.BattleTalk);
+        Assert.Contains(HarnessCatalog.BuiltIn, static harnessCase => harnessCase.Surface == HarnessSurface.Selection);
+        Assert.Contains(HarnessCatalog.BuiltIn, static harnessCase => harnessCase.Surface == HarnessSurface.CompatibleNative);
+    }
+
+    [Fact]
+    public void QueuedBattleTalk_ReturnsTwoQueuedCases()
+    {
+        var queued = HarnessCatalog.QueuedBattleTalk();
+
+        Assert.Equal(2, queued.Count);
+        Assert.All(queued, static c =>
+        {
+            Assert.Equal(HarnessSurface.BattleTalk, c.Surface);
+            Assert.True(c.HasTag("queued"));
+        });
+    }
+
+    [Fact]
+    public void ArmedSelection_ChecksPostDrawRestore()
+    {
+        var cases = HarnessCatalog.ArmedSelection();
+
+        var single = Assert.Single(cases);
+        Assert.Equal(HarnessSurface.Selection, single.Surface);
+        Assert.Equal(HarnessCheck.All, single.Checks);
+        Assert.True(single.Checks.HasFlag(HarnessCheck.PostDrawRestored));
+    }
+
+    [Fact]
+    public void ArmedCompatibleNative_TogglesPostDrawRestoreFlagAndSetsAddonName()
+    {
+        var withRestore = Assert.Single(HarnessCatalog.ArmedCompatibleNative("Shop", checkPostDrawRestore: true));
+        Assert.Equal("Shop", withRestore.Name);
+        Assert.True(withRestore.Checks.HasFlag(HarnessCheck.PostDrawRestored));
+
+        var withoutRestore = Assert.Single(HarnessCatalog.ArmedCompatibleNative("Journal", checkPostDrawRestore: false));
+        Assert.Equal("Journal", withoutRestore.Name);
+        Assert.False(withoutRestore.Checks.HasFlag(HarnessCheck.PostDrawRestored));
+    }
 }

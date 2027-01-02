@@ -18,11 +18,29 @@ public sealed class HarnessTabState
         "Runs",
         "Talk",
         "Chat bubbles",
+        "Battle talk",
+        "Selection",
+        "Compatible native",
         "Native text",
         "Talk probe",
         "Identity probe",
         "Native page",
         "Results",
+    ];
+
+    /// <summary>Common compatible-native addons offered in the probe picker.</summary>
+    public static readonly string[] CompatibleNativeAddons =
+    [
+        "Journal",
+        "ContentsFinder",
+        "Shop",
+        "TelepotTown",
+        "Character",
+        "ActionMenu",
+        "ItemDetail",
+        "JournalAccept",
+        "JournalResult",
+        "SelectYesno",
     ];
 
     /// <summary>How many cases a store-backed run builds.</summary>
@@ -36,6 +54,24 @@ public sealed class HarnessTabState
 
     /// <summary>Write the case's English line into Talk instead of waiting for the developer.</summary>
     public bool InjectTalkLines { get; set; } = true;
+
+    /// <summary>Which BattleTalk entry point a run calls.</summary>
+    public HarnessBattleTalkStyle BattleTalkStyle { get; set; } = HarnessBattleTalkStyle.Plain;
+
+    /// <summary>When true, run only the two-line queued BattleTalk sequence.</summary>
+    public bool BattleTalkQueuedOnly { get; set; }
+
+    /// <summary>Selected row in <see cref="CompatibleNativeAddons"/>.</summary>
+    public int CompatibleNativeAddonIndex { get; set; }
+
+    /// <summary>Selected addon name for the compatible-native probe, clamped safely.</summary>
+    public string SelectedCompatibleNativeAddon
+        => CompatibleNativeAddonIndex >= 0 && CompatibleNativeAddonIndex < CompatibleNativeAddons.Length
+            ? CompatibleNativeAddons[CompatibleNativeAddonIndex]
+            : CompatibleNativeAddons[0];
+
+    /// <summary>Verify that original English text returns after PostDraw on the probed addon.</summary>
+    public bool CompatibleNativeCheckPostDrawRestore { get; set; } = true;
 
     /// <summary>Selected row in the bubble target list.</summary>
     public int TargetIndex { get; set; }

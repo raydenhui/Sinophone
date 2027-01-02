@@ -219,6 +219,7 @@ public class HarnessAssertionsTests
                 HarnessCheck.NoLeadingClosingMark,
                 HarnessCheck.NoRevert,
                 HarnessCheck.Glyphs,
+                HarnessCheck.PostDrawRestored,
             },
             findings.Select(static finding => finding.Check).ToArray());
     }
@@ -280,5 +281,44 @@ public class HarnessAssertionsTests
     {
         Assert.Empty(HarnessAssertions.ExplicitLines(null));
         Assert.Empty(HarnessAssertions.ExplicitLines(string.Empty));
+    }
+
+    [Fact]
+    public void PostDrawRestored_HandlesNullTrueAndFalse()
+    {
+        Assert.True(HarnessAssertions.PostDrawRestored(null).Passed);
+        Assert.True(HarnessAssertions.PostDrawRestored(true).Passed);
+        var failed = HarnessAssertions.PostDrawRestored(false);
+        Assert.False(failed.Passed);
+        Assert.Equal(HarnessCheck.PostDrawRestored, failed.Check);
+    }
+
+    [Fact]
+    public void CompatibleNativeCoverage_EvaluatesRatios()
+    {
+        Assert.False(HarnessAssertions.CompatibleNativeCoverage(0, 0).Passed);
+        Assert.False(HarnessAssertions.CompatibleNativeCoverage(0, 5).Passed);
+        var passed = HarnessAssertions.CompatibleNativeCoverage(4, 5);
+        Assert.True(passed.Passed);
+        Assert.Contains("4/5", passed.Detail);
+        Assert.Contains("80%", passed.Detail);
+    }
+
+    [Fact]
+    public void Run_WithAllAndTotalNodes_IncludesAllSevenChecks()
+    {
+        var measurement = new HarnessMeasurement
+        {
+            Drawn = "你好",
+            TranslatedNodes = 3,
+            TotalNodes = 4,
+            PostDrawRestored = true,
+        };
+
+        var findings = HarnessAssertions.Run(HarnessCheck.All, measurement);
+
+        Assert.Equal(7, findings.Count);
+        Assert.Contains(findings, static f => f.Check == HarnessCheck.Translated && f.Passed && f.Detail.Contains("3/4"));
+        Assert.Contains(findings, static f => f.Check == HarnessCheck.PostDrawRestored && f.Passed);
     }
 }

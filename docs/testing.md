@@ -299,6 +299,7 @@ changing, then checks it:
 | No leading closing mark | No rendered line starts with `。` or another closing mark |
 | Glyphs | Every character has a glyph in the surface's own game font; a bubble reads its text node's font type |
 | No revert | The game did not put the English back after the translation appeared |
+| PostDraw restored | Original English text returned between frames after `PostDraw` on armed selection and compatible-native probes |
 
 The section also has a **Game font** check (this is the Testing section's check, not the settings
 **Game font** section). **Check the Chinese font** asks the game's font manager for
@@ -312,7 +313,8 @@ Results sub-tab draws the last run as a table; hover a detail cell to see every 
 **What is compiled where.** The harness core is always compiled, so `Test.ps1` covers it: the
 case model, the settle rule, the checks, the run schedule, the session, the report, the revert
 tracker, and the tab's own state. `GlyphProbe` is also always compiled, but only the tab and the harnesses call it.
-The engine half — the drivers, the bubble and Talk surfaces, and the screenshot capture — is behind
+The engine half — the drivers (`Talk`, `ChatBubble`, `BattleTalk`, `Selection`, `CompatibleNative`),
+the bubble and Talk surfaces, and the screenshot capture — is behind
 `SINOPHONE_TESTING`. A Debug build defines it
 and a release build does not, so a released DLL holds none of that code. A release build can opt
 in with `dotnet build -c Release -p:IncludeTesting=true`. CI runs that build after the tests, so
@@ -326,6 +328,12 @@ paths.
 the types the build should contain, so a change that moves a game type into the core, or drops the
 switch, fails a test instead of shipping developer code in a release.
 
+**Implemented harness surfaces.**
+- **Talk**: injected or armed single-line run against the native Talk node.
+- **Chat bubbles**: yell bubbles above a picked character via the `NpcYellBalloon.OpenBalloon` string overload.
+- **Battle talk**: calls typed `UIModule.ShowBattleTalk`, `ShowBattleTalkImage`, or `ShowBattleTalkSound` and includes a two-line queued sequence for the release checklist.
+- **Selection**: armed run over the six selection dialogs that compares `PreDraw` text against between-frame text to check fit, glyphs, macro leaks, and `PostDraw` English restoration.
+- **Compatible native**: armed probe for any `DrawNodeSwapper`-backed addon that checks visible translated node ratio, macro leaks, glyphs, and optional `PostDraw` restoration.
 
 **What a run cannot do.** An injected line has no live event handler behind it, so the id-first
 lookup is not exercised. Only an armed Talk run, where the harness measures the line on screen,
