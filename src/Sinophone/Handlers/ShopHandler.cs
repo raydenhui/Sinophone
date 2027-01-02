@@ -117,8 +117,11 @@ public sealed unsafe class ShopHandler : IDisposable
         if (_disposed)
             return;
 
-        ResetAllSignatures();
-        _swapper.RestoreAllLive(_gameGui, AddonNames);
+        HookGuard.Run(_log, "Shop native restore", () =>
+        {
+            ResetAllSignatures();
+            _swapper.RestoreAllLive(_gameGui, AddonNames);
+        });
     }
 
     /// <summary>
@@ -724,7 +727,6 @@ public sealed unsafe class ShopHandler : IDisposable
             {
                 hash = AtkHash.MixUInt(hash, (uint)agent->NumItems);
                 hash = AtkHash.MixUInt(hash, (uint)agent->SelectedSlotIndex);
-                hash = AtkHash.MixUInt(hash, agent->HoveredItemId);
             }
 
             return hash;
@@ -788,6 +790,8 @@ public sealed unsafe class ShopHandler : IDisposable
     {
         Array.Clear(_agentSignatures);
         Array.Clear(_signatures);
+        foreach (var name in AddonNames)
+            _swapper.ResetFingerprint(name);
     }
 
     private static void CollectShopHeaderAndTabNodes(

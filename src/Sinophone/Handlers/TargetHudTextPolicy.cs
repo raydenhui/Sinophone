@@ -178,7 +178,9 @@ internal static class TargetHudTextPolicy
             return false;
 
         var (sheet, rowId) = NamePlateNameWriter.IdentifyNameSource(gameObject);
-        var chineseName = NamePlateNameWriter.ResolveName(store, lookup, sheet, rowId, englishName, trace);
+        var isPet = surface == TranslationSurface.MinionsAndPets
+                    && !string.Equals(sheet, "Companion", StringComparison.Ordinal);
+        var chineseName = NamePlateNameWriter.ResolveName(store, lookup, sheet, rowId, englishName, trace, isPet);
         if (string.IsNullOrWhiteSpace(chineseName))
             return false;
 
@@ -206,7 +208,9 @@ internal static class TargetHudTextPolicy
         }
 
         var (sheet, rowId) = IdentifyNameSource(entity);
-        var chineseName = NamePlateNameWriter.ResolveName(store, lookup, sheet, rowId, entity.EnglishName, trace);
+        var isPet = surface == TranslationSurface.MinionsAndPets
+                    && !string.Equals(sheet, "Companion", StringComparison.Ordinal);
+        var chineseName = NamePlateNameWriter.ResolveName(store, lookup, sheet, rowId, entity.EnglishName, trace, isPet);
         if (string.IsNullOrWhiteSpace(chineseName))
             return false;
 
@@ -293,8 +297,8 @@ internal static class TargetHudTextPolicy
     }
 
     /// <summary>
-    /// Fast zero-allocation pre-check + match test used by periodic late-node polling so ticking
-    /// numeric HUD nodes (HP%, cast timers, buff countdowns) never allocate or trigger rescans.
+    /// Fast pre-check + match test used by periodic late-node polling so ticking numeric HUD
+    /// nodes (HP%, cast timers, buff countdowns) never allocate translated SeString byte arrays.
     /// </summary>
     public static bool MatchesAnyCandidate(
         ReadOnlySpan<byte> rawBytes,
@@ -303,7 +307,99 @@ internal static class TargetHudTextPolicy
         if (rawBytes.IsEmpty || candidates.IsEmpty || !HasPotentialNameBytes(rawBytes))
             return false;
 
-        return TryTranslateSeString(rawBytes, candidates, fitHeadWithSuffix: null, out _, out _);
+        if (!SeStringNodeText.HasSeStringMacros(rawBytes))
+        {
+            var plain = Encoding.UTF8.GetString(rawBytes);
+            if (plain.Contains('\u00A0'))
+                plain = plain.Replace('\u00A0', ' ');
+            if (string.IsNullOrWhiteSpace(plain) || plain.IndexOfAny(['\r', '\n']) >= 0)
+                return false;
+
+            return TryMatchBestCandidate(plain, candidates, out _, out _, out _);
+        }
+
+        if (!NativeSeString.TryValidate(rawBytes, out _))
+            return false;
+
+        var seString = new ReadOnlySeStringSpan(rawBytes);
+        var plainBuilder = new StringBuilder(rawBytes.Length);
+        var hasInteriorIcon = false;
+        var seenIconAfterText = false;
+        var firstTextIndex = -1;
+        var payloadCount = 0;
+
+        foreach (var payload in seString)
+        {
+            var currentIndex = payloadCount++;
+            if (payload.Type == ReadOnlySePayloadType.Macro)
+            {
+                switch (payload.MacroCode)
+                {
+                    case MacroCode.NewLine:
+                        return false;
+                    case MacroCode.Hyphen:
+                        plainBuilder.Append('-');
+                        break;
+                    case MacroCode.NonBreakingSpace:
+                        plainBuilder.Append(' ');
+                        break;
+                    case MacroCode.SoftHyphen:
+                        break;
+                    case MacroCode.Icon:
+                    case MacroCode.Icon2:
+                        if (firstTextIndex >= 0)
+                            seenIconAfterText = true;
+                        break;
+                }
+
+                continue;
+            }
+
+            if (payload.Type == ReadOnlySePayloadType.Text && !payload.Body.IsEmpty)
+            {
+                var segment = Encoding.UTF8.GetString(payload.Body);
+                if (segment.IndexOfAny(['\r', '\n']) >= 0)
+                    return false;
+
+                if (segment.Contains('\u00A0'))
+                    segment = segment.Replace('\u00A0', ' ');
+
+                if (seenIconAfterText && string.IsNullOrWhiteSpace(segment))
+                    continue;
+
+                if (firstTextIndex < 0)
+                    firstTextIndex = currentIndex;
+                else if (seenIconAfterText)
+                    hasInteriorIcon = true;
+
+                plainBuilder.Append(segment);
+            }
+        }
+
+        if (firstTextIndex < 0)
+            return false;
+
+        var plainText = plainBuilder.ToString();
+        if (string.IsNullOrWhiteSpace(plainText))
+            return false;
+
+        if (!hasInteriorIcon)
+            return TryMatchBestCandidate(plainText, candidates, out _, out _, out _);
+
+        foreach (var payload in seString)
+        {
+            if (payload.Type != ReadOnlySePayloadType.Text || payload.Body.IsEmpty)
+                continue;
+
+            var segment = Encoding.UTF8.GetString(payload.Body);
+            if (segment.Contains('\u00A0'))
+                segment = segment.Replace('\u00A0', ' ');
+
+            if (TryMatchBestCandidate(segment, candidates, out _, out _, out _))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool HasPotentialNameBytes(ReadOnlySpan<byte> rawBytes)

@@ -103,12 +103,15 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         if (_disposed)
             return;
 
-        _areaHeaderSignature = 0;
-        _telepotTownAgentSignature = 0;
-        _teleportSignature = 0;
-        _telepotTownSignature = 0;
-        _tooltipWeatherOnly = false;
-        _swapper.RestoreAllLive(_gameGui, AddonNames);
+        HookGuard.Run(_log, "PlaceName native restore", () =>
+        {
+            _areaHeaderSignature = 0;
+            _telepotTownAgentSignature = 0;
+            _teleportSignature = 0;
+            _telepotTownSignature = 0;
+            _tooltipWeatherOnly = false;
+            _swapper.RestoreAllLive(_gameGui, AddonNames);
+        });
     }
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
@@ -388,6 +391,8 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         nint currentPosNode = 0;
         nint cursorPosNode = 0;
 
+        Span<nint> mapRootsBuffer = stackalloc nint[16];
+        var mapRootCount = 0;
         if (isAreaMap)
         {
             var areaMap = (AddonAreaMap*)addon;
@@ -407,6 +412,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             // Discover TreeList and List item renderers via UldManager.NodeList + ComponentType
             // instead of casting (AddonTeleportTown*) so shifted addon fields never crash.
             swapper.CollectComponentListRendererNodes(addon, nodes, telepotTownListNodesScratch);
+            mapRootCount = CollectTelepotTownMapCanvasRoots(addon, mapRootsBuffer);
         }
         else if (isTeleport)
         {
@@ -477,7 +483,7 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             {
                 var isListRow = telepotTownListNodesScratch is not null
                                 && telepotTownListNodesScratch.Contains(address)
-                                && !IsTelepotTownMapCanvasNode(node, addon);
+                                && !IsDescendantOfAny((AtkResNode*)node, mapRootsBuffer[..mapRootCount]);
                 singleLineFitMode = isListRow
                     ? NodeFitMode.FitColumnEllipsis
                     : NodeFitMode.PreserveLayout;
@@ -487,23 +493,9 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 singleLineFitMode = NodeFitMode.FitColumnEllipsis;
             }
 
-            Func<string, bool, string>? fitPlainText = null;
-            if (singleLineFitMode == NodeFitMode.FitColumnEllipsis || usePreserveLayoutFitter)
-            {
-                var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
-                var minWidth = usePreserveLayoutFitter ? 80 : 1;
-                if (maxWidth >= minWidth)
-                {
-                    fitPlainText = (text, hasDecorIcon) =>
-                    {
-                        var budget = hasDecorIcon ? Math.Max(32, maxWidth - 22) : maxWidth;
-                        return TextFitter.TruncateToFit(
-                            text,
-                            budget,
-                            candidate => swapper.MeasureText(node, candidate).Width);
-                    };
-                }
-            }
+            var fitPlainText = singleLineFitMode == NodeFitMode.FitColumnEllipsis || usePreserveLayoutFitter
+                ? swapper.BindSingleLineDecorFitter(addonName, node, minWidth: usePreserveLayoutFitter ? 80 : 1)
+                : null;
 
             var translated = isTooltip && weatherOnlyTooltip
                 ? MapTextPolicy.TryTranslateWeatherTooltipSeString(
@@ -684,13 +676,13 @@ public sealed unsafe class PlaceNameHandler : IDisposable
         return false;
     }
 
-    private static bool IsTelepotTownMapCanvasNode(AtkTextNode* node, AtkUnitBase* addon)
+    private static int CollectTelepotTownMapCanvasRoots(AtkUnitBase* addon, Span<nint> destination)
     {
-        if (node is null || addon is null || addon->UldManager.NodeList is null)
-            return false;
+        if (addon is null || addon->UldManager.NodeList is null || destination.IsEmpty)
+            return 0;
 
-        var resNode = (AtkResNode*)node;
-        for (var i = 0; i < addon->UldManager.NodeListCount; i++)
+        var count = 0;
+        for (var i = 0; i < addon->UldManager.NodeListCount && count < destination.Length; i++)
         {
             var entry = addon->UldManager.NodeList[i];
             if (entry is null || (ushort)entry->Type < 1000)
@@ -704,12 +696,22 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             }
 
             // Internal component nodes parent-link to Component->UldManager.RootNode (whose own
-            // ParentNode is null on live FFXIV), not to OwnerNode; check both roots.
-            if (IsDescendantOf(resNode, (AtkResNode*)component->OwnerNode)
-                || IsDescendantOf(resNode, component->UldManager.RootNode))
-            {
+            // ParentNode is null on live FFXIV), not to OwnerNode; record both roots once.
+            if (component->OwnerNode is not null && count < destination.Length)
+                destination[count++] = (nint)component->OwnerNode;
+            if (component->UldManager.RootNode is not null && count < destination.Length)
+                destination[count++] = (nint)component->UldManager.RootNode;
+        }
+
+        return count;
+    }
+
+    private static bool IsDescendantOfAny(AtkResNode* node, ReadOnlySpan<nint> roots)
+    {
+        for (var i = 0; i < roots.Length; i++)
+        {
+            if (IsDescendantOf(node, (AtkResNode*)roots[i]))
                 return true;
-            }
         }
 
         return false;
@@ -830,11 +832,11 @@ public sealed unsafe class PlaceNameHandler : IDisposable
                 {
                     var treeList = (AtkComponentTreeList*)component;
                     hash = AtkHash.MixUInt(hash, treeList->ItemCount);
-                    hash = AtkHash.MixComponentList(hash, &treeList->AtkComponentList, maxRows: 16);
+                    hash = AtkHash.MixComponentList(hash, &treeList->AtkComponentList, maxRows: 32);
                 }
                 else if (componentType == ComponentType.List)
                 {
-                    hash = AtkHash.MixComponentList(hash, (AtkComponentList*)component, maxRows: 16);
+                    hash = AtkHash.MixComponentList(hash, (AtkComponentList*)component, maxRows: 32);
                 }
                 else if (componentType == ComponentType.Map)
                 {
@@ -904,11 +906,11 @@ public sealed unsafe class PlaceNameHandler : IDisposable
             {
                 var treeList = (AtkComponentTreeList*)component;
                 hash = AtkHash.MixUInt(hash, treeList->ItemCount);
-                hash = AtkHash.MixComponentList(hash, &treeList->AtkComponentList, maxRows: 16);
+                hash = AtkHash.MixComponentList(hash, &treeList->AtkComponentList, maxRows: 32);
             }
             else if (componentType == ComponentType.List)
             {
-                hash = AtkHash.MixComponentList(hash, (AtkComponentList*)component, maxRows: 16);
+                hash = AtkHash.MixComponentList(hash, (AtkComponentList*)component, maxRows: 32);
             }
         }
 

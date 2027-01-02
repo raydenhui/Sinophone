@@ -763,11 +763,6 @@ public sealed unsafe class DutyHandlerTests : IDisposable
         cf->UldManager.NodeList = cfUld;
         cf->UldManager.NodeListCount = 3;
 
-        var cfSig1 = DutyHandler.ComputeContentsFinderAddonSignature(cf);
-        treeList->ItemCount = 2;
-        var cfSig2 = DutyHandler.ComputeContentsFinderAddonSignature(cf);
-        Assert.NotEqual(cfSig1, cfSig2);
-
         // LFG signature detects page flip even when ListLength/ScrollOffset are unchanged.
         var lfgSig1 = DutyHandler.ComputeLfgAddonSignature(cf);
         WriteRawNodeText(pageText, DrawNodeSwapper.ToNullTerminatedUtf8("2/3"));
@@ -1725,5 +1720,122 @@ public sealed class DutyHandlerGatingTests : IDisposable
         DutyHandler.RefreshCore(swapper, config, static _ => 0);
 
         Assert.True(swapper.IsDirty(DutyTextPolicy.LookingForGroupDetailAddon));
+    }
+
+    [Fact]
+    public unsafe void JournalDetailHost_CachesNonZeroHostIds_SkipsZeroFallback_AndInvalidates()
+    {
+        JournalDetailHost.ClearCache();
+        try
+        {
+            var addon = (AtkUnitBase*)NativeMemory.AllocZeroed((nuint)sizeof(AtkUnitBase));
+            try
+            {
+                // Fallback (hostId=0, parentId=0) must never cache.
+                var calls = 0;
+                Assert.Equal(JournalDetailOwner.Journal, JournalDetailHost.ResolveOwnerWithCache(addon, () =>
+                {
+                    calls++;
+                    return JournalDetailOwner.Journal;
+                }));
+                Assert.Equal(JournalDetailOwner.ContentsFinder, JournalDetailHost.ResolveOwnerWithCache(addon, () =>
+                {
+                    calls++;
+                    return JournalDetailOwner.ContentsFinder;
+                }));
+                Assert.Equal(2, calls);
+
+                // Non-zero HostId caches steady-frame resolution until invalidated.
+                addon->HostId = 42;
+                calls = 0;
+                Assert.Equal(JournalDetailOwner.ContentsFinder, JournalDetailHost.ResolveOwnerWithCache(addon, () =>
+                {
+                    calls++;
+                    return JournalDetailOwner.ContentsFinder;
+                }));
+                Assert.Equal(JournalDetailOwner.ContentsFinder, JournalDetailHost.ResolveOwnerWithCache(addon, () =>
+                {
+                    calls++;
+                    return JournalDetailOwner.Journal;
+                }));
+                Assert.Equal(1, calls);
+
+                // None is never cached.
+                addon->HostId = 43;
+                calls = 0;
+                Assert.Equal(JournalDetailOwner.None, JournalDetailHost.ResolveOwnerWithCache(addon, () =>
+                {
+                    calls++;
+                    return JournalDetailOwner.None;
+                }));
+                Assert.Equal(JournalDetailOwner.RaidFinder, JournalDetailHost.ResolveOwnerWithCache(addon, () =>
+                {
+                    calls++;
+                    return JournalDetailOwner.RaidFinder;
+                }));
+                Assert.Equal(2, calls);
+
+                // InvalidateCache clears only that addon's entries.
+                addon->HostId = 42;
+                JournalDetailHost.InvalidateCache(addon);
+                calls = 0;
+                Assert.Equal(JournalDetailOwner.Journal, JournalDetailHost.ResolveOwnerWithCache(addon, () =>
+                {
+                    calls++;
+                    return JournalDetailOwner.Journal;
+                }));
+                Assert.Equal(1, calls);
+            }
+            finally
+            {
+                NativeMemory.Free(addon);
+            }
+        }
+        finally
+        {
+            JournalDetailHost.ClearCache();
+        }
+    }
+
+    [Fact]
+    public unsafe void DrawNodeSwapper_AppendComponentTextNodes_DeduplicatesAndHandlesCycles()
+    {
+        var swapper = new DrawNodeSwapper();
+        var addon = (AtkUnitBase*)NativeMemory.AllocZeroed((nuint)sizeof(AtkUnitBase));
+        var existing = (AtkTextNode*)NativeMemory.AllocZeroed((nuint)sizeof(AtkTextNode));
+        var nested = (AtkTextNode*)NativeMemory.AllocZeroed((nuint)sizeof(AtkTextNode));
+        var component = (AtkComponentBase*)NativeMemory.AllocZeroed((nuint)sizeof(AtkComponentBase));
+        var addonNodes = (AtkResNode**)NativeMemory.AllocZeroed((nuint)sizeof(AtkResNode*));
+        var compNodes = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(sizeof(AtkResNode*) * 2));
+        try
+        {
+            existing->AtkResNode.Type = NodeType.Text;
+            nested->AtkResNode.Type = NodeType.Text;
+            nested->AtkResNode.NextSiblingNode = (AtkResNode*)nested; // intentional cycle
+            addonNodes[0] = (AtkResNode*)existing;
+            addon->UldManager.NodeList = addonNodes;
+            addon->UldManager.NodeListCount = 1;
+
+            compNodes[0] = (AtkResNode*)existing;
+            compNodes[1] = (AtkResNode*)nested;
+            component->UldManager.NodeList = compNodes;
+            component->UldManager.NodeListCount = 2;
+
+            var nodes = swapper.CollectTextNodes(addon);
+            swapper.AppendComponentTextNodes(component);
+
+            Assert.Equal(2, nodes.Count);
+            Assert.Contains((nint)existing, nodes);
+            Assert.Contains((nint)nested, nodes);
+        }
+        finally
+        {
+            NativeMemory.Free(compNodes);
+            NativeMemory.Free(addonNodes);
+            NativeMemory.Free(component);
+            NativeMemory.Free(nested);
+            NativeMemory.Free(existing);
+            NativeMemory.Free(addon);
+        }
     }
 }

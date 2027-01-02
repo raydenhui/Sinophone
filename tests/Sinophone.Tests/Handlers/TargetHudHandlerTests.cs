@@ -1040,4 +1040,59 @@ public sealed class TargetHudGatingTests : IDisposable
         byte[] withLink = [.. "Spri"u8, .. link, .. "ggan"u8];
         Assert.False(TargetHudTextPolicy.TryTranslateSeString(withLink, candidates, null, out _, out _));
     }
+
+    [Fact]
+    public void MatchesAnyCandidate_MatchesPlainMacroAndIconSplitPayloads_WithoutFalsePositives()
+    {
+        ReadOnlySpan<ResolvedHudCandidate> candidates =
+        [
+            new("Spriggan", "魔石精", ShowEnglish: false),
+            new("Old Guard", "老衛兵", ShowEnglish: false),
+        ];
+
+        Assert.True(TargetHudTextPolicy.MatchesAnyCandidate("Spriggan"u8, candidates));
+        Assert.True(TargetHudTextPolicy.MatchesAnyCandidate("Lv. 90 Spriggan B"u8, candidates));
+        Assert.False(TargetHudTextPolicy.MatchesAnyCandidate("99%"u8, candidates));
+        Assert.False(TargetHudTextPolicy.MatchesAnyCandidate("魔石精"u8, candidates));
+        Assert.False(TargetHudTextPolicy.MatchesAnyCandidate("Line1\nSpriggan"u8, candidates));
+
+        byte[] nbspMacro = [0x02, (byte)MacroCode.NonBreakingSpace, 0x01, 0x03];
+        byte[] withNbsp = [.. "Old"u8, .. nbspMacro, .. "Guard"u8];
+        Assert.True(TargetHudTextPolicy.MatchesAnyCandidate(withNbsp, candidates));
+
+        byte[] iconMacro = [0x02, (byte)MacroCode.Icon, 0x02, 0x01, 0x03];
+        byte[] iconSplit = [.. "Lv. 90 "u8, .. iconMacro, .. "Spriggan"u8];
+        Assert.True(TargetHudTextPolicy.MatchesAnyCandidate(iconSplit, candidates));
+    }
+
+    [Fact]
+    public void TryResolveEntity_PetUsesCollectibleLookupFallback()
+    {
+        var rawPet = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Pet"] = new()
+            {
+                [1u] = [Encoding.UTF8.GetBytes("黃寶石獸")],
+            },
+        };
+        var collectibles = CollectibleLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            rawPet,
+            englishPets: [(1u, "Topaz Carbuncle")]);
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(CollectibleLookup: collectibles));
+
+        var config = new Configuration { Enabled = true, NativeUiEnabled = true };
+        config.MinionAndPetSettings.Mode = DisplayMode.InGameText;
+        NativeUiRuntime.Serving = false;
+        NativeUiRuntime.SetServed(null);
+
+        var entity = new TargetHudEntity(ObjectKind.BattleNpc, BaseId: 0, NameId: 9999, "Topaz Carbuncle", BattleNpcSubKind.Pet);
+        Assert.True(TargetHudTextPolicy.TryResolveEntity(entity, config, store: null, out var candidate, lookup: lookup));
+        Assert.Equal("黃寶石獸", candidate.ChineseName);
+    }
 }

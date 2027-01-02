@@ -39,7 +39,7 @@ public sealed class NamePlateNameWriter : IDisposable
     private readonly PluginLog _log;
     private readonly FailureRecorder? _failures;
     private readonly INamePlateGui.OnPlateUpdateDelegate _onPlateUpdate;
-    private readonly Dictionary<(string Text, bool ShowEnglish), SeString> _seStringCache = new();
+    private readonly Dictionary<string, SeString> _seStringCache = new(StringComparer.Ordinal);
 
     private bool _enabled;
 
@@ -187,11 +187,13 @@ public sealed class NamePlateNameWriter : IDisposable
             if (englishName.Length > 0)
             {
                 var (sheet, rowId) = IdentifyNameSource(handler.GameObject);
-                var chineseName = Translate(store, lookup, sheet, rowId, englishName);
+                var isPet = surface == TranslationSurface.MinionsAndPets
+                            && !string.Equals(sheet, "Companion", StringComparison.Ordinal);
+                var chineseName = Translate(store, lookup, sheet, rowId, englishName, isPet);
                 if (chineseName is not null)
                 {
                     var text = FormatNamePlateText(chineseName, englishName, showEnglish);
-                    handler.NameParts.Text = GetOrBuildSeString(text, showEnglish);
+                    handler.NameParts.Text = GetOrBuildSeString(text);
                     _log.Debug("Native name: {English} -> {Chinese}.", englishName, text);
                 }
             }
@@ -206,22 +208,21 @@ public sealed class NamePlateNameWriter : IDisposable
                 if (chineseTitle is not null)
                 {
                     var titleText = FormatNamePlateText(chineseTitle, englishTitle, showEnglish);
-                    handler.TitleParts.Text = GetOrBuildSeString(titleText, showEnglish);
+                    handler.TitleParts.Text = GetOrBuildSeString(titleText);
                     _log.Debug("Native nameplate title: {English} -> {Chinese}.", englishTitle, titleText);
                 }
             }
         }
     }
 
-    private SeString GetOrBuildSeString(string text, bool showEnglish)
+    private SeString GetOrBuildSeString(string text)
     {
-        var key = (text, showEnglish);
-        if (_seStringCache.TryGetValue(key, out var cached))
+        if (_seStringCache.TryGetValue(text, out var cached))
             return cached;
 
         var built = new SeStringBuilder().AddText(text).Build();
         if (_seStringCache.Count < MaxSeStringCacheSize)
-            _seStringCache[key] = built;
+            _seStringCache[text] = built;
         return built;
     }
 
@@ -323,7 +324,8 @@ public sealed class NamePlateNameWriter : IDisposable
         string? sheet,
         uint rowId,
         string englishName,
-        FailureTrace? trace = null)
+        FailureTrace? trace = null,
+        bool isPet = false)
     {
         if (string.Equals(sheet, "Companion", StringComparison.Ordinal))
         {
@@ -351,24 +353,33 @@ public sealed class NamePlateNameWriter : IDisposable
                 : null;
         }
 
-        if (store is null)
-            return null;
-
-        if (string.Equals(sheet, "Treasure", StringComparison.Ordinal))
+        if (store is not null)
         {
-            if (rowId != 0 && store.TryGetNameById("Treasure", rowId, out var treasureCn, trace))
-                return treasureCn;
+            if (string.Equals(sheet, "Treasure", StringComparison.Ordinal))
+            {
+                if (rowId != 0 && store.TryGetNameById("Treasure", rowId, out var treasureCn, trace))
+                    return treasureCn;
 
-            if (rowId != 0 && store.TryGetNameById("EObjName", rowId, out var eobjFallbackCn, trace))
-                return eobjFallbackCn;
+                if (rowId != 0 && store.TryGetNameById("EObjName", rowId, out var eobjFallbackCn, trace))
+                    return eobjFallbackCn;
 
-            return store.TryGetName(englishName, out var treasureTextCn, trace) ? treasureTextCn : null;
+                if (store.TryGetName(englishName, out var treasureTextCn, trace))
+                    return treasureTextCn;
+            }
+            else
+            {
+                if (sheet is not null && rowId != 0 && store.TryGetNameById(sheet, rowId, out var idName, trace))
+                    return idName;
+
+                if (store.TryGetName(englishName, out var textName, trace))
+                    return textName;
+            }
         }
 
-        if (sheet is not null && rowId != 0 && store.TryGetNameById(sheet, rowId, out var idName, trace))
-            return idName;
+        if (isPet && lookup is not null && lookup.Collectibles.TryResolveMinionTextByEnglish(englishName, out var petCn))
+            return petCn;
 
-        return store.TryGetName(englishName, out var textName, trace) ? textName : null;
+        return null;
     }
 
     private string? Translate(
@@ -376,7 +387,8 @@ public sealed class NamePlateNameWriter : IDisposable
         NativeSurfaceLookup? lookup,
         string? sheet,
         uint rowId,
-        string englishName)
+        string englishName,
+        bool isPet)
     {
         var trace = _failures?.Begin("nameplate", nameof(NamePlateNameWriter), englishName);
         if (sheet is not null && rowId != 0)
@@ -385,7 +397,7 @@ public sealed class NamePlateNameWriter : IDisposable
             trace?.Input("row", rowId.ToString());
         }
 
-        var chineseName = ResolveName(store, lookup, sheet, rowId, englishName, trace);
+        var chineseName = ResolveName(store, lookup, sheet, rowId, englishName, trace, isPet);
         if (chineseName is null)
         {
             trace?.Finish(FailureOutcome.Miss, "no-translation");
