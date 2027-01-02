@@ -32,9 +32,8 @@ jobs:
         env:
           DALAMUD_HOME: ${{ runner.temp }}/dalamud-lib
         run: |
-          # The plugin embeds translation artifacts at build time. CI does not
-          # generate them: a plugin built without them still compiles, and the
-          # tests use the checked-in fixture instead.
+          # Sinophone downloads translation data at runtime from ixion. CI builds
+          # without live game data, and tests use the checked-in fixture instead.
           dotnet build Sinophone.sln -c Release
 
       - name: Test
@@ -52,7 +51,7 @@ jobs:
         # counts the results and fails when fewer tests ran than the floor, so a pull
         # request that deletes or silently skips tests cannot pass on a smaller suite.
         env:
-          MINIMUM_VALIDATION_TESTS: 1340
+          MINIMUM_VALIDATION_TESTS: 3150
         run: |
           $results = Get-ChildItem TestResults -Recurse -Filter *.trx
           if (-not $results) {
@@ -71,6 +70,37 @@ jobs:
             throw "Only $total tests ran, below the floor of $env:MINIMUM_VALIDATION_TESTS. " +
               "A test was deleted or skipped. Raise the floor when tests are added."
           }
+
+      - name: Static coverage audit
+        shell: pwsh
+        env:
+          DALAMUD_HOME: ${{ runner.temp }}/dalamud-lib
+        run: ./scripts/Test-Coverage.ps1 -AuditStatic -NoBuild
+
+      - name: Check manifest parity
+        shell: pwsh
+        run: |
+          $source = Get-Content -LiteralPath src/Sinophone/Sinophone.json -Raw | ConvertFrom-Json
+          $repo = Get-Content -LiteralPath pluginmaster.json -Raw | ConvertFrom-Json -NoEnumerate
+          if ($repo -isnot [System.Array] -or $repo.Count -lt 1) {
+            throw "pluginmaster.json must be a non-empty JSON array."
+          }
+          $entry = $repo[0]
+          $fields = @(
+            'Name', 'Author', 'InternalName', 'ApplicableVersion', 'Description',
+            'Punchline', 'RepoUrl', 'IconUrl', 'LoadRequiredState', 'LoadSync', 'LoadPriority'
+          )
+          foreach ($field in $fields) {
+            if ("$($source.$field)" -ne "$($entry.$field)") {
+              throw "Manifest mismatch on '$field': Sinophone.json='$($source.$field)' vs pluginmaster.json='$($entry.$field)'."
+            }
+          }
+          $srcTags = @($source.Tags) -join ','
+          $repoTags = @($entry.Tags) -join ','
+          if ($srcTags -ne $repoTags) {
+            throw "Manifest mismatch on 'Tags': Sinophone.json='$srcTags' vs pluginmaster.json='$repoTags'."
+          }
+          Write-Host "Manifest parity verified across $($fields.Count + 1) shared fields."
 
       - name: Build with the testing code
         shell: pwsh

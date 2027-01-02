@@ -246,6 +246,27 @@ public class ComponentCoverageContractTests
     }
 
     [Fact]
+    public void StaticAuditor_MatchesCoverageBaselineStaticAuditCounts()
+    {
+        var baselinePath = Path.Combine(
+            RepoPaths.FindRepoRoot(),
+            "tools",
+            "Sinophone.Coverage",
+            "coverage-baseline.json");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(baselinePath));
+        var audit = doc.RootElement.GetProperty("StaticAudit");
+
+        var report = StaticAuditor.Run();
+        Assert.Equal(audit.GetProperty("TotalSurfaces").GetInt32(), report.Surfaces.Count);
+        Assert.Equal(audit.GetProperty("TotalPageComponents").GetInt32(), report.TotalPageComponents);
+        Assert.Equal(audit.GetProperty("TotalInGameTextSurfaces").GetInt32(), report.TotalInGameTextSurfaces);
+        Assert.Equal(audit.GetProperty("TotalOverlaySurfaces").GetInt32(), report.TotalOverlaySurfaces);
+        Assert.Equal(audit.GetProperty("TotalSupersededSurfaces").GetInt32(), report.TotalSupersededSurfaces);
+        Assert.Equal(audit.GetProperty("TotalStaticSheetRules").GetInt32(), report.TotalStaticSheetRules);
+        Assert.Equal(audit.GetProperty("ErrorCount").GetInt32(), report.Errors.Count);
+    }
+
+    [Fact]
     public void Plugin_NeedsSurfaceLookup_MatchesEverySurfaceLookupBackedInGameTextSurface()
     {
         HashSet<TranslationSurface> storeOnlyInGameSurfaces =
