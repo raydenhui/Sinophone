@@ -60,6 +60,7 @@ src/Sinophone/
     AtkNodeHelpers.cs     Shared ATK visibility, player-parameter, button-subtree, and NativeCStringRing helpers.
     SeStringNodeText.cs   Shared SeString byte encoding, newline conversion, and clean plain-text decoding.
     TalkHandler.cs        Watches the Talk and TalkSubtitle addons. Reads text. Feeds the overlay.
+    TalkTextPolicy.cs     Pure lookup, gating, speaker-name, scene-memory, and layout policy helpers for TalkHandler.
     TalkEventReader.cs    Reads the active event row and Lua text keys for Talk.
     EventYieldReader.cs   Hooks HandleEventYieldPacket to prioritize LuaTexts[yieldId] for Talk.
     InstanceContentTextClipTracker.cs Hooks InstanceContentTextClip.Publish to expose InstanceContentTextData and BNpcName row ids for battle talk and instanced subtitles.
@@ -95,7 +96,7 @@ src/Sinophone/
     ChatLogTextPolicy.cs  Pure ChatLog gating, player/GM/echo XivChatType exclusion, and timestamp-prefix splitting rules.
     ChatLogTranslationCache.cs Bounded thread-safe ring buffer of English->Chinese chat lines plus short pending LogMessageId correlation queue.
     ChatLogLineRewriter.cs Pure binary SeString line-buffer rewriter preserving timestamps, outer formatting, and separators while skipping any MacroCode.Link line untouched.
-    DrawNodeSwapper.cs    Shared PreDraw/PostDraw byte-buffer swapper with cached fit metrics, AddonAddress guard, stale node pruning, and TextFitter column truncation; restores original English on PostDraw or hide/close/disable/dispose.
+    DrawNodeSwapper.cs (+ .Fitting.cs, .Traversal.cs) Shared PreDraw/PostDraw byte-buffer swapper with cached fit metrics, AddonAddress guard, stale node pruning, shared ATK tree walker, and TextFitter column truncation; restores original English on PostDraw or hide/close/disable/dispose.
     TooltipVerticalReflow.cs Shared vertical reflow controller for ActionDetail, ItemDetail, and MiragePrismPrismItemDetail backed by ActionDetailLayoutPolicy.
     TextFitter.cs         Binary-search text truncation helper for fixed-width column labels.
     NativePageFallbackText.cs Detects untranslated text in NativePage mode, including mixed Han and non-CJK prose.
