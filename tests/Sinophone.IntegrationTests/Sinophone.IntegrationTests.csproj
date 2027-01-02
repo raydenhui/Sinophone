@@ -15,6 +15,9 @@
     <Compile Include="..\Sinophone.Tests\TestHelpers\FixtureData.cs" Link="TestHelpers\FixtureData.cs" />
     <Compile Include="..\Sinophone.Tests\TestHelpers\NativeUiRuntimeCollection.cs" Link="TestHelpers\NativeUiRuntimeCollection.cs" />
     <Compile Include="..\Sinophone.Tests\TestHelpers\ArtifactTestBuilder.cs" Link="TestHelpers\ArtifactTestBuilder.cs" />
+    <Compile Include="..\Sinophone.Tests\TestHelpers\TempDirectory.cs" Link="TestHelpers\TempDirectory.cs" />
+    <Compile Include="..\Sinophone.Tests\TestHelpers\SqPackTestWriter.cs" Link="TestHelpers\SqPackTestWriter.cs" />
+    <Compile Include="..\Sinophone.Tests\TestHelpers\NativeTestData.cs" Link="TestHelpers\NativeTestData.cs" />
   </ItemGroup>
 
   <ItemGroup>

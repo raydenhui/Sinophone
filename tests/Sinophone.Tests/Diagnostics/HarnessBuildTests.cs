@@ -30,13 +30,87 @@ public class HarnessBuildTests
     [InlineData("Sinophone.Diagnostics.NativeTextProbe")]
     [InlineData("Sinophone.Diagnostics.TalkContextProbe")]
     [InlineData("Sinophone.Diagnostics.ChatBubbleHarness")]
+    [InlineData("Sinophone.Diagnostics.ChatBubbleHarnessDriver")]
     [InlineData("Sinophone.Diagnostics.BattleTalkHarnessDriver")]
     [InlineData("Sinophone.Diagnostics.SelectionHarnessDriver")]
     [InlineData("Sinophone.Diagnostics.CompatibleNativeSurfaceProbeDriver")]
+    [InlineData("Sinophone.Diagnostics.TalkHarnessSurface")]
+    [InlineData("Sinophone.Diagnostics.TalkHarnessDriver")]
+    [InlineData("Sinophone.Diagnostics.HarnessCapture")]
+    [InlineData("Sinophone.Diagnostics.NativePageProbe")]
+    [InlineData("Sinophone.Diagnostics.IdentityProbe")]
     [InlineData("Sinophone.Diagnostics.HarnessHost")]
     [InlineData("Sinophone.Diagnostics.GlyphProbe")]
     public void EngineCode_IsPresent_ExactlyWhenTheSwitchIsSet(string typeName)
         => Assert.Equal(HarnessBuild.IsTesting, Assembly.GetType(typeName) is not null);
+
+    [Fact]
+    public void DiagnosticsNamespace_ReleaseBuild_ContainsOnlyAllowlistedCoreTypes()
+    {
+        var isTesting = HarnessBuild.IsTesting;
+        if (isTesting)
+            return;
+
+        string[] allowed =
+        [
+            "ExdCacheFlushProbeEntry",
+            "ExdCacheProbe",
+            "ExdCacheProbeReport",
+            "ExdCacheSlotSnapshot",
+            "ExdHandleSummary",
+            "ExdModuleSnapshot",
+            "ExdPinnedHandle",
+            "ExdSheetProbeEntry",
+            "FailureBuildInfo",
+            "FailureCase",
+            "FailureLevel",
+            "FailureLevels",
+            "FailureOutcome",
+            "FailureRecord",
+            "FailureRecorder",
+            "FailureStep",
+            "FailureText",
+            "FailureTrace",
+            "FontManagerProbeSnapshot",
+            "HarnessAssertions",
+            "HarnessBattleTalkStyle",
+            "HarnessBubbleTarget",
+            "HarnessBuild",
+            "HarnessCase",
+            "HarnessCatalog",
+            "HarnessCheck",
+            "HarnessFinding",
+            "HarnessLineTracker",
+            "HarnessMeasurement",
+            "HarnessOutcome",
+            "HarnessReport",
+            "HarnessResult",
+            "HarnessRun",
+            "HarnessRunOptions",
+            "HarnessRunOutcome",
+            "HarnessSession",
+            "HarnessSettle",
+            "HarnessSurface",
+            "IHarnessDriver",
+            "IdentityMatch",
+            "IdentityVerdict",
+            "YieldEventRecord",
+            "YieldHistory",
+            "YieldIdentity",
+            "YieldRecord",
+        ];
+
+        var actual = Assembly.GetTypes()
+            .Where(static t => t.Namespace == "Sinophone.Diagnostics" && !t.IsNested)
+            .Select(static t => t.Name)
+            .OrderBy(static n => n, StringComparer.Ordinal)
+            .ToArray();
+
+        var unexpected = actual.Except(allowed, StringComparer.Ordinal).ToArray();
+        Assert.True(
+            unexpected.Length == 0,
+            $"Unexpected Sinophone.Diagnostics types in Release build: {string.Join(", ", unexpected)}");
+    }
 
     [Fact]
     public void ExdCacheProbe_CoreIsAlwaysPresent_AndLiveCaptureFollowsTestingSwitch()

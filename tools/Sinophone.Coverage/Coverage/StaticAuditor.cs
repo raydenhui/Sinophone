@@ -802,6 +802,129 @@ internal static class StaticAuditor
             if (!codexSheets.Contains(sheet))
                 errors.Add($"CodexLookup.CodexSheetNames contains '{sheet}' missing from SurfaceCoverageCatalog(CodexAndNotes).InGameTextSheets.");
         }
+
+        ValidateSurfaceAddons(
+            TranslationSurface.Map,
+            "MapTextPolicy",
+            [
+                MapTextPolicy.AreaMapAddon,
+                MapTextPolicy.NaviMapAddon,
+                MapTextPolicy.LocationTitleAddon,
+                MapTextPolicy.LocationTitleShortAddon,
+                MapTextPolicy.DtrAddon,
+                MapTextPolicy.TeleportAddon,
+                MapTextPolicy.TelepotTownAddon,
+                MapTextPolicy.TooltipAddon,
+            ],
+            errors);
+
+        string[] targetHudAddons =
+        [
+            TargetHudTextPolicy.TargetInfoAddon,
+            TargetHudTextPolicy.TargetInfoMainTargetAddon,
+            TargetHudTextPolicy.TargetInfoTargetOfTargetAddon,
+            TargetHudTextPolicy.FocusTargetInfoAddon,
+            TargetHudTextPolicy.EnemyListAddon,
+        ];
+        ValidateSurfaceAddons(TranslationSurface.Nameplates, "TargetHudTextPolicy", targetHudAddons, errors);
+        ValidateSurfaceAddons(TranslationSurface.Interactables, "TargetHudTextPolicy", targetHudAddons, errors);
+        ValidateSurfaceAddons(TranslationSurface.MinionsAndPets, "TargetHudTextPolicy", targetHudAddons, errors);
+
+        ValidateSurfaceAddons(
+            TranslationSurface.Quests,
+            "QuestTextPolicy",
+            [
+                QuestTextPolicy.ToDoListAddon,
+                QuestTextPolicy.JournalAddon,
+                QuestTextPolicy.JournalDetailAddon,
+                QuestTextPolicy.JournalAcceptAddon,
+                QuestTextPolicy.JournalResultAddon,
+                QuestTextPolicy.ScenarioTreeAddon,
+                QuestTextPolicy.RecommendListAddon,
+            ],
+            errors);
+
+        ValidateSurfaceAddons(
+            TranslationSurface.Duties,
+            "DutyTextPolicy",
+            [
+                DutyTextPolicy.ContentsFinderAddon,
+                DutyTextPolicy.RaidFinderAddon,
+                DutyTextPolicy.JournalDetailAddon,
+                DutyTextPolicy.ContentsFinderConfirmAddon,
+                DutyTextPolicy.ContentsFinderStatusAddon,
+                DutyTextPolicy.ContentsInfoAddon,
+                DutyTextPolicy.ContentsNoteAddon,
+                DutyTextPolicy.LookingForGroupAddon,
+                DutyTextPolicy.LookingForGroupDetailAddon,
+            ],
+            errors);
+
+        ValidateSurfaceAddons(
+            TranslationSurface.MinionsAndPets,
+            "CollectibleTextPolicy",
+            [CollectibleTextPolicy.MinionNoteBookAddon],
+            errors);
+        ValidateSurfaceAddons(
+            TranslationSurface.CollectibleNames,
+            "CollectibleTextPolicy",
+            CollectibleTextPolicy.SupportedAddons
+                .Where(static addon => !string.Equals(addon, CollectibleTextPolicy.MinionNoteBookAddon, StringComparison.Ordinal))
+                .ToArray(),
+            errors);
+
+        var actionStatusAddons = ReadPrivateAddonNames(typeof(ActionStatusHandler), errors);
+        if (actionStatusAddons.Length > 0)
+        {
+            ValidateSurfaceAddons(
+                TranslationSurface.Actions,
+                "ActionStatusHandler.AddonNames",
+                actionStatusAddons.Where(static a => !string.Equals(a, "Tooltip", StringComparison.Ordinal)).ToArray(),
+                errors);
+            if (actionStatusAddons.Contains("Tooltip", StringComparer.Ordinal))
+            {
+                ValidateSurfaceAddons(TranslationSurface.StatusNames, "ActionStatusHandler.AddonNames", ["Tooltip"], errors);
+                ValidateSurfaceAddons(TranslationSurface.StatusDescriptions, "ActionStatusHandler.AddonNames", ["Tooltip"], errors);
+            }
+        }
+
+        var selectionAddons = ReadPrivateAddonNames(typeof(SelectionDialogHandler), errors);
+        if (selectionAddons.Length > 0)
+        {
+            ValidateSurfaceAddons(
+                TranslationSurface.Selection,
+                "SelectionDialogHandler.AddonNames",
+                selectionAddons,
+                errors);
+        }
+    }
+
+    private static void ValidateSurfaceAddons(
+        TranslationSurface surface,
+        string sourceName,
+        IReadOnlyList<string> expectedAddons,
+        List<string> errors)
+    {
+        var catalogAddons = new HashSet<string>(
+            SurfaceCoverageCatalog.For(surface).InGameTextAddons,
+            StringComparer.Ordinal);
+        foreach (var addon in expectedAddons)
+        {
+            if (!catalogAddons.Contains(addon))
+                errors.Add($"{sourceName} contains '{addon}' missing from SurfaceCoverageCatalog({surface}).InGameTextAddons.");
+        }
+    }
+
+    private static string[] ReadPrivateAddonNames(Type handlerType, List<string> errors)
+    {
+        var field = handlerType.GetField(
+            "AddonNames",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        if (field?.GetValue(null) is string[] addons && addons.Length > 0)
+            return addons;
+
+        errors.Add($"{handlerType.Name}.AddonNames static field could not be read or is empty.");
+        return [];
     }
 
     private static void ValidateRawSheetSpecs(List<string> errors)

@@ -197,7 +197,7 @@ Ten components have a **Show English** toggle (`Talk`, `Quests`, `Nameplates`, `
 #### NPC & enemy nameplates (`Nameplates`)
 - **Description:** Overhead NPC and enemy nameplates (including NPC titles) plus target, focus-target, and enemy list HUD names.
 - **Game UI covered:**
-  - *Compatible native:* `NamePlate` (via Dalamud `INamePlateGui`) plus `_TargetInfo`, `_TargetInfoMainTarget`, `_TargetInfoTargetTarget`, `_FocusTargetInfo`, and `_EnemyList` via `NamePlateNameWriter` and `TargetHudHandler` (`ENpcResident` name + `Title`, `BNpcName`, `SnipeTalkName`). Player names and retainers are never touched.
+  - *Compatible native:* `NamePlate` (via Dalamud `INamePlateGui`) plus `_TargetInfo`, `_TargetInfoMainTarget`, `_TargetInfoTargetOfTarget`, `_FocusTargetInfo`, and `_EnemyList` via `NamePlateNameWriter` and `TargetHudHandler` (`ENpcResident` name + `Title`, `BNpcName`, `SnipeTalkName`). Player names and retainers are never touched.
   - *Full native:* Replaces `ENpcResident`, `BNpcName`, and `SnipeTalkName` EXD pages.
   - *Overlay:* Not supported.
 - **What changes when enabled:** Visible NPC names, NPC titles (such as `<Mender>`), and enemy names render in Chinese on nameplates and target HUDs. In Compatible native, Excel name sheets stay English for combat/tracking plugins.
