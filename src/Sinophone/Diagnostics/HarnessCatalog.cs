@@ -33,6 +33,30 @@ public static class HarnessCatalog
             "spent the whole morning counting them twice before I found the manifest had already " +
             "been sent to the guild.",
             Tags: ["long"]),
+        new("battletalk-short", HarnessSurface.BattleTalk,
+            "Stand fast! Reinforcements are inbound!",
+            Name: "Alphinaud",
+            Tags: ["short"]),
+        new("battletalk-typical", HarnessSurface.BattleTalk,
+            "Watch your footing! The ground is shifting beneath us—stay close and strike when it opens!",
+            Name: "Alisaie",
+            Tags: ["typical"]),
+        new("battletalk-queued-1", HarnessSurface.BattleTalk,
+            "First wave incoming!",
+            Name: "Alphinaud",
+            Tags: ["short", "queued"]),
+        new("battletalk-queued-2", HarnessSurface.BattleTalk,
+            "Hold the line until the barrier finishes charging!",
+            Name: "Alisaie",
+            Tags: ["typical", "queued"]),
+        new("selection-armed", HarnessSurface.Selection,
+            "Waiting for a selection dialog.",
+            Checks: HarnessCheck.All,
+            Tags: ["armed"]),
+        new("compatible-native-armed", HarnessSurface.CompatibleNative,
+            "Waiting for a compatible-native addon.",
+            Checks: HarnessCheck.Translated | HarnessCheck.NoMacro | HarnessCheck.Glyphs | HarnessCheck.PostDrawRestored,
+            Tags: ["armed"]),
     ];
 
     /// <summary>
@@ -138,6 +162,32 @@ public static class HarnessCatalog
     /// </summary>
     public static IReadOnlyList<HarnessCase> SingleLine(IReadOnlyList<HarnessCase> cases)
         => cases.Count <= 1 ? cases : new[] { cases[0] };
+
+    /// <summary>The two-line queued BattleTalk sequence used for release verification.</summary>
+    public static IReadOnlyList<HarnessCase> QueuedBattleTalk()
+        => BuiltIn.Where(static harnessCase => harnessCase.Surface == HarnessSurface.BattleTalk && harnessCase.HasTag("queued")).ToArray();
+
+    /// <summary>The armed Selection case waiting for the developer to open a dialog.</summary>
+    public static IReadOnlyList<HarnessCase> ArmedSelection()
+        => BuiltIn.Where(static harnessCase => harnessCase.Surface == HarnessSurface.Selection).Take(1).ToArray();
+
+    /// <summary>Builds a single armed probe case for a compatible-native addon.</summary>
+    public static IReadOnlyList<HarnessCase> ArmedCompatibleNative(string addonName, bool checkPostDrawRestore)
+    {
+        var checks = checkPostDrawRestore
+            ? HarnessCheck.Translated | HarnessCheck.NoMacro | HarnessCheck.Glyphs | HarnessCheck.PostDrawRestored
+            : HarnessCheck.Translated | HarnessCheck.NoMacro | HarnessCheck.Glyphs;
+        return
+        [
+            new HarnessCase(
+                $"compat-{addonName.ToLowerInvariant()}",
+                HarnessSurface.CompatibleNative,
+                $"Waiting for {addonName}.",
+                Name: addonName,
+                Checks: checks,
+                Tags: ["armed"]),
+        ];
+    }
 
     private static IReadOnlyList<string> TagsFor(string english)
         => [LengthTag(english)];

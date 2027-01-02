@@ -16,6 +16,7 @@ public sealed class HarnessHost : IDisposable
     private readonly HarnessCapture? _capture;
     private readonly TalkHarnessSurface _talkSurface;
     private readonly IGameGui _gameGui;
+    private readonly IAddonLifecycle _addonLifecycle;
     private readonly HarnessSession _session;
     private readonly Func<string, string?> _englishForChinese;
     private readonly Func<string?>? _gameVersion;
@@ -24,6 +25,7 @@ public sealed class HarnessHost : IDisposable
         Configuration configuration,
         Func<TranslationStore?> getStore,
         IGameGui gameGui,
+        IAddonLifecycle addonLifecycle,
         ITextureProvider textures,
         ITextureReadbackProvider readback,
         Func<string, string?> englishForChinese,
@@ -35,6 +37,7 @@ public sealed class HarnessHost : IDisposable
         _log = new PluginLog(log, configuration, LogCategory.Diagnostics);
         _talkSurface = new TalkHarnessSurface(gameGui, _log);
         _gameGui = gameGui;
+        _addonLifecycle = addonLifecycle;
         _englishForChinese = englishForChinese;
         _gameVersion = gameVersion;
 
@@ -124,6 +127,37 @@ public sealed class HarnessHost : IDisposable
         {
             Capture = captureFrames ? _capture : null,
         };
+        return _session.Start(cases, driver, _configuration.Variant.ToString(), _gameVersion?.Invoke());
+    }
+
+    /// <summary>Starts a BattleTalk run using the requested ShowBattleTalk* style.</summary>
+    public bool StartBattleTalkRun(IReadOnlyList<HarnessCase> cases, HarnessBattleTalkStyle style, bool captureFrames)
+    {
+        var driver = new BattleTalkHarnessDriver(_gameGui, style, _log)
+        {
+            Capture = captureFrames ? _capture : null,
+        };
+        return _session.Start(cases, driver, _configuration.Variant.ToString(), _gameVersion?.Invoke());
+    }
+
+    /// <summary>Starts an armed selection dialog run verifying fit, glyphs, and PostDraw restore.</summary>
+    public bool StartSelectionRun(IReadOnlyList<HarnessCase> cases, bool captureFrames)
+    {
+        var driver = new SelectionHarnessDriver(_gameGui, _addonLifecycle, _log)
+        {
+            Capture = captureFrames ? _capture : null,
+        };
+        return _session.Start(HarnessCatalog.SingleLine(cases), driver, _configuration.Variant.ToString(), _gameVersion?.Invoke());
+    }
+
+    /// <summary>Starts an armed compatible-native addon probe.</summary>
+    public bool StartCompatibleNativeRun(string addonName, bool checkPostDrawRestore, bool captureFrames)
+    {
+        var driver = new CompatibleNativeSurfaceProbeDriver(_gameGui, _addonLifecycle, addonName, _log)
+        {
+            Capture = captureFrames ? _capture : null,
+        };
+        var cases = HarnessCatalog.ArmedCompatibleNative(addonName, checkPostDrawRestore);
         return _session.Start(cases, driver, _configuration.Variant.ToString(), _gameVersion?.Invoke());
     }
 

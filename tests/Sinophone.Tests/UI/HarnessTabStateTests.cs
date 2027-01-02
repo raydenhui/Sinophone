@@ -115,4 +115,25 @@ public class HarnessTabStateTests
         => Assert.Equal(
             HarnessTabState.SubTabs.Length,
             HarnessTabState.SubTabs.Distinct(StringComparer.Ordinal).Count());
+
+    [Fact]
+    public void SubTabs_IncludeNewHarnessSurfaces()
+    {
+        Assert.Contains("Battle talk", HarnessTabState.SubTabs);
+        Assert.Contains("Selection", HarnessTabState.SubTabs);
+        Assert.Contains("Compatible native", HarnessTabState.SubTabs);
+    }
+
+    [Fact]
+    public void SelectedCompatibleNativeAddon_DefaultsAndClampsSafely()
+    {
+        var state = new HarnessTabState();
+        Assert.Equal(HarnessTabState.CompatibleNativeAddons[0], state.SelectedCompatibleNativeAddon);
+
+        state.CompatibleNativeAddonIndex = 2;
+        Assert.Equal(HarnessTabState.CompatibleNativeAddons[2], state.SelectedCompatibleNativeAddon);
+
+        state.CompatibleNativeAddonIndex = 999;
+        Assert.Equal(HarnessTabState.CompatibleNativeAddons[0], state.SelectedCompatibleNativeAddon);
+    }
 }

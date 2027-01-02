@@ -30,6 +30,9 @@ public class HarnessBuildTests
     [InlineData("Sinophone.Diagnostics.NativeTextProbe")]
     [InlineData("Sinophone.Diagnostics.TalkContextProbe")]
     [InlineData("Sinophone.Diagnostics.ChatBubbleHarness")]
+    [InlineData("Sinophone.Diagnostics.BattleTalkHarnessDriver")]
+    [InlineData("Sinophone.Diagnostics.SelectionHarnessDriver")]
+    [InlineData("Sinophone.Diagnostics.CompatibleNativeSurfaceProbeDriver")]
     [InlineData("Sinophone.Diagnostics.HarnessHost")]
     [InlineData("Sinophone.Diagnostics.GlyphProbe")]
     public void EngineCode_IsPresent_ExactlyWhenTheSwitchIsSet(string typeName)

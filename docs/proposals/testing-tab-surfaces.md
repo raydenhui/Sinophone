@@ -1,9 +1,10 @@
-Status: historical. `GlyphProbe` stays dev/Testing-only behind `SINOPHONE_TESTING`, and the tab also
-has the Identity and Native page probes. Battle talk, selection dialogs, and batch runs still have
-no driver, so a change to them is checked by hand. The drive paths below are kept for that work.
+Status: updated. `GlyphProbe` stays dev/Testing-only behind `SINOPHONE_TESTING`, and the tab also
+has the Identity and Native page probes plus `BattleTalkHarnessDriver`,
+`SelectionHarnessDriver`, and `CompatibleNativeSurfaceProbeDriver`. Batch runs over the full
+dictionary remain manual/offline via `scripts/Test-Coverage.ps1`.
 
-The testing tab drives Talk and chat bubbles. This note covers the rest, with the drive path for
-each so the work is one decision per surface rather than an investigation.
+The testing tab drives Talk, chat bubbles, battle talk, selection dialogs, and compatible-native
+addons. This note keeps the drive paths and decisions for each surface.
 
 Item tooltips and nameplates were checked in game and work, so their automated coverage is
 deferred. Chat log restore is dropped. Native `TalkSubtitle` display is a feature issue (#199),

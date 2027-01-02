@@ -91,6 +91,15 @@ public sealed partial class ConfigWindow
                 case "Chat bubbles":
                     DrawHarnessBubbleTab();
                     break;
+                case "Battle talk":
+                    DrawHarnessBattleTalkTab();
+                    break;
+                case "Selection":
+                    DrawHarnessSelectionTab();
+                    break;
+                case "Compatible native":
+                    DrawHarnessCompatibleNativeTab();
+                    break;
                 case "Native text":
                     DrawNativeTestTab();
                     break;
@@ -168,6 +177,10 @@ public sealed partial class ConfigWindow
         var host = _harnessHost;
         var talkCases = host.BuildCases(HarnessSurface.Talk, _harness.CaseLimit, _harness.UseStoreCases);
         var bubbleCases = host.BuildCases(HarnessSurface.ChatBubble, _harness.CaseLimit, _harness.UseStoreCases);
+        var battleTalkCases = _harness.BattleTalkQueuedOnly
+            ? HarnessCatalog.QueuedBattleTalk()
+            : host.BuildCases(HarnessSurface.BattleTalk, _harness.CaseLimit, _harness.UseStoreCases);
+        var selectionCases = HarnessCatalog.ArmedSelection();
 
         // An armed run measures the line on screen, so it really runs one case.
         var talkCount = _harness.InjectTalkLines ? talkCases.Count : (talkCases.Count > 0 ? 1 : 0);
@@ -193,6 +206,28 @@ public sealed partial class ConfigWindow
         ImGui.TextDisabled(_harness.SelectedTarget.IsUsable
             ? $"{bubbleCases.Count} case(s) above {_harness.SelectedTarget.Name}."
             : "Pick a target on the Chat bubbles tab.");
+
+        if (ImGui.Button("Run Battle talk cases"))
+            StartRun(battleTalkCases, _ => host.StartBattleTalkRun(battleTalkCases, _harness.BattleTalkStyle, _harness.CaptureFrames));
+
+        ImGui.SameLine();
+        ImGui.TextDisabled($"{battleTalkCases.Count} case(s), style {_harness.BattleTalkStyle}.");
+
+        if (ImGui.Button("Arm Selection check"))
+            StartRun(selectionCases, _ => host.StartSelectionRun(selectionCases, _harness.CaptureFrames));
+
+        ImGui.SameLine();
+        ImGui.TextDisabled("Open a selection dialog after starting.");
+
+        if (ImGui.Button("Arm Compatible native probe"))
+        {
+            var addonName = _harness.SelectedCompatibleNativeAddon;
+            var compatCases = HarnessCatalog.ArmedCompatibleNative(addonName, _harness.CompatibleNativeCheckPostDrawRestore);
+            StartRun(compatCases, _ => host.StartCompatibleNativeRun(addonName, _harness.CompatibleNativeCheckPostDrawRestore, _harness.CaptureFrames));
+        }
+
+        ImGui.SameLine();
+        ImGui.TextDisabled($"Target: {_harness.SelectedCompatibleNativeAddon}.");
 
         ImGui.EndDisabled();
 
@@ -344,6 +379,104 @@ public sealed partial class ConfigWindow
         ImGui.TextWrapped(
             "Not covered yet. A default balloon is drawn from the character's balloon state " +
             "and has no start function to call, so the harness covers yell bubbles only.");
+
+        DrawHarnessProgress();
+    }
+
+    private static readonly string[] BattleTalkStyleLabels = ["Plain", "Image", "Sound"];
+
+    private void DrawHarnessBattleTalkTab()
+    {
+        ImGui.TextWrapped(
+            "Calls UIModule.ShowBattleTalk, ShowBattleTalkImage, or ShowBattleTalkSound and " +
+            "reads the _BattleTalk text node back.");
+
+        Section("Options");
+        var styleIndex = (int)_harness.BattleTalkStyle;
+        ImGui.SetNextItemWidth(160f * ImGuiHelpers.GlobalScale);
+        if (ImGui.Combo("Style##btStyle", ref styleIndex, BattleTalkStyleLabels))
+            _harness.BattleTalkStyle = (HarnessBattleTalkStyle)styleIndex;
+
+        var queuedOnly = _harness.BattleTalkQueuedOnly;
+        if (ImGui.Checkbox("Run only the 2-line queued sequence", ref queuedOnly))
+            _harness.BattleTalkQueuedOnly = queuedOnly;
+
+        Section("Cases");
+        if (_harnessHost is { } host)
+        {
+            var cases = _harness.BattleTalkQueuedOnly
+                ? HarnessCatalog.QueuedBattleTalk()
+                : host.BuildCases(HarnessSurface.BattleTalk, _harness.CaseLimit, _harness.UseStoreCases);
+            DrawHarnessCaseList(cases);
+
+            ImGui.Spacing();
+            if (ImGui.Button("Run Battle talk cases##btTab"))
+                StartRun(cases, _ => host.StartBattleTalkRun(cases, _harness.BattleTalkStyle, _harness.CaptureFrames));
+        }
+        else
+        {
+            ImGui.TextDisabled("Runs need a dev plugin load.");
+        }
+
+        DrawHarnessProgress();
+    }
+
+    private void DrawHarnessSelectionTab()
+    {
+        ImGui.TextWrapped(
+            "Armed run for the six selection dialogs. Start the run, then open SelectYesno, " +
+            "DifficultySelectYesNo, SelectString, SelectIconString, SelectOk, or " +
+            "CutSceneSelectString. Compares PreDraw text against between-frame text to check " +
+            "fit, glyphs, macro leaks, and PostDraw English restoration.");
+
+        if (_harnessHost is { } host)
+        {
+            var cases = HarnessCatalog.ArmedSelection();
+            DrawHarnessCaseList(cases);
+
+            ImGui.Spacing();
+            if (ImGui.Button("Arm Selection check##selTab"))
+                StartRun(cases, _ => host.StartSelectionRun(cases, _harness.CaptureFrames));
+        }
+        else
+        {
+            ImGui.TextDisabled("Runs need a dev plugin load.");
+        }
+
+        DrawHarnessProgress();
+    }
+
+    private void DrawHarnessCompatibleNativeTab()
+    {
+        ImGui.TextWrapped(
+            "Armed probe for any DrawNodeSwapper-backed compatible-native addon. Measures the " +
+            "visible translated node ratio, macro leaks, missing glyphs, and optional PostDraw " +
+            "English restoration.");
+
+        Section("Target addon");
+        var index = _harness.CompatibleNativeAddonIndex;
+        ImGui.SetNextItemWidth(220f * ImGuiHelpers.GlobalScale);
+        if (ImGui.Combo("Addon##compatAddon", ref index, HarnessTabState.CompatibleNativeAddons))
+            _harness.CompatibleNativeAddonIndex = index;
+
+        var checkRestore = _harness.CompatibleNativeCheckPostDrawRestore;
+        if (ImGui.Checkbox("Check PostDraw English restore", ref checkRestore))
+            _harness.CompatibleNativeCheckPostDrawRestore = checkRestore;
+
+        if (_harnessHost is { } host)
+        {
+            var addonName = _harness.SelectedCompatibleNativeAddon;
+            var cases = HarnessCatalog.ArmedCompatibleNative(addonName, _harness.CompatibleNativeCheckPostDrawRestore);
+            DrawHarnessCaseList(cases);
+
+            ImGui.Spacing();
+            if (ImGui.Button("Arm Compatible native probe##compatTab"))
+                StartRun(cases, _ => host.StartCompatibleNativeRun(addonName, _harness.CompatibleNativeCheckPostDrawRestore, _harness.CaptureFrames));
+        }
+        else
+        {
+            ImGui.TextDisabled("Runs need a dev plugin load.");
+        }
 
         DrawHarnessProgress();
     }

@@ -13,6 +13,15 @@ public enum HarnessSurface
     Selection,
     ItemName,
     NamePlate,
+    CompatibleNative,
+}
+
+/// <summary>Which BattleTalk entry point a harness run calls.</summary>
+public enum HarnessBattleTalkStyle
+{
+    Plain,
+    Image,
+    Sound,
 }
 
 /// <summary>A case passed, failed, or has not run yet.</summary>
@@ -52,7 +61,10 @@ public enum HarnessCheck
     /// <summary>The game did not replace the translation after it was written.</summary>
     NoRevert = 1 << 5,
 
-    All = Translated | NoMacro | Fits | NoLeadingClosingMark | Glyphs | NoRevert,
+    /// <summary>Original English text was restored after PostDraw for plugins reading between frames.</summary>
+    PostDrawRestored = 1 << 6,
+
+    All = Translated | NoMacro | Fits | NoLeadingClosingMark | Glyphs | NoRevert | PostDrawRestored,
 }
 
 /// <summary>
