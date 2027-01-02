@@ -10,9 +10,8 @@ obj/
 *.sln.iml
 .vscode/
 
-## Generated data artifacts (build outputs of Sinophone.DataPrep)
-# Not committed: they are large and change every game patch.
-# Build them with tools/Sinophone.DataPrep before compiling the plugin.
+## Generated or legacy local translation artifacts
+# Not committed: large generated files change every game patch.
 src/Sinophone/Resources/*.json.gz
 
 ## Test output
