@@ -1907,4 +1907,87 @@ public sealed unsafe class ActionStatusHandlerCoreTests : IDisposable
         // Real status tooltip with status description -> owned solely by ActionStatusHandler even while map is open!
         RunCase("Gloom\nDamage dealt is reduced.", anyMapVisible: true, naviMapVisible: true, weatherOnly: false, "陰鬱狀態\n造成的傷害降低。");
     }
+
+    [Fact]
+    public unsafe void TranslateActionMenuCore_SkipsHiddenNode()
+    {
+        var swapper = CreateSwapper();
+        var rawSheets = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.Ordinal)
+        {
+            ["Action"] = new()
+            {
+                [1] = [Encoding.UTF8.GetBytes("閃光")],
+            },
+        };
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [(1, "Flash")],
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(PrimaryRawSheets: rawSheets));
+
+        var addon = Alloc<AtkUnitBase>();
+        var childNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8("Flash"), width: 120, height: 20);
+        childNode->AtkResNode.NodeFlags = 0;
+
+        var nodeList = (AtkResNode**)NativeMemory.AllocZeroed((nuint)(sizeof(AtkResNode*) * 1));
+        _atk.Track((nint)nodeList);
+        nodeList[0] = (AtkResNode*)childNode;
+        addon->UldManager.NodeList = nodeList;
+        addon->UldManager.NodeListCount = 1;
+
+        ActionStatusHandler.TranslateActionMenuCore(swapper, addon, lookup, showEnglish: false);
+        Assert.Equal("Flash", SeStringNodeText.ReadNodePlainText(childNode));
+
+        childNode->AtkResNode.NodeFlags = NodeFlags.Visible;
+        ActionStatusHandler.TranslateActionMenuCore(swapper, addon, lookup, showEnglish: false);
+        Assert.Equal("閃光", SeStringNodeText.ReadNodePlainText(childNode));
+    }
+
+    [Fact]
+    public unsafe void ComputeTeleportAndTelepotTownSignatures_HashRowsUpTo32()
+    {
+        var addon = Alloc<AtkUnitBase>();
+        var listNode = Alloc<AtkComponentNode>();
+        listNode->AtkResNode.Type = (NodeType)1001;
+        var list = Alloc<AtkComponentList>();
+        var objInfo = Alloc<AtkUldComponentInfo>();
+        objInfo->Id = 1;
+        objInfo->ComponentType = ComponentType.List;
+        list->AtkComponentBase.UldManager.Objects = (AtkUldObjectInfo*)objInfo;
+        list->AtkComponentBase.UldManager.ObjectCount = 1;
+
+        const int rowCount = 24;
+        var rows = (AtkComponentList.ListItem*)NativeMemory.AllocZeroed((nuint)(sizeof(AtkComponentList.ListItem) * rowCount));
+        _atk.Track((nint)rows);
+        var rowTextNodes = new AtkTextNode*[rowCount];
+        for (var i = 0; i < rowCount; i++)
+        {
+            var renderer = Alloc<AtkComponentListItemRenderer>();
+            var textNode = AllocTextNode(DrawNodeSwapper.ToNullTerminatedUtf8($"Aetheryte {i}"), width: 120, height: 20);
+            renderer->ButtonTextNode = textNode;
+            rows[i].AtkComponentListItemRenderer = renderer;
+            rowTextNodes[i] = textNode;
+        }
+
+        list->ItemRendererList = rows;
+        list->ListLength = rowCount;
+        list->AllocatedItemRendererListLength = rowCount;
+        listNode->Component = &list->AtkComponentBase;
+
+        var uld = (AtkResNode**)NativeMemory.AllocZeroed((nuint)sizeof(AtkResNode*));
+        _atk.Track((nint)uld);
+        uld[0] = (AtkResNode*)listNode;
+        addon->UldManager.NodeList = uld;
+        addon->UldManager.NodeListCount = 1;
+
+        var tpBefore = PlaceNameHandler.ComputeTeleportSignature(addon);
+        var townBefore = PlaceNameHandler.ComputeTelepotTownAddonSignature(addon);
+        WriteRawNodeText(rowTextNodes[20], DrawNodeSwapper.ToNullTerminatedUtf8("New Aetheryte 20"));
+        var tpAfter = PlaceNameHandler.ComputeTeleportSignature(addon);
+        var townAfter = PlaceNameHandler.ComputeTelepotTownAddonSignature(addon);
+
+        Assert.NotEqual(tpBefore, tpAfter);
+        Assert.NotEqual(townBefore, townAfter);
+    }
 }

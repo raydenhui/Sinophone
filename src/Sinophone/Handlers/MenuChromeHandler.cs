@@ -160,8 +160,11 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         if (_disposed)
             return;
 
-        ResetAllTracking();
-        _swapper.RestoreAllLive(_gameGui, AddonNames);
+        HookGuard.Run(_log, "Menu chrome native restore", () =>
+        {
+            ResetAllTracking();
+            _swapper.RestoreAllLive(_gameGui, AddonNames);
+        });
     }
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
@@ -334,14 +337,8 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         bool translateMenus,
         bool translateCollectibles,
         in MenuExclusionContext exclusions,
-        List<nint>? nodesScratch = null,
-        HashSet<nint>? liveSetScratch = null,
-        HashSet<nint>? visitedResScratch = null,
         bool isFemale = false)
     {
-        _ = nodesScratch;
-        _ = liveSetScratch;
-        _ = visitedResScratch;
         if (addon is null || !MenuChromeTextPolicy.IsAllowedAddon(addonName))
             return false;
 
@@ -365,18 +362,9 @@ public sealed unsafe class MenuChromeHandler : IDisposable
             var nodeHasMultiLine = (node->TextFlags & TextFlags.MultiLine) != 0;
             var isAutoAdjustSingleLine = !nodeHasMultiLine
                                          && (node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0;
-            Func<string, string>? fitPlainText = null;
-            if (!nodeHasMultiLine && !isAutoAdjustSingleLine)
-            {
-                var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
-                if (maxWidth >= 80)
-                {
-                    fitPlainText = text => TextFitter.TruncateToFit(
-                        text,
-                        maxWidth,
-                        candidate => swapper.MeasureText(node, candidate).Width);
-                }
-            }
+            var fitPlainText = !nodeHasMultiLine && !isAutoAdjustSingleLine
+                ? swapper.BindSingleLineFitter(addonName, node, minWidth: 80)
+                : null;
 
             if (!MenuChromeTextPolicy.TryTranslateSeString(
                     addonName,
@@ -409,15 +397,8 @@ public sealed unsafe class MenuChromeHandler : IDisposable
         return swappedAny;
     }
 
-    internal static ulong ComputeSafeVisibleTextFingerprint(
-        AtkUnitBase* addon,
-        List<nint>? nodesScratch = null,
-        HashSet<nint>? liveSetScratch = null,
-        HashSet<nint>? visitedResScratch = null)
+    internal static ulong ComputeSafeVisibleTextFingerprint(AtkUnitBase* addon)
     {
-        _ = nodesScratch;
-        _ = liveSetScratch;
-        _ = visitedResScratch;
         if (addon is null)
             return AtkHash.OffsetBasis;
 

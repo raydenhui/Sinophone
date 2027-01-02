@@ -64,6 +64,12 @@ internal sealed unsafe class DrawNodeSwapper
     private readonly List<nint> _fingerprintNodes = [];
     private readonly HashSet<nint> _fingerprintVisitedText = [];
     private readonly HashSet<nint> _fingerprintVisitedRes = [];
+    private readonly Func<string, int> _measureCandidateWidth;
+    private readonly Func<string, string> _fitSingleLine;
+    private readonly Func<string, bool, string> _fitSingleLineDecor;
+    private readonly Func<string, string, bool, string> _fitHeadWithSuffix;
+    private AtkTextNode* _fitNode;
+    private int _fitMaxWidth;
 
     public DrawNodeSwapper()
         : this(DrawNodeOperations.Default)
@@ -73,6 +79,59 @@ internal sealed unsafe class DrawNodeSwapper
     internal DrawNodeSwapper(DrawNodeOperations ops)
     {
         _ops = ops;
+        _measureCandidateWidth = candidate => _ops.MeasureText(_fitNode, candidate).Width;
+        _fitSingleLine = text => TextFitter.TruncateToFit(text, _fitMaxWidth, _measureCandidateWidth);
+        _fitSingleLineDecor = (text, hasDecorIcon) =>
+        {
+            var budget = hasDecorIcon ? Math.Max(32, _fitMaxWidth - 22) : _fitMaxWidth;
+            return TextFitter.TruncateToFit(text, budget, _measureCandidateWidth);
+        };
+        _fitHeadWithSuffix = (head, suffix, hasDecorIcon) =>
+        {
+            var totalBudget = hasDecorIcon ? Math.Max(32, _fitMaxWidth - 22) : _fitMaxWidth;
+            if (suffix.Length == 0)
+                return TextFitter.TruncateToFit(head, totalBudget, _measureCandidateWidth);
+
+            // Always reserve width for trailing duplicate-enemy letters (" A".." Z") so
+            // truncation never clips the enemy marker badge.
+            var suffixWidth = _ops.MeasureText(_fitNode, suffix).Width;
+            var headBudget = Math.Max(24, totalBudget - suffixWidth);
+            var fittedHead = TextFitter.TruncateToFit(head, headBudget, _measureCandidateWidth);
+            return string.Concat(fittedHead, suffix);
+        };
+    }
+
+    public Func<string, string>? BindSingleLineFitter(string addonName, AtkTextNode* node, int minWidth = 80)
+    {
+        var maxWidth = GetColumnMaxWidth(addonName, node);
+        if (maxWidth < minWidth)
+            return null;
+
+        _fitNode = node;
+        _fitMaxWidth = maxWidth;
+        return _fitSingleLine;
+    }
+
+    public Func<string, bool, string>? BindSingleLineDecorFitter(string addonName, AtkTextNode* node, int minWidth = 1)
+    {
+        var maxWidth = GetColumnMaxWidth(addonName, node);
+        if (maxWidth < minWidth)
+            return null;
+
+        _fitNode = node;
+        _fitMaxWidth = maxWidth;
+        return _fitSingleLineDecor;
+    }
+
+    public Func<string, string, bool, string>? BindHeadWithSuffixFitter(string addonName, AtkTextNode* node, int minWidth)
+    {
+        var maxWidth = GetColumnMaxWidth(addonName, node);
+        if (maxWidth < minWidth)
+            return null;
+
+        _fitNode = node;
+        _fitMaxWidth = maxWidth;
+        return _fitHeadWithSuffix;
     }
 
     public List<nint> CollectTextNodes(
@@ -137,6 +196,46 @@ internal sealed unsafe class DrawNodeSwapper
         }
 
         return _scratchNodes;
+    }
+
+    /// <summary>
+    /// Appends text nodes from an embedded component's ULD tree into the current scratch
+    /// collection without clearing previously collected nodes, keeping cycle detection intact.
+    /// </summary>
+    public void AppendComponentTextNodes(
+        AtkComponentBase* component,
+        bool skipEditableInputs = false,
+        bool includeNestedListRenderers = false)
+    {
+        if (component is null)
+            return;
+
+        if (component->UldManager.RootNode is not null)
+        {
+            WalkTree(
+                component->UldManager.RootNode,
+                0,
+                skipEditableInputs,
+                includeNestedListRenderers,
+                _scratchNodes,
+                _visitedTextNodes,
+                _visitedResNodes);
+        }
+
+        if (component->UldManager.NodeList is not null)
+        {
+            for (var i = 0; i < component->UldManager.NodeListCount; i++)
+            {
+                VisitNodeAndChildren(
+                    component->UldManager.NodeList[i],
+                    0,
+                    skipEditableInputs,
+                    includeNestedListRenderers,
+                    _scratchNodes,
+                    _visitedTextNodes,
+                    _visitedResNodes);
+            }
+        }
     }
 
     public void AddNode(AtkTextNode* node)

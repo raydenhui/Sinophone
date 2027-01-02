@@ -120,8 +120,11 @@ public sealed unsafe class TargetHudHandler : IDisposable
         if (_disposed)
             return;
 
-        ResetAllSignatures();
-        _swapper.RestoreAllLive(_gameGui, AddonNames);
+        HookGuard.Run(_log, "Target HUD native restore", () =>
+        {
+            ResetAllSignatures();
+            _swapper.RestoreAllLive(_gameGui, AddonNames);
+        });
     }
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
@@ -323,32 +326,7 @@ public sealed unsafe class TargetHudHandler : IDisposable
             if (rawSpan.IsEmpty)
                 continue;
 
-            var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
-            Func<string, string, bool, string>? fitHeadWithSuffix = null;
-            if (maxWidth >= MinFitColumnWidth)
-            {
-                fitHeadWithSuffix = (head, suffix, hasDecorIcon) =>
-                {
-                    var totalBudget = hasDecorIcon ? Math.Max(32, maxWidth - 22) : maxWidth;
-                    if (suffix.Length == 0)
-                    {
-                        return TextFitter.TruncateToFit(
-                            head,
-                            totalBudget,
-                            candidate => swapper.MeasureText(node, candidate).Width);
-                    }
-
-                    // Always reserve width for trailing duplicate-enemy letters (" A".." Z") so
-                    // truncation never clips the enemy marker badge.
-                    var suffixWidth = swapper.MeasureText(node, suffix).Width;
-                    var headBudget = Math.Max(24, totalBudget - suffixWidth);
-                    var fittedHead = TextFitter.TruncateToFit(
-                        head,
-                        headBudget,
-                        candidate => swapper.MeasureText(node, candidate).Width);
-                    return string.Concat(fittedHead, suffix);
-                };
-            }
+            var fitHeadWithSuffix = swapper.BindHeadWithSuffixFitter(addonName, node, MinFitColumnWidth);
 
             if (!TargetHudTextPolicy.TryTranslateSeString(
                     rawSpan,
@@ -461,15 +439,23 @@ public sealed unsafe class TargetHudHandler : IDisposable
         if (string.IsNullOrWhiteSpace(englishName))
             return;
 
+        var bnpc = gameObject as IBattleNpc;
+        var entity = new TargetHudEntity(
+            gameObject.ObjectKind,
+            gameObject.BaseId,
+            bnpc is not null ? bnpc.NameId : 0u,
+            englishName,
+            bnpc is not null ? bnpc.BattleNpcKind : Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind.None);
+
         var trace = _failures?.Begin("target-hud", nameof(TargetHudHandler), englishName);
-        var (sheet, rowId) = NamePlateNameWriter.IdentifyNameSource(gameObject);
+        var (sheet, rowId) = TargetHudTextPolicy.IdentifyNameSource(entity);
         if (sheet is not null && rowId != 0)
         {
             trace?.Input("sheet", sheet);
             trace?.Input("row", rowId.ToString());
         }
 
-        if (!TargetHudTextPolicy.TryResolveEntity(gameObject, _configuration, store, out var candidate, trace, lookup))
+        if (!TargetHudTextPolicy.TryResolveEntity(entity, _configuration, store, out var candidate, trace, lookup))
         {
             trace?.Finish(FailureOutcome.Miss, "no-translation");
             return;

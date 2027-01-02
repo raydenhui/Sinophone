@@ -33,6 +33,8 @@ internal static unsafe class JournalDetailHost
 
     private const int MaxJournalDetailInstances = 4;
     private const int MaxChildAddonWalk = 32;
+    private const int MaxOwnerCacheEntries = 16;
+    private static readonly Dictionary<(nint AddonAddress, ushort HostId, ushort ParentId), JournalDetailOwner> OwnerCache = new();
 
     public static bool IsDutyOwned(JournalDetailOwner owner)
         => owner is JournalDetailOwner.ContentsFinder or JournalDetailOwner.RaidFinder;
@@ -43,18 +45,73 @@ internal static unsafe class JournalDetailHost
     public static string QuestSwapperKeyFor(JournalDetailOwner owner)
         => owner == JournalDetailOwner.GuildLeve ? GuildLeveJournalDetailSwapperKey : JournalDetailAddon;
 
+    internal static void InvalidateCache(AtkUnitBase* journalDetail)
+    {
+        if (journalDetail is null || OwnerCache.Count == 0)
+            return;
+
+        var address = (nint)journalDetail;
+        List<(nint AddonAddress, ushort HostId, ushort ParentId)>? toRemove = null;
+        foreach (var key in OwnerCache.Keys)
+        {
+            if (key.AddonAddress == address)
+            {
+                toRemove ??= [];
+                toRemove.Add(key);
+            }
+        }
+
+        if (toRemove is null)
+            return;
+
+        for (var i = 0; i < toRemove.Count; i++)
+            OwnerCache.Remove(toRemove[i]);
+    }
+
+    internal static void ClearCache() => OwnerCache.Clear();
+
+    internal static JournalDetailOwner ResolveOwnerWithCache(
+        AtkUnitBase* journalDetail,
+        Func<JournalDetailOwner> computeOwner)
+    {
+        if (journalDetail is null)
+            return JournalDetailOwner.None;
+
+        var hostId = journalDetail->HostId;
+        var parentId = journalDetail->ParentId;
+        if (hostId == 0 && parentId == 0)
+            return computeOwner();
+
+        var key = ((nint)journalDetail, hostId, parentId);
+        if (OwnerCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var owner = computeOwner();
+        if (owner != JournalDetailOwner.None)
+        {
+            if (OwnerCache.Count >= MaxOwnerCacheEntries)
+                OwnerCache.Clear();
+            OwnerCache[key] = owner;
+        }
+
+        return owner;
+    }
+
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
     public static JournalDetailOwner ResolveOwner(AtkUnitBase* journalDetail, IGameGui gameGui)
     {
         if (journalDetail is null)
             return JournalDetailOwner.None;
 
-        var contentsFinder = (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(ContentsFinderAddon, 1);
-        var raidFinder = (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(RaidFinderAddon, 1);
-        var journal = (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(JournalAddon, 1);
-        var guildLeve = (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(GuildLeveAddon, 1);
+        return ResolveOwnerWithCache(journalDetail, () =>
+        {
+            var contentsFinder = (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(ContentsFinderAddon, 1);
+            var raidFinder = (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(RaidFinderAddon, 1);
+            var journal = (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(JournalAddon, 1);
+            var guildLeve = (AtkUnitBase*)gameGui.GetAddonByName<AtkUnitBase>(GuildLeveAddon, 1);
 
-        return ResolveOwnerCore(journalDetail, contentsFinder, raidFinder, journal, guildLeve);
+            return ResolveOwnerCore(journalDetail, contentsFinder, raidFinder, journal, guildLeve);
+        });
     }
 
     /// <summary>

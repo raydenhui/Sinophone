@@ -283,6 +283,34 @@ public class NamePlateNameWriterTests
         Assert.Equal("工票交易員 (Splendors Vendor)", NamePlateNameWriter.FormatNamePlateText(cnTitle!, "Splendors Vendor", showEnglish: true));
     }
 
+    [Fact]
+    public void ResolveName_PetFallsBackToCollectibleLookup_WhenStoreIsNullOrMisses()
+    {
+        var rawPet = new Dictionary<string, Dictionary<uint, byte[][]>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Pet"] = new()
+            {
+                [1u] = [Encoding.UTF8.GetBytes("綠寶石獸")],
+            },
+        };
+        var collectibles = CollectibleLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            rawPet,
+            englishPets: [(1u, "Emerald Carbuncle")]);
+        var lookup = NativeSurfaceLookup.Build(
+            ChineseVariant.Traditional,
+            ChineseConversion.None,
+            [], [], [], [], [],
+            extras: new NativeSurfaceExtraSheets(CollectibleLookup: collectibles));
+
+        Assert.Equal(
+            "綠寶石獸",
+            NamePlateNameWriter.ResolveName(store: null, lookup, sheet: "BNpcName", rowId: 9999, englishName: "Emerald Carbuncle", isPet: true));
+        Assert.Null(
+            NamePlateNameWriter.ResolveName(store: null, lookup, sheet: "BNpcName", rowId: 9999, englishName: "Emerald Carbuncle", isPet: false));
+    }
+
     private static IGameObject CreateGameObject(ObjectKind kind, uint baseId)
     {
         var proxy = DispatchProxy.Create<IGameObject, GameObjectProxy>();

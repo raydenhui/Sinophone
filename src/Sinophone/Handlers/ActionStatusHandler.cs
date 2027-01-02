@@ -53,6 +53,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     private (DetailKind Kind, uint ActionId, uint BaseActionId) _lastTranslatedHoverKey;
     private ulong _castBarSignature;
     private ulong _aozNotebookSignature;
+    private ulong _pvpCharacterSignature;
     private ulong _pvpProfileSignature;
     private bool _disposed;
 
@@ -119,11 +120,14 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         if (_disposed)
             return;
 
-        _lastTranslatedHoverKey = default;
-        ResetAllTracking();
-        var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
-        RestoreActionDetailLayout(actionDetailAddon);
-        _swapper.RestoreAllLive(_gameGui, AddonNames);
+        HookGuard.Run(_log, "Action/Status restore", () =>
+        {
+            _lastTranslatedHoverKey = default;
+            ResetAllTracking();
+            var actionDetailAddon = (AtkUnitBase*)_gameGui.GetAddonByName<AtkUnitBase>(ActionDetailAddon, 1);
+            RestoreActionDetailLayout(actionDetailAddon);
+            _swapper.RestoreAllLive(_gameGui, AddonNames);
+        });
     }
 
     private bool IsActionNameEnabled()
@@ -317,9 +321,12 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 else if (isPvpProfile)
                 {
                     var pvpSig = ComputePvpProfileSignature();
-                    if (pvpSig != _pvpProfileSignature)
+                    ref var lastPvpSig = ref (string.Equals(addonName, PvpCharacterAddon, StringComparison.Ordinal)
+                        ? ref _pvpCharacterSignature
+                        : ref _pvpProfileSignature);
+                    if (pvpSig != lastPvpSig)
                     {
-                        _pvpProfileSignature = pvpSig;
+                        lastPvpSig = pvpSig;
                         _swapper.MarkDirty(addonName);
                     }
                     else
@@ -389,6 +396,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
     {
         _castBarSignature = 0;
         _aozNotebookSignature = 0;
+        _pvpCharacterSignature = 0;
         _pvpProfileSignature = 0;
     }
 
@@ -398,7 +406,9 @@ public sealed unsafe class ActionStatusHandler : IDisposable
             _castBarSignature = 0;
         else if (string.Equals(addonName, AozNotebookAddon, StringComparison.Ordinal))
             _aozNotebookSignature = 0;
-        else if (IsPvpProfileAddon(addonName))
+        else if (string.Equals(addonName, PvpCharacterAddon, StringComparison.Ordinal))
+            _pvpCharacterSignature = 0;
+        else if (string.Equals(addonName, PvpProfileAddon, StringComparison.Ordinal))
             _pvpProfileSignature = 0;
 
         _swapper.ResetFingerprint(addonName);
@@ -574,7 +584,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
         foreach (var address in nodes)
         {
             var node = (AtkTextNode*)address;
-            if ((node->AtkResNode.NodeFlags & NodeFlags.Visible) == 0)
+            if (!AtkNodeHelpers.IsNodeVisible(node))
                 continue;
 
             var text = SeStringNodeText.ReadNodePlainText(node);
@@ -998,7 +1008,8 @@ public sealed unsafe class ActionStatusHandler : IDisposable
                 titleMatchedText ?? englishPrimary ?? englishSecondary,
                 showEnglish,
                 out var resolved,
-                playerContext))
+                playerContext,
+                includeDescription: translateDescriptions && descriptionCandidate is not null))
         {
             return ActionDetailScanOutcome.NoTranslation;
         }
@@ -1032,7 +1043,7 @@ public sealed unsafe class ActionStatusHandler : IDisposable
 
         if (translateDescriptions && descriptionCandidate is not null && resolved.EncodedDescriptionUtf8 is { } descBytes)
         {
-            var key = $"{detailKind}:{actionId}:{baseActionId}:{playerContext.ClassJobId}:{playerContext.EffectiveLevel}";
+            var key = $"{detailKind}:{actionId}:{baseActionId}:{playerContext.ClassJobId}:{playerContext.EffectiveLevel}:{playerContext.ActualLevel}";
             var originalDescHeight = swapper.MeasureCurrentWrappedHeight(descriptionCandidate);
             var payloadBytes = SeStringNodeText.EnsureSeStringNewLines(descBytes);
             if (swapper.SwapUtf8(

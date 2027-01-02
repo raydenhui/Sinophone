@@ -119,8 +119,11 @@ public sealed unsafe class CollectibleHandler : IDisposable
         if (_disposed)
             return;
 
-        ResetAllSignatures();
-        _swapper.RestoreAllLive(_gameGui, AddonNames);
+        HookGuard.Run(_log, "Collectibles native restore", () =>
+        {
+            ResetAllSignatures();
+            _swapper.RestoreAllLive(_gameGui, AddonNames);
+        });
     }
 
     private void OnAddonEvent(AddonEvent eventType, AddonArgs args)
@@ -258,18 +261,9 @@ public sealed unsafe class CollectibleHandler : IDisposable
             var nodeHasMultiLine = (node->TextFlags & TextFlags.MultiLine) != 0;
             var isAutoAdjustSingleLine = !nodeHasMultiLine
                                          && (node->TextFlags & TextFlags.AutoAdjustNodeSize) != 0;
-            Func<string, string>? fitPlainText = null;
-            if (!nodeHasMultiLine && !isAutoAdjustSingleLine)
-            {
-                var maxWidth = swapper.GetColumnMaxWidth(addonName, node);
-                if (maxWidth >= 80)
-                {
-                    fitPlainText = text => TextFitter.TruncateToFit(
-                        text,
-                        maxWidth,
-                        candidate => swapper.MeasureText(node, candidate).Width);
-                }
-            }
+            var fitPlainText = !nodeHasMultiLine && !isAutoAdjustSingleLine
+                ? swapper.BindSingleLineFitter(addonName, node, minWidth: 80)
+                : null;
 
             if (!CollectibleTextPolicy.TryTranslateSeString(
                     addonName,
