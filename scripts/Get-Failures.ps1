@@ -1,195 +1,90 @@
 <#
 .SYNOPSIS
     Lists the translation failure cases a dev build recorded.
-
 .DESCRIPTION
-    Reads the failure folder the plugin writes in a dev build. Each case is one
-    lookup that missed or used a loose path, with the steps it took. This script
-    is read-only: it filters, counts, and prints cases, and never changes them.
-
-    The folder defaults to the plugin config folder. Set SINOPHONE_FAILURE_DIR in
-    the game's environment to record somewhere else, then pass that path here.
-
-.PARAMETER Base
-    The failure folder, the one holding latest.json and the session folders.
-
-.PARAMETER Session
-    A session folder name. Defaults to the newest one from latest.json.
-
-.PARAMETER Surface
-    Only this surface: talk, selection, bubble, battle, nameplate, or item.
-
-.PARAMETER Reason
-    Only this reason, such as no-translation or script-row-mismatch.
-
-.PARAMETER Outcome
-    Only this outcome: miss, fallback, partial, error, or hit.
-
-.PARAMETER Text
-    Only cases whose text holds this substring.
-
-.PARAMETER Trace
-    Print the steps of each matching case.
-
-.PARAMETER Stats
-    Print the session summary instead of the case list.
-
-.PARAMETER Limit
-    How many cases to print. Defaults to 50.
-
-.EXAMPLE
-    pwsh -File scripts/Get-Failures.ps1 -Stats
-
-.EXAMPLE
-    pwsh -File scripts/Get-Failures.ps1 -Surface selection -Trace
-
-.EXAMPLE
-    pwsh -File scripts/Get-Failures.ps1 -Reason no-translation -Text "retainer"
+    Filters by -Base, -Session, -Surface (talk, selection, bubble, battle, nameplate, item, target-hud),
+    -Reason, -Outcome (miss, fallback, partial, error, hit), -Text, -Trace, -Stats, and -Limit (default 50).
 #>
 [CmdletBinding()]
 param(
-    [string]$Base = '',
-
-    [string]$Session = '',
-
-    [string]$Surface = '',
-
-    [string]$Reason = '',
-
-    [string]$Outcome = '',
-
-    [string]$Text = '',
-
-    [switch]$Trace,
-
-    [switch]$Stats,
-
-    [int]$Limit = 50
+    [string]$Base = '', [string]$Session = '', [string]$Surface = '',
+    [string]$Reason = '', [string]$Outcome = '', [string]$Text = '',
+    [switch]$Trace, [switch]$Stats, [int]$Limit = 50
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-function Get-Prop($Object, [string]$Name) {
-    $property = $Object.PSObject.Properties[$Name]
-    if ($null -ne $property) { return $property.Value }
+function Get-Prop($Obj, [string]$Name) {
+    $p = $Obj.PSObject.Properties[$Name]
+    if ($null -ne $p) { return $p.Value }
     return $null
 }
 
-if ($Base -eq '') {
-    if (-not $env:APPDATA) {
-        throw "Pass -Base with the failure folder. The plugin writes to pluginConfigs/Sinophone/failures."
-    }
-
+if (-not $Base) {
+    if (-not $env:APPDATA) { throw 'Pass -Base with pluginConfigs/Sinophone/failures.' }
     $Base = Join-Path $env:APPDATA 'XIVLauncher/pluginConfigs/Sinophone/failures'
 }
+if (-not (Test-Path -LiteralPath $Base)) { throw "No failure folder at $Base." }
 
-if (-not (Test-Path -LiteralPath $Base)) {
-    throw "No failure folder at $Base. Run a dev build first, or pass -Base."
-}
-
-if ($Session -eq '') {
+if (-not $Session) {
     $latestPath = Join-Path $Base 'latest.json'
-    if (-not (Test-Path -LiteralPath $latestPath)) {
-        throw "No latest.json in $Base. Pass -Session with a folder name."
-    }
-
-    $latest = Get-Content -Raw -LiteralPath $latestPath | ConvertFrom-Json
-    $Session = $latest.session
+    if (-not (Test-Path -LiteralPath $latestPath)) { throw "No latest.json in $Base. Pass -Session." }
+    $Session = (Get-Content -Raw -LiteralPath $latestPath | ConvertFrom-Json).session
 }
-
 $sessionDir = Join-Path $Base $Session
-if (-not (Test-Path -LiteralPath $sessionDir)) {
-    throw "Session folder not found: $sessionDir"
-}
-
-Write-Host "Session: $sessionDir"
-Write-Host ""
+if (-not (Test-Path -LiteralPath $sessionDir)) { throw "Session folder not found: $sessionDir" }
+Write-Host "Session: $sessionDir`n"
 
 if ($Stats) {
     $summaryPath = Join-Path $sessionDir 'summary.json'
-    if (-not (Test-Path -LiteralPath $summaryPath)) {
-        throw "No summary.json yet. The file is written at the end of a session or every 2 seconds."
-    }
-
+    if (-not (Test-Path -LiteralPath $summaryPath)) { throw 'No summary.json yet.' }
     $summary = Get-Content -Raw -LiteralPath $summaryPath | ConvertFrom-Json
-    Write-Host ("{0:N0} cases, {1:N0} lookups" -f $summary.cases, $summary.repeats)
-    Write-Host ""
-
+    Write-Host ("{0:N0} cases, {1:N0} lookups`n" -f $summary.cases, $summary.repeats)
     foreach ($group in 'bySurface', 'byOutcome', 'byReason') {
-        Write-Host ($group + ':')
-        $values = Get-Prop $summary $group
-        if ($null -ne $values) {
-            $values.PSObject.Properties |
-                Sort-Object -Property Value -Descending |
+        Write-Host "${group}:"
+        $vals = Get-Prop $summary $group
+        if ($null -ne $vals) {
+            $vals.PSObject.Properties | Sort-Object -Property Value -Descending |
                 ForEach-Object { Write-Host ("  {0,-24} {1,6:N0}" -f $_.Name, $_.Value) }
         }
-
-        Write-Host ""
+        Write-Host ''
     }
-
     return
 }
 
 $indexPath = Join-Path $sessionDir 'index.jsonl'
-if (-not (Test-Path -LiteralPath $indexPath)) {
-    Write-Host 'No cases recorded for this session.'
-    return
-}
+if (-not (Test-Path -LiteralPath $indexPath)) { Write-Host 'No cases recorded for this session.'; return }
 
-$rows = @(Get-Content -LiteralPath $indexPath |
-    Where-Object { $_.Trim() -ne '' } |
-    ForEach-Object { $_ | ConvertFrom-Json } |
-    Where-Object {
-        ($Surface -eq '' -or (Get-Prop $_ 'surface') -eq $Surface) -and
-        ($Reason -eq '' -or (Get-Prop $_ 'reason') -eq $Reason) -and
-        ($Outcome -eq '' -or (Get-Prop $_ 'outcome') -eq $Outcome) -and
-        ($Text -eq '' -or ("$(Get-Prop $_ 'text')" -like "*$Text*"))
+$rows = @(Get-Content -LiteralPath $indexPath | Where-Object { $_.Trim() -ne '' } |
+    ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+        (-not $Surface -or (Get-Prop $_ 'surface') -eq $Surface) -and
+        (-not $Reason -or (Get-Prop $_ 'reason') -eq $Reason) -and
+        (-not $Outcome -or (Get-Prop $_ 'outcome') -eq $Outcome) -and
+        (-not $Text -or ("$(Get-Prop $_ 'text')" -like "*$Text*"))
     })
+if ($rows.Count -eq 0) { Write-Host 'No cases match.'; return }
 
-if ($rows.Count -eq 0) {
-    Write-Host 'No cases match.'
-    return
-}
+Write-Host ("{0:N0} matching case(s), showing {1:N0}.`n" -f $rows.Count, [Math]::Min($Limit, $rows.Count))
+$shown = @($rows | Select-Object -First $Limit)
+$shown | Format-Table @{ N = 'Id'; E = { Get-Prop $_ 'id' } }, @{ N = 'Surface'; E = { Get-Prop $_ 'surface' } },
+    @{ N = 'Outcome'; E = { Get-Prop $_ 'outcome' } }, @{ N = 'Reason'; E = { Get-Prop $_ 'reason' } },
+    @{ N = 'Repeat'; E = { Get-Prop $_ 'repeat' } }, @{ N = 'Text'; E = { Get-Prop $_ 'text' } } -AutoSize
+if (-not $Trace) { return }
 
-Write-Host ("{0:N0} matching case(s), showing {1:N0}." -f $rows.Count, [Math]::Min($Limit, $rows.Count))
-Write-Host ""
-$rows | Select-Object -First $Limit |
-    Format-Table @{ Name = 'Id'; Expression = { Get-Prop $_ 'id' } },
-        @{ Name = 'Surface'; Expression = { Get-Prop $_ 'surface' } },
-        @{ Name = 'Outcome'; Expression = { Get-Prop $_ 'outcome' } },
-        @{ Name = 'Reason'; Expression = { Get-Prop $_ 'reason' } },
-        @{ Name = 'Repeat'; Expression = { Get-Prop $_ 'repeat' } },
-        @{ Name = 'Text'; Expression = { Get-Prop $_ 'text' } } -AutoSize
-
-if (-not $Trace) {
-    return
-}
-
-foreach ($row in ($rows | Select-Object -First $Limit)) {
+foreach ($row in $shown) {
     $casePath = Join-Path (Join-Path $sessionDir 'cases') ((Get-Prop $row 'id') + '.json')
-    if (-not (Test-Path -LiteralPath $casePath)) {
-        Write-Host "Case file missing: $casePath"
-        continue
-    }
-
+    if (-not (Test-Path -LiteralPath $casePath)) { Write-Host "Case file missing: $casePath"; continue }
     $case = Get-Content -Raw -LiteralPath $casePath | ConvertFrom-Json
-    Write-Host ""
-    Write-Host ("Case {0}  {1}  {2}  {3}" -f $case.id, $case.surface, $case.outcome, (Get-Prop $case 'reason'))
-
+    Write-Host ("`nCase {0}  {1}  {2}  {3}" -f $case.id, $case.surface, $case.outcome, (Get-Prop $case 'reason'))
     foreach ($step in $case.steps) {
-        $line = "  {0}: {1}" -f $step.stage, $step.result
-        $detail = Get-Prop $step 'detail'
-        if ($null -ne $detail -and $detail -ne '') { $line += " — $detail" }
-        Write-Host $line
+        $d = Get-Prop $step 'detail'
+        Write-Host ("  {0}: {1}{2}" -f $step.stage, $step.result, $(if ($d) { " — $d" } else { '' }))
     }
-
     foreach ($group in 'input', 'data') {
-        $values = Get-Prop $case $group
-        if ($null -eq $values) { continue }
-
-        foreach ($property in $values.PSObject.Properties) {
-            Write-Host ("  {0}.{1} = {2}" -f $group, $property.Name, $property.Value)
+        $vals = Get-Prop $case $group
+        if ($null -ne $vals) {
+            foreach ($p in $vals.PSObject.Properties) { Write-Host ("  {0}.{1} = {2}" -f $group, $p.Name, $p.Value) }
         }
     }
 }

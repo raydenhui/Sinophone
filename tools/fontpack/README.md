@@ -38,15 +38,16 @@ FontEditor is a Windows program, so run this on a Windows machine or in a local 
 ## Check
 
 Check the built pack before publishing. The script reads the pack with the same extractor the
-plugin uses and fails when a font table is too small to hold CJK glyphs. After expanding preset
-codepoint ranges, confirm the rebuilt pack stays within FFXIV's 6-texture lobby and 7-texture
-in-game atlas limits:
+plugin uses, reports whether lobby tables are explicit, aliased, or missing, counts glyphs inside
+every text `.fdt` table, and fails when a table is too small, unreadable, or missing sample CJK
+characters. After expanding preset codepoint ranges, confirm the rebuilt pack stays within FFXIV's
+6-texture lobby and 7-texture in-game atlas limits:
 
 ```powershell
 pwsh -File scripts/Test-FontPack.ps1 -Path ./SinophoneCJK.ttmp2
 ```
 
-It needs `DALAMUD_HOME` set to the Dalamud assembly folder, or `-DalamudHome`.
+If `DALAMUD_HOME` is not set, it falls back to the default XIVLauncher Dalamud assembly folder.
 
 ## Publish
 

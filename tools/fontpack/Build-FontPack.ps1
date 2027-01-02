@@ -18,21 +18,27 @@
 
 .PARAMETER TimeoutMinutes
     How long to wait for the export.
+
+.PARAMETER TracePath
+    Optional transcript log path. Defaults to fontpack-trace.log under the temp directory.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)][string]$FontEditor,
     [Parameter(Mandatory)][string]$Preset,
     [Parameter(Mandatory)][string]$Output,
-    [int]$TimeoutMinutes = 30
+    [int]$TimeoutMinutes = 30,
+    [string]$TracePath = ''
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$tracePath = Join-Path ([System.IO.Path]::GetTempPath()) 'fontpack-trace.log'
-Start-Transcript -Path $tracePath -Force | Out-Null
-Write-Host "Transcript: $tracePath"
+if ([string]::IsNullOrWhiteSpace($TracePath)) {
+    $TracePath = Join-Path ([System.IO.Path]::GetTempPath()) 'fontpack-trace.log'
+}
+Start-Transcript -Path $TracePath -Force | Out-Null
+Write-Host "Transcript: $TracePath"
 
 if (-not (Test-Path -LiteralPath $FontEditor -PathType Leaf)) {
     throw "FontEditor not found: $FontEditor"
@@ -127,22 +133,40 @@ function Find-DialogEdit($dialog) {
 }
 
 function Dismiss-FontEditorDialog($dialog) {
-    $okCondition = [System.Windows.Automation.AndCondition]::new(
+    $idOkCondition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.Condition[]]@(
             [System.Windows.Automation.PropertyCondition]::new(
                 [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
                 [System.Windows.Automation.ControlType]::Button),
             [System.Windows.Automation.PropertyCondition]::new(
-                [System.Windows.Automation.AutomationElement]::NameProperty, 'OK')
+                [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1')
         ))
-    $ok = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $okCondition)
+    $ok = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $idOkCondition)
     if (-not $ok) {
-        return $false
+        $nameOkCondition = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.Condition[]]@(
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                    [System.Windows.Automation.ControlType]::Button),
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::NameProperty, 'OK')
+            ))
+        $ok = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $nameOkCondition)
     }
 
-    $invoke = $ok.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-    $invoke.Invoke()
-    return $true
+    if ($ok) {
+        $invoke = $ok.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $invoke.Invoke()
+        return $true
+    }
+
+    $dlgHwnd = [IntPtr]$dialog.Current.NativeWindowHandle
+    if ($dlgHwnd -ne [IntPtr]::Zero) {
+        [FontPackWin32]::PostMessage($dlgHwnd, 0x0111, [IntPtr]1, [IntPtr]::Zero) | Out-Null
+        return $true
+    }
+
+    return $false
 }
 
 $process = Start-Process -FilePath $FontEditor -ArgumentList @('"' + $Preset + '"') -PassThru
@@ -165,8 +189,27 @@ try {
     $hwnd = [IntPtr]$mainWin.Current.NativeWindowHandle
     Write-Host "Main window: $($mainWin.Current.Name)"
 
-    # The preset loads asynchronously. Give it time to read the font list.
-    Start-Sleep -Seconds 5
+    # Poll until the Export submenu is ready instead of sleeping blindly.
+    $menuDeadline = (Get-Date).AddSeconds(30)
+    $hMenu = [IntPtr]::Zero
+    $hExportMenu = [IntPtr]::Zero
+    do {
+        $hMenu = [FontPackWin32]::GetMenu($hwnd)
+        if ($hMenu -ne [IntPtr]::Zero) {
+            $hExportMenu = [FontPackWin32]::GetSubMenu($hMenu, 3)
+        }
+        if ($hExportMenu -eq [IntPtr]::Zero) {
+            Start-Sleep -Milliseconds 500
+            $process.Refresh()
+            if ($process.HasExited) {
+                throw "FontEditor exited while loading the preset (exit $($process.ExitCode))."
+            }
+        }
+    } while ($hExportMenu -eq [IntPtr]::Zero -and (Get-Date) -lt $menuDeadline)
+
+    if ($hExportMenu -eq [IntPtr]::Zero) {
+        throw "FontEditor Export menu did not become ready in time."
+    }
 
     Write-Host "Looking for a startup dialog"
     $startupDialog = Find-FontEditorDialog $process.Id $mainWin
@@ -180,8 +223,6 @@ try {
     # Export > additionally map font_lobby{} to font{}(&M).
     # FontEditor updates checkmarks on WM_INITMENUPOPUP (0x0117), so initialize the Export
     # submenu before reading GetMenuState; otherwise MF_CHECKED reads 0 and toggles it off.
-    $hMenu = [FontPackWin32]::GetMenu($hwnd)
-    $hExportMenu = [FontPackWin32]::GetSubMenu($hMenu, 3)
     [FontPackWin32]::SendMessage($hwnd, 0x0117, $hExportMenu, [IntPtr]3) | Out-Null
     $lobbyState = [FontPackWin32]::GetMenuState($hExportMenu, 40176, 0)
     if (($lobbyState -band 0x8) -eq 0) {

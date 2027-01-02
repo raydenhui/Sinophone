@@ -199,4 +199,62 @@ public class FontPackCoverageTests
                 Assert.False(hasDirectWriteCjk, $"{fileName} digit face {table} must not include CJK DirectWrite glyphs.");
         }
     }
+
+    [Theory]
+    [InlineData('A', 0x41u)]
+    [InlineData(0x00E9, 0xC3A9u)]       // 2-byte UTF-8: é
+    [InlineData('這', 0xE98099u)]       // 3-byte UTF-8: 這
+    [InlineData(0x20000, 0xF0A08080u)]  // 4-byte UTF-8: CJK Ext B
+    public void EncodeFdtUtf8Value_PacksUtf8BytesBigEndian(int codePoint, uint expected)
+        => Assert.Equal(expected, FontPackCoverage.EncodeFdtUtf8Value(codePoint));
+
+    [Fact]
+    public void TryReadFdtGlyphs_And_FindMissingSampleGlyphs_ParseSyntheticFdtAndRejectCorruptInput()
+    {
+        var sample = "這是中文。";
+        var encoded = sample.EnumerateRunes()
+            .Select(static r => FontPackCoverage.EncodeFdtUtf8Value(r.Value))
+            .ToArray();
+        var fdt = BuildSyntheticFdt(encoded);
+
+        Assert.True(FontPackCoverage.TryReadFdtGlyphs(fdt, out var glyphs));
+        Assert.Equal(encoded.Length, glyphs.Count);
+        Assert.Empty(FontPackCoverage.FindMissingSampleGlyphs(glyphs, sample));
+
+        var missing = FontPackCoverage.FindMissingSampleGlyphs(glyphs, sample + "龍龍");
+        Assert.Equal(["龍"], missing);
+
+        // Bad magic
+        var badMagic = (byte[])fdt.Clone();
+        badMagic[0] = (byte)'X';
+        Assert.False(FontPackCoverage.TryReadFdtGlyphs(badMagic, out _));
+
+        // Bad table magic
+        var badTable = (byte[])fdt.Clone();
+        badTable[0x20] = (byte)'X';
+        Assert.False(FontPackCoverage.TryReadFdtGlyphs(badTable, out _));
+
+        // Truncated entry data
+        Assert.False(FontPackCoverage.TryReadFdtGlyphs(fdt.AsSpan(0, fdt.Length - 1), out _));
+        Assert.False(FontPackCoverage.TryReadFdtGlyphs([], out _));
+    }
+
+    private static byte[] BuildSyntheticFdt(IReadOnlyList<uint> utf8Values)
+    {
+        const int fileHeaderSize = 0x20;
+        const int tableHeaderSize = 0x20;
+        const int entrySize = 0x10;
+        var buffer = new byte[fileHeaderSize + tableHeaderSize + utf8Values.Count * entrySize];
+        "fcsv0100"u8.CopyTo(buffer.AsSpan(0, 8));
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(8, 4), fileHeaderSize);
+        "fthd"u8.CopyTo(buffer.AsSpan(fileHeaderSize, 4));
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(fileHeaderSize + 4, 4), (uint)utf8Values.Count);
+        for (var i = 0; i < utf8Values.Count; i++)
+        {
+            var offset = fileHeaderSize + tableHeaderSize + i * entrySize;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset, 4), utf8Values[i]);
+        }
+
+        return buffer;
+    }
 }

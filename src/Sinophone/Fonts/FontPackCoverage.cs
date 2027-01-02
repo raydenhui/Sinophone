@@ -118,4 +118,104 @@ public static class FontPackCoverage
 
     public static FontPackCoverageReport AnalyzeFolder(string folder)
         => AnalyzePaths(FontPackFiles.LocalPathsForFolder(folder));
+
+    /// <summary>Representative TC/SC CJK sample aligned with <c>GlyphProbe.Sample</c>.</summary>
+    public const string SampleCjkCharacters = "這是中文樣本。这是中文样本。歷閱臺灣龍鳳龜";
+
+    /// <summary>
+    /// Encodes a Unicode code point into FFXIV's <c>.fdt</c> glyph table <c>Utf8Value</c> integer
+    /// (UTF-8 bytes packed big-endian into a 32-bit unsigned value).
+    /// </summary>
+    public static uint EncodeFdtUtf8Value(int codePoint)
+    {
+        if (codePoint is < 0 or > 0x10FFFF)
+            throw new ArgumentOutOfRangeException(nameof(codePoint), codePoint, "Code point must be between U+0000 and U+10FFFF.");
+
+        if (codePoint <= 0x7F)
+            return (uint)codePoint;
+
+        if (codePoint <= 0x7FF)
+        {
+            return (uint)(((0xC0 | (codePoint >> 6)) << 8)
+                          | (0x80 | (codePoint & 0x3F)));
+        }
+
+        if (codePoint <= 0xFFFF)
+        {
+            return (uint)(((0xE0 | (codePoint >> 12)) << 16)
+                          | ((0x80 | ((codePoint >> 6) & 0x3F)) << 8)
+                          | (0x80 | (codePoint & 0x3F)));
+        }
+
+        return (uint)(((0xF0 | (codePoint >> 18)) << 24)
+                      | ((0x80 | ((codePoint >> 12) & 0x3F)) << 16)
+                      | ((0x80 | ((codePoint >> 6) & 0x3F)) << 8)
+                      | (0x80 | (codePoint & 0x3F)));
+    }
+
+    /// <summary>
+    /// Reads all glyph <c>Utf8Value</c> entries from an FFXIV <c>.fdt</c> binary file
+    /// (<c>fcsv0100</c> header -> <c>fthd</c> table -> 16-byte entries).
+    /// </summary>
+    public static bool TryReadFdtGlyphs(ReadOnlySpan<byte> data, out HashSet<uint> glyphs)
+    {
+        glyphs = [];
+        const int FileHeaderSize = 0x20;
+        const int TableHeaderSize = 0x20;
+        const int EntrySize = 0x10;
+
+        if (data.Length < FileHeaderSize
+            || !data[..8].SequenceEqual("fcsv0100"u8))
+        {
+            return false;
+        }
+
+        var fontTableOffset = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8, 4));
+        if (fontTableOffset < FileHeaderSize
+            || fontTableOffset > (ulong)data.Length
+            || (ulong)data.Length - fontTableOffset < TableHeaderSize)
+        {
+            return false;
+        }
+
+        var tableHeader = data.Slice((int)fontTableOffset, TableHeaderSize);
+        if (!tableHeader[..4].SequenceEqual("fthd"u8))
+            return false;
+
+        var entryCount = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(tableHeader.Slice(4, 4));
+        var entriesOffset = (ulong)fontTableOffset + TableHeaderSize;
+        var entriesBytes = (ulong)entryCount * EntrySize;
+        if (entriesOffset > (ulong)data.Length || (ulong)data.Length - entriesOffset < entriesBytes)
+            return false;
+
+        glyphs = new HashSet<uint>((int)Math.Min(entryCount, 131_072u));
+        var cursor = (int)entriesOffset;
+        for (uint i = 0; i < entryCount; i++, cursor += EntrySize)
+        {
+            glyphs.Add(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(cursor, 4)));
+        }
+
+        return true;
+    }
+
+    /// <summary>Returns distinct characters from <paramref name="sample"/> missing from <paramref name="glyphs"/>.</summary>
+    public static IReadOnlyList<string> FindMissingSampleGlyphs(
+        IReadOnlySet<uint> glyphs,
+        string? sample = null)
+    {
+        var text = sample ?? SampleCjkCharacters;
+        var seen = new HashSet<int>();
+        var missing = new List<string>();
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (!seen.Add(rune.Value))
+                continue;
+
+            var key = EncodeFdtUtf8Value(rune.Value);
+            if (!glyphs.Contains(key))
+                missing.Add(rune.ToString());
+        }
+
+        return missing;
+    }
 }

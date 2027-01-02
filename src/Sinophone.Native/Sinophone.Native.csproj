@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <!-- Kept free of Dalamud types so the pack, parsers, and builders run in the
-         normal test project. The plugin and DataPrep both reference it. -->
+         normal test project and coverage tool. -->
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
